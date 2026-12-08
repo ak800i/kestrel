@@ -88,6 +88,12 @@ sealed interface Origin {
 
     /** Whether a revision of this origin brought bytes that exist outside the store: a folder's file or an import's (plan 8E). */
     val outside: Boolean get() = this == Folder || this is Import
+
+    /**
+     * Whether a group of this origin is staged by someone outside the store, whose [CandidateGroupSteps] must run at its
+     * approval and its drop (plan 8H's whole-plan review): a drafted skill's, the learning loop's.
+     */
+    val needsGroupSteps: Boolean get() = this is Drafted
 }
 
 /**

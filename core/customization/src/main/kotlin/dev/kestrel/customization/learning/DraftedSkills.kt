@@ -36,19 +36,27 @@ internal object DraftedSkills {
 }
 
 /**
- * The drafted skill's group steps in the store's transactions (plan 8H, decision 15), installed as a service of
- * [CandidateGroupSteps]: a drafted file's approval means that its task kind became a skill ([SkillOffers.made]); "Drop this
- * draft" keeps the group's identity, the task kind's, among the rejected suggestions, as Reject of its offer does, because
- * another draft would differ only by the model's words. Every other group is left as it is.
+ * The learning loop's steps of the candidate groups that it stages (plan 8H's whole-plan review), which every store that
+ * Kestrel makes takes in its constructor: [all].
  */
-internal class DraftedSkillSteps : CandidateGroupSteps {
+object LearningGroupSteps {
+    val all: List<CandidateGroupSteps> = listOf(DraftedSkillSteps)
+}
+
+/**
+ * The drafted skill's group steps in the store's transactions (plan 8H, decision 15), for the groups of [Origin.Drafted]:
+ * a drafted file's approval means that its task kind became a skill ([SkillOffers.made]); "Drop this draft" keeps the
+ * group's identity, the task kind's, among the rejected suggestions, as Reject of its offer does, because another draft
+ * would differ only by the model's words.
+ */
+internal object DraftedSkillSteps : CandidateGroupSteps() {
+    override fun owns(origin: Origin): Boolean = origin is Origin.Drafted
+
     override fun approved(write: StoreWrite, candidate: Candidate) {
-        if (candidate.origin is Origin.Drafted) candidate.importId?.let { SkillOffers.made(write, it) }
+        candidate.importId?.let { SkillOffers.made(write, it) }
     }
 
-    override fun dropped(write: StoreWrite, group: String, dropped: List<Candidate>) {
-        if (dropped.any { it.origin is Origin.Drafted }) WaitingSuggestions.reject(write, group)
-    }
+    override fun dropped(write: StoreWrite, group: String, dropped: List<Candidate>) = WaitingSuggestions.reject(write, group)
 
     override fun toString(): String = "DraftedSkillSteps"
 }

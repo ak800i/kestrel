@@ -33,6 +33,7 @@ import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -76,7 +77,7 @@ class LearningPartTest {
     private var now = 1_000L
     private var ids = 0
     private val rows = MemoryRows()
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
     private val desk = SuggestionDesk(store)
     private val sharesScope = CoroutineScope(Job())
     private val shares by lazy { ShareCache(temporary.newFolder(ShareCache.FOLDER), { now }, sharesScope, Dispatchers.Unconfined) }

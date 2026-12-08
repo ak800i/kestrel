@@ -17,6 +17,7 @@ import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,7 +30,7 @@ class MemorySuggestionsTest {
     private val rows = MemoryRows()
     private var now = 1_000L
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
     private val desk = SuggestionDesk(store)
 
     private suspend fun propose(vararg lines: String) = desk.proposeMemory(lines.map(::MemoryDraft))

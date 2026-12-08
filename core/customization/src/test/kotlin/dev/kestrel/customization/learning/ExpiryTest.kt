@@ -26,6 +26,7 @@ import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.store.UseStamp
 import dev.kestrel.customization.store.with
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,7 +37,7 @@ import org.junit.Test
 class ExpiryTest {
     private var now = 100 * DAY
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, MemoryRows(), { now }, { "id${++ids}" })
     private val ledger = UseLedger(store, LearningScope.FULL)
     private val operations = LearningOperations(store)
 

@@ -34,6 +34,7 @@ import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.StagedFile
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.customization.transfer.ExportPlan
 import dev.kestrel.customization.transfer.ImportProblem
 import dev.kestrel.customization.transfer.ImportRead
@@ -80,7 +81,7 @@ class CustomizationsModelTest {
     private var now = 1_000L
     private var ids = 0
     private val rows = MemoryRows()
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
     private val sharesScope = CoroutineScope(Job())
     private val shares by lazy { ShareCache(temporary.newFolder(ShareCache.FOLDER), { now }, sharesScope, Dispatchers.Unconfined) }
     private val log = RecordingLog()
@@ -410,7 +411,7 @@ class CustomizationsModelTest {
     // could not be erased is noted in the activity log, as "Delete history" notes it (design 9.7 of sub-project 7).
     @Test
     fun deleteAllDeletesTheWaitingSharesAndNotesAKeptKey() = runTest {
-        val keeping = CustomizationStore(
+        val keeping = testStore(
             CustomizationContext.Owner,
             object : CustomizationRows by rows {
                 override suspend fun deleteAll(old: (LegacyMemory) -> Unit): Boolean {
@@ -458,7 +459,7 @@ class CustomizationsModelTest {
     // Every failure that the screen meets is logged by its classes and said, never lost.
     @Test
     fun aFailureIsLoggedAndSaid() = runTest {
-        val failing = CustomizationStore(
+        val failing = testStore(
             CustomizationContext.Owner,
             object : CustomizationRows by rows {
                 override suspend fun <T> read(block: (CustomizationTables) -> T): T = throw IllegalStateException("store")

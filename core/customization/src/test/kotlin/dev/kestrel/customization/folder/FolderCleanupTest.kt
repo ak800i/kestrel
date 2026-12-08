@@ -6,6 +6,7 @@ import dev.kestrel.customization.testing.MemoryFolder
 import dev.kestrel.customization.testing.MemoryFolderSettings
 import dev.kestrel.customization.testing.MemoryGrants
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -106,7 +107,7 @@ class FolderCleanupTest {
     @Test
     fun theOwnersChoiceWaitsForACleanupInProgress() = runTest {
         val ownerFolder = MemoryFolder()
-        val ownerSync = FolderSync(CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 0L }), ownerSettings, grants, { ownerFolder }, { 0L })
+        val ownerSync = FolderSync(testStore(CustomizationContext.Owner, MemoryRows(), { 0L }), ownerSettings, grants, { ownerFolder }, { 0L })
         val choice = FolderChoice(
             ownerSync, ownerSettings, grants, { ownerFolder }, relations, { emptyList() }, { emptySet() }, { "owner-2" }, { ByteArray(it) { 7 } }, ownership,
         )

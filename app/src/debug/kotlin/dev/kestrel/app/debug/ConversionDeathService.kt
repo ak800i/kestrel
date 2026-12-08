@@ -25,6 +25,7 @@ import dev.kestrel.customization.conversion.LegacyFactKind
 import dev.kestrel.customization.conversion.LegacyMemory
 import dev.kestrel.customization.conversion.LegacyRouteNote
 import dev.kestrel.customization.conversion.MemoryConversion
+import dev.kestrel.customization.learning.LearningGroupSteps
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.CustomizationTables
@@ -155,7 +156,7 @@ internal class ConversionDeathHarness(private val context: Context) {
     }
 
     private class Opened(val database: KestrelDatabase, val settings: SettingsStore, val rows: CustomizationRows) {
-        val store = CustomizationStore(CustomizationContext.Evaluation(STORE_CONTEXT), rows, System::currentTimeMillis)
+        val store = CustomizationStore(CustomizationContext.Evaluation(STORE_CONTEXT), rows, System::currentTimeMillis, LearningGroupSteps.all)
     }
 
     private suspend fun opened(block: suspend (Opened) -> Map<String, String>): Map<String, String> {

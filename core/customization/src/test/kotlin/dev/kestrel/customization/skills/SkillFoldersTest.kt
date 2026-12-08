@@ -18,6 +18,7 @@ import dev.kestrel.customization.store.LineOrigin
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.customization.transfer.ImportChecks
 import dev.kestrel.customization.transfer.ImportEntry
 import kotlinx.coroutines.test.runTest
@@ -30,7 +31,7 @@ import java.io.ByteArrayInputStream
 /** The skill folders as the Skills tab shows them, a skill's share and an import over a skill (main spec 22.3.7, 22.3.8, 22.6.1 and 22.6.5; plan 8F, Task 7). */
 class SkillFoldersTest {
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "id${++ids}" })
 
     private suspend fun save(path: String, text: String) = store.save(OwnEdit(null, path, text, null)) as ChangeResult.Done
 

@@ -66,6 +66,7 @@ import dev.kestrel.customization.store.StagedFile
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.store.UseRows
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.privacy.PrivacyStore
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
@@ -102,7 +103,7 @@ class CustomizationsScreenTest {
     private val database = Room.inMemoryDatabaseBuilder(context, KestrelDatabase::class.java).build()
     private val settings = SettingsStore(database.settingsDao(), AesGcmFieldCipher { KeystoreErasableKey.of(settingsAlias).get() })
     private val rows = RoomCustomizationRows(CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), KeystoreErasableKey.of(alias), settings))
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, System::currentTimeMillis)
+    private val store = testStore(CustomizationContext.Owner, rows, System::currentTimeMillis)
     private val scope = MainScope()
     private val shareFolder = File(context.cacheDir, "test-customization-shares-${System.nanoTime()}")
     private val failures = mutableListOf<String>()

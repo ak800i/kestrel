@@ -14,6 +14,7 @@ import dev.kestrel.customization.store.RowCodec
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -24,7 +25,7 @@ class WaitingSuggestionsTest {
     private val rows = MemoryRows()
     private var now = 1_000L
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
     private val desk = SuggestionDesk(store)
 
     private fun route(packageName: String, path: String) = RouteDraft(packageName, packageName.substringAfterLast('.'), path, null, null)

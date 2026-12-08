@@ -17,6 +17,7 @@ import dev.kestrel.customization.memory.MemoryWriter
 import dev.kestrel.customization.memory.PlannedFile
 import dev.kestrel.customization.routes.RouteLines
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -26,7 +27,7 @@ import org.junit.Test
 class PublicationsTest {
     private val rows = MemoryRows()
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { 1_000L }, { "id${++ids}" })
 
     private fun routine(name: String, text: String = "Late.") =
         Routine(name, listOf("run the $name"), emptyList(), listOf(RoutineStep("type_text", text = text)), created = 3)

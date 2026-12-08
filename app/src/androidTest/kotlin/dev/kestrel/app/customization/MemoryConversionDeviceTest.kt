@@ -21,6 +21,7 @@ import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.CustomizationTables
 import dev.kestrel.customization.store.OwnEdit
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.privacy.PrivacyStore
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
@@ -92,7 +93,7 @@ class MemoryConversionDeviceTest {
         return Triple(RoomCustomizationRows(archive), settings, database)
     }
 
-    private fun store(rows: CustomizationRows) = CustomizationStore(CustomizationContext.Owner, rows, System::currentTimeMillis)
+    private fun store(rows: CustomizationRows) = testStore(CustomizationContext.Owner, rows, System::currentTimeMillis)
 
     // 1.1.0's facts with 5,000 aliases and a fact of more than 1,000 characters added, as JSON that kotlinx writes whole.
     private fun manyFacts(): ByteArray {

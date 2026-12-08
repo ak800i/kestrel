@@ -12,6 +12,7 @@ import dev.kestrel.customization.testing.MemoryFolder
 import dev.kestrel.customization.testing.MemoryFolderSettings
 import dev.kestrel.customization.testing.MemoryGrants
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -23,7 +24,7 @@ import org.junit.Test
 /** The sync's order, the folder's states, its status and Delete all's ignored files (main spec 22.4; plan 8D). */
 class FolderSyncTest {
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "id${++ids}" })
     private val folder = MemoryFolder()
     private val grants = MemoryGrants(PersistedGrant(RECORD.tree.uri, read = true, write = true))
     private val settings = MemoryFolderSettings(FolderSetting(RECORD))

@@ -29,6 +29,7 @@ import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.Privacy
 import dev.kestrel.customization.store.publishable
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,7 +67,7 @@ class WriteToFolderTest {
 
     private val rows = MemoryRows()
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { 1_000L }, { "id${++ids}" })
     private val sharesScope = CoroutineScope(Job())
     private val shares by lazy { ShareCache(temporary.newFolder(ShareCache.FOLDER), { 1_000L }, sharesScope, Dispatchers.Unconfined) }
     private val log = object : CustomizationsLog {

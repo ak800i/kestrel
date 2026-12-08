@@ -47,6 +47,7 @@ import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Mode
 import dev.kestrel.safety.SafetySettings
@@ -70,7 +71,7 @@ import java.io.IOException
 @OptIn(ExperimentalCoroutinesApi::class)
 class RoundCustomizationsTest {
     private val ownerRows = MemoryRows()
-    private val ownerStore = CustomizationStore(CustomizationContext.Owner, ownerRows, { 1_000L })
+    private val ownerStore = testStore(CustomizationContext.Owner, ownerRows, { 1_000L })
 
     // A space of [context] over [store] whose found contacts and screenshot approvals are fakes; its rounds use [overrides],
     // and its learning switch is [learningSwitch], which is on for the owner's unless a test says otherwise.
@@ -85,7 +86,7 @@ class RoundCustomizationsTest {
     private val owner = space(CustomizationContext.Owner, ownerStore)
     private val session = CustomizationContext.Evaluation(SESSION)
     private val sessionRows = MemoryRows()
-    private val sessionStore = CustomizationStore(session, sessionRows, { 1_000L })
+    private val sessionStore = testStore(session, sessionRows, { 1_000L })
     private val sessionSpace = space(session, sessionStore) { RoundOverrides("relaxed", listOf(TESTAPP)) }
     private val failures = mutableListOf<String>()
 
@@ -100,7 +101,7 @@ class RoundCustomizationsTest {
     // The stored open pins of a store that gave a pin and ended it: none, as the store writes that.
     private suspend fun noOpenPins(): List<Byte> {
         val rows = MemoryRows()
-        val store = CustomizationStore(CustomizationContext.Owner, rows, { 1_000L })
+        val store = testStore(CustomizationContext.Owner, rows, { 1_000L })
         store.commandEnded(store.pin())
         return openPins(rows)!!
     }
@@ -185,7 +186,7 @@ class RoundCustomizationsTest {
     @Test
     fun aRoundLearnsByItsSpace() = runTest {
         val other = CustomizationContext.Evaluation(OTHER_SESSION)
-        val learning = space(other, CustomizationStore(other, MemoryRows(), { 1_000L }), learningSwitch = true)
+        val learning = space(other, testStore(other, MemoryRows(), { 1_000L }), learningSwitch = true)
         val spaces = mapOf(SESSION to sessionSpace, OTHER_SESSION to learning)
         val customizations = customizations().apply { evaluations = EvaluationSpaces { spaces[it] } }
 
@@ -267,7 +268,7 @@ class RoundCustomizationsTest {
         val failing = object : CustomizationRows by ownerRows {
             override suspend fun <T> write(block: (CustomizationTables) -> T): T = throw IOException("full")
         }
-        val store = CustomizationStore(CustomizationContext.Owner, failing, { 1_000L })
+        val store = testStore(CustomizationContext.Owner, failing, { 1_000L })
         val customizations = RoundCustomizations(space(CustomizationContext.Owner, store), backgroundScope) { what, _ -> failures += what }
         val round = Round()
 
@@ -315,7 +316,7 @@ class RoundCustomizationsTest {
                 return ownerRows.write(block)
             }
         }
-        val store = CustomizationStore(CustomizationContext.Owner, gated, { 1_000L })
+        val store = testStore(CustomizationContext.Owner, gated, { 1_000L })
         val customizations = RoundCustomizations(space(CustomizationContext.Owner, store), backgroundScope) { what, _ -> failures += what }
         val round = Round()
         var result: RoundSetup? = null
@@ -419,7 +420,7 @@ class RoundCustomizationsTest {
         val sessionFolder = RecordingFolder()
         val learning = CustomizationContext.Evaluation(OTHER_SESSION)
         val learningRows = MemoryRows()
-        val learningStore = CustomizationStore(learning, learningRows, { 1_000L })
+        val learningStore = testStore(learning, learningRows, { 1_000L })
         val ownerSpace = space(CustomizationContext.Owner, ownerStore, folder = ownerFolder)
         val learningSpace = space(learning, learningStore, learningSwitch = true, folder = sessionFolder)
         val customizations = RoundCustomizations(ownerSpace, backgroundScope) { what, _ -> failures += what }

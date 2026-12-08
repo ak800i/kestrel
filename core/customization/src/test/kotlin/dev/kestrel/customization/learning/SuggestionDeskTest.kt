@@ -22,6 +22,7 @@ import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -33,7 +34,7 @@ class SuggestionDeskTest {
     private val rows = MemoryRows()
     private var now = 1_000L
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, rows, { now }, { "id${++ids}" })
     private val desk = SuggestionDesk(store)
     private val chats = RouteDraft(TELEGRAM, "Telegram", "open \"Chats\" → tap \"New chat\"", "13.3.1", "en-US")
 
@@ -43,7 +44,7 @@ class SuggestionDeskTest {
     @Test
     fun noRouteMakesNoTransaction() = runTest {
         var writes = 0
-        val counted = CustomizationStore(
+        val counted = testStore(
             CustomizationContext.Owner,
             object : CustomizationRows by rows {
                 override suspend fun <T> write(block: (CustomizationTables) -> T): T = rows.write(block).also { writes++ }
@@ -61,7 +62,7 @@ class SuggestionDeskTest {
     // rule of who learns is `CustomizationSpace.scope`), and else has no learning.
     @Test
     fun aGuidanceLearnsOnlyWhenItsSpaceSaysSo() = runTest {
-        val session = CustomizationStore(CustomizationContext.Evaluation("0123456789abcdef0123456789abcdef"), MemoryRows(), { now }, { "e${++ids}" })
+        val session = testStore(CustomizationContext.Evaluation("0123456789abcdef0123456789abcdef"), MemoryRows(), { now }, { "e${++ids}" })
 
         assertTrue(StoreGuidance(session, session.pin(), LearningScope.OFF).learning === NoLearning)
         assertTrue(StoreGuidance(session, session.pin(), LearningScope.FULL).learning is SuggestionDesk)

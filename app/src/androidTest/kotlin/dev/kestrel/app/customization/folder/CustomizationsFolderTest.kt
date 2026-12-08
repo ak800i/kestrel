@@ -38,6 +38,7 @@ import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.testing.MemoryFolderSettings
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.privacy.PrivacyStore
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
 import dev.kestrel.privacy.crypto.KeystoreErasableKey
@@ -83,7 +84,7 @@ class CustomizationsFolderTest {
     private val database = Room.inMemoryDatabaseBuilder(context, KestrelDatabase::class.java).build()
     private val testSettings = SettingsStore(database.settingsDao(), AesGcmFieldCipher { KeystoreErasableKey.of(settingsAlias).get() })
     private val evaluation = CustomizationContext.Evaluation(EvaluationSessions.newId())
-    private val store = CustomizationStore(
+    private val store = testStore(
         evaluation,
         RoomCustomizationRows(CustomizationArchiveStore(database.customizationDao(), PrivacyStore.transactionsOf(database), KeystoreErasableKey.of(alias), testSettings)),
         System::currentTimeMillis,

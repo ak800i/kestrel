@@ -5,6 +5,7 @@ import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -14,7 +15,7 @@ import org.junit.Test
 
 /** The conversation field's `/` list (main spec 22.6.3 and 22.7.1; plan 8F, Task 4). */
 class SkillChoicesTest {
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
+    private val store = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
 
     private suspend fun skill(folder: String, name: String = folder, fields: String = "", into: CustomizationStore = store) =
         assertTrue(into.save(OwnEdit(null, "skills/$folder/SKILL.md", "---\nname: $name\ndescription: The $name skill.\n$fields---\nSteps.\n", null)) is ChangeResult.Done)
@@ -46,7 +47,7 @@ class SkillChoicesTest {
     // release build lists the owner's skills whatever store was set.
     @Test
     fun onlyADebuggableBuildListsTheSkillsOfATestStore() = runTest {
-        val testStore = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
+        val testStore = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
         skill("owners")
         skill("tests", into = testStore)
 

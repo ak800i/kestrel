@@ -17,6 +17,7 @@ import dev.kestrel.customization.testing.MemoryFolder
 import dev.kestrel.customization.testing.MemoryFolderSettings
 import dev.kestrel.customization.testing.MemoryGrants
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
@@ -32,7 +33,7 @@ import org.junit.Test
 /** Publishing without writing over a file (main spec 22.4.5; plan 8D), through the sync's own order. */
 class FolderPublishTest {
     private var ids = 0
-    private val store = CustomizationStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "id${++ids}" })
+    private val store = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L }, { "id${++ids}" })
     private val folder = MemoryFolder()
     private val settings = MemoryFolderSettings(FolderSetting(RECORD))
     private val sync = FolderSync(store, settings, MemoryGrants(PersistedGrant(RECORD.tree.uri, read = true, write = true)), { folder }, { 0L })

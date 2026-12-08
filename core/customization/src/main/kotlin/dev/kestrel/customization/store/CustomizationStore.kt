@@ -44,6 +44,12 @@ class CustomizationStore(
     val context: CustomizationContext,
     rows: CustomizationRows,
     private val clock: () -> Long,
+    /**
+     * The steps of every group that someone outside the store stages (plan 8H's whole-plan review), which its approvals
+     * and drops run: the learning loop's for every store that Kestrel makes. Required, so that no store is made without
+     * deciding them; a group whose origin needs steps that none of them owns is refused loudly ([stepsOf]).
+     */
+    private val groupSteps: List<CandidateGroupSteps>,
     private val newId: () -> String = Ids::random,
     /** The store's write gate, which its module's readers of what may leave it share (plan 8F: "Write to the folder…"). */
     internal val gate: WriteGate = WriteGate(),
@@ -174,8 +180,9 @@ class CustomizationStore(
     suspend fun dropImport(importId: String): Int = rows.write { tables ->
         val write = transaction(tables)
         val dropped = write.read.candidates().filter { it.importId == importId }
+        val steps = dropped.map { it.origin }.distinct().flatMap(::stepsOf).distinct()
         dropped.forEach { tables.deleteCandidate(it.id) }
-        CandidateGroupSteps.installed.forEach { it.dropped(write, importId, dropped) }
+        steps.forEach { it.dropped(write, importId, dropped) }
         dropped.size
     }
 
@@ -389,6 +396,7 @@ class CustomizationStore(
         admits(read, item, path, candidate.bytes)?.let { return it }
         val drafted = candidate.origin as? Origin.Drafted
         if (drafted != null && overlaps(read, path, candidate.bytes)) return ChangeResult.Overlaps
+        val steps = stepsOf(candidate.origin)
         write.tables.deleteCandidate(candidate.id)
         val done = if (drafted == null) {
             // The owner's approval makes the candidate's lines his (plan 8H, "Changes to the design" 4).
@@ -400,8 +408,14 @@ class CustomizationStore(
                 UseRows.putItem(write.tables, write.newId(), ItemUsage(learned.item, Provenance.LEARNED, since = UseStamp(read.now, UseRows.verified(write.tables))))
             }
         }
-        CandidateGroupSteps.installed.forEach { it.approved(write, candidate) }
+        steps.forEach { it.approved(write, candidate) }
         return done
+    }
+
+    // The steps that own the groups of [origin]; it fails before anything is written when the origin needs steps that none
+    // of [groupSteps] owns, so that no drafted group is approved or dropped without its owner's policy.
+    private fun stepsOf(origin: Origin): List<CandidateGroupSteps> = groupSteps.filter { it.owns(origin) }.also { owners ->
+        check(!origin.needsGroupSteps || owners.isNotEmpty()) { "No group steps own the origin of this group" }
     }
 
     // Whether an approved routine overlaps the drafted routine of [bytes] at [path] by now, by its name or a phrasing (plan
