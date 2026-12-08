@@ -270,10 +270,12 @@ function Get-RepositoryDaemonOptions {
 # that this Gradle daemon started (its parent process) with the repository's Kotlin options, the smallest such. Kotlin
 # daemons of other programs, such as Android Studio's or another project's, have other parents, and count for nothing; a
 # busy daemon may be compiling through the Kotlin daemon, whose own state cannot be read from outside. It returns
-# MemoryMB (working sets), CommitMB (private bytes) and Daemons, the count of the daemons that it counted.
-function Read-ReusableGradleRoom {
+
+# MemoryMB (working sets), CommitMB (private bytes) and Daemons, the count of the daemons that it counted. Its reading of
+# 'gradlew --status' waits at most $TimeoutSeconds.
+function Read-ReusableGradleRoom([int]$TimeoutSeconds = $GradleStatusSeconds) {
     $none = [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0 }
-    $daemons = @(ConvertFrom-GradleStatus @(Get-GradleDaemonStatus))
+    $daemons = @(ConvertFrom-GradleStatus @(Get-GradleDaemonStatus -TimeoutSeconds $TimeoutSeconds))
     $idle = @($daemons | Where-Object { $_.Status -ceq 'IDLE' } | ForEach-Object { $_.Id })
     if ($idle.Count -eq 0) { return $none }
     $options = Get-RepositoryDaemonOptions
@@ -313,39 +315,43 @@ function Format-GradleMemory($Reading) {
     $text
 }
 
-# Before a Gradle run starts (Invoke-RepositoryGradle in scripts\lib\Repository.ps1, the one way of the scripts to
-# Gradle): returns at once while fewer than two emulators run. Otherwise it reads this computer's memory (Read-HostMemory,
-# the capacity check's reading) with the room of the resident daemons that the run reuses (Read-ReusableGradleRoom) every
-# $GradleMemorySliceSeconds until it has the room of a Gradle run (Get-GradleMemoryProblems), for at most
-# $GradleMemoryWaitMinutes, and says what it waits for (Write-RunProgress). It throws, with the numbers, when the time is
-# up or when it cannot read the memory, so that the run never starts; daemons that it cannot read count as none.
-function Wait-GradleMemory {
-    $slices = [int][math]::Ceiling($GradleMemoryWaitMinutes * 60 / $GradleMemorySliceSeconds)
-    for ($slice = 0; ; $slice++) {
-        $running = @(Get-RunningEmulatorAvds)
-        if ($running.Count -lt 2) { return }
-        $beside = "beside $($running -join ' and ')"
+# The time now, in UTC: the one clock of a Gradle run's wait for its lock and its room, which the tests replace.
+function Get-GradleWaitClock { [DateTime]::UtcNow }
+
+# Waits beside the emulators $Beside, until $Deadline (UTC, Get-GradleWaitClock), until this computer has the room of a
+# Gradle run (Get-GradleMemoryProblems), under the lock of the Gradle runs (Invoke-GradleRunGuard): it reads the memory
+# (Read-HostMemory, the capacity check's reading) with the room of the resident daemons that the run reuses
+# (Read-ReusableGradleRoom, whose 'gradlew --status' waits at most what is left before the deadline, and at most
+# $GradleStatusSeconds), then every $GradleMemorySliceSeconds, or what is left, says what it waits for
+# (Write-RunProgress), and returns once there is room, or once fewer than two emulators run. The deadline is the clock's,
+# so a slow reading of the daemons counts as the time that it took. It throws, with the numbers, when the deadline has
+# passed or when it cannot read the memory, so that the run never starts; daemons that it cannot read count as none.
+function Wait-GradleMemory([DateTime]$Deadline, [string]$Beside) {
+    for ($read = 0; ; $read++) {
+        if (@(Get-RunningEmulatorAvds).Count -lt 2) { return }
         try {
             $reading = Read-HostMemory
         } catch {
-            throw "Refusing to start Gradle ${beside}: this computer's memory could not be read ($($_.Exception.Message))."
+            throw "Refusing to start Gradle ${Beside}: this computer's memory could not be read ($($_.Exception.Message))."
         }
-        $room = try { Read-ReusableGradleRoom } catch { [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0 } }
+        $left = ($Deadline - (Get-GradleWaitClock)).TotalSeconds
+        $statusSeconds = [int][math]::Max(1, [math]::Min($GradleStatusSeconds, [math]::Floor($left)))
+        $room = try { Read-ReusableGradleRoom -TimeoutSeconds $statusSeconds } catch { [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0 } }
         $reading = Add-ReusableGradleRoom -Reading $reading -Room $room
         $problems = @(Get-GradleMemoryProblems -Reading $reading)
         if ($problems.Count -eq 0) {
-            if ($slice -gt 0) { Write-Host "Gradle starts ${beside}: $(Format-GradleMemory $reading)." }
+            if ($read -gt 0) { Write-Host "Gradle starts ${Beside}: $(Format-GradleMemory $reading)." }
             return
         }
-        if ($slice -ge $slices) {
-            throw ("Refusing to start Gradle ${beside}: after $GradleMemoryWaitMinutes minutes, $($problems -join '; '). Measured: $(Format-GradleMemory $reading). " +
+        $left = ($Deadline - (Get-GradleWaitClock)).TotalSeconds
+        if ($left -le 0) {
+            throw ("Refusing to start Gradle ${Beside}: after $GradleMemoryWaitMinutes minutes, $($problems -join '; '). Measured: $(Format-GradleMemory $reading). " +
                 'Close one emulator with scripts\stop-emulator.ps1, or wait until the other Gradle run has ended (docs\testing.md, the test AVDs).')
         }
-        Write-RunProgress "Gradle waits ${beside} until this computer has room: $($problems -join '; ')."
-        Start-Sleep -Seconds $GradleMemorySliceSeconds
+        Write-RunProgress "Gradle waits ${Beside} until this computer has room: $($problems -join '; ')."
+        Start-Sleep -Seconds ([int][math]::Max(1, [math]::Min($GradleMemorySliceSeconds, [math]::Ceiling($left))))
     }
 }
-
 # The lock of the Gradle runs of the scripts beside two emulators: a named mutex, which Windows frees when the process
 # that holds it ends, as the lock of the emulator starts is (Use-EmulatorStartLock).
 $GradleRunLockName = 'Global\KestrelGradleRun'
@@ -360,9 +366,11 @@ $GradleRunLockSliceSeconds = 30
 # until the run's daemon is busy, because that daemon holds its memory until the run ends: a second run beside two
 # emulators needs room of its own anyway, which its wait reads once the first has ended, and the moment at which a
 # daemon takes a build cannot be read without starting Gradle apart from its output. It waits for the lock at most
-# $GradleMemoryWaitMinutes and throws then.
+
+# $GradleMemoryWaitMinutes, and the wait for the room shares that deadline (Wait-GradleMemory); it throws when the lock stays
+# taken until then.
 function Invoke-GradleRunGuard([scriptblock]$Run) {
-    $deadline = [DateTime]::UtcNow.AddMinutes($GradleMemoryWaitMinutes)
+    $deadline = (Get-GradleWaitClock).AddMinutes($GradleMemoryWaitMinutes)
     $running = @(Get-RunningEmulatorAvds)
     if ($running.Count -lt 2) { return (& $Run) }
     $beside = "beside $($running -join ' and ')"
@@ -373,7 +381,7 @@ function Invoke-GradleRunGuard([scriptblock]$Run) {
                 "$GradleMemoryWaitMinutes minutes. Wait until it has ended, or close one emulator with scripts\stop-emulator.ps1 (docs\testing.md, the test AVDs).")
         }
         try {
-            Wait-GradleMemory
+            Wait-GradleMemory -Deadline $deadline -Beside $beside
             & $Run
         } finally {
             $runLock.ReleaseMutex()
@@ -388,13 +396,13 @@ function Invoke-GradleRunGuard([scriptblock]$Run) {
 # AbandonedMutexException hands it over).
 function Wait-GradleRunLock([System.Threading.Mutex]$Mutex, [DateTime]$Deadline, [string]$Beside) {
     while ($true) {
-        $left = [int][math]::Max(0, ($Deadline - [DateTime]::UtcNow).TotalMilliseconds)
+        $left = [int][math]::Max(0, ($Deadline - (Get-GradleWaitClock)).TotalMilliseconds)
         try {
             if ($Mutex.WaitOne([math]::Min($left, $GradleRunLockSliceSeconds * 1000))) { return $true }
         } catch [System.Threading.AbandonedMutexException] {
             return $true
         }
-        if ([DateTime]::UtcNow -ge $Deadline) { return $false }
+        if ((Get-GradleWaitClock) -ge $Deadline) { return $false }
         Write-RunProgress "Gradle waits $Beside until another Gradle run of the scripts has ended"
     }
 }

@@ -238,12 +238,18 @@ Describe 'Get-GradleMemoryProblems' {
 Describe 'Wait-GradleMemory' {
     BeforeAll {
         $tight = [pscustomobject]@{ AvailableMB = 1659; CommitLimitMB = 73000; CommitHeadroomMB = 19347 }
+        $beside = 'beside kestrel-api37 and kestrel-api37b'
     }
 
     BeforeEach {
+        # The wait's clock, which only its own sleeps and the daemons' readings move on.
+        $script:start = [DateTime]::new(2026, 12, 8, 12, 0, 0, [DateTimeKind]::Utc)
+        $script:now = $script:start
+        $script:deadline = $script:start.AddMinutes($GradleMemoryWaitMinutes)
+        Mock Get-GradleWaitClock { $script:now }
         Mock Get-RunningEmulatorAvds { @('kestrel-api37', 'kestrel-api37b') }
         Mock Read-ReusableGradleRoom { [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0 } }
-        Mock Start-Sleep {}
+        Mock Start-Sleep { $script:now = $script:now.AddSeconds($Seconds) }
         Mock Write-RunProgress {}
         Mock Write-Host {}
     }
@@ -252,7 +258,7 @@ Describe 'Wait-GradleMemory' {
         Mock Get-RunningEmulatorAvds { @('kestrel-api37') }
         Mock Read-HostMemory { $tight }
 
-        Wait-GradleMemory
+        Wait-GradleMemory -Deadline $deadline -Beside $beside
 
         Should -Invoke Read-HostMemory -Times 0 -Exactly
         Should -Invoke Start-Sleep -Times 0 -Exactly
@@ -261,7 +267,7 @@ Describe 'Wait-GradleMemory' {
     It 'starts at once beside two emulators when this computer has room' {
         Mock Read-HostMemory { $roomy }
 
-        Wait-GradleMemory
+        Wait-GradleMemory -Deadline $deadline -Beside $beside
 
         Should -Invoke Start-Sleep -Times 0 -Exactly
         Should -Invoke Write-RunProgress -Times 0 -Exactly
@@ -271,7 +277,7 @@ Describe 'Wait-GradleMemory' {
         $script:reads = 0
         Mock Read-HostMemory { $script:reads++; if ($script:reads -le 2) { $tight } else { $roomy } }
 
-        Wait-GradleMemory
+        Wait-GradleMemory -Deadline $deadline -Beside $beside
 
         Should -Invoke Start-Sleep -Times 2 -Exactly -ParameterFilter { $Seconds -eq $GradleMemorySliceSeconds }
         Should -Invoke Write-RunProgress -Times 2 -Exactly -ParameterFilter {
@@ -285,25 +291,57 @@ Describe 'Wait-GradleMemory' {
         Mock Get-RunningEmulatorAvds { $script:lists++; if ($script:lists -le 1) { @('kestrel-api37', 'kestrel-api37b') } else { @('kestrel-api37') } }
         Mock Read-HostMemory { $tight }
 
-        Wait-GradleMemory
+        Wait-GradleMemory -Deadline $deadline -Beside $beside
 
         Should -Invoke Start-Sleep -Times 1 -Exactly
     }
 
-    It 'refuses with the numbers when the room is still missing at the time limit' {
+    It 'refuses with the numbers when the room is still missing at the deadline' {
         Mock Read-HostMemory { $tight }
 
-        { Wait-GradleMemory } | Should -Throw ("Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after $GradleMemoryWaitMinutes minutes, " +
+        { Wait-GradleMemory -Deadline $deadline -Beside $beside } | Should -Throw ("Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after $GradleMemoryWaitMinutes minutes, " +
             "1659 MB of memory is available, and a Gradle run beside two emulators needs $GradleMemoryNeedMB MB. " +
             'Measured: 1659 MB of memory available, 19347 MB of commit headroom (limit 73000 MB), with 0 MB of memory and 0 MB of commit of 0 resident daemons that the run reuses. ' +
             'Close one emulator with scripts\stop-emulator.ps1*')
         Should -Invoke Start-Sleep -Times ($GradleMemoryWaitMinutes * 60 / $GradleMemorySliceSeconds) -Exactly
+        $script:now | Should -Be $deadline
+    }
+
+    # Gate 8H-3's review, Important 4: each reading of the daemons may take its whole timeout, which a count of the loops
+    # would not see; the deadline is the clock's, and each reading gets at most what is left.
+    It 'keeps to the deadline by the clock when each reading of the daemons takes its whole timeout, and fits that timeout into what is left' {
+        Mock Read-HostMemory { $tight }
+        $script:timeouts = [System.Collections.Generic.List[int]]::new()
+        Mock Read-ReusableGradleRoom {
+            $script:timeouts.Add($TimeoutSeconds)
+            $script:now = $script:now.AddSeconds($TimeoutSeconds)
+            [pscustomobject]@{ MemoryMB = 0; CommitMB = 0; Daemons = 0 }
+        }
+
+        { Wait-GradleMemory -Deadline $deadline -Beside $beside } | Should -Throw 'Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after *'
+
+        $script:now | Should -BeLessOrEqual $deadline.AddSeconds(1)
+        $timeouts[0] | Should -Be $GradleStatusSeconds
+        $timeouts.Count | Should -BeLessThan ($GradleMemoryWaitMinutes * 60 / $GradleMemorySliceSeconds)
+        $timeouts[-1] | Should -BeLessOrEqual ([math]::Max(1, $GradleStatusSeconds))
+        @($timeouts | Where-Object { $_ -lt $GradleStatusSeconds }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'sleeps no longer than what is left before the deadline, and refuses at it' {
+        Mock Read-HostMemory { $tight }
+        $near = $script:start.AddSeconds(10)
+
+        { Wait-GradleMemory -Deadline $near -Beside $beside } | Should -Throw 'Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after *'
+
+        Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq 10 }
+        Should -Invoke Read-ReusableGradleRoom -ParameterFilter { $TimeoutSeconds -eq 10 }
+        $script:now | Should -Be $near
     }
 
     It 'refuses when it cannot read this computer''s memory, which is the safe default' {
         Mock Read-HostMemory { throw 'Invalid class' }
 
-        { Wait-GradleMemory } | Should -Throw "Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: this computer's memory could not be read (Invalid class)."
+        { Wait-GradleMemory -Deadline $deadline -Beside $beside } | Should -Throw "Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: this computer's memory could not be read (Invalid class)."
     }
 
     # Gate 8H-3's review: right after a run beside two emulators, its idle daemons stay resident for 15 minutes and hold the
@@ -312,7 +350,7 @@ Describe 'Wait-GradleMemory' {
         Mock Read-HostMemory { $tight }
         Mock Read-ReusableGradleRoom { [pscustomobject]@{ MemoryMB = 3600; CommitMB = 3200; Daemons = 2 } }
 
-        Wait-GradleMemory
+        Wait-GradleMemory -Deadline $deadline -Beside $beside
 
         Should -Invoke Start-Sleep -Times 0 -Exactly
     }
@@ -321,10 +359,9 @@ Describe 'Wait-GradleMemory' {
         Mock Read-HostMemory { $tight }
         Mock Read-ReusableGradleRoom { throw 'gradlew --status did not answer within 60 s.' }
 
-        { Wait-GradleMemory } | Should -Throw 'Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after *'
+        { Wait-GradleMemory -Deadline $deadline -Beside $beside } | Should -Throw 'Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after *'
     }
 }
-
 Describe 'Read-ReusableGradleRoom' {
     BeforeAll {
         # The answer of gradlew --status in Gradle 9, with a daemon that stopped, which is no longer resident.
@@ -457,7 +494,7 @@ Describe 'Invoke-GradleRunGuard' {
         $GradleMemoryWaitMinutes = 30
         $steps = [System.Collections.Generic.List[string]]::new()
         Mock Get-RunningEmulatorAvds { @('kestrel-api37', 'kestrel-api37b') }
-        Mock Wait-GradleMemory { $steps.Add("room free=$(Test-RunLockFree)") }
+        Mock Wait-GradleMemory { $steps.Add("room free=$(Test-RunLockFree)"); $script:waited = $Deadline }
         Mock Write-RunProgress {}
     }
 
@@ -488,6 +525,7 @@ Describe 'Invoke-GradleRunGuard' {
     It 'lets a second run wait until the first run has given the lock back, then reads the room and runs' {
         $released = Join-Path $TestDrive "released-$([guid]::NewGuid().ToString('N'))"
         $holder = Start-RunLockHolder -Seconds 3 -Released $released
+        $called = [DateTime]::UtcNow
         try {
             Invoke-GradleRunGuard -Run { $steps.Add("run after the release=$(Test-Path -LiteralPath $released)") }
         } finally {
@@ -495,6 +533,9 @@ Describe 'Invoke-GradleRunGuard' {
         }
 
         @($steps) | Should -Be @('room free=False', 'run after the release=True')
+        # The lock's wait and the room's share one deadline, taken at the call, which the lock's 3 s did not move on.
+        ($script:waited - $called).TotalSeconds | Should -BeGreaterOrEqual ($GradleMemoryWaitMinutes * 60 - 1)
+        ($script:waited - $called).TotalSeconds | Should -BeLessOrEqual ($GradleMemoryWaitMinutes * 60 + 1)
         Should -Invoke Write-RunProgress -ParameterFilter { $Text -ceq 'Gradle waits beside kestrel-api37 and kestrel-api37b until another Gradle run of the scripts has ended' }
     }
 

@@ -50,17 +50,17 @@ function Get-RepositoryGradleProperty([string]$Name) {
 
 # The answer of the repository's Gradle wrapper to --status: its daemons of the repository's Gradle version, each with its
 # process ID and whether it is IDLE or BUSY (ConvertFrom-GradleStatus in scripts\lib\EmulatorCapacity.ps1), as lines. It
-# starts no daemon and no build, and waits at most $GradleStatusSeconds (Invoke-TimedProcess in scripts\lib\Kestrel.ps1);
-# throws when the wrapper does not answer in time or fails.
-function Get-GradleDaemonStatus {
+# starts no daemon and no build, and waits at most $TimeoutSeconds, by default $GradleStatusSeconds (Invoke-TimedProcess in
+# scripts\lib\Kestrel.ps1); throws when the wrapper does not answer in time or fails.
+function Get-GradleDaemonStatus([int]$TimeoutSeconds = $GradleStatusSeconds) {
     $root = Get-RepositoryRoot
     Push-Location -LiteralPath $root
     try {
-        $answer = Invoke-TimedProcess -FilePath (Join-Path $root 'gradlew.bat') -ArgumentList '--status', '--console=plain' -TimeoutSeconds $GradleStatusSeconds
+        $answer = Invoke-TimedProcess -FilePath (Join-Path $root 'gradlew.bat') -ArgumentList '--status', '--console=plain' -TimeoutSeconds $TimeoutSeconds
     } finally {
         Pop-Location
     }
-    if (-not $answer.Completed) { throw "gradlew --status did not answer within $GradleStatusSeconds s." }
+    if (-not $answer.Completed) { throw "gradlew --status did not answer within $TimeoutSeconds s." }
     if ($answer.ExitCode -ne 0) { throw "gradlew --status failed with exit code $($answer.ExitCode)." }
     @("$($answer.Output)" -split '\r?\n')
 }
