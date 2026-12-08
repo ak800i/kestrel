@@ -3,13 +3,7 @@ package dev.kestrel.agent
 import dev.kestrel.agent.loop.TaskRun
 import dev.kestrel.agent.port.TaskLog
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineName
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -21,19 +15,16 @@ import kotlinx.coroutines.withTimeoutOrNull
  * cleared in every case (spec 12.6).
  *
  * Before the report, on every path, the run's use goes to the context's recorder (spec 22.8.2; plan 8H, "Changes to the
- * design" 23): in a coroutine of the agent's own scope on [recording], a dispatcher of its own (`Dispatchers.IO`; a test
- * that drives its own time gives its own), awaited in the run's own coroutine at most [RECORD_BOUND_MILLIS], so that a
- * recording that blocks its thread never holds back the report. A recording that fails or passes the bound is logged by
- * its class and changes neither the report nor the end.
+ * design" 23): as one of the app's [recordings], awaited in the run's own coroutine at most [RECORD_BOUND_MILLIS], so that
+ * a recording that blocks its thread never holds back the report. A recording that fails or passes the bound is logged by
+ * its class and changes neither the report nor the end; one that passed the bound is cancelled, and [recordings] counts
+ * it until its write has returned.
  */
 class Agent(
     private val ports: AgentPorts,
     private val settings: AgentSettings,
-    recording: CoroutineDispatcher = Dispatchers.IO,
+    private val recordings: UseRecordings,
 ) {
-    // The recordings of this agent's runs; a recording that never returns keeps only its own thread.
-    private val recordings = CoroutineScope(SupervisorJob() + recording + CoroutineName("kestrel-run-use"))
-
     suspend fun run(task: TaskRequest, report: (TaskReport) -> Unit) {
         val run = TaskRun(ports, settings, task)
         var reported = false
@@ -70,11 +61,11 @@ class Agent(
         report(result)
     }
 
-    // The run's use, built here from the run's own state and recorded on the agent's scope within the bound.
+    // The run's use, built here from the run's own state and recorded among the app's recordings within the bound.
     private suspend fun recordUse(run: TaskRun, result: TaskReport) {
         val failure = try {
             val use = run.use(result)
-            val recording = recordings.async { ports.guidance.uses.record(use) }
+            val recording = recordings.start { ports.guidance.uses.record(use) }
             val done = withTimeoutOrNull(RECORD_BOUND_MILLIS) { recording.await() }
             if (done == null) {
                 recording.cancel()

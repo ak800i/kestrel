@@ -6,6 +6,7 @@ import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.TaskCancellation
 import dev.kestrel.agent.TaskReport
+import dev.kestrel.agent.UseRecordings
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
 import dev.kestrel.agent.goal.GoalLimits
@@ -168,7 +169,7 @@ class GoalRunnerTest {
         drafts: SkillDrafts = drafts(),
     ): GoalRunner {
         val clock = ManualConversationClock({ testScheduler.currentTime })
-        return GoalRunner(environment, screen, HistorySearch(store, { 30 }, clock), clock, report, drafts, Dispatchers.Unconfined)
+        return GoalRunner(environment, screen, HistorySearch(store, { 30 }, clock), clock, report, drafts, UseRecordings(Dispatchers.Unconfined))
     }
 
     // The drafts' one flight per offer in the test's own scope, whose idle waits for them (plan 8H, review I2), with each draft's own log in
@@ -451,7 +452,7 @@ class GoalRunnerTest {
         }
         val clock = ManualConversationClock({ testScheduler.currentTime })
         val failures = mutableListOf<String>()
-        val runner = GoalRunner(failing, FakeScreenTurn { false }, HistorySearch(ArchivedConversationStore(MemoryArchive(), backgroundScope) {}, { 30 }, clock), clock, { what, _ -> failures += what }, drafts(), Dispatchers.Unconfined)
+        val runner = GoalRunner(failing, FakeScreenTurn { false }, HistorySearch(ArchivedConversationStore(MemoryArchive(), backgroundScope) {}, { 30 }, clock), clock, { what, _ -> failures += what }, drafts(), UseRecordings(Dispatchers.Unconfined))
 
         runner.run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), FakeOwner())
         advanceUntilIdle()

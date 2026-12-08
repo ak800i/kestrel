@@ -8,6 +8,7 @@ import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
+import dev.kestrel.agent.UseRecordings
 import dev.kestrel.agent.goal.NoGoal
 import dev.kestrel.agent.goal.NoHistory
 import dev.kestrel.agent.guidance.NoGuidance
@@ -117,7 +118,7 @@ class LookCloserTest {
         )
         var report: TaskReport? = null
 
-        Agent(ports, AgentSettings(datamarking = false)).run(TaskRequest("task-1-0c0ffee0", "Show the details on the test canvas")) { report = it }
+        Agent(ports, AgentSettings(datamarking = false), UseRecordings()).run(TaskRequest("task-1-0c0ffee0", "Show the details on the test canvas")) { report = it }
 
         assertEquals(EndReason.FAILED_BY_MODEL, report?.end)
         // Step 1: OCR's lines are in the observation.

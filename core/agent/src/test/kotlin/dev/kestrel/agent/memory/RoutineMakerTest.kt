@@ -7,6 +7,7 @@ import dev.kestrel.agent.Harness
 import dev.kestrel.agent.Screens
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
+import dev.kestrel.agent.UseRecordings
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.Learning
 import dev.kestrel.agent.guidance.NoLearning
@@ -339,7 +340,7 @@ class RoutineMakerTest {
 
         val unlearned = sending(notes = true)
         val reports = mutableListOf<TaskReport>()
-        Agent(unlearned.ports.withGuidance(NotLearning(unlearned.guidance)), unlearned.settings, Dispatchers.Unconfined)
+        Agent(unlearned.ports.withGuidance(NotLearning(unlearned.guidance)), unlearned.settings, UseRecordings(Dispatchers.Unconfined))
             .run(TaskRequest(Harness.ID, "Send Ana a message that I'm late")) { reports += it }
 
         assertEquals(EndReason.FINISHED, reports.single().end)

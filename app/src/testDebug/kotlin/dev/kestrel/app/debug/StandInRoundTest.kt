@@ -4,6 +4,7 @@ import dev.kestrel.agent.Agent
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
+import dev.kestrel.agent.UseRecordings
 import dev.kestrel.agent.goal.NoGoal
 import dev.kestrel.agent.goal.NoHistory
 import dev.kestrel.agent.guidance.CustomizationContext
@@ -50,7 +51,7 @@ class StandInRoundTest {
         // Plan 6C's whole-plan review, Minor 2: its rounds mark untrusted text as Kestrel's default says.
         assertEquals(AdvancedSettings.DATAMARKING_DEFAULT, setup.settings.datamarking)
         var report: TaskReport? = null
-        Agent(setup.ports, setup.settings, Dispatchers.Unconfined).run(TaskRequest(setup.taskId, "Read me the news")) { report = it }
+        Agent(setup.ports, setup.settings, UseRecordings(Dispatchers.Unconfined)).run(TaskRequest(setup.taskId, "Read me the news")) { report = it }
 
         val ended = report!!
         assertEquals(EndReason.FINISHED, ended.end)
@@ -69,7 +70,7 @@ class StandInRoundTest {
 
         val setup = standIn.prepare(RoundStart(1, emptyMap(), owner, NoGoal, NoHistory, ModelChoice.Auto, RoundGuidance.PinFirst)) as RoundSetup.Ready
         var report: TaskReport? = null
-        Agent(setup.ports, setup.settings, Dispatchers.Unconfined).run(TaskRequest(setup.taskId, "Pay the bill")) { report = it }
+        Agent(setup.ports, setup.settings, UseRecordings(Dispatchers.Unconfined)).run(TaskRequest(setup.taskId, "Pay the bill")) { report = it }
 
         assertEquals(listOf(HandOverKind.PAYMENT), owner.handOvers.map { it.kind })
         assertEquals(EndReason.FINISHED, report!!.end)

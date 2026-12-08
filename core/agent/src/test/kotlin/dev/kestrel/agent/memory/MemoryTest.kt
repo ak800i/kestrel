@@ -8,6 +8,7 @@ import dev.kestrel.agent.Harness
 import dev.kestrel.agent.Screens
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
+import dev.kestrel.agent.UseRecordings
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.Applies
 import dev.kestrel.agent.guidance.DraftStaging
@@ -612,7 +613,7 @@ class MemoryTest {
             history,
             guidance,
         )
-        Agent(ports, settings, Dispatchers.Unconfined).run(TaskRequest(Harness.ID, text, emptySet())) { reports += it }
+        Agent(ports, settings, UseRecordings(Dispatchers.Unconfined)).run(TaskRequest(Harness.ID, text, emptySet())) { reports += it }
         return reports.single()
     }
 }

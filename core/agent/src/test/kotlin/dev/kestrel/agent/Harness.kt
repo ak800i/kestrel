@@ -51,7 +51,7 @@ class Harness(
     val reports = mutableListOf<TaskReport>()
 
     // The run's use is recorded in the test's own thread, so that the test's time decides alone when the run ends.
-    val agent: Agent get() = Agent(ports, settings, Dispatchers.Unconfined)
+    val agent: Agent get() = Agent(ports, settings, UseRecordings(Dispatchers.Unconfined))
 
     /** The ports of this harness's fakes. */
     val ports: AgentPorts get() = AgentPorts(

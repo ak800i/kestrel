@@ -38,6 +38,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -394,7 +395,7 @@ class RunUseTest {
         harness.guidance.uses.onRecord = { check(held.await(HELD_SECONDS, TimeUnit.SECONDS)) { "The recording held the run's own thread" } }
         try {
             val reports = mutableListOf<TaskReport>()
-            Agent(harness.ports, harness.settings, Dispatchers.IO).run(TaskRequest(Harness.ID, "Open Ana's chat")) { reports += it }
+            Agent(harness.ports, harness.settings, UseRecordings(Dispatchers.IO)).run(TaskRequest(Harness.ID, "Open Ana's chat")) { reports += it }
 
             assertEquals(EndReason.FAILED_BY_MODEL, reports.single().end)
             assertEquals(Agent.RECORD_BOUND_MILLIS, testScheduler.currentTime)
@@ -420,7 +421,7 @@ class RunUseTest {
         }
         val reports = mutableListOf<TaskReport>()
 
-        Agent(harness.ports, harness.settings, StandardTestDispatcher(testScheduler)).run(TaskRequest(Harness.ID, "Open Ana's chat")) { reports += it }
+        Agent(harness.ports, harness.settings, UseRecordings(StandardTestDispatcher(testScheduler))).run(TaskRequest(Harness.ID, "Open Ana's chat")) { reports += it }
         runCurrent()
 
         assertEquals(EndReason.FAILED_BY_MODEL, reports.single().end)
@@ -428,6 +429,30 @@ class RunUseTest {
         assertTrue(cancelled)
         assertTrue(harness.guidance.uses.recorded.isEmpty())
         assertEquals(listOf("uses: ${Agent.TIMED_OUT}"), harness.log.texts(TaskLog.Kind.ERROR))
+    }
+
+    // 17. A recording that blocks its thread past the bound, as the store's write in its transaction does, is cancelled at
+    // the bound but goes on until its write returns, and the app's recordings count it until then (gate 8H-3), so that the
+    // device tests' OwnerStoreGuard does not put the owner's rows back while the write still runs.
+    @Test
+    fun aRecordingThatBlocksPastTheBoundRunsUntilItsWriteReturns() = runTest {
+        val harness = Harness(Screens.chats(), listOf(fail))
+        val held = CountDownLatch(1)
+        harness.guidance.uses.onRecord = { check(held.await(HELD_SECONDS, TimeUnit.SECONDS)) { "The recording held the run's own thread" } }
+        val recordings = UseRecordings(Dispatchers.IO)
+        val reports = mutableListOf<TaskReport>()
+        try {
+            Agent(harness.ports, harness.settings, recordings).run(TaskRequest(Harness.ID, "Open Ana's chat")) { reports += it }
+
+            assertEquals(EndReason.FAILED_BY_MODEL, reports.single().end)
+            assertEquals(listOf("uses: ${Agent.TIMED_OUT}"), harness.log.texts(TaskLog.Kind.ERROR))
+            assertTrue(recordings.running)
+        } finally {
+            held.countDown()
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HELD_SECONDS)
+        while (recordings.running && System.nanoTime() < deadline) Thread.sleep(10)
+        assertFalse(recordings.running)
     }
 
     private companion object {

@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import dev.kestrel.agent.UseRecordings
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.MemoryKeys
@@ -717,8 +718,14 @@ class AppGraph(context: Context) {
         PastConversations(conversationStore, conversationSearch, conversations, { conversationSettings.value.keptDays }, AndroidConversationClock, reportFailure)
     }
 
+    /**
+     * The recordings of the runs' uses, which every round's agent starts (plan 8H, "Changes to the design" 23), counted
+     * until each write has returned, also after its run stopped waiting for it (gate 8H-3).
+     */
+    internal val useRecordings = UseRecordings()
+
     private val goalRunner: GoalRunner by lazy {
-        GoalRunner(goalEnvironment, screenTurns, conversationSearch, AndroidConversationClock, reportFailure, skillDrafts)
+        GoalRunner(goalEnvironment, screenTurns, conversationSearch, AndroidConversationClock, reportFailure, skillDrafts, useRecordings)
     }
 
     /**

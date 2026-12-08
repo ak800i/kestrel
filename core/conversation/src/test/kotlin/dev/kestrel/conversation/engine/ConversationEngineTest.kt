@@ -4,6 +4,7 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.OwnerLines
 import dev.kestrel.agent.TaskRequest
+import dev.kestrel.agent.UseRecordings
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
 import dev.kestrel.agent.goal.GoalLimits
@@ -150,7 +151,7 @@ class ConversationEngineTest {
         engineScope: CoroutineScope = backgroundScope,
     ): ConversationEngine {
         val search = HistorySearch(store, { settings.value.keptDays }, clock)
-        val goals = GoalRunner(environment, screen, search, clock, { _, error -> throw error }, SkillDrafts(backgroundScope, { FakeLog() }, {}) { _, error -> throw error }, Dispatchers.Unconfined)
+        val goals = GoalRunner(environment, screen, search, clock, { _, error -> throw error }, SkillDrafts(backgroundScope, { FakeLog() }, {}) { _, error -> throw error }, UseRecordings(Dispatchers.Unconfined))
         val local = LocalRequests({ environment.guidance.writes }, store, search, goals::saveRoutine, clock) { _, error -> throw error }
         val engine = ConversationEngine(
             engineScope, store, transcript, goals, local, mapOf(InputChannel.VOICE to voice, InputChannel.TEXT to text), { PermissionEnd.GRANTED },
