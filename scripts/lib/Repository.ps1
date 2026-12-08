@@ -13,12 +13,21 @@ function Get-RepositoryRoot {
 # Runs the repository's Gradle wrapper with --console=plain and the arguments, in the repository's root folder, so that
 # Gradle builds this repository's project. It is the scripts' one way to Gradle (scripts\gradle.ps1, connected-test.ps1
 # and install.ps1 run Gradle only through it). It stands in for the wrapper itself: Gradle's output is its output, and
-# $LASTEXITCODE is Gradle's exit code. The caller's current folder is put back afterwards. A call that names a task waits
-# first, while two emulators run, until this computer has the room of a Gradle run beside them, and throws when it does
-# not get it in time (Wait-GradleMemory in scripts\lib\EmulatorCapacity.ps1); a call without a task, such as --stop, does
-# not wait.
+# $LASTEXITCODE is Gradle's exit code. The caller's current folder is put back afterwards. A call that names a task runs,
+# while two emulators run, under the lock of the Gradle runs, after waiting until this computer has the room of a Gradle
+# run beside them, and throws when it does not get the lock or the room in time (Invoke-GradleRunGuard and
+# Wait-GradleMemory in scripts\lib\EmulatorCapacity.ps1); a call without a task, such as --stop, does not wait.
 function Invoke-RepositoryGradle([string[]]$Arguments) {
-    if (Test-GradleArgumentsNameTask -Arguments $Arguments) { Wait-GradleMemory }
+    if (Test-GradleArgumentsNameTask -Arguments $Arguments) {
+        Invoke-GradleRunGuard -Run { Invoke-RepositoryWrapper $Arguments }
+    } else {
+        Invoke-RepositoryWrapper $Arguments
+    }
+}
+
+# Runs the repository's Gradle wrapper with --console=plain and the arguments, in the repository's root folder, and puts
+# the caller's current folder back afterwards (Invoke-RepositoryGradle).
+function Invoke-RepositoryWrapper([string[]]$Arguments) {
     $root = Get-RepositoryRoot
     Push-Location -LiteralPath $root
     try {

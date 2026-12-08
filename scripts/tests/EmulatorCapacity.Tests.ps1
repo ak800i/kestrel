@@ -426,3 +426,88 @@ Describe 'Read-ReusableGradleRoom' {
         Should -Invoke Get-JavaProcesses -Times 0 -Exactly
     }
 }
+
+# Gate 8H-3's review, Important 3: two runs that waited at once would both count the same free memory and the same idle
+# daemon, which only one of them takes.
+Describe 'Invoke-GradleRunGuard' {
+    BeforeAll {
+        # A lock of the tests' own, so that no Gradle run of this computer waits for them, nor they for one.
+        $GradleRunLockName = "Local\KestrelGradleRunTest-$([guid]::NewGuid().ToString('N'))"
+        $GradleRunLockSliceSeconds = 1
+        # Runs a PowerShell that takes the tests' lock, writes a file, holds the lock $Seconds, then writes $Released and
+        # gives the lock back; returns its process once it holds the lock.
+        function Start-RunLockHolder([int]$Seconds, [string]$Released) {
+            $ready = Join-Path $TestDrive "held-$([guid]::NewGuid().ToString('N'))"
+            $script = "`$m = [System.Threading.Mutex]::new(`$false, '$GradleRunLockName'); `$null = `$m.WaitOne(); " +
+                "[IO.File]::WriteAllText('$ready', 'held'); Start-Sleep -Seconds $Seconds; [IO.File]::WriteAllText('$Released', 'released'); `$m.ReleaseMutex()"
+            $holder = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile', '-Command', $script -WindowStyle Hidden -PassThru
+            $deadline = (Get-Date).AddSeconds(30)
+            while (-not (Test-Path -LiteralPath $ready) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+            if (-not (Test-Path -LiteralPath $ready)) { throw 'The lock holder did not take the lock within 30 s.' }
+            $holder
+        }
+        # Whether another process can take the tests' lock at once, so that no one holds it.
+        function Test-RunLockFree {
+            $script = "`$m = [System.Threading.Mutex]::new(`$false, '$GradleRunLockName'); if (`$m.WaitOne(0)) { `$m.ReleaseMutex(); 'free' } else { 'held' }"
+            (& powershell.exe -NoProfile -Command $script) -eq 'free'
+        }
+    }
+
+    BeforeEach {
+        $GradleMemoryWaitMinutes = 30
+        $steps = [System.Collections.Generic.List[string]]::new()
+        Mock Get-RunningEmulatorAvds { @('kestrel-api37', 'kestrel-api37b') }
+        Mock Wait-GradleMemory { $steps.Add("room free=$(Test-RunLockFree)") }
+        Mock Write-RunProgress {}
+    }
+
+    It 'runs at once, without the lock and without waiting, while fewer than two emulators run' {
+        Mock Get-RunningEmulatorAvds { @('kestrel-api37') }
+
+        Invoke-GradleRunGuard -Run { $steps.Add("run free=$(Test-RunLockFree)"); 'ran' } | Should -BeExactly 'ran'
+
+        @($steps) | Should -Be @('run free=True')
+    }
+
+    It 'waits for the room and runs Gradle under the lock beside two emulators, and gives the lock back when the run ends, also when it fails' {
+        # A handle of the test's own keeps the lock's object, which Windows would destroy with the guard's last handle, so
+        # that only the guard's release frees it.
+        $kept = [System.Threading.Mutex]::new($false, $GradleRunLockName)
+        try {
+            Invoke-GradleRunGuard -Run { $steps.Add("run free=$(Test-RunLockFree)") }
+            Test-RunLockFree | Should -BeTrue
+            { Invoke-GradleRunGuard -Run { throw 'Gradle failed' } } | Should -Throw 'Gradle failed'
+            Test-RunLockFree | Should -BeTrue
+        } finally {
+            $kept.Dispose()
+        }
+
+        @($steps) | Should -Be @('room free=False', 'run free=False', 'room free=False')
+    }
+
+    It 'lets a second run wait until the first run has given the lock back, then reads the room and runs' {
+        $released = Join-Path $TestDrive "released-$([guid]::NewGuid().ToString('N'))"
+        $holder = Start-RunLockHolder -Seconds 3 -Released $released
+        try {
+            Invoke-GradleRunGuard -Run { $steps.Add("run after the release=$(Test-Path -LiteralPath $released)") }
+        } finally {
+            $holder.WaitForExit(30000) | Out-Null
+        }
+
+        @($steps) | Should -Be @('room free=False', 'run after the release=True')
+        Should -Invoke Write-RunProgress -ParameterFilter { $Text -ceq 'Gradle waits beside kestrel-api37 and kestrel-api37b until another Gradle run of the scripts has ended' }
+    }
+
+    It 'refuses, without reading the room or running, when another run holds the lock beyond the limit' {
+        $GradleMemoryWaitMinutes = 0.05
+        $released = Join-Path $TestDrive "released-$([guid]::NewGuid().ToString('N'))"
+        $holder = Start-RunLockHolder -Seconds 20 -Released $released
+        try {
+            { Invoke-GradleRunGuard -Run { $steps.Add('run') } } |
+                Should -Throw "Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: another Gradle run of the scripts beside two emulators held the lock $GradleRunLockName for 0.05 minutes*"
+        } finally {
+            Stop-Process -Id $holder.Id -ErrorAction SilentlyContinue
+        }
+        @($steps) | Should -BeNullOrEmpty
+    }
+}

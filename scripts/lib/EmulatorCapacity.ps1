@@ -345,3 +345,56 @@ function Wait-GradleMemory {
         Start-Sleep -Seconds $GradleMemorySliceSeconds
     }
 }
+
+# The lock of the Gradle runs of the scripts beside two emulators: a named mutex, which Windows frees when the process
+# that holds it ends, as the lock of the emulator starts is (Use-EmulatorStartLock).
+$GradleRunLockName = 'Global\KestrelGradleRun'
+# How often a run that waits for the lock says so, and checks the deadline.
+$GradleRunLockSliceSeconds = 30
+
+# Runs $Run, the start of a Gradle run (Invoke-RepositoryGradle in scripts\lib\Repository.ps1, the one way of the scripts
+# to Gradle), and returns what it returns. While fewer than two emulators run, it runs at once. Otherwise it takes the lock
+# of the Gradle runs ($GradleRunLockName), waits for the room of a Gradle run (Wait-GradleMemory), runs $Run and gives the
+# lock back when $Run has ended, however it ends: two runs that waited at once would both count the same free memory and
+# the same idle daemon, which only one of them takes (gate 8H-3's review). It holds the lock for the whole run, not only
+# until the run's daemon is busy, because that daemon holds its memory until the run ends: a second run beside two
+# emulators needs room of its own anyway, which its wait reads once the first has ended, and the moment at which a
+# daemon takes a build cannot be read without starting Gradle apart from its output. It waits for the lock at most
+# $GradleMemoryWaitMinutes and throws then.
+function Invoke-GradleRunGuard([scriptblock]$Run) {
+    $deadline = [DateTime]::UtcNow.AddMinutes($GradleMemoryWaitMinutes)
+    $running = @(Get-RunningEmulatorAvds)
+    if ($running.Count -lt 2) { return (& $Run) }
+    $beside = "beside $($running -join ' and ')"
+    $runLock = [System.Threading.Mutex]::new($false, $GradleRunLockName)
+    try {
+        if (-not (Wait-GradleRunLock -Mutex $runLock -Deadline $deadline -Beside $beside)) {
+            throw ("Refusing to start Gradle ${beside}: another Gradle run of the scripts beside two emulators held the lock $GradleRunLockName for " +
+                "$GradleMemoryWaitMinutes minutes. Wait until it has ended, or close one emulator with scripts\stop-emulator.ps1 (docs\testing.md, the test AVDs).")
+        }
+        try {
+            Wait-GradleMemory
+            & $Run
+        } finally {
+            $runLock.ReleaseMutex()
+        }
+    } finally {
+        $runLock.Dispose()
+    }
+}
+
+# Waits until $Deadline (UTC) for $Mutex, the lock of the Gradle runs, and returns whether it got it, saying beside which
+# emulators ($Beside) it waits (Write-RunProgress). A lock whose holder ended without giving it back is free (an
+# AbandonedMutexException hands it over).
+function Wait-GradleRunLock([System.Threading.Mutex]$Mutex, [DateTime]$Deadline, [string]$Beside) {
+    while ($true) {
+        $left = [int][math]::Max(0, ($Deadline - [DateTime]::UtcNow).TotalMilliseconds)
+        try {
+            if ($Mutex.WaitOne([math]::Min($left, $GradleRunLockSliceSeconds * 1000))) { return $true }
+        } catch [System.Threading.AbandonedMutexException] {
+            return $true
+        }
+        if ([DateTime]::UtcNow -ge $Deadline) { return $false }
+        Write-RunProgress "Gradle waits $Beside until another Gradle run of the scripts has ended"
+    }
+}

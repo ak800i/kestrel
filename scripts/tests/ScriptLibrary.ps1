@@ -26,5 +26,7 @@ function Set-FakeHostRoom([string]$Root) {
         'function Read-HostMemory { $lines = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot ''..\..\fake-memory.txt'')); [pscustomobject]@{ AvailableMB = [int]$lines[0]; CommitLimitMB = 73000; CommitHeadroomMB = [int]$lines[1] } }'
         'function Read-ReusableGradleRoom { $file = Join-Path $PSScriptRoot ''..\..\fake-gradle-room.txt''; $lines = if (Test-Path -LiteralPath $file) { @(Get-Content -LiteralPath $file) } else { @(0, 0) }; [pscustomobject]@{ MemoryMB = [int]$lines[0]; CommitMB = [int]$lines[1]; Daemons = $(if ([int]$lines[0]) { 2 } else { 0 }) } }'
         '$GradleMemoryWaitMinutes = 0'
+        # A lock of the copy's own, so that its runs never wait for a Gradle run of this computer.
+        "`$GradleRunLockName = 'Local\KestrelGradleRunTest-$([guid]::NewGuid().ToString('N'))'"
     )
 }
