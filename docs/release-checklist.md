@@ -24,8 +24,7 @@ Run every command from the repository's root in PowerShell 7. Once per release, 
 ~~~powershell
 . scripts\lib\Kestrel.ps1; . scripts\lib\Session.ps1; . scripts\lib\DeviceGuard.ps1; Use-KestrelToolchain; $adb = Get-Adb
 $serial = scripts\start-emulator.ps1
-if (-not (Test-KestrelAvdAnswer @(& $adb -s $serial emu avd name))) { Write-Error "$serial is not kestrel-api37" -ErrorAction Stop }
-Assert-TestDevice -Serial $serial
+Assert-TestDevice -Serial $serial; if (-not (Test-OwnerAvdDevice -Serial $serial)) { Write-Error "$serial is not kestrel-api37" -ErrorAction Stop }
 "window: $(Get-EmulatorWindowType $serial)"
 $owner = Get-OwnerDataState -Serial $serial; Format-OwnerDataState $owner $serial
 if (-not $owner.Profiles -or $owner.Profiles.Profile -ne 'copilot' -or $owner.Profiles.Credential -ne 'present') { Write-Error "kestrel-api37 does not show the owner's Copilot profile with its credential" -ErrorAction Stop }
@@ -44,7 +43,7 @@ In each PowerShell window of steps 3 to 12, paste these helpers first, with the 
 ~~~powershell
 . scripts\lib\Kestrel.ps1; . scripts\lib\Session.ps1; . scripts\lib\DeviceGuard.ps1; . scripts\lib\Oracle.ps1; Use-KestrelToolchain; $adb = Get-Adb
 $serial = '<the serial of kestrel-api37>'; $a71 = 'R58N66RVD7Z'; $owner = Import-Clixml eval-results\release-owner-data.xml; $store = Get-Content eval-results\release-owner-store.txt -Raw
-function Emulator { if (-not (Test-KestrelAvdAnswer @(& $adb -s $serial emu avd name))) { Write-Error "$serial is not kestrel-api37" -ErrorAction Stop }; Assert-TestDevice -Serial $serial }
+function Emulator { Assert-TestDevice -Serial $serial; if (-not (Test-OwnerAvdDevice -Serial $serial)) { Write-Error "$serial is not kestrel-api37" -ErrorAction Stop } }
 function OwnerData { Emulator; $changes = @(Compare-OwnerData -Serial $serial -Before $owner -During 'the release checklist'); if ($changes.Count) { $changes; Write-Error "The owner's data on kestrel-api37 changed or could not be read: stop the release and tell the owner" -ErrorAction Stop }; if ("$(Hook $serial 'customization-eval' @('-Do', 'owner-check'))".Trim() -cne $store.Trim()) { Write-Error "The owner's store of customizations, his memory or his folder on kestrel-api37 changed or could not be read: stop the release and tell the owner" -ErrorAction Stop }; "owner data: as before ($(Format-OwnerDataState $owner $serial); store as before)" }
 function Hook([string]$on, [string]$command, [string[]]$rest = @()) { pwsh -NoProfile -File scripts\hook.ps1 -Serial $on -Command $command @rest }
 function Mode([string]$on) { [regex]::Match("$(Hook $on 'voice-state')", 'mode=(\w+)').Groups[1].Value }
