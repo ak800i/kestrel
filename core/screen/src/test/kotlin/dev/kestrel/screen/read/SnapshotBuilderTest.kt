@@ -322,9 +322,9 @@ class SnapshotBuilderTest {
     fun aWindowListWithoutAnActiveWindowWasGivenBetweenTwoScreens() {
         // What kestrel-api37b listed after a tap that opened an activity: only the status bar, and nothing active.
         val statusBar = FakeWindow(FakeNode(text = "9:41"), id = 1, kind = WindowKind.SYSTEM, active = false, focused = false)
-        val app = FakeWindow(FakeNode(text = "SEND"), id = 2, layer = 1)
+        val app = FakeWindow(FakeNode(text = "SEND"), id = 2, layer = 1, active = true)
         // SystemUI's notification shade covers every app window and is the active one.
-        val shade = FakeWindow(FakeNode(text = "Notifications"), id = 3, kind = WindowKind.SYSTEM, layer = 2)
+        val shade = FakeWindow(FakeNode(text = "Notifications"), id = 3, kind = WindowKind.SYSTEM, layer = 2, active = true)
 
         assertTrue(build(statusBar).let { LiveSnapshot(it.snapshot, it.nodes, it.anchors) }.betweenScreens)
         assertFalse(build(statusBar, app).let { LiveSnapshot(it.snapshot, it.nodes, it.anchors) }.betweenScreens)
