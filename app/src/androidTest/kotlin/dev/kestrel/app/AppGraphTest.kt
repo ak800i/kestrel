@@ -4,6 +4,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.customization.LegacyKeys
 import dev.kestrel.conversation.model.ConversationId
+import dev.kestrel.customization.conversion.ConversionDomain
+import dev.kestrel.customization.conversion.RoutineScreensRepair
 import dev.kestrel.privacy.db.KestrelDatabase
 import dev.kestrel.privacy.logs.NetworkOutcome
 import dev.kestrel.privacy.network.BlockedRequestException
@@ -228,7 +230,8 @@ class AppGraphTest {
     }
 
     // Plan 8E, and plan 8F's routines: the start converted the owner's memory before the restore: the three domains are
-    // marked, and no old key is left.
+    // marked, and so is the one-time repair of the routines' screens that runs after them (RoutineScreensRepair), and no
+    // old key is left.
     @Test
     fun theStartConvertedTheOwnersMemory() = runBlocking {
         // KestrelApplication's start runs the conversion and then the restore in one coroutine, so once the restore has
@@ -237,7 +240,10 @@ class AppGraphTest {
         // Strict reads, which never repair: a marker or a key that fails its check is reported, never deleted by this check.
         val markers = graph.settings.read(SettingKeys.CUSTOMIZATION_CONVERTED)
         assertTrue(markers is StoredSetting.Value)
-        assertEquals(setOf("facts", "route-notes", "routines"), (markers as StoredSetting.Value).value.map { it.domain }.toSet())
+        assertEquals(
+            ConversionDomain.entries.map { it.wire }.toSet() + RoutineScreensRepair.WIRE,
+            (markers as StoredSetting.Value).value.map { it.domain }.toSet(),
+        )
         assertEquals(StoredSetting.Absent, graph.settings.read(LegacyKeys.FACTS))
         assertEquals(StoredSetting.Absent, graph.settings.read(LegacyKeys.ROUTE_NOTES))
         assertEquals(StoredSetting.Absent, graph.settings.read(LegacyKeys.ROUTINES))
