@@ -108,6 +108,8 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
 
             override fun betweenScreens(value: LiveSnapshot) = value.betweenScreens
 
+            override suspend fun screenListed() = withContext(Dispatchers.IO) { reader.screenListed() }
+
             override fun forget() = reader.forget()
         },
     ) {

@@ -49,7 +49,10 @@ object ScreenTree {
      * which are never in a snapshot, never take the focus. The snapshots wait for a screen within their check's limit; a
      * snapshot that still shows none after it is no screen that a routine records (section 11.9).
      */
-    fun betweenScreens(snapshot: ScreenSnapshot): Boolean = snapshot.windows.none { it.active }
+    fun betweenScreens(snapshot: ScreenSnapshot): Boolean = betweenScreens(snapshot.windows.map { it.active })
+
+    /** The same rule over the windows' active states alone, as Android's window list gives them without their trees. */
+    fun betweenScreens(active: List<Boolean>): Boolean = active.none { it }
 
     /**
      * The part of [window] that the app can use: its bounds with the bottom raised to the top of a keyboard that covers its

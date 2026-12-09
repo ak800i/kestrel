@@ -32,6 +32,12 @@ interface PlaceCheck<T> {
      */
     fun betweenScreens(value: T): Boolean
 
+    /**
+     * Whether Android's window list shows a screen now, by the same rule as [betweenScreens], read from the windows' active
+     * states alone, without their trees, so that waiting for the new screen costs no build.
+     */
+    suspend fun screenListed(): Boolean
+
     /** Drops what earlier reads cached, so that the next snapshot reads the windows anew. */
     fun forget()
 }
@@ -47,9 +53,10 @@ interface PlaceCheck<T> {
  * ([PlaceCheck.mayBeMidway]) counts as in place only once it has had no event that may have moved it for
  * [ScreenChangeTracker.TRANSITION_STEP_MILLIS], and it is read again every [ScreenChangeTracker.SETTLE_CHECK_MILLIS]
  * until then; a window where Android rests an app's window counts as in place as soon as one read finds it there. A
- * snapshot that Android's window list gave between two screens ([PlaceCheck.betweenScreens]) is no screen at all: it is
- * built again every [ScreenChangeTracker.SETTLE_CHECK_MILLIS] until the list shows the new screen, with or without a
- * recent window event, because such a transition need not send one. The
+ * snapshot that Android's window list gave between two screens ([PlaceCheck.betweenScreens]) is no screen at all: only
+ * the window list is read again every [ScreenChangeTracker.SETTLE_CHECK_MILLIS] ([PlaceCheck.screenListed]), with or
+ * without a recent window event, because such a transition need not send one, and the snapshot is built again once the
+ * list shows a screen, or at the limit. The
  * checks of one call end [ScreenChangeTracker.SETTLE_MAX_MILLIS] after its first snapshot, however many events come
  * meanwhile, and the newest snapshot then counts; a build or a check that is under way at that time ends first, so one
  * call can take that long plus one build.
@@ -90,7 +97,11 @@ class SnapshotCache<T : Any>(
                     val between = places.betweenScreens(value)
                     if (!between && tracker.movingWindows().isEmpty()) break
                     delay(wait)
-                    if (!between) {
+                    wait = ScreenChangeTracker.SETTLE_CHECK_MILLIS
+                    if (between) {
+                        // Only the window list until it shows a screen; then, or at the limit, the snapshot once more.
+                        if (tracker.now() < until && !places.screenListed()) continue
+                    } else {
                         val moving = tracker.movingWindows()
                         if (moving.isEmpty()) break
                         if (places.inPlace(value, moving)) {
@@ -103,10 +114,9 @@ class SnapshotCache<T : Any>(
                             wait = minOf(ScreenChangeTracker.SETTLE_CHECK_MILLIS, held)
                             continue
                         }
+                        // At the deadline, the newest snapshot counts.
+                        if (tracker.now() >= until) break
                     }
-                    wait = ScreenChangeTracker.SETTLE_CHECK_MILLIS
-                    // At the deadline, the newest snapshot counts.
-                    if (tracker.now() >= until) break
                     places.forget()
                     version = tracker.version.value
                     invalidated = invalidations.get()

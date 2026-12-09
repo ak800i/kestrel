@@ -218,6 +218,8 @@ class SnapshotCacheTest {
 
             override fun betweenScreens(value: Long): Boolean = false
 
+            override suspend fun screenListed(): Boolean = true
+
             override fun forget() = Unit
         }
     }
@@ -238,6 +240,8 @@ class SnapshotCacheTest {
             override fun mayBeMidway(value: Long, window: Int): Boolean = value != 0L
 
             override fun betweenScreens(value: Long): Boolean = false
+
+            override suspend fun screenListed(): Boolean = true
 
             override fun forget() = Unit
         }
@@ -291,6 +295,8 @@ class SnapshotCacheTest {
             override fun mayBeMidway(value: IntRect, window: Int): Boolean = !PHONE.holds(value)
 
             override fun betweenScreens(value: IntRect): Boolean = false
+
+            override suspend fun screenListed(): Boolean = true
 
             override fun forget() = Unit
         }
@@ -451,9 +457,12 @@ class SnapshotCacheTest {
      * An app's screen that opens another one, as the fixture app's VIEWS does (found on kestrel-api37b, 2026-12-09):
      * from the tap until [shownAfter] after the clock's start, while Android runs the transition, its window list has no
      * active window ([BETWEEN]); then the new screen's window is listed ([SHOWN]). The windows that are listed never move.
+     * [polls] counts the reads of the window list alone.
      */
     private class OpeningScreen(private val clock: () -> Long, private val shownAfter: Long) {
         private val start = clock()
+        var polls = 0
+            private set
 
         fun reported(): String = if (clock() - start < shownAfter) BETWEEN else SHOWN
 
@@ -463,6 +472,8 @@ class SnapshotCacheTest {
             override fun mayBeMidway(value: String, window: Int): Boolean = false
 
             override fun betweenScreens(value: String): Boolean = value == BETWEEN
+
+            override suspend fun screenListed(): Boolean = (reported() == SHOWN).also { polls++ }
 
             override fun forget() = Unit
         }
@@ -483,7 +494,10 @@ class SnapshotCacheTest {
         }
 
         assertEquals(SHOWN, cache.current())
-        assertEquals(BETWEEN, built.first())
+        // While no window is active, only the window list is read, every 100 ms; the tree is built again once, when it
+        // shows the new screen.
+        assertEquals(listOf(BETWEEN, SHOWN), built)
+        assertTrue(screen.polls >= 5)
         assertTrue(testScheduler.currentTime >= 700L)
     }
 
@@ -491,11 +505,14 @@ class SnapshotCacheTest {
     fun aWindowListThatStaysBetweenTwoScreensCountsAtTheLimitOfTheCheck() = runTest {
         val tracker = ScreenChangeTracker { testScheduler.currentTime }
         val screen = OpeningScreen({ testScheduler.currentTime }, shownAfter = Long.MAX_VALUE)
-        val cache = SnapshotCache(tracker, screen.places) { screen.reported() }
+        var builds = 0
+        val cache = SnapshotCache(tracker, screen.places) { screen.reported().also { builds++ } }
         tracker.onScreenChanged()
 
-        // The newest snapshot counts once the check of 1.5 s, counted from the first snapshot, has ended.
+        // The newest snapshot counts once the check of 1.5 s, counted from the first snapshot, has ended: the tree is built
+        // again once, at the limit, and only the window list is read before it.
         assertEquals(BETWEEN, cache.current())
+        assertEquals(2, builds)
         val first = ScreenChangeTracker.SNAPSHOT_QUIET_MILLIS
         assertTrue(testScheduler.currentTime >= first + ScreenChangeTracker.SETTLE_MAX_MILLIS - ScreenChangeTracker.SETTLE_CHECK_MILLIS)
         assertTrue(testScheduler.currentTime <= first + ScreenChangeTracker.SETTLE_MAX_MILLIS)
