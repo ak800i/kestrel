@@ -109,12 +109,22 @@ class ScreenServiceRule : ExternalResource() {
     fun shell(command: String): String = DeviceAutomation.shell(command)
 
     /**
-     * Starts an activity of the fixture app and waits until its [title] is on the screen. The fixture app is
-     * stopped first, because Android would otherwise only bring its existing task to the front.
+     * Starts an activity of the fixture app and waits until its [title] is on the screen and its splash screen is gone
+     * ([StartingWindow]), so that a screenshot shows only the activity: right after a boot of kestrel-api37b, the splash
+     * screen still covered the activity when its tree showed. The fixture app is stopped first, because Android would
+     * otherwise only bring its existing task to the front.
      */
     fun open(activity: String, title: String, extras: String = ""): ScreenElement {
         shell("am start -W -S -n $FIXTURES/.$activity $extras")
-        return runBlocking { awaitElement { it.label == title } }
+        return runBlocking {
+            awaitElement { it.label == title }.also { awaitNoStartingWindow() }
+        }
+    }
+
+    private suspend fun awaitNoStartingWindow() {
+        withTimeoutOrNull(5_000) {
+            while (StartingWindow.listed(shell("dumpsys window windows"), FIXTURES)) delay(50)
+        } ?: throw AssertionError("Android still listed the fixture app's splash screen 5 s after its activity showed")
     }
 
     /** Whether Android's window list has a window with [title], such as "Kestrel numbers". */
