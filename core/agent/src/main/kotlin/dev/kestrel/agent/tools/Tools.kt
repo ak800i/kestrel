@@ -61,6 +61,13 @@ object Tools {
     val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER)
 
     /**
+     * The tools that act on the screen in an app's window, on an element or the screen before them: a routine's step of one
+     * of them replays only on its recorded screen (section 11.9), and the run counts its app as one that it acted in (plan
+     * 8H, "Changes to the design" 8). Opening an app, a link or a settings page, going home and waiting act in none.
+     */
+    val ON_SCREEN: Set<String> = WITH_CATEGORY + BACK
+
+    /**
      * The tools that act on the screen: a step of one of them that ran without failing may mark a checklist item done
      * (design 7.2 of sub-project 7). `wait` and `look_closer` only look, and the dialogue tools only talk.
      */

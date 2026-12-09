@@ -1,5 +1,6 @@
 package dev.kestrel.agent.memory
 
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.screen.model.Signature
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -53,6 +54,31 @@ data class Routine(
 ) {
     override fun toString(): String =
         "Routine(nameLength=${name.length}, phrasings=${phrasings.size}, slots=${slots.size}, steps=${steps.size})"
+
+    /**
+     * Whether step [index] recorded Android's window list between two screens as its screen after it (design spec, section
+     * 9.2): the step acts on the screen of an app ([Tools.ON_SCREEN], with a screen before it that shows an app), and its
+     * screen after it shows no app. Kestrel's snapshots gave that list as the screen after a tap that opened another
+     * activity, until 1.2.0, and 1.1.0's did too. The shade and the keyguard are real screens without an app, but no step
+     * on an app's screen reaches them, and a step that starts on them, or a step that acts on no screen, is not this.
+     */
+    fun recordedBetweenScreens(index: Int): Boolean {
+        val step = steps.getOrNull(index) ?: return false
+        return step.tool in Tools.ON_SCREEN && step.before?.packageName != null && step.after != null && step.after.packageName == null
+    }
+
+    /**
+     * This routine without what its steps recorded between two screens ([recordedBetweenScreens]): such a step's screen
+     * after it, and the next step's screen before it when it is the same list; nothing else of the routine changes. Its
+     * replay then checks no screen there (spec 11.9).
+     */
+    fun withoutScreensBetween(): Routine = copy(
+        steps = steps.mapIndexed { index, step ->
+            val between = recordedBetweenScreens(index)
+            val afterBetween = index > 0 && recordedBetweenScreens(index - 1) && step.before == steps[index - 1].after
+            step.copy(before = if (afterBetween) null else step.before, after = if (between) null else step.after)
+        },
+    )
 }
 
 /**

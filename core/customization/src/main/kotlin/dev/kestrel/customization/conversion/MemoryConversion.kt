@@ -1,7 +1,6 @@
 package dev.kestrel.customization.conversion
 
 import dev.kestrel.agent.memory.RoutePath
-import dev.kestrel.agent.memory.Routine
 import dev.kestrel.customization.format.InstructionsFormat
 import dev.kestrel.customization.format.InstructionsRead
 import dev.kestrel.customization.format.Layout
@@ -30,7 +29,6 @@ import dev.kestrel.customization.store.StoreWrite
 import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UsageReadOnce
 import dev.kestrel.customization.store.UsageRow
-import dev.kestrel.screen.model.Signature
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -209,8 +207,9 @@ class MemoryConversion(
         for (routine in routines) {
             val slug = SkillNames.slug(routine.name, taken)
             taken += slug
-            // Plan 8H: 1.1.0's routines were saved by the owner's "save that as", so they are his.
-            write.commit(null, Layout.routinePath(slug), RoutineFormat.write(recordedScreens(routine)), origin, Privacy.PRIVATE, LineOrigin.OWNER)
+            // Plan 8H: 1.1.0's routines were saved by the owner's "save that as", so they are his. 1.1.0 recorded Android's window
+            // list between two screens as a step's screen, which no replay finds again: the routine converts without it.
+            write.commit(null, Layout.routinePath(slug), RoutineFormat.write(routine.withoutScreensBetween()), origin, Privacy.PRIVATE, LineOrigin.OWNER)
         }
         if (signatures.isNotEmpty()) {
             val earlier = tables.usage(UsageIds.ROUTINE_SIGNATURES)?.payload?.let(RowCodec::signatures)?.counts.orEmpty()
@@ -220,16 +219,6 @@ class MemoryConversion(
         legacy.deleteRoutines()
         return converted(legacy, ConversionDomain.ROUTINES, ConversionCounts.ROUTINES to routines.size, ConversionCounts.SIGNATURES to signatures.size)
     }
-
-    // Spec 22.5.6 and 9.2: 1.1.0's snapshots could give Android's window list between two screens, after a tap that opened
-    // an activity, as a screen without an app, and its routines recorded that as a step's screen before or after it. Such a
-    // signature records no screen that a replay could find again, so the converted step keeps none; the agent's tools reach
-    // no screen without an app. Every other field of the routine converts as it was.
-    private fun recordedScreens(routine: Routine): Routine = routine.copy(
-        steps = routine.steps.map { step -> step.copy(before = step.before?.takeIf(::showsApp), after = step.after?.takeIf(::showsApp)) },
-    )
-
-    private fun showsApp(signature: Signature): Boolean = signature.packageName != null
 
     // The text of the owner's app file when Kestrel can use it: text, and an instructions file that it reads.
     private fun usableText(write: StoreWrite, item: Item): String? {

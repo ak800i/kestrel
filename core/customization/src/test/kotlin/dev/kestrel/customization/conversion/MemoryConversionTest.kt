@@ -473,23 +473,24 @@ class MemoryConversionTest {
     }
 
     // Spec 22.5.6 and 9.2: 1.1.0 recorded the window list between two screens, after a tap that opened an activity, as a
-    // screen without an app (the update rehearsal of release 1.2.0). Such a signature records no screen, so the converted
-    // step keeps none, and every other field of the routine converts as it was.
+    // screen without an app (the update rehearsal of release 1.2.0). The converted routine keeps no screen there, by
+    // Routine.withoutScreensBetween; a screen without an app that a step reached otherwise, and every other field, stay.
     @Test
-    fun aSignatureWithoutAnAppThat110RecordedIsNoScreenOfTheConvertedRoutine() = runTest {
+    fun theWindowListThat110RecordedBetweenTwoScreensIsNoScreenOfTheConvertedRoutine() = runTest {
         fun screen(button: String) = Signature("dev.kestrel.testapp", 7, WindowKind.APPLICATION, listOf(SignaturePart("android.widget.Button", button, Region.TOP, 1)))
         val between = Signature(null, null, null, emptyList())
         val steps = listOf(
             RoutineStep("open_app", after = screen("views")),
             RoutineStep("tap", key = "views", label = "VIEWS", before = screen("views"), after = between),
             RoutineStep("back", before = between, after = screen("send")),
+            RoutineStep("wait", before = screen("send"), after = between),
         )
         rows.legacyRoutines = listOf(routine("Upgrade views", steps))
 
         conversion.convert(ConversionDomain.ROUTINES)
 
         val converted = (RoutineFormat.read(text("skills/upgrade-views/routine.json").approved!!.content) as RoutineRead.Used).routine
-        val expected = listOf(steps[0], steps[1].copy(after = null), steps[2].copy(before = null))
+        val expected = listOf(steps[0], steps[1].copy(after = null), steps[2].copy(before = null), steps[3])
         assertEquals(routine("Upgrade views", expected), converted)
     }
 

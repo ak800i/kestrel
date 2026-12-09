@@ -54,7 +54,7 @@ internal class RoutineReplayer(private val run: TaskRun) {
                 "Routine ${ScreenText.quote(run.redactor.redact(routine.name), ScreenText.LABEL_LIMIT)} failed at step ${index + 1} of $total: $what.",
             )
             val observation = run.observe(run.fresh(), last = null, targetKey = null)
-            if (step.tool in ON_SCREEN && step.before != null && !step.before.sameScreen(observation.signature)) {
+            if (step.tool in Tools.ON_SCREEN && step.before != null && !step.before.sameScreen(observation.signature)) {
                 return failed(ReplayFault.SCREEN_BEFORE, "the screen before it was not the recorded one")
             }
             val arguments = arguments(step, routine, values, observation.table) ?: return failed(ReplayFault.NO_ELEMENT, "its element was not on the screen")
@@ -71,7 +71,7 @@ internal class RoutineReplayer(private val run: TaskRun) {
             // happened to be on, so only a step that acts on the screen or opened one checks the screen after it; the next
             // step that acts on the screen checks its own screen before it.
             val after = done.after ?: run.fresh()
-            val brought = step.tool in ON_SCREEN || (step.tool != Tools.WAIT && done.after != null)
+            val brought = step.tool in Tools.ON_SCREEN || (step.tool != Tools.WAIT && done.after != null)
             if (brought && step.after != null && !step.after.sameScreen(ScreenSignature.of(after))) {
                 return failed(ReplayFault.SCREEN_AFTER, "the screen after it was not the recorded one")
             }
@@ -128,10 +128,4 @@ internal class RoutineReplayer(private val run: TaskRun) {
         values.entries.fold(text) { acc, (slot, value) -> acc.replace("{$slot}", value) }
 
     override fun toString(): String = "RoutineReplayer"
-
-    private companion object {
-        // The steps that act on an element or the content of the screen before them; the others (opening an app, a link
-        // or a settings page, going home, waiting, the data tools) run from any screen.
-        val ON_SCREEN = Tools.WITH_CATEGORY + Tools.BACK
-    }
 }

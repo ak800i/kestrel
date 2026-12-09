@@ -532,7 +532,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (done.executed && !failed && done.tool in Tools.ACTING) actedSteps += replies
         // Spec 22.8.2 (plan 8H, "Changes to the design" 8): the app in whose window a step acted on the screen; opening an
         // app acts in none, nor does a data step.
-        if (done.executed && !failed && done.tool in IN_WINDOW) (target?.packageName ?: front)?.let(memory::actedIn)
+        if (done.executed && !failed && done.tool in Tools.ON_SCREEN) (target?.packageName ?: front)?.let(memory::actedIn)
         checklists.stepped(done.tool)
         if (done.invalid) {
             handle(escalation.invalid(progress))
@@ -1175,8 +1175,5 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
         /** The data tools whose result may first name a contact (spec 22.5.3). */
         private val CONTACT_TOOLS = setOf(Tools.FIND_CONTACT, Tools.LIST_SMS, Tools.LIST_CALLS)
-
-        /** The tools that act on the screen in an app's window (plan 8H, "Changes to the design" 8). */
-        private val IN_WINDOW = Tools.WITH_CATEGORY + Tools.BACK
     }
 }
