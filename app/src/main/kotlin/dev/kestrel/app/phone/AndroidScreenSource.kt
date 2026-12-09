@@ -1,6 +1,5 @@
 package dev.kestrel.app.phone
 
-import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -9,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import dev.kestrel.screen.read.keyguardLocked
 
 /**
  * Android's screen and lock (design spec, section 8.5): the broadcasts SCREEN_OFF, SCREEN_ON and USER_PRESENT, and the
@@ -28,7 +28,7 @@ internal class AndroidScreenSource(
     private val main = Handler(Looper.getMainLooper())
     private val readings = ScreenReadings(
         interactive = { context.getSystemService(PowerManager::class.java).isInteractive },
-        keyguardLocked = { context.getSystemService(KeyguardManager::class.java).isKeyguardLocked },
+        keyguardLocked = context::keyguardLocked,
         clock = SystemClock::uptimeMillis,
         onSourceThread = { main.looper.isCurrentThread },
         caughtUp = keyguardCaughtUp,

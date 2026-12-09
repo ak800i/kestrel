@@ -3,7 +3,6 @@ package dev.kestrel.screen.act
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.accessibilityservice.MagnificationConfig
-import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Rect
@@ -25,6 +24,7 @@ import dev.kestrel.screen.read.AccessibilityWindowData
 import dev.kestrel.screen.read.LiveSnapshot
 import dev.kestrel.screen.read.ScreenChangeTracker
 import dev.kestrel.screen.read.SnapshotCache
+import dev.kestrel.screen.read.keyguardLocked
 import dev.kestrel.screen.read.shownText
 import dev.kestrel.screen.read.toIntRect
 import kotlinx.coroutines.Dispatchers
@@ -438,7 +438,7 @@ class ScreenActions internal constructor(
 
     private fun shadeListed(): Boolean = ShadeWindows.listed(service.windows.map(::AccessibilityWindowData), displayBounds())
 
-    private fun locked(): Boolean = service.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+    private fun locked(): Boolean = service.keyguardLocked()
 
     private fun displayBounds(): IntRect = service.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.toIntRect()
 

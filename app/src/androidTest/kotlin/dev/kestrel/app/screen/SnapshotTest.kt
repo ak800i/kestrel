@@ -1,14 +1,11 @@
 package dev.kestrel.app.screen
 
-import android.app.KeyguardManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
-import dev.kestrel.devicetest.TestAvdRole
 import dev.kestrel.screen.act.ActionMethod
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.model.ElementAction
@@ -16,7 +13,6 @@ import dev.kestrel.screen.model.ReadingOrder
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.read.ScreenChangeTracker
-import dev.kestrel.testavds.AvdRole
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -25,7 +21,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,21 +57,7 @@ class SnapshotTest {
 
     @Test
     fun theKeyguardIsAScreenWithAnActiveWindowWhoseSnapshotWaitsForNoOtherScreen() = runBlocking {
-        val keyguard = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(KeyguardManager::class.java)
-        // Only on the clean twin, whose lock screen is off: the swipe keyguard, without a credential, is turned on for the
-        // test and off again, and a screen locked with a credential could not be dismissed.
-        assumeTrue("needs the clean test AVD", TestAvdRole.current == AvdRole.CLEAN)
-        val disabled = screen.shell("cmd lock_settings get-disabled").trim()
-        assumeTrue("needs a test AVD without a lock screen", disabled == "true")
-        try {
-            screen.shell("cmd lock_settings set-disabled false")
-            screen.shell("input keyevent KEYCODE_SLEEP")
-            delay(1_000)
-            screen.shell("input keyevent KEYCODE_WAKEUP")
-            withTimeout(10_000) { while (!keyguard.isKeyguardLocked) delay(100) }
-            // Past the check of 1.5 s that the keyguard's own window events start.
-            delay(2_000)
-
+        screen.onTheLockScreen {
             screen.session.snapshots.invalidate()
             val started = SystemClock.uptimeMillis()
             val snapshot = screen.session.snapshots.current().snapshot
@@ -85,11 +66,6 @@ class SnapshotTest {
             // Design spec 9.2: the keyguard has no app window, but an active one, so it is a screen, not the list between two.
             assertFalse(ScreenTree.betweenScreens(snapshot))
             assertTrue("The keyguard's snapshot took $took ms", took < ScreenChangeTracker.SETTLE_MAX_MILLIS)
-        } finally {
-            // The lock screen goes off first, so that nothing below can leave the twin with it on; each step on its own.
-            runCatching { screen.shell("cmd lock_settings set-disabled true") }
-            runCatching { screen.shell("wm dismiss-keyguard") }
-            runCatching { screen.shell("input keyevent KEYCODE_WAKEUP") }
         }
     }
 

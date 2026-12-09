@@ -14,15 +14,19 @@ import dev.kestrel.app.debug.ManagedService
 import dev.kestrel.app.debug.ServiceStall
 import dev.kestrel.app.listen.ListeningSetting
 import dev.kestrel.devicetest.DeviceAutomation
+import dev.kestrel.devicetest.TestAvdRole
 import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.act.TouchSource
 import dev.kestrel.screen.model.ScreenElement
+import dev.kestrel.screen.read.keyguardLocked
+import dev.kestrel.testavds.AvdRole
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.Assume.assumeTrue
 import org.junit.rules.ExternalResource
 
 /**
@@ -102,6 +106,33 @@ class ScreenServiceRule : ExternalResource() {
         } finally {
             graph.settings.set(SettingKeys.TOUCH_RULE, stored)
             session.touchSource = stored
+        }
+    }
+
+    /**
+     * Runs [block] while the swipe lock screen shows, and turns the lock screen off again afterwards. Only on the clean
+     * twin, whose lock screen is off: the swipe keyguard, without a credential, is turned on for the block and off again,
+     * and a screen locked with a credential could not be dismissed. The block starts past the check of 1.5 s that the
+     * keyguard's own window events start.
+     */
+    suspend fun <T> onTheLockScreen(block: suspend () -> T): T {
+        assumeTrue("needs the clean test AVD", TestAvdRole.current == AvdRole.CLEAN)
+        val disabled = shell("cmd lock_settings get-disabled").trim()
+        assumeTrue("needs a test AVD without a lock screen", disabled == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        try {
+            shell("cmd lock_settings set-disabled false")
+            shell("input keyevent KEYCODE_SLEEP")
+            delay(1_000)
+            shell("input keyevent KEYCODE_WAKEUP")
+            withTimeout(10_000) { while (!context.keyguardLocked()) delay(100) }
+            delay(2_000)
+            return block()
+        } finally {
+            // The lock screen goes off first, so that nothing below can leave the twin with it on; each step on its own.
+            runCatching { shell("cmd lock_settings set-disabled true") }
+            runCatching { shell("wm dismiss-keyguard") }
+            runCatching { shell("input keyevent KEYCODE_WAKEUP") }
         }
     }
 
