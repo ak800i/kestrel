@@ -32,9 +32,11 @@ import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.model.IntRect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -437,15 +439,31 @@ class RunUseTest {
     @Test
     fun aRecordingThatBlocksPastTheBoundRunsUntilItsWriteReturns() = runTest {
         val harness = Harness(Screens.chats(), listOf(fail))
+        val entered = CountDownLatch(1)
         val held = CountDownLatch(1)
-        harness.guidance.uses.onRecord = { check(held.await(BLOCKED_SECONDS, TimeUnit.SECONDS)) { "The recording held the run's own thread" } }
+        harness.guidance.uses.onRecord = {
+            entered.countDown()
+            check(held.await(BLOCKED_SECONDS, TimeUnit.SECONDS)) { "The recording held the run's own thread" }
+        }
         val recordings = UseRecordings(Dispatchers.IO)
         val reports = mutableListOf<TaskReport>()
+        // The bound is the test's virtual time, which passes at once when nothing else is due, also while Dispatchers.IO has
+        // not started the recording yet; its cancel then ends a recording that never began, which writes nothing. This
+        // coroutine keeps the virtual clock where it is until the recording has entered its write, so that the bound passes
+        // during the write, as on a phone; the run takes no virtual time before its recording (test 15).
+        launch {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(BLOCKED_SECONDS)
+            while (!entered.await(0, TimeUnit.MILLISECONDS)) {
+                check(System.nanoTime() < deadline) { "The recording did not start" }
+                yield()
+            }
+        }
         try {
             Agent(harness.ports, harness.settings, recordings).run(TaskRequest(Harness.ID, "Open Ana's chat")) { reports += it }
 
             assertEquals(EndReason.FAILED_BY_MODEL, reports.single().end)
             assertEquals(listOf("uses: ${Agent.TIMED_OUT}"), harness.log.texts(TaskLog.Kind.ERROR))
+            assertEquals("The recording entered its write before the bound", 0L, entered.count)
             assertTrue(recordings.running)
         } finally {
             held.countDown()
