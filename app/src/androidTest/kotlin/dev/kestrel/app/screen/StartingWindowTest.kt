@@ -2,6 +2,7 @@ package dev.kestrel.app.screen
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,6 +28,15 @@ class StartingWindowTest {
         assertFalse(StartingWindow.listed(app, FIXTURES))
         assertFalse(StartingWindow.listed(window(8, "Splash Screen dev.kestrel") + "\n" + app, FIXTURES))
         assertFalse(StartingWindow.listed(window(8, "Splash Screen dev.kestrel.testapp2") + "\n" + app, FIXTURES))
+    }
+
+    @Test
+    fun aDumpWithoutAnyWindowIsAnErrorAndNotAnEmptyScreen() {
+        // Such as the answer of a shell that lacks the permission to dump, or of a command whose output changed.
+        for (dump in listOf("", "Permission Denial: can't dump WindowManager from pid=1, uid=2000")) {
+            val error = assertThrows(IllegalStateException::class.java) { StartingWindow.listed(dump, FIXTURES) }
+            assertTrue(error.message, error.message!!.contains("no window"))
+        }
     }
 
     private companion object {

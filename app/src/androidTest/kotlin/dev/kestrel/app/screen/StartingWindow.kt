@@ -10,10 +10,16 @@ package dev.kestrel.app.screen
 internal object StartingWindow {
     /**
      * Whether [dump], the output of `dumpsys window windows`, lists the starting window of [packageName], such as
-     * "  Window #8 Window{d531931 u0 Splash Screen dev.kestrel.testapp EXITING}:".
+     * "  Window #8 Window{d531931 u0 Splash Screen dev.kestrel.testapp EXITING}:". A dump without any window, such as a
+     * refusal to dump, is an error: it would otherwise read as a screen without a splash screen.
      */
     fun listed(dump: String, packageName: String): Boolean {
+        val windows = dump.lineSequence().filter(WINDOW::containsMatchIn).toList()
+        check(windows.isNotEmpty()) { "dumpsys window windows gave no window list (${dump.lineSequence().count()} lines)" }
         val line = Regex("""^\s*Window #\d+ Window\{\S+ u\d+ Splash Screen ${Regex.escape(packageName)}( EXITING)?\}:""")
-        return dump.lineSequence().any(line::containsMatchIn)
+        return windows.any(line::containsMatchIn)
     }
+
+    // The first line of each window in the dump.
+    private val WINDOW = Regex("""^\s*Window #\d+ """)
 }
