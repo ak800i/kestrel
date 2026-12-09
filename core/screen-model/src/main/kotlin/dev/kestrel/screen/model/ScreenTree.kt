@@ -45,7 +45,8 @@ object ScreenTree {
 
     /**
      * Whether Android gave [snapshot]'s window list between two screens, while it ran a transition (design spec, section
-     * 9.2): no window of it is active. Every screen has one, an app's window or SystemUI's shade, and Kestrel's own overlays,
+     * 9.2): no window of it is active. Every screen has one, an app's window, SystemUI's shade or the keyguard (a device test
+     * checks the keyguard on kestrel-api37b), and Kestrel's own overlays,
      * which are never in a snapshot, never take the focus. The snapshots wait for a screen within their check's limit; a
      * snapshot that still shows none after it is no screen that a routine records (section 11.9).
      */
