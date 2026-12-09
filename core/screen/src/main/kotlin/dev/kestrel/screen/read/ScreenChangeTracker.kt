@@ -113,6 +113,33 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
         }
     }
 
+    /**
+     * Waits until [read] gives a value, reading it at once and then every [pollMillis], for at most [limitMillis]; the
+     * value, or null when [read] gave none within the limit. [awaitQuiet] waits for the screen to stop changing; this waits
+     * for one thing that Android shows, such as a window that leaves the list or a field that connects to Kestrel's input
+     * method, and every such wait of Kestrel's screen actions goes through it. Its time counts against the context's
+     * [QuietBudget] as a quiet wait's does: a wait that ends without the value takes the time that it waited, and a wait
+     * that gets the value costs nothing. Its own limit bounds it even when the budget has less left, because it waits
+     * for a signal with a known end, not for a screen that may never settle.
+     */
+    suspend fun <T : Any> awaitValue(limitMillis: Long, pollMillis: Long, read: suspend () -> T?): T? {
+        val budget = currentCoroutineContext()[QuietBudget] ?: QuietBudget()
+        val started = clock()
+        while (true) {
+            read()?.let { return it }
+            val now = clock()
+            if (now - started >= limitMillis) {
+                budget.spend(now - started)
+                return null
+            }
+            delay(minOf(pollMillis, started + limitMillis - now))
+        }
+    }
+
+    /** Waits as [awaitValue] does until [condition] holds; whether it held within [limitMillis]. */
+    suspend fun awaitCondition(limitMillis: Long, pollMillis: Long, condition: suspend () -> Boolean): Boolean =
+        awaitValue(limitMillis, pollMillis) { if (condition()) Unit else null } != null
+
     companion object {
         /** How long the screen must be quiet before Kestrel builds a new snapshot. */
         const val SNAPSHOT_QUIET_MILLIS = 150L

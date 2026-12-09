@@ -2,9 +2,8 @@ package dev.kestrel.screen.act
 
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.WindowKind
+import dev.kestrel.screen.read.ScreenChangeTracker
 import dev.kestrel.screen.read.WindowData
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * SystemUI's notification shade and Quick Settings in Android's window list (design spec, section 9.3). While either is
@@ -33,13 +32,11 @@ internal object ShadeWindows {
     }
 
     /**
-     * Waits until [listed] no longer finds the shade, reading it every [POLL_MILLIS] for at most [CLOSE_MILLIS]; whether
-     * the shade left the list within that time.
+     * Waits until [listed] no longer finds the shade, reading it every [POLL_MILLIS] for at most [CLOSE_MILLIS]
+     * ([ScreenChangeTracker.awaitCondition]); whether the shade left the list within that time.
      */
-    suspend fun awaitClosed(listed: () -> Boolean): Boolean = withTimeoutOrNull(CLOSE_MILLIS) {
-        while (listed()) delay(POLL_MILLIS)
-        true
-    } ?: false
+    suspend fun awaitClosed(tracker: ScreenChangeTracker, listed: () -> Boolean): Boolean =
+        tracker.awaitCondition(CLOSE_MILLIS, POLL_MILLIS) { !listed() }
 
     private fun spans(bounds: IntRect, display: IntRect): Boolean =
         bounds.left <= display.left && bounds.right >= display.right && bounds.height * 2 >= display.height

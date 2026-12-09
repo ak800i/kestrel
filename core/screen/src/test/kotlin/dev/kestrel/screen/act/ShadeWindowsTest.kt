@@ -4,6 +4,7 @@ import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.read.FakeNode
 import dev.kestrel.screen.read.FakeWindow
+import dev.kestrel.screen.read.ScreenChangeTracker
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -52,7 +53,7 @@ class ShadeWindowsTest {
     fun theWaitEndsAtTheFirstReadThatNoLongerListsTheShade() = runTest {
         var reads = 0
 
-        val closed = ShadeWindows.awaitClosed { ++reads <= 3 }
+        val closed = ShadeWindows.awaitClosed(ScreenChangeTracker { testScheduler.currentTime }) { ++reads <= 3 }
 
         assertTrue(closed)
         assertEquals(4, reads)
@@ -61,7 +62,7 @@ class ShadeWindowsTest {
 
     @Test
     fun theWaitEndsAtItsLimitWhenTheShadeStaysListed() = runTest {
-        val closed = ShadeWindows.awaitClosed { true }
+        val closed = ShadeWindows.awaitClosed(ScreenChangeTracker { testScheduler.currentTime }) { true }
 
         assertFalse(closed)
         assertEquals(ShadeWindows.CLOSE_MILLIS, currentTime)

@@ -182,6 +182,43 @@ class ScreenChangeTrackerTest {
     }
 
     @Test
+    fun aConditionWaitReadsAtOnceAndThenEveryPollUntilItHolds() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        var reads = 0
+        val budget = QuietBudget()
+
+        val value = withContext(budget) { tracker.awaitValue(limitMillis = 1_000, pollMillis = 100) { if (++reads == 4) "shown" else null } }
+
+        assertEquals("shown", value)
+        assertEquals(300, testScheduler.currentTime)
+        // A wait that got its value costs nothing, as a wait that found the screen quiet.
+        assertEquals(QuietBudget.MILLIS, budget.remainingMillis)
+    }
+
+    @Test
+    fun aConditionWaitEndsAtItsLimitAndTakesTheTimeFromTheCommandsBudget() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val budget = QuietBudget()
+
+        val held = withContext(budget) { tracker.awaitCondition(limitMillis = 1_000, pollMillis = 300) { false } }
+
+        assertFalse(held)
+        assertEquals(1_000, testScheduler.currentTime)
+        assertEquals(QuietBudget.MILLIS - 1_000, budget.remainingMillis)
+    }
+
+    @Test
+    fun aConditionWaitKeepsItsOwnLimitWhenTheBudgetIsSpent() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        var reads = 0
+
+        val held = withContext(QuietBudget(0)) { tracker.awaitCondition(limitMillis = 1_000, pollMillis = 100) { ++reads == 3 } }
+
+        assertTrue(held)
+        assertEquals(200, testScheduler.currentTime)
+    }
+
+    @Test
     fun onlyEventsThatCanChangeTheScreenCount() {
         assertTrue(ScreenEvents.changesScreen(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED))
         assertTrue(ScreenEvents.changesScreen(AccessibilityEvent.TYPE_WINDOWS_CHANGED))

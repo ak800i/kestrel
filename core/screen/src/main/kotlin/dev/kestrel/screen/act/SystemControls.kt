@@ -18,7 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
 
@@ -70,12 +69,7 @@ class SystemControls(
         if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)) return RECENTS_REFUSED
         delay(RECENTS_GAP_MILLIS)
         if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)) return RECENTS_REFUSED
-        val switched = withTimeoutOrNull(SWITCH_MILLIS) {
-            while (true) {
-                if (switchedTo(activeApp(), before, overview)) break
-                delay(POLL_MILLIS)
-            }
-        } != null
+        val switched = tracker.awaitCondition(SWITCH_MILLIS, POLL_MILLIS) { switchedTo(activeApp(), before, overview) }
         tracker.onScreenChanged()
         return if (switched) settled(ActionMethod.GLOBAL_ACTION) else NOT_SWITCHED
     }

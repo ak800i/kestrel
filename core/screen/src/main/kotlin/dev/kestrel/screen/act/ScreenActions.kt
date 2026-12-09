@@ -2,7 +2,6 @@ package dev.kestrel.screen.act
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.accessibilityservice.InputMethod
 import android.accessibilityservice.MagnificationConfig
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
@@ -29,7 +28,6 @@ import dev.kestrel.screen.read.toIntRect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
@@ -429,7 +427,7 @@ class ScreenActions internal constructor(
      */
     suspend fun global(action: GlobalAction): ActionResult {
         if (!service.performGlobalAction(action.id)) return action.refused
-        if (action == GlobalAction.DISMISS_SHADE && !locked()) ShadeWindows.awaitClosed(::shadeListed)
+        if (action == GlobalAction.DISMISS_SHADE && !locked()) ShadeWindows.awaitClosed(tracker, ::shadeListed)
         return settled(ActionMethod.GLOBAL_ACTION)
     }
 
@@ -631,16 +629,11 @@ class ScreenActions internal constructor(
         val wasFocused = node.isFocused
         if (!wasFocused && !node.perform(AccessibilityNodeInfo.ACTION_FOCUS)) node.perform(AccessibilityNodeInfo.ACTION_CLICK)
         val connection = withContext(Dispatchers.Main) {
-            withTimeoutOrNull(INPUT_START_MILLIS) {
-                var ready: InputMethod.AccessibilityInputConnection? = null
-                while (ready == null) {
-                    val editor = inputMethod.currentInputEditorInfo
-                    val started = inputMethod.currentInputStarted && editor?.packageName == element.packageName &&
-                        (wasFocused || editor !== before)
-                    ready = if (started) inputMethod.currentInputConnection else null
-                    if (ready == null) delay(POLL_MILLIS)
-                }
-                ready
+            tracker.awaitValue(INPUT_START_MILLIS, POLL_MILLIS) {
+                val editor = inputMethod.currentInputEditorInfo
+                val started = inputMethod.currentInputStarted && editor?.packageName == element.packageName &&
+                    (wasFocused || editor !== before)
+                if (started) inputMethod.currentInputConnection else null
             }
         } ?: return ActionResult.Failed("The text field did not connect to Kestrel's input method.")
         // If the app has moved the focus to another field, the input would replace that field's text instead.
@@ -718,11 +711,7 @@ class ScreenActions internal constructor(
      */
     private suspend fun AccessibilityNodeInfo.shows(expected: String, password: Boolean): Boolean {
         if (password) return true
-        repeat(READ_BACK_TRIES) {
-            if (refresh() && shownText().orEmpty() == expected) return true
-            delay(POLL_MILLIS)
-        }
-        return false
+        return tracker.awaitCondition(READ_BACK_MILLIS, POLL_MILLIS) { refresh() && shownText().orEmpty() == expected }
     }
 
     private class Target(val node: AccessibilityNodeInfo, val isSelf: Boolean)
@@ -826,7 +815,9 @@ class ScreenActions internal constructor(
         const val MAX_SLIDER_STEPS = 100
         const val SLIDER_STEP_MILLIS = 50L
         const val INPUT_START_MILLIS = 2_000L
-        const val READ_BACK_TRIES = 5
+
+        // Five reads of a field's text, 50 ms apart.
+        const val READ_BACK_MILLIS = 200L
         const val POLL_MILLIS = 50L
     }
 }
