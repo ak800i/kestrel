@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.accessibilityservice.InputMethod
 import android.accessibilityservice.MagnificationConfig
+import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Rect
@@ -19,10 +20,12 @@ import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.WindowKind
+import dev.kestrel.screen.read.AccessibilityWindowData
 import dev.kestrel.screen.read.LiveSnapshot
 import dev.kestrel.screen.read.ScreenChangeTracker
 import dev.kestrel.screen.read.SnapshotCache
 import dev.kestrel.screen.read.shownText
+import dev.kestrel.screen.read.toIntRect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -323,7 +326,7 @@ class ScreenActions internal constructor(
         // An element that offers only the other action is already as the owner wants it: a tap would toggle it back.
         val other = if (expanding) AccessibilityNodeInfo.ACTION_COLLAPSE else AccessibilityNodeInfo.ACTION_EXPAND
         if (node.offers(other)) return ActionResult.Failed(if (expanding) "It's already expanded." else "It's already collapsed.")
-        if (element.packageName == SYSTEM_UI) return ActionResult.Failed(if (expanding) "It can't expand." else "It can't collapse.")
+        if (element.packageName == ShadeWindows.SYSTEM_UI) return ActionResult.Failed(if (expanding) "It can't expand." else "It can't collapse.")
         return tap(key, expected)
     }
 
@@ -378,7 +381,7 @@ class ScreenActions internal constructor(
      * media player or a button of the power menu offers neither action.
      */
     private val ScreenElement.notificationRow: Boolean
-        get() = packageName == SYSTEM_UI && (ElementAction.EXPAND in actions || ElementAction.COLLAPSE in actions)
+        get() = packageName == ShadeWindows.SYSTEM_UI && (ElementAction.EXPAND in actions || ElementAction.COLLAPSE in actions)
 
     /** How many times Android's magnification enlarges the screen; 1 when it does not. */
     val zoomScale: Float get() = service.magnificationController.magnificationConfig?.scale ?: 1f
@@ -418,11 +421,23 @@ class ScreenActions internal constructor(
             tracker.onScreenChanged()
         }
 
-    suspend fun global(action: GlobalAction): ActionResult = if (service.performGlobalAction(action.id)) {
-        settled(ActionMethod.GLOBAL_ACTION)
-    } else {
-        action.refused
+    /**
+     * Performs Android's global [action]. After the action that closes the shade, Kestrel first waits until SystemUI has
+     * animated the shade closed ([ShadeWindows]), unless the lock screen shows, which SystemUI draws in the shade's window,
+     * so that the action ends with the shade gone and a global action right after it, such as Quick Settings, reaches
+     * SystemUI.
+     */
+    suspend fun global(action: GlobalAction): ActionResult {
+        if (!service.performGlobalAction(action.id)) return action.refused
+        if (action == GlobalAction.DISMISS_SHADE && !locked()) ShadeWindows.awaitClosed(::shadeListed)
+        return settled(ActionMethod.GLOBAL_ACTION)
     }
+
+    private fun shadeListed(): Boolean = ShadeWindows.listed(service.windows.map(::AccessibilityWindowData), displayBounds())
+
+    private fun locked(): Boolean = service.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+
+    private fun displayBounds(): IntRect = service.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.toIntRect()
 
     /** Opens the app with [packageName] as its launcher icon would. */
     suspend fun openApp(packageName: String): ActionResult {
@@ -658,7 +673,7 @@ class ScreenActions internal constructor(
      */
     private suspend fun gesture(points: List<ScreenPoint>, dispatch: PressDispatch? = null, build: () -> Array<GestureDescription>): ActionResult {
         cardOpen()?.let { return it }
-        val screen = service.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        val screen = displayBounds()
         if (points.any { it.x < screen.left || it.x >= screen.right || it.y < screen.top || it.y >= screen.bottom }) {
             return OFF_SCREEN
         }
@@ -810,7 +825,6 @@ class ScreenActions internal constructor(
         const val SLIDER_STEPS = 20f
         const val MAX_SLIDER_STEPS = 100
         const val SLIDER_STEP_MILLIS = 50L
-        const val SYSTEM_UI = "com.android.systemui"
         const val INPUT_START_MILLIS = 2_000L
         const val READ_BACK_TRIES = 5
         const val POLL_MILLIS = 50L
