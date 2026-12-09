@@ -34,10 +34,6 @@
         <activity
             android:name=".FixturesActivity"
             android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <!-- Lets tests open the app with a link, as Kestrel opens links and deep links. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -46,9 +42,36 @@
                 <data android:scheme="kestrel-fixtures" />
             </intent-filter>
         </activity>
+        <!-- The app's one launcher entry, which the agent's open_app opens: the fixture list by default, or the Views page,
+             which the upgrade test turns on with EntryActivity, so that the routine that an old release records opens no
+             activity by a tap. One of the two is on at a time, so that the agent's app list names this package once. -->
+        <activity-alias
+            android:name=".FixturesEntry"
+            android:exported="true"
+            android:targetActivity=".FixturesActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <activity
             android:name=".ViewsActivity"
             android:exported="true" />
+        <activity-alias
+            android:name=".ViewsEntry"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".ViewsActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <!-- Shows nothing: it chooses the launcher entry above and closes. -->
+        <activity
+            android:name=".EntryActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay" />
         <activity
             android:name=".ScrollActivity"
             android:exported="true" />

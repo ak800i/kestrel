@@ -10,8 +10,10 @@
 # From 1.1.x to 1.2.0 and later, the test also makes 1.1.0's memory (design spec 18.8, plan R3), which the new release's
 # first start converts into its store of customizations, across its database's migrations to version 6: on the Memory
 # page, a fact of more than 1,000 characters with a line break and an '=' and an alias; and with the agent, which the
-# stub drives as a scripted model in the fixture app (-FixtureApp, the worktree's :testapp), two verified runs of one
-# task that propose an active route note and a waiting one, and the routine of the offer after the second run. After the
+# stub drives as a scripted model in the fixture app (-FixtureApp, the worktree's :testapp), whose launcher entry the test
+# sets to its Views page, two verified runs of one task that ticks the page's check box, which propose an active route
+# note and a waiting one, and the routine of the offer after the second run, which must hold exactly those two steps: so
+# no recorded step opens a new activity, which 1.1.0 read at random before, between or after the two screens. After the
 # update it checks, with no folder chosen: the activity log's one sentence of the conversion, also after a second start;
 # the Customizations screen's private facts, the fixture app's instructions, the routine's skill and no folder; that a
 # task that names the app, the alias and the fact sends them in its first request; and that the routine's phrasing
@@ -376,8 +378,8 @@ function Write-ConversationField([string]$Text) {
     Invoke-Device @('shell', 'input', 'text', (ConvertTo-DeviceInputText $Text)) -Seconds 120 | Out-Null
 }
 
-# Types $Task on the conversation screen of a new conversation, with the fixture app stopped, so that open_app shows its
-# list, and sends it.
+# Types $Task on the conversation screen of a new conversation, with the fixture app stopped, so that open_app opens a
+# fresh Views page through the test's entry, with its check box unchecked, and sends it.
 function Send-Task([string]$Task) {
     Invoke-Device @('shell', 'am', 'force-stop', $UpgradeTestFixturePackage) | Out-Null
     Open-ConversationScreen
@@ -440,13 +442,15 @@ function Wait-ConversationShows([string]$Text, [int]$Seconds = 60) {
 
 # Makes 1.1.0's memory in the old release (Test-UpgradeMemoryScenario): the alias and the fact, then two verified runs of
 # the fixture task, the first of which proposes the waiting route note, and the routine of the offer after the second.
-# Returns what its Memory page shows once it lists the routine, or after 60 s (Get-UpgradeOldMemory).
+# Returns what its Memory page shows once it lists the routine, or after 60 s, with the tools of the steps that the old
+# release recorded for the routine (Get-UpgradeOldMemory).
 function New-OldMemory {
     Add-OldMemory
     Enable-AgentService
     Invoke-FixtureTask (Get-UpgradeTask Fixture)
     Save-OfferedRoutine
-    Wait-UpgradeValue { Open-Page 'MEMORY'; Get-UpgradeOldMemory (Read-ScrolledPage) } { param($memory) $memory.Routine } 60
+    $recorded = @((Get-StubRecord $stub).Records | Where-Object { $_.Kind -eq 'routine' } | Select-Object -Last 1 | ForEach-Object { $_.Steps })
+    Wait-UpgradeValue { Open-Page 'MEMORY'; Get-UpgradeOldMemory (Read-ScrolledPage) -RecordedSteps $recorded } { param($memory) $memory.Routine } 60
 }
 
 # The activity log's entries of the conversion (Get-UpgradeConversionLog), on the first screen of its page, where the
@@ -522,7 +526,7 @@ function Read-NewMemory {
     }
 }
 
-function Format-OldMemory($Memory) { "fact=$($Memory.Fact) alias=$($Memory.Alias) activeRoute=$($Memory.ActiveRoute) waitingRoute=$($Memory.WaitingRoute) routine=$($Memory.Routine)" }
+function Format-OldMemory($Memory) { "fact=$($Memory.Fact) alias=$($Memory.Alias) activeRoute=$($Memory.ActiveRoute) waitingRoute=$($Memory.WaitingRoute) routine=$($Memory.Routine) recorded=$(@($Memory.RecordedSteps) -join ',')" }
 
 function Format-NewMemory($Memory) {
     $guidance = $Memory.Guidance
@@ -590,6 +594,10 @@ try {
     # The old release, and its data.
     if ((Invoke-Device @('install', $fromApk) -Seconds 300) -notmatch 'Success') { throw 'The old release did not install.' }
     if ((Invoke-Device @('install', $fixtureApk) -Seconds 300) -notmatch 'Success') { throw 'The fixture app did not install.' }
+    # The fixture app's entry that lands on its Views page, for the disposable AVD's whole run (Test-UpgradeFixtureEntry).
+    Invoke-Device (Get-UpgradeEntryArguments) | Out-Null
+    $entry = @((Invoke-Device (Get-UpgradeEntryQuery)) -split '\r?\n')
+    if (-not (Test-UpgradeFixtureEntry $entry)) { throw "The fixture app's launcher entry is not $UpgradeTestFixtureEntry." }
     # As after every install of the scripts (Install-DeviceApk in scripts\lib\Kestrel.ps1).
     $unsynced = Invoke-DeviceSync -Serial $serial
     if ($unsynced) { throw "$unsynced after the install." }

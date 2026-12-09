@@ -228,14 +228,18 @@ Describe 'The memory of the update from 1.1.x' {
             }
             ConvertTo-Json -InputObject $request -Depth 8 | ConvertFrom-Json
         }
+        # The fixture's list, which the test's entry never shows, and its Views page, where the entry lands, before and after
+        # the tap of its check box, as ObservationBuilder writes them.
         $list = "Step 1: open_app`nObservation 2 $dot App: Kestrel fixtures (dev.kestrel.testapp) $dot Screen: ""Kestrel${mark}fixtures"" $dot Keyboard: hidden`n" +
             "[1] text ""Kestrel${mark}fixtures"" @top`n[2] button ""Views"" @main`n[3] button ""Test${mark}Shop"" @main"
-        $views = "Step 2: tap`nObservation 3 $dot App: Kestrel fixtures (dev.kestrel.testapp) $dot Keyboard: hidden`n" +
-            "[1] text ""Views${mark}fixture"" @top`n[2]* checkbox ""Remember${mark}me"" unchecked @main"
+        $views = "Step 1: open_app`nObservation 2 $dot App: Kestrel fixtures (dev.kestrel.testapp) $dot Screen: ""Views${mark}fixture"" $dot Keyboard: hidden`n" +
+            "[1] Text ""Views${mark}fixture"" @top`n[2] Text ""Ready"" @top`n[5] CheckBox ""Remember${mark}me"" unchecked ""not${mark}checked"" @top"
+        $checked = "Observation 3 $dot App: Kestrel fixtures (dev.kestrel.testapp) $dot Screen: ""Views${mark}fixture"" $dot Keyboard: hidden`n" +
+            "[1] Text ""Views${mark}fixture"" @top`n[2]* Text ""Checked${mark}Remember${mark}me"" @top`n[5] CheckBox ""Remember${mark}me"" checked ""checked"" @top"
         $launcher = "Observation 1 $dot App: Pixel Launcher (com.google.android.apps.nexuslauncher) $dot Keyboard: hidden`n[1] ""Views"" @main"
     }
 
-    It 'opens the fixture app, taps its Views button by its number, and finishes on the Views page with the route notes' {
+    It 'opens the fixture app on its Views page, taps the check box once, and finishes once the box shows checked, with the route notes' {
         $course = New-UpgradeModelCourse
         $start = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page of Kestrel fixtures')) $course
         $start.Kind | Should -BeExactly 'agent'
@@ -243,33 +247,58 @@ Describe 'The memory of the update from 1.1.x' {
         $start.Arguments.name | Should -BeExactly 'Kestrel fixtures'
         (Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher)) $course).Tool | Should -BeExactly 'open_app'
 
-        $tap = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher, $list.Replace('"Views"', '"VIEWS"'))) $course
+        $tap = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher, $views)) $course
         $tap.Tool | Should -BeExactly 'tap'
-        $tap.Arguments.target | Should -Be 2
-        $tap.Arguments.category | Should -BeExactly 'reading'
+        $tap.Arguments.target | Should -Be 5
+        $tap.Arguments.category | Should -BeExactly 'ordinary_settings'
         $course = Step-UpgradeModelCourse $course $tap
-        $course.Tapped | Should -BeExactly 'VIEWS'
+        $course.Tapped | Should -BeExactly 'Remember me'
+        $course.RunTapped | Should -BeTrue
 
-        # The old release sends the list's observation again only as its step's result, as in its own requests.
-        $tapped = 'Result (step 2): tapped "VIEWS" (Button) ' + [char]0x2192 + ' another screen.'
-        $first = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $tapped, $views)) $course
+        $first = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $views, $checked)) $course
         $first.Tool | Should -BeExactly 'finish'
-        $first.Arguments.evidence[0].target | Should -Be 1
+        @($first.Arguments.evidence | ForEach-Object { $_.target }) | Should -Be @(1, 5)
         $first.Arguments.signature | Should -BeExactly 'fixtures.show.views'
-        @($first.Arguments.notes | ForEach-Object { $_.note }) -join '|' | Should -BeExactly "open ""Kestrel fixtures"" $([char]0x2192) tap ""VIEWS""|tap ""VIEWS"""
+        @($first.Arguments.notes | ForEach-Object { $_.note }) -join '|' | Should -BeExactly "open ""Kestrel fixtures"" $([char]0x2192) tap ""Remember me""|tap ""Remember me"""
         @($first.Arguments.notes | ForEach-Object { $_.app } | Select-Object -Unique) | Should -Be @('Kestrel fixtures')
         $course = Step-UpgradeModelCourse $course $first
         $course.Finished | Should -Be 1
-        $second = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $tapped, $views)) $course
-        @($second.Arguments.notes | ForEach-Object { $_.note }) -join '|' | Should -BeExactly "open ""Kestrel fixtures"" $([char]0x2192) tap ""VIEWS"""
+        $course.RunTapped | Should -BeFalse
 
+        # The second run taps again from its own fresh page, and its finish makes the active note only.
+        (Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $views)) $course).Tool | Should -BeExactly 'tap'
+        $course = Step-UpgradeModelCourse $course $tap
+        $second = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $checked)) $course
+        @($second.Arguments.notes | ForEach-Object { $_.note }) -join '|' | Should -BeExactly "open ""Kestrel fixtures"" $([char]0x2192) tap ""Remember me"""
+    }
+
+    It 'fails, and never taps a second time in a run, when the tap''s result does not show or the app shows another page' {
+        $course = Step-UpgradeModelCourse (New-UpgradeModelCourse) (Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $views)) (New-UpgradeModelCourse))
+        (Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $views)) $course).Tool | Should -BeExactly 'fail'
+        (Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $list)) (New-UpgradeModelCourse)).Tool | Should -BeExactly 'fail'
         (Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', "Observation 4 $dot App: Kestrel fixtures (dev.kestrel.testapp)`n[1] ""Other"" @main")) $course).Tool | Should -BeExactly 'fail'
     }
 
-    It 'finishes on the Views page without route notes when it tapped no Views button before' {
-        $finish = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $views)) (New-UpgradeModelCourse)
-        $finish.Tool | Should -BeExactly 'finish'
-        @($finish.Arguments.notes).Count | Should -Be 0
+    It 'records the tools of the steps that the old release recorded for its routine, and names any other recording' {
+        $steps = "The owner's request: ""Show the Views page""`nThe recorded steps:`n1. open_app arguments {""name"":""Kestrel fixtures""} $([char]0x2192) screen ""Views${mark}fixture""`n" +
+            "2. tap ""Remember${mark}me"" (CheckBox) arguments {""target"":5}"
+        $head = @('POST /v1/chat/completions HTTP/1.1', 'Authorization: Bearer kestrel-upgrade-test-key')
+        $answer = Get-UpgradeStubAnswer -Head $head -Body (ConvertTo-Json -InputObject (New-ChatRequest @($steps) @('make_routine')) -Depth 8)
+        $answer.Record | Should -BeExactly 'request path=/v1/chat/completions authorized=True kind=routine reply=make_routine routes=True alias=False fact=False steps=open_app,tap'
+        (ConvertFrom-UpgradeStubRecord $answer.Record).Steps | Should -Be @('open_app', 'tap')
+        (ConvertFrom-UpgradeStubRecord 'request path=/v1/chat/completions authorized=True kind=agent reply=tap routes=False alias=False fact=False').Steps | Should -BeNullOrEmpty
+
+        $memory = [pscustomobject]@{ Fact = $true; Alias = $true; ActiveRoute = $true; WaitingRoute = $true; Routine = $true; RecordedSteps = @('open_app', 'tap') }
+        @(Get-UpgradeOldMemoryChange $memory).Count | Should -Be 0
+        $memory.RecordedSteps = @('open_app', 'tap', 'open_app')
+        @(Get-UpgradeOldMemoryChange $memory) | Should -Be @('routine: the old release recorded its steps as open_app, tap, open_app, not open_app, tap')
+    }
+
+    It 'sees that the fixture app''s launcher entry is the one that lands on its Views page' {
+        Test-UpgradeFixtureEntry @('dev.kestrel.testapp/.ViewsEntry') | Should -BeTrue
+        Test-UpgradeFixtureEntry @('priority=0 preferredOrder=0', 'dev.kestrel.testapp/.ViewsEntry') | Should -BeTrue
+        Test-UpgradeFixtureEntry @('dev.kestrel.testapp/.FixturesEntry') | Should -BeFalse
+        Test-UpgradeFixtureEntry @('No activity found') | Should -BeFalse
     }
 
     It 'gives the routine without slots for make_routine, and a text to a request without tools' {
@@ -283,12 +312,13 @@ Describe 'The memory of the update from 1.1.x' {
 
     It 'answers a chat request as a stream or as JSON, with its tool call, and counts its finish' {
         $head = @('POST /v1/chat/completions HTTP/1.1', 'Authorization: Bearer kestrel-upgrade-test-key')
-        $body = ConvertTo-Json -InputObject (New-ChatRequest @('Show the Views page', $launcher, $list, $views)) -Depth 8 -Compress
-        $course = [pscustomobject]@{ Finished = 0; Tapped = 'Views' }
+        $body = ConvertTo-Json -InputObject (New-ChatRequest @('Show the Views page', $launcher, $views, $checked)) -Depth 8 -Compress
+        $course = [pscustomobject]@{ Finished = 0; Tapped = 'Remember me'; RunTapped = $true }
         $answer = Get-UpgradeStubAnswer -Head $head -Body $body -Course $course -Number 7
         $answer.ContentType | Should -BeExactly 'text/event-stream'
         $answer.Course.Finished | Should -Be 1
-        $answer.Course.Tapped | Should -BeExactly 'Views'
+        $answer.Course.Tapped | Should -BeExactly 'Remember me'
+        $answer.Course.RunTapped | Should -BeFalse
         $answer.Record | Should -BeExactly 'request path=/v1/chat/completions authorized=True kind=agent reply=finish routes=False alias=False fact=False'
         $chunks = @($answer.Body -split "`n`n" | Where-Object { $_ -like 'data: {*' } | ForEach-Object { $_.Substring(6) | ConvertFrom-Json })
         $chunks.Count | Should -Be 2
@@ -302,8 +332,9 @@ Describe 'The memory of the update from 1.1.x' {
         $plain = Get-UpgradeStubAnswer -Head $head -Body (ConvertTo-Json -InputObject (New-ChatRequest @('Show the Views page') -Stream $false) -Depth 8) -Course $answer.Course -Number 8
         $plain.ContentType | Should -BeExactly 'application/json'
         $plain.Course.Finished | Should -Be 1
-        $tap = Get-UpgradeStubAnswer -Head $head -Body (ConvertTo-Json -InputObject (New-ChatRequest @('Show the Views page', $list.Replace('"Views"', '"VIEWS"'))) -Depth 8) -Course $plain.Course -Number 9
-        $tap.Course.Tapped | Should -BeExactly 'VIEWS'
+        $tap = Get-UpgradeStubAnswer -Head $head -Body (ConvertTo-Json -InputObject (New-ChatRequest @('Show the Views page', $views)) -Depth 8) -Course $plain.Course -Number 9
+        $tap.Course.Tapped | Should -BeExactly 'Remember me'
+        $tap.Course.RunTapped | Should -BeTrue
         $tap.Course.Finished | Should -Be 1
         ($plain.Body | ConvertFrom-Json).choices[0].message.tool_calls[0].function.name | Should -BeExactly 'open_app'
         (Get-UpgradeStubAnswer -Head $head -Body 'not json').Status | Should -BeExactly '400 Bad Request'
@@ -329,13 +360,13 @@ Describe 'The memory of the update from 1.1.x' {
 
     It 'finds the route line, the alias''s value and the whole fact in a request''s text' {
         $lines = Get-UpgradeFactLines
-        $whole = "The owner's instructions:`n  ## Routes`n  - open ""Kestrel fixtures"" $([char]0x2192) tap ""Views"" (version 1.0, en-US)`n" +
+        $whole = "The owner's instructions:`n  ## Routes`n  - open ""Kestrel fixtures"" $([char]0x2192) tap ""Remember me"" (version 1.0, en-US)`n" +
             "Facts: - ""mom"" = ""contact Upgrade Mom""`n - ""upgrade note"" = ""$($lines[0])\n$($lines[1])"""
         $marks = Get-UpgradeGuidanceMarks $whole
         $marks.Routes | Should -BeTrue
         $marks.Alias | Should -BeTrue
         $marks.Fact | Should -BeTrue
-        $cut = Get-UpgradeGuidanceMarks ($whole.Substring(0, $whole.IndexOf('upgradefactend')).Replace('Upgrade Mom', 'Mama').Replace('tap "Views"', 'tap "Other"'))
+        $cut = Get-UpgradeGuidanceMarks ($whole.Substring(0, $whole.IndexOf('upgradefactend')).Replace('Upgrade Mom', 'Mama').Replace('tap "Remember me"', 'tap "Other"'))
         $cut.Routes | Should -BeFalse
         $cut.Alias | Should -BeFalse
         $cut.Fact | Should -BeFalse
@@ -383,15 +414,15 @@ Describe 'The memory of the update from 1.1.x' {
         $top = '<hierarchy><node text="upgrade note" bounds="[0,0][9,9]" />' +
             "<node class=""android.widget.EditText"" text=""$fact"" bounds=""[0,0][9,9]"" />" +
             '<node text="mom" bounds="[0,0][9,9]" /><node text="Alias" bounds="[0,0][9,9]" /></hierarchy>'
-        $bottom = '<hierarchy>' + (& $note (Get-UpgradeRoute 'VIEWS') 'version 1.0') +
-            (& $note (Get-UpgradeRoute 'VIEWS' -Waiting) "version 1.0 $([char]0x00B7) new: not used until a second task finds the same route") +
+        $bottom = '<hierarchy>' + (& $note (Get-UpgradeRoute 'Remember me') 'version 1.0') +
+            (& $note (Get-UpgradeRoute 'Remember me' -Waiting) "version 1.0 $([char]0x00B7) new: not used until a second task finds the same route") +
             '<node class="android.widget.EditText" text="Upgrade views" bounds="[0,0][9,9]" /></hierarchy>'
 
-        $memory = Get-UpgradeOldMemory @($top, $bottom)
+        $memory = Get-UpgradeOldMemory @($top, $bottom) -RecordedSteps 'open_app', 'tap'
         foreach ($name in 'Fact', 'Alias', 'ActiveRoute', 'WaitingRoute', 'Routine') { $memory.$name | Should -BeTrue -Because $name }
         @(Get-UpgradeOldMemoryChange $memory).Count | Should -Be 0
 
-        $oneTask = Get-UpgradeOldMemory @($top, $bottom.Replace('<node text="version 1.0" class', "<node text=""version 1.0 $([char]0x00B7) new: not used until a second task finds the same route"" class"))
+        $oneTask = Get-UpgradeOldMemory @($top, $bottom.Replace('<node text="version 1.0" class', "<node text=""version 1.0 $([char]0x00B7) new: not used until a second task finds the same route"" class")) -RecordedSteps 'open_app', 'tap'
         $oneTask.ActiveRoute | Should -BeFalse
         @(Get-UpgradeOldMemoryChange $oneTask) | Should -Be @('memory: the old release''s Memory page does not show the activeroute that the test made')
         (Get-UpgradeOldMemory @($top.Replace('&#10;', ' '), $bottom)).Fact | Should -BeFalse
@@ -467,12 +498,13 @@ Describe 'The memory of the update from 1.1.x' {
     }
 
     It 'reads the activity in front from Android''s window list, which reading the screen would take from Kestrel''s agent' {
-        $views = '  mCurrentFocus=Window{51d0e2a u0 dev.kestrel.testapp/dev.kestrel.testapp.ViewsActivity}'
-        Get-UpgradeFocusedActivity @('  mFocusedApp=ActivityRecord{1 u0 dev.kestrel/.Other t9}', $views) | Should -BeExactly 'dev.kestrel.testapp/dev.kestrel.testapp.ViewsActivity'
+        $views = '  mCurrentFocus=Window{51d0e2a u0 dev.kestrel.testapp/dev.kestrel.testapp.ViewsEntry}'
+        Get-UpgradeFocusedActivity @('  mFocusedApp=ActivityRecord{1 u0 dev.kestrel/.Other t9}', $views) | Should -BeExactly 'dev.kestrel.testapp/dev.kestrel.testapp.ViewsEntry'
         Get-UpgradeFocusedActivity @('  mCurrentFocus=Window{77 u0 Kestrel question}') | Should -BeExactly 'Kestrel question'
         Get-UpgradeFocusedActivity @('  mCurrentFocus=null') | Should -BeNullOrEmpty
         Test-UpgradeViewsInFront @('  mFocusedApp=ActivityRecord{1 u0 dev.kestrel/.Other t9}', $views) | Should -BeTrue
         Test-UpgradeViewsInFront @('  mCurrentFocus=Window{77 u0 dev.kestrel.testapp/dev.kestrel.testapp.FixturesActivity}') | Should -BeFalse
+        Test-UpgradeViewsInFront @('  mCurrentFocus=Window{78 u0 dev.kestrel.testapp/dev.kestrel.testapp.ViewsActivity}') | Should -BeFalse
         Test-UpgradeViewsInFront @('  mCurrentFocus=null') | Should -BeFalse
     }
 

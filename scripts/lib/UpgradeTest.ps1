@@ -56,12 +56,23 @@ $ReleaseCertificateDigest = 'ad26dda70846e874d1624783c7983b09f209301c00aa92c157d
 # releases, so the same screens serve the old release and the new one.
 $UpgradeTestFixturePackage = 'dev.kestrel.testapp'
 $UpgradeTestFixtureLabel = 'Kestrel fixtures'
-# The fixture list's button that the agent taps, and the title of the page that it opens (testapp's FixturesActivity and
-# ViewsActivity).
-$UpgradeTestViewsButton = 'Views'
+# The fixture app's launcher entry that the test turns on, which lands on its Views page (testapp's ViewsEntry, an alias of
+# ViewsActivity), so that no step that 1.1.0 records opens a new activity: 1.1.0 read the screen after such a tap at
+# random, before the tap, between the two screens or after them, and recorded its routine so (the update rehearsal of
+# 1.2.0, 2026-12-09). EntryActivity turns it on; Android's resolution of the launcher intent names the entry in front.
+$UpgradeTestFixtureEntry = "$UpgradeTestFixturePackage/.ViewsEntry"
+$UpgradeTestEntrySwitch = "$UpgradeTestFixturePackage/.EntryActivity"
+# adb's arguments that turn the entry on, and those that read which launcher entry Android resolves for the fixture app.
+function Get-UpgradeEntryArguments { @('shell', 'am', 'start', '-W', '-n', $UpgradeTestEntrySwitch, '--es', 'entry', 'views') }
+function Get-UpgradeEntryQuery { @('shell', 'cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', $UpgradeTestFixturePackage) }
+# The title of the Views page, and its check box that the agent taps: the tap changes only the box, in the same window,
+# and Android reads the tapped node again before it hands over the tap's event, so 1.1.0 sees the box checked at once.
 $UpgradeTestViewsTitle = 'Views fixture'
-# The activity of the fixture's Views page, as Android's window list names it.
-$UpgradeTestViewsActivity = "$UpgradeTestFixturePackage/$UpgradeTestFixturePackage.ViewsActivity"
+$UpgradeTestTapLabel = 'Remember me'
+# The fixture's Views page as Android's window list names it when the entry opened it: by the entry's own name.
+$UpgradeTestViewsActivity = "$UpgradeTestFixturePackage/$UpgradeTestFixturePackage.ViewsEntry"
+# The tools of the routine's steps as 1.1.0 must record them: the entry, then the tap of the check box.
+$UpgradeTestRoutineSteps = @('open_app', 'tap')
 
 # The memory that the test saves in the old release, which the new release's first start converts (design spec, 18.8's
 # plan R3, and 22.5.6): a fact of more than 1,000 characters with a line break and an '=', an alias, a route that two
@@ -81,8 +92,8 @@ $UpgradeTestDatamark = [char]0x02C6
 # The typed task of the old release's two runs (Fixture), and the new release's task that names the fixture app, the
 # alias and the fact (Guidance).
 function Get-UpgradeTask([ValidateSet('Fixture', 'Guidance')][string]$Kind) {
-    if ($Kind -eq 'Fixture') { return 'Show the Views page of Kestrel fixtures' }
-    "Show the Views page of Kestrel fixtures for $UpgradeTestAliasKey with the $UpgradeTestFactKey"
+    if ($Kind -eq 'Fixture') { return "Show the Views page of Kestrel fixtures with $UpgradeTestTapLabel ticked" }
+    "Show the Views page of Kestrel fixtures with $UpgradeTestTapLabel ticked for $UpgradeTestAliasKey with the $UpgradeTestFactKey"
 }
 
 # The two lines of the fact's value.
@@ -91,7 +102,7 @@ function Get-UpgradeFactLines {
     @("upgradefactstart colour = blue, $filler", "the second line, $filler upgradefactend")
 }
 
-# The route notes that the stub proposes in finish, by the label of the fixture's button that the observation showed: the
+# The route notes that the stub proposes in finish, by the label of the fixture's control that the observation showed: the
 # active one, which both runs propose, and the waiting one, which only the first run proposes.
 function Get-UpgradeRoute([string]$Label, [switch]$Waiting) {
     $tap = "tap ""$Label"""
@@ -172,6 +183,7 @@ function Get-UpgradeStubAnswer([string[]]$Head, [string]$Body = '', $Course = (N
         $answer.Body = ConvertTo-UpgradeChatBody -Reply $reply -Stream $stream -Number $Number
         $answer.Course = Step-UpgradeModelCourse $Course $reply
         $answer.Record += " kind=$($reply.Kind) reply=$(if ($reply.Tool) { $reply.Tool } else { 'text' }) routes=$($marks.Routes) alias=$($marks.Alias) fact=$($marks.Fact)"
+        if ($reply.Kind -eq 'routine') { $answer.Record += " steps=$((Get-UpgradeRecordedSteps $request) -join ',')" }
     }
     $answer
 }
@@ -267,6 +279,16 @@ function Invoke-UpgradeStubClient([System.Net.Sockets.TcpClient]$Client, [int]$T
     }
 }
 
+# The tools of the steps that a make_routine request lists after 'The recorded steps:' (RoutineMaker's description of the
+# recording, one numbered line per step that starts with its tool), in their order: tool names only, never a step's text.
+function Get-UpgradeRecordedSteps($Request) {
+    $listed = $false
+    foreach ($line in @((Get-UpgradeRequestTexts $Request) -join "`n" -split '\r?\n')) {
+        if ($line -ceq 'The recorded steps:') { $listed = $true; continue }
+        if ($listed -and $line -match '^\d+\. ([a-z_]+)\b') { $Matches[1] }
+    }
+}
+
 # The texts of a chat request's messages, in their order: a message's content as one text (a string, or the text parts of
 # a list), with datamarking's marks as spaces, so that a quoted label reads as the screen shows it.
 function Get-UpgradeRequestTexts($Request) {
@@ -279,8 +301,8 @@ function Get-UpgradeRequestTexts($Request) {
 
 # The newest observation of a chat request (ObservationBuilder's text: a line 'Observation <n> | App: <label> (<package>)
 # | ...', whose separators are middle dots, then one line '[<number>] ... "<label>" ...' per element): its app's package
-# and its elements' numbers with their first
-# quoted label, in the letter case that the screen gave it. $null when the request holds no observation.
+# and its elements' numbers with their first quoted label, in the letter case that the screen gave it, and whether the
+# element's states say checked. $null when the request holds no observation.
 function Get-UpgradeObservation($Request) {
     $texts = @(Get-UpgradeRequestTexts $Request)
     for ($i = $texts.Count - 1; $i -ge 0; $i--) {
@@ -294,8 +316,11 @@ function Get-UpgradeObservation($Request) {
         $elements = foreach ($line in @($lines | Select-Object -Skip ($start + 1))) {
             if ($line -notmatch '^\[(\d+)\]\*? (.*)$') { continue }
             $number = [int]$Matches[1]
-            $label = if ($Matches[2] -match '"((?:[^"\\]|\\.)*)"') { $Matches[1] -replace '\\(.)', '$1' } else { $null }
-            [pscustomobject]@{ Number = $number; Label = $label }
+            $rest = $Matches[2]
+            $label = if ($rest -match '"((?:[^"\\]|\\.)*)"') { $Matches[1] -replace '\\(.)', '$1' } else { $null }
+            # The states stand outside the quotes: "checked", never inside "unchecked" or a quoted state description.
+            $checked = ($rest -replace '"(?:[^"\\]|\\.)*"', '') -match '(?<![\w-])checked(?![\w-])'
+            [pscustomobject]@{ Number = $number; Label = $label; Checked = $checked }
         }
         return [pscustomobject]@{ Package = $package; Elements = @($elements) }
     }
@@ -305,11 +330,12 @@ function Get-UpgradeObservation($Request) {
 # The scripted model's reply to a chat request, as Kind ('agent', 'routine' or 'other'), Tool and Arguments, or Text:
 # - with the tool make_routine (RoutineMaker), the routine without slots and with $UpgradeTestPhrasings;
 # - without tools, a short text;
-# - for the agent, by the newest observation: open the fixture app; on its list, tap 'Views', whose label the reply
-#   gives as Tapped; on the Views page, finish with the page's title as the evidence, the test's signature, and the route
-#   notes by the label of the button that the course tapped last ($Course, New-UpgradeModelCourse), the waiting one only
-#   in the first finish, so that the second makes the active one, and none when the course tapped no button; on any
-#   other screen of the fixture app, fail.
+# - for the agent, by the newest observation: open the fixture app, whose entry lands on its Views page; there, tap the
+#   check box once in a run, whose label the reply gives as Tapped; once the box shows checked, finish with the page's
+#   title and the box as the evidence, the test's signature, and the route notes by the label that the course tapped
+#   last ($Course, New-UpgradeModelCourse), the waiting one only in the first finish, so that the second makes the active
+#   one. It fails, and never taps a second time in a run, when the box does not show checked after the tap, and on any
+#   other screen of the fixture app, so that the routine's recording is always the same or the test stops.
 function Get-UpgradeModelReply($Request, $Course) {
     $tools = @($Request.tools | ForEach-Object { $_.function.name })
     if ($tools -contains 'make_routine') {
@@ -322,38 +348,35 @@ function Get-UpgradeModelReply($Request, $Course) {
         return & $act 'open_app' ([ordered]@{ name = $UpgradeTestFixtureLabel; reason = 'The task is in the Kestrel fixtures app.' })
     }
     $title = @($observation.Elements | Where-Object { $_.Label -ieq $UpgradeTestViewsTitle }) | Select-Object -First 1
-    $button = @($observation.Elements | Where-Object { $_.Label -ieq $UpgradeTestViewsButton }) | Select-Object -First 1
-    if ($title) {
-        $notes = @()
-        if ($Course.Tapped) {
-            $notes += [ordered]@{ app = $UpgradeTestFixtureLabel; note = (Get-UpgradeRoute $Course.Tapped) }
-            if ($Course.Finished -eq 0) { $notes += [ordered]@{ app = $UpgradeTestFixtureLabel; note = (Get-UpgradeRoute $Course.Tapped -Waiting) } }
-        }
-        return & $act 'finish' ([ordered]@{
-                summary = 'The Views page of Kestrel fixtures is open.'
-                evidence = @([ordered]@{ target = $title.Number })
-                signature = $UpgradeTestSignature
-                notes = $notes
-            })
+    $box = @($observation.Elements | Where-Object { $_.Label -ieq $UpgradeTestTapLabel }) | Select-Object -First 1
+    if (-not $title -or -not $box) { return & $act 'fail' ([ordered]@{ reason = 'The fixture app does not show its Views page with its check box.' }) }
+    if (-not $Course.RunTapped) {
+        $tap = & $act 'tap' ([ordered]@{ target = $box.Number; reason = 'Tick the check box.'; category = 'ordinary_settings' })
+        return $tap | Add-Member -NotePropertyName Tapped -NotePropertyValue $box.Label -PassThru
     }
-    if ($button) {
-        $tap = & $act 'tap' ([ordered]@{ target = $button.Number; reason = 'Open the Views page.'; category = 'reading' })
-        return $tap | Add-Member -NotePropertyName Tapped -NotePropertyValue $button.Label -PassThru
-    }
-    & $act 'fail' ([ordered]@{ reason = 'The fixture app shows neither its list nor its Views page.' })
+    if (-not $box.Checked) { return & $act 'fail' ([ordered]@{ reason = 'The check box does not show checked after the tap.' }) }
+    $notes = @([ordered]@{ app = $UpgradeTestFixtureLabel; note = (Get-UpgradeRoute $Course.Tapped) })
+    if ($Course.Finished -eq 0) { $notes += [ordered]@{ app = $UpgradeTestFixtureLabel; note = (Get-UpgradeRoute $Course.Tapped -Waiting) } }
+    & $act 'finish' ([ordered]@{
+            summary = "The Views page of Kestrel fixtures is open with $UpgradeTestTapLabel ticked."
+            evidence = @([ordered]@{ target = $title.Number }, [ordered]@{ target = $box.Number })
+            signature = $UpgradeTestSignature
+            notes = $notes
+        })
 }
 
-# The scripted model's course at the stub's start: no finish given (Finished) and no button tapped (Tapped). The old
-# release's requests show an earlier screen only as its step's result, so the stub keeps the label of the button that
-# it tapped, in the screen's own letter case, which a route note must name exactly.
-function New-UpgradeModelCourse { [pscustomobject]@{ Finished = 0; Tapped = $null } }
+# The scripted model's course at the stub's start: no finish given (Finished), no label tapped (Tapped) and no tap in the
+# current run (RunTapped). The old release's requests show an earlier screen only as its step's result, so the stub keeps
+# the label that it tapped, in the screen's own letter case, which a route note must name exactly.
+function New-UpgradeModelCourse { [pscustomobject]@{ Finished = 0; Tapped = $null; RunTapped = $false } }
 
-# The course after the scripted model's $Reply (Get-UpgradeModelReply): one finish more after a finish, and the label
-# of the button after a tap.
+# The course after the scripted model's $Reply (Get-UpgradeModelReply): one finish more and a new run after a finish, and
+# the label and the run's tap after a tap.
 function Step-UpgradeModelCourse($Course, $Reply) {
     [pscustomobject]@{
         Finished = $Course.Finished + $(if ($Reply.Tool -eq 'finish') { 1 } else { 0 })
         Tapped = if ($Reply.Tool -eq 'tap') { $Reply.Tapped } else { $Course.Tapped }
+        RunTapped = if ($Reply.Tool -eq 'tap') { $true } elseif ($Reply.Tool -eq 'finish') { $false } else { $Course.RunTapped }
     }
 }
 
@@ -386,7 +409,7 @@ function ConvertTo-UpgradeChatBody($Reply, [bool]$Stream, [int]$Number) {
 # (Fact). Only these booleans are recorded, never the text.
 function Get-UpgradeGuidanceMarks([string]$Text) {
     [pscustomobject]@{
-        Routes = $Text -match ('tap\s+"' + [regex]::Escape($UpgradeTestViewsButton) + '"')
+        Routes = $Text -match ('tap\s+"' + [regex]::Escape($UpgradeTestTapLabel) + '"')
         Alias = $Text.Contains(($UpgradeTestAliasValue -replace '^contact ', ''))
         Fact = $Text.Contains('upgradefactstart') -and $Text.Contains('upgradefactend')
     }
@@ -394,11 +417,13 @@ function Get-UpgradeGuidanceMarks([string]$Text) {
 
 # One of the stub's record lines as an object: Path, Authorized, Kind ('models', 'agent', 'routine', 'other',
 # 'unreadable', or $null for a path that the stub does not serve and for an incomplete request), Reply (the tool or
-# 'text'), and the guidance marks Routes, Alias and Fact. $null for a line that is no record.
+# 'text'), the guidance marks Routes, Alias and Fact, and for a routine's request the tools of its recorded Steps.
+# $null for a line that is no record.
 function ConvertFrom-UpgradeStubRecord([string]$Line) {
     if ($Line -notmatch '^request ') { return $null }
     $field = { param($Name) if ($Line -match "\b$Name=(\S+)") { $Matches[1] } else { $null } }
     $path = & $field 'path'
+    $steps = & $field 'steps'
     [pscustomobject]@{
         Path = $path
         Authorized = (& $field 'authorized') -eq 'True'
@@ -407,6 +432,7 @@ function ConvertFrom-UpgradeStubRecord([string]$Line) {
         Routes = (& $field 'routes') -eq 'True'
         Alias = (& $field 'alias') -eq 'True'
         Fact = (& $field 'fact') -eq 'True'
+        Steps = if ($steps) { @($steps -split ',') } else { @() }
     }
 }
 
@@ -698,17 +724,19 @@ function Test-UiTextHeld([string]$Dump, [string]$Text) {
 
 # What the old release's Memory page (1.1.0's MemoryPage), read as the dumps of its scrolled screens, shows of the test's
 # memory: the fact by its key and its whole value of two lines (Fact), the alias by its key and its mark (Alias), the
-# route notes in their path form, in any letter case of the fixture's button, the active one without the mark of a note
-# that only one task found and the waiting one with it (ActiveRoute, WaitingRoute), and the routine by its name (Routine).
-function Get-UpgradeOldMemory([string[]]$Dumps) {
+# route notes in their path form, in any letter case of the fixture's check box, the active one without the mark of a
+# note that only one task found and the waiting one with it (ActiveRoute, WaitingRoute), and the routine by its name
+# (Routine); with the tools of the steps that the old release recorded for the routine, as its model request listed them
+# (RecordedSteps, Get-UpgradeRecordedSteps).
+function Get-UpgradeOldMemory([string[]]$Dumps, [string[]]$RecordedSteps) {
     $nodes = @(Get-UiDumpNodes $Dumps)
     $fields = @($nodes | Where-Object { $_.GetAttribute('class') -eq 'android.widget.EditText' })
     $new = 'new: not used until a second task finds the same route'
     # Whether the card of a note's field shows the mark of a note that only one task found.
     $marked = { param($Field) @($Field.ParentNode.SelectNodes('.//node') | Where-Object { $_.GetAttribute('text').Contains($new) }).Count -gt 0 }
     $route = { param($Path) @($fields | Where-Object { $_.GetAttribute('text') -ieq $Path }) }
-    $active = @(& $route (Get-UpgradeRoute $UpgradeTestViewsButton))
-    $waiting = @(& $route (Get-UpgradeRoute $UpgradeTestViewsButton -Waiting))
+    $active = @(& $route (Get-UpgradeRoute $UpgradeTestTapLabel))
+    $waiting = @(& $route (Get-UpgradeRoute $UpgradeTestTapLabel -Waiting))
     [pscustomobject]@{
         Fact = @($nodes | Where-Object { $_.GetAttribute('text') -ceq $UpgradeTestFactKey }).Count -gt 0 -and
             @($fields | Where-Object { $_.GetAttribute('text') -ceq ((Get-UpgradeFactLines) -join "`n") }).Count -gt 0
@@ -717,6 +745,7 @@ function Get-UpgradeOldMemory([string[]]$Dumps) {
         ActiveRoute = $active.Count -gt 0 -and -not @($active | Where-Object { & $marked $_ }).Count
         WaitingRoute = @($waiting | Where-Object { & $marked $_ }).Count -gt 0
         Routine = @($fields | Where-Object { $_.GetAttribute('text') -ceq $UpgradeTestRoutineName }).Count -gt 0
+        RecordedSteps = @($RecordedSteps)
     }
 }
 
@@ -750,12 +779,19 @@ function Get-UpgradeCustomizations([string[]]$Memory, [string[]]$Instructions, [
 function Get-UpgradeSkillName { ($UpgradeTestRoutineName.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-') }
 
 # A message for each piece of the test's memory that the old release's Memory page ($Before, Get-UpgradeOldMemory) does
-# not show.
+# not show, and for a routine whose recorded steps are not $UpgradeTestRoutineSteps.
 function Get-UpgradeOldMemoryChange($Before) {
     foreach ($name in 'Fact', 'Alias', 'ActiveRoute', 'WaitingRoute', 'Routine') {
         if (-not $Before.$name) { "memory: the old release's Memory page does not show the $($name.ToLowerInvariant()) that the test made" }
     }
+    if ((@($Before.RecordedSteps) -join ',') -cne ($UpgradeTestRoutineSteps -join ',')) {
+        "routine: the old release recorded its steps as $(@($Before.RecordedSteps) -join ', '), not $($UpgradeTestRoutineSteps -join ', ')"
+    }
 }
+
+# Whether Android's resolution of the fixture app's launcher intent ('cmd package resolve-activity --brief', whose last
+# line names the component) is the test's entry, which lands on the Views page ($UpgradeTestFixtureEntry).
+function Test-UpgradeFixtureEntry([string[]]$Resolved) { "$(@($Resolved | Where-Object { $_.Trim() }) | Select-Object -Last 1)".Trim() -ceq $UpgradeTestFixtureEntry }
 
 # A message for each thing that the new release shows wrong of the converted memory ($After): Conversion and Restarted
 # (Get-UpgradeConversionLog after the first start and after a second one), Customizations (Get-UpgradeCustomizations),
