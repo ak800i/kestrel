@@ -128,6 +128,11 @@ class RoutineUseTest {
         assertEquals(EndReason.FINISHED, last.reports.single().end)
         assertEquals(RunCourse.REPLAYED, last.guidance.uses.recorded.single().course)
         assertEquals(ReplayOutcome.NotCounted, last.outcome())
+
+        // A later step that checks nothing, a wait without a screen before it, leaves the tap unchecked (recheck, important 2).
+        val waitedAfter = replay(check(unchecked, wait), chats) { screen.onTap("Ana Petrović", anaChat) }
+        assertEquals(EndReason.FINISHED, waitedAfter.reports.single().end)
+        assertEquals(ReplayOutcome.NotCounted, waitedAfter.outcome())
     }
 
     // 12. Every other end of a replay counts nothing, and the agent's later finish leaves the routine's outcome as it was.

@@ -94,7 +94,9 @@ internal class RoutineReplayer(private val run: TaskRun) {
             if (brought && step.after != null && !step.after.sameScreen(ScreenSignature.of(after))) {
                 return failed(ReplayFault.SCREEN_AFTER, "the screen after it was not the recorded one")
             }
-            unchecked = brought && step.after == null
+            // Unchecked until a step checks a screen: one that brought a screen and recorded it, or whose recorded screen
+            // before it was checked; a later step that checks nothing, such as a wait without one, leaves it so.
+            unchecked = if (brought) step.after == null else unchecked && step.before == null
             val titleSlot = step.titleSlot
             if (titleSlot != null) {
                 val window = ScreenTree.frontWindow(after) ?: return failed(ReplayFault.NO_APP, "no app was in front")
