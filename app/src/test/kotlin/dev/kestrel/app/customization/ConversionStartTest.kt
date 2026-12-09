@@ -118,7 +118,10 @@ class ConversionStartTest {
         assertNull(rows.legacyRoutines)
         assertNull(rows.legacySignatures)
         assertEquals(
-            listOf("Kestrel moved its memory into its store of customizations: 1 fact, 1 routine.", ConversionStart.repaired(checked = 1, repaired = 0)),
+            listOf(
+                "Kestrel moved its memory into its store of customizations: 1 fact, 1 routine.",
+                "Kestrel checked 1 routine for screens that it read while the screen was changing, and repaired 0.",
+            ),
             notes.map { it.text },
         )
     }
@@ -140,7 +143,7 @@ class ConversionStartTest {
 
         start.run()
 
-        assertEquals(listOf(ActivityEvent(ActivityKind.NOTE, ConversionStart.repaired(checked = 1, repaired = 1))), notes)
+        assertEquals(listOf(ActivityEvent(ActivityKind.NOTE, "Kestrel checked 1 routine for screens that it read while the screen was changing, and repaired 1.")), notes)
         notes.clear()
         start.run()
         assertEquals(emptyList<ActivityEvent>(), notes)
@@ -167,5 +170,6 @@ class ConversionStartTest {
         )
         assertEquals("Kestrel moved its memory into its store of customizations: 1 routine.", ConversionStart.sentence(listOf(routines(1))))
         assertNull(ConversionStart.sentence(listOf(routines(0))))
+        assertEquals("Kestrel checked 3 routines for screens that it read while the screen was changing, and repaired 2.", ConversionStart.repaired(checked = 3, repaired = 2))
     }
 }

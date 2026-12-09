@@ -56,8 +56,8 @@ internal class ConversionStart(
 
         /** What the repair did, by counts: [checked] routines, of which [repaired] lost a screen read while the screen was changing. */
         fun repaired(checked: Int, repaired: Int): String {
-            val routines = if (checked == 1) "1 routine" else " routines"
-            return "Kestrel checked  for screens that it read while the screen was changing, and repaired ."
+            val routines = if (checked == 1) "1 routine" else "$checked routines"
+            return "Kestrel checked $routines for screens that it read while the screen was changing, and repaired $repaired."
         }
 
         /** A domain whose transaction failed (plan 8E): it changed nothing, and Kestrel tries again at its next start. */
