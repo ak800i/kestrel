@@ -152,6 +152,12 @@ class ScreenServiceRule : ExternalResource() {
         }
     }
 
+    /**
+     * Waits until Android no longer lists the fixture app's splash screen ([StartingWindow]), for at most 5 s. A known
+     * limit: an app that holds its splash screen with `SplashScreen.setKeepOnScreenCondition` keeps the window listed
+     * until its condition ends, so for such an app this wait would end in its error after 5 s. The fixture app holds none;
+     * a test that opens another app does not use this rule's [open].
+     */
     private suspend fun awaitNoStartingWindow() {
         withTimeoutOrNull(5_000) {
             while (StartingWindow.listed(shell("dumpsys window windows"), FIXTURES)) delay(50)

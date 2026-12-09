@@ -140,6 +140,12 @@ The voice corpus is in `corpus\commands.txt`: about 323 English utterances, none
 
 Release builds do not contain the hooks, and the privacy audit fails a release build that does.
 
+## The screen's device tests
+
+- **Opening a fixture activity.** `ScreenServiceRule.open` starts the fixture app cold and returns once the activity's title is in Kestrel's snapshot and Android's window list (`dumpsys window windows`) no longer lists the app's splash screen. The splash screen fades out over the activity after its first frame, and the accessibility window list shows neither the splash screen nor the end of its fade. Right after a boot of kestrel-api37b, a screenshot taken when the tree first showed still caught it. A dump without any window fails the wait with an error, rather than reading as a screen without a splash screen.
+- **A known limit of that wait.** An app that holds its splash screen with `SplashScreen.setKeepOnScreenCondition` keeps the splash screen listed until its condition ends, and the wait ends with its error after 5 s. The fixture app holds none, and the rule opens only the fixture app.
+- **Closing the shade.** `GlobalAction.DISMISS_SHADE` ends once SystemUI's shade has left the window list, for at most 2 s, and gives `ActionResult.SHADE_OPEN` when it is still listed then. Kestrel recognises the shade's window by its root's view ID from `systemui-parts.json` (`shadeRootIds`, `legacy_window_root` on kestrel-api37b) and by its covering the display. The A71's source has no root ID yet, so there the action ends as it did in 1.1.0. `SystemUiFilterTest.recordsTheSystemUiParts` logs the roots of SystemUI's windows for that source (`part=window`).
+
 ## Spikes
 
 These scripts check assumptions of the design on a test device (design spec, section 19). They need Kestrel's debug build, and the results are in section 19.1 of the design spec.
