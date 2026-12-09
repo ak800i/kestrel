@@ -59,8 +59,12 @@ data class Routine(
      * Whether step [index] recorded Android's window list between two screens as its screen after it (design spec, section
      * 9.2): the step acts on the screen of an app ([Tools.ON_SCREEN], with a screen before it that shows an app), and its
      * screen after it shows no app. Kestrel's snapshots gave that list as the screen after a tap that opened another
-     * activity, until 1.2.0, and 1.1.0's did too. The shade and the keyguard are real screens without an app, but no step
-     * on an app's screen reaches them, and a step that starts on them, or a step that acts on no screen, is not this.
+     * activity, until 1.2.0, and 1.1.0's did too. The shade and the keyguard are real screens without an app. The one step
+     * on an app's screen that could reach one is a swipe down that opens the shade, but the agent's swipe starts at an
+     * element's or the app window's centre, never at the screen's top edge. Were a swipe to open the shade, it would match
+     * this pattern too: its screen after it and the next step's same screen before it would go, so that its replay checks
+     * no screen there and stays unchecked until a later step checks one (section 11.9). A step that starts on the shade or
+     * the keyguard, or a step that acts on no screen, is not this.
      */
     fun recordedBetweenScreens(index: Int): Boolean {
         val step = steps.getOrNull(index) ?: return false
