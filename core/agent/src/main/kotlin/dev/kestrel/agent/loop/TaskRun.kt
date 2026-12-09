@@ -351,13 +351,17 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 val pinned = routines.first { it.routine === match.routine }
                 fun replay(outcome: ReplayOutcome) = RoutineUse(pinned.path, pinned.revision, outcome)
                 routine = replay(ReplayOutcome.NotCounted)
-                val failure = RoutineReplayer(this).replay(match)
-                if (failure == null) {
-                    routine = replay(ReplayOutcome.Replayed)
-                    throw Ended(EndReason.FINISHED, RunCourse.REPLAYED, summary = "I ran the routine '${match.routine.name}'.")
+                when (val end = RoutineReplayer(this).replay(match)) {
+                    is RoutineReplayer.ReplayEnd.Ran -> {
+                        // A replay whose last step brought a screen that the routine did not record ran unchecked (spec 11.9).
+                        routine = replay(if (end.checked) ReplayOutcome.Replayed else ReplayOutcome.NotCounted)
+                        throw Ended(EndReason.FINISHED, RunCourse.REPLAYED, summary = "I ran the routine '${match.routine.name}'.")
+                    }
+                    is RoutineReplayer.ReplayEnd.Stopped -> {
+                        routine = replay(end.failure.outcome)
+                        routineNote = end.failure.note
+                    }
                 }
-                routine = replay(failure.outcome)
-                routineNote = failure.note
                 events.handedToAgent()
                 observation = observe(fresh(), last = null, targetKey = null)
             }
@@ -454,6 +458,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     private suspend fun act(message: ChatMessage.Assistant, reply: Reply.Act) {
         val signature = observation.signature
+        val screen = observation.screen
         // The app in front of the screen that the model saw, in whose window a step without a target acts (plan 8H).
         val front = ScreenTree.frontWindow(snapshot)?.packageName
         val started = ports.clock.elapsedMillis()
@@ -538,7 +543,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             handle(escalation.invalid(progress))
             return
         }
-        if (done.executed) record(reply, target, signature, failed)
+        if (done.executed) record(reply, target, screen, failed)
         // update_checklist neither makes progress nor counts as a step without progress (design 7.2 of sub-project 7).
         if (!done.counted) return
         progress.record(done.tool, done.outcome, done.target?.key, signature, done.data?.text, added = done.progress == true)
@@ -589,7 +594,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     // The task's record for routines (D23), the labels that its steps acted on, for route notes (D22), and the apps that
     // they acted in, for the command's record (design 8.1 of sub-project 7).
-    private suspend fun record(reply: Reply.Act, target: TableEntry?, before: Signature, failed: Boolean) {
+    private suspend fun record(reply: Reply.Act, target: TableEntry?, before: Signature?, failed: Boolean) {
         val call = reply.call
         if (call is AgentCall.TypeText && Vault.PLACEHOLDER.containsMatchIn(call.text)) typedSecret = true
         if (failed || reply.name in UNRECORDED) return
@@ -608,7 +613,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             packageName = target?.packageName,
             category = (arguments["category"] as? JsonPrimitive)?.content,
             before = before,
-            after = observation.signature,
+            // No screen where Android's window list stayed between two screens (section 9.2): the replay checks none there.
+            after = observation.screen,
             title = observation.title,
             text = (call as? AgentCall.TypeText)?.text,
             arguments = arguments,

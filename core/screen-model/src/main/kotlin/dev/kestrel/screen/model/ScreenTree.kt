@@ -44,6 +44,14 @@ object ScreenTree {
     fun appWindows(snapshot: ScreenSnapshot): List<WindowSummary> = snapshot.windows.filter { it.kind == WindowKind.APPLICATION }
 
     /**
+     * Whether Android gave [snapshot]'s window list between two screens, while it ran a transition (design spec, section
+     * 9.2): no window of it is active. Every screen has one, an app's window or SystemUI's shade, and Kestrel's own overlays,
+     * which are never in a snapshot, never take the focus. The snapshots wait for a screen within their check's limit; a
+     * snapshot that still shows none after it is no screen that a routine records (section 11.9).
+     */
+    fun betweenScreens(snapshot: ScreenSnapshot): Boolean = snapshot.windows.none { it.active }
+
+    /**
      * The part of [window] that the app can use: its bounds with the bottom raised to the top of a keyboard that covers its
      * lower half. The window keeps its full height while the keyboard shows, but the app moves its bottom bar above the
      * keyboard, so regions measured in this area do not change when the keyboard opens or closes (design D6).

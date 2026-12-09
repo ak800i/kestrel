@@ -38,23 +38,42 @@ import kotlinx.serialization.json.contentOrNull
  * replay as it cancels a task.
  */
 internal class RoutineReplayer(private val run: TaskRun) {
+    /** How a routine's replay ended (spec 11.9 and 22.8.2). */
+    sealed interface ReplayEnd {
+        /**
+         * Every step ran. [checked] is false when the last step brought a screen that the routine did not record, so that
+         * nothing checked where the replay ended: the task is done, but the replay is no successful use of the routine.
+         */
+        data class Ran(val checked: Boolean) : ReplayEnd
+
+        /** The replay stopped at a step, with its [failure]. */
+        data class Stopped(val failure: ReplayFailure) : ReplayEnd
+    }
+
     /**
-     * Null when every step ran; else the step at which the replay stopped, by its [ReplayFault] (plan 8H), with the note
-     * `Routine "<name>" failed at step <n> of <m>: <what differed>.` for the agent, the name quoted as data.
+     * [ReplayEnd.Ran] when every step ran; else [ReplayEnd.Stopped] at the step at which the replay stopped, by its
+     * [ReplayFault] (plan 8H), with the note `Routine "<name>" failed at step <n> of <m>: <what differed>.` for the agent,
+     * the name quoted as data. A step that brought a screen that the routine did not record, as when Kestrel read the
+     * window list between two screens (section 9.2), checks no screen after it: the next step checks its recorded screen
+     * before it, also a step that runs from any screen, and when it was the last step, the replay ran unchecked.
      */
-    suspend fun replay(match: RoutineMatch): ReplayFailure? {
+    suspend fun replay(match: RoutineMatch): ReplayEnd {
         val routine = match.routine
         val total = routine.steps.size
         val values = values(match)
+        // Whether the step before brought a screen that nobody checked yet.
+        var unchecked = false
         for ((index, step) in routine.steps.withIndex()) {
-            fun failed(fault: ReplayFault, what: String) = ReplayFailure(
-                index + 1,
-                total,
-                fault,
-                "Routine ${ScreenText.quote(run.redactor.redact(routine.name), ScreenText.LABEL_LIMIT)} failed at step ${index + 1} of $total: $what.",
+            fun failed(fault: ReplayFault, what: String) = ReplayEnd.Stopped(
+                ReplayFailure(
+                    index + 1,
+                    total,
+                    fault,
+                    "Routine ${ScreenText.quote(run.redactor.redact(routine.name), ScreenText.LABEL_LIMIT)} failed at step ${index + 1} of $total: $what.",
+                ),
             )
             val observation = run.observe(run.fresh(), last = null, targetKey = null)
-            if (step.tool in Tools.ON_SCREEN && step.before != null && !step.before.sameScreen(observation.signature)) {
+            if ((step.tool in Tools.ON_SCREEN || unchecked) && step.before != null && !step.before.sameScreen(observation.signature)) {
                 return failed(ReplayFault.SCREEN_BEFORE, "the screen before it was not the recorded one")
             }
             val arguments = arguments(step, routine, values, observation.table) ?: return failed(ReplayFault.NO_ELEMENT, "its element was not on the screen")
@@ -75,6 +94,7 @@ internal class RoutineReplayer(private val run: TaskRun) {
             if (brought && step.after != null && !step.after.sameScreen(ScreenSignature.of(after))) {
                 return failed(ReplayFault.SCREEN_AFTER, "the screen after it was not the recorded one")
             }
+            unchecked = brought && step.after == null
             val titleSlot = step.titleSlot
             if (titleSlot != null) {
                 val window = ScreenTree.frontWindow(after) ?: return failed(ReplayFault.NO_APP, "no app was in front")
@@ -84,7 +104,7 @@ internal class RoutineReplayer(private val run: TaskRun) {
                 }
             }
         }
-        return null
+        return ReplayEnd.Ran(checked = !unchecked)
     }
 
     // A contact or place slot that names an alias takes the alias's saved value ("my brother = contact John Smith" gives

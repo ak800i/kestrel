@@ -108,6 +108,28 @@ class RoutineUseTest {
             .failedAt(1, 1, "the screen's title was not the one asked for")
     }
 
+    // Spec 11.9 (review of 9e3ee6fb, important 3): a step that brought a screen whose recording kept none, as when Kestrel read
+    // the window list between two screens, checks no screen after it. The next step then checks its recorded screen before
+    // it, also a step that runs from any screen, and a replay whose last step went unchecked finishes the task but is no
+    // successful use of the routine, because nothing checked where it ended.
+    @Test
+    fun aStepWithoutItsScreenAfterItIsCheckedByTheNextStepsScreenBeforeItAndNeverCountsAsChecked() = runTest {
+        val unchecked = step(Tools.TAP, chats, "Ana Petrović", before = chats)
+        val onChat = wait.copy(before = ScreenSignature.of(anaChat))
+
+        val good = replay(check(unchecked, onChat), chats) { screen.onTap("Ana Petrović", anaChat) }
+        assertEquals(ReplayOutcome.Replayed, good.outcome())
+
+        val wrong = replay(check(unchecked, onChat), chats) { screen.onTap("Ana Petrović", chats) }
+        assertEquals(ReplayOutcome.FailedAtOwnStep(2), wrong.outcome())
+        assertTrue(wrong.requestText(0).contains("failed at step 2 of 2: the screen before it was not the recorded one"))
+
+        val last = replay(check(wait, unchecked), chats) { screen.onTap("Ana Petrović", anaChat) }
+        assertEquals(EndReason.FINISHED, last.reports.single().end)
+        assertEquals(RunCourse.REPLAYED, last.guidance.uses.recorded.single().course)
+        assertEquals(ReplayOutcome.NotCounted, last.outcome())
+    }
+
     // 12. Every other end of a replay counts nothing, and the agent's later finish leaves the routine's outcome as it was.
     @Test
     fun everyOtherEndOfAReplayCountsNothing() = runTest {

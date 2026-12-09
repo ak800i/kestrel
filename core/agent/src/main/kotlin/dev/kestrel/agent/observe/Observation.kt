@@ -101,7 +101,8 @@ class ObservationTable(
  * is the screen's title, already redacted, without quotes; [keys] are the keys of the elements that it showed, for the
  * next observation's stars; [notifications] the number of hidden notifications (design D9); [shownAppLabel] is the
  * launcher label as the header showed it, redacted; [quoting] is how the observation quoted its untrusted text (design
- * D13 of sub-project 6), which "First screen:" uses too.
+ * D13 of sub-project 6), which "First screen:" uses too. [betweenScreens] says that Android gave its window list between two
+ * screens (ScreenTree.betweenScreens), as the snapshots' check can end; such an observation is no [screen] of a routine.
  */
 class Observation(
     val step: Int,
@@ -115,7 +116,11 @@ class Observation(
     val notifications: Int,
     val shownAppLabel: String? = appLabel,
     val quoting: Quoting,
+    val betweenScreens: Boolean,
 ) {
+    /** The screen that a routine's step records of this observation (section 11.9): its signature, or none between two screens. */
+    val screen: Signature? get() = signature.takeUnless { betweenScreens }
+
     /**
      * The text once a newer observation exists (design D3): the first line starts "Earlier screen (step N); its numbers
      * are no longer valid.", and the numbers at the start of each line, in "Focus:" and in the "Last:" line become `(n)`,

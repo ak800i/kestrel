@@ -326,6 +326,7 @@ class ObservationBuilder(
             notifications = notifications,
             shownAppLabel = shownApp,
             quoting = quoting,
+            betweenScreens = ScreenTree.betweenScreens(snapshot),
         )
     }
 

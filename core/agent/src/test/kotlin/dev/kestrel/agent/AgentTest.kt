@@ -83,6 +83,39 @@ class AgentTest {
         assertTrue(harness.data.forgotten)
     }
 
+    // Design spec 9.2 and 11.9 (review of 9e3ee6fb, important 3): when the snapshots' check ends with Android's window list
+    // still between two screens, the observation says so, and the recording keeps no screen of it: neither as the screen
+    // after the step that led there, nor as the next step's screen before it.
+    @Test
+    fun aStepAfterWhichTheWindowListStayedBetweenTwoScreensIsRecordedWithoutThatScreen() = runTest {
+        val chat = Screens.chat("Ana Petrović", "See you tomorrow!")
+        // What kestrel-api37b listed after a tap that opened an activity: only SystemUI's status bar, and nothing active.
+        val statusBar = chat.windows.first().copy(id = 99, kind = WindowKind.SYSTEM, packageName = "com.android.systemui", active = false, focused = false)
+        val between = chat.copy(windows = listOf(statusBar), elements = emptyList())
+        val harness = Harness(
+            Screens.chats(),
+            listOf(
+                call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
+                call("wait", null, null, null, "seconds" to 1, "reason" to "let the chat open"),
+                finish("Ana wrote: See you tomorrow!", "See you tomorrow!"),
+            ),
+        )
+        harness.screen.onTap("Ana Petrović", between)
+        // The tap's own read gives the list between two screens; every later read lists the chat.
+        var betweenReads = 0
+        harness.screen.onSnapshot = { if (harness.screen.current === between && ++betweenReads > 1) harness.screen.current = chat }
+
+        val report = harness.run("Read Ana's last message")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertTrue(harness.requestText(1), "App: none" in harness.requestText(1))
+        val (tap, wait) = report.recording!!.steps
+        assertEquals(Tools.TAP to Tools.WAIT, tap.tool to wait.tool)
+        assertNull(tap.after)
+        assertNull(wait.before)
+        assertTrue(wait.after?.packageName != null)
+    }
+
     @Test
     fun aSendIsConfirmedAndPressedOnceAfterTheScreenIsReadAgain() = runTest {
         val harness = sendHarness(ConfirmEnd.YES)

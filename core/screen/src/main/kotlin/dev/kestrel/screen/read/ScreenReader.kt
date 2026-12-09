@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScreenTree
 
 /**
  * A snapshot whose elements still lead to their live accessibility nodes, which actions need, with what its text boxes
@@ -26,12 +27,8 @@ class LiveSnapshot internal constructor(
      */
     fun mayBeMidway(window: Int, rest: RestingPlace): Boolean = snapshot.windows.firstOrNull { it.id == window }?.let { !rest.holds(it.bounds) } ?: false
 
-    /**
-     * Whether Android gave this snapshot's window list between two screens, while it ran a transition (design spec,
-     * section 9.2): no window of it is active. Every screen has one, the app's window or SystemUI's shade, and Kestrel's
-     * own overlays, which are never in a snapshot, never take the focus.
-     */
-    val betweenScreens: Boolean get() = snapshot.windows.none { it.active }
+    /** Whether Android gave this snapshot's window list between two screens ([ScreenTree.betweenScreens]). */
+    val betweenScreens: Boolean get() = ScreenTree.betweenScreens(snapshot)
 
     /**
      * Whether the windows in [moving] are still where this snapshot saw them (design spec, section 9.2): up to three
