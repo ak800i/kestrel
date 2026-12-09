@@ -216,6 +216,8 @@ class SnapshotCacheTest {
 
             override fun mayBeMidway(value: Long, window: Int): Boolean = value != 0L
 
+            override fun betweenScreens(value: Long): Boolean = false
+
             override fun forget() = Unit
         }
     }
@@ -234,6 +236,8 @@ class SnapshotCacheTest {
             override suspend fun inPlace(value: Long, windows: Set<Int>): Boolean = value == reported()
 
             override fun mayBeMidway(value: Long, window: Int): Boolean = value != 0L
+
+            override fun betweenScreens(value: Long): Boolean = false
 
             override fun forget() = Unit
         }
@@ -285,6 +289,8 @@ class SnapshotCacheTest {
             override suspend fun inPlace(value: IntRect, windows: Set<Int>): Boolean = value == reported()
 
             override fun mayBeMidway(value: IntRect, window: Int): Boolean = !PHONE.holds(value)
+
+            override fun betweenScreens(value: IntRect): Boolean = false
 
             override fun forget() = Unit
         }
@@ -441,8 +447,64 @@ class SnapshotCacheTest {
         assertEquals(0, window.reads)
     }
 
+    /**
+     * An app's screen that opens another one, as the fixture app's VIEWS does (found on kestrel-api37b, 2026-12-09):
+     * from the tap until [shownAfter] after the clock's start, while Android runs the transition, its window list has no
+     * active window ([BETWEEN]); then the new screen's window is listed ([SHOWN]). The windows that are listed never move.
+     */
+    private class OpeningScreen(private val clock: () -> Long, private val shownAfter: Long) {
+        private val start = clock()
+
+        fun reported(): String = if (clock() - start < shownAfter) BETWEEN else SHOWN
+
+        val places = object : PlaceCheck<String> {
+            override suspend fun inPlace(value: String, windows: Set<Int>): Boolean = true
+
+            override fun mayBeMidway(value: String, window: Int): Boolean = false
+
+            override fun betweenScreens(value: String): Boolean = value == BETWEEN
+
+            override fun forget() = Unit
+        }
+    }
+
+    @Test
+    fun aSnapshotThatAndroidGaveBetweenTwoScreensIsNotHandedOut() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val screen = OpeningScreen({ testScheduler.currentTime }, shownAfter = 700)
+        val built = mutableListOf<String>()
+        val cache = SnapshotCache(tracker, screen.places) { screen.reported().also { built += it } }
+        // The tap changes the screen, but the old screen's window leaves the list without a window event; the new
+        // screen's window comes with its own event.
+        tracker.onScreenChanged()
+        launch {
+            delay(700)
+            tracker.onScreenChanged(window = 5)
+        }
+
+        assertEquals(SHOWN, cache.current())
+        assertEquals(BETWEEN, built.first())
+        assertTrue(testScheduler.currentTime >= 700L)
+    }
+
+    @Test
+    fun aWindowListThatStaysBetweenTwoScreensCountsAtTheLimitOfTheCheck() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val screen = OpeningScreen({ testScheduler.currentTime }, shownAfter = Long.MAX_VALUE)
+        val cache = SnapshotCache(tracker, screen.places) { screen.reported() }
+        tracker.onScreenChanged()
+
+        // The newest snapshot counts once the check of 1.5 s, counted from the first snapshot, has ended.
+        assertEquals(BETWEEN, cache.current())
+        val first = ScreenChangeTracker.SNAPSHOT_QUIET_MILLIS
+        assertTrue(testScheduler.currentTime >= first + ScreenChangeTracker.SETTLE_MAX_MILLIS - ScreenChangeTracker.SETTLE_CHECK_MILLIS)
+        assertTrue(testScheduler.currentTime <= first + ScreenChangeTracker.SETTLE_MAX_MILLIS)
+    }
+
     private companion object {
         const val BUILD_MILLIS = 100L
+        const val BETWEEN = "between two screens"
+        const val SHOWN = "the new screen"
 
         // A portrait phone of 1080 x 2400 with a status bar of 80 px and a 3-button navigation bar of 126 px.
         val PHONE = RestingPlace(IntRect(0, 0, 1080, 2400), listOf(EdgeInsets(0, 80, 0, 126)))

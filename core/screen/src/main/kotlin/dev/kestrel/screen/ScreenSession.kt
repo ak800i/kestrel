@@ -106,6 +106,8 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
 
             override fun mayBeMidway(value: LiveSnapshot, window: Int) = value.mayBeMidway(window, overlays.restingPlace())
 
+            override fun betweenScreens(value: LiveSnapshot) = value.betweenScreens
+
             override fun forget() = reader.forget()
         },
     ) {

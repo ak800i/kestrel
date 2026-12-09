@@ -27,6 +27,13 @@ class LiveSnapshot internal constructor(
     fun mayBeMidway(window: Int, rest: RestingPlace): Boolean = snapshot.windows.firstOrNull { it.id == window }?.let { !rest.holds(it.bounds) } ?: false
 
     /**
+     * Whether Android gave this snapshot's window list between two screens, while it ran a transition (design spec,
+     * section 9.2): no window of it is active. Every screen has one, the app's window or SystemUI's shade, and Kestrel's
+     * own overlays, which are never in a snapshot, never take the focus.
+     */
+    val betweenScreens: Boolean get() = snapshot.windows.none { it.active }
+
+    /**
      * Whether the windows in [moving] are still where this snapshot saw them (design spec, section 9.2): up to three
      * actionable elements of each such window (the first, the middle and the last), or, in a window without one, its
      * [SnapshotBuilder.Anchor]s. A window that this snapshot does not have counts as in place. [fresh] reads a node's

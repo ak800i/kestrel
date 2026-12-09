@@ -54,6 +54,20 @@ class SnapshotTest {
     }
 
     @Test
+    fun theSnapshotAfterATapThatOpensAnotherScreenShowsThatScreen() = runBlocking {
+        // While Android runs the transition, its window list has no active window and no app window (design spec, section
+        // 9.2); before the snapshots waited for it, 14 of 15 snapshots right after such a tap showed no app on kestrel-api37b.
+        repeat(3) {
+            screen.open("FixturesActivity", "Kestrel fixtures")
+            val views = screen.awaitElement { it.label == "VIEWS" }
+
+            assertEquals(ActionResult.Done(ActionMethod.ACTION), screen.session.actions.tap(views.key))
+            val snapshot = screen.session.snapshots.current().snapshot
+            assertTrue(snapshot.elements.any { it.packageName == FIXTURES && it.label == "SEND" })
+        }
+    }
+
+    @Test
     fun keysStayTheSameInANewSnapshotOfTheSameScreen() = runBlocking {
         screen.open("ViewsActivity", "Views fixture")
         // Only the fixture's keys: on a phone, the keys of the status bar's notification icons hold the notifications' text.

@@ -6,8 +6,9 @@ import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Checks whether the windows of a snapshot are still where it saw them, so that [SnapshotCache] never hands out a
- * snapshot of a window that was still sliding into place (design spec, section 9.2).
+ * Checks whether the windows of a snapshot are still where it saw them, and whether Android listed them between two
+ * screens, so that [SnapshotCache] never hands out a snapshot of a window that was still sliding into place, or of no
+ * screen at all (design spec, section 9.2).
  */
 interface PlaceCheck<T> {
     /**
@@ -23,6 +24,14 @@ interface PlaceCheck<T> {
      */
     fun mayBeMidway(value: T, window: Int): Boolean
 
+    /**
+     * Whether [value] was read while Android ran a transition from one screen to another, such as an activity that opens
+     * over another: its window list then has no active window, and lists no app window until the new screen's window
+     * comes with its event. On kestrel-api37b on 2026-12-09, that lasted until about 1.1 s after a tap that opened an
+     * activity, and the old window left the list without a window event.
+     */
+    fun betweenScreens(value: T): Boolean
+
     /** Drops what earlier reads cached, so that the next snapshot reads the windows anew. */
     fun forget()
 }
@@ -37,7 +46,10 @@ interface PlaceCheck<T> {
  * nodes alike, at each step until the next. So a window that the snapshot shows where it may be at a midway point
  * ([PlaceCheck.mayBeMidway]) counts as in place only once it has had no event that may have moved it for
  * [ScreenChangeTracker.TRANSITION_STEP_MILLIS], and it is read again every [ScreenChangeTracker.SETTLE_CHECK_MILLIS]
- * until then; a window where Android rests an app's window counts as in place as soon as one read finds it there. The
+ * until then; a window where Android rests an app's window counts as in place as soon as one read finds it there. A
+ * snapshot that Android's window list gave between two screens ([PlaceCheck.betweenScreens]) is no screen at all: it is
+ * built again every [ScreenChangeTracker.SETTLE_CHECK_MILLIS] until the list shows the new screen, with or without a
+ * recent window event, because such a transition need not send one. The
  * checks of one call end [ScreenChangeTracker.SETTLE_MAX_MILLIS] after its first snapshot, however many events come
  * meanwhile, and the newest snapshot then counts; a build or a check that is under way at that time ends first, so one
  * call can take that long plus one build.
@@ -73,19 +85,24 @@ class SnapshotCache<T : Any>(
                 val until = tracker.now() + ScreenChangeTracker.SETTLE_MAX_MILLIS
                 var wait = ScreenChangeTracker.SETTLE_CHECK_MILLIS
                 while (places != null && tracker.now() + wait <= until) {
-                    if (tracker.movingWindows().isEmpty()) break
+                    // A snapshot between two screens is read again until the new screen is listed, also when no window
+                    // event came: Android's transition after a tap sent none.
+                    val between = places.betweenScreens(value)
+                    if (!between && tracker.movingWindows().isEmpty()) break
                     delay(wait)
-                    val moving = tracker.movingWindows()
-                    if (moving.isEmpty()) break
-                    if (places.inPlace(value, moving)) {
-                        val held = holdLeft(places, value, moving)
-                        if (held == 0L) {
-                            tracker.settled(events)
-                            break
+                    if (!between) {
+                        val moving = tracker.movingWindows()
+                        if (moving.isEmpty()) break
+                        if (places.inPlace(value, moving)) {
+                            val held = holdLeft(places, value, moving)
+                            if (held == 0L) {
+                                tracker.settled(events)
+                                break
+                            }
+                            // Still where the snapshot saw it, which may be a midway point: read again until the hold ends.
+                            wait = minOf(ScreenChangeTracker.SETTLE_CHECK_MILLIS, held)
+                            continue
                         }
-                        // Still where the snapshot saw it, which may be a midway point: read again until the hold ends.
-                        wait = minOf(ScreenChangeTracker.SETTLE_CHECK_MILLIS, held)
-                        continue
                     }
                     wait = ScreenChangeTracker.SETTLE_CHECK_MILLIS
                     // At the deadline, the newest snapshot counts.
