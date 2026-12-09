@@ -86,9 +86,10 @@ class SnapshotTest {
             assertFalse(ScreenTree.betweenScreens(snapshot))
             assertTrue("The keyguard's snapshot took $took ms", took < ScreenChangeTracker.SETTLE_MAX_MILLIS)
         } finally {
-            screen.shell("wm dismiss-keyguard")
-            screen.shell("input keyevent KEYCODE_WAKEUP")
-            screen.shell("cmd lock_settings set-disabled true")
+            // The lock screen goes off first, so that nothing below can leave the twin with it on; each step on its own.
+            runCatching { screen.shell("cmd lock_settings set-disabled true") }
+            runCatching { screen.shell("wm dismiss-keyguard") }
+            runCatching { screen.shell("input keyevent KEYCODE_WAKEUP") }
         }
     }
 
