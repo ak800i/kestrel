@@ -491,12 +491,13 @@ function Read-Guidance {
 
 # Types the routine's first phrasing, which the new release replays from the converted routine without the model, and
 # returns whether the fixture's Views page came to the front and the transcript says that the routine ran, with the
-# number of chat requests during it.
+# number of chat requests during it. While the replay runs, it reads the activity in front from Android's window list
+# (Test-UpgradeViewsInFront), never the screen.
 function Invoke-ConvertedRoutine {
     $before = (Get-StubRecord $stub).Chats
     Send-Task $UpgradeTestPhrasings[0]
-    $views = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text $UpgradeTestViewsTitle) } 60
-    $front = [bool](Get-UiNodeCentre -Dump $views -Text $UpgradeTestViewsTitle)
+    $inFront = { Test-UpgradeViewsInFront @((Invoke-Device @('shell', 'dumpsys', 'window') -Seconds 30 -AllowFailure) -split '\r?\n') }
+    $front = Wait-UpgradeValue $inFront { param($now) $now } 60
     $null = Wait-UpgradeValue { -not (Test-GoalServiceRuns) } { param($now) $now } 60
     Open-ConversationScreen
     $sentence = "I ran the routine '$UpgradeTestRoutineName'."

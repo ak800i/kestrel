@@ -60,6 +60,8 @@ $UpgradeTestFixtureLabel = 'Kestrel fixtures'
 # ViewsActivity).
 $UpgradeTestViewsButton = 'Views'
 $UpgradeTestViewsTitle = 'Views fixture'
+# The activity of the fixture's Views page, as Android's window list names it.
+$UpgradeTestViewsActivity = "$UpgradeTestFixturePackage/$UpgradeTestFixturePackage.ViewsActivity"
 
 # The memory that the test saves in the old release, which the new release's first start converts (design spec, 18.8's
 # plan R3, and 22.5.6): a fact of more than 1,000 characters with a line break and an '=', an alias, a route that two
@@ -603,6 +605,20 @@ function Get-UpgradeScrollSwipe([string]$Dump) {
 function Test-UpgradeQuestionCard([string[]]$WindowDump) {
     @($WindowDump | Where-Object { $_ -match '\bWindow\{[0-9a-f]+ u\d+ Kestrel question\}' }).Count -gt 0
 }
+
+# The window that has the focus in 'dumpsys window' ($WindowDump, its lines): an activity as '<package>/<class>', or a
+# window's title; $null when none has it. A 'uiautomator dump' while Kestrel's agent runs would turn Kestrel's
+# accessibility service off for its time (docs\testing.md, the device tests' UiAutomation), so the test reads Android's
+# window list then.
+function Get-UpgradeFocusedActivity([string[]]$WindowDump) {
+    foreach ($line in $WindowDump) {
+        if ($line -match '\bmCurrentFocus=Window\{\S+ u\d+ ([^}]+)\}') { return $Matches[1] }
+    }
+    $null
+}
+
+# Whether the fixture's Views page is the window in front in 'dumpsys window' ($WindowDump, its lines).
+function Test-UpgradeViewsInFront([string[]]$WindowDump) { (Get-UpgradeFocusedActivity $WindowDump) -ceq $UpgradeTestViewsActivity }
 
 # The page of the add flow that a 'uiautomator dump' shows: 'form', the address form, by its two fields; 'method', the
 # sign-in method page, by its question and its card 'Server address'; 'provider', the provider list, by its search

@@ -466,6 +466,16 @@ Describe 'The memory of the update from 1.1.x' {
         Get-UpgradeScrollSwipe 'not xml' | Should -BeNullOrEmpty
     }
 
+    It 'reads the activity in front from Android''s window list, which reading the screen would take from Kestrel''s agent' {
+        $views = '  mCurrentFocus=Window{51d0e2a u0 dev.kestrel.testapp/dev.kestrel.testapp.ViewsActivity}'
+        Get-UpgradeFocusedActivity @('  mFocusedApp=ActivityRecord{1 u0 dev.kestrel/.Other t9}', $views) | Should -BeExactly 'dev.kestrel.testapp/dev.kestrel.testapp.ViewsActivity'
+        Get-UpgradeFocusedActivity @('  mCurrentFocus=Window{77 u0 Kestrel question}') | Should -BeExactly 'Kestrel question'
+        Get-UpgradeFocusedActivity @('  mCurrentFocus=null') | Should -BeNullOrEmpty
+        Test-UpgradeViewsInFront @('  mFocusedApp=ActivityRecord{1 u0 dev.kestrel/.Other t9}', $views) | Should -BeTrue
+        Test-UpgradeViewsInFront @('  mCurrentFocus=Window{77 u0 dev.kestrel.testapp/dev.kestrel.testapp.FixturesActivity}') | Should -BeFalse
+        Test-UpgradeViewsInFront @('  mCurrentFocus=null') | Should -BeFalse
+    }
+
     It 'sees the old release''s question card by its window in Android''s window list' {
         $card = @('  Window #7 Window{4a8c2f1 u0 Kestrel question}:', '    mOwnerUid=10190 showForAllUsers=false package=dev.kestrel appop=NONE', '    mHasSurface=true')
         $fixture = @('  Window #6 Window{51d0e2a u0 dev.kestrel.testapp/dev.kestrel.testapp.ViewsActivity}:', '    mHasSurface=true')
