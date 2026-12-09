@@ -88,6 +88,17 @@ class SnapshotCache<T : Any>(
                 var invalidated = invalidations.get()
                 var events = tracker.windowEventCount()
                 var value = build()
+                var builtAt = tracker.now()
+
+                // A new snapshot of the screen now, with what its build started at.
+                suspend fun rebuild() {
+                    places?.forget()
+                    version = tracker.version.value
+                    invalidated = invalidations.get()
+                    events = tracker.windowEventCount()
+                    value = build()
+                    builtAt = tracker.now()
+                }
                 // Set once, so that no later window event makes this call wait longer.
                 val until = tracker.now() + ScreenChangeTracker.SETTLE_MAX_MILLIS
                 var wait = ScreenChangeTracker.SETTLE_CHECK_MILLIS
@@ -117,12 +128,11 @@ class SnapshotCache<T : Any>(
                         // At the deadline, the newest snapshot counts.
                         if (tracker.now() >= until) break
                     }
-                    places.forget()
-                    version = tracker.version.value
-                    invalidated = invalidations.get()
-                    events = tracker.windowEventCount()
-                    value = build()
+                    rebuild()
                 }
+                // A call that ends while the list still shows no screen, between two reads of it, builds the tree once more
+                // instead of handing out a snapshot that the reads of the list have left behind.
+                if (places != null && places.betweenScreens(value) && tracker.now() > builtAt) rebuild()
                 entry = Entry(value, version, invalidated)
                 value
             }

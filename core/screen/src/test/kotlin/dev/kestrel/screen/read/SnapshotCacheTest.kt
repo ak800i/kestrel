@@ -459,7 +459,7 @@ class SnapshotCacheTest {
      * active window ([BETWEEN]); then the new screen's window is listed ([SHOWN]). The windows that are listed never move.
      * [polls] counts the reads of the window list alone.
      */
-    private class OpeningScreen(private val clock: () -> Long, private val shownAfter: Long) {
+    private class OpeningScreen(private val clock: () -> Long, private val shownAfter: Long, private val pollMillis: Long = 0) {
         private val start = clock()
         var polls = 0
             private set
@@ -473,7 +473,11 @@ class SnapshotCacheTest {
 
             override fun betweenScreens(value: String): Boolean = value == BETWEEN
 
-            override suspend fun screenListed(): Boolean = (reported() == SHOWN).also { polls++ }
+            // A read of the window list takes [pollMillis], as a slow binder call does.
+            override suspend fun screenListed(): Boolean {
+                delay(pollMillis)
+                return (reported() == SHOWN).also { polls++ }
+            }
 
             override fun forget() = Unit
         }
@@ -516,6 +520,21 @@ class SnapshotCacheTest {
         val first = ScreenChangeTracker.SNAPSHOT_QUIET_MILLIS
         assertTrue(testScheduler.currentTime >= first + ScreenChangeTracker.SETTLE_MAX_MILLIS - ScreenChangeTracker.SETTLE_CHECK_MILLIS)
         assertTrue(testScheduler.currentTime <= first + ScreenChangeTracker.SETTLE_MAX_MILLIS)
+    }
+
+    // Recheck, minor 3: when the reads of the window list do not land on the limit, the loop ends before it, and the call
+    // still builds the tree once more there, instead of returning its first snapshot of about 1.4 s ago.
+    @Test
+    fun aCallThatEndsBetweenTwoScreensReturnsASnapshotBuiltAtItsEnd() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val screen = OpeningScreen({ testScheduler.currentTime }, shownAfter = Long.MAX_VALUE, pollMillis = 30)
+        val builtAt = mutableListOf<Long>()
+        val cache = SnapshotCache(tracker, screen.places) { screen.reported().also { builtAt += testScheduler.currentTime } }
+        tracker.onScreenChanged()
+
+        assertEquals(BETWEEN, cache.current())
+        assertEquals(2, builtAt.size)
+        assertTrue(builtAt.toString(), builtAt.last() >= ScreenChangeTracker.SNAPSHOT_QUIET_MILLIS + ScreenChangeTracker.SETTLE_MAX_MILLIS - ScreenChangeTracker.SETTLE_CHECK_MILLIS)
     }
 
     private companion object {
