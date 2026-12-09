@@ -1,0 +1,26 @@
+{
+  "about": "How Kestrel recognises SystemUI's parts (design D9 of sub-project 5). Every source is merged. Plan 5B fills kestrel-api37 from the trees that its device test records; the controller fills a71 after the owner's first sitting. Tiles stay in an observation; notifications are counted; everything else of SystemUI is dropped. shadeRootIds name the root of the window of the notification shade and Quick Settings, which closing the shade waits for (kestrel-api37b on 2026-12-09: legacy_window_root, while the power menu's root has no ID).",
+  "sources": {
+    "aosp": {
+      "tileIds": [],
+      "tileClasses": [],
+      "notificationIds": ["expandableNotificationRow"],
+      "notificationClasses": [],
+      "shadeRootIds": []
+    },
+    "kestrel-api37": {
+      "tileIds": ["qs_tile_large", "qs_tile_toggle_target", "qs_tile_small"],
+      "tileClasses": [],
+      "notificationIds": ["expandableNotificationRow"],
+      "notificationClasses": [],
+      "shadeRootIds": ["legacy_window_root"]
+    },
+    "a71": {
+      "tileIds": [],
+      "tileClasses": [],
+      "notificationIds": [],
+      "notificationClasses": [],
+      "shadeRootIds": []
+    }
+  }
+}

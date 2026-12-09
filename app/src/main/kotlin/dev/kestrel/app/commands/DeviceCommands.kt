@@ -22,6 +22,7 @@ import dev.kestrel.screen.act.GlobalAction
 import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
 import kotlinx.coroutines.NonCancellable
@@ -378,7 +379,7 @@ internal class DeviceCommands(environment: CommandEnvironment) {
     }
 
     companion object {
-        private const val SYSTEM_UI = "com.android.systemui"
+        private const val SYSTEM_UI = SystemUiIds.PACKAGE
         private const val SETTINGS = "com.android.settings"
 
         /** The routes of the radios in [CommandResult.detail]: Wi-Fi's Internet panel, Bluetooth's tile or its page. */

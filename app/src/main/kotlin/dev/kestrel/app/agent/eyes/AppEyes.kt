@@ -28,6 +28,7 @@ import dev.kestrel.screen.capture.ScreenCapture
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
+import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.voice.models.Engine
 import dev.kestrel.voice.models.ModelFiles
 import kotlinx.coroutines.CancellationException
@@ -66,7 +67,7 @@ internal class AppEyes(
         val front = ScreenTree.frontWindow(snapshot) ?: return Capture.NotNow(NO_APP)
         if (front.packageName in closedScreens()) return Capture.NotNow(HOME)
         // A heads-up notification or the shade over the app (D9): its text must reach neither OCR nor a provider.
-        if (snapshot.elements.any { it.packageName == SystemUiParts.SYSTEM_UI && SystemUiParts.DEFAULT.isNotification(it) }) {
+        if (snapshot.elements.any { it.packageName == SystemUiIds.PACKAGE && SystemUiParts.DEFAULT.isNotification(it) }) {
             return Capture.NotNow(ScreenCapture.IN_THE_WAY)
         }
         return when (val result = screen.capture.capture(front.id)) {

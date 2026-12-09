@@ -1,11 +1,11 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.observe.SystemUiParts
-import dev.kestrel.agent.observe.SystemUiParts.Companion.SYSTEM_UI
 import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.WindowSummary
+import dev.kestrel.screen.model.SystemUiIds.Companion.PACKAGE as SYSTEM_UI
 
 /**
  * A button of Kestrel's own goal notification in SystemUI's shade (plan 7E), for the hook goal-control. The notification's

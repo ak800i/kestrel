@@ -7,6 +7,7 @@ import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
 import dev.kestrel.app.orchestrator.Request
 import dev.kestrel.screen.act.ScreenActions
+import dev.kestrel.screen.model.SystemUiIds
 import kotlinx.coroutines.delay
 
 /** What Kestrel does with a call command (design spec, section 8.7). */
@@ -75,7 +76,7 @@ internal class AndroidCallScreen(private val context: Context, private val actio
         IN_CALL_APPS + listOfNotNull(context.getSystemService(TelecomManager::class.java).defaultDialerPackage)
 
     private companion object {
-        const val SYSTEM_UI = "com.android.systemui"
+        const val SYSTEM_UI = SystemUiIds.PACKAGE
         val IN_CALL_APPS = setOf("com.google.android.dialer", "com.android.dialer", "com.samsung.android.incallui")
     }
 }

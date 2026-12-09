@@ -5,6 +5,7 @@ import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
 import kotlinx.coroutines.test.runTest
@@ -16,7 +17,7 @@ import org.junit.Test
 
 /** The goal notification's buttons in SystemUI's shade, for the hook goal-control (plan 7E). */
 class NoticeButtonsTest {
-    private val buttons = NoticeButtons(SystemUiParts(setOf(TILE), emptySet(), setOf(ROW), emptySet()))
+    private val buttons = NoticeButtons(SystemUiParts(SystemUiIds(tileIds = setOf(TILE), notificationIds = setOf(ROW))))
     private val shade = WindowSummary(id = 1, kind = WindowKind.SYSTEM, packageName = SYSTEM_UI, bounds = IntRect(0, 0, 1080, 2400))
 
     private fun element(

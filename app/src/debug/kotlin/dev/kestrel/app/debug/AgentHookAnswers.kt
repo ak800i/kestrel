@@ -17,6 +17,7 @@ import dev.kestrel.safety.HandOverKind
 import dev.kestrel.safety.LabelWords
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
+import dev.kestrel.screen.model.SystemUiIds
 import java.util.Locale
 
 /**
@@ -368,7 +369,7 @@ internal object AgentHookAnswers {
         "Do Not Disturb", "Auto-rotate", "Battery Saver", "Dark theme", "Mobile Hotspot", "Hotspot, Off", "Hotspot, On",
     )
 
-    const val SYSTEM_UI = "com.android.systemui"
+    const val SYSTEM_UI = SystemUiIds.PACKAGE
 
     private val SPOKEN = setOf("yes", "no", "confirm", "cancel", "continue")
     private val DECLINING = setOf("no", "cancel")

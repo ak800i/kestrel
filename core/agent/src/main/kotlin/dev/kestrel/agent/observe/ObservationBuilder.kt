@@ -14,6 +14,7 @@ import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTitle
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.ScrollAxis
+import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
 import kotlin.math.abs
@@ -481,7 +482,7 @@ class ObservationBuilder(
 
     private fun hidden(packageName: String?): Boolean = agentFree.isAgentFree(packageName) || packageName == AgentFreeApps.PLAY_SERVICES
 
-    private fun isSystemUi(window: WindowSummary): Boolean = window.packageName == SystemUiParts.SYSTEM_UI
+    private fun isSystemUi(window: WindowSummary): Boolean = window.packageName == SystemUiIds.PACKAGE
 
     /**
      * Whether the element at [index] is interactive for the redactor (spec 12.6): it is clickable, long-clickable or

@@ -18,6 +18,7 @@ import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.read.AccessibilityWindowData
 import dev.kestrel.screen.read.LiveSnapshot
@@ -324,7 +325,7 @@ class ScreenActions internal constructor(
         // An element that offers only the other action is already as the owner wants it: a tap would toggle it back.
         val other = if (expanding) AccessibilityNodeInfo.ACTION_COLLAPSE else AccessibilityNodeInfo.ACTION_EXPAND
         if (node.offers(other)) return ActionResult.Failed(if (expanding) "It's already expanded." else "It's already collapsed.")
-        if (element.packageName == ShadeWindows.SYSTEM_UI) return ActionResult.Failed(if (expanding) "It can't expand." else "It can't collapse.")
+        if (element.packageName == SystemUiIds.PACKAGE) return ActionResult.Failed(if (expanding) "It can't expand." else "It can't collapse.")
         return tap(key, expected)
     }
 
@@ -379,7 +380,7 @@ class ScreenActions internal constructor(
      * media player or a button of the power menu offers neither action.
      */
     private val ScreenElement.notificationRow: Boolean
-        get() = packageName == ShadeWindows.SYSTEM_UI && (ElementAction.EXPAND in actions || ElementAction.COLLAPSE in actions)
+        get() = packageName == SystemUiIds.PACKAGE && (ElementAction.EXPAND in actions || ElementAction.COLLAPSE in actions)
 
     /** How many times Android's magnification enlarges the screen; 1 when it does not. */
     val zoomScale: Float get() = service.magnificationController.magnificationConfig?.scale ?: 1f

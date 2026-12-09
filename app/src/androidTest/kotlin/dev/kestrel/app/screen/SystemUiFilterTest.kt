@@ -23,6 +23,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import dev.kestrel.screen.model.SystemUiIds.Companion.PACKAGE as SYSTEM_UI
 
 /**
  * SystemUI's parts in an observation (design D9 of sub-project 5): Quick Settings' tiles stay, and a notification, also
@@ -30,8 +31,8 @@ import org.junit.runner.RunWith
  * notification of `:testapp` (`NotificationActivity` with the extra `headsUp`) carries the text [MARKER].
  * [recordsTheSystemUiParts] writes the view IDs and classes of SystemUI's elements to logcat (tag `KestrelSystemUi`, one
  * line per element:
- * `part=<tile|notification|other> id=<name|none> class=<simple name>`), from which the `a71` source of
- * `systemui-parts.json` is filled after the owner's first sitting.
+ * `part=<tile|notification|other> id=<name|none> class=<simple name>`, and one line `part=window` per root of SystemUI's
+ * windows), from which the `a71` source of `systemui-parts.json` is filled after the owner's first sitting.
  */
 @RunWith(AndroidJUnit4::class)
 class SystemUiFilterTest {
@@ -57,7 +58,7 @@ class SystemUiFilterTest {
     fun theShadesNotificationsAreLeftOutAndTheTilesStay() = runBlocking<Unit> {
         screen.session.actions.global(GlobalAction.NOTIFICATIONS)
         // 15 s, as in SystemCommandsTest: SystemUI's windows were slow to show while the host ran short of memory.
-        screen.awaitElement(15_000) { it.packageName == SystemUiParts.SYSTEM_UI && shows(it) }
+        screen.awaitElement(15_000) { it.packageName == SYSTEM_UI && shows(it) }
         val shade = screen.session.snapshots.current().snapshot
         assertTrue("No notification row was recognised", shade.elements.any(parts::isNotification))
         assertFalse("The observation holds the notification's text", observe(shade).contains(MARKER))
@@ -70,7 +71,7 @@ class SystemUiFilterTest {
             var found: Pair<ScreenSnapshot, ScreenElement>? = null
             while (found == null) {
                 val snapshot = screen.session.snapshots.current().snapshot
-                found = snapshot.elements.firstOrNull { it.packageName == SystemUiParts.SYSTEM_UI && parts.isTile(it) && it.isActionable }?.let { snapshot to it }
+                found = snapshot.elements.firstOrNull { it.packageName == SYSTEM_UI && parts.isTile(it) && it.isActionable }?.let { snapshot to it }
                 if (found == null) delay(100)
             }
             found
@@ -82,7 +83,7 @@ class SystemUiFilterTest {
     fun aHeadsUpNotificationOverAnAppIsLeftOut() = runBlocking<Unit> {
         screen.open("CommandsActivity", "Commands fixture")
         screen.shell("am start -W -n $FIXTURES/.NotificationActivity --ez ${HEADS_UP} true")
-        screen.awaitElement(15_000) { it.packageName == SystemUiParts.SYSTEM_UI && shows(it) }
+        screen.awaitElement(15_000) { it.packageName == SYSTEM_UI && shows(it) }
 
         assertFalse("The observation holds the heads-up's text", observe(screen.session.snapshots.current().snapshot).contains(MARKER))
     }
@@ -91,8 +92,8 @@ class SystemUiFilterTest {
     fun recordsTheSystemUiParts() = runBlocking<Unit> {
         for (global in listOf(GlobalAction.NOTIFICATIONS, GlobalAction.QUICK_SETTINGS)) {
             screen.session.actions.global(global)
-            screen.awaitElement(15_000) { it.packageName == SystemUiParts.SYSTEM_UI && it.isActionable }
-            for (element in screen.session.snapshots.current().snapshot.elements.filter { it.packageName == SystemUiParts.SYSTEM_UI }) {
+            screen.awaitElement(15_000) { it.packageName == SYSTEM_UI && it.isActionable }
+            for (element in screen.session.snapshots.current().snapshot.elements.filter { it.packageName == SYSTEM_UI }) {
                 val part = when {
                     parts.isTile(element) -> "tile"
                     parts.isNotification(element) -> "notification"
@@ -100,6 +101,12 @@ class SystemUiFilterTest {
                 }
                 val id = element.viewId?.substringAfter(":id/", missingDelimiterValue = "")?.ifEmpty { null } ?: "none"
                 Log.i(TAG, "part=$part id=$id class=${element.className?.substringAfterLast('.') ?: "none"}")
+            }
+            // The roots of SystemUI's windows, from which a device's shadeRootIds are filled (ShadeWindows).
+            for (window in screen.automation.windows) {
+                val root = window.root?.takeIf { it.packageName == SYSTEM_UI } ?: continue
+                val id = root.viewIdResourceName?.substringAfter(":id/", missingDelimiterValue = "")?.ifEmpty { null } ?: "none"
+                Log.i(TAG, "part=window id=$id class=${root.className?.toString()?.substringAfterLast('.') ?: "none"}")
             }
             screen.session.actions.global(GlobalAction.DISMISS_SHADE)
         }

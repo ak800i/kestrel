@@ -10,6 +10,7 @@ import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScrollAxis
+import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -595,7 +596,7 @@ class ObservationBuilderTest {
             """{"sources": {"test": {"tileIds": ["tile"], "notificationClasses": ["android.widget.FrameLayout"]}, "empty": {}}}""",
         )
         val tree = TestTree()
-        tree.window(5, SystemUiParts.SYSTEM_UI, IntRect(0, 0, 1080, 1600), kind = WindowKind.SYSTEM, active = true)
+        tree.window(5, SystemUiIds.PACKAGE, IntRect(0, 0, 1080, 1600), kind = WindowKind.SYSTEM, active = true)
         val tile = tree.add(100, description = "Hotspot", id = "tile", clickable = true, className = "android.widget.Switch", checkable = true, window = 5)
         tree.add(150, "Off", parent = tile, window = 5)
         val row = tree.add(600, className = "android.widget.FrameLayout", clickable = true, window = 5, height = 300)

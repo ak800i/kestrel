@@ -1,6 +1,7 @@
 package dev.kestrel.screen.act
 
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.read.FakeNode
 import dev.kestrel.screen.read.FakeWindow
@@ -13,40 +14,49 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShadeWindowsTest {
-    // Android's window list on kestrel-api37b on 2026-12-09, with the fixture app in front.
+    // Android's window list on kestrel-api37b on 2026-12-09, with the fixture app in front; the shade's root and the power
+    // menu as ShadeProbe read them.
     private val display = IntRect(0, 0, 1080, 2400)
     private val app = FakeWindow(FakeNode(packageName = "dev.kestrel.testapp"), id = 237)
-    private val shade = systemUi(7, IntRect(0, 0, 1080, 2400))
+    private val shade = systemUi(7, IntRect(0, 0, 1080, 2400), SHADE_ROOT)
     private val statusBar = systemUi(8, IntRect(0, 0, 1080, 132))
-    private val headsUp = systemUi(9, IntRect(42, 0, 1038, 342))
+    private val headsUp = systemUi(9, IntRect(42, 0, 1038, 342), SHADE_ROOT)
+    private val powerMenu = systemUi(310, IntRect(0, 0, 1080, 2337))
 
     @Test
     fun theShadeIsListedWhileItsWindowCoversTheDisplayAlsoWhenItIsNoLongerActive() {
         assertTrue(ShadeWindows.listed(listOf(shade), display))
         // Right after the dismiss, the app is active again while SystemUI still animates the shade closed.
-        assertTrue(ShadeWindows.listed(listOf(systemUi(7, display, active = false), app), display))
+        assertTrue(ShadeWindows.listed(listOf(systemUi(7, display, SHADE_ROOT, active = false), app), display))
     }
 
     @Test
     fun theStatusBarAndAHeadsUpNotificationAreNoShade() {
         assertFalse(ShadeWindows.listed(listOf(statusBar, app), display))
         assertFalse(ShadeWindows.listed(listOf(headsUp, statusBar, app), display))
-        // A tall window of SystemUI's that leaves the display's sides free, as a volume panel at the edge does.
-        assertFalse(ShadeWindows.listed(listOf(systemUi(10, IntRect(880, 500, 1080, 1900)), statusBar, app), display))
+        // A tall window that leaves the display's sides free, as a volume panel at the edge does.
+        assertFalse(ShadeWindows.listed(listOf(systemUi(10, IntRect(880, 500, 1080, 1900), SHADE_ROOT), statusBar, app), display))
     }
 
     @Test
-    fun aWindowOfTheDisplaysSizeIsTheShadeOnlyWhenItIsSystemUisAndOfTheSystemKind() {
-        assertFalse(ShadeWindows.listed(listOf(FakeWindow(FakeNode(packageName = "dev.other"), kind = WindowKind.SYSTEM)), display))
-        assertFalse(ShadeWindows.listed(listOf(FakeWindow(FakeNode(packageName = ShadeWindows.SYSTEM_UI), kind = WindowKind.APPLICATION)), display))
+    fun aWindowOfSystemUiThatCoversTheDisplayIsNoShadeWithoutTheShadesRoot() {
+        assertFalse(ShadeWindows.listed(listOf(powerMenu), display))
+        assertFalse(ShadeWindows.listed(listOf(systemUi(11, display, "com.android.systemui:id/other_root")), display))
+        assertFalse(ShadeWindows.listed(listOf(shade), display, SystemUiIds()))
+    }
+
+    @Test
+    fun aWindowWithTheShadesRootIsTheShadeOnlyWhenItIsSystemUisAndOfTheSystemKind() {
+        assertFalse(ShadeWindows.listed(listOf(FakeWindow(FakeNode(packageName = "dev.other", viewId = SHADE_ROOT), kind = WindowKind.SYSTEM)), display))
+        assertFalse(ShadeWindows.listed(listOf(FakeWindow(FakeNode(packageName = SystemUiIds.PACKAGE, viewId = SHADE_ROOT), kind = WindowKind.APPLICATION)), display))
         assertFalse(ShadeWindows.listed(listOf(FakeWindow(null, kind = WindowKind.SYSTEM)), display))
     }
 
     @Test
     fun theShadeOfALandscapeDisplayIsListedToo() {
         val landscape = IntRect(0, 0, 2400, 1080)
-        assertTrue(ShadeWindows.listed(listOf(systemUi(7, landscape)), landscape))
-        assertFalse(ShadeWindows.listed(listOf(systemUi(8, IntRect(0, 0, 2400, 132))), landscape))
+        assertTrue(ShadeWindows.listed(listOf(systemUi(7, landscape, SHADE_ROOT)), landscape))
+        assertFalse(ShadeWindows.listed(listOf(systemUi(8, IntRect(0, 0, 2400, 132), SHADE_ROOT)), landscape))
     }
 
     @Test
@@ -68,6 +78,10 @@ class ShadeWindowsTest {
         assertEquals(ShadeWindows.CLOSE_MILLIS, currentTime)
     }
 
-    private fun systemUi(id: Int, bounds: IntRect, active: Boolean = true) =
-        FakeWindow(FakeNode(packageName = ShadeWindows.SYSTEM_UI), id = id, kind = WindowKind.SYSTEM, bounds = bounds, active = active, focused = active)
+    private fun systemUi(id: Int, bounds: IntRect, root: String? = null, active: Boolean = true) =
+        FakeWindow(FakeNode(packageName = SystemUiIds.PACKAGE, viewId = root), id = id, kind = WindowKind.SYSTEM, bounds = bounds, active = active, focused = active)
+
+    private companion object {
+        const val SHADE_ROOT = "com.android.systemui:id/legacy_window_root"
+    }
 }
