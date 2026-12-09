@@ -118,9 +118,10 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
      * value, or null when [read] gave none within the limit. [awaitQuiet] waits for the screen to stop changing; this waits
      * for one thing that Android shows, such as a window that leaves the list or a field that connects to Kestrel's input
      * method, and every such wait of Kestrel's screen actions goes through it. Its time counts against the context's
-     * [QuietBudget] as a quiet wait's does: a wait that ends without the value takes the time that it waited, and a wait
-     * that gets the value costs nothing. Its own limit bounds it even when the budget has less left, because it waits
-     * for a signal with a known end, not for a screen that may never settle.
+     * [QuietBudget] as a quiet wait's does: a wait that ends without the value is charged the time that it waited, and a
+     * wait that gets the value costs nothing. Its own limit bounds it even when the budget has less left, because it waits
+     * for a signal with a known end, not for a screen that may never settle. The last pause is cut short to end at the
+     * limit, and one more read happens there, so a value that comes right at the limit still counts.
      */
     suspend fun <T : Any> awaitValue(limitMillis: Long, pollMillis: Long, read: suspend () -> T?): T? {
         val budget = currentCoroutineContext()[QuietBudget] ?: QuietBudget()

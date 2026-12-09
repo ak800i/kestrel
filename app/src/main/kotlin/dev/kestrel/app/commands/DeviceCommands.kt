@@ -146,7 +146,7 @@ internal class DeviceCommands(environment: CommandEnvironment) {
         // A cancel that came while the shade closed, which NonCancellable held back, ends the command before Settings opens.
         currentCoroutineContext().ensureActive()
         // Settings' page would open under a shade that SystemUI still shows, where the command could not check it.
-        if (closed == ActionResult.SHADE_OPEN) return CommandResult(Outcome.FAILED, show = ActionResult.SHADE_OPEN.reason)
+        shadeLeftOpen(closed)?.let { return it }
         return bluetoothPage(screen, on)
     }
 
@@ -398,6 +398,14 @@ internal class DeviceCommands(environment: CommandEnvironment) {
         private const val LEAVE_MILLIS = 2_000L
         private const val MAX_BACKS = 3
         private const val READ_BACK_MILLIS = 300L
+
+        /**
+         * What ends the Bluetooth command after its tile changed nothing and the shade's closing gave [closed]: a shade
+         * that SystemUI still shows ([ActionResult.SHADE_OPEN]) ends it, so that Settings' page never opens under the
+         * shade; else null, and the command goes on to the page.
+         */
+        internal fun shadeLeftOpen(closed: ActionResult?): CommandResult? =
+            if (closed == ActionResult.SHADE_OPEN) CommandResult(Outcome.FAILED, show = PhoneCommandTexts.SHADE_STILL_OPEN, detail = ROUTE_TILE) else null
         private const val MEDIA_MILLIS = 1_000L
 
         // The usages of Android's music stream, which isMusicActive counts; Kestrel's replies use USAGE_ASSISTANT.

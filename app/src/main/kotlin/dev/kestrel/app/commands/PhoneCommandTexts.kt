@@ -40,6 +40,7 @@ internal object PhoneCommandTexts {
     const val BLUETOOTH_ALREADY_OFF = "Bluetooth is already off."
     const val NO_BLUETOOTH_SWITCH = "I can't find the Bluetooth switch."
     const val BLUETOOTH_NOT_CHANGED = "Bluetooth didn't change."
+    const val SHADE_STILL_OPEN = "The notifications didn't close, so I left Bluetooth as it was."
 
     const val HIGHEST = "The volume is already at its highest."
     const val LOWEST = "The volume is already at its lowest."

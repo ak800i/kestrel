@@ -6,6 +6,8 @@ import dev.kestrel.commands.Direction
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.RadioKind
 import dev.kestrel.commands.StreamKind
+import dev.kestrel.screen.act.ActionMethod
+import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
@@ -319,6 +321,17 @@ class PhoneDevicesTest {
         val waited = testScheduler.currentTime
         assertNull(DeviceCommands.awaitPage({ ScreenSnapshot(0, listOf(page), emptyList()) }, before))
         assertEquals(8_000L, testScheduler.currentTime - waited)
+    }
+
+    @Test
+    fun aShadeThatStaysOpenAfterTheTileEndsTheBluetoothCommandBeforeSettingsOpens() {
+        assertEquals(
+            CommandResult(Outcome.FAILED, show = "The notifications didn't close, so I left Bluetooth as it was.", detail = "tile"),
+            DeviceCommands.shadeLeftOpen(ActionResult.SHADE_OPEN),
+        )
+        // A closed shade, and a refusal of Android's, which closes nothing that the page would open under, go on to the page.
+        assertNull(DeviceCommands.shadeLeftOpen(ActionResult.Done(ActionMethod.GLOBAL_ACTION)))
+        assertNull(DeviceCommands.shadeLeftOpen(ActionResult.Failed("Android refused to close the notifications.")))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
