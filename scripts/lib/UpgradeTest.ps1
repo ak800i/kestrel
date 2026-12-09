@@ -135,11 +135,11 @@ function Get-UpgradeTestAvdLeft([string]$AvdHome) {
 
 # The stub's answer to one request, from its request line and headers ($Head) and its body ($Body, UTF-8): the model list
 # for GET /v1/models; the scripted model's reply (Get-UpgradeModelReply) for POST /v1/chat/completions, streamed as
-# server-sent events when the request asks for a stream; and 404 for anything else. $Finished is the number of finish
-# calls that the stub has given so far, and $Number the request's own number, which names its tool call. The answer
+# server-sent events when the request asks for a stream; and 404 for anything else. $Course is the scripted model's
+# course so far (New-UpgradeModelCourse), and $Number the request's own number, which names its tool call. The answer
 # holds the line that the stub records (Record, with no header's value and no text of the request), whether the request
-# carried the test key as a bearer token (Authorized), and the number of finish calls after it (Finished).
-function Get-UpgradeStubAnswer([string[]]$Head, [string]$Body = '', [int]$Finished = 0, [int]$Number = 1) {
+# carried the test key as a bearer token (Authorized), and the model's course after it (Course).
+function Get-UpgradeStubAnswer([string[]]$Head, [string]$Body = '', $Course = (New-UpgradeModelCourse), [int]$Number = 1) {
     $method, $path = if ($Head.Count -gt 0 -and $Head[0] -match '^(GET|POST) (\S+) HTTP/1\.[01]$') { $Matches[1], $Matches[2] } else { $null, $null }
     $authorized = $false
     foreach ($line in $Head) {
@@ -147,7 +147,7 @@ function Get-UpgradeStubAnswer([string[]]$Head, [string]$Body = '', [int]$Finish
     }
     $answer = [pscustomobject]@{
         Status = '404 Not Found'; ContentType = 'application/json'; Body = '{"error":"not found"}'; Path = $path; Authorized = $authorized
-        Finished = $Finished; Record = "request path=$path authorized=$authorized"
+        Course = $Course; Record = "request path=$path authorized=$authorized"
     }
     if ($method -eq 'GET' -and $path -eq '/v1/models') {
         $answer.Status = '200 OK'
@@ -160,13 +160,13 @@ function Get-UpgradeStubAnswer([string[]]$Head, [string]$Body = '', [int]$Finish
             $answer.Record += ' kind=unreadable'
             return $answer
         }
-        $reply = Get-UpgradeModelReply -Request $request -Finished $Finished
+        $reply = Get-UpgradeModelReply -Request $request -Course $Course
         $marks = Get-UpgradeGuidanceMarks ((@(Get-UpgradeRequestTexts $request)) -join "`n")
         $stream = $request.stream -eq $true
         $answer.Status = '200 OK'
         $answer.ContentType = if ($stream) { 'text/event-stream' } else { 'application/json' }
         $answer.Body = ConvertTo-UpgradeChatBody -Reply $reply -Stream $stream -Number $Number
-        if ($reply.Tool -eq 'finish') { $answer.Finished = $Finished + 1 }
+        $answer.Course = Step-UpgradeModelCourse $Course $reply
         $answer.Record += " kind=$($reply.Kind) reply=$(if ($reply.Tool) { $reply.Tool } else { 'text' }) routes=$($marks.Routes) alias=$($marks.Alias) fact=$($marks.Fact)"
     }
     $answer
@@ -239,14 +239,14 @@ function Read-UpgradeHttpRequest([System.IO.Stream]$Stream) {
 # Get-UpgradeStubAnswer says, closes the connection, and returns the answer, whose Record the stub writes. A connection
 # that sends no whole request within $TimeoutMilliseconds, or ends before it, gets no answer and is recorded as 'request
 # incomplete', so that no client can hold the stub, and with it the end of the test, without a limit.
-function Invoke-UpgradeStubClient([System.Net.Sockets.TcpClient]$Client, [int]$TimeoutMilliseconds = 5000, [int]$Finished = 0, [int]$Number = 1) {
+function Invoke-UpgradeStubClient([System.Net.Sockets.TcpClient]$Client, [int]$TimeoutMilliseconds = 5000, $Course = (New-UpgradeModelCourse), [int]$Number = 1) {
     try {
         $Client.ReceiveTimeout = $TimeoutMilliseconds
         $Client.SendTimeout = $TimeoutMilliseconds
         $stream = $Client.GetStream()
         $request = Read-UpgradeHttpRequest $stream
-        if (-not $request.Complete) { return [pscustomobject]@{ Record = 'request incomplete'; Finished = $Finished } }
-        $answer = Get-UpgradeStubAnswer -Head $request.Head -Body $request.Body -Finished $Finished -Number $Number
+        if (-not $request.Complete) { return [pscustomobject]@{ Record = 'request incomplete'; Course = $Course } }
+        $answer = Get-UpgradeStubAnswer -Head $request.Head -Body $request.Body -Course $Course -Number $Number
         $body = [System.Text.Encoding]::UTF8.GetBytes($answer.Body)
         $header = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $($answer.Status)`r`nContent-Type: $($answer.ContentType)`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n")
         try {
@@ -301,11 +301,12 @@ function Get-UpgradeObservation($Request) {
 # The scripted model's reply to a chat request, as Kind ('agent', 'routine' or 'other'), Tool and Arguments, or Text:
 # - with the tool make_routine (RoutineMaker), the routine without slots and with $UpgradeTestPhrasings;
 # - without tools, a short text;
-# - for the agent, by the newest observation: open the fixture app; on its list, tap 'Views'; on the Views page, finish
-#   with the page's title as the evidence, the test's signature, and the route notes by the label of the list's button,
-#   the waiting one only in the first finish ($Finished is the number of finish calls before), so that the second makes
-#   the active one; on any other screen of the fixture app, fail.
-function Get-UpgradeModelReply($Request, [int]$Finished) {
+# - for the agent, by the newest observation: open the fixture app; on its list, tap 'Views', whose label the reply
+#   gives as Tapped; on the Views page, finish with the page's title as the evidence, the test's signature, and the route
+#   notes by the label of the button that the course tapped last ($Course, New-UpgradeModelCourse), the waiting one only
+#   in the first finish, so that the second makes the active one, and none when the course tapped no button; on any
+#   other screen of the fixture app, fail.
+function Get-UpgradeModelReply($Request, $Course) {
     $tools = @($Request.tools | ForEach-Object { $_.function.name })
     if ($tools -contains 'make_routine') {
         return [pscustomobject]@{ Kind = 'routine'; Tool = 'make_routine'; Arguments = [ordered]@{ slots = @(); uses = @(); phrasings = $UpgradeTestPhrasings }; Text = $null }
@@ -319,9 +320,11 @@ function Get-UpgradeModelReply($Request, [int]$Finished) {
     $title = @($observation.Elements | Where-Object { $_.Label -ieq $UpgradeTestViewsTitle }) | Select-Object -First 1
     $button = @($observation.Elements | Where-Object { $_.Label -ieq $UpgradeTestViewsButton }) | Select-Object -First 1
     if ($title) {
-        $label = Get-UpgradeRouteLabel $Request
-        $notes = @([ordered]@{ app = $UpgradeTestFixtureLabel; note = (Get-UpgradeRoute $label) })
-        if ($Finished -eq 0) { $notes += [ordered]@{ app = $UpgradeTestFixtureLabel; note = (Get-UpgradeRoute $label -Waiting) } }
+        $notes = @()
+        if ($Course.Tapped) {
+            $notes += [ordered]@{ app = $UpgradeTestFixtureLabel; note = (Get-UpgradeRoute $Course.Tapped) }
+            if ($Course.Finished -eq 0) { $notes += [ordered]@{ app = $UpgradeTestFixtureLabel; note = (Get-UpgradeRoute $Course.Tapped -Waiting) } }
+        }
         return & $act 'finish' ([ordered]@{
                 summary = 'The Views page of Kestrel fixtures is open.'
                 evidence = @([ordered]@{ target = $title.Number })
@@ -329,19 +332,25 @@ function Get-UpgradeModelReply($Request, [int]$Finished) {
                 notes = $notes
             })
     }
-    if ($button) { return & $act 'tap' ([ordered]@{ target = $button.Number; reason = 'Open the Views page.'; category = 'reading' }) }
+    if ($button) {
+        $tap = & $act 'tap' ([ordered]@{ target = $button.Number; reason = 'Open the Views page.'; category = 'reading' })
+        return $tap | Add-Member -NotePropertyName Tapped -NotePropertyValue $button.Label -PassThru
+    }
     & $act 'fail' ([ordered]@{ reason = 'The fixture app shows neither its list nor its Views page.' })
 }
 
-# The label of the fixture list's button 'Views' as the request's observations showed it, in its own letter case, which
-# a route note must name exactly; 'Views' when no observation showed it.
-function Get-UpgradeRouteLabel($Request) {
-    foreach ($text in @(Get-UpgradeRequestTexts $Request)) {
-        foreach ($line in @($text -split '\r?\n')) {
-            if ($line -match ('^\[\d+\]\*? [^"]*"(' + [regex]::Escape($UpgradeTestViewsButton) + ')"')) { return $Matches[1] }
-        }
+# The scripted model's course at the stub's start: no finish given (Finished) and no button tapped (Tapped). The old
+# release's requests show an earlier screen only as its step's result, so the stub keeps the label of the button that
+# it tapped, in the screen's own letter case, which a route note must name exactly.
+function New-UpgradeModelCourse { [pscustomobject]@{ Finished = 0; Tapped = $null } }
+
+# The course after the scripted model's $Reply (Get-UpgradeModelReply): one finish more after a finish, and the label
+# of the button after a tap.
+function Step-UpgradeModelCourse($Course, $Reply) {
+    [pscustomobject]@{
+        Finished = $Course.Finished + $(if ($Reply.Tool -eq 'finish') { 1 } else { 0 })
+        Tapped = if ($Reply.Tool -eq 'tap') { $Reply.Tapped } else { $Course.Tapped }
     }
-    $UpgradeTestViewsButton
 }
 
 # The body of the stub's reply to a chat request: Chat Completions' JSON, or with $Stream its server-sent events, one

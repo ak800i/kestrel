@@ -255,14 +255,14 @@ function Start-ModelStub {
         $listener.Start()
         'stub: listening'
         try {
-            # The number of finish calls that the stub gave, which decides its route notes, and the requests' numbers.
-            $finished = 0
+            # The scripted model's course, which decides its route notes, and the requests' numbers.
+            $course = New-UpgradeModelCourse
             $number = 0
             while ($true) {
                 if ($listener.Pending()) {
                     $number++
-                    $answer = Invoke-UpgradeStubClient $listener.AcceptTcpClient() -Finished $finished -Number $number
-                    $finished = $answer.Finished
+                    $answer = Invoke-UpgradeStubClient $listener.AcceptTcpClient() -Course $course -Number $number
+                    $course = $answer.Course
                     $answer.Record
                 } else {
                     Start-Sleep -Milliseconds 100

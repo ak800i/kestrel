@@ -227,44 +227,59 @@ Describe 'The memory of the update from 1.1.x' {
     }
 
     It 'opens the fixture app, taps its Views button by its number, and finishes on the Views page with the route notes' {
-        $start = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page of Kestrel fixtures')) 0
+        $course = New-UpgradeModelCourse
+        $start = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page of Kestrel fixtures')) $course
         $start.Kind | Should -BeExactly 'agent'
         $start.Tool | Should -BeExactly 'open_app'
         $start.Arguments.name | Should -BeExactly 'Kestrel fixtures'
-        (Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher)) 0).Tool | Should -BeExactly 'open_app'
+        (Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher)) $course).Tool | Should -BeExactly 'open_app'
 
-        $tap = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher, $list)) 0
+        $tap = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher, $list.Replace('"Views"', '"VIEWS"'))) $course
         $tap.Tool | Should -BeExactly 'tap'
         $tap.Arguments.target | Should -Be 2
         $tap.Arguments.category | Should -BeExactly 'reading'
+        $course = Step-UpgradeModelCourse $course $tap
+        $course.Tapped | Should -BeExactly 'VIEWS'
 
-        $first = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher, $list, $views)) 0
+        # The old release sends the list's observation again only as its step's result, as in its own requests.
+        $tapped = 'Result (step 2): tapped "VIEWS" (Button) ' + [char]0x2192 + ' another screen.'
+        $first = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $tapped, $views)) $course
         $first.Tool | Should -BeExactly 'finish'
         $first.Arguments.evidence[0].target | Should -Be 1
         $first.Arguments.signature | Should -BeExactly 'fixtures.show.views'
-        @($first.Arguments.notes | ForEach-Object { $_.note }) | Should -Be @("open ""Kestrel fixtures"" $([char]0x2192) tap ""Views""", 'tap "Views"')
+        @($first.Arguments.notes | ForEach-Object { $_.note }) -join '|' | Should -BeExactly "open ""Kestrel fixtures"" $([char]0x2192) tap ""VIEWS""|tap ""VIEWS"""
         @($first.Arguments.notes | ForEach-Object { $_.app } | Select-Object -Unique) | Should -Be @('Kestrel fixtures')
-        $second = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $launcher, $list.Replace('"Views"', '"VIEWS"'), $views)) 1
-        @($second.Arguments.notes | ForEach-Object { $_.note }) | Should -Be @("open ""Kestrel fixtures"" $([char]0x2192) tap ""VIEWS""")
+        $course = Step-UpgradeModelCourse $course $first
+        $course.Finished | Should -Be 1
+        $second = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $tapped, $views)) $course
+        @($second.Arguments.notes | ForEach-Object { $_.note }) -join '|' | Should -BeExactly "open ""Kestrel fixtures"" $([char]0x2192) tap ""VIEWS"""
 
-        (Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', "Observation 4 $dot App: Kestrel fixtures (dev.kestrel.testapp)`n[1] ""Other"" @main")) 0).Tool | Should -BeExactly 'fail'
+        (Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', "Observation 4 $dot App: Kestrel fixtures (dev.kestrel.testapp)`n[1] ""Other"" @main")) $course).Tool | Should -BeExactly 'fail'
+    }
+
+    It 'finishes on the Views page without route notes when it tapped no Views button before' {
+        $finish = Get-UpgradeModelReply (New-ChatRequest @('Show the Views page', $views)) (New-UpgradeModelCourse)
+        $finish.Tool | Should -BeExactly 'finish'
+        @($finish.Arguments.notes).Count | Should -Be 0
     }
 
     It 'gives the routine without slots for make_routine, and a text to a request without tools' {
-        $routine = Get-UpgradeModelReply (New-ChatRequest @('The recorded steps') @('make_routine')) 1
+        $routine = Get-UpgradeModelReply (New-ChatRequest @('The recorded steps') @('make_routine')) (New-UpgradeModelCourse)
         $routine.Kind | Should -BeExactly 'routine'
         @($routine.Arguments.slots).Count | Should -Be 0
         @($routine.Arguments.phrasings).Count | Should -BeGreaterOrEqual 3
         foreach ($phrasing in $routine.Arguments.phrasings) { $phrasing | Should -Match 'kestrel fixtures' }
-        (Get-UpgradeModelReply (New-ChatRequest @('A title') @()) 0).Kind | Should -BeExactly 'other'
+        (Get-UpgradeModelReply (New-ChatRequest @('A title') @()) (New-UpgradeModelCourse)).Kind | Should -BeExactly 'other'
     }
 
     It 'answers a chat request as a stream or as JSON, with its tool call, and counts its finish' {
         $head = @('POST /v1/chat/completions HTTP/1.1', 'Authorization: Bearer kestrel-upgrade-test-key')
         $body = ConvertTo-Json -InputObject (New-ChatRequest @('Show the Views page', $launcher, $list, $views)) -Depth 8 -Compress
-        $answer = Get-UpgradeStubAnswer -Head $head -Body $body -Finished 0 -Number 7
+        $course = [pscustomobject]@{ Finished = 0; Tapped = 'Views' }
+        $answer = Get-UpgradeStubAnswer -Head $head -Body $body -Course $course -Number 7
         $answer.ContentType | Should -BeExactly 'text/event-stream'
-        $answer.Finished | Should -Be 1
+        $answer.Course.Finished | Should -Be 1
+        $answer.Course.Tapped | Should -BeExactly 'Views'
         $answer.Record | Should -BeExactly 'request path=/v1/chat/completions authorized=True kind=agent reply=finish routes=False alias=False fact=False'
         $chunks = @($answer.Body -split "`n`n" | Where-Object { $_ -like 'data: {*' } | ForEach-Object { $_.Substring(6) | ConvertFrom-Json })
         $chunks.Count | Should -Be 2
@@ -275,9 +290,12 @@ Describe 'The memory of the update from 1.1.x' {
         $chunks[1].choices[0].finish_reason | Should -BeExactly 'tool_calls'
         $answer.Body | Should -Match 'data: \[DONE\]\n\n$'
 
-        $plain = Get-UpgradeStubAnswer -Head $head -Body (ConvertTo-Json -InputObject (New-ChatRequest @('Show the Views page') -Stream $false) -Depth 8) -Finished 1 -Number 8
+        $plain = Get-UpgradeStubAnswer -Head $head -Body (ConvertTo-Json -InputObject (New-ChatRequest @('Show the Views page') -Stream $false) -Depth 8) -Course $answer.Course -Number 8
         $plain.ContentType | Should -BeExactly 'application/json'
-        $plain.Finished | Should -Be 1
+        $plain.Course.Finished | Should -Be 1
+        $tap = Get-UpgradeStubAnswer -Head $head -Body (ConvertTo-Json -InputObject (New-ChatRequest @('Show the Views page', $list.Replace('"Views"', '"VIEWS"'))) -Depth 8) -Course $plain.Course -Number 9
+        $tap.Course.Tapped | Should -BeExactly 'VIEWS'
+        $tap.Course.Finished | Should -Be 1
         ($plain.Body | ConvertFrom-Json).choices[0].message.tool_calls[0].function.name | Should -BeExactly 'open_app'
         (Get-UpgradeStubAnswer -Head $head -Body 'not json').Status | Should -BeExactly '400 Bad Request'
     }
