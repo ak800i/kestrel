@@ -78,10 +78,49 @@ class ShadeWindowsTest {
         assertEquals(ShadeWindows.CLOSE_MILLIS, currentTime)
     }
 
+    @Test
+    fun closingTheShadeSettlesOnlyOnceTheShadeHasLeftTheList() = runTest {
+        var reads = 0
+        var settledAt = -1L
+
+        val result = ShadeWindows.closed(ScreenChangeTracker { testScheduler.currentTime }, locked = false, listed = { ++reads <= 2 }) {
+            settledAt = currentTime
+            DONE
+        }
+
+        assertEquals(DONE, result)
+        assertEquals(2 * ShadeWindows.POLL_MILLIS, settledAt)
+    }
+
+    @Test
+    fun aShadeThatIsStillListedAtTheLimitIsReportedAndNotSettled() = runTest {
+        var settled = false
+
+        val result = ShadeWindows.closed(ScreenChangeTracker { testScheduler.currentTime }, locked = false, listed = { true }) {
+            settled = true
+            DONE
+        }
+
+        assertEquals(ActionResult.SHADE_OPEN, result)
+        assertFalse(settled)
+        assertEquals(ShadeWindows.CLOSE_MILLIS, currentTime)
+    }
+
+    @Test
+    fun onTheLockScreenClosingTheShadeSettlesWithoutReadingTheList() = runTest {
+        var reads = 0
+
+        val result = ShadeWindows.closed(ScreenChangeTracker { testScheduler.currentTime }, locked = true, listed = { ++reads > 0 }) { DONE }
+
+        assertEquals(DONE, result)
+        assertEquals(0, reads)
+    }
+
     private fun systemUi(id: Int, bounds: IntRect, root: String? = null, active: Boolean = true) =
         FakeWindow(FakeNode(packageName = SystemUiIds.PACKAGE, viewId = root), id = id, kind = WindowKind.SYSTEM, bounds = bounds, active = active, focused = active)
 
     private companion object {
         const val SHADE_ROOT = "com.android.systemui:id/legacy_window_root"
+        val DONE = ActionResult.Done(ActionMethod.GLOBAL_ACTION)
     }
 }

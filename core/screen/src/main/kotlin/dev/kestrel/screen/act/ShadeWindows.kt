@@ -41,6 +41,16 @@ internal object ShadeWindows {
     suspend fun awaitClosed(tracker: ScreenChangeTracker, listed: () -> Boolean): Boolean =
         tracker.awaitCondition(CLOSE_MILLIS, POLL_MILLIS) { !listed() }
 
+    /**
+     * What the action that closes the shade gives, once Android has taken it: [settle]'s result once [listed] no longer
+     * finds the shade ([awaitClosed]), or at once on the lock screen ([locked]), which SystemUI draws in the shade's
+     * window, so that its window stays listed; [ActionResult.SHADE_OPEN] when the shade is still listed at the limit.
+     */
+    suspend fun closed(tracker: ScreenChangeTracker, locked: Boolean, listed: () -> Boolean, settle: suspend () -> ActionResult): ActionResult {
+        if (!locked && !awaitClosed(tracker, listed)) return ActionResult.SHADE_OPEN
+        return settle()
+    }
+
     private fun spans(bounds: IntRect, display: IntRect): Boolean =
         bounds.left <= display.left && bounds.right >= display.right && bounds.height * 2 >= display.height
 }

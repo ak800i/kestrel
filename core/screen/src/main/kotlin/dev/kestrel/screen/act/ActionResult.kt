@@ -49,5 +49,11 @@ sealed interface ActionResult {
 
         /** The element's node has left the screen during the action. */
         val GONE = Failed("It's no longer on the screen.")
+
+        /**
+         * Android took the action that closes the notification shade, but SystemUI still listed the shade when Kestrel's
+         * wait for it ended (`ShadeWindows`), so whatever comes next may still meet the shade.
+         */
+        val SHADE_OPEN = Failed("The notifications are still open.")
     }
 }

@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.FileUriExposedException
+import android.util.Log
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -422,14 +423,17 @@ class ScreenActions internal constructor(
 
     /**
      * Performs Android's global [action]. After the action that closes the shade, Kestrel first waits until SystemUI has
-     * animated the shade closed ([ShadeWindows]), unless the lock screen shows, which SystemUI draws in the shade's window,
-     * so that the action ends with the shade gone and a global action right after it, such as Quick Settings, reaches
-     * SystemUI.
+     * animated the shade closed ([ShadeWindows.closed]), so that the action ends with the shade gone and a global action
+     * right after it, such as Quick Settings, reaches SystemUI; a shade that is still listed at the wait's limit gives
+     * [ActionResult.SHADE_OPEN] instead of success.
      */
     suspend fun global(action: GlobalAction): ActionResult {
         if (!service.performGlobalAction(action.id)) return action.refused
-        if (action == GlobalAction.DISMISS_SHADE && !locked()) ShadeWindows.awaitClosed(tracker, ::shadeListed)
-        return settled(ActionMethod.GLOBAL_ACTION)
+        if (action != GlobalAction.DISMISS_SHADE) return settled(ActionMethod.GLOBAL_ACTION)
+        val result = ShadeWindows.closed(tracker, locked(), ::shadeListed) { settled(ActionMethod.GLOBAL_ACTION) }
+        // Only the outcome's kind and the wait's limit, never a word of the screen.
+        if (result == ActionResult.SHADE_OPEN) Log.w(TAG, "The shade was still listed ${ShadeWindows.CLOSE_MILLIS} ms after Android took its dismiss")
+        return result
     }
 
     private fun shadeListed(): Boolean = ShadeWindows.listed(service.windows.map(::AccessibilityWindowData), displayBounds())
@@ -801,6 +805,7 @@ class ScreenActions internal constructor(
     }
 
     private companion object {
+        const val TAG = "KestrelScreen"
         const val MAX_PARENT_DEPTH = 20
 
         // A call's screens have a few dozen elements; the limit keeps a search of a large window short.

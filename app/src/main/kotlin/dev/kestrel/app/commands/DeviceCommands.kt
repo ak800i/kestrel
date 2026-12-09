@@ -124,12 +124,13 @@ internal class DeviceCommands(environment: CommandEnvironment) {
      * the page's one main switch. Kestrel acts only on SystemUI's tile or on that page's window, never on a switch of the
      * app in front, and the state is Android's, read for up to 6 s. A tile click that One UI takes can still change nothing,
      * so then Kestrel goes on to the page (inv-oneui-a71, 1). The shade and the page close also when the command is
-     * cancelled.
+     * cancelled, and a shade that SystemUI still shows after its closing ends the command, which then opens no page.
      */
     private suspend fun bluetooth(screen: ScreenSession, on: Boolean): CommandResult {
         if (bluetoothOn() == on) {
             return CommandResult(Outcome.DONE, show = if (on) PhoneCommandTexts.BLUETOOTH_ALREADY_ON else PhoneCommandTexts.BLUETOOTH_ALREADY_OFF)
         }
+        var closed: ActionResult? = null
         try {
             screen.actions.global(GlobalAction.QUICK_SETTINGS)
             val tile = awaitTile({ screen.snapshots.current().snapshot }) { snapshot, element -> bluetoothTile(snapshot, element) }
@@ -140,10 +141,12 @@ internal class DeviceCommands(environment: CommandEnvironment) {
                 if (awaitState(on) { bluetoothOn() }) return bluetoothResult(true, ROUTE_TILE)
             }
         } finally {
-            withContext(NonCancellable) { screen.actions.global(GlobalAction.DISMISS_SHADE) }
+            closed = withContext(NonCancellable) { screen.actions.global(GlobalAction.DISMISS_SHADE) }
         }
         // A cancel that came while the shade closed, which NonCancellable held back, ends the command before Settings opens.
         currentCoroutineContext().ensureActive()
+        // Settings' page would open under a shade that SystemUI still shows, where the command could not check it.
+        if (closed == ActionResult.SHADE_OPEN) return CommandResult(Outcome.FAILED, show = ActionResult.SHADE_OPEN.reason)
         return bluetoothPage(screen, on)
     }
 
