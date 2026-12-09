@@ -29,6 +29,10 @@ import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.customization.store.UseRows
 import dev.kestrel.customization.testing.MemoryRows
 import dev.kestrel.customization.testing.testStore
+import dev.kestrel.screen.model.Region
+import dev.kestrel.screen.model.Signature
+import dev.kestrel.screen.model.SignaturePart
+import dev.kestrel.screen.model.WindowKind
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -466,6 +470,27 @@ class MemoryConversionTest {
         val paths = listOf("skills/call-mom-2/routine.json", "skills/call-mom-3/routine.json", "skills/routine/routine.json")
         assertEquals(paths, routineItems().map { it.path }.sorted())
         assertEquals(names, paths.map { (RoutineFormat.read(text(it).approved!!.content) as RoutineRead.Used).routine.name })
+    }
+
+    // Spec 22.5.6 and 9.2: 1.1.0 recorded the window list between two screens, after a tap that opened an activity, as a
+    // screen without an app (the update rehearsal of release 1.2.0). Such a signature records no screen, so the converted
+    // step keeps none, and every other field of the routine converts as it was.
+    @Test
+    fun aSignatureWithoutAnAppThat110RecordedIsNoScreenOfTheConvertedRoutine() = runTest {
+        fun screen(button: String) = Signature("dev.kestrel.testapp", 7, WindowKind.APPLICATION, listOf(SignaturePart("android.widget.Button", button, Region.TOP, 1)))
+        val between = Signature(null, null, null, emptyList())
+        val steps = listOf(
+            RoutineStep("open_app", after = screen("views")),
+            RoutineStep("tap", key = "views", label = "VIEWS", before = screen("views"), after = between),
+            RoutineStep("back", before = between, after = screen("send")),
+        )
+        rows.legacyRoutines = listOf(routine("Upgrade views", steps))
+
+        conversion.convert(ConversionDomain.ROUTINES)
+
+        val converted = (RoutineFormat.read(text("skills/upgrade-views/routine.json").approved!!.content) as RoutineRead.Used).routine
+        val expected = listOf(steps[0], steps[1].copy(after = null), steps[2].copy(before = null))
+        assertEquals(routine("Upgrade views", expected), converted)
     }
 
     // Spec 22.5.6: nothing is dropped: a routine over 256 KB and one that the reader refuses convert whole.
