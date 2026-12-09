@@ -45,8 +45,6 @@ if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Pa
 Use-KestrelToolchain
 # The port of the stub model server on this computer, which the AVD reaches at 127.0.0.1 through adb reverse.
 $UpgradeTestStubPort = 18080
-# The network log's entry of the profile's check, as the network page of v1.0.0 and of 1.1.0 shows it.
-$UpgradeTestLogEntry = 'GET 127.0.0.1/v1/models'
 # Where a stopped test leaves the last screen description that it read (Save-LastScreen); a run deletes the last run's.
 $LastScreenFile = Join-Path (Split-Path $PSScriptRoot) 'eval-results\upgrade-test-screen.xml'
 $lastScreen = $null
@@ -227,19 +225,20 @@ function Switch-TestMode([string]$From) {
     if ((Get-UiSwitchState $switched 'Test mode') -in 'unknown', $From) { throw 'Test mode did not change from its default.' }
 }
 
-# What the installed release shows of the test's data. Each page is read until it shows the data or 20 s have passed.
+# What the installed release shows of the test's data. Each page is read until it shows the data or 20 s have passed;
+# the network log is read from its top to its end each time.
 function Read-TestData {
     $testMode = Get-TestMode
     Open-Page 'PROVIDERS'
     $providers = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text (Get-UpgradeProfileTitle)) -and (Test-UiTextLine -Dump $screen -Line (Get-UpgradeModelsText)) }
-    Open-Page 'NETWORK_LOG'
-    $log = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text $UpgradeTestLogEntry) }
+    # The whole log (Test-UpgradeLogEntry), whose newest entries come first.
+    $log = Wait-UpgradeValue { Open-Page 'NETWORK_LOG'; , @(Read-ScrolledPage) } { param($dumps) Test-UpgradeLogEntry $dumps } 20
     [pscustomobject]@{
         TestMode = $testMode
         Profile = ([bool](Get-UiNodeCentre -Dump $providers -Text 'vLLM') -or [bool](Get-UiNodeCentre -Dump $providers -Text (Get-UpgradeProfileTitle)))
         Default = [bool](Get-UiNodeCentre -Dump $providers -Text (Get-UpgradeProfileTitle))
         Models = (Test-UiTextLine -Dump $providers -Line (Get-UpgradeModelsText))
-        Request = [bool](Get-UiNodeCentre -Dump $log -Text $UpgradeTestLogEntry)
+        Request = Test-UpgradeLogEntry $log
     }
 }
 

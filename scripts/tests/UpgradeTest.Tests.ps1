@@ -85,6 +85,15 @@ Describe 'The upgrade test' {
         Test-UiTextLine -Dump 'not a dump' -Line 'vLLM' | Should -BeFalse
     }
 
+    It 'finds the profile check''s entry anywhere in the network log, also far below its first screen' {
+        $entry = { param($Text) "<hierarchy><node text=""$Text"" bounds=""[0,0][100,40]"" /></hierarchy>" }
+        $first = & $entry 'POST 127.0.0.1/v1/chat/completions'
+
+        Test-UpgradeLogEntry @($first, (& $entry 'GET 127.0.0.1/v1/models')) | Should -BeTrue
+        Test-UpgradeLogEntry @($first, (& $entry 'GET 127.0.0.1/v1/models?x')) | Should -BeFalse
+        Test-UpgradeLogEntry @($first, 'not a dump') | Should -BeFalse
+    }
+
     It 'reads test mode from the home page' {
         $page = '<hierarchy><node text="Kestrel" bounds="[0,0][100,40]" /><node text="Test mode is off" bounds="[0,40][100,80]" /></hierarchy>'
 

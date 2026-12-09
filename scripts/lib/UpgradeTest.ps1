@@ -45,6 +45,8 @@ New-Module -Name KestrelUpgradeWaits -ScriptBlock {
 # The key of the test's profile, which is no secret, and the one model that the stub model server lists.
 $UpgradeTestKey = 'kestrel-upgrade-test-key'
 $UpgradeTestModel = 'kestrel-upgrade-model'
+# The network log's entry of the profile's check, as the network page of v1.0.0 and of 1.1.0 shows it.
+$UpgradeTestLogEntry = 'GET 127.0.0.1/v1/models'
 
 # The SHA-256 digest of the certificate of Kestrel's release key, which .github\workflows\release.yml checks too.
 $ReleaseCertificateDigest = 'ad26dda70846e874d1624783c7983b09f209301c00aa92c157d46571c16003f5'
@@ -663,6 +665,13 @@ function Get-UiDumpNodes([string[]]$Dumps) {
         try { $xml.LoadXml($dump) } catch { continue }
         @($xml.SelectNodes('//node'))
     }
+}
+
+# Whether the network log, read as the dumps of its scrolled screens from its top to its end, shows the entry of the
+# profile's check ($UpgradeTestLogEntry). The log shows the newest entry first, so after the old release's tasks the
+# entry is far below its first screen.
+function Test-UpgradeLogEntry([string[]]$Dumps) {
+    @(Get-UiDumpNodes $Dumps | Where-Object { $_.GetAttribute('text') -ceq $UpgradeTestLogEntry }).Count -gt 0
 }
 
 # Whether a node of a 'uiautomator dump' has a text that holds $Text, as a card's or a transcript's text holds Kestrel's
