@@ -5,6 +5,8 @@ import dev.kestrel.customization.conversion.ConversionDomain
 import dev.kestrel.customization.conversion.ConversionReport
 import dev.kestrel.customization.conversion.ConvertedDomain
 import dev.kestrel.customization.conversion.MemoryConversion
+import dev.kestrel.customization.conversion.RepairOutcome
+import dev.kestrel.customization.conversion.RoutineScreensRepair
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.ActivityKind
@@ -13,7 +15,8 @@ import dev.kestrel.privacy.logs.ActivityKind
  * The conversion of a context's old memory before its first use (spec 22.5.6; plans 8E and 8F): the owner's at Kestrel's
  * start, before the conversation's restore, which takes no input before it. Each domain is one transaction: what moved is
  * noted by counts only, also when another domain failed (review M1 of Task 10); a domain that failed changed nothing, is
- * reported by its class, and the activity log says that Kestrel tries again at its next start; the start goes on.
+ * reported by its class, and the activity log says that Kestrel tries again at its next start; the start goes on. Then the
+ * one-time repair of the routines' screens runs (RoutineScreensRepair), in its own transaction, noted the same way.
  */
 internal class ConversionStart(
     private val rows: CustomizationRows,
@@ -28,11 +31,35 @@ internal class ConversionStart(
             report("Converting the memory", failure.cause)
             note(ActivityEvent(ActivityKind.ERROR, failed(failure.domain)))
         }
+        repair()
+    }
+
+    // The one-time repair of the routines that an earlier build converted or saved (RoutineScreensRepair), after the
+    // routines' own conversion, noted by its counts once when it read a routine; markers that cannot be read are noted by
+    // the conversion already.
+    private suspend fun repair() {
+        when (val outcome = RoutineScreensRepair(rows, clock).run()) {
+            is RepairOutcome.Repaired -> if (outcome.checked > 0) note(ActivityEvent(ActivityKind.NOTE, repaired(outcome.checked, outcome.repaired)))
+            is RepairOutcome.Failed -> {
+                report("Repairing the routines", outcome.cause)
+                note(ActivityEvent(ActivityKind.ERROR, REPAIR_FAILED))
+            }
+            RepairOutcome.Earlier, RepairOutcome.Unreadable -> Unit
+        }
     }
 
     override fun toString(): String = "ConversionStart"
 
     companion object {
+        /** The repair's transaction failed: it changed nothing, and Kestrel tries again at its next start. */
+        const val REPAIR_FAILED = "Kestrel could not check its routines for screens that it read while the screen was changing. It tries again at its next start."
+
+        /** What the repair did, by counts: [checked] routines, of which [repaired] lost a screen read while the screen was changing. */
+        fun repaired(checked: Int, repaired: Int): String {
+            val routines = if (checked == 1) "1 routine" else " routines"
+            return "Kestrel checked  for screens that it read while the screen was changing, and repaired ."
+        }
+
         /** A domain whose transaction failed (plan 8E): it changed nothing, and Kestrel tries again at its next start. */
         fun failed(domain: ConversionDomain): String =
             "Kestrel could not move ${saved(domain)} into its store of customizations. It keeps them and tries again at its next start."

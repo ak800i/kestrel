@@ -1,5 +1,6 @@
 package dev.kestrel.app.customization
 
+import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.customization.conversion.ConversionCounts
@@ -8,9 +9,14 @@ import dev.kestrel.customization.conversion.ConvertedDomain
 import dev.kestrel.customization.conversion.LegacyFact
 import dev.kestrel.customization.conversion.LegacyFactKind
 import dev.kestrel.customization.conversion.LegacyRouteNote
+import dev.kestrel.customization.format.RoutineFormat
+import dev.kestrel.customization.store.OwnEdit
 import dev.kestrel.customization.testing.MemoryRows
+import dev.kestrel.customization.testing.testStore
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.ActivityKind
+import dev.kestrel.screen.model.Signature
+import dev.kestrel.screen.model.WindowKind
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -87,8 +93,8 @@ class ConversionStartTest {
         rows.interrupt = { throw IllegalStateException("the disk is full") }
 
         assertEquals(emptyList<Any>(), start.run().converted)
-        assertEquals(List(3) { "Converting the memory" }, failures)
-        assertEquals(ConversionDomain.entries.map(ConversionStart::failed), notes.map { it.text })
+        assertEquals(List(3) { "Converting the memory" } + "Repairing the routines", failures)
+        assertEquals(ConversionDomain.entries.map(ConversionStart::failed) + ConversionStart.REPAIR_FAILED, notes.map { it.text })
         assertEquals(listOf(LegacyFact("a", "b")), rows.legacyFacts)
 
         rows.interrupt = null
@@ -111,7 +117,33 @@ class ConversionStartTest {
         assertEquals(mapOf(ConversionCounts.ROUTINES to 1, ConversionCounts.SIGNATURES to 1), report.converted.single { it.domain == ConversionDomain.ROUTINES.wire }.counts)
         assertNull(rows.legacyRoutines)
         assertNull(rows.legacySignatures)
-        assertEquals("Kestrel moved its memory into its store of customizations: 1 fact, 1 routine.", notes.single().text)
+        assertEquals(
+            listOf("Kestrel moved its memory into its store of customizations: 1 fact, 1 routine.", ConversionStart.repaired(checked = 1, repaired = 0)),
+            notes.map { it.text },
+        )
+    }
+
+    // The owner's decision on the review of 8153c660: the routines that a build converted before the fix lose what they
+    // recorded between two screens once, at the start after the update, noted by counts only; a later start notes nothing.
+    @Test
+    fun theStartRepairsARoutineThatAnEarlierBuildConvertedWithTheRaceOnceAndNotesItByCounts() = runTest {
+        val noApp = Signature(null, null, null, emptyList())
+        val app = Signature("dev.kestrel.testapp", 7, WindowKind.APPLICATION, emptyList())
+        val raced = Routine(
+            "views",
+            listOf("run the views"),
+            emptyList(),
+            listOf(RoutineStep("tap", key = "views", before = app, after = noApp), RoutineStep("open_app", before = noApp, after = app)),
+        )
+        // As a build of plan 8F left it in the store: converted, without the repair.
+        testStore(CustomizationContext.Owner, rows, { 1_000L }, { "s1" }).save(OwnEdit(null, "skills/views/routine.json", RoutineFormat.write(raced).decodeToString(), null))
+
+        start.run()
+
+        assertEquals(listOf(ActivityEvent(ActivityKind.NOTE, ConversionStart.repaired(checked = 1, repaired = 1))), notes)
+        notes.clear()
+        start.run()
+        assertEquals(emptyList<ActivityEvent>(), notes)
     }
 
     // Plan 8F: each domain's failure and unreadable key are noted in the owner's words for that domain, and a conversion
