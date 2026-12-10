@@ -7,14 +7,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
@@ -27,6 +24,7 @@ import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.conversation.screen.ConversationActivity
 import dev.kestrel.app.conversation.screen.ScreenGuard
 import dev.kestrel.app.customization.folder.ChooseFolder
+import dev.kestrel.app.setKestrelContent
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -54,7 +52,6 @@ class CustomizationsActivity : ComponentActivity() {
     private val shareSheet = registerForActivityResult(StartActivityForResult()) { screen.shareReturned() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // While this screen is in front, the owner's folder is scanned every minute (spec 22.4.3; plan 8D).
         graph.folderScheduler.watch(lifecycle)
@@ -95,11 +92,9 @@ class CustomizationsActivity : ComponentActivity() {
                 chooseFolder = ::chooseFolder,
             ),
         )
-        setContent {
-            MaterialTheme {
-                val state by screen.model.state.collectAsState()
-                CustomizationsApp(state, actions)
-            }
+        setKestrelContent {
+            val state by screen.model.state.collectAsState()
+            CustomizationsApp(state, actions)
         }
     }
 

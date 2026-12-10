@@ -4,10 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +19,7 @@ import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.MainActivity
 import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.customization.screen.CustomizationsActivity
+import dev.kestrel.app.setKestrelContent
 import dev.kestrel.app.settings.SettingsPage
 import dev.kestrel.app.settings.SetupChecklist
 import dev.kestrel.app.settings.SetupState
@@ -43,7 +41,6 @@ class ConversationActivity : ComponentActivity() {
     private var setupNeeded by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // While this screen is in front, the owner's folder is scanned every minute (spec 22.4.3; plan 8D).
         graph.folderScheduler.watch(lifecycle)
@@ -54,12 +51,10 @@ class ConversationActivity : ComponentActivity() {
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) question(intent)?.let(screen::reply)
         // A leave that the model asked for while no activity was there, as during a rotation, waits for this one.
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { screen.leaves.collect { moveTaskToBack(true) } } }
-        setContent {
-            MaterialTheme {
-                val reviewCount by graph.reviewCount.collectAsState()
-                ConversationApp(screen, setupNeeded, ::openSettings, ::openChecklist, ::openCustomizations, reviewCount, ::openReview, ::openReference) {
-                    moveTaskToBack(true)
-                }
+        setKestrelContent {
+            val reviewCount by graph.reviewCount.collectAsState()
+            ConversationApp(screen, setupNeeded, ::openSettings, ::openChecklist, ::openCustomizations, reviewCount, ::openReview, ::openReference) {
+                moveTaskToBack(true)
             }
         }
     }

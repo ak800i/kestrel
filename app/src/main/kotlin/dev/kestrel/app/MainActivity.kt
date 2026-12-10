@@ -10,11 +10,8 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -61,17 +58,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // After the activity is made again, as after a rotation, the page that the owner has open stays. Reopened from the
         // recent apps, Android gives it the task's first intent again, which may be an old "What can I say?".
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) follow(intent)
-        setContent {
-            MaterialTheme {
-                status?.let {
-                    SettingsApp(it, data, ::perform, ::checkModels, pageRequest) {
-                        exportLogs.launch("kestrel-logs-${LocalDate.now()}.json")
-                    }
+        setKestrelContent {
+            status?.let {
+                SettingsApp(it, data, ::perform, ::checkModels, pageRequest) {
+                    exportLogs.launch("kestrel-logs-${LocalDate.now()}.json")
                 }
             }
         }
