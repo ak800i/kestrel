@@ -998,6 +998,73 @@ Describe 'Invoke-KestrelColdBoot' {
     }
 }
 
+Describe 'Enable-KestrelForEval' {
+    BeforeEach {
+        # A clock that only the pauses move. Kestrel answers voice-state with the modes in $modes, one per read, and with
+        # the last one for every read after it.
+        $clock = [pscustomobject]@{ Now = [datetime]::new(2026, 12, 10, 20, 0, 0) }
+        $start = $clock.Now
+        Mock Get-Date { $clock.Now }
+        Mock Start-Sleep { $clock.Now = $clock.Now.AddSeconds($Seconds) }
+        Mock Enable-KestrelAccessibilityService { $true }
+        $modes = [System.Collections.Generic.Queue[string]]::new()
+        Mock Invoke-KestrelHook {
+            $mode = if ($modes.Count -gt 1) { $modes.Dequeue() } else { $modes.Peek() }
+            "mode=$mode work=idle speaking=false session=ready clips=off"
+        } -ParameterFilter { $Command -eq 'voice-state' }
+        Mock Invoke-KestrelHook { 'sent' } -ParameterFilter { $Command -eq 'voice' }
+    }
+
+    It 'turns the service on, and sends no command to a Kestrel that listens already, which a toggle would pause' {
+        $modes.Enqueue('listening')
+
+        Enable-KestrelForEval -Serial emulator-5554 | Should -BeExactly $true
+
+        Should -Invoke Enable-KestrelAccessibilityService -Times 1 -Exactly -ParameterFilter { $Serial -eq 'emulator-5554' }
+        Should -Invoke Invoke-KestrelHook -Times 0 -Exactly -ParameterFilter { $Command -eq 'voice' }
+    }
+
+    It 'starts a Kestrel that is off with one toggle, and waits until it listens' {
+        'off', 'off', 'off', 'listening' | ForEach-Object { $modes.Enqueue($_) }
+
+        Enable-KestrelForEval -Serial emulator-5554 | Should -BeExactly $true
+
+        Should -Invoke Invoke-KestrelHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'voice' }
+        Should -Invoke Invoke-KestrelHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'voice' -and "$Arguments" -eq '-Send toggle' -and $Serial -eq 'emulator-5554' }
+        Should -Invoke Invoke-KestrelHook -Times 4 -Exactly -ParameterFilter { $Command -eq 'voice-state' }
+    }
+
+    It 'resumes a paused Kestrel instead of toggling it' {
+        'paused', 'listening' | ForEach-Object { $modes.Enqueue($_) }
+
+        Enable-KestrelForEval -Serial emulator-5554 | Should -BeExactly $true
+
+        Should -Invoke Invoke-KestrelHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'voice' }
+        Should -Invoke Invoke-KestrelHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'voice' -and "$Arguments" -eq '-Send resume' }
+    }
+
+    It 'returns $false, and neither reads nor starts listening, when the service does not come on' {
+        Mock Enable-KestrelAccessibilityService { $false }
+        $modes.Enqueue('off')
+
+        Enable-KestrelForEval -Serial emulator-5554 | Should -BeExactly $false
+
+        Should -Invoke Invoke-KestrelHook -Times 0 -Exactly
+    }
+
+    It 'returns $false with a warning after its time limit, and sends one toggle only' {
+        $modes.Enqueue('off')
+
+        $output = Enable-KestrelForEval -Serial emulator-5554 -TimeoutSeconds 60 3>&1
+
+        $output | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] } | Should -BeExactly $false
+        @($output | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })[0].Message |
+            Should -BeExactly 'Kestrel did not start listening on emulator-5554 within 60 s (mode=off).'
+        Should -Invoke Invoke-KestrelHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'voice' }
+        ($clock.Now - $start).TotalSeconds | Should -BeLessOrEqual 63
+    }
+}
+
 Describe 'Wait-EmulatorHealthy' {
     BeforeEach {
         # A clock that only the pauses and the readings move: a reading takes 10 s, as on the device.

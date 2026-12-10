@@ -7,7 +7,8 @@
 # owner's data, and the cold boot, also need scripts\lib\Session.ps1, and those about the database's version
 # scripts\lib\Repository.ps1. Every device test, series, install and spike on kestrel-api37 first checks that the owner's
 # folder is unchosen there (Assert-NoOwnerFolder, Assert-InstallOwnerFolder; plan 8D). An install over a build that reads
-# the owner's old routines with repairs starts no process of that build (Start-InstallHandover; plan 8F).
+# the owner's old routines with repairs starts no process of that build (Start-InstallHandover; plan 8F). Before an
+# evaluation's series, Enable-KestrelForEval turns on what :tools:eval's preflight needs (plan 8I).
 
 # Gradle's command line ---------------------------------------------------------------------------------------------
 
@@ -538,6 +539,33 @@ function Get-KestrelProfiles([string]$Serial) {
 # work, as any start does. Throws when Kestrel does not answer.
 function Read-OwnerFolderAnswer([string]$Serial) {
     Invoke-KestrelHook -Serial $Serial -Command 'customization-eval' -Arguments @('-Do', 'owner-check')
+}
+
+# Kestrel ready for the evaluation's series --------------------------------------------------------------------------
+
+# :tools:eval's preflight refuses a series unless Kestrel's accessibility service is bound and Kestrel listens, which the
+# operator gives (docs\testing.md, the agent's device tests). Enable-KestrelForEval gives both on $Serial: the service
+# through Enable-KestrelAccessibilityService, then listening, with no command to a Kestrel that listens already, which a
+# toggle would pause, 'resume' to a paused one and one 'toggle' to one that is off; then it reads voice-state every 3 s
+# until Kestrel listens, within $TimeoutSeconds. Returns whether Kestrel listens with its service bound; otherwise it
+# warns with what it saw and returns $false. It changes the owner's accessibility settings, so every caller saves them
+# first with Get-AccessibilitySettings and, in a finally, puts them back with Restore-AccessibilitySettings and turns
+# listening off ('voice -Send off').
+function Enable-KestrelForEval([string]$Serial, [int]$TimeoutSeconds = 60) {
+    if (-not (Enable-KestrelAccessibilityService -Serial $Serial)) { return $false }
+    $read = { (ConvertFrom-VoiceState (Invoke-KestrelHook -Serial $Serial -Command 'voice-state'))['mode'] }
+    $mode = & $read
+    if ($mode -eq 'listening') { return $true }
+    $send = switch ($mode) { 'off' { 'toggle' } 'paused' { 'resume' } default { $null } }
+    if ($send) { Invoke-KestrelHook -Serial $Serial -Command 'voice' -Arguments @('-Send', $send) | Out-Null }
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 3
+        $mode = & $read
+        if ($mode -eq 'listening') { return $true }
+    }
+    Write-Warning "Kestrel did not start listening on $Serial within $TimeoutSeconds s (mode=$mode)."
+    $false
 }
 
 # The owner's store around the device tests ------------------------------------------------------------------------
