@@ -207,8 +207,11 @@ class TestHookTest {
     }
 
     private companion object {
-        /** The end of the state's answer: the build's commit and whether its worktree had changes. */
-        const val BUILD = "commit=([0-9a-f]{40}|unknown) dirty=(0|1|unknown)"
+        /**
+         * The end of the state's answer: the build's commit, whether its worktree had changes, and that its agent-task
+         * answers the context of each command, which `:tools:eval` checks before a series (plan 8I, change 7).
+         */
+        const val BUILD = "commit=([0-9a-f]{40}|unknown) dirty=(0|1|unknown) contextAnswer=yes"
 
         /** The fixture app, whose hook probe calls the provider as another app. */
         const val PROBE = "dev.kestrel.testapp"
