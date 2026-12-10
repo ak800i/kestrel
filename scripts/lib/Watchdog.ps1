@@ -66,6 +66,8 @@ $WatchdogRoundSeconds = 5
 $WatchdogTailLines = 40
 # The longest that a query of Windows' management service (the process table, the TCP listeners) may take.
 $WatchdogQuerySeconds = 30
+# The longest that the watchdog waits for a process that it ended to be gone (Stop-WatchProcess).
+$WatchdogEndMilliseconds = 10000
 # The file in a run's watch folder through which the watchdog, or the run itself, asks the run to stop, and how long the
 # run waits for its own stop request to be carried out (Read-OwnerAnswer).
 $WatchdogStopFile = 'stop'
@@ -1075,9 +1077,15 @@ function Test-WatchDeviceFailing([string[]]$Serial, $Probes) {
     try { $null -ne (Get-WatchHealthFailure @(Read-WatchHealth -Serial $Serial -Probes $Probes)) } catch { $false }
 }
 
-# Ends the process $Process of the run's tree by its ID, and returns its name and ID for the record.
+# Ends the process $Process of the run's tree by its ID, and returns its name and ID for the record. Stop-Process only asks
+# Windows to end it, so it waits, at most $WatchdogEndMilliseconds, until the process is gone: a caller that reads the
+# tree or returns right after it must not find the process still there.
 function Stop-WatchProcess($Process) {
-    Stop-Process -Id ([int]$Process.ProcessId) -Force -ErrorAction SilentlyContinue
+    $handle = Get-Process -Id ([int]$Process.ProcessId) -ErrorAction SilentlyContinue
+    if ($handle) {
+        Stop-Process -Id ([int]$Process.ProcessId) -Force -ErrorAction SilentlyContinue
+        $null = $handle.WaitForExit($WatchdogEndMilliseconds)
+    }
     "$($Process.Name) ($($Process.ProcessId))"
 }
 
@@ -1092,7 +1100,7 @@ function Stop-WatchedTree($Run) {
         if (Test-EmulatorImage $process) { $spared.Add("$($process.Name) ($($process.ProcessId))"); continue }
         $killed.Add((Stop-WatchProcess $process))
     }
-    $null = $Run.Process.WaitForExit(10000)
+    $null = $Run.Process.WaitForExit($WatchdogEndMilliseconds)
     [pscustomobject]@{ Killed = @($killed); Spared = @($spared) }
 }
 

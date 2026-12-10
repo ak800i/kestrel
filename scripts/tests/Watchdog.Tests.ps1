@@ -507,6 +507,29 @@ exit 7
     }
 }
 
+Describe 'Stop-WatchProcess' {
+    It 'returns only once the process that it ended is gone, because Stop-Process only asks Windows to end it' {
+        $handle = [pscustomobject]@{ Gone = $false; Limit = $null } | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($Milliseconds) $this.Limit = $Milliseconds; $this.Gone = $true; $true } -PassThru
+        Mock Get-Process { $handle } -ParameterFilter { $Id -eq 4242 }
+        Mock Stop-Process { } -ParameterFilter { $Id -eq 4242 }
+
+        Stop-WatchProcess ([pscustomobject]@{ ProcessId = 4242; Name = 'adb.exe' }) | Should -Be 'adb.exe (4242)'
+
+        Should -Invoke Stop-Process -Times 1 -Exactly
+        $handle.Gone | Should -BeTrue
+        $handle.Limit | Should -BeGreaterThan 0
+    }
+
+    It 'names a process that had already ended' {
+        Mock Get-Process { } -ParameterFilter { $Id -eq 4242 }
+        Mock Stop-Process { }
+
+        Stop-WatchProcess ([pscustomobject]@{ ProcessId = 4242; Name = 'adb.exe' }) | Should -Be 'adb.exe (4242)'
+
+        Should -Invoke Stop-Process -Times 0 -Exactly
+    }
+}
+
 Describe 'Stop-WatchedRun' {
     BeforeEach {
         $events = [System.Collections.Generic.List[string]]::new()
