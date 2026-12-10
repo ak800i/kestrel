@@ -63,17 +63,26 @@ jobs:
 
   scripts:
     # The PowerShell scripts must work in Windows PowerShell 5.1 and in PowerShell 7, which only Windows has together.
+    # Each shell's part runs on a runner of its own, side by side (scripts\test-scripts.ps1 -Shell), because both in one
+    # job took up to 18 of its 20 minutes.
+    name: scripts (${{ matrix.shell }})
     runs-on: windows-2025
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
     steps:
       - uses: actions/checkout@v7
       - name: Install Pester and PSScriptAnalyzer for PowerShell 7
+        if: matrix.shell == 'pwsh'
         shell: pwsh
         run: |
           Set-PSRepository PSGallery -InstallationPolicy Trusted
           Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -SkipPublisherCheck -Force
           Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
       - name: Install Pester for Windows PowerShell 5.1
+        if: matrix.shell == 'powershell'
         shell: powershell
         run: |
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -82,4 +91,4 @@ jobs:
           Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -SkipPublisherCheck -Force
       - name: Script tests and script analysis
         shell: pwsh
-        run: scripts\test-scripts.ps1
+        run: scripts\test-scripts.ps1 -Shell ${{ matrix.shell }}

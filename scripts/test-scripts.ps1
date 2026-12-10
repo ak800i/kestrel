@@ -3,15 +3,28 @@
 # text file of the repository with the rule for line endings of scripts\lib\TextFiles.ps1, and exits with 1 if anything
 # failed. CI runs it on every push. It needs these modules, installed once for the current user:
 #   in powershell and in pwsh:  Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -SkipPublisherCheck -Force
-#   in pwsh:                    Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
+# in pwsh:                    Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
+# -Shell powershell or -Shell pwsh runs only that shell's parts, so that CI runs the two shells on runners of their own,
+# side by side; without it, the script runs them all, one after the other.
 # Example: scripts\test-scripts.ps1
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', 'Invoke-Pester/Configuration',
     Justification = 'The script loads Pester 6.2.0; the 5.1 profile knows only the Pester 3.4 that comes with Windows PowerShell.')]
 param(
     # The script runs each part in a shell of its own, by starting itself with -Part.
-    [ValidateSet('All', 'Tests', 'Analysis', 'Text')][string]$Part = 'All'
+    [ValidateSet('All', 'Tests', 'Analysis', 'Text')][string]$Part = 'All',
+    [ValidateSet('All', 'powershell', 'pwsh')][string]$Shell = 'All'
 )
 $ErrorActionPreference = 'Stop'
+
+# The parts of the checks, each with the shell that runs it, in their order; with $Shell, only that shell's parts.
+function Get-ScriptCheckRun([string]$Shell) {
+    @(
+        @{ Shell = 'powershell'; Part = 'Tests' }
+        @{ Shell = 'pwsh'; Part = 'Tests' }
+        @{ Shell = 'pwsh'; Part = 'Analysis' }
+        @{ Shell = 'pwsh'; Part = 'Text' }
+    ) | Where-Object { $Shell -eq 'All' -or $_.Shell -eq $Shell }
+}
 
 if ($Part -eq 'Tests') {
     Import-Module Pester -RequiredVersion 6.2.0
@@ -61,11 +74,7 @@ if ($Part -eq 'Text') {
 }
 
 $failed = $false
-foreach ($run in @(
-        @{ Shell = 'powershell'; Part = 'Tests' }
-        @{ Shell = 'pwsh'; Part = 'Tests' }
-        @{ Shell = 'pwsh'; Part = 'Analysis' }
-        @{ Shell = 'pwsh'; Part = 'Text' })) {
+foreach ($run in Get-ScriptCheckRun -Shell $Shell) {
     "== $($run.Part) in $($run.Shell)"
     & $run.Shell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Part $run.Part
     if ($LASTEXITCODE -ne 0) { $failed = $true }
