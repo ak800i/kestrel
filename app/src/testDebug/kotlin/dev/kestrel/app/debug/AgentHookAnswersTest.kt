@@ -4,6 +4,7 @@ import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.StepVerdict
 import dev.kestrel.agent.TaskReport
@@ -39,11 +40,14 @@ import org.junit.Test
 
 /** The answers of the agent's debug hooks (design D28 of sub-project 5): counts, kinds and matches, never words. */
 class AgentHookAnswersTest {
+    // Plan 8I's fix round (F1): a run that escalated names both models, each with its own credits and tokens, and its
+    // totals are their sums.
     @Test
     fun aResultHoldsOnlyKindsCountsAndMatches() {
+        val usage = listOf(ModelUsage("scripted-light", 0.2, 4000, 200, 2000), ModelUsage("scripted-versatile", 0.3, 1000, 50, 500, 100))
         val report = TaskReport(
             EndReason.FINISHED, summary = "I told Ana that you're late for maple heron.", recipients = listOf("Saved Messages"), steps = 5,
-            workMillis = 41_000, credits = 0.5, inputTokens = 5000, outputTokens = 250, cacheRead = 2500, confirmed = 1, modelId = "scripted-light",
+            workMillis = 41_000, usage = usage, confirmed = 1, modelId = "scripted-light",
             path = listOf(StepNote("type_text", TypedSource.SCREEN, FieldKind.SEARCH, StepVerdict.CONFIRM), StepNote(null, fault = CallFault(CallRule.NO_CALL))),
         )
 
@@ -52,7 +56,8 @@ class AgentHookAnswersTest {
 
         assertEquals(
             "state=done end=FINISHED steps=5 workMs=41000 credits=0.50 confirmed=1 unconfirmed=0 shareItems=0 recipient=match marker=1 " +
-                "beforeTestMode=0 model=scripted-light in=5000 out=250 cacheRead=2500 cacheWrite=0 " +
+                "beforeTestMode=0 model=scripted-light in=5000 out=250 cacheRead=2500 cacheWrite=100 " +
+                "models=scripted-light,scripted-versatile usage=0.20/4000/200/2000/0,0.30/1000/50/500/100 " +
                 "context=none ownerTouches=2 signals=1 markerSaid=0 markerInData=none " +
                 "path=type_text:screen>search+confirm,none!no-call",
             line,
@@ -81,7 +86,7 @@ class AgentHookAnswersTest {
         val unmeasured = AgentHookAnswers.result(AgentHookAnswers.Ended(report.copy(context = null), "Read it."), null, null)
         val keys = unmeasured.split(' ').map { it.substringBefore('=') }
         assertTrue(unmeasured, CONTEXT_KEYS.none { it in keys })
-        assertTrue(unmeasured, unmeasured.contains(" cacheWrite=0 context=none "))
+        assertTrue(unmeasured, unmeasured.contains(" cacheWrite=0 models=none usage=none context=none "))
     }
 
     // Behaviour 5 of plan 8I, Task 4 (change 7): agent-task answers the context that the command's pin names, by its fixed

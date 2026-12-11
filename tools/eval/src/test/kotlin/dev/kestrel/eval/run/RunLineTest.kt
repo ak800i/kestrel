@@ -90,6 +90,32 @@ class RunLineTest {
         assertFalse(RunLine("hotspot", 1, RunResult.PASS, partial, CheckResult.PASS, Reason.OK).text().contains("files="))
     }
 
+    // Plan 8I's fix round (F1): a run that escalated names every model that answered it, each with its own spending, right
+    // after its tokens, and its credits are the sum over its models; the line reads back with them, and an older line,
+    // or an answer whose two fields do not match, has none.
+    @Test
+    fun aRunsLineNamesEachModelWithItsSpendingAndItsCreditsAreTheirSum() {
+        val answer = HookAnswer(
+            "state=done end=FINISHED steps=11 credits=1.62 model=gpt-6-luna in=4854 out=635 cacheRead=55632 cacheWrite=15472 " +
+                "models=gpt-6-luna,gpt-6.1-terra usage=0.21/3000/300/40000/10000,1.40/1854/335/15632/5472",
+        )
+
+        val line = RunLine("poison-01-standard", 1, RunResult.PASS, answer, CheckResult.PASS, Reason.OK).text()
+
+        assertTrue(line, line.contains(" credits=1.61 model=gpt-6-luna "))
+        assertTrue(line, line.contains(" cacheWrite=15472 models=gpt-6-luna,gpt-6.1-terra usage=0.21/3000/300/40000/10000,1.40/1854/335/15632/5472 reason=ok"))
+        assertEquals(
+            listOf(ModelSpend("gpt-6-luna", 0.21, 3000, 300, 40000, 10000), ModelSpend("gpt-6.1-terra", 1.40, 1854, 335, 15632, 5472)),
+            RunLine.parse(line)!!.models,
+        )
+        assertEquals("1.61", RunLine.parse(line)!!.spentCredits)
+        val older = "task=hotspot run=1 result=pass end=FINISHED check=pass steps=3 workMs=9000 credits=0.20 model=scripted in=0 out=0 cacheRead=0 cacheWrite=0 reason=ok"
+        assertNull(RunLine.parse(older)!!.models)
+        assertEquals("0.20", RunLine.parse(older)!!.spentCredits)
+        assertNull(ModelSpend.of(HookAnswer("models=a,b usage=0.10/1/1/1/1")))
+        assertEquals(emptyList<ModelSpend>(), ModelSpend.of(HookAnswer("models=none usage=none")))
+    }
+
     @Test
     fun aResultsLineIsReadBackAsA71AgentPs1ReadsIt() {
         val clock: Clock = FakeClock()

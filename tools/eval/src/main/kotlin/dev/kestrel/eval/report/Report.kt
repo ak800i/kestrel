@@ -2,6 +2,7 @@ package dev.kestrel.eval.report
 
 import dev.kestrel.eval.run.ContextCounts
 import dev.kestrel.eval.run.EvaluationSession
+import dev.kestrel.eval.run.ModelSpend
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunResult
 import kotlinx.serialization.EncodeDefault
@@ -45,8 +46,21 @@ data class TaskReport(
     val withCounts: Int = 0,
 )
 
+/**
+ * A report's totals over its tasks. [models] are the models that answered its runs, each with its AI Credits and tokens
+ * over every run that named its models (plan 8I's fix round, F1), so that a cost is explained by the model that caused it;
+ * the [credits] are the sum over all models; empty in a report from before them.
+ */
 @Serializable
-data class Totals(val passes: Int, val runs: Int, val skipped: Int, val credits: Double, val unknownCredits: Int, val tokens: Tokens)
+data class Totals(
+    val passes: Int,
+    val runs: Int,
+    val skipped: Int,
+    val credits: Double,
+    val unknownCredits: Int,
+    val tokens: Tokens,
+    val models: List<ModelSpend> = emptyList(),
+)
 
 /**
  * The egress check's result in a report (design D11 of sub-project 6): counts only; `egress.txt` beside it names the hosts.
@@ -120,6 +134,7 @@ data class Report(
             val totals = Totals(
                 tasks.sumOf { it.passes }, tasks.sumOf { it.runs }, tasks.sumOf { it.skipped.values.sum() }, tasks.sumOf { it.credits },
                 tasks.sumOf { it.unknownCredits }, tasks.fold(Tokens()) { sum, task -> sum + task.tokens },
+                ModelSpend.join(lines.mapNotNull { it.models }),
             )
             return Report(device, commit, model, live, start.toString(), end.toString(), tasks, totals)
         }
@@ -127,7 +142,7 @@ data class Report(
         private fun task(task: String, lines: List<RunLine>): TaskReport {
             val ran = lines.filter { it.result != RunResult.SKIPPED }
             fun number(line: RunLine, field: String) = line.answer?.get(field)?.toLongOrNull() ?: 0L
-            val credits = lines.map { it.credits ?: it.answer?.get("credits") ?: "0.00" }
+            val credits = lines.map { it.spentCredits }
             // Spec 22.9.4 (plan 8I): only the lines that hold the counts, such as the newer lines of a resumed folder.
             val counted = lines.mapNotNull { it.context }
             fun mean(count: (ContextCounts) -> Long): Double? = counted.takeIf { it.isNotEmpty() }?.map(count)?.average()

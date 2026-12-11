@@ -8,6 +8,7 @@ import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.Ledger
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.GoalPort
@@ -283,10 +284,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // The model's calls of `skill` and `memory` (spec 22.9.4; plan 8I).
     private var skillCalls = 0
     private var memoryCalls = 0
-    private var inputTokens = 0L
-    private var outputTokens = 0L
-    private var cacheRead = 0L
-    private var cacheWrite = 0L
+
+    // Spec 11.7 (plan 8I's fix round, F1): each model's credits and tokens, in the order of its first answer.
+    private val usage = linkedMapOf<String, ModelUsage>()
     private var pendingPrompt = ""
 
     // The owner's words of the request, redacted once (design 8.2 of sub-project 7).
@@ -732,13 +732,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
     }
 
+    // [priced] came from the model that the task uses now, which a switch changes only before the next call.
     private suspend fun account(priced: PricedResponse) {
-        val usage = priced.response.usage
+        val tokens = priced.response.usage
         limits.spent(priced.cost.credits)
-        inputTokens += usage.input
-        outputTokens += usage.output
-        cacheRead += usage.cacheRead
-        cacheWrite += usage.cacheWrite
+        val model = escalation.current.id
+        val answered = ModelUsage(model, priced.cost.credits, tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite)
+        usage[model] = usage[model]?.plus(answered) ?: answered
         // The model's fields by ModelOutput's one rule, whose vault gives a value its one placeholder (spec 22.2.2).
         val parts = priced.response.message.parts.joinToString("; ") { part ->
             when (part) {
@@ -749,7 +749,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         log(
             TaskLog.Kind.REPLY,
-            "$parts; in=${usage.input} out=${usage.output} cacheRead=${usage.cacheRead} cacheWrite=${usage.cacheWrite} credits=${priced.cost.credits}",
+            "$parts; in=${tokens.input} out=${tokens.output} cacheRead=${tokens.cacheRead} cacheWrite=${tokens.cacheWrite} credits=${priced.cost.credits}",
         )
         events.responseReceived(priced, ModelOutput.of(priced.response, redactor))
     }
@@ -1124,11 +1124,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         recipients = sends.recipients,
         steps = replies,
         workMillis = limits.workMillis,
-        credits = limits.credits,
-        inputTokens = inputTokens,
-        outputTokens = outputTokens,
-        cacheRead = cacheRead,
-        cacheWrite = cacheWrite,
+        usage = usage.values.toList(),
         confirmed = confirmed,
         unconfirmed = unconfirmed,
         beforeTestMode = beforeTestMode,

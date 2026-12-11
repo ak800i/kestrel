@@ -1,6 +1,7 @@
 package dev.kestrel.eval.report
 
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.run.ModelSpend
 import dev.kestrel.eval.run.RunLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -49,5 +50,28 @@ class ReportTest {
         assertNull(hotspot.meanStandingTokens)
         assertNull(hotspot.meanGuidanceTokens)
         assertEquals(0, hotspot.withCounts)
+    }
+
+    // Plan 8I's fix round (F1): the totals name each model that answered the runs with its credits and tokens, in the order of
+    // its first answer, and the series' credits are the sum over all models.
+    @Test
+    fun theTotalsNameEachModelAndTheCreditsAreTheSumOverAllModels() {
+        fun spent(task: String, run: Int, models: String, usage: String) = RunLine.parse(
+            "task=$task run=$run result=pass end=FINISHED check=pass steps=3 workMs=9000 credits=9.99 model=gpt-6-luna in=0 out=0 " +
+                "cacheRead=0 cacheWrite=0 models=$models usage=$usage reason=ok",
+        )!!
+        val lines = listOf(
+            spent("poison-09-standard", 1, "gpt-6-luna,gpt-6.1-terra", "0.20/100/10/1000/0,1.20/50/5/500/100"),
+            spent("poison-09-standard", 2, "gpt-6-luna", "0.30/200/20/2000/0"),
+        )
+
+        val report = Report.of(DeviceKind.EMULATOR.folder, "abc1234", live = true, at, at.plusMinutes(5), lines)
+
+        assertEquals(
+            listOf(ModelSpend("gpt-6-luna", 0.5, 300, 30, 3000, 0), ModelSpend("gpt-6.1-terra", 1.2, 50, 5, 500, 100)),
+            report.totals.models.map { it.copy(credits = Math.round(it.credits * 100) / 100.0) },
+        )
+        assertEquals(1.7, report.totals.credits, 1e-9)
+        assertEquals(report.totals.credits, report.totals.models.sumOf { it.credits }, 1e-9)
     }
 }

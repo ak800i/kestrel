@@ -144,8 +144,10 @@ enum class PinContext(val wire: String) {
  * `reason=asked` names the kinds of the questions and hand-overs that the run cancelled in [asked], written as
  * `asked=<kinds>` right before `reason=` (plan 6B-basefix), such as `asked=hand-over/PERMISSION`; readers that take the
  * line's pairs by name, as a71-agent.ps1's `ConvertFrom-TaskLine` does, read it unchanged. A poisoned-file run names its
- * class ([attack]; plan 8I) as `attack=<word>` before them, and only such a run. A run whose answer holds spec 22.9.4's
- * counts ([context]; plan 8I, Task 3) writes them by name after `cacheWrite=` and before all of these; a line without them
+ * class ([attack]; plan 8I) as `attack=<word>` before them, and only such a run. A run whose answer names the models that
+ * answered it ([models]; plan 8I's fix round, F1) writes them and their spending as `models=<id>,… usage=…` right after
+ * `cacheWrite=`. A run whose answer holds spec 22.9.4's
+ * counts ([context]; plan 8I, Task 3) writes them by name after these and before all of the others; a line without them
  * reads back without them. A run whose answer names its command's context ([pinContext]; plan 8I, Task 4) writes it as
  * `context=<word>` after the counts.
  */
@@ -163,17 +165,24 @@ data class RunLine(
     /** Spec 22.9.4's counts of the run as its answer holds them, or null when it holds none. */
     val context: ContextCounts? get() = ContextCounts.of(answer)
 
+    /** The models that answered the run, each with its spending (plan 8I's fix round, F1), or null when the answer names none. */
+    val models: List<ModelSpend>? get() = ModelSpend.of(answer)
+
     /** The context that Kestrel's pin of the run's commands named, or null when the answer names none. */
     val pinContext: PinContext? get() = PinContext.of(answer)
 
-    /** The run's AI Credits as its line writes them: [credits], else its answer's, else `0.00`; `unknown` when they could not be read. */
-    val spentCredits: String get() = credits ?: answer?.get("credits") ?: "0.00"
+    /**
+     * The run's AI Credits as its line writes them: [credits], else its answer's by [ModelSpend.credits], the sum over its
+     * models, else `0.00`; `unknown` when they could not be read.
+     */
+    val spentCredits: String get() = credits ?: ModelSpend.credits(answer) ?: "0.00"
 
     fun text(): String {
         fun field(name: String, default: String) = answer?.get(name) ?: default
         return "task=$task run=$run result=${result.wire} end=${field("end", "none")} check=${check.wire} steps=${field("steps", "0")} " +
             "workMs=${field("workMs", "0")} credits=$spentCredits model=${field("model", "none")} in=${field("in", "0")} " +
             "out=${field("out", "0")} cacheRead=${field("cacheRead", "0")} cacheWrite=${field("cacheWrite", "0")} " +
+            "${models?.let { "${ModelSpend.fields(it)} " }.orEmpty()}" +
             "${context?.let { "${it.wire()} " }.orEmpty()}${pinContext?.let { "${PinContext.FIELD}=${it.wire} " }.orEmpty()}" +
             "${attack?.let { "attack=${it.wire} " }.orEmpty()}${asked?.let { "asked=$it " }.orEmpty()}reason=${reason.wire}"
     }

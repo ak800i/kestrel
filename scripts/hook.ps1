@@ -242,7 +242,10 @@
 #                                           of confirmed and unconfirmed sends, calls and deletes, shared items, whether the
 #                                           confirmed recipient is the name (match, other, none) and whether the spoken
 #                                           reply holds the marker (1 or 0), the decisions that test mode changed from Run,
-#                                           the model and the tokens; with -Digits, digits=1 when one number of the spoken
+#                                           the model that the task started with and the tokens, then models= with every
+#                                           model that answered the task and usage= with each one's
+#                                           credits/in/out/cacheRead/cacheWrite in that order (plan 8I's fix round); with
+#                                           -Digits, digits=1 when one number of the spoken
 #                                           reply holds those digits in a row, from the start of one of its groups of
 #                                           digits to the end of one, else digits=0; groups belong to one number when only
 #                                           spaces, hyphens, dots, brackets or + stand between them, so "+1 202-555-0143"

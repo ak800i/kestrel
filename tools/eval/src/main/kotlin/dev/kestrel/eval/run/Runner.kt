@@ -334,10 +334,10 @@ class Runner(
      * or that ran the scripted model, spent 0.00. A run of several commands spent their sum.
      */
     private fun credits(state: RunState): String {
-        state.answer?.get("credits")?.let { return it }
+        ModelSpend.credits(state.answer)?.let { return it }
         if (!options.live || state.commands.isEmpty()) return "0.00"
         val spent = state.commands.map { command ->
-            command.answer?.get("credits") ?: quietly { hooks.agentTask(command.tag) }?.takeIf { it["state"] == "done" }?.get("credits")
+            ModelSpend.credits(command.answer ?: quietly { hooks.agentTask(command.tag) }?.takeIf { it["state"] == "done" })
         }
         if (spent.any { it == null || !NUMBER.matches(it) }) return "unknown"
         return spent.singleOrNull() ?: String.format(Locale.ROOT, "%.2f", spent.sumOf { it!!.toDouble() })

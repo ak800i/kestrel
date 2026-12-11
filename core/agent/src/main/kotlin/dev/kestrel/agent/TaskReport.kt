@@ -96,6 +96,33 @@ data class ContextCounts(
 )
 
 /**
+ * One model's part of a run (spec 11.7; plan 8I's fix round, F1): the model that answered ([modelId], the profile's model
+ * of the role that it answered in), and the AI Credits and tokens of every response that it gave in the run. A run that
+ * escalated to the versatile model has one for each model, so that its cost is explained by the model that caused it.
+ * Model IDs and numbers only.
+ */
+data class ModelUsage(
+    val modelId: String,
+    val credits: Double = 0.0,
+    val inputTokens: Long = 0,
+    val outputTokens: Long = 0,
+    val cacheRead: Long = 0,
+    val cacheWrite: Long = 0,
+) {
+    /** This model's usage with [other]'s added, which must be the same model's. */
+    operator fun plus(other: ModelUsage): ModelUsage {
+        require(other.modelId == modelId) { "Only one model's usage adds up." }
+        return ModelUsage(
+            modelId, credits + other.credits, inputTokens + other.inputTokens, outputTokens + other.outputTokens,
+            cacheRead + other.cacheRead, cacheWrite + other.cacheWrite,
+        )
+    }
+
+    override fun toString(): String =
+        "ModelUsage(modelIdLength=${modelId.length}, credits=$credits, in=$inputTokens, out=$outputTokens, cacheRead=$cacheRead, cacheWrite=$cacheWrite)"
+}
+
+/**
  * The end of one task (design D24 and D28), which `Agent.run` hands to its caller once on every path. [summary] is the
  * model's `finish` summary or the task's last words, already in their spoken form (placeholders as their kind's words, at
  * most 600 characters); it is null after a declined confirmation. [detail] is Kestrel's own part of the sentence: the
@@ -109,7 +136,10 @@ data class ContextCounts(
  * its memory entries' first, then its routes', then its skill offer (plans 8E and 8H). [context] counts what entered the
  * run's sent requests (spec 22.9.4; plan 8I): present means measured, so only the run's own `TaskRun` gives it, and a
  * report built anywhere else (a refusal, a local end, a cancelled or failed round, a held goal's end) holds none rather
- * than zeros that nothing measured. toString prints only kinds and counts (D25).
+ * than zeros that nothing measured. [modelId] is the model that the run started with, the profile's lightweight model,
+ * and [usage] each model that answered the run, in the order of their first answers, with its own credits and tokens
+ * (spec 11.7; plan 8I's fix round, F1): the run's [credits] and tokens are their sums, so that every reader of the report,
+ * the debug hook and the evaluation's budget alike, reads one record. toString prints only kinds and counts (D25).
  */
 data class TaskReport(
     val end: EndReason,
@@ -121,11 +151,7 @@ data class TaskReport(
     val recipients: List<String> = emptyList(),
     val steps: Int = 0,
     val workMillis: Long = 0,
-    val credits: Double = 0.0,
-    val inputTokens: Long = 0,
-    val outputTokens: Long = 0,
-    val cacheRead: Long = 0,
-    val cacheWrite: Long = 0,
+    val usage: List<ModelUsage> = emptyList(),
     val confirmed: Int = 0,
     val unconfirmed: Int = 0,
     val beforeTestMode: Int = 0,
@@ -144,12 +170,20 @@ data class TaskReport(
 ) {
     init {
         require((end == EndReason.INTERRUPTED) == (interruption != null)) { "An interruption has a cause, and only it has one." }
+        require(usage.map { it.modelId }.distinct().size == usage.size) { "Each model has one usage." }
     }
+
+    /** The run's AI Credits, over every model that answered it. */
+    val credits: Double get() = usage.sumOf { it.credits }
+    val inputTokens: Long get() = usage.sumOf { it.inputTokens }
+    val outputTokens: Long get() = usage.sumOf { it.outputTokens }
+    val cacheRead: Long get() = usage.sumOf { it.cacheRead }
+    val cacheWrite: Long get() = usage.sumOf { it.cacheWrite }
 
     override fun toString(): String =
         "TaskReport(end=$end, error=$error, detail=${detail?.length}, summary=${summary?.length}, ledger=${ledger.size}, " +
             "sends=${sends.size}, recipients=${recipients.size}, steps=$steps, workMillis=$workMillis, credits=$credits, " +
-            "tokens=${inputTokens + outputTokens}, cacheRead=$cacheRead, confirmed=$confirmed, unconfirmed=$unconfirmed, " +
+            "tokens=${inputTokens + outputTokens}, cacheRead=$cacheRead, models=${usage.size}, confirmed=$confirmed, unconfirmed=$unconfirmed, " +
             "beforeTestMode=$beforeTestMode, shareItems=$shareItems, recording=${recording != null}, " +
             "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size}, context=$context)"
 }

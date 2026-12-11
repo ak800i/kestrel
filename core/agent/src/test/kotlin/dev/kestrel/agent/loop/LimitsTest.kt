@@ -2,6 +2,7 @@ package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Harness
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.Screens
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.GoalLimits
@@ -20,6 +21,7 @@ import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.screen.model.ScreenSnapshot
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -170,6 +172,28 @@ class LimitsTest {
         assertEquals(ToolChoice.AUTO, versatile.toolChoice)
         assertNull(harness.model.requests[0].reasoning)
         assertEquals(ToolChoice.REQUIRED, harness.model.requests[0].toolChoice)
+    }
+
+    // Plan 8I's fix round (F1): the report names each model that answered the run, with its own credits and tokens, in the
+    // order of their first answers, and the run's credits and tokens are their sums.
+    @Test
+    fun theReportNamesEachModelThatAnsweredWithItsOwnCreditsAndTokens() = runTest {
+        val text = buildJsonObject {
+            put("text", "I will tap it.")
+            put("credits", 0.2)
+        }
+        val stop = JsonObject(call("fail", null, null, null, "reason" to "Stop.") + ("credits" to JsonPrimitive(1.5)))
+        val harness = Harness(Screens.chats(), listOf(text, text, stop))
+
+        val report = harness.run("Open Ana's chat")
+
+        assertEquals(
+            listOf(ModelUsage("scripted-light", 0.4, 2_000, 100, 1_000), ModelUsage("scripted-versatile", 1.5, 1_000, 50, 500)),
+            report.usage,
+        )
+        assertEquals(1.9, report.credits, 1e-9)
+        assertEquals(3_000L, report.inputTokens)
+        assertEquals("scripted-light", report.modelId)
     }
 
     @Test

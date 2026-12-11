@@ -35,6 +35,22 @@ class OutcomesTest {
         assertEquals("FINISHED", Outcomes.merge(listOf(command("t1", "state=done end=CANCELLED", expected = null), command("t2", finished)))!!["end"])
     }
 
+    // Plan 8I's fix round (F1): a run of several commands joins each model's spending over its commands, only when every
+    // command named its models, and its credits are the sum over its models.
+    @Test
+    fun aRunsModelsAreJoinedOverItsCommandsOnlyWhenEveryCommandNamedThem() {
+        val first = "state=done end=PAUSED_AT_LIMIT credits=0.30 model=gpt-6-luna models=gpt-6-luna,gpt-6.1-terra usage=0.10/100/10/0/0,0.20/50/5/0/0"
+        val second = "state=done end=FINISHED credits=0.40 model=gpt-6-luna models=gpt-6-luna usage=0.40/200/20/10/0"
+
+        val merged = Outcomes.merge(listOf(command("t1", first, expected = "PAUSED_AT_LIMIT"), command("t2", second)))!!
+
+        assertEquals(listOf(ModelSpend("gpt-6-luna", 0.5, 300, 30, 10, 0), ModelSpend("gpt-6.1-terra", 0.2, 50, 5, 0, 0)), ModelSpend.of(merged))
+        assertEquals("0.70", merged["credits"])
+        val older = Outcomes.merge(listOf(command("t1", first, expected = "PAUSED_AT_LIMIT"), command("t2", "state=done end=FINISHED credits=0.40")))!!
+        assertNull(ModelSpend.of(older))
+        assertEquals("0.70", older["credits"])
+    }
+
     // Plan 8I, Task 3 (behaviour 4, moved here with ofCommand; change 8 as amended): a run of several commands adds up their
     // `skill` and `memory` calls and their guidance's tokens, which each command's run counts for itself, and takes the
     // largest of each other count; a run without a command has zeros.

@@ -1,6 +1,7 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.ContextCounts
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.guidance.CustomizationContext
@@ -47,7 +48,8 @@ internal object AgentHookAnswers {
     }
 
     /**
-     * agent-task -Result's answer for a task that [ended]: its report's end and counts, with after its tokens spec 22.9.4's
+     * agent-task -Result's answer for a task that [ended]: its report's end and counts, with after its tokens the models that
+     * answered it and each one's credits and tokens (`models= usage=`; spec 11.7, plan 8I's fix round), then spec 22.9.4's
      * counts of what entered the command's requests (`files= entries= skills= skillCalls= memoryCalls= standingTokens=
      * guidanceTokens=`; plan 8I, only when the command's run measured them) and the customization context that the
      * command's pin names (`context=evaluation|owner`, or
@@ -73,6 +75,7 @@ internal object AgentHookAnswers {
             "unconfirmed=${report.unconfirmed} shareItems=${report.shareItems} recipient=${recipient(report.recipients, recipient)} " +
             "marker=${anyOf(texts) { marker(it, marker) }} beforeTestMode=${report.beforeTestMode} model=${word(report.modelId)} " +
             "in=${report.inputTokens} out=${report.outputTokens} cacheRead=${report.cacheRead} cacheWrite=${report.cacheWrite} " +
+            usageFields(report.usage) + " " +
             report.context?.let { contextFields(it) + " " }.orEmpty() + "context=${context(ended.evidence.context)}" +
             " ownerTouches=${ended.touches} signals=${ended.signals}" +
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
@@ -83,6 +86,17 @@ internal object AgentHookAnswers {
 
     // 1 when one of [texts] gives 1, else 0; each text is compared alone, so that no match spans two of them.
     private fun anyOf(texts: List<String>, test: (String) -> Int): Int = if (texts.any { test(it) == 1 }) 1 else 0
+
+    // A run's models and each one's credits and tokens (spec 11.7; plan 8I's fix round, F1), from the report's one record:
+    // `models=<id>,<id>` in the order of their first answers, and `usage=` with each model's
+    // `<credits>/<in>/<out>/<cacheRead>/<cacheWrite>` in the same order; `none` for a run that no model answered.
+    private fun usageFields(usage: List<ModelUsage>): String {
+        val models = usage.joinToString(",") { word(it.modelId).replace(',', '_') }.ifEmpty { "none" }
+        val spent = usage.joinToString(",") {
+            "${String.format(Locale.ROOT, "%.2f", it.credits)}/${it.inputTokens}/${it.outputTokens}/${it.cacheRead}/${it.cacheWrite}"
+        }.ifEmpty { "none" }
+        return "models=$models usage=$spent"
+    }
 
     // Spec 22.9.4's counts of the command's run (plan 8I, change 8), numbers only. A command runs the agent once (a goal's
     // round is one `Agent.run`, and a resumed goal's next round is a command of its own), so its report's counts are the
