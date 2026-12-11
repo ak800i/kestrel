@@ -571,9 +571,10 @@ function Enable-KestrelForEval([string]$Serial, [int]$TimeoutSeconds = 60) {
 # Runs $Block on $Serial with Kestrel ready for the evaluation's series (Enable-KestrelForEval), and puts the owner's
 # settings back on every path: it saves the accessibility settings with Get-AccessibilitySettings first, and in its own
 # finally puts them back with Restore-AccessibilitySettings and turns listening off ('voice -Send off'), also when the
-# block throws or Kestrel did not get ready, which throws before the block runs. A restore that could not finish warns,
-# so that it never hides the block's own error. Returns the block's output. The one frame of the controller's session
-# scripts and of plan 8I's device steps around a series (docs\evaluation.md).
+# block throws or Kestrel did not get ready, which throws before the block runs. A restore that could not finish, or that
+# threw, warns, and listening is turned off all the same, so that neither hides the block's own error. Returns the
+# block's output. The one frame of the controller's session scripts and of plan 8I's device steps around a series
+# (docs\evaluation.md).
 function Use-KestrelForEval([string]$Serial, [scriptblock]$Block, [int]$TimeoutSeconds = 60) {
     $saved = Get-AccessibilitySettings -Serial $Serial
     try {
@@ -582,8 +583,12 @@ function Use-KestrelForEval([string]$Serial, [scriptblock]$Block, [int]$TimeoutS
         }
         & $Block
     } finally {
-        if (-not (Restore-AccessibilitySettings -Serial $Serial $saved)) {
-            Write-Warning "The accessibility settings of $Serial are not all back; see the warnings above."
+        try {
+            if (-not (Restore-AccessibilitySettings -Serial $Serial $saved)) {
+                Write-Warning "The accessibility settings of $Serial are not all back; see the warnings above."
+            }
+        } catch {
+            Write-Warning "The accessibility settings of $Serial could not be put back ($($_.Exception.Message)); put them back by hand."
         }
         try {
             Invoke-KestrelHook -Serial $Serial -Command 'voice' -Arguments @('-Send', 'off') | Out-Null

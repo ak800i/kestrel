@@ -1105,6 +1105,14 @@ Describe 'Use-KestrelForEval' {
         $output | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] } | Should -BeExactly 'done'
         @($output | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }).Count | Should -Be 2
     }
+
+    It 'still turns listening off and keeps the block''s own error when putting the settings back throws' {
+        Mock Restore-AccessibilitySettings { $steps.Add('restore'); throw 'adb is gone' }
+
+        { Use-KestrelForEval -Serial emulator-5554 { $steps.Add('block'); throw 'the series failed' } 3>$null } | Should -Throw 'the series failed'
+
+        $steps | Should -Be @('save emulator-5554', 'enable emulator-5554 60', 'block', 'restore', 'voice -Send off')
+    }
 }
 
 Describe 'Wait-EmulatorHealthy' {
