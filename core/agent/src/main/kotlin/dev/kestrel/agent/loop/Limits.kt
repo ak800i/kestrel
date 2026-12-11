@@ -14,19 +14,20 @@ enum class Limit { REPLIES, TIME, CREDITS }
 /**
  * One round's limits (design 7.4, D7 and D22 of sub-project 7): at most [GoalLimits.replies] model replies, invalid ones
  * included; at most [GoalLimits.workMinutes] of Kestrel's own working time, where the time spent waiting for the owner and
- * a paused task do not count; and for a profile whose spending counts credits, at most [GoalLimits.credits] AI Credits.
- * At the first limit that a round reaches the loop asks "Continue?", and [nextRound] then allows the same again, counted
- * from the current totals.
+ * a paused task do not count; and for a profile whose spending counts credits, at most [GoalLimits.credits] AI Credits,
+ * which [spent] reads from the run's one record of each model's usage (plan 8I's fix round), so that the credits are kept
+ * once. At the first limit that a round reaches the loop asks "Continue?", and [nextRound] then allows the same again,
+ * counted from the current totals.
  */
-class Limits(private val clock: AgentClock, private val countsCredits: Boolean, private val round: GoalLimits) {
+class Limits(private val clock: AgentClock, private val countsCredits: Boolean, private val round: GoalLimits, private val spent: () -> Double) {
     private val started = clock.elapsedMillis()
     private var waited = 0L
     private var replyLimit = round.replies
     private var workLimit = round.workMinutes * MINUTE_MILLIS
     private var creditLimit = round.credits.toDouble()
 
-    var credits = 0.0
-        private set
+    /** The run's AI Credits so far, over every model that answered it. */
+    val credits: Double get() = spent()
 
     val workMillis: Long get() = clock.elapsedMillis() - started - waited
 
@@ -38,10 +39,6 @@ class Limits(private val clock: AgentClock, private val countsCredits: Boolean, 
         } finally {
             waited += clock.elapsedMillis() - start
         }
-    }
-
-    fun spent(credits: Double) {
-        this.credits += credits
     }
 
     /** The first limit that the round has reached after [replies] model replies, or null. */

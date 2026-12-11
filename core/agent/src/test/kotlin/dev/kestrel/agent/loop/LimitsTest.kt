@@ -103,7 +103,7 @@ class LimitsTest {
     @Test
     fun workingTimeLeavesOutTheOwnersWaits() = runTest {
         val clock = FakeClock()
-        val limits = Limits(clock, countsCredits = true, round = GoalLimits(workMinutes = 5))
+        val limits = Limits(clock, countsCredits = true, round = GoalLimits(workMinutes = 5)) { 0.0 }
         clock.elapsed = 60_000
         limits.waiting { clock.elapsed += 120_000 }
         clock.elapsed += 30_000
@@ -114,12 +114,14 @@ class LimitsTest {
         assertEquals(Limit.TIME, limits.reached(0))
     }
 
+    // Plan 8I's fix round: the limits read the credits from the run's one record of each model's usage.
     @Test
     fun eachLimitIsReachedInItsOrderAndARoundGivesTheSameAgain() {
-        val limits = Limits(FakeClock(), countsCredits = true, round = GoalLimits(replies = 10, workMinutes = 5, credits = 10))
-        limits.spent(9.5)
+        var spent = 0.0
+        val limits = Limits(FakeClock(), countsCredits = true, round = GoalLimits(replies = 10, workMinutes = 5, credits = 10)) { spent }
+        spent += 9.5
         assertNull(limits.reached(9))
-        limits.spent(3.2)
+        spent += 3.2
         assertEquals(Limit.CREDITS, limits.reached(9))
         assertEquals(Limit.REPLIES, limits.reached(10))
 
@@ -127,10 +129,9 @@ class LimitsTest {
 
         assertNull(limits.reached(19))
         assertEquals(Limit.REPLIES, limits.reached(20))
-        limits.spent(10.0)
+        spent += 10.0
         assertEquals(Limit.CREDITS, limits.reached(19))
-        val plan = Limits(FakeClock(), countsCredits = false, round = GoalLimits(credits = 10)).apply { spent(50.0) }
-        assertNull(plan.reached(0))
+        assertNull(Limits(FakeClock(), countsCredits = false, round = GoalLimits(credits = 10)) { 50.0 }.reached(0))
     }
 
     @Test

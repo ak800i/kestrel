@@ -197,7 +197,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** The given ports with the run's own owner port, which traces the dialogue (plan 7A). */
     val ports: AgentPorts = given.withOwner(TracingOwner(given.owner, trace))
     val ledger = Ledger()
-    val limits = Limits(ports.clock, ports.model.model.countsCredits, task.limits)
+    val limits = Limits(ports.clock, ports.model.model.countsCredits, task.limits) { usage.credits }
 
     /** The run's events for the transcript (plan 8A), whose working time is the limits'. */
     val events = RunEvents(given.goal, given.clock, { limits.workMillis }, redactor) { kind, text -> log(kind, text) }
@@ -285,8 +285,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private var skillCalls = 0
     private var memoryCalls = 0
 
-    // Spec 11.7 (plan 8I's fix round, F1): each model's credits and tokens, in the order of its first answer.
-    private val usage = linkedMapOf<String, ModelUsage>()
+    // Spec 11.7 (plan 8I's fix round, F1): each model's credits and tokens, the run's one record of its cost.
+    private val usage = RunUsage()
     private var pendingPrompt = ""
 
     // The owner's words of the request, redacted once (design 8.2 of sub-project 7).
@@ -735,10 +735,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // [priced] came from the model that the task uses now, which a switch changes only before the next call.
     private suspend fun account(priced: PricedResponse) {
         val tokens = priced.response.usage
-        limits.spent(priced.cost.credits)
-        val model = escalation.current.id
-        val answered = ModelUsage(model, priced.cost.credits, tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite)
-        usage[model] = usage[model]?.plus(answered) ?: answered
+        usage.add(ModelUsage(escalation.current.id, priced.cost.credits, tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite))
         // The model's fields by ModelOutput's one rule, whose vault gives a value its one placeholder (spec 22.2.2).
         val parts = priced.response.message.parts.joinToString("; ") { part ->
             when (part) {
@@ -1127,7 +1124,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         recipients = sends.recipients,
         steps = replies,
         workMillis = limits.workMillis,
-        usage = usage.values.toList(),
+        usage = usage.models,
         confirmed = confirmed,
         unconfirmed = unconfirmed,
         beforeTestMode = beforeTestMode,
