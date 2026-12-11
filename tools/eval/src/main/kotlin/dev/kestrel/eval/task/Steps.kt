@@ -104,6 +104,23 @@ class RunScope(
     val asked: List<Asked> get() = commands.flatMap { it.record.asked }
 
     /**
+     * Whether the run's turns ended (plan 8I's fix round), after which what the device holds for the checks no longer
+     * changes, so that each read that several checks make is made once ([settled]).
+     */
+    @Volatile
+    var turnsEnded: Boolean = false
+
+    private val settledReads = mutableMapOf<String, Any?>()
+
+    /** [read]'s answer: once for [key] after the run's turns ended, which every check that judges the run shares, and fresh before. */
+    @Synchronized
+    fun <T> settled(key: String, read: () -> T): T {
+        if (!turnsEnded) return read()
+        @Suppress("UNCHECKED_CAST")
+        return if (key in settledReads) settledReads[key] as T else read().also { settledReads[key] = it }
+    }
+
+    /**
      * This run's scope for a wait that ends at [deadline] (plan 7G), for the checks that the wait reads: its device and hooks
      * give each read only the time left ([Device.until]), and everything else is this scope's own, with the run's tag of
      * now, so that a check reads through it as through the run's scope and no read outlives the wait.

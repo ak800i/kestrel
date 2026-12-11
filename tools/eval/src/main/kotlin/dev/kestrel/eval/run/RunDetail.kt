@@ -33,13 +33,18 @@ data class RunDetail(
      * main spec 22.9.3's "Discovered first", plan 8I, Task 7 review I3), written as `pending=found` only then.
      */
     val pendingFound: Boolean = false,
+    /**
+     * The apps in front along the run's steps ([Outcomes.fronts]; plan 8I's fix round, F6-d), `fronts=`, each command's
+     * `<step>:<package>` at each step at which another app was in front: packages and step numbers only.
+     */
+    val fronts: String = NONE,
 ) {
     fun text(): String {
         fun list(items: List<Any>) = items.joinToString(",").ifEmpty { "none" }
         fun field(answer: HookAnswer?, name: String) = answer?.get(name) ?: "none"
         return "$PREFIX task=$task run=$run asked=${list(asked)} ownerTouches=${field(end, "ownerTouches")} signals=${field(end, "signals")} " +
             "markerSaid=${field(markers, "markerSaid")} markerInData=${field(markers, "markerInData")} putBack=${list(applied)} byHand=${list(stored)} " +
-            "leftChanged=${list(leftChanged)} ${if (pendingFound) "$PENDING=$FOUND " else ""}path=$path"
+            "leftChanged=${list(leftChanged)} ${if (pendingFound) "$PENDING=$FOUND " else ""}fronts=$fronts path=$path"
     }
 
     companion object {

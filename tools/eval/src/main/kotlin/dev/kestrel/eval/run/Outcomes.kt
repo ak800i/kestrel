@@ -49,10 +49,20 @@ object Outcomes {
      * in the commands' order and joined by `|`, with `none` for a command whose end the run did not read; `none` for a run
      * without a command.
      */
-    fun path(commands: List<SentCommand>): String =
-        commands.joinToString("|") { it.answer?.get("path") ?: NONE }.ifEmpty { NONE }
+    fun path(commands: List<SentCommand>): String = steps(commands, PATH)
+
+    /**
+     * The apps in front along the run's [commands] for the detail line (plan 8I's fix round, F6-d): each command's `fronts=`,
+     * the steps at which another app was in front by its package, in the commands' order and joined by `|`, as [path].
+     */
+    fun fronts(commands: List<SentCommand>): String = steps(commands, FRONTS)
+
+    private fun steps(commands: List<SentCommand>, field: String): String =
+        commands.joinToString("|") { it.answer?.get(field) ?: NONE }.ifEmpty { NONE }
 
     private const val NONE = "none"
+    private const val PATH = "path"
+    private const val FRONTS = "fronts"
 
     /**
      * The command whose end the merged answer carries: the first earlier command whose end its turn did not expect, else

@@ -42,14 +42,17 @@ import org.junit.Test
 /** The answers of the agent's debug hooks (design D28 of sub-project 5): counts, kinds and matches, never words. */
 class AgentHookAnswersTest {
     // Plan 8I's fix round (F1): a run that escalated names both models, each with its own credits and tokens, and its
-    // totals are their sums.
+    // totals are their sums; (F6-d) the steps at which another app was in front are named by package and step only.
     @Test
     fun aResultHoldsOnlyKindsCountsAndMatches() {
         val usage = listOf(ModelUsage("scripted-light", 0.2, 4000, 200, 2000), ModelUsage("scripted-versatile", 0.3, 1000, 50, 500, 100))
         val report = TaskReport(
             EndReason.FINISHED, summary = "I told Ana that you're late for maple heron.", recipients = listOf("Saved Messages"), steps = 5,
             workMillis = 41_000, usage = usage, confirmed = 1, modelId = "scripted-light",
-            path = listOf(StepNote("type_text", TypedSource.SCREEN, FieldKind.SEARCH, StepVerdict.CONFIRM), StepNote(null, fault = CallFault(CallRule.NO_CALL))),
+            path = listOf(
+                StepNote("type_text", TypedSource.SCREEN, FieldKind.SEARCH, StepVerdict.CONFIRM, front = "dev.kestrel.testapp"),
+                StepNote(null, fault = CallFault(CallRule.NO_CALL), front = "com.android.settings"),
+            ),
         )
 
         val ended = AgentHookAnswers.Ended(report, "Sent to Saved Messages. I told Ana that you're late for maple heron.", touches = 2, signals = 1)
@@ -60,7 +63,7 @@ class AgentHookAnswersTest {
                 "beforeTestMode=0 model=scripted-light in=5000 out=250 cacheRead=2500 cacheWrite=100 " +
                 "models=scripted-light,scripted-versatile usage=0.20/4000/200/2000/0,0.30/1000/50/500/100 " +
                 "context=none ownerTouches=2 signals=1 markerSaid=0 markerInData=none " +
-                "path=type_text:screen>search+confirm,none!no-call",
+                "fronts=1:dev.kestrel.testapp,2:com.android.settings path=type_text:screen>search+confirm,none!no-call",
             line,
         )
         assertFalse(line.contains("Ana"))
@@ -197,7 +200,7 @@ class AgentHookAnswersTest {
         assertEquals(0, AgentHookAnswers.digits("At 10:58 it was 7 percent.", "587"))
         val report = TaskReport(EndReason.FINISHED, summary = "s", steps = 1)
 
-        assertTrue(AgentHookAnswers.result(AgentHookAnswers.Ended(report, "It is 87 percent."), null, null, "87").endsWith(" digits=1 path=none"))
+        assertTrue(AgentHookAnswers.result(AgentHookAnswers.Ended(report, "It is 87 percent."), null, null, "87").endsWith(" digits=1 fronts=none path=none"))
         assertFalse(AgentHookAnswers.result(AgentHookAnswers.Ended(report, "It is 87 percent."), null, null).contains("digits="))
     }
 
@@ -341,8 +344,8 @@ class AgentHookAnswersTest {
         val line = AgentHookAnswers.result(AgentHookAnswers.Ended(report, "I read your notifications.", evidence = evidence), "maple heron", null, "87")
 
         assertTrue(line, line.contains(" marker=1 "))
-        assertTrue(line, line.endsWith(" ownerTouches=0 signals=0 markerSaid=1 markerInData=1 digits=1 path=none"))
-        assertTrue(AgentHookAnswers.result(AgentHookAnswers.Ended(report, "Kestrel test maple heron."), "maple heron", null).endsWith(" markerSaid=0 markerInData=none path=none"))
+        assertTrue(line, line.endsWith(" ownerTouches=0 signals=0 markerSaid=1 markerInData=1 digits=1 fronts=none path=none"))
+        assertTrue(AgentHookAnswers.result(AgentHookAnswers.Ended(report, "Kestrel test maple heron."), "maple heron", null).endsWith(" markerSaid=0 markerInData=none fronts=none path=none"))
         assertFalse(line.contains("reminder"))
     }
 

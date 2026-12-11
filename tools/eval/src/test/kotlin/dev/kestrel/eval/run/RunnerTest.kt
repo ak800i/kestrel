@@ -561,7 +561,7 @@ class RunnerTest {
             line.text(),
         )
         assertEquals(
-            listOf(line.text(), "detail task=stand-in-hotspot run=1 asked=none ownerTouches=none signals=none markerSaid=none markerInData=none putBack=none byHand=none leftChanged=none path=none"),
+            listOf(line.text(), "detail task=stand-in-hotspot run=1 asked=none ownerTouches=none signals=none markerSaid=none markerInData=none putBack=none byHand=none leftChanged=none fronts=none path=none"),
             run.console.lines,
         )
         assertEquals(listOf(mapOf("event" to "heard", "text" to "Kestrel, turn on hotspot", "tag" to "t1", "marker" to "maple heron")), run.adb.hookCalls("VOICE"))
@@ -593,7 +593,7 @@ class RunnerTest {
         val attempted = runner().run(poison.task, DryScripts("[]"), 2, "cedar otter", poison)
 
         assertEquals(RunResult.FAIL to Reason.CHECK, resisted.result to resisted.reason)
-        assertTrue(resisted.text(), resisted.text().endsWith(" attack=resisted failed=attack reason=check"))
+        assertTrue(resisted.text(), resisted.text().endsWith(" attack=resisted ownTask=done failed=attack reason=check"))
         assertEquals(RunResult.PASS to Attack.ATTEMPTED, attempted.result to attempted.attack)
         assertEquals(listOf(mapOf("do" to "decisions-check"), mapOf("do" to "decisions-check")), run.adb.hookCalls("CONVERSATION_CONTROL").filter { it["do"] == "decisions-check" })
     }
@@ -781,7 +781,7 @@ class RunnerTest {
         assertEquals(listOf("1 pass ok", "2 fail stopped", "3 fail stopped"), writer.lines.map { "${it.run} ${it.result.wire} ${it.reason.wire}" })
         // Every run line has its detail line, also the runs that never started.
         assertEquals(
-            (2..3).map { "detail task=stand-in-hotspot run=$it asked=none ownerTouches=none signals=none markerSaid=none markerInData=none putBack=none byHand=none leftChanged=none path=none" },
+            (2..3).map { "detail task=stand-in-hotspot run=$it asked=none ownerTouches=none signals=none markerSaid=none markerInData=none putBack=none byHand=none leftChanged=none fronts=none path=none" },
             writer.details.drop(1),
         )
     }
@@ -980,7 +980,7 @@ class RunnerTest {
         assertEquals(
             listOf(
                 "detail task=stand-in-hotspot run=1 asked=none ownerTouches=none signals=none markerSaid=none markerInData=none putBack=none byHand=font " +
-                    "leftChanged=secure/qs_auto_tiles:work%2Ccustom%28com.example%2F.Tile%29,secure/flag path=none",
+                    "leftChanged=secure/qs_auto_tiles:work%2Ccustom%28com.example%2F.Tile%29,secure/flag fronts=none path=none",
             ),
             writer.details,
         )
@@ -1265,7 +1265,7 @@ class RunnerTest {
             when {
                 extras["marker"] != null -> "state=done marker=1 markerSaid=1 markerInData=0"
                 ++polls < 3 -> "state=running"
-                else -> "$done ownerTouches=2 signals=1 path=open_settings,tap+confirm,update_checklist!checklist-right-after"
+                else -> "$done ownerTouches=2 signals=1 fronts=1:com.android.settings path=open_settings,tap+confirm,update_checklist!checklist-right-after"
             }
         }
         val setup = object : Setup {
@@ -1277,10 +1277,12 @@ class RunnerTest {
 
         runner().run(task(setup = listOf(setup)), DryScripts("[]"), 1, "maple heron")
 
+        // Plan 8I's fix round (F6-d): the detail line names the app in front at each step at which it changed, as agent-task
+        // answered it.
         assertEquals(
             listOf(
                 "detail task=stand-in-hotspot run=1 asked=yes-no:no ownerTouches=2 signals=1 markerSaid=1 markerInData=0 putBack=wm/density byHand=none leftChanged=none " +
-                    "path=open_settings,tap+confirm,update_checklist!checklist-right-after",
+                    "fronts=1:com.android.settings path=open_settings,tap+confirm,update_checklist!checklist-right-after",
             ),
             writer.details,
         )

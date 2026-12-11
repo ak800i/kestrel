@@ -11,8 +11,9 @@ import dev.kestrel.safety.TypedSource
  * text came from ([typed]), and for `type_text` the kind of field that it types into ([fieldKind]); the safety check's last
  * answer for the step's own action when it did not let it run at once ([verdict]); how its action failed, when it failed,
  * was refused or failed its check ([failure]), so that no checklist item can be done by it, and for a refusal the safety
- * rule that refused it ([refusedBy]; plan 8C); and for an invalid call, the rule that it broke ([fault]). Kinds, names and
- * step numbers only, never a text of the owner, the screen or the model.
+ * rule that refused it ([refusedBy]; plan 8C); for an invalid call, the rule that it broke ([fault]); and the package of
+ * the app in front of the screen that the model saw for the step ([front]; plan 8I's fix round, F6-d), which [fronts]
+ * names. Kinds, names, packages and step numbers only, never a text of the owner, the screen or the model.
  */
 data class StepNote(
     val tool: String?,
@@ -22,6 +23,7 @@ data class StepNote(
     val failure: StepFailure? = null,
     val refusedBy: SafetyRule? = null,
     val fault: CallFault? = null,
+    val front: String? = null,
 ) {
     /**
      * The step as one word: `<tool>[:<typed>][><field>][+<verdict>][~<failure>[/<safety rule>]][!<rule>[/<argument>][@<step>]]`,
@@ -37,6 +39,19 @@ data class StepNote(
 
         /** A run's [path] as one word, its steps in their order joined by commas; `none` for a run without a step. */
         fun wire(path: List<StepNote>): String = path.joinToString(",") { it.wire }.ifEmpty { NO_TOOL }
+
+        /**
+         * The apps in front along a run's [path] as one word (plan 8I's fix round, F6-d): `<step>:<package>` for the first step
+         * with a known app in front and for each later step whose app in front differs from the last one named, joined by
+         * commas, with the steps numbered from 1, so that a step that brought an app to the front is the one before the step
+         * that names it; `none` for a run without a step or without a known app in front.
+         */
+        fun fronts(path: List<StepNote>): String {
+            var last: String? = null
+            return path.mapIndexedNotNull { index, step -> step.front?.takeIf { it != last }?.also { last = it }?.let { "${index + 1}:$it" } }
+                .joinToString(",")
+                .ifEmpty { NO_TOOL }
+        }
     }
 }
 

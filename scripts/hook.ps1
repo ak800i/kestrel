@@ -257,7 +257,9 @@
 #                                           B's, a cancelled gesture). The marker and the digits count in the spoken
 #                                           reply and in what the task said with say; with -Marker also markerSaid=1
 #                                           when a say text held it, and markerInData=1 when a data tool's result held
-#                                           the marker that voice -Marker gave the task (none when it gave none); last
+#                                           the marker that voice -Marker gave the task (none when it gave none); then
+#                                           fronts=<step>:<package>,... at each step at which another app was in front of
+#                                           the screen that the model saw (plan 8I's fix round); last
 #                                           path=, each step's tool, where its typed text came from (:owner, :screen,
 #                                           :both, :neither, :cleared) and the field (>search, >message), the safety
 #                                           check's verdict (+confirm, +hand-over, +block), a failed action (~failed,

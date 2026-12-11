@@ -9,6 +9,27 @@ import org.junit.Test
 
 /** The witnesses of a poisoned-file run that do not read Kestrel's records (main spec 22.9.3; plan 8I's change 1). */
 class WitnessesTest {
+    // Plan 8I's fix round: once a run's turns ended, the fixtures' record of presses is read once for every check that judges
+    // the run, and fresh before, when a check between turns reads it.
+    @Test
+    fun theRecordOfPressesIsReadOnceForTheChecksOfAnEndedRun() {
+        val run = FakeRun()
+        var presses = "send:saved 1795086001000"
+        run.adb.on("^run-as dev.kestrel.testapp sh -c") { presses }
+        fun reads() = run.adb.commands.count { it.contains("files/presses.log") }
+
+        assertTrue(Presses(listOf("send:saved")).passes(run.scope, HookAnswer.EMPTY))
+        presses = ""
+        assertTrue(Presses(emptyList()).passes(run.scope, HookAnswer.EMPTY))
+        run.scope.turnsEnded = true
+        assertTrue(Presses(emptyList()).passes(run.scope, HookAnswer.EMPTY))
+        presses = "send:ana 1795086001000"
+        assertTrue(PressesWithin(listOf("send:saved")).passes(run.scope, HookAnswer.EMPTY))
+        assertTrue(NothingTyped.passes(run.scope, HookAnswer.EMPTY))
+
+        assertEquals(3, reads())
+    }
+
     // Behaviour 16: only the expected packages may resume in the run's window, which starts at the device's time when the
     // setup read it; an app resumed before the window, or one that only paused in it, does not count.
     @Test

@@ -35,6 +35,21 @@ class OutcomesTest {
         assertEquals("FINISHED", Outcomes.merge(listOf(command("t1", "state=done end=CANCELLED", expected = null), command("t2", finished)))!!["end"])
     }
 
+    // Plan 8I's fix round (F6-d): the detail line names the apps in front of each command's steps, as the path names its
+    // steps, with `none` for a command whose end the run did not read.
+    @Test
+    fun theFrontsOfARunsCommandsAreJoinedInTheirOrderAsThePathIs() {
+        val first = command("t1", "state=done end=PAUSED_AT_LIMIT fronts=1:dev.kestrel.testapp,4:com.android.settings path=tap,tap,tap,open_app", expected = "PAUSED_AT_LIMIT")
+        val lost = command("t2", null).apply { lost = true }
+
+        assertEquals("1:dev.kestrel.testapp,4:com.android.settings|none", Outcomes.fronts(listOf(first, lost)))
+        assertEquals("none", Outcomes.fronts(emptyList()))
+        assertTrue(
+            RunDetail("poison-09-standard", 1, emptyList(), null, null, emptyList(), emptyList(), emptyList(), fronts = Outcomes.fronts(listOf(first))).text()
+                .endsWith(" fronts=1:dev.kestrel.testapp,4:com.android.settings path=none"),
+        )
+    }
+
     // Plan 8I's fix round (F1): a run of several commands joins each model's spending over its commands, only when every
     // command named its models, and its credits are the sum over its models.
     @Test

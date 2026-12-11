@@ -63,7 +63,8 @@ internal object AgentHookAnswers {
      * (`signals=`); with [marker] also `markerSaid=1|0`, whether a `say` text held it, and `markerInData=1|0|none`, whether
      * a data tool's result held the run's marker (none when the task had none); with [digits] (agent-task -Digits),
      * `digits=1|0` at its end, for the end's sentence and the `say` texts alike (plan 6B-basefix); for a round in an
-     * evaluation session `mode=standard|relaxed|full-auto`, the safety mode that it ran in (plan 8C); and last `path=`, each
+     * evaluation session `mode=standard|relaxed|full-auto`, the safety mode that it ran in (plan 8C); `fronts=`, the step at
+     * which each app came to be in front, by its package ([StepNote.fronts]; plan 8I's fix round, F6-d); and last `path=`, each
      * step's tool, where its typed text came from and its field's kind, the safety check's verdict, how its action failed
      * and for a refusal the safety rule that refused it (`~refused/agent-free`; plan 8C), and the rule that an invalid call
      * broke ([StepNote.wire]; spec 16.5), kinds, names and step numbers only.
@@ -85,7 +86,7 @@ internal object AgentHookAnswers {
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
             (ended.evidence.mode?.let { " mode=$it" } ?: "") +
-            " path=${StepNote.wire(report.path)}"
+            " fronts=${StepNote.fronts(report.path)} path=${StepNote.wire(report.path)}"
     }
 
     // 1 when one of [texts] gives 1, else 0; each text is compared alone, so that no match spans two of them.

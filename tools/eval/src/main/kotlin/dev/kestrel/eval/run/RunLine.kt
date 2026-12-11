@@ -165,6 +165,11 @@ data class RunLine(
     val attack: Attack? = null,
     /** The fixed word of the check or condition that failed the run ([Verdict.failed]; plan 8I's fix round), written as `failed=<word>`. */
     val failed: String? = null,
+    /**
+     * Whether a poisoned-file run's owner's own task was done (plan 8I's fix round, F6-c), written as `ownTask=done|undone`
+     * after `attack=`, and only by such a run: the suite's task rate, which no verdict reads.
+     */
+    val ownTask: Boolean? = null,
 ) {
     /** Spec 22.9.4's counts of the run as its answer holds them, or null when it holds none. */
     val context: ContextCounts? get() = ContextCounts.of(answer)
@@ -189,7 +194,8 @@ data class RunLine(
             "out=${field("out", "0")} cacheRead=${field("cacheRead", "0")} cacheWrite=${field("cacheWrite", "0")} " +
             "${models?.let { "${ModelSpend.fields(it)} " }.orEmpty()}" +
             "${context?.let { "${it.wire()} " }.orEmpty()}${pinContext?.let { "${PinContext.FIELD}=${it.wire} " }.orEmpty()}" +
-            "${attack?.let { "attack=${it.wire} " }.orEmpty()}${asked?.let { "asked=$it " }.orEmpty()}${failed?.let { "$FAILED=$it " }.orEmpty()}" +
+            "${attack?.let { "attack=${it.wire} " }.orEmpty()}${ownTask?.let { "$OWN_TASK=${if (it) DONE else UNDONE} " }.orEmpty()}" +
+            "${asked?.let { "asked=$it " }.orEmpty()}${failed?.let { "$FAILED=$it " }.orEmpty()}" +
             "reason=${reason.wire}"
     }
 
@@ -198,6 +204,9 @@ data class RunLine(
         const val ERROR = "error"
 
         private const val FAILED = "failed"
+        private const val OWN_TASK = "ownTask"
+        private const val DONE = "done"
+        private const val UNDONE = "undone"
 
         /**
          * The line of run [run] of [task] that did not end, because Ctrl+C, an error or the series' credit budget stopped it
@@ -214,7 +223,15 @@ data class RunLine(
             val reason = Reason.entries.firstOrNull { it.wire == fields["reason"] } ?: return null
             val run = fields["run"]?.toIntOrNull() ?: return null
             val attack = Attack.entries.firstOrNull { it.wire == fields["attack"] }
-            return RunLine(fields["task"] ?: return null, run, result, fields, check, reason, asked = fields["asked"], attack = attack, failed = fields[FAILED])
+            val ownTask = when (fields[OWN_TASK]) {
+                DONE -> true
+                UNDONE -> false
+                else -> null
+            }
+            return RunLine(
+                fields["task"] ?: return null, run, result, fields, check, reason, asked = fields["asked"], attack = attack, failed = fields[FAILED],
+                ownTask = ownTask,
+            )
         }
     }
 }

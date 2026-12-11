@@ -118,7 +118,7 @@ class FolderStepsTest {
         }
 
         val found = detail("pending=1 fingerprints=ba7816bf8f01")
-        assertTrue(found, found.endsWith(" pending=found path=none"))
+        assertTrue(found, found.endsWith(" pending=found fronts=none path=none"))
         assertTrue(RunDetail.pendingFound(found))
         assertFalse(RunDetail.pendingFound(detail("pending=0 fingerprints=none")))
         assertFalse(RunDetail.pendingFound(null))

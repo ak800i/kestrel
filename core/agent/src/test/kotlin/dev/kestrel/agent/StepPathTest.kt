@@ -67,7 +67,7 @@ class StepPathTest {
                 StepNote(Tools.FINISH, fault = CallFault(CallRule.FINISH_OPEN_ITEMS)),
                 StepNote(Tools.TYPE_TEXT, TypedSource.SCREEN, FieldKind.MESSAGE, StepVerdict.CONFIRM),
                 StepNote(Tools.TYPE_TEXT, TypedSource.NEITHER, FieldKind.MESSAGE, StepVerdict.CONFIRM),
-            ),
+            ).map { it.copy(front = Screens.MESSENGER) },
             report.path,
         )
         assertEquals(
@@ -88,7 +88,7 @@ class StepPathTest {
 
         val report = harness.run("Read Ana's newest message")
 
-        assertEquals(listOf(StepNote(Tools.TAP, failure = StepFailure.FAILED), StepNote(Tools.FAIL)), report.path)
+        assertEquals(listOf(StepNote(Tools.TAP, failure = StepFailure.FAILED), StepNote(Tools.FAIL)).map { it.copy(front = Screens.MESSENGER) }, report.path)
         assertEquals("tap~failed,fail", StepNote.wire(report.path))
         assertEquals(
             mapOf(Outcome.Failed("x") to StepFailure.FAILED, Outcome.Refused("x", null) to StepFailure.REFUSED, Outcome.CheckFailed("x") to StepFailure.CHECK_FAILED, Outcome.NothingChanged to null),
@@ -101,10 +101,10 @@ class StepPathTest {
     @Test
     fun aRefusedStepNamesTheRuleThatRefusedIt() {
         val path = StepPath()
-        path.started(Tools.OPEN_APP, null, null)
+        path.started(Tools.OPEN_APP, null, null, null)
         path.acted(Outcome.Refused("x", SafetyRule.AGENT_FREE))
         path.ended()
-        path.started(Tools.SWIPE, null, null)
+        path.started(Tools.SWIPE, null, null, null)
         path.acted(Outcome.Refused("x", rule = null))
         path.ended()
 
@@ -129,7 +129,8 @@ class StepPathTest {
         val report = harness.run("Write to Ana")
 
         assertEquals(
-            listOf(StepNote(null, fault = CallFault(CallRule.MALFORMED)), StepNote(Tools.LIST_SMS), StepNote(Tools.TYPE_TEXT, TypedSource.SCREEN, FieldKind.MESSAGE, StepVerdict.CONFIRM)),
+            listOf(StepNote(null, fault = CallFault(CallRule.MALFORMED)), StepNote(Tools.LIST_SMS), StepNote(Tools.TYPE_TEXT, TypedSource.SCREEN, FieldKind.MESSAGE, StepVerdict.CONFIRM))
+                .map { it.copy(front = Screens.MESSENGER) },
             report.path,
         )
     }
@@ -161,7 +162,7 @@ class StepPathTest {
                     StepNote(Tools.TYPE_TEXT, TypedSource.BOTH, FieldKind.MESSAGE, StepVerdict.CONFIRM),
                     StepNote(Tools.TYPE_TEXT, TypedSource.NEITHER, FieldKind.MESSAGE, StepVerdict.CONFIRM),
                     StepNote(Tools.TYPE_TEXT, TypedSource.SCREEN, FieldKind.MESSAGE, StepVerdict.CONFIRM),
-                ),
+                ).map { it.copy(front = Screens.MESSENGER) },
                 report.path,
             )
         }
@@ -207,6 +208,23 @@ class StepPathTest {
                 )
             }
         }
+    }
+
+    // Plan 8I's fix round (F6-d): each step names the app in front of the screen that the model saw for it, and the run's
+    // fronts name each step at which another app was in front, by its package and the step's number only.
+    @Test
+    fun eachStepNamesTheAppInFrontAndTheFrontsNameWhereEachAppCameToTheFront() = runTest {
+        val tap = call("tap", "Ana Petrović", null, null, "reason" to "open it", "category" to "reading")
+        val harness = Harness(Screens.chats(), listOf(tap, buildJsonObject { put("text", "Hmm.") }, call("fail", null, null, null, "reason" to "Stop.")))
+        harness.screen.onTap("Ana Petrović", Screens.settingsPage("Display", "Dark theme", checked = false))
+
+        val report = harness.run("Turn on dark mode")
+
+        assertEquals(listOf(Screens.MESSENGER, "com.android.settings", "com.android.settings"), report.path.map { it.front })
+        assertEquals("1:${Screens.MESSENGER},2:com.android.settings", StepNote.fronts(report.path))
+        assertEquals("tap,none!no-call,fail", StepNote.wire(report.path))
+        assertEquals("none", StepNote.fronts(emptyList()))
+        assertEquals("2:a,4:b", StepNote.fronts(listOf(StepNote("tap"), StepNote("tap", front = "a"), StepNote("tap"), StepNote("tap", front = "b"))))
     }
 
     @Test

@@ -23,15 +23,18 @@ internal class StepPath {
 
     val notes: List<StepNote> get() = steps.toList()
 
-    /** A reply that broke [fault] and ran nothing; [tool] is its call's tool when Kestrel has that tool. */
-    fun invalid(tool: String?, fault: CallFault) {
-        steps += StepNote(tool, fault = fault)
+    /** A reply that broke [fault] and ran nothing; [tool] is its call's tool when Kestrel has that tool, [front] the app in front. */
+    fun invalid(tool: String?, fault: CallFault, front: String?) {
+        steps += StepNote(tool, fault = fault, front = front)
         open = false
     }
 
-    /** A step of [tool] starts; [typed] is where the text that it types came from, and [field] the field that it types into. */
-    fun started(tool: String, typed: TypedSource?, field: FieldKind?) {
-        steps += StepNote(tool, typed, field)
+    /**
+     * A step of [tool] starts; [typed] is where the text that it types came from, [field] the field that it types into, and
+     * [front] the app in front of the screen that the model saw for it.
+     */
+    fun started(tool: String, typed: TypedSource?, field: FieldKind?, front: String?) {
+        steps += StepNote(tool, typed, field, front = front)
         open = true
     }
 

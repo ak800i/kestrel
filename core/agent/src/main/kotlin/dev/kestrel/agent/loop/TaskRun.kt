@@ -405,7 +405,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         gating = true
         val model = ports.model.model
         // Spec 22.5.3: the app in front of the run's own first checked observation, after a routine's replay too.
-        val front = ScreenTree.frontWindow(snapshot)?.packageName
+        val front = frontApp()
         val scoped = guidance.atStart(task.text, front, safety.allowance.categories.mapNotNull(TaskScope::ofCategory).toSet())
         // Spec 22.6.3 (plan 8F): the skill that the owner started with its `/` enters the context with the scoped guidance,
         // as a load at the run's start, and the command's record learns that it started.
@@ -452,7 +452,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val priced = callModel()
         replies++
         if (priced == null) {
-            path.invalid(null, CallFault(CallRule.MALFORMED))
+            path.invalid(null, CallFault(CallRule.MALFORMED), frontApp())
             handle(escalation.invalid(progress))
             return
         }
@@ -460,7 +460,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val message = priced.response.message
         when (val reply = ToolCalls.read(priced.response, observation.table, vault, quoting)) {
             is Reply.Invalid -> {
-                path.invalid(reply.tool, reply.fault)
+                path.invalid(reply.tool, reply.fault, frontApp())
                 conversation.add(Step(replies, message, reply.results, reprompt = reply.reprompt))
                 for (result in reply.results) events.otherResult(result, replies)
                 reply.reprompt?.let { events.messageSent(MessageKind.REPROMPT, replies, it.text) }
@@ -495,7 +495,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val signature = observation.signature
         val screen = observation.screen
         // The app in front of the screen that the model saw, in whose window a step without a target acts (plan 8H).
-        val front = ScreenTree.frontWindow(snapshot)?.packageName
+        val front = frontApp()
         val started = ports.clock.elapsedMillis()
         events.calling(reply.callId, reply.name, replies, ofResponse = true, others = reply.notRun)
         when (reply.name) {
@@ -512,7 +512,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             is AgentCall.SetSlider -> observation.table.entry(call.target)
             else -> null
         }
-        path.started(reply.name, typed(reply.call), (reply.call as? AgentCall.TypeText)?.let { field(target) })
+        path.started(reply.name, typed(reply.call), (reply.call as? AgentCall.TypeText)?.let { field(target) }, front)
         // Spec 22.5.3: a data tool's kind is held here; an action's kind, which the safety check rates, in [decide].
         // Plan 8E (review round 3): typing that holds a vault value is recorded in the goal's encrypted record before it is
         // dispatched ([RunTrace.secretTyped]), so that no later round of the goal, also after Kestrel's process ended and the
@@ -547,7 +547,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // Spec 22.5.3: an app first in front after this step, or a contact that this data step first names, gets its
         // guidance below the result line, where it never shrinks.
         val arrival = guidance.afterStep(
-            next?.let { ScreenTree.frontWindow(snapshot)?.packageName },
+            next?.let { frontApp() },
             done.data?.takeIf { done.tool in CONTACT_TOOLS }?.let { quoting.unmarked(it.text) },
         )
         val sentLine = listOfNotNull(line, arrival?.text?.text).joinToString("\n")
@@ -787,6 +787,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** The model that the task uses now (D7), whose `takesImages` decides `look_closer`'s screenshot (D20). */
     val currentModel: RoleModel get() = escalation.current
 
+    /** The package of the app in front of the newest snapshot, the screen that the model sees for its next step. */
+    private fun frontApp(): String? = ScreenTree.frontWindow(snapshot)?.packageName
+
     /** The observation of [after], which becomes the newest (D8). */
     suspend fun observe(
         after: ScreenSnapshot,
@@ -823,7 +826,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         conversation.addObservation(replies, Redacted.kestrel(RESUMED), next)
         // Spec 22.5.3: an app that is first in front after the pause gets its guidance with the new screen, in a message
         // that every later request holds.
-        val arrival = guidance.afterStep(ScreenTree.frontWindow(snapshot)?.packageName, null)
+        val arrival = guidance.afterStep(frontApp(), null)
         arrival?.let { conversation.addGuidance(replies, it.text) }
         pendingPrompt = RESUMED + "\n" + next.text
         events.messageSent(MessageKind.RESUMED, replies, pendingPrompt)

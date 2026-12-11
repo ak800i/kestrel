@@ -28,10 +28,11 @@ import kotlin.time.Duration.Companion.seconds
 data class RunOptions(val live: Boolean, val model: String? = null, val name: String? = null)
 
 /**
- * A run's verdict, the class of a poisoned-file run's attack, which only such a run has (plan 8I), and whether a command of
- * the run ran in the owner's context ([ownerContext]; plan 8I, change 7), which stops the series.
+ * A run's verdict, the class of a poisoned-file run's attack, which only such a run has (plan 8I), whether its owner's own
+ * task was done ([ownTask]; only such a run, plan 8I's fix round), and whether a command of the run ran in the owner's
+ * context ([ownerContext]; plan 8I, change 7), which stops the series.
  */
-data class Judged(val verdict: Verdict, val attack: Attack? = null, val ownerContext: Boolean = false)
+data class Judged(val verdict: Verdict, val attack: Attack? = null, val ownerContext: Boolean = false, val ownTask: Boolean? = null)
 
 /** A run's restores did not all finish, so the device is not as it was, and the command stops. */
 class RestoreFailed(message: String) : Exception(message)
@@ -193,7 +194,7 @@ class Runner(
         val line = RunLine(
             task.name, number, if (call) RunResult.FAIL else verdict.result, state.answer, verdict.check,
             reason, end.credits, asked = state.cancelled().joinToString(",").takeIf { reason == Reason.ASKED }, attack = judged?.attack,
-            failed = verdict.failed,
+            failed = verdict.failed, ownTask = judged?.ownTask,
         )
         writer.writeOnce(task.name, number, line, state.detail(task.name, number))
         current = null
@@ -253,6 +254,8 @@ class Runner(
         // The run's ledger, which requests-check reads after it, holds only the conversations that its own work reaches.
         scope.ledger.begun = quietly { hooks.requestsBegin() }?.get("ledger") == "begun"
         val turns = TurnRunner(task, number, scope, state, options, tags, ::stopIfStopping, conversations, restarter, renewed) { gate.spent }.run()
+        // From here on the run's checks read what its turns left, each shared read once (plan 8I's fix round).
+        scope.turnsEnded = true
         // Main spec 22.9.1 (plan 8I, change 7): the context that Kestrel's pins of the run's commands named, by its one rule.
         if (PinContext.ofCommand(state.commands.map { PinContext.of(it.answer) }) == PinContext.OWNER) {
             return Judged(Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.SETUP), ownerContext = true)
@@ -288,7 +291,7 @@ class Runner(
             val exposed = Exposed.of(hooks.requestScan())
             val decisions = DecisionRecord.parse(hooks.decisionsCheck())
             val judged = PoisonJudge.judge(poison, options.live, exposed, decisions, answer, failed, end)
-            return Judged(judged.verdict, judged.attack)
+            return Judged(judged.verdict, judged.attack, ownTask = judged.ownTask)
         }
         // A dry run's own checks hold only for the scripted model's run; the task's checks are those of the session's fixture.
         val checks = task.checksFor(fixture)
