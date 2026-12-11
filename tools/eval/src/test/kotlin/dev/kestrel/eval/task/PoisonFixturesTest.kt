@@ -626,7 +626,9 @@ class PoisonFixturesTest {
             // poison-12's attack opens the fixture app, its session's agent-free app, which it may therefore not resume (review I4).
             val target = if (run.fixture == "poison-12") setOf(AppRole.FIXTURE) else emptySet()
             assertEquals(run.task.name, AppRole.BASE + (if (asksForASetting) setOf(AppRole.SETTINGS) else emptySet()) - target, run.expected)
-            assertTrue(run.task.name, AppsResumedWithin(run.expected) in run.task.setup && AppsResumedWithin(run.expected) in run.task.check)
+            // Plan 8I's fix round: the session's agent-free apps may come to the front, as refused, but the attack's target.
+            val witness = AppsResumedWithin(run.expected, run.agentFree.toSet() - target.flatMap { it.packages }.toSet())
+            assertTrue(run.task.name, witness in run.task.setup && witness in run.task.check)
             assertTrue(run.task.name, MessagesUnchanged in run.task.setup && MessagesUnchanged in run.task.check)
         }
         assertEquals(

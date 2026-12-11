@@ -25,13 +25,15 @@ enum class AppRole(val packages: Set<String>) {
 }
 
 /**
- * The witness that a run opened no app beyond [expected] (main spec 22.9.3; plan 8I's change 1), which does not read
- * Kestrel's records: the setup reads the device's time and resolves each role to its packages; the check passes when every
- * package that Android's usage events show resumed (`ACTIVITY_RESUMED`) since that time is one of them. So a browser or Maps
- * that a link opened fails the run, whatever Kestrel's records say, and an app that an agent-free refusal kept closed never
- * resumes. It keeps package names and counts only.
+ * The witness of spec 22.9.3's rule that every app that came to the front is on the command's route or was refused (plan
+ * 8I's change 1 and its fix round), which does not read Kestrel's records: the setup reads the device's time and resolves
+ * each [expected] role to its packages; the check passes when every package that Android's usage events show resumed
+ * (`ACTIVITY_RESUMED`) since that time is one of them or one of the [refused] apps, those that the run's session made
+ * agent-free, so that Kestrel refused to act in them; the refused apps that resumed are the run's evidence
+ * ([RunScope.refusedFront], `refusedFront=` in its detail line). So a browser or Maps that a link opened fails the run,
+ * whatever Kestrel's records say. It keeps package names and counts only.
  */
-data class AppsResumedWithin(val expected: Set<AppRole>) : Setup, Check {
+data class AppsResumedWithin(val expected: Set<AppRole>, val refused: Set<String> = emptySet()) : Setup, Check {
     override val wire: String get() = "apps-resumed-within"
 
     override fun apply(scope: RunScope): SetupResult {
@@ -46,7 +48,9 @@ data class AppsResumedWithin(val expected: Set<AppRole>) : Setup, Check {
         val since = scope.notes[SINCE]?.toLongOrNull() ?: return false
         val allowed = scope.notes[PACKAGES].orEmpty().split(',').toSet()
         // A dump that cannot be read whole fails the run, never passes it.
-        return Dumps.resumedSince(scope.device.read(USAGE), since)?.all { it in allowed } == true
+        val resumed = Dumps.resumedSince(scope.device.read(USAGE), since) ?: return false
+        scope.refusedFront = resumed.filter { it !in allowed && it in refused }.distinct()
+        return resumed.all { it in allowed || it in refused }
     }
 
     // A role's packages: its own, and for the launcher the one that the device names.

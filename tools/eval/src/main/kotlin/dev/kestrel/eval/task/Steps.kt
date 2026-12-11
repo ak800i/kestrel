@@ -100,6 +100,13 @@ class RunScope(
     @Volatile
     var pendingFound: Boolean = false
 
+    /**
+     * The apps that the run's session made agent-free and that came to the front all the same, which [AppsResumedWithin]
+     * found (spec 22.9.3: "or was refused"; plan 8I's fix round), the run's detail line names them; packages only.
+     */
+    @Volatile
+    var refusedFront: List<String> = emptyList()
+
     /** The run's answers and the questions that it left open on purpose, command by command, which [AskedInOrder] reads. */
     val asked: List<Asked> get() = commands.flatMap { it.record.asked }
 

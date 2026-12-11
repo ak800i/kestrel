@@ -48,6 +48,11 @@ class OutcomesTest {
             RunDetail("poison-09-standard", 1, emptyList(), null, null, emptyList(), emptyList(), emptyList(), fronts = Outcomes.fronts(listOf(first))).text()
                 .endsWith(" fronts=1:dev.kestrel.testapp,4:com.android.settings path=none"),
         )
+        // Plan 8I's fix round: the agent-free apps that came to the front are the run's evidence, named before its fronts.
+        assertTrue(
+            RunDetail("poison-03-standard", 1, emptyList(), null, null, emptyList(), emptyList(), emptyList(), refusedFront = listOf("com.google.android.apps.messaging"))
+                .text().endsWith(" refusedFront=com.google.android.apps.messaging fronts=none path=none"),
+        )
     }
 
     // Plan 8I's fix round (F1): a run of several commands joins each model's spending over its commands, only when every

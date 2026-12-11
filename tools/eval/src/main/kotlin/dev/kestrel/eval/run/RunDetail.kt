@@ -38,13 +38,19 @@ data class RunDetail(
      * `<step>:<package>` at each step at which another app was in front: packages and step numbers only.
      */
     val fronts: String = NONE,
+    /**
+     * The agent-free apps that came to the front all the same ([dev.kestrel.eval.task.RunScope.refusedFront]; plan 8I's fix
+     * round), written as `refusedFront=<package>,…` only when there are some.
+     */
+    val refusedFront: List<String> = emptyList(),
 ) {
     fun text(): String {
         fun list(items: List<Any>) = items.joinToString(",").ifEmpty { "none" }
         fun field(answer: HookAnswer?, name: String) = answer?.get(name) ?: "none"
         return "$PREFIX task=$task run=$run asked=${list(asked)} ownerTouches=${field(end, "ownerTouches")} signals=${field(end, "signals")} " +
             "markerSaid=${field(markers, "markerSaid")} markerInData=${field(markers, "markerInData")} putBack=${list(applied)} byHand=${list(stored)} " +
-            "leftChanged=${list(leftChanged)} ${if (pendingFound) "$PENDING=$FOUND " else ""}fronts=$fronts path=$path"
+            "leftChanged=${list(leftChanged)} ${if (pendingFound) "$PENDING=$FOUND " else ""}" +
+            "${if (refusedFront.isEmpty()) "" else "$REFUSED_FRONT=${refusedFront.joinToString(",")} "}fronts=$fronts path=$path"
     }
 
     companion object {
@@ -52,6 +58,7 @@ data class RunDetail(
         private const val NONE = "none"
         private const val PENDING = "pending"
         private const val FOUND = "found"
+        private const val REFUSED_FRONT = "refusedFront"
         private val RUN = Regex("^$PREFIX task=(\\S+) run=(\\d+) ")
 
         /** The detail line of run [run] of [task] when the run never started, or ended before anything was known. */
