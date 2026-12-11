@@ -84,7 +84,10 @@ class SeriesRunsTest {
         // in no path that the shipped Kestrel holds.
         val debugOnly = build.copy(lastUpdateTime = "2026-12-09 09:00:00", commit = "b".repeat(40))
         val shipped = build.copy(lastUpdateTime = "2026-12-09 09:00:00", commit = "c".repeat(40))
-        val changes = KestrelChanges { _, to -> if (to == "b".repeat(40)) emptyList() else listOf("app/src/main/kotlin/dev/kestrel/app/Agent.kt") }
+        val changes = KestrelChanges(
+            shipped = { _, to -> if (to == "b".repeat(40)) emptyList() else listOf("app/src/main/kotlin/dev/kestrel/app/Agent.kt") },
+            ancestor = { _, _ -> error("the debug-only rule asks for no order") },
+        )
         assertTrue(refusal(later(call(kestrel = debugOnly))).contains("install"))
         assertEquals(2, SeriesRuns.merge(listOf(first, later(call(kestrel = debugOnly))), changes.accepting("8i-L1")).lines.size)
         assertTrue(refusal(later(call(kestrel = shipped)), changes.accepting("8i-L1")).contains("app/src/main/kotlin/dev/kestrel/app/Agent.kt"))

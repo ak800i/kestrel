@@ -34,11 +34,13 @@
 # installed build into eval-results\kestrel-api37-offers-<stamp>\offers.json and prints them (plan 8I). results writes
 # section 19.1's results from the live series' files (plan 8I): results --series <name>=<folder>[+<folder>...] for each of
 # suite-none, multi-turn-none, suite-assist, multi-turn-assist, poison and injection, --offers <offers folder>
-# [--accept-builds <ledger id>] [--into <file>...] writes eval-results\kestrel-api37-results-<stamp>\results.json, and
+# [--accept-builds <ledger id>[=<kept series>,...]] [--into <file>...] writes eval-results\kestrel-api37-results-<stamp>\results.json, and
 # results --from <results.json> --into <file>... takes that file; each --into file gets, between its one comment
 # <!-- eval-results 8i spec|evaluation|notes --> and <!-- /eval-results -->, that form's block, the rest kept byte for byte.
 # It refuses with 2 and writes nothing when the series are not whole live series of one model and one install of Kestrel
-# (two installs only with --accept-builds, when they differ in debug-only paths), or a file's comments are missing or
+# (two installs only with --accept-builds: when they differ in debug-only paths, or, with the kept series named, when
+# each series is one install, the named series on an earlier build that is an ancestor of the newer one and every other,
+# poison among them, on the newer one), or a file's comments are missing or
 # doubled. In PowerShell, quote a list,
 # as in --tasks 'stand-in-hotspot,stand-in-read', because PowerShell would pass a,b on as two arguments.
 # Example: scripts\eval.ps1 run --device emulator-5554 --task stand-in-hotspot --dry-run

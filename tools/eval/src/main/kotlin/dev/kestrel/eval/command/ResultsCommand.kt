@@ -37,14 +37,15 @@ object LivePlans {
 }
 
 /**
- * `results --series <name>=<folder>[+<folder>…] … --offers <folder> [--accept-builds <ledger id>] [--into <file>…]` and
+ * `results --series <name>=<folder>[+<folder>…] … --offers <folder> [--accept-builds <ledger id>[=<series>,…]] [--into <file>…]` and
  * `results --from <results.json> --into <file>…` (main spec 19.1 and 18.8's row of plan 8I; plan 8I, changes 11 to 13):
  * the first reads the six live series and the offer's counts by [ResultsWriter.read], which refuses results that are not
  * whole, and writes `results.json` into `eval-results\kestrel-api37-results-<stamp>\`; the second takes that file. Each
  * `--into` file gets the block of the form that its one region's comment names ([ResultsWriter.into]), every other byte
  * kept. Every file's region is checked before anything is written, so a refusal (exit code 2) writes nothing. Two installs
  * of Kestrel join only by change 11's rule over git's diff of the shipped paths ([Resume.shippedChanges]) with the ledger's
- * decision `--accept-builds`. Returns 0.
+ * decision `--accept-builds`, or, when the decision names the series that it keeps, with those series on an earlier build
+ * whose commit is an ancestor of the newer one ([Resume.isAncestor]; [KestrelChanges.keeping]). Returns 0.
  */
 class ResultsCommand(private val environment: Environment, private val command: Command.Results) {
     fun execute(): Int {
@@ -71,13 +72,16 @@ class ResultsCommand(private val environment: Environment, private val command: 
 
     private fun read(): Results {
         val offers = checkNotNull(command.offers) { "results without --from takes --offers." }
-        val changes = KestrelChanges { from, to -> Resume.shippedChanges(environment, from, to) }
+        val changes = KestrelChanges(
+            shipped = { from, to -> Resume.shippedChanges(environment, from, to) },
+            ancestor = { earlier, later -> Resume.isAncestor(environment, earlier, later) },
+        )
         return ResultsWriter.read(
             series = command.series.mapValues { (_, folders) -> folders.map { environment.root.resolve(it) } },
             offers = environment.root.resolve(offers),
             plans = LivePlans::of,
             changes = changes,
-            acceptBuilds = command.acceptBuilds,
+            decision = command.acceptBuilds,
         )
     }
 

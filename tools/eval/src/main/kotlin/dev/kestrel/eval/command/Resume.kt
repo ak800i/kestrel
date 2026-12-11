@@ -130,12 +130,27 @@ class Resume private constructor(val folder: SuiteFolder, val call: SuiteCall, v
          */
         fun shippedChanges(environment: Environment, from: String, to: String): List<String>? = changes(environment, from, to, SHIPPED_PATHS)
 
+        /**
+         * Whether the commit [earlier] is an ancestor of [later] (git's `merge-base --is-ancestor`, a commit being its own),
+         * or null when git could not tell: change 11's order of an earlier build's kept series and the newer build
+         * ([dev.kestrel.eval.report.KestrelChanges.keeping]).
+         */
+        fun isAncestor(environment: Environment, earlier: String, later: String): Boolean? =
+            when (gitRun(environment, listOf("merge-base", "--is-ancestor", earlier, later))?.exitCode) {
+                0 -> true
+                1 -> false
+                else -> null
+            }
+
         private fun changes(environment: Environment, from: String, to: String, paths: List<String>): List<String>? =
             git(environment, listOf("diff", "--name-only", from, to) + paths)?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }
 
         /** git's answer in the repository's folder, or null when git failed. */
-        private fun git(environment: Environment, args: List<String>): String? = try {
-            environment.processes.run(listOf("git", "-C", environment.root.toString()) + args, 30.seconds).takeIf { it.exitCode == 0 }?.out
+        private fun git(environment: Environment, args: List<String>): String? = gitRun(environment, args)?.takeIf { it.exitCode == 0 }?.out
+
+        /** git's run in the repository's folder, or null when it could not run. */
+        private fun gitRun(environment: Environment, args: List<String>) = try {
+            environment.processes.run(listOf("git", "-C", environment.root.toString()) + args, 30.seconds)
         } catch (e: Exception) {
             null
         }

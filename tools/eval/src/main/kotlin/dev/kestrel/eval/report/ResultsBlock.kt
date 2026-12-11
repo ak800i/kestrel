@@ -18,7 +18,10 @@ internal class ResultsBlock(private val r: Results) {
 
     private fun opening(): String {
         val builds = r.builds.joinToString("; and ") { "Kestrel ${it.versionName} (${it.versionCode}), commit `${short(it.commit)}`, installed ${it.lastUpdateTime}" }
-        val joined = r.acceptedBuilds?.let { ", joined by the ledger's decision $it (change 11)" }.orEmpty()
+        val joined = r.decision?.let { d ->
+            val kept = if (d.kept.isEmpty()) "" else ", which keeps ${d.kept.joinToString { it.wire }} from the earlier build"
+            ", joined by the ledger's decision ${d.ledgerId}$kept (change 11)"
+        }.orEmpty()
         return "**Sub-project 8's live evaluation on kestrel-api37 (plan 8I).** $builds$joined; the model ${r.model}; ${cost()}."
     }
 
@@ -35,7 +38,9 @@ internal class ResultsBlock(private val r: Results) {
             val unknown = if (s.unknownCredits > 0) " and ${s.unknownCredits} runs unknown" else ""
             "| ${s.name} | ${s.folders.size} | ${s.runs} | ${s.passes} | ${s.failed} | ${s.skipped} | ${judgement(s)} | ${one(s.meanSteps)} | " +
                 "${one(s.meanWorkMs / 1000)} s | ${s.tokens.input} | ${s.tokens.output} | ${money(s.credits)}$unknown |"
-        }
+        } + listOf("", "AI Credits by model in the reported runs: ${models()}.")
+
+    private fun models(): String = r.models.joinToString("; ") { "${it.model} ${money(it.credits)} (tokens in ${it.input}, out ${it.output})" }.ifEmpty { NONE }
 
     private fun judgement(s: SeriesResult): String {
         val compare = s.compare
@@ -129,8 +134,11 @@ internal class ResultsBlock(private val r: Results) {
         return listOf("", "Superseded folders: ${if (lines.isEmpty()) "$NONE." else ""}") + lines
     }
 
-    private fun commits(): List<String> =
-        listOf("", "The tool's commits: ${r.series.joinToString("; ") { s -> "${s.name} ${s.commits.joinToString(", ") { "`${short(it)}`" }}" }}.")
+    private fun commits(): List<String> = listOf(
+        "",
+        "The tool's commits: ${r.series.joinToString("; ") { s -> "${s.name} ${s.commits.joinToString(", ") { "`${short(it)}`" }}" }}.",
+        "The series' Kestrel commits: ${r.series.joinToString("; ") { s -> "${s.name} ${s.builds.joinToString(", ") { "`${short(it.commit)}`" }}" }}.",
+    )
 
     private fun notes(): List<String> {
         val build = r.builds.joinToString(" and ") { "Kestrel ${it.versionName} (${it.versionCode})" }

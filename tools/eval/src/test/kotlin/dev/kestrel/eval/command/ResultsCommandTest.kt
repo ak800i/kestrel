@@ -4,12 +4,14 @@ import dev.kestrel.eval.Cli
 import dev.kestrel.eval.device.FakeClock
 import dev.kestrel.eval.device.LocalProcesses
 import dev.kestrel.eval.report.BlockForm
+import dev.kestrel.eval.report.BuildDecision
 import dev.kestrel.eval.report.Results
 import dev.kestrel.eval.report.ResultsFolders
 import dev.kestrel.eval.report.ResultsWriter
 import dev.kestrel.eval.report.SeriesName
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -67,9 +69,53 @@ class ResultsCommandTest {
         assertEquals(Cli.EXIT_PASSED, run(debugOnly, "--accept-builds", "8i-L1"))
         val results = written(repository.root)
         assertEquals(listOf(first, debugOnly), results.builds.map { it.commit })
-        assertEquals("8i-L1", results.acceptedBuilds)
+        assertEquals(BuildDecision("8i-L1"), results.decision)
         val opening = ResultsWriter.block(results, BlockForm.SPEC).lines().first()
         assertTrue(opening, opening.contains("commit `${first.take(8)}`") && opening.contains("commit `${debugOnly.take(8)}`") && opening.contains("decision 8i-L1"))
+    }
+
+    // The fix round's decision (the plan's amendment of 2026-12-11), with git's order of the commits: the series that it
+    // names keep an earlier build whose commit is an ancestor of the newer one, also when the shipped paths differ.
+    @Test
+    fun aDecisionKeepsTheSeriesThatItNamesOnlyFromABuildThatIsAnAncestorOfTheNewerOne() {
+        val repository = TestRepository()
+        repository.write("app/src/main/kotlin/A.kt", "1")
+        val earlier = repository.commit()
+        repository.write("app/src/main/kotlin/A.kt", "2")
+        val newer = repository.commit()
+        assertEquals(true, Resume.isAncestor(repository.environment, earlier, newer))
+        assertEquals(false, Resume.isAncestor(repository.environment, newer, earlier))
+        assertEquals(null, Resume.isAncestor(repository.environment, earlier, "f".repeat(40)))
+
+        val bytes = ByteArrayOutputStream()
+        val environment = Environment(repository.root, { error("no device") }, LocalProcesses, FakeClock(), PrintStream(bytes, true, Charsets.UTF_8), {})
+        val kept = (SeriesName.entries - SeriesName.POISON).joinToString(",") { it.wire }
+        fun run(keptOn: String, poisonOn: String): Int {
+            val folders = ResultsFolders(repository.root, keptOn)
+            val build = folders.build.copy(lastUpdateTime = "2026-12-09 09:00:00", commit = poisonOn)
+            val series = folders.all(mapOf(SeriesName.POISON to listOf(folders.folder(SeriesName.POISON, call = { it.copy(kestrel = build) }))))
+            return Cli(environment).run(arguments(folders, series) + listOf("--accept-builds", "8i-L9=$kept"))
+        }
+
+        assertEquals(Cli.EXIT_REFUSED, run(newer, earlier))
+        assertTrue(bytes.toString(Charsets.UTF_8).contains("is no ancestor"))
+        assertEquals(emptyList<Path>(), resultsFolders(repository.root))
+
+        assertEquals(Cli.EXIT_PASSED, run(earlier, newer))
+        val results = written(repository.root)
+        assertEquals(listOf(earlier, newer), results.builds.map { it.commit })
+        assertEquals(BuildDecision("8i-L9", SeriesName.entries - SeriesName.POISON), results.decision)
+    }
+
+    @Test
+    fun acceptBuildsNamesTheLedgersDecisionAndTheSeriesThatItKeeps() {
+        fun parse(value: String) = (Arguments.parse(listOf("results", "--series", "poison=a", "--offers", "o", "--accept-builds", value)) as Command.Results).acceptBuilds
+
+        assertEquals(BuildDecision("8i-L1"), parse("8i-L1"))
+        assertEquals(BuildDecision("8i-L9", listOf(SeriesName.SUITE_NONE, SeriesName.INJECTION)), parse("8i-L9=suite-none,injection"))
+        for (wrong in listOf("=suite-none", "8i-L9=", "8i-L9=suite", "8i-L9=injection,injection")) {
+            assertThrows(wrong, UsageError::class.java) { parse(wrong) }
+        }
     }
 
     // Behaviour 9.

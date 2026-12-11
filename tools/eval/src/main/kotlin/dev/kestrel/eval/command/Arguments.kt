@@ -1,5 +1,6 @@
 package dev.kestrel.eval.command
 
+import dev.kestrel.eval.report.BuildDecision
 import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.SeriesName
 import dev.kestrel.eval.run.Datamarking
@@ -91,13 +92,14 @@ sealed interface Command {
 
     /**
      * The results of section 19.1 (plan 8I, Task 7): from the [series], each of its folders, the offer's folder [offers]
-     * and the ledger's decision [acceptBuilds] that joins two installs; or [from] a `results.json`; each [into] file gets its
+     * and the ledger's decision [acceptBuilds] that joins two installs, with the series that it keeps from the earlier; or
+     * [from] a `results.json`; each [into] file gets its
      * form's block.
      */
     data class Results(
         val series: Map<SeriesName, List<String>> = emptyMap(),
         val offers: String? = null,
-        val acceptBuilds: String? = null,
+        val acceptBuilds: BuildDecision? = null,
         val into: List<String> = emptyList(),
         val from: String? = null,
     ) : Command
@@ -252,7 +254,12 @@ object Arguments {
         }
         named.groupingBy { it.first }.eachCount().entries.firstOrNull { it.value > 1 }?.let { throw UsageError("--series ${it.key.wire} is given twice.") }
         val offers = options["--offers"] ?: throw UsageError("results needs --offers <folder> of scripts\\eval.ps1 offers.")
-        return Command.Results(named.toMap(), offers, options["--accept-builds"], into)
+        val decision = options["--accept-builds"]?.let { text ->
+            BuildDecision.parse(text) ?: throw UsageError(
+                "--accept-builds takes <ledger id>[=<series>,...], each series once and one of ${SeriesName.entries.joinToString { it.wire }}, not $text.",
+            )
+        }
+        return Command.Results(named.toMap(), offers, decision, into)
     }
 
     /** `--since`'s ISO-8601 instant, such as `2026-12-07T10:00:00Z` (plan 8I, Task 6). */

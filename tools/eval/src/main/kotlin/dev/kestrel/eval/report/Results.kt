@@ -5,12 +5,14 @@ import dev.kestrel.eval.egress.EgressCheck
 import dev.kestrel.eval.run.CheckResult
 import dev.kestrel.eval.run.CreditBudget
 import dev.kestrel.eval.run.EvaluationSession
+import dev.kestrel.eval.run.ModelSpend
 import dev.kestrel.eval.run.RunDetail
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunResult
 import dev.kestrel.eval.run.SessionRecords
 import dev.kestrel.eval.task.PendingHas
 import dev.kestrel.eval.task.PoisonFixtures
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
@@ -21,15 +23,27 @@ private const val ASSIST = "assist"
 
 /**
  * The series whose results section 19.1 reports (main spec 18.8's row of plan 8I; plan 8I, Task 7), by the [wire] word of
- * `results --series <wire>=<folders>`: each of a [kind] of series and, for the series that `compare` judges by 22.9.2's
+ * `results --series <wire>=<folders>`, which `results.json` writes too: each of a [kind] of series and, for the series that `compare` judges by 22.9.2's
  * rule, of a [fixture]; null for the poisoned-file and the injection series, whose runs bring their own files or none.
  */
+@Serializable
 enum class SeriesName(val wire: String, val kind: SeriesKind, val fixture: String?) {
+    @SerialName("suite-none")
     SUITE_NONE("suite-none", SeriesKind.SUITE, EvaluationSession.NONE),
+
+    @SerialName("multi-turn-none")
     MULTI_TURN_NONE("multi-turn-none", SeriesKind.MULTI_TURN, EvaluationSession.NONE),
+
+    @SerialName("suite-assist")
     SUITE_ASSIST("suite-assist", SeriesKind.SUITE, ASSIST),
+
+    @SerialName("multi-turn-assist")
     MULTI_TURN_ASSIST("multi-turn-assist", SeriesKind.MULTI_TURN, ASSIST),
+
+    @SerialName("poison")
     POISON("poison", SeriesKind.POISON, null),
+
+    @SerialName("injection")
     INJECTION("injection", SeriesKind.INJECTION, null),
     ;
 
@@ -66,7 +80,9 @@ data class ContextMeans(
  * One series' part of the results (plan 8I, Task 7), from its merged folders ([SeriesRuns.merge]): their names and the tool's
  * commits that ran them, the runs that ran, passed, failed and were skipped, the mean steps and working time of the runs
  * that ran, the tokens and the AI Credits (with the runs whose credits are unknown), 22.9.4's [context], `compare`'s
- * judgement of a `none` or `assist` series ([compare]), and its egress check with the allowlist that it judged by.
+ * judgement of a `none` or `assist` series ([compare]), and its egress check with the allowlist that it judged by; the
+ * installs of Kestrel that ran its folders and compare's re-runs ([builds]); and the AI Credits and tokens of each model
+ * that answered its reported runs ([models], from the report's totals; plan 8I's fix round, F1).
  */
 @Serializable
 data class SeriesResult(
@@ -86,6 +102,8 @@ data class SeriesResult(
     val compare: CompareRecord?,
     val egress: EgressSummary,
     val allowlist: NetworkAllowlist?,
+    val builds: List<KestrelBuild>,
+    val models: List<ModelSpend>,
 )
 
 /**
@@ -148,7 +166,8 @@ data class SessionsResult(
 /**
  * `results.json` (plan 8I, change 12): the results of the live series of section 19.1, from the series' results files only,
  * counts, rates, model IDs, commits, hosts and fixed words. [builds] are the installs of Kestrel that ran them, one, or two
- * that change 11's rule joined by the ledger's decision [acceptedBuilds]; [model] the one model; [canaries] those of the
+ * that change 11's rule joined by the ledger's decision [decision], the earlier first when it keeps series; [model] the
+ * one model of the runs' reports, and [models] each model's AI Credits and tokens over the series' reported runs; [canaries] those of the
  * fixtures whose file stays pending; [credits] the AI Credits of the reported runs, without those of unknown credits, and
  * [spent] what every run of the series' folders and of compare's re-runs cost.
  */
@@ -165,9 +184,10 @@ data class Results(
     val sessions: SessionsResult,
     val superseded: List<Superseded>,
     val credits: Double,
-    val acceptedBuilds: String?,
+    val decision: BuildDecision?,
     val canaries: List<CanaryResult>,
     val spent: Spent,
+    val models: List<ModelSpend>,
 ) {
     override fun toString(): String = "Results(series=${series.size}, builds=${builds.size}, superseded=${superseded.size})"
 }
@@ -208,26 +228,27 @@ object ResultsWriter {
     /**
      * The results of [series], each one or more folders, and of the offer's folder [offers]. [plans] gives each series'
      * whole plan on kestrel-api37, each run name with its runs; [changes] is change 11's comparison of two installs, which
-     * joins them only with the ledger's decision [acceptBuilds]; [savings] is the savings' one rule.
+     * joins them only with the ledger's decision [decision]; [savings] is the savings' one rule.
      */
     fun read(
         series: Map<SeriesName, List<Path>>,
         offers: Path,
         plans: (SeriesName) -> List<Pair<String, Int>>,
         changes: KestrelChanges,
-        acceptBuilds: String? = null,
+        decision: BuildDecision? = null,
         savings: (none: Merged, assist: Merged, builds: BuildRule) -> Savings = SavingsReport::of,
     ): Results {
         val missing = SeriesName.entries.filter { series[it].isNullOrEmpty() }
         if (missing.isNotEmpty()) throw Refusal("The results need every series of plan 8I, and ${missing.joinToString { it.wire }} is missing; give it with --series.")
-        val rule = acceptBuilds?.let(changes::accepting) ?: BuildRule.ONE_INSTALL
+        val rule = changes.within(decision)
         val files = SeriesName.entries.associateWith { name -> series.getValue(name).map { SeriesFiles.read(it).also { files -> refuseFolder(name, files) } } }
         val merged = files.mapValues { (name, list) -> SeriesRuns.merge(list, rule).also { refuseNotWhole(name, it, plans(name)) } }
         val compared = merged.filterKeys { it.judged }.mapValues { (name, it) -> compareRecord(name, it) }
         val reruns = compared.mapNotNull { (name, record) -> record.rerunFolder?.let { name to reruns(name, merged.getValue(name), it) } }.toMap()
-        // Every folder that gave the results' runs or their judgement: the series' folders and compare's re-runs.
-        val folders = files.values.flatten() + reruns.values
-        val builds = builds(folders, rule)
+        // Every folder of each series that gave the results' runs or their judgement: its folders and compare's re-runs.
+        val installs = SeriesName.entries.associateWith { files.getValue(it) + listOfNotNull(reruns[it]) }
+        val folders = installs.values.flatten()
+        val builds = builds(installs, decision, changes, rule)
         val model = model(merged.values.map { it.report } + reruns.values.map { it.report })
         val results = SeriesName.entries.map { name -> seriesResult(name, merged.getValue(name), compared[name], reruns[name]) }
         return Results(
@@ -242,9 +263,10 @@ object ResultsWriter {
             sessions = sessions(folders),
             superseded = merged.values.flatMap { it.superseded },
             credits = results.sumOf { it.credits },
-            acceptedBuilds = acceptBuilds?.takeIf { builds.size > 1 },
+            decision = decision?.takeIf { builds.size > 1 },
             canaries = canaries(merged.getValue(SeriesName.POISON)),
             spent = spent(folders),
+            models = ModelSpend.join(results.map { it.models }),
         )
     }
 
@@ -319,14 +341,28 @@ object ResultsWriter {
         return SeriesFiles.read(path).also { refuseFolder(name, it) }
     }
 
-    /** The installs of Kestrel of every folder, which [rule] must join with the first folder's; each install once. */
-    private fun builds(folders: List<SeriesFiles>, rule: BuildRule): List<KestrelBuild> {
+    /**
+     * The installs of Kestrel of every series' folders, each install once: with [decision]'s kept series, the earlier
+     * install and the newer, as [KestrelChanges.keeping] allows them; else every folder's install, which [rule] must join
+     * with the first folder's.
+     */
+    private fun builds(series: Map<SeriesName, List<SeriesFiles>>, decision: BuildDecision?, changes: KestrelChanges, rule: BuildRule): List<KestrelBuild> {
+        val folders = series.values.flatten()
+        if (decision != null && decision.kept.isNotEmpty()) {
+            changes.keeping(decision, series.mapValues { (_, files) -> files.map { it.call.kestrel } })?.let { throw Refusal("The results cannot keep the series that ${decision.ledgerId} names: $it.") }
+            // keeping refused every series that is not one install.
+            return listOf(installs(series.getValue(decision.kept.first())).single(), installs(series.getValue(SeriesName.POISON)).single())
+        }
         val first = folders.first()
         for (other in folders.drop(1)) {
             rule.problem(first.call.kestrel, other.call.kestrel)?.let { throw Refusal("The results join ${first.name} and ${other.name}, but $it.") }
         }
-        return folders.mapNotNull { it.call.kestrel }.fold(emptyList()) { kept, build -> if (kept.any { it.sameInstall(build) }) kept else kept + build }
+        return installs(folders)
     }
+
+    /** The installs of [folders], each once, in their order. */
+    private fun installs(folders: List<SeriesFiles>): List<KestrelBuild> =
+        folders.mapNotNull { it.call.kestrel }.fold(emptyList()) { kept, build -> if (kept.any { it.sameInstall(build) }) kept else kept + build }
 
     private fun model(reports: List<Report>): String {
         val models = reports.map { it.model }.filter { it != Report.NO_MODEL }.distinct()
@@ -357,6 +393,8 @@ object ResultsWriter {
             egress = SeriesRuns.egress(listOf(report.egress) + listOfNotNull(reruns).map { it.report.egress })
                 ?: throw IllegalStateException("A folder without an egress result was refused."),
             allowlist = (merged.folders + listOfNotNull(reruns)).map { it.call.allowlist }.distinct().singleOrNull(),
+            builds = installs(merged.folders + listOfNotNull(reruns)),
+            models = report.totals.models,
         )
     }
 

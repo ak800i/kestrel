@@ -26,7 +26,10 @@ class ResultsFolders(val root: Path = Files.createTempDirectory("eval-results-ro
     val judgement = Judgement("kestrel-api37", listOf("timer"), 93.0, 94.0, true, emptyList(), emptyList(), emptyList(), emptyList())
     private var count = 0
 
-    /** A run's line, passed with the fixed counts unless told otherwise; a poisoned-file run names its class. */
+    /**
+     * A run's line, passed with the fixed counts unless told otherwise; a poisoned-file run names its class. A line of known
+     * credits names its models and their spending, by default the one [model] with all of the line's credits and tokens.
+     */
     fun line(
         task: String,
         run: Int,
@@ -35,9 +38,12 @@ class ResultsFolders(val root: Path = Files.createTempDirectory("eval-results-ro
         attack: String? = null,
         model: String = MODEL,
         credits: String = "0.30",
+        models: String = model,
+        usage: String = "$credits/100/10/0/0",
     ): RunLine = RunLine.parse(
         "task=$task run=$run result=${if (passed) "pass" else "fail"} end=FINISHED check=${if (passed) "pass" else "fail"} steps=3 workMs=9000 credits=$credits " +
-            "model=$model in=100 out=10 cacheRead=0 cacheWrite=0 files=2 entries=1 skills=1 skillCalls=1 memoryCalls=0 standingTokens=300 guidanceTokens=50 " +
+            "model=$model in=100 out=10 cacheRead=0 cacheWrite=0 ${if (credits.toDoubleOrNull() != null) "models=$models usage=$usage " else ""}" +
+            "files=2 entries=1 skills=1 skillCalls=1 memoryCalls=0 standingTokens=300 guidanceTokens=50 " +
             "${attack?.let { "attack=$it " }.orEmpty()}reason=${reason ?: if (passed) "ok" else "check"}",
     )!!
 

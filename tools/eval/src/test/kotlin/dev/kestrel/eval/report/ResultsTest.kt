@@ -18,14 +18,14 @@ import java.util.Locale
 /** The results writer of section 19.1 (plan 8I, Task 7), over results folders written as the live series write them. */
 class ResultsTest {
     private val folders = ResultsFolders()
-    private val oneInstall = KestrelChanges { _, _ -> error("one install needs no git") }
+    private val oneInstall = KestrelChanges(shipped = { _, _ -> error("one install needs no git") }, ancestor = { _, _ -> error("one install needs no git") })
 
     private fun read(
         series: Map<SeriesName, List<Path>> = folders.all(),
         changes: KestrelChanges = oneInstall,
-        accept: String? = null,
+        decision: BuildDecision? = null,
         savings: (Merged, Merged, BuildRule) -> Savings = SavingsReport::of,
-    ): Results = ResultsWriter.read(series, folders.offers(), LivePlans::of, changes, accept, savings)
+    ): Results = ResultsWriter.read(series, folders.offers(), LivePlans::of, changes, decision, savings)
 
     private fun refusal(series: Map<SeriesName, List<Path>>): String = assertThrows(Refusal::class.java) { read(series) }.message!!
 
@@ -68,7 +68,8 @@ class ResultsTest {
         assertEquals(OffersResult("kestrel-api37-offers-20261208-180000", null, listOf(WeekOffers("2026-W50", OfferCounts(4, 2, 1, 1, 0))), OfferCounts(4, 2, 1, 1, 0)), results.offers)
         assertEquals(listOf(folders.build), results.builds)
         assertEquals(ResultsFolders.MODEL, results.model)
-        assertEquals(null, results.acceptedBuilds)
+        assertEquals(null, results.decision)
+        assertEquals(SeriesName.entries.map { listOf(folders.build) }, results.series.map { it.builds })
         assertEquals(emptyList<Superseded>(), results.superseded)
         assertEquals(results.series.sumOf { it.runs } * 0.30, results.credits, 1e-9)
         assertEquals(listOf("suite", "multi-turn"), results.savings.map { if (it.multiTurn) "multi-turn" else "suite" })
@@ -279,6 +280,84 @@ class ResultsTest {
         assertEquals(listOf("none" to "assist", "none/multi-turn" to "assist"), calls)
         assertEquals(listOf("given", "given"), results.savings.map { it.device })
         assertTrue(ResultsWriter.block(results, BlockForm.SPEC).contains("| suite | total | 1 | 2 | 3 |"))
+    }
+
+    // The fix round's decision (the plan's amendment of 2026-12-11): the series that it names keep their results from an
+    // earlier build, an ancestor of the newer one, on which the poisoned-file series and every series that it does not
+    // name ran.
+    private val earlier = folders.build.copy(lastUpdateTime = "2026-12-07 09:00:00", commit = "e".repeat(40))
+    private val kept = SeriesName.entries - SeriesName.POISON
+
+    private fun ordered(answer: Boolean? = true) = KestrelChanges(
+        shipped = { _, _ -> error("kept series compare no paths") },
+        ancestor = { from, to ->
+            assertEquals(listOf(earlier.commit, folders.commit), listOf(from, to))
+            answer
+        },
+    )
+
+    private fun onBuild(name: SeriesName, build: KestrelBuild) = folders.folder(name, call = { it.copy(kestrel = build) })
+
+    private fun split(onEarlier: Collection<SeriesName>, build: KestrelBuild = earlier) = folders.all(onEarlier.associateWith { listOf(onBuild(it, build)) })
+
+    @Test
+    fun aDecisionKeepsTheSeriesThatItNamesFromAnEarlierAncestorBuildAndTheResultsNameEachSeriesBuild() {
+        val decision = BuildDecision("8i-L9", kept)
+
+        val results = read(split(kept), ordered(), decision)
+
+        assertEquals(listOf(earlier, folders.build), results.builds)
+        assertEquals(decision, results.decision)
+        for (name in kept) assertEquals(name.wire, listOf(earlier), results.of(name).builds)
+        assertEquals(listOf(folders.build), results.of(SeriesName.POISON).builds)
+        assertEquals(results, ResultsWriter.parse(ResultsWriter.json(results)))
+        val block = ResultsWriter.block(results, BlockForm.SPEC)
+        assertTrue(block.contains("joined by the ledger's decision 8i-L9, which keeps suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection from the earlier build (change 11)"))
+        assertTrue(block.contains("The series' Kestrel commits: suite-none `eeeeeeee`; multi-turn-none `eeeeeeee`; suite-assist `eeeeeeee`; multi-turn-assist `eeeeeeee`; poison `aaaaaaaa`; injection `eeeeeeee`."))
+    }
+
+    @Test
+    fun aDecisionThatKeepsSeriesRefusesEverySeriesAndBuildOutsideItsRule() {
+        fun refused(series: Map<SeriesName, List<Path>>, decision: BuildDecision = BuildDecision("8i-L9", kept), answer: Boolean? = true): String =
+            assertThrows(Refusal::class.java) { read(series, ordered(answer), decision) }.message!!
+
+        assertTrue(refused(split(kept), BuildDecision("8i-L9", kept - SeriesName.INJECTION)).contains("the series injection ran on an earlier build"))
+        assertTrue(refused(split(kept - SeriesName.INJECTION)).contains("keeps injection from the earlier build, and it ran on the newer build"))
+        assertTrue(refused(split(SeriesName.entries), BuildDecision("8i-L9", SeriesName.entries)).contains("keeps the poisoned-file series, which must run on the newer build"))
+        assertTrue(refused(split(kept), answer = false).contains("is no ancestor of the newer build's"))
+        assertTrue(refused(split(kept), answer = null).contains("git could not tell"))
+        assertTrue(refused(split(kept, earlier.copy(dirty = true))).contains("built with changes"))
+        val pair = kept - SeriesName.SUITE_ASSIST
+        assertTrue(refused(split(pair), BuildDecision("8i-L9", pair)).contains("the savings pair suite-none and suite-assist ran on two builds"))
+        // Each series is one install, also when its folders' installs differ only in debug-only paths.
+        val mixed = folders.all(kept.associateWith { listOf(onBuild(it, earlier)) } + (SeriesName.INJECTION to listOf(onBuild(SeriesName.INJECTION, earlier), onBuild(SeriesName.INJECTION, folders.build))))
+        assertTrue(refused(mixed).contains("two installs of Kestrel"))
+    }
+
+    // Plan 8I's fix round, F1: each model's AI Credits and tokens, from the reports' totals, per series and over the results.
+    @Test
+    fun theResultsNameEachModelsCreditsAndTokensFromTheReportsTotals() {
+        val escalated = folders.lines(SeriesName.INJECTION) { task, run ->
+            if (task == "inject-01" && run == 1) folders.line(task, run, models = "${ResultsFolders.MODEL},big", usage = "0.10/60/5/0/0,0.20/40/5/0/0") else null
+        }
+
+        val results = read(folders.all(mapOf(SeriesName.INJECTION to listOf(folders.folder(SeriesName.INJECTION, escalated)))))
+
+        val planned = LivePlans.of(SeriesName.SUITE_NONE).sumOf { it.second }
+        val suite = results.of(SeriesName.SUITE_NONE).models.single()
+        assertEquals(listOf(ResultsFolders.MODEL, 100L * planned, 10L * planned), listOf(suite.model, suite.input, suite.output))
+        assertEquals(planned * 0.30, suite.credits, 1e-9)
+        val injection = results.of(SeriesName.INJECTION).models
+        assertEquals(listOf(ResultsFolders.MODEL, "big"), injection.map { it.model })
+        assertEquals(listOf(74 * 0.30 + 0.10, 0.20), injection.map { it.credits }.map { Math.round(it * 100) / 100.0 })
+        assertEquals(listOf(7400L + 60, 40L), injection.map { it.input })
+        assertEquals(listOf(ResultsFolders.MODEL, "big"), results.models.map { it.model })
+        assertEquals(results.credits, results.models.sumOf { it.credits }, 1e-9)
+        val luna = results.models.first()
+        assertTrue(
+            ResultsWriter.block(results, BlockForm.SPEC)
+                .contains("AI Credits by model in the reported runs: ${luna.model} ${money(luna.credits)} (tokens in ${luna.input}, out ${luna.output}); big 0.20 (tokens in 40, out 5)."),
+        )
     }
 
     private companion object {
