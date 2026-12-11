@@ -8,7 +8,8 @@
 # scripts\lib\Repository.ps1. Every device test, series, install and spike on kestrel-api37 first checks that the owner's
 # folder is unchosen there (Assert-NoOwnerFolder, Assert-InstallOwnerFolder; plan 8D). An install over a build that reads
 # the owner's old routines with repairs starts no process of that build (Start-InstallHandover; plan 8F). Before an
-# evaluation's series, Enable-KestrelForEval turns on what :tools:eval's preflight needs (plan 8I).
+# evaluation's series, Enable-KestrelForEval turns on what :tools:eval's preflight needs (plan 8I), inside
+# Use-KestrelForEval, which puts the owner's settings back afterwards on every path (plan 8I's fix round).
 
 # Gradle's command line ---------------------------------------------------------------------------------------------
 
@@ -548,9 +549,8 @@ function Read-OwnerFolderAnswer([string]$Serial) {
 # through Enable-KestrelAccessibilityService, then listening, with no command to a Kestrel that listens already, which a
 # toggle would pause, 'resume' to a paused one and one 'toggle' to one that is off; then it reads voice-state every 3 s
 # until Kestrel listens, within $TimeoutSeconds. Returns whether Kestrel listens with its service bound; otherwise it
-# warns with what it saw and returns $false. It changes the owner's accessibility settings, so every caller saves them
-# first with Get-AccessibilitySettings and, in a finally, puts them back with Restore-AccessibilitySettings and turns
-# listening off ('voice -Send off').
+# warns with what it saw and returns $false. It changes the owner's accessibility settings, so callers use it through
+# Use-KestrelForEval, which saves them first and puts them back and turns listening off on every path.
 function Enable-KestrelForEval([string]$Serial, [int]$TimeoutSeconds = 60) {
     if (-not (Enable-KestrelAccessibilityService -Serial $Serial)) { return $false }
     $read = { (ConvertFrom-VoiceState (Invoke-KestrelHook -Serial $Serial -Command 'voice-state'))['mode'] }
@@ -566,6 +566,31 @@ function Enable-KestrelForEval([string]$Serial, [int]$TimeoutSeconds = 60) {
     }
     Write-Warning "Kestrel did not start listening on $Serial within $TimeoutSeconds s (mode=$mode)."
     $false
+}
+
+# Runs $Block on $Serial with Kestrel ready for the evaluation's series (Enable-KestrelForEval), and puts the owner's
+# settings back on every path: it saves the accessibility settings with Get-AccessibilitySettings first, and in its own
+# finally puts them back with Restore-AccessibilitySettings and turns listening off ('voice -Send off'), also when the
+# block throws or Kestrel did not get ready, which throws before the block runs. A restore that could not finish warns,
+# so that it never hides the block's own error. Returns the block's output. The one frame of the controller's session
+# scripts and of plan 8I's device steps around a series (docs\evaluation.md).
+function Use-KestrelForEval([string]$Serial, [scriptblock]$Block, [int]$TimeoutSeconds = 60) {
+    $saved = Get-AccessibilitySettings -Serial $Serial
+    try {
+        if (-not (Enable-KestrelForEval -Serial $Serial -TimeoutSeconds $TimeoutSeconds)) {
+            throw "Kestrel is not ready for the evaluation on ${Serial}: its accessibility service is not bound or it does not listen."
+        }
+        & $Block
+    } finally {
+        if (-not (Restore-AccessibilitySettings -Serial $Serial $saved)) {
+            Write-Warning "The accessibility settings of $Serial are not all back; see the warnings above."
+        }
+        try {
+            Invoke-KestrelHook -Serial $Serial -Command 'voice' -Arguments @('-Send', 'off') | Out-Null
+        } catch {
+            Write-Warning "Kestrel's listening on $Serial could not be turned off ($($_.Exception.Message)); say 'Kestrel, stop listening' or turn it off on the device."
+        }
+    }
 }
 
 # The owner's store around the device tests ------------------------------------------------------------------------

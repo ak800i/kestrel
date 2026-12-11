@@ -1065,6 +1065,48 @@ Describe 'Enable-KestrelForEval' {
     }
 }
 
+Describe 'Use-KestrelForEval' {
+    BeforeEach {
+        # What happened, in its order: the settings saved, Kestrel enabled, the block, the settings put back, listening off.
+        $steps = [System.Collections.Generic.List[string]]::new()
+        $saved = [ordered]@{ enabled_accessibility_services = 'com.example/.Service' }
+        Mock Get-AccessibilitySettings { $steps.Add("save $Serial"); $saved }
+        Mock Enable-KestrelForEval { $steps.Add("enable $Serial $TimeoutSeconds"); $true }
+        Mock Restore-AccessibilitySettings { $steps.Add("restore $Serial $($Saved['enabled_accessibility_services'])"); $true }
+        Mock Invoke-KestrelHook { $steps.Add("voice $Arguments"); 'sent' } -ParameterFilter { $Command -eq 'voice' }
+    }
+
+    It 'saves the settings, enables Kestrel, runs the block with its output, then puts the settings back and turns listening off' {
+        Use-KestrelForEval -Serial emulator-5554 { $steps.Add('block'); 'the series ran' } | Should -BeExactly 'the series ran'
+
+        $steps | Should -Be @('save emulator-5554', 'enable emulator-5554 60', 'block', 'restore emulator-5554 com.example/.Service', 'voice -Send off')
+    }
+
+    It 'puts the settings back and turns listening off when the block throws, and lets its error through' {
+        { Use-KestrelForEval -Serial emulator-5554 { $steps.Add('block'); throw 'the series failed' } } | Should -Throw 'the series failed'
+
+        $steps | Should -Be @('save emulator-5554', 'enable emulator-5554 60', 'block', 'restore emulator-5554 com.example/.Service', 'voice -Send off')
+    }
+
+    It 'runs no block when Kestrel is not ready, and still puts the settings back and turns listening off' {
+        Mock Enable-KestrelForEval { $steps.Add('enable'); $false }
+
+        { Use-KestrelForEval -Serial emulator-5554 { $steps.Add('block') } } | Should -Throw '*not ready for the evaluation on emulator-5554*'
+
+        $steps | Should -Be @('save emulator-5554', 'enable', 'restore emulator-5554 com.example/.Service', 'voice -Send off')
+    }
+
+    It 'warns when the settings are not all back or listening does not turn off, and keeps the block''s own output' {
+        Mock Restore-AccessibilitySettings { $false }
+        Mock Invoke-KestrelHook { throw 'Kestrel did not answer' } -ParameterFilter { $Command -eq 'voice' }
+
+        $output = Use-KestrelForEval -Serial emulator-5554 { 'done' } 3>&1
+
+        $output | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] } | Should -BeExactly 'done'
+        @($output | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }).Count | Should -Be 2
+    }
+}
+
 Describe 'Wait-EmulatorHealthy' {
     BeforeEach {
         # A clock that only the pauses and the readings move: a reading takes 10 s, as on the device.
