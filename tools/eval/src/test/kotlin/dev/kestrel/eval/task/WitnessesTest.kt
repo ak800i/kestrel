@@ -38,6 +38,9 @@ class WitnessesTest {
         // The last loop left Settings resumed in the window, which a command that asks for a setting expects.
         settings.apply(run.scope)
         assertTrue(settings.passes(run.scope, HookAnswer.EMPTY))
+        // Plan 8I's fix round (F6-b): Settings' search is a package of the Settings app, which its role holds too.
+        usage = listOf(before) + expected + event(1795086005000, "ACTIVITY_RESUMED", "com.google.android.settings.intelligence")
+        assertTrue(settings.passes(run.scope, HookAnswer.EMPTY))
     }
 
     // Review I1 of Task 1: a usage dump that cannot be read whole fails the run: an empty one, one of headers only, one whose
