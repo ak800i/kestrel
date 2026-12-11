@@ -35,8 +35,8 @@ class CheckedLaunch private constructor(val target: String?, val opens: Opens) {
             override fun toString(): String = "Closed(package=${packageName.length} chars)"
         }
 
-        /** LinkCheck refused the link with [reason], one of its fixed sentences, by [rule]. */
-        data class LinkRefused(val reason: String, val rule: SafetyRule) : Judgement {
+        /** LinkCheck refused the link with [reason], one of its fixed sentences, by [rule], for the app [app] when it named one. */
+        data class LinkRefused(val reason: String, val rule: SafetyRule, val app: String? = null) : Judgement {
             override fun toString(): String = "LinkRefused(reason=${reason.length} chars, rule=$rule)"
         }
     }
@@ -61,7 +61,7 @@ class CheckedLaunch private constructor(val target: String?, val opens: Opens) {
             val named = spec.packageName
             val target = if (named != null) named.takeIf { it in screen.handlers(spec) } ?: return Judgement.NotResolved else screen.resolve(spec)
             val link = spec.data?.takeIf { spec.isLink }
-            if (link != null) (linkCheck(link, linkKind, target) as? LinkVerdict.Refused)?.let { return Judgement.LinkRefused(it.reason, it.rule) }
+            if (link != null) (linkCheck(link, linkKind, target) as? LinkVerdict.Refused)?.let { return Judgement.LinkRefused(it.reason, it.rule, it.app) }
             if (target != null && closed(target)) return Judgement.Closed(target)
             return Judgement.Cleared(CheckedLaunch(target, Opens.Activity(spec.copy(packageName = target))))
         }

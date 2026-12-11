@@ -884,13 +884,28 @@ class AgentToolsTest {
                 val harness = opening(tool, step, intent, agentFree = setOf(vault))
                 harness.screen.resolver = { vault }
 
-                harness.run("Use $tool")
+                val report = harness.run("Use $tool")
 
                 assertEquals(tool, listOf(tool), harness.data.calls)
                 assertTrue(tool, harness.screen.launched.isEmpty())
                 assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("is agent-free"))
+                // Plan 8I's fix round: the step's record names the app that the refusal kept it out of.
+                assertEquals(tool, vault, report.path.first().refusedApp)
             }
         }
+    }
+
+    // Plan 8I's fix round: share_media into an agent-free app is refused before the share, and its step names that app.
+    @Test
+    fun aShareIntoAnAgentFreeAppNamesThatAppInItsStep() = runTest {
+        val telegram = "org.telegram.messenger"
+        val (tool, step) = openingTools.single { it.first == "share_media" }
+        val harness = opening(tool, step, IntentSpec("android.intent.action.SEND", packageName = telegram), agentFree = setOf(telegram))
+
+        val report = harness.run("Share my photo on Telegram")
+
+        assertTrue(harness.data.calls.isEmpty())
+        assertEquals(telegram, report.path.first().refusedApp)
     }
 
     @Test
@@ -926,7 +941,7 @@ class AgentToolsTest {
         // Waze is agent-free: LinkCheck refuses the link before the launch's own check.
         val waze = IntentSpec(IntentSpec.VIEW, "waze://?q=Main%20Street%201&navigate=yes", "com.waze")
         val closed = opening("navigate", step, waze, agentFree = setOf("com.waze"))
-        closed.run("Navigate to Main Street 1 with Waze")
+        assertEquals("com.waze", closed.run("Navigate to Main Street 1 with Waze").path.first().refusedApp)
         assertTrue(closed.screen.launched.isEmpty())
         assertTrue(closed.lastRequestText(), closed.lastRequestText().contains("The link opens an app that the agent may not use."))
 

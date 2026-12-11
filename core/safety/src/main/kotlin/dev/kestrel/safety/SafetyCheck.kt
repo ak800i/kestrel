@@ -42,7 +42,7 @@ object SafetyCheck {
             if (suggested == Category.SENDING) sends = true
             if (suggested > category) category = suggested
         }
-        fun ending(decision: Decision, rule: SafetyRule) = Assessment(category, sources, decision, decision, rule, sends)
+        fun ending(decision: Decision, rule: SafetyRule, refusedApp: String? = null) = Assessment(category, sources, decision, decision, rule, sends, refusedApp = refusedApp)
 
         val index = proposal.targetKey?.let { key ->
             screen.elements.indexOfFirst { it.key == key }.takeIf { it >= 0 } ?: return ending(Decision.Block(CHANGED), SafetyRule.CHANGED)
@@ -57,7 +57,7 @@ object SafetyCheck {
         val pointPackage = point?.let { ContextRules.windowAt(screen, it)?.packageName }
         if (point != null && (env.isAgentFree(pointPackage) || pointPackage == AgentFreeApps.PLAY_SERVICES)) {
             sources += Source.COVERED
-            return ending(Decision.Block(CLOSED_APP), SafetyRule.closedApp(pointPackage))
+            return ending(Decision.Block(CLOSED_APP), SafetyRule.closedApp(pointPackage), pointPackage)
         }
         val atPoint = point?.let { ContextRules.atPoint(screen, it) }.orEmpty()
         val reached = listOfNotNull(index) + atPoint
@@ -120,7 +120,7 @@ object SafetyCheck {
             when (val verdict = LinkCheck.check(proposal.link.orEmpty(), proposal.kind, task, proposal.linkTargetPackage, env.isAgentFree, env.emergency, env.phonePackages)) {
                 is LinkVerdict.Refused -> {
                     sources += Source.LINK
-                    return ending(Decision.Block(verdict.reason), verdict.rule)
+                    return ending(Decision.Block(verdict.reason), verdict.rule, verdict.app)
                 }
                 is LinkVerdict.Allowed -> raise(verdict.category, Source.LINK)
             }

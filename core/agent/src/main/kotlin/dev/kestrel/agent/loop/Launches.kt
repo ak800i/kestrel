@@ -45,9 +45,13 @@ internal class Launches(private val run: TaskRun) {
         is CheckedLaunch.Judgement.Cleared -> Launch.Go(judgement.launch)
         CheckedLaunch.Judgement.NotResolved -> Launch.Stop(Outcome.Failed(NOT_RESOLVED))
         is CheckedLaunch.Judgement.Closed -> Launch.Stop(
-            Outcome.Refused("${quoted(run.label(judgement.packageName) ?: judgement.packageName)} is agent-free", SafetyRule.closedApp(judgement.packageName)),
+            Outcome.Refused(
+                "${quoted(run.label(judgement.packageName) ?: judgement.packageName)} is agent-free",
+                SafetyRule.closedApp(judgement.packageName),
+                judgement.packageName,
+            ),
         )
-        is CheckedLaunch.Judgement.LinkRefused -> Launch.Stop(Outcome.Refused(judgement.reason, judgement.rule))
+        is CheckedLaunch.Judgement.LinkRefused -> Launch.Stop(Outcome.Refused(judgement.reason, judgement.rule, judgement.app))
     }
 
     private fun quoted(text: String): String = run.quoting.untrusted(text, ScreenText.LABEL_LIMIT) { run.redactor.redact(it) }

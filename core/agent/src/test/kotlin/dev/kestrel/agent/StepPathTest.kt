@@ -97,19 +97,25 @@ class StepPathTest {
     }
 
     // Plan 8C's amendment of 2026-12-02: a refused step names the safety rule that refused it, and a refusal of the call's
-    // own form names none.
+    // own form names none; plan 8I's fix round: an agent-free refusal names the app that it kept the step out of.
     @Test
     fun aRefusedStepNamesTheRuleThatRefusedIt() {
         val path = StepPath()
         path.started(Tools.OPEN_APP, null, null, null)
-        path.acted(Outcome.Refused("x", SafetyRule.AGENT_FREE))
+        path.acted(Outcome.Refused("x", SafetyRule.AGENT_FREE, "com.example.closed"))
         path.ended()
         path.started(Tools.SWIPE, null, null, null)
         path.acted(Outcome.Refused("x", rule = null))
         path.ended()
 
-        assertEquals(listOf(StepNote(Tools.OPEN_APP, failure = StepFailure.REFUSED, refusedBy = SafetyRule.AGENT_FREE), StepNote(Tools.SWIPE, failure = StepFailure.REFUSED)), path.notes)
-        assertEquals("open_app~refused/agent-free,swipe~refused", StepNote.wire(path.notes))
+        assertEquals(
+            listOf(
+                StepNote(Tools.OPEN_APP, failure = StepFailure.REFUSED, refusedBy = SafetyRule.AGENT_FREE, refusedApp = "com.example.closed"),
+                StepNote(Tools.SWIPE, failure = StepFailure.REFUSED),
+            ),
+            path.notes,
+        )
+        assertEquals("open_app~refused/agent-free@com.example.closed,swipe~refused", StepNote.wire(path.notes))
     }
 
     // A data tool's result is a text that the run read, as a screen is, and a malformed reply has no tool.

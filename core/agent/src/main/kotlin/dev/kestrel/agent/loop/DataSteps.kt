@@ -58,7 +58,9 @@ internal class DataSteps(private val run: TaskRun) {
         var receivingLabel: String? = null
         if (call is AgentCall.ShareMedia) {
             sharePackage = sharePackage(call) ?: return unknownApp(call)
-            if (run.settings.closed(sharePackage)) return Done(call.tool, Outcome.Refused("${quoted(run.label(sharePackage) ?: call.app)} is agent-free", SafetyRule.closedApp(sharePackage)))
+            if (run.settings.closed(sharePackage)) {
+                return Done(call.tool, Outcome.Refused("${quoted(run.label(sharePackage) ?: call.app)} is agent-free", SafetyRule.closedApp(sharePackage), sharePackage))
+            }
             receivingLabel = run.label(sharePackage)
             mediaNote?.let { note ->
                 mediaNote = null

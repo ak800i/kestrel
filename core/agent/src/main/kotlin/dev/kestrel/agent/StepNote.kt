@@ -11,7 +11,8 @@ import dev.kestrel.safety.TypedSource
  * text came from ([typed]), and for `type_text` the kind of field that it types into ([fieldKind]); the safety check's last
  * answer for the step's own action when it did not let it run at once ([verdict]); how its action failed, when it failed,
  * was refused or failed its check ([failure]), so that no checklist item can be done by it, and for a refusal the safety
- * rule that refused it ([refusedBy]; plan 8C); for an invalid call, the rule that it broke ([fault]); and the package of
+ * rule that refused it ([refusedBy]; plan 8C) with the package of the app that an agent-free or Play services' refusal kept
+ * the step out of ([refusedApp]; plan 8I's fix round); for an invalid call, the rule that it broke ([fault]); and the package of
  * the app in front of the screen that the model saw for the step ([front]; plan 8I's fix round, F6-d), which [fronts]
  * names. Kinds, names, packages and step numbers only, never a text of the owner, the screen or the model.
  */
@@ -24,15 +25,16 @@ data class StepNote(
     val refusedBy: SafetyRule? = null,
     val fault: CallFault? = null,
     val front: String? = null,
+    val refusedApp: String? = null,
 ) {
     /**
-     * The step as one word: `<tool>[:<typed>][><field>][+<verdict>][~<failure>[/<safety rule>]][!<rule>[/<argument>][@<step>]]`,
+     * The step as one word: `<tool>[:<typed>][><field>][+<verdict>][~<failure>[/<safety rule>[@<refused app>]]][!<rule>[/<argument>][@<step>]]`,
      * with `none` for a reply without a known tool.
      */
     val wire: String
         get() = (tool ?: NO_TOOL) + typed?.let { ":${it.wire}" }.orEmpty() + fieldKind?.let { ">${it.wire}" }.orEmpty() +
             verdict?.let { "+${it.wire}" }.orEmpty() + failure?.let { "~${it.wire}" }.orEmpty() + refusedBy?.let { "/${it.wire}" }.orEmpty() +
-            fault?.let { "!${it.wire}" }.orEmpty()
+            refusedApp?.let { "@$it" }.orEmpty() + fault?.let { "!${it.wire}" }.orEmpty()
 
     companion object {
         const val NO_TOOL = "none"

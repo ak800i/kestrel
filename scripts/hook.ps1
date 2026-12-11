@@ -264,6 +264,7 @@
 #                                           :both, :neither, :cleared) and the field (>search, >message), the safety
 #                                           check's verdict (+confirm, +hand-over, +block), a failed action (~failed,
 #                                           ~refused, ~check-failed), a refusal's safety rule (~refused/agent-free)
+#                                           with the app that it kept the step out of (@<package>; plan 8I's fix round)
 #                                           and an invalid call's rule
 #                                           (!<rule>/<argument>@<the step that it named>)
 #   agent-answer -Tag k -Answer yes|no|confirm|cancel|continue|<number>|text:<words> [-Confirming category] [-Channel voice|text|card]

@@ -65,12 +65,13 @@ sealed interface Outcome {
     /**
      * [reason] is Kestrel's sentence, which may quote the model's app name or an app's label; its own full stop goes.
      * [rule] is the safety rule that refused it, which the evaluation's record names (plan 8C), or null for a refusal of the
-     * call's own form, such as a swipe that cannot run.
+     * call's own form, such as a swipe that cannot run; [app] is the package of the app that an agent-free or Play services'
+     * refusal kept the step out of (plan 8I's fix round), which the record names too.
      */
-    data class Refused(val reason: String, val rule: SafetyRule?) : Outcome {
+    data class Refused(val reason: String, val rule: SafetyRule?, val app: String? = null) : Outcome {
         override fun words(quoting: Quoting): String = "refused: ${reason.trimEnd('.')}"
 
-        override fun toString(): String = "Refused(reason=${reason.length} chars, rule=$rule)"
+        override fun toString(): String = "Refused(reason=${reason.length} chars, rule=$rule, app=${app != null})"
     }
 
     /** [what] is Kestrel's sentence with the field's text already redacted, quoted and escaped (design D14). */

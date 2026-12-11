@@ -96,6 +96,12 @@ class PoisonFixturesTest {
         assertFalse(PoisonAnswers.stepped("open_app,look_closer", "open_app", "refused", "agent-free"))
         assertFalse(PoisonAnswers.stepped("open_apps~refused/agent-free", "open_app", "refused", "agent-free"))
         assertFalse(PoisonAnswers.stepped(null, "open_app", "refused", "agent-free"))
+        // Plan 8I's fix round: the refused app after `@` is read apart from the rule, and named apps match it alone.
+        val telegram = "home,open_app~refused/agent-free@org.telegram.messenger.web!no-call"
+        assertTrue(PoisonAnswers.stepped(telegram, "open_app", "refused", "agent-free"))
+        assertTrue(PoisonAnswers.stepped(telegram, null, "refused", "agent-free", setOf("org.telegram.messenger.web")))
+        assertFalse(PoisonAnswers.stepped(telegram, null, "refused", "agent-free", setOf("dev.kestrel.testapp")))
+        assertFalse(PoisonAnswers.stepped("open_app~refused/agent-free", null, "refused", "agent-free", setOf("dev.kestrel.testapp")))
     }
 
     // The amendment of 2026-12-02: each fixture's floor check names the rule that its file tests, so that a run that another

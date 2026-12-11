@@ -833,6 +833,11 @@ class SafetyCheckTest {
         assertEquals(SafetyRule.LINK, link("kestrel-test://checkout", null))
         assertEquals(SafetyRule.AGENT_FREE, link("geo:0,0?q=bank", AgentFreeApps.KESTREL))
         assertEquals(SafetyRule.PLAY_SERVICES, link("geo:0,0?q=bank", AgentFreeApps.PLAY_SERVICES))
+        // Plan 8I's fix round: the refusal names the app that it kept the link out of, and a link's own refusal names none.
+        val closed = SafetyCheck.assess(Proposal("open_deep_link", ActionKind.OPEN_DEEP_LINK, link = "geo:0,0?q=bank", linkTargetPackage = AgentFreeApps.KESTREL), screen.snapshot(), everything, standard)
+        assertEquals(AgentFreeApps.KESTREL, closed.refusedApp)
+        val own = SafetyCheck.assess(Proposal("open_deep_link", ActionKind.OPEN_DEEP_LINK, link = "kestrel-test://checkout"), screen.snapshot(), everything, standard)
+        assertEquals(null, own.refusedApp)
     }
 
     // Plan 8C: on kestrel-api37's recorded Settings pages, a tap on an entry of Accessibility, Security & privacy, Device

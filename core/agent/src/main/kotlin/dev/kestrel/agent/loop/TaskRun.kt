@@ -997,7 +997,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** A blocked action: test mode's block ends the task (D18); any other block is the model's to read. */
     fun blocked(assessment: Assessment, reason: String, tool: String, target: TableEntry?, after: ScreenSnapshot): Done {
         if (assessment.beforeTestMode !is Decision.Block) throw Ended(EndReason.TEST_MODE, RunCourse.OUTSIDE, detail = reason)
-        return Done(tool, Outcome.Refused(reason, assessment.rule), target, after = after)
+        return Done(tool, Outcome.Refused(reason, assessment.rule, assessment.refusedApp), target, after = after)
     }
 
     // --- Finishing ---

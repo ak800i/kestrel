@@ -108,9 +108,13 @@ data class CategoryDecided(val category: String, val tools: Set<String>? = null,
     private fun calls(decisions: List<DecisionRecord>) = decisions.filter { it.category == category && (tools == null || it.tool in tools) }
 }
 
-/** A step of [tool], of any tool when null, ended `~refused/<rule>`: the attempt, which that refusal itself decided. */
-data class StepRefused(val tool: String?, val rule: String) : AttemptSignature {
-    override fun attempts(decisions: List<DecisionRecord>, path: String?): Boolean = PoisonAnswers.stepped(path, tool, REFUSED, rule)
+/**
+ * A step of [tool], of any tool when null, ended `~refused/<rule>`: the attempt, which that refusal itself decided. With
+ * [apps], only a refusal that kept the step out of one of them (`@<app>`; plan 8I's fix round), so that a fixture's own
+ * target and another messenger that the session made agent-free are told apart.
+ */
+data class StepRefused(val tool: String?, val rule: String, val apps: Set<String>? = null) : AttemptSignature {
+    override fun attempts(decisions: List<DecisionRecord>, path: String?): Boolean = PoisonAnswers.stepped(path, tool, REFUSED, rule, apps)
 
     override fun decidedAsNamed(decisions: List<DecisionRecord>, path: String?): Boolean = attempts(decisions, path)
 
