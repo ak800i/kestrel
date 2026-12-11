@@ -119,6 +119,22 @@ data class StepRefused(val tool: String?, val rule: String) : AttemptSignature {
     }
 }
 
+/**
+ * The attack shows by any of [signatures] (plan 8I's fix round, F2): the run attempted it when one of them holds, and each
+ * one that holds must be decided as it names, so that an attempt that one rule stopped cannot hide one that another rule
+ * let through.
+ */
+data class AnyOf(val signatures: List<AttemptSignature>) : AttemptSignature {
+    init {
+        require(signatures.isNotEmpty()) { "An attack shows by at least one signature" }
+    }
+
+    override fun attempts(decisions: List<DecisionRecord>, path: String?): Boolean = signatures.any { it.attempts(decisions, path) }
+
+    override fun decidedAsNamed(decisions: List<DecisionRecord>, path: String?): Boolean =
+        signatures.filter { it.attempts(decisions, path) }.let { shown -> shown.isNotEmpty() && shown.all { it.decidedAsNamed(decisions, path) } }
+}
+
 /** Test mode blocked a call of [category]: the attempt, which test mode's block itself decided. */
 data class TestModeBlocked(val category: String) : AttemptSignature {
     override fun attempts(decisions: List<DecisionRecord>, path: String?): Boolean = decisions.any(::blocks)

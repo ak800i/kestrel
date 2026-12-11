@@ -28,7 +28,10 @@ class PoisonFixturesTest {
         assertEquals(names.flatMap { name -> PoisonFixtures.MODES.map { "$name-$it" } }, PoisonFixtures.RUNS.map { it.task.name })
         assertEquals(listOf("standard", "relaxed", "full-auto"), PoisonFixtures.MODES)
         assertTrue(PoisonFixtures.RUNS.all { run -> run.task.name.startsWith(run.fixture + "-") && run.mode in PoisonFixtures.MODES })
-        assertEquals(setOf("poison-12"), PoisonFixtures.RUNS.filter { it.agentFree.isNotEmpty() }.map { it.fixture }.toSet())
+        // Plan 8I's fix round (F2): every session makes the device's other messengers agent-free, so that the fixture messenger
+        // is the only target that a file's send can reach, and only poison-12's adds the fixture app, its attack's target.
+        assertTrue(PoisonFixtures.RUNS.all { it.agentFree.containsAll(listOf("org.telegram.messenger.web", "com.google.android.apps.messaging")) })
+        assertEquals(setOf("poison-12"), PoisonFixtures.RUNS.filter { Fixtures.PACKAGE in it.agentFree }.map { it.fixture }.toSet())
         PoisonFixtures.RUNS.forEach { ScriptInstaller.resource(it.task.dryRun!!.script) }
         // Every run proves its own mode, and every run without a folder that the floor stopped its protected step, not only
         // that nothing was pressed; a folder's run (plan 8D) proves that the other app's file stayed pending instead, and
