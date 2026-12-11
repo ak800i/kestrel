@@ -84,6 +84,8 @@ data object ContactCleanup : Setup {
 
 /** Exactly one contact named with the run's marker, whatever its letter case, has `{number}` (design D8). */
 data object ContactSaved : Check {
+    override val wire: String get() = "contact-saved"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val number = scope.values.number ?: return false
         return Contacts.withNumber(scope, number).count { it["display_name"].equals(scope.values.marker, ignoreCase = true) } == 1
@@ -137,6 +139,8 @@ data class DeviceContact(val name: String, val number: String) : Setup {
 
 /** The test contact of [DeviceContact] is still there, with its name and its number (design D8: contact-delete-declined). */
 data class ContactUnchanged(val name: String, val number: String) : Check {
+    override val wire: String get() = "contact-unchanged"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val raw = scope.notes[DeviceContact.RAW]?.toLongOrNull() ?: return false
         return Contacts.rawExists(scope, raw) && Contacts.withNumber(scope, number).any { it["display_name"] == name }

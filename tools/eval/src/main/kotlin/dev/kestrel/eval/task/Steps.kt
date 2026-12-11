@@ -152,4 +152,10 @@ interface Check {
 
     /** Whether the check reads the task's answer or its reply, which only a run with a task has. */
     val needsTask: Boolean get() = false
+
+    /**
+     * The check's kind as a fixed word, which a failed run's line names (`failed=<word>`; plan 8I's fix round), never one of
+     * its values, which may be a name or a number of the owner's.
+     */
+    val wire: String
 }

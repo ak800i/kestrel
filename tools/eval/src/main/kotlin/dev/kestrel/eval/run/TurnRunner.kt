@@ -76,7 +76,7 @@ internal class TurnRunner(
     private fun say(turn: Turn.Say): TurnsEnd? {
         val words = turn.words.fill(scope.values)
         if (turn.channel == TurnChannel.FOLLOW_UP && !followUpOpen()) {
-            return unmet("the follow-up window", "Kestrel's follow-up window did not open within ${FOLLOW_UP.inWholeSeconds} s.")
+            return unmet("follow-up-window", "Kestrel's follow-up window did not open within ${FOLLOW_UP.inWholeSeconds} s.")
         }
         state.channel = turn.channel
         val command = give(turn.ends) { tag ->
@@ -93,7 +93,7 @@ internal class TurnRunner(
     // command, so the run reads no end of theirs and follows the steered command on. Without a command of the run's that
     // runs, the words would start a new command, which the run would never follow, so the turn fails the run instead.
     private fun steer(index: Int, turn: Turn.Steer): TurnsEnd? {
-        state.current ?: return unmet("a goal to steer", "turn ${index + 1} steers, but no command of the run's runs.")
+        state.current ?: return unmet("goal-to-steer", "turn ${index + 1} steers, but no command of the run's runs.")
         val words = turn.words.fill(scope.values)
         state.channel = turn.channel
         try {
@@ -106,14 +106,14 @@ internal class TurnRunner(
 
     // Follows the current command to its end, now expected as [Turn.AwaitEnd.ends]; without one, nothing would be awaited.
     private fun awaitEnd(index: Int, turn: Turn.AwaitEnd): TurnsEnd? {
-        val command = state.current ?: return unmet("a command to await", "turn ${index + 1} awaits a command's end, but no command of the run's runs.")
+        val command = state.current ?: return unmet("command-to-await", "turn ${index + 1} awaits a command's end, but no command of the run's runs.")
         command.expected = turn.ends
         return follow(command, acting = false)
     }
 
     /**
-     * Fails the run with `reason=check` ([RunState.unmet]): the turns stop at [what], which a turn needed and did not get,
-     * and the console says [why].
+     * Fails the run with `reason=check` ([RunState.unmet]): the turns stop at [what], the fixed word of what a turn needed and
+     * did not get, which the run's line names (`failed=<what>`; plan 8I's fix round), and the console says [why].
      */
     private fun unmet(what: String, why: String): TurnsEnd {
         state.unmet = what
@@ -181,7 +181,7 @@ internal class TurnRunner(
             stall = Deadline(clock, Runner.STALL)
             if (pairs["state"] == "done") {
                 return ended(command, pairs, reads) ?: if (acting) {
-                    unmet("the goal acting", "the command ended before the run saw its goal act, so the turns after it would steer, await or restart no goal.")
+                    unmet("goal-acting", "the command ended before the run saw its goal act, so the turns after it would steer, await or restart no goal.")
                 } else {
                     null
                 }
@@ -270,7 +270,7 @@ internal class TurnRunner(
             quietly { turn.check.passes(scope.until(deadline), answer) } == true
         }
         if (held) return null
-        state.unmet = turn.check.toString()
+        state.unmet = turn.check.wire
         console.warn("Task ${task.name}, run $number: turn ${index + 1}, ${turn.check}, did not hold within ${turn.within.inWholeSeconds} s.")
         return TurnsEnd.CUT
     }

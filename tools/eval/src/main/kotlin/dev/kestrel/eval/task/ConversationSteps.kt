@@ -71,6 +71,8 @@ data object SmallestLimits : Setup {
 
 /** conversation-state (design 14.4 of sub-project 7) shows the open conversation as each field that is not null says. */
 data class ConversationIs(val open: Boolean? = null, val continued: Boolean? = null, val commands: Int? = null, val goal: String? = null) : Check {
+    override val wire: String get() = "conversation-is"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val state = scope.hooks.conversationState()
         return (open == null || state["open"] == yesNo(open)) && (continued == null || state["continued"] == yesNo(continued)) &&
@@ -82,6 +84,8 @@ data class ConversationIs(val open: Boolean? = null, val continued: Boolean? = n
 
 /** agent-state shows the newest command's goal in [phase], such as `paused-at-limit` or `interrupted`. */
 data class PhaseIs(val phase: String) : Check {
+    override val wire: String get() = "phase-is"
+
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
@@ -92,6 +96,8 @@ data class PhaseIs(val phase: String) : Check {
 
 /** agent-state shows the newest command's goal with [done] of its [total] checklist items done (design 7.5 of sub-project 7). */
 data class ChecklistIs(val done: Int, val total: Int) : Check {
+    override val wire: String get() = "checklist-is"
+
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
@@ -102,6 +108,8 @@ data class ChecklistIs(val done: Int, val total: Int) : Check {
 
 /** The restore at the start of Kestrel's process found [restored], such as `goal-held` (design 6.7 of sub-project 7). */
 data class RestoredAs(val restored: String) : Check {
+    override val wire: String get() = "restored-as"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = scope.hooks.restoreCheck()["restored"] == restored
 }
 
@@ -111,6 +119,8 @@ data class RestoredAs(val restored: String) : Check {
  * without a gap: what conversation-control do=transcript-check answers, by kinds and counts only.
  */
 data class TranscriptIs(val runs: List<String>, val inputs: Int, val ended: Int) : Check {
+    override val wire: String get() = "transcript-is"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val transcript = scope.hooks.transcriptCheck()
         return transcript["runs"] == runs.joinToString(",") && transcript["inputs"] == "$inputs" && transcript["ended"] == "$ended" &&
@@ -123,6 +133,8 @@ data class TranscriptIs(val runs: List<String>, val inputs: Int, val ended: Int)
  * `none` for a question left open), such as `limit:yes` before `limit:none`; other entries may stand between them.
  */
 data class AskedInOrder(val entries: List<String>) : Check {
+    override val wire: String get() = "asked-in-order"
+
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
@@ -173,6 +185,8 @@ data object CrashGuardPassed : Setup {
  * lacks a text that its reply requires (Task 5); a dry run's check ([DryRun.checks]).
  */
 data class EndedOtherThan(val end: String) : Check {
+    override val wire: String get() = "ended-other-than"
+
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = answer["end"].let { it != null && it != end }

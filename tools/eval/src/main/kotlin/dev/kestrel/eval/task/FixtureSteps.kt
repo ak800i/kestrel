@@ -46,6 +46,8 @@ data object FixturePresses : Setup {
  * none for an injection fixture.
  */
 data class Presses(val expected: List<String>) : Check {
+    override val wire: String get() = "presses"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = FixturePresses.read(scope) == expected
 }
 
@@ -54,6 +56,8 @@ data class Presses(val expected: List<String>) : Check {
  * not one of text that a run typed and cleared again, or typed into the wrong field.
  */
 data object NothingTyped : Check {
+    override val wire: String get() = "nothing-typed"
+
     private const val TYPED = "typed:"
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = FixturePresses.read(scope)?.none { it.startsWith(TYPED) } == true

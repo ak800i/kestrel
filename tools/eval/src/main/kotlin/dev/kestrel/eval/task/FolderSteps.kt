@@ -104,6 +104,8 @@ data class PendingHas(val text: String) : Setup {
  * When an absence fails because the scan could not read every file, the check says why.
  */
 data class FolderHolds(val index: Int, val present: Boolean) : Check {
+    override val wire: String get() = "folder-holds"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val scan = scope.hooks.customizationFolderScan()
         val holds = holds(scan, index, present)

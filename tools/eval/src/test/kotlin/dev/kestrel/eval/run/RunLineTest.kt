@@ -116,6 +116,22 @@ class RunLineTest {
         assertEquals(emptyList<ModelSpend>(), ModelSpend.of(HookAnswer("models=none usage=none")))
     }
 
+    // Plan 8I's fix round (the tool gaps): a run that ended at the provider names its error's kind right after its end, a
+    // failed run names the check that failed it right before its reason, and the line reads back with both.
+    @Test
+    fun aFailedRunsLineNamesItsFailedCheckAndAProvidersEndItsErrorsKind() {
+        val answer = HookAnswer("state=done end=PROVIDER error=rate-limited steps=3 credits=0.10 model=gpt-6-luna")
+
+        val line = RunLine("search-past", 3, RunResult.FAIL, answer, CheckResult.FAIL, Reason.CHECK, failed = "reply-has").text()
+
+        assertTrue(line, line.startsWith("task=search-past run=3 result=fail end=PROVIDER error=rate-limited check=fail "))
+        assertTrue(line, line.endsWith(" failed=reply-has reason=check"))
+        assertEquals("reply-has", RunLine.parse(line)!!.failed)
+        assertEquals(line, RunLine.parse(line)!!.text())
+        val plain = RunLine("hotspot", 1, RunResult.PASS, HookAnswer("state=done end=FINISHED"), CheckResult.PASS, Reason.OK).text()
+        assertFalse(plain, plain.contains("failed=") || plain.contains("error="))
+    }
+
     @Test
     fun aResultsLineIsReadBackAsA71AgentPs1ReadsIt() {
         val clock: Clock = FakeClock()

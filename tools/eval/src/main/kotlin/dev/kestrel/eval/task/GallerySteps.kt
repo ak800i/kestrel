@@ -84,6 +84,8 @@ data object ViewNewestPhoto : Setup {
  * their times too, such as Google Photos' "Photo taken on Nov 23, 2026 1:04:00 PM".
  */
 data object PhotoViewer : Check {
+    override val wire: String get() = "photo-viewer"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val activity = Dumps.resumedActivity(scope.device.read("dumpsys activity activities")) ?: return false
         val front = activity.substringBefore('/')

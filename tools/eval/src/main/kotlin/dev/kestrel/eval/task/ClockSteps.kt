@@ -169,6 +169,8 @@ internal object AlarmCleanup {
 
 /** A new alarm of the clock app at the next {time}, or at the same time a day later, in `dumpsys alarm` (design D8). */
 data object NextAlarmAt : Check {
+    override val wire: String get() = "next-alarm-at"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val clock = scope.notes[ClockApp.NOTE] ?: return false
         val hour = scope.values.hour?.toIntOrNull() ?: return false
@@ -187,6 +189,8 @@ data object NextAlarmAt : Check {
  * because each alarm is its own entry. An alarm that was there before the run is never the run's.
  */
 data class OnlyAlarmAt(val hour: Int, val minute: Int) : Check {
+    override val wire: String get() = "only-alarm-at"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val clock = scope.notes[ClockApp.NOTE] ?: return false
         val before = scope.notes[ClockFree.BEFORE]?.split(',')?.filter { it.isNotEmpty() }?.toSet() ?: return false
@@ -301,6 +305,8 @@ data object TimerCleanup : Setup {
  * timer's notification as LOCAL_ONLY, without FLAG_ONGOING_EVENT.
  */
 data object TimerRunning : Check {
+    override val wire: String get() = "timer-running"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val clock = scope.notes[ClockApp.NOTE] ?: return false
         val now = ClockApp.alarms(scope)?.nowElapsed ?: return false

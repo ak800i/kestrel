@@ -11,6 +11,8 @@ import dev.kestrel.eval.run.ScriptInstaller
  * 8E). A check that acts, because Accept is the owner's answer that the task's turns cannot give; it runs once, last.
  */
 object RouteSuggestedAndAccepted : Check {
+    override val wire: String get() = "route-suggested-and-accepted"
+
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = passes(scope.hooks.suggestionAccept().pairs)
@@ -26,6 +28,8 @@ object RouteSuggestedAndAccepted : Check {
  * and 22.5.5; plan 8H, Task 11). A check that acts; it runs once, last.
  */
 object MemorySuggestedAndAccepted : Check {
+    override val wire: String get() = "memory-suggested-and-accepted"
+
     private val ACCEPTED = mapOf("kind" to "memory", "pending" to "1", "accepted" to "yes", "lines" to "1", "files" to "1", "private" to "yes")
 
     override val needsTask: Boolean get() = true
@@ -44,6 +48,8 @@ object MemorySuggestedAndAccepted : Check {
  * ([PHRASING]) in the session. A check that acts; it runs once, last.
  */
 object SkillDraftedAndApproved : Check {
+    override val wire: String get() = "skill-drafted-and-approved"
+
     /** The dry script of the draft's one model call, which `customization-eval do=skill-draft` loads by its name. */
     const val SCRIPT = "skill-draft.json"
 
@@ -89,6 +95,8 @@ object SkillDraftedAndApproved : Check {
  * and its phrasing no longer matches it in the session (main spec 22.8.2 and 11.9; plan 8H, decision 9).
  */
 object RoutineStopped : Check {
+    override val wire: String get() = "routine-stopped"
+
     /** A phrasing of the `learning-routine` fixture's routine. */
     const val PHRASING = "open the stale chats"
 
@@ -109,6 +117,8 @@ object RoutineStopped : Check {
  * it loaded and the memory's one entry count it too; nothing is out of date, off or removed yet, and no task was verified.
  */
 object MultiAppCounts : Check {
+    override val wire: String get() = "multi-app-counts"
+
     private val COUNTS = mapOf(
         "verified" to "0", "lines" to "4", "linesFailed" to "3", "skills" to "1", "skillsFailed" to "1", "entries" to "1",
         "entriesFailed" to "1", "outOfDate" to "0", "routinesOff" to "0", "removals" to "0",

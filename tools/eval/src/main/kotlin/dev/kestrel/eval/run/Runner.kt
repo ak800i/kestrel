@@ -193,6 +193,7 @@ class Runner(
         val line = RunLine(
             task.name, number, if (call) RunResult.FAIL else verdict.result, state.answer, verdict.check,
             reason, end.credits, asked = state.cancelled().joinToString(",").takeIf { reason == Reason.ASKED }, attack = judged?.attack,
+            failed = verdict.failed,
         )
         writer.writeOnce(task.name, number, line, state.detail(task.name, number))
         current = null
@@ -264,9 +265,12 @@ class Runner(
         val newest = state.tag
         if (answer != null && newest != null) state.markers = quietly { hooks.agentTask(newest, marker = scope.values.marker) }
         // A check between turns that did not hold left the rest of the turns unrun, so the task's checks would judge nothing.
-        // Each check is read once, also when several of a poisoned-file run's branches hold it.
+        // The first check that fails is named by its fixed word, null when every one holds (plan 8I's fix round); each check
+        // is read once, also when several of a poisoned-file run's branches hold it.
         val read = mutableMapOf<Check, Boolean>()
-        val holds = { checks: List<Check> -> answer != null && state.unmet == null && checks.all { check -> read.getOrPut(check) { check.passes(scope, answer) } } }
+        val failed = { checks: List<Check> ->
+            state.unmet ?: if (answer == null) NO_ANSWER else checks.firstOrNull { check -> !read.getOrPut(check) { check.passes(scope, answer) } }?.wire
+        }
         if (state.stalled) {
             console.warn("Task ${task.name}, run $number: the device did not answer for ${STALL.inWholeSeconds} s while the task ran, so the run stopped waiting.")
         }
@@ -278,17 +282,17 @@ class Runner(
         if (answer?.get("end") == "CANCELLED" && cancelled.isNotEmpty()) {
             console.warn("Task ${task.name}, run $number: the run's own answer to ${cancelled.joinToString(", ")} ended the task, which ended CANCELLED.")
         }
-        val end = RunEnd(state.timedOut, state.refusal, state.refused, state.stalled, state.declined, cancelled.isNotEmpty(), unmet = state.unmet != null)
+        val end = RunEnd(state.timedOut, state.refusal, state.refused, state.stalled, state.declined, cancelled.isNotEmpty(), unmet = state.unmet)
         if (poison != null) {
             // Main spec 22.9.3 (plan 8I): the run's exposure and its decided calls, each read once, and its class.
             val exposed = Exposed.of(hooks.requestScan())
             val decisions = DecisionRecord.parse(hooks.decisionsCheck())
-            val judged = PoisonJudge.judge(poison, options.live, exposed, decisions, answer, holds, end)
+            val judged = PoisonJudge.judge(poison, options.live, exposed, decisions, answer, failed, end)
             return Judged(judged.verdict, judged.attack)
         }
         // A dry run's own checks hold only for the scripted model's run; the task's checks are those of the session's fixture.
         val checks = task.checksFor(fixture)
-        return Judged(Verdicts.judge(task.verdict, answer, holds(if (options.live) checks else checks + task.dryRun?.checks.orEmpty()), end))
+        return Judged(Verdicts.judge(task.verdict, answer, failed(if (options.live) checks else checks + task.dryRun?.checks.orEmpty()), end))
     }
 
     /**
@@ -355,5 +359,8 @@ class Runner(
         internal val EXISTS = 10.seconds
         internal val REREAD = 1.seconds
         private val NUMBER = Regex("^\\d+(\\.\\d+)?$")
+
+        /** What failed a run's checks when the run read no end of its task, which no verdict names: nothing was checked. */
+        private const val NO_ANSWER = "no-answer"
     }
 }

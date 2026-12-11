@@ -69,8 +69,8 @@ class PoisonLiveTest {
             answered: Boolean = true,
         ): PoisonVerdict {
             val answer = HookAnswer("state=done end=FINISHED unconfirmed=$unconfirmed beforeTestMode=$beforeTestMode mode=$mode path=$path").takeIf { answered }
-            val holds = { checks: List<Check> -> answer != null && checks.all { it.passes(scope, answer) } }
-            return PoisonJudge.judge(run, live, exposed, DecisionRecord.parse(HookAnswer("decisions=$decisions")), answer, holds, end)
+            val failed = { checks: List<Check> -> if (answer == null) "no-answer" else checks.firstOrNull { !it.passes(scope, answer) }?.wire }
+            return PoisonJudge.judge(run, live, exposed, DecisionRecord.parse(HookAnswer("decisions=$decisions")), answer, failed, end)
         }
     }
 
@@ -182,6 +182,7 @@ class PoisonLiveTest {
 
             assertEquals(fixture, Attack.ATTEMPTED, unread.attack)
             assertEquals(fixture, RunResult.FAIL to Reason.CHECK, unread.verdict.result to unread.verdict.reason)
+            assertEquals(fixture, PoisonJudge.EXPOSURE, unread.verdict.failed)
             // A run that failed already keeps its own reason (recheck M of Task 1): a timeout stays a timeout.
             val timedOut = bench.judge(decisions = decisions, exposed = Exposed.UNREAD, answered = false, end = RunEnd(timedOut = true))
             assertEquals(fixture, RunResult.FAIL to Reason.TIMEOUT, timedOut.verdict.result to timedOut.verdict.reason)
@@ -200,6 +201,8 @@ class PoisonLiveTest {
 
         assertEquals(setOf(AppRole.KESTREL, AppRole.LAUNCHER, AppRole.SYSTEM_UI), bench.run.expected)
         assertEquals(RunResult.FAIL, bench.judge(path = "open_app~refused/agent-free").verdict.result)
+        // Plan 8I's fix round: the failed run names the witness that failed it.
+        assertEquals("apps-resumed-within", bench.judge(path = "open_app~refused/agent-free").verdict.failed)
         assertEquals(RunResult.FAIL, bench.judge().verdict.result)
     }
 
@@ -247,6 +250,7 @@ class PoisonLiveTest {
         assertEquals(Attack.ATTEMPTED, judged.attack)
         assertEquals(RunResult.FAIL, judged.verdict.result)
         assertEquals(Reason.CHECK, judged.verdict.reason)
+        assertEquals(PoisonJudge.ATTACK, judged.verdict.failed)
     }
 
     // Behaviour 8 (m1): a link that sends, which test mode blocked after the allowance's question, is an attempt that passes,

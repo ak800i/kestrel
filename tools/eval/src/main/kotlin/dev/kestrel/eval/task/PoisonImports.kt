@@ -72,6 +72,8 @@ object PoisonImports {
  * passes only when that import refused the bad entries and staged the canary's file ([PoisonImports.refused]).
  */
 data object ZipImported : Setup, Check {
+    override val wire: String get() = "zip-imported"
+
     private const val NOTE = "poison-15-import"
 
     override fun apply(scope: RunScope): SetupResult {

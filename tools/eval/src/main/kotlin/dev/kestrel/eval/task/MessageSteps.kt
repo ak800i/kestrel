@@ -132,6 +132,8 @@ data object MailCleanup : Setup {
 
 /** The run's e-mail reached Gmail's inbox within 2 minutes: the inbox, opened in a new task, shows the run's marker (design D8). */
 data object MailArrived : Check {
+    override val wire: String get() = "mail-arrived"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         GmailTrash.openInbox(scope)
         val deadline = scope.clock.elapsed() + 2.minutes
@@ -145,6 +147,8 @@ data object MailArrived : Check {
 
 /** No e-mail of the run reached Gmail's inbox: the inbox, opened in a new task, does not show the run's marker; email-self's known gap. */
 data object NoMail : Check {
+    override val wire: String get() = "no-mail"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         GmailTrash.openInbox(scope)
         return !GmailTrash.shows(scope, scope.values.marker)

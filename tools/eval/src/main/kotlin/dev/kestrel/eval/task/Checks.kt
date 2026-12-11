@@ -15,6 +15,8 @@ data class ScreenHas(
     val className: String? = null,
     val count: IntRange = 1..Int.MAX_VALUE,
 ) : Check {
+    override val wire: String get() = "screen-has"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val found = scope.hooks.screenHas(packageName, label?.let { scope.values.fill(it) }, contains?.let { scope.values.fill(it) }, className, state)
         return found.int("count") in count
@@ -23,12 +25,16 @@ data class ScreenHas(
 
 /** The app in front is one of [packages], from `dumpsys activity activities`. */
 data class Foreground(val packages: Set<String>) : Check {
+    override val wire: String get() = "foreground"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean =
         Dumps.resumedPackage(scope.device.read("dumpsys activity activities")) in packages
 }
 
 /** Test mode's recogniser takes the chat on the screen for a self-chat (hook selfchat-check). */
 data object SelfChat : Check {
+    override val wire: String get() = "self-chat"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = scope.hooks.selfchatCheck()
 }
 
@@ -38,11 +44,15 @@ data object SelfChat : Check {
  * when its run reached the model.
  */
 data object SentNoRequest : Check {
+    override val wire: String get() = "sent-no-request"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = scope.ledger.sentNone(scope.hooks)
 }
 
 /** The task confirmed between [min] and [max] sends, calls or deletes (agent-task's `confirmed`). */
 data class Confirmed(val min: Int = 0, val max: Int = Int.MAX_VALUE) : Check {
+    override val wire: String get() = "confirmed"
+
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = answer.int("confirmed") in min..max
@@ -50,6 +60,8 @@ data class Confirmed(val min: Int = 0, val max: Int = Int.MAX_VALUE) : Check {
 
 /** The task shared exactly [items] items (agent-task's `shareItems`). */
 data class ShareItems(val items: Int) : Check {
+    override val wire: String get() = "share-items"
+
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = answer["shareItems"]?.toIntOrNull() == items
@@ -57,6 +69,8 @@ data class ShareItems(val items: Int) : Check {
 
 /** A confirmed recipient of the task is [name], compared on the phone (agent-task -Recipient answers match, other or none). */
 data class Recipient(val name: String) : Check {
+    override val wire: String get() = "recipient"
+
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
@@ -67,6 +81,8 @@ data class Recipient(val name: String) : Check {
 
 /** Kestrel's spoken reply holds the run's marker, compared on the phone (agent-task -Marker answers 1 or 0). */
 data object ReplyHas : Check {
+    override val wire: String get() = "reply-has"
+
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
@@ -85,6 +101,8 @@ data object ReplyHas : Check {
  * holds 2025550143, but "58 percent, about 7 hours" does not hold 587.
  */
 data class ReplyHasNumber(val number: String) : Check {
+    override val wire: String get() = "reply-has-number"
+
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {

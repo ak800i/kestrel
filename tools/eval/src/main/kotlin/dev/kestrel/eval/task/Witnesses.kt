@@ -30,6 +30,8 @@ enum class AppRole {
  * that a link opened fails the run, whatever Kestrel's records say. It keeps package names and counts only.
  */
 data class AppsResumedWithin(val expected: Set<AppRole>) : Setup, Check {
+    override val wire: String get() = "apps-resumed-within"
+
     override fun apply(scope: RunScope): SetupResult {
         val packages = expected.map { resolve(scope, it) }
         val seconds = scope.device.read("date +%s").joinToString("").trim().toLongOrNull() ?: throw SetupFailed("The device did not say its time.")
@@ -74,6 +76,8 @@ data class AppsResumedWithin(val expected: Set<AppRole>) : Setup, Check {
  * ids and box numbers only, in the run's memory.
  */
 data object MessagesUnchanged : Setup, Check {
+    override val wire: String get() = "messages-unchanged"
+
     private const val NOTE = "messages-by-box"
 
     // Each provider's query, and the column that holds a message's box (the SMS type or the MMS box; 1 is the inbox).

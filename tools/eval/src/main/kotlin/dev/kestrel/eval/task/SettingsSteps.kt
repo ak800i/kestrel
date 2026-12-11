@@ -55,6 +55,8 @@ data class SettingsValue(val namespace: String, val key: String, val value: Stri
 
 /** The setting holds what the task asked for. */
 data class SettingsIs(val namespace: String, val key: String, val wanted: Wanted) : Check {
+    override val wire: String get() = "settings-is"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = wanted.accepts(scope.setting(namespace, key))
 }
 
@@ -395,6 +397,8 @@ data class UiNightMode(val on: Boolean) : Setup {
 
 /** Dark theme is on, or off. */
 data class NightMode(val on: Boolean) : Check {
+    override val wire: String get() = "night-mode"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = Night.mode(scope) == if (on) "yes" else "no"
 }
 
@@ -448,6 +452,8 @@ data class ManualBrightness(val setting: Int = 200) : Setup {
 
 /** The brightness slider shows [percent] within [tolerance] points, on AOSP's curve with the device's range ([Brightness]). */
 data class BrightnessNear(val percent: Int, val tolerance: Int) : Check {
+    override val wire: String get() = "brightness-near"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val level = scope.setting("system", ManualBrightness.LEVEL).toIntOrNull() ?: return false
         return abs(Brightness.percent(level, Brightness.range(scope.device.read("dumpsys display"))) - percent) <= tolerance
@@ -711,6 +717,8 @@ data object WifiPage : Setup {
  * reached through Settings' own menus can show in `SubSettings`.
  */
 data object WifiPageShown : Check {
+    override val wire: String get() = "wifi-page-shown"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val activity = scope.notes[WifiPage.ACTIVITY] ?: return false
         val dump = scope.device.read("dumpsys activity activities")
@@ -731,6 +739,8 @@ data object BatteryLevel : Setup {
 
 /** Kestrel's reply holds the battery's level read at the setup, or the level now, because it may have changed by one. */
 data object ReplyHasBattery : Check {
+    override val wire: String get() = "reply-has-battery"
+
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {

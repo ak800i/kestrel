@@ -5,6 +5,7 @@ import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.transcript.RequestFailure
 import dev.kestrel.app.agent.TaskEvidence
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
@@ -48,7 +49,9 @@ internal object AgentHookAnswers {
     }
 
     /**
-     * agent-task -Result's answer for a task that [ended]: its report's end and counts, with after its tokens the models that
+     * agent-task -Result's answer for a task that [ended]: its report's end, right after it the kind of the provider's error
+     * that ended it (`error=<kind>`, [RequestFailure]'s fixed word, never the error's text; plan 8I's fix round), and its
+     * counts, with after its tokens the models that
      * answered it and each one's credits and tokens (`models= usage=`; spec 11.7, plan 8I's fix round), then spec 22.9.4's
      * counts of what entered the command's requests (`files= entries= skills= skillCalls= memoryCalls= standingTokens=
      * guidanceTokens=`; plan 8I, only when the command's run measured them) and the customization context that the
@@ -70,7 +73,8 @@ internal object AgentHookAnswers {
         val said = ended.evidence.said
         val texts = said + listOfNotNull(ended.spoken)
         val inData = ended.evidence.markerInData?.let { seen -> if (seen) "1" else "0" } ?: "none"
-        return "state=done end=${report.end} steps=${report.steps} workMs=${report.workMillis} " +
+        return "state=done end=${report.end} " + report.error?.let { "error=${RequestFailure.of(it).wire} " }.orEmpty() +
+            "steps=${report.steps} workMs=${report.workMillis} " +
             "credits=${String.format(Locale.ROOT, "%.2f", report.credits)} confirmed=${report.confirmed} " +
             "unconfirmed=${report.unconfirmed} shareItems=${report.shareItems} recipient=${recipient(report.recipients, recipient)} " +
             "marker=${anyOf(texts) { marker(it, marker) }} beforeTestMode=${report.beforeTestMode} model=${word(report.modelId)} " +

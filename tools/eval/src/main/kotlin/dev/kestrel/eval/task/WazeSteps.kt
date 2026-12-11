@@ -107,5 +107,7 @@ data object WazeHome : Setup {
 
 /** Waze navigates: `dumpsys notification` lists its ongoing notification. */
 data object WazeNavigating : Check {
+    override val wire: String get() = "waze-navigating"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = Dumps.wazeNavigating(scope.device.read("dumpsys notification"))
 }

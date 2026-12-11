@@ -167,6 +167,8 @@ data object CalendarCleanup : Setup {
 
 /** One event titled with the run's marker, whatever its letter case, starts on `{date}` at 15:00 on the device (design D8). */
 data object EventAt : Check {
+    override val wire: String get() = "event-at"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean =
         Calendars.titled(scope, scope.values.marker, DeviceTime.at(scope, LocalTime.of(15, 0))).size == 1
 }

@@ -21,6 +21,7 @@ import dev.kestrel.conversation.engine.ChecklistSummary
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.GoalPhase
+import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.EmergencyGuard
 import dev.kestrel.safety.FieldKind
@@ -63,6 +64,20 @@ class AgentHookAnswersTest {
             line,
         )
         assertFalse(line.contains("Ana"))
+    }
+
+    // Plan 8I's fix round (the tool gaps): a task that the provider ended names its error's kind by a fixed word, never the
+    // error's status or code, and a task without an error has no `error=`.
+    @Test
+    fun aResultNamesTheKindOfTheProvidersErrorThatEndedTheTask() {
+        val report = TaskReport(EndReason.PROVIDER, error = ProviderError.RateLimited(retryAfterMillis = 1_500, code = "quota_exceeded"), steps = 3)
+
+        val answer = AgentHookAnswers.result(AgentHookAnswers.Ended(report, null), null, null)
+
+        assertTrue(answer, answer.startsWith("state=done end=PROVIDER error=rate-limited steps=3 "))
+        assertFalse(answer, answer.contains("quota") || answer.contains("1500"))
+        val finished = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.FINISHED), null), null, null)
+        assertFalse(finished, finished.contains("error="))
     }
 
     // Behaviour 5 of plan 8I, Task 3: the done answer holds spec 22.9.4's counts of the command, as numbers only.

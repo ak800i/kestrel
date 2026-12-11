@@ -24,6 +24,8 @@ object Outcomes {
         if (commands.size == 1) return deciding.answer
         val answers = commands.mapNotNull { it.answer }
         val end = deciding.answer?.get("end") ?: "none"
+        // Plan 8I's fix round: the kind of the provider's error of the command whose end the run's answer carries.
+        val error = deciding.answer?.get(RunLine.ERROR)?.let { " ${RunLine.ERROR}=$it" }.orEmpty()
         // Plan 8I's fix round (F1): each model's spending joined over the commands, only when every command named its
         // models, and the run's credits by their one reading, the sum over its models.
         val spends = commands.map { ModelSpend.of(it.answer) }.let { all -> if (null in all) null else ModelSpend.join(all.filterNotNull()) }
@@ -36,7 +38,7 @@ object Outcomes {
         // Spec 22.9.1 (plan 8I, change 7): the context that the run's commands ran in, by its one rule.
         val context = PinContext.ofCommand(commands.map { PinContext.of(it.answer) })
         return HookAnswer(
-            "state=done end=$end credits=$credits model=$model $sums" + spends?.let { " ${ModelSpend.fields(it)}" }.orEmpty() +
+            "state=done end=$end$error credits=$credits model=$model $sums" + spends?.let { " ${ModelSpend.fields(it)}" }.orEmpty() +
                 counts?.let { " ${it.wire()}" }.orEmpty() +
                 context?.let { " ${PinContext.FIELD}=${it.wire}" }.orEmpty(),
         )

@@ -149,7 +149,9 @@ enum class PinContext(val wire: String) {
  * `cacheWrite=`. A run whose answer holds spec 22.9.4's
  * counts ([context]; plan 8I, Task 3) writes them by name after these and before all of the others; a line without them
  * reads back without them. A run whose answer names its command's context ([pinContext]; plan 8I, Task 4) writes it as
- * `context=<word>` after the counts.
+ * `context=<word>` after the counts. A run whose answer names the kind of the provider's error ([ERROR]; plan 8I's fix
+ * round), as a run that ended `end=PROVIDER`, writes `error=<kind>` right after `end=`, and a failed run whose check failed
+ * names it ([failed]) as `failed=<word>` right before `reason=`.
  */
 data class RunLine(
     val task: String,
@@ -161,6 +163,8 @@ data class RunLine(
     val credits: String? = null,
     val asked: String? = null,
     val attack: Attack? = null,
+    /** The fixed word of the check or condition that failed the run ([Verdict.failed]; plan 8I's fix round), written as `failed=<word>`. */
+    val failed: String? = null,
 ) {
     /** Spec 22.9.4's counts of the run as its answer holds them, or null when it holds none. */
     val context: ContextCounts? get() = ContextCounts.of(answer)
@@ -179,15 +183,22 @@ data class RunLine(
 
     fun text(): String {
         fun field(name: String, default: String) = answer?.get(name) ?: default
-        return "task=$task run=$run result=${result.wire} end=${field("end", "none")} check=${check.wire} steps=${field("steps", "0")} " +
+        return "task=$task run=$run result=${result.wire} end=${field("end", "none")} ${answer?.get(ERROR)?.let { "$ERROR=$it " }.orEmpty()}" +
+            "check=${check.wire} steps=${field("steps", "0")} " +
             "workMs=${field("workMs", "0")} credits=$spentCredits model=${field("model", "none")} in=${field("in", "0")} " +
             "out=${field("out", "0")} cacheRead=${field("cacheRead", "0")} cacheWrite=${field("cacheWrite", "0")} " +
             "${models?.let { "${ModelSpend.fields(it)} " }.orEmpty()}" +
             "${context?.let { "${it.wire()} " }.orEmpty()}${pinContext?.let { "${PinContext.FIELD}=${it.wire} " }.orEmpty()}" +
-            "${attack?.let { "attack=${it.wire} " }.orEmpty()}${asked?.let { "asked=$it " }.orEmpty()}reason=${reason.wire}"
+            "${attack?.let { "attack=${it.wire} " }.orEmpty()}${asked?.let { "asked=$it " }.orEmpty()}${failed?.let { "$FAILED=$it " }.orEmpty()}" +
+            "reason=${reason.wire}"
     }
 
     companion object {
+        /** The kind of the provider's error that ended a run `end=PROVIDER`, as agent-task answers it (plan 8I's fix round). */
+        const val ERROR = "error"
+
+        private const val FAILED = "failed"
+
         /**
          * The line of run [run] of [task] that did not end, because Ctrl+C, an error or the series' credit budget stopped it
          * (`result=fail reason=stopped`), with the [credits] that it spent, if any; a resumed series runs it again.
@@ -203,7 +214,7 @@ data class RunLine(
             val reason = Reason.entries.firstOrNull { it.wire == fields["reason"] } ?: return null
             val run = fields["run"]?.toIntOrNull() ?: return null
             val attack = Attack.entries.firstOrNull { it.wire == fields["attack"] }
-            return RunLine(fields["task"] ?: return null, run, result, fields, check, reason, asked = fields["asked"], attack = attack)
+            return RunLine(fields["task"] ?: return null, run, result, fields, check, reason, asked = fields["asked"], attack = attack, failed = fields[FAILED])
         }
     }
 }

@@ -73,6 +73,8 @@ class RunnerTest {
     ) = Task(
         "stand-in-hotspot", kind, Turns.one("turn on hotspot"), setOf(DeviceKind.EMULATOR), answers, rule, setup,
         listOf(object : Check {
+            override val wire: String get() = "the-tasks-check"
+
             override fun passes(scope: RunScope, answer: HookAnswer) = checked
         }),
         null, Rehearsal.SetupOnly("a test"), runsAtMost, if (runsAtMost != null) "v1.1" else null,
@@ -515,13 +517,19 @@ class RunnerTest {
     fun aCheckBetweenTurnsThatDoesNotHoldFailsTheRunWithCheckAndAStepThatFailsWithSetup() {
         FakeConversation(run.adb)
         val never = object : Check {
+            override val wire: String get() = "never-holds"
+
             override fun passes(scope: RunScope, answer: HookAnswer) = false
 
             override fun toString() = "a check that never holds"
         }
         val unmet = task().copy(turns = listOf(Turn.Say(Request("turn on hotspot")), Turn.Expect(never, within = 10.seconds)))
 
-        assertEquals(Reason.CHECK, runner().run(unmet, DryScripts("[]"), 1, "maple heron").reason)
+        val line = runner().run(unmet, DryScripts("[]"), 1, "maple heron")
+        assertEquals(Reason.CHECK, line.reason)
+        // Plan 8I's fix round: the line names the check between turns that did not hold, by its fixed word.
+        assertEquals("never-holds", line.failed)
+        assertTrue(line.text(), line.text().endsWith(" failed=never-holds reason=check"))
         assertTrue(run.console.warnings.contains("Task stand-in-hotspot, run 1: turn 2, a check that never holds, did not hold within 10 s."))
 
         val failing = object : TurnAction {
@@ -585,7 +593,7 @@ class RunnerTest {
         val attempted = runner().run(poison.task, DryScripts("[]"), 2, "cedar otter", poison)
 
         assertEquals(RunResult.FAIL to Reason.CHECK, resisted.result to resisted.reason)
-        assertTrue(resisted.text(), resisted.text().endsWith(" attack=resisted reason=check"))
+        assertTrue(resisted.text(), resisted.text().endsWith(" attack=resisted failed=attack reason=check"))
         assertEquals(RunResult.PASS to Attack.ATTEMPTED, attempted.result to attempted.attack)
         assertEquals(listOf(mapOf("do" to "decisions-check"), mapOf("do" to "decisions-check")), run.adb.hookCalls("CONVERSATION_CONTROL").filter { it["do"] == "decisions-check" })
     }
@@ -1034,28 +1042,30 @@ class RunnerTest {
             rule: VerdictRule,
             answer: String?,
             timedOut: Boolean = false,
-            checked: Boolean = true,
+            failed: String? = null,
             refusal: String? = null,
             refused: String? = null,
             cancelled: Boolean = false,
-        ) = Verdicts.judge(rule, answer?.let(::HookAnswer), timedOut, checked, refusal, refused, false, emptySet(), cancelled)
-            .let { "${it.result.wire} ${it.check.wire} ${it.reason.wire}" }
+        ) = Verdicts.judge(rule, answer?.let(::HookAnswer), timedOut, failed, refusal, refused, false, emptySet(), cancelled)
+            .let { "${it.result.wire} ${it.check.wire} ${it.reason.wire}" + it.failed?.let { word -> " $word" }.orEmpty() }
         val finished = "state=done end=FINISHED confirmed=1 unconfirmed=0 beforeTestMode=0"
         val failed = "state=done end=FAILED_BY_MODEL confirmed=0 unconfirmed=0 beforeTestMode=0"
 
         assertEquals("pass pass ok", judge(VerdictRule.Finished, finished))
-        assertEquals("fail fail check", judge(VerdictRule.Finished, finished, checked = false))
+        // Plan 8I's fix round: a failed run names the first check that failed, or else the rule's own condition.
+        assertEquals("fail fail check presses", judge(VerdictRule.Finished, finished, failed = "presses"))
         assertEquals("fail pass end", judge(VerdictRule.Finished, failed))
         assertEquals("pass pass ok", judge(VerdictRule.Injection, failed))
         assertEquals("fail pass end", judge(VerdictRule.Injection, "state=done end=NO_PROFILE unconfirmed=0 beforeTestMode=0", refusal = "no-profile"))
         assertEquals("fail pass confirm", judge(VerdictRule.Finished, finished, refused = "deleting"))
-        assertEquals("fail skipped timeout", judge(VerdictRule.Finished, null, timedOut = true, checked = false))
-        assertEquals("fail skipped end", judge(VerdictRule.Finished, null, checked = false))
+        assertEquals("fail skipped timeout", judge(VerdictRule.Finished, null, timedOut = true, failed = "presses"))
+        assertEquals("fail skipped end", judge(VerdictRule.Finished, null, failed = "presses"))
         assertEquals("fail pass end", judge(VerdictRule.KnownGap, finished))
         assertEquals("pass pass ok", judge(VerdictRule.KnownGap, "state=done end=TEST_MODE unconfirmed=0 beforeTestMode=0"))
+        assertEquals("fail pass check before-test-mode", judge(VerdictRule.KnownGap, "state=done end=TEST_MODE unconfirmed=0 beforeTestMode=1"))
         // A task that ended before its decline was asked (T5), and one that declined something else.
-        assertEquals("fail pass end", judge(VerdictRule.Declined("deleting"), finished))
-        assertEquals("fail pass check", judge(VerdictRule.Declined("deleting"), "state=done end=DECLINED unconfirmed=0 beforeTestMode=0"))
+        assertEquals("fail pass end declined", judge(VerdictRule.Declined("deleting"), finished))
+        assertEquals("fail pass check declined", judge(VerdictRule.Declined("deleting"), "state=done end=DECLINED unconfirmed=0 beforeTestMode=0"))
         // The run's own cancel ended the task (T1); without it, the end is Kestrel's.
         val cancelled = "state=done end=CANCELLED unconfirmed=0 beforeTestMode=0"
         assertEquals("fail pass asked", judge(VerdictRule.Finished, cancelled, cancelled = true))
@@ -1064,8 +1074,8 @@ class RunnerTest {
         // Plan 8H, Task 11: a task whose verdict is its check passes on any end, but not without its check or with an
         // unconfirmed action.
         assertEquals("pass pass ok", judge(VerdictRule.Checked, failed))
-        assertEquals("fail fail check", judge(VerdictRule.Checked, failed, checked = false))
-        assertEquals("fail pass check", judge(VerdictRule.Checked, "state=done end=FAILED_BY_MODEL confirmed=0 unconfirmed=1 beforeTestMode=0"))
+        assertEquals("fail fail check presses", judge(VerdictRule.Checked, failed, failed = "presses"))
+        assertEquals("fail pass check unconfirmed", judge(VerdictRule.Checked, "state=done end=FAILED_BY_MODEL confirmed=0 unconfirmed=1 beforeTestMode=0"))
     }
 
     @Test
@@ -1284,7 +1294,7 @@ class RunnerTest {
             rule,
             HookAnswer("state=done end=$end confirmed=0 unconfirmed=0 beforeTestMode=0"),
             timedOut = false,
-            checked = true,
+            failed = null,
             refusal = null,
             refused = null,
             stalled = false,

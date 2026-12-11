@@ -38,6 +38,8 @@ data object HotspotOff : Setup {
 
 /** The hotspot is on: `dumpsys tethering` shows a Wi-Fi interface in TetheredState or LocalHotspotState. */
 data object HotspotOn : Check {
+    override val wire: String get() = "hotspot-on"
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean = Dumps.hotspotOn(scope.device.read("dumpsys tethering"))
 }
 

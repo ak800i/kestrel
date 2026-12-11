@@ -238,7 +238,9 @@
 # a script from agent-script, or live while the device's live session is open. No answer holds screen text, a prompt, a
 # reply or a name:
 #   agent-task -Result -Tag k [-Marker 'words'] [-Recipient 'name'] [-Digits 'digits']
-#                                           state=running, or state=done with the task's end, steps, time, credits, counts
+#                                           state=running, or state=done with the task's end (and error=<kind>, the kind
+#                                           of the provider's error that ended it, a fixed word such as rate-limited or
+#                                           timeout; plan 8I's fix round), steps, time, credits, counts
 #                                           of confirmed and unconfirmed sends, calls and deletes, shared items, whether the
 #                                           confirmed recipient is the name (match, other, none) and whether the spoken
 #                                           reply holds the marker (1 or 0), the decisions that test mode changed from Run,
