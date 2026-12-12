@@ -1315,7 +1315,7 @@ function Invoke-KestrelColdBoot([string]$Serial, [string]$Gpu = $KestrelEmulator
     if ($guard.Kind -ceq 'owner' -and -not $guard.Before.Profiles) {
         throw ("Refusing to cold-boot ${Serial}: Kestrel's profiles could not be read before the boot ($($guard.Before.ProfilesUnread)), " +
             "so the boot could not check that the default profile keeps its ID and its credential (AGENTS.md). Make Kestrel " +
-            'answer scripts\hook.ps1 provider-standin first; for an emulator that does not answer, restart it by hand as docs\testing.md says.')
+            'answer scripts\hook.ps1 provider-standin first; for an emulator that does not answer, close it as docs\testing.md says.')
     }
     $problem = Restart-KestrelEmulator -Serial $Serial -Window $false -Gpu $Gpu
     if ($problem) { throw "The cold boot of $($avd.Name) failed: $problem." }

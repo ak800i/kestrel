@@ -102,7 +102,7 @@ Describe 'The settings helpers' {
             $thrown = { Assert-TestDevice -Serial emulator-5554 } | Should -Throw -PassThru
 
             $watch.Elapsed.TotalSeconds | Should -BeLessThan 30
-            $thrown.Exception.Message | Should -BeLike ("Device emulator-5554 did not answer 'adb shell' within 1 s, 3 times, so it may have frozen. If the emulator does not answer 'adb shell', only the operator closes it, *")
+            $thrown.Exception.Message | Should -BeLike ("Device emulator-5554 did not answer 'adb shell' within 1 s, 3 times, so it may have frozen. If the emulator does not answer 'adb shell', the controller closes it itself: *")
             $KestrelTestDevices.ContainsKey('emulator-5554') | Should -BeFalse
         }
         It 'runs commands only on the device that Assert-TestDevice accepted: <Name>' -ForEach @(
@@ -1428,12 +1428,14 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
         Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly "kestrel-api37's qemu process ended, but adb still listed emulator-5554 1 s after 'adb emu kill', so a start on its port would find it taken"
     }
 
-    It 'leaves the emulator open when sync fails or does not return, and names the operator''s close of an emulator that does not answer' {
+    It 'leaves the emulator open when sync fails or does not return, and names the controller''s own close of an emulator that does not answer' {
         $device.Sync = [pscustomobject]@{ Completed = $true; ExitCode = 1; Output = '' }
-        $advice = "If kestrel-api37 does not answer 'adb shell', only the operator closes it, with & 'adb' -s emulator-5554 emu kill, and an agent stops and reports it. " +
-            "Then wait until its qemu process has ended, start it with scripts\start-emulator.ps1, which always boots it cold, and check & 'adb' -s emulator-5554 shell pm path dev.kestrel " +
-            "(it must name a base.apk), the Google accounts and Kestrel's profile, because that close can lose what Android had not written yet, such as the last install; " +
-            "whether to install Kestrel again with scripts\install.ps1 is the operator's decision"
+        $advice = "If kestrel-api37 does not answer 'adb shell', the controller closes it itself: it checks the AVD's name on the emulator's console " +
+            "(& 'adb' -s emulator-5554 emu avd name), closes it with & 'adb' -s emulator-5554 emu kill alone, waits until its qemu process has ended, " +
+            "and starts it again with scripts\start-emulator.ps1, which boots it cold. Then it checks that & 'adb' -s emulator-5554 shell pm path dev.kestrel " +
+            "names a base.apk, and that the owner's data, Kestrel's profile and the number of Google accounts are as before, because that close can lose " +
+            "what Android had not written yet, such as the last install; it finds the cause and goes on. It stops and reports only when the APK or the " +
+            "owner's data was lost, and never installs Kestrel again itself"
         Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly "'adb shell sync' ended with exit code 1, so kestrel-api37 was not closed, because what Android has not written to its disk yet would be lost. $advice"
 
         $device.Sync = [pscustomobject]@{ Completed = $false; ExitCode = $null; Output = '' }

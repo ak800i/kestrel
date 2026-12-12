@@ -1138,18 +1138,19 @@ function Install-DeviceApk([string]$Serial, [string]$Path) {
 }
 
 # The one exception to closing a test AVD through Stop-KestrelEmulator, as docs\testing.md and AGENTS.md give it: an
-# emulator that does not answer 'adb shell', so that the sync cannot run. Only the operator closes it, with 'emu kill'
-# alone; an agent stops and reports it. That close can lose what Android had not written yet, such as the last install,
-# so the operator checks Kestrel's APK, the Google accounts and Kestrel's profile after the boot, and decides whether to
-# install Kestrel again. $AvdName names the emulator when it is known. Ends without a full stop, as the reasons that hold
-# it do.
+# emulator that does not answer 'adb shell', so that the sync cannot run. By the owner's decision of 12 December 2026, the
+# controller closes it itself, with 'emu kill' alone once the console named the AVD, cold-boots it and checks what the
+# close can lose: Kestrel's APK, the owner's data, Kestrel's profile and the Google accounts. It stops and reports only
+# when the APK or the owner's data was lost, and never installs Kestrel again itself. $AvdName names the emulator when it
+# is known. Ends without a full stop, as the reasons that hold it do.
 function Get-UnansweredEmulatorAdvice([string]$Serial, [string]$AvdName = 'the emulator') {
     $adb = (Get-Adb) -replace "'", "''"
-    "If $AvdName does not answer 'adb shell', only the operator closes it, with & '$adb' -s $Serial emu kill, and an agent " +
-        "stops and reports it. Then wait until its qemu process has ended, start it with scripts\start-emulator.ps1, which always boots it cold, and " +
-        "check & '$adb' -s $Serial shell pm path dev.kestrel (it must name a base.apk), the Google accounts and Kestrel's profile, " +
-        'because that close can lose what Android had not written yet, such as the last install; whether to install Kestrel ' +
-        'again with scripts\install.ps1 is the operator''s decision'
+    "If $AvdName does not answer 'adb shell', the controller closes it itself: it checks the AVD's name on the emulator's console " +
+        "(& '$adb' -s $Serial emu avd name), closes it with & '$adb' -s $Serial emu kill alone, waits until its qemu process has ended, " +
+        "and starts it again with scripts\start-emulator.ps1, which boots it cold. Then it checks that & '$adb' -s $Serial shell pm path dev.kestrel " +
+        "names a base.apk, and that the owner's data, Kestrel's profile and the number of Google accounts are as before, because that close can lose " +
+        'what Android had not written yet, such as the last install; it finds the cause and goes on. It stops and reports only when the APK or the ' +
+        "owner's data was lost, and never installs Kestrel again itself"
 }
 
 # Closes the test AVD on $Serial, such as kestrel-api37: every script closes a test AVD only through this function, and
