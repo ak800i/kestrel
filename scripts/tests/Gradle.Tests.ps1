@@ -110,6 +110,22 @@ Describe 'gradle.ps1' {
         $arguments | Should -Not -Exist
     }
 
+    # CI's build job, 2026-12-12: the workflows called gradle.ps1 with --console=plain, which it passes itself, and Gradle
+    # refused the build with "Multiple arguments were provided for command-line option '--console'" before any compiling.
+    It 'refuses a console option of the caller, <Name>, because it sets Gradle''s console mode itself, and does not start Gradle' -ForEach @(
+        @{ Name = 'the one that it passes itself'; Given = @('check', '--console=plain'); Refused = '--console=plain' }
+        @{ Name = 'another mode'; Given = @('--console=rich', 'check'); Refused = '--console=rich' }
+        @{ Name = 'with its value after it'; Given = @('check', '--console', 'plain'); Refused = '--console' }
+        @{ Name = 'one that a call without a task carries'; Given = @('--console=plain', '--stop'); Refused = '--console=plain' }
+    ) {
+        $run = Invoke-Gradle -Arguments $Given -Serial ''
+
+        $run.Code | Should -Be 1
+        $run.Output | Should -BeExactly ("refused: Refusing the Gradle argument '$Refused'. The scripts set Gradle's console mode themselves, and " +
+            'Gradle refuses a second --console option, even an identical one. Leave it out.')
+        $arguments | Should -Not -Exist
+    }
+
     It 'refuses a device task after the value of an option: <_>' -ForEach @(
         , @(':app:testDebugUnitTest', '--tests', 'dev.kestrel.app.X', 'installDebug')
         , @('--warning-mode', 'all', 'installDebug')
