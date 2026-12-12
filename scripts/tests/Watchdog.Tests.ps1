@@ -7,6 +7,13 @@
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
 
+BeforeDiscovery {
+    . "$PSScriptRoot/WindowsNative.ps1"
+    $WindowsConsole = Get-WindowsNativeSkip -Reason Console
+    $WindowsJobObject = Get-WindowsNativeSkip -Reason JobObject
+    $WindowsWmi = Get-WindowsNativeSkip -Reason Wmi
+}
+
 BeforeAll {
     . "$PSScriptRoot\..\lib\Kestrel.ps1"
     . "$PSScriptRoot\..\lib\FileTime.ps1"
@@ -427,7 +434,7 @@ Describe 'The notices' {
         @(Read-WatchNotices "$log.watch").Count | Should -Be 0
     }
 
-    It 'show the owner''s text on the Windows console only once the watchdog has shown the run''s earlier output, or after the time limit' -Skip:([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    It 'show the owner''s text on the Windows console only once the watchdog has shown the run''s earlier output, or after the time limit' @WindowsConsole {
         $log = Join-Path $TestDrive 'shown.log'
         New-Item -ItemType Directory -Path "$log.watch" -Force | Out-Null
         [IO.File]::WriteAllText($log, 'x' * 100)
@@ -478,7 +485,7 @@ Describe 'The probes' {
         Test-ThreadsSuspended (Get-ThreadStateCounts @()) | Should -BeFalse
     }
 
-    It 'read Windows TCP listeners and processes with a time limit' -Skip:([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    It 'read Windows TCP listeners and processes with a time limit' @WindowsWmi {
         Mock Get-CimInstance { }
         $null = Read-WatchEmulator -Serial 'emulator-5554'
         $null = Get-WatchRunTree ([pscustomobject]@{ Process = [pscustomobject]@{ Id = 1 } })
@@ -492,7 +499,7 @@ Describe 'The watched run''s command' {
     BeforeEach { $testRecord = Start-TestRecord }
     AfterEach { Assert-NothingLeft $testRecord }
 
-    It 'gives the Windows job its parameters as they were bound, and the process the script''s exit code' -Skip:([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    It 'gives the Windows job its parameters as they were bound, and the process the script''s exit code' @WindowsJobObject {
         $echo = New-RunScript @'
 param([string]$Text, [string[]]$List, [switch]$On, [switch]$Off, [int]$Number, [double]$Fraction, [string]$Empty, [string]$Out)
 [IO.File]::WriteAllText($Out, (ConvertTo-Json -Compress -InputObject @{ Text = $Text; List = $List; On = [bool]$On; Off = [bool]$Off; Number = $Number; Fraction = $Fraction; Empty = $Empty; Count = $PSBoundParameters.Count }))
@@ -600,7 +607,7 @@ Describe 'Stop-WatchedRun' {
         $stop.Ended | Should -Be @('adb.exe (4242)')
     }
 }
-Describe 'Watch-Run (Windows job objects)' -Skip:([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+Describe 'Watch-Run (Windows job objects)' @WindowsJobObject {
     BeforeEach {
         $testRecord = Start-TestRecord
         $savedAlert = $env:KESTREL_ALERT_DIR

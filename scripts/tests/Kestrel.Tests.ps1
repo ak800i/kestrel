@@ -8,6 +8,11 @@
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
 
+BeforeDiscovery {
+    . "$PSScriptRoot/WindowsNative.ps1"
+    $WindowsWmi = Get-WindowsNativeSkip -Reason Wmi
+}
+
 Describe 'The settings helpers' {
     BeforeAll {
         # The scripts run with 'Stop', under which Windows PowerShell 5.1 stops at adb's first error line unless the
@@ -1045,7 +1050,7 @@ Describe 'Invoke-TimedProcess' {
     }
 }
 
-Describe 'Start-DetachedProcess (Windows WMI)' -Skip:([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+Describe 'Start-DetachedProcess (Windows WMI)' @WindowsWmi {
     BeforeAll {
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
         # The shell that runs the tests, Windows PowerShell 5.1 or PowerShell 7, stands in for the emulator.
@@ -1132,7 +1137,7 @@ Describe 'Start-EmulatorProcess' {
     }
 }
 
-Describe 'Get-EmulatorProcess (Windows CIM)' -Skip:([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+Describe 'Get-EmulatorProcess (Windows CIM)' @WindowsWmi {
     BeforeAll {
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
         $processes = @(

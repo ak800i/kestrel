@@ -1,7 +1,8 @@
 # Tests and checks Kestrel's PowerShell scripts. It runs the Pester tests in scripts\tests in Windows PowerShell 5.1 and
-# in PowerShell 7, then checks every script with PSScriptAnalyzer and scripts\PSScriptAnalyzerSettings.psd1, and every
-# text file of the repository with the rule for line endings of scripts\lib\TextFiles.ps1, and exits with 1 if anything
-# failed. CI runs it on every push. It needs these modules, installed once for the current user:
+# in PowerShell 7, names the tests that only Windows can run and fails when their list changes without a review
+# (scripts\tests\WindowsNative.psd1), then checks every script with PSScriptAnalyzer and scripts\PSScriptAnalyzerSettings.psd1,
+# and every text file of the repository with the rule for line endings of scripts\lib\TextFiles.ps1, and exits with 1 if
+# anything failed. CI runs it on every push. It needs these modules, installed once for the current user:
 #   in powershell and in pwsh:  Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -SkipPublisherCheck -Force
 # in pwsh:                    Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
 # -Shell powershell or -Shell pwsh runs only that shell's parts, so that CI runs the two shells on runners of their own,
@@ -41,7 +42,17 @@ if ($Part -eq 'Tests') {
         'Pester found no tests.'
         exit 1
     }
-    exit $(if ($result.Result -eq 'Passed') { 0 } else { 1 })
+    # The tests that only Windows can run (tests\WindowsNative.psd1): the summary names the skipped ones, here and in CI's job
+    # summary, and a count that differs from the reviewed one, or a test skipped by no reason, fails the run.
+    . (Join-Path $PSScriptRoot 'tests/WindowsNative.ps1')
+    $summary = @(Format-WindowsNativeSummary -Test $result.Tests)
+    $summary
+    if ($env:GITHUB_STEP_SUMMARY) {
+        [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, ($summary -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+    }
+    $problems = @(Get-WindowsNativeProblem -Test $result.Tests)
+    $problems
+    exit $(if ($result.Result -eq 'Passed' -and $problems.Count -eq 0) { 0 } else { 1 })
 }
 
 if ($Part -eq 'Analysis') {

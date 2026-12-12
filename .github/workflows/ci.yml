@@ -37,7 +37,8 @@ jobs:
             **/build/test-results/
 
   scripts:
-    # Windows-native integration tests stay in both Windows jobs; portable tests also run on Linux.
+    # The tests that only Windows can run (scripts/tests/WindowsNative.psd1 names each reason) run in both Windows jobs and
+    # are skipped on Linux. Each job's summary lists them by name, and the gate fails when their number grows unreviewed.
     name: scripts (${{ matrix.os }}, ${{ matrix.shell }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
