@@ -18,7 +18,7 @@ jobs:
       - uses: ./.github/actions/setup-android
       - name: Unit tests, Android lint, ktlint, the device tests' build and the privacy audit
         shell: pwsh
-        run: ./scripts/gradle.ps1 :build-logic:convention:check :repositories:check check kestrelAudit --console=plain
+        run: ./scripts/gradle.ps1 :build-logic:convention:check :repositories:check check kestrelAudit
       - name: Stop build daemons
         if: always()
         shell: pwsh

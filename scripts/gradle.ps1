@@ -1,4 +1,6 @@
-# Runs the Gradle wrapper with Android Studio's JDK and the shared Android SDK, for builds and checks on this computer.
+# Runs the Gradle wrapper with the JDK and the Android SDK that Get-KestrelToolchain finds (scripts\lib\Host.ps1: JAVA_HOME
+# and ANDROID_HOME first, and on the owner's PC Android Studio's JDK and the shared SDK), for builds and checks.
+# It passes --console=plain itself, so a caller gives no --console: Gradle refuses a second one.
 # It builds the repository that it belongs to, whatever the current folder is (Invoke-RepositoryGradle in
 # scripts\lib\Repository.ps1).
 # It refuses every task that can install, uninstall or run tests on a device, also by an abbreviated name, with or
