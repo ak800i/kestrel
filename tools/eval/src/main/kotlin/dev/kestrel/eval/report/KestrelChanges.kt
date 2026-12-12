@@ -48,6 +48,15 @@ fun interface BuildRule {
     }
 }
 
+/** What [KestrelChanges.keeping] found for a decision's kept series. */
+sealed interface Keeping {
+    /** The installs keep the series: the kept series' [earlier] build, the [newer] build of every other, and the [shipped] paths in which their commits differ. */
+    data class Kept(val earlier: KestrelBuild, val newer: KestrelBuild, val shipped: List<String>) : Keeping
+
+    /** The installs do not keep the series, and [reason] says why. */
+    data class Refused(val reason: String) : Keeping
+}
+
 /**
  * Change 11's rule (plan 8I): results of two installs of Kestrel describe the build that ships only when the installs'
  * commits differ in no path that the shipped Kestrel contains, that is only in the debug-only paths (the `kestrel-neutral`
@@ -71,42 +80,46 @@ class KestrelChanges(
         if (decision == null || decision.kept.isNotEmpty()) BuildRule.ONE_INSTALL else accepting(decision.ledgerId)
 
     /**
-     * Why the series' [installs] (each series' folders and compare's re-runs, in order) do not keep [decision]'s series, or
-     * null when they do: every series ran on one install; the poisoned-file series, whose fixtures and pass rule the fix
-     * round changed, on the newer install, and so every series that the decision does not name; every series that it names
-     * on one earlier install, whose commit is an ancestor of the newer's and neither built with changes; and the two
-     * series of each savings pair on one install, because their savings compare their runs.
+     * Whether the series' [installs] (each series' folders and compare's re-runs, in order) keep [decision]'s series: every
+     * series ran on one install; the poisoned-file series, whose fixtures and pass rule the fix round changed, on the newer
+     * install, and so every series that the decision does not name; every series that it names on one earlier install,
+     * whose commit is an ancestor of the newer's and neither built with changes; and the two series of each savings pair on
+     * one install, because their savings compare their runs. The claim that every shipped change between the two builds
+     * only records more, and so changes no decision of the kept series, is the controller's decision in plan 8I's amendment
+     * of 2026-12-11: this rule does not check it. It lists the shipped paths in which the two commits differ
+     * ([Keeping.Kept.shipped]), which `results.json` records, so that the claim can be checked against them.
      */
-    fun keeping(decision: BuildDecision, installs: Map<SeriesName, List<KestrelBuild?>>): String? {
+    fun keeping(decision: BuildDecision, installs: Map<SeriesName, List<KestrelBuild?>>): Keeping {
         require(decision.kept.isNotEmpty()) { "Only a decision that keeps series keeps them." }
+        fun refused(why: String) = Keeping.Refused(why)
         val builds = SeriesName.entries.associateWith { name ->
             val all = installs[name].orEmpty()
-            if (all.isEmpty() || null in all) return "a folder of the series ${name.wire} names no Kestrel install, so nothing shows which build it ran on"
+            if (all.isEmpty() || null in all) return refused("a folder of the series ${name.wire} names no Kestrel install, so nothing shows which build it ran on")
             val first = all.first()!!
-            all.firstOrNull { !first.sameInstall(it) }?.let { return "the series ${name.wire} ran on two installs of Kestrel (${first.label}; ${it.label}), and each series is one install" }
+            all.firstOrNull { !first.sameInstall(it) }?.let { return refused("the series ${name.wire} ran on two installs of Kestrel (${first.label}; ${it.label}), and each series is one install") }
             first
         }
-        if (SeriesName.POISON in decision.kept) return "the decision ${decision.ledgerId} keeps the poisoned-file series, which must run on the newer build"
+        if (SeriesName.POISON in decision.kept) return refused("the decision ${decision.ledgerId} keeps the poisoned-file series, which must run on the newer build")
         val newer = builds.getValue(SeriesName.POISON)
         for ((name, build) in builds) {
             val kept = name in decision.kept
-            if (kept && build.sameInstall(newer)) return "the decision ${decision.ledgerId} keeps ${name.wire} from the earlier build, and it ran on the newer build (${newer.label})"
-            if (!kept && !build.sameInstall(newer)) return "the series ${name.wire} ran on an earlier build (${build.label}), and the decision ${decision.ledgerId} does not keep it"
+            if (kept && build.sameInstall(newer)) return refused("the decision ${decision.ledgerId} keeps ${name.wire} from the earlier build, and it ran on the newer build (${newer.label})")
+            if (!kept && !build.sameInstall(newer)) return refused("the series ${name.wire} ran on an earlier build (${build.label}), and the decision ${decision.ledgerId} does not keep it")
         }
         val earlier = builds.getValue(decision.kept.first())
-        decision.kept.map(builds::getValue).firstOrNull { !it.sameInstall(earlier) }?.let { return "the kept series ran on two earlier builds (${earlier.label}; ${it.label})" }
+        decision.kept.map(builds::getValue).firstOrNull { !it.sameInstall(earlier) }?.let { return refused("the kept series ran on two earlier builds (${earlier.label}; ${it.label})") }
         for ((none, assist) in SeriesName.SAVINGS) {
-            if (!builds.getValue(none).sameInstall(builds.getValue(assist))) return "the savings pair ${none.wire} and ${assist.wire} ran on two builds, and its savings compare their runs"
+            if (!builds.getValue(none).sameInstall(builds.getValue(assist))) return refused("the savings pair ${none.wire} and ${assist.wire} ran on two builds, and its savings compare their runs")
         }
         val from = earlier.commit
         val to = newer.commit
         return when {
-            from == null || to == null -> "a build names no commit, so nothing shows that the earlier build comes before the newer"
-            earlier.dirty == true || newer.dirty == true -> "a Kestrel install was built with changes that can change its runs (${earlier.label}; ${newer.label})"
+            from == null || to == null -> refused("a build names no commit, so nothing shows that the earlier build comes before the newer")
+            earlier.dirty == true || newer.dirty == true -> refused("a Kestrel install was built with changes that can change its runs (${earlier.label}; ${newer.label})")
             else -> when (ancestor(from, to)) {
-                null -> "git could not tell whether $from comes before $to"
-                false -> "the earlier build's commit $from is no ancestor of the newer build's $to"
-                true -> null
+                null -> refused("git could not tell whether $from comes before $to")
+                false -> refused("the earlier build's commit $from is no ancestor of the newer build's $to")
+                true -> shipped(from, to)?.let { Keeping.Kept(earlier, newer, it) } ?: refused("git could not list the shipped paths in which $from and $to differ")
             }
         }
     }

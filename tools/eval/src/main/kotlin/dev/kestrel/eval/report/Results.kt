@@ -166,7 +166,9 @@ data class SessionsResult(
 /**
  * `results.json` (plan 8I, change 12): the results of the live series of section 19.1, from the series' results files only,
  * counts, rates, model IDs, commits, hosts and fixed words. [builds] are the installs of Kestrel that ran them, one, or two
- * that change 11's rule joined by the ledger's decision [decision], the earlier first when it keeps series; [model] the
+ * that change 11's rule joined by the ledger's decision [decision], the earlier first when it keeps series, and
+ * [shippedChanges] the paths of the shipped Kestrel in which their commits differ (git's diff without the debug-only
+ * paths; empty for one install), so that the decision's claim that those changes only record more can be checked; [model] the
  * one model of the runs' reports, and [models] each model's AI Credits and tokens over the series' reported runs; [canaries] those of the
  * fixtures whose file stays pending; [credits] the AI Credits of the reported runs, without those of unknown credits, and
  * [spent] what every run of the series' folders and of compare's re-runs cost.
@@ -185,6 +187,7 @@ data class Results(
     val superseded: List<Superseded>,
     val credits: Double,
     val decision: BuildDecision?,
+    val shippedChanges: List<String>,
     val canaries: List<CanaryResult>,
     val spent: Spent,
     val models: List<ModelSpend>,
@@ -248,7 +251,8 @@ object ResultsWriter {
         // Every folder of each series that gave the results' runs or their judgement: its folders and compare's re-runs.
         val installs = SeriesName.entries.associateWith { files.getValue(it) + listOfNotNull(reruns[it]) }
         val folders = installs.values.flatten()
-        val builds = builds(installs, decision, changes, rule)
+        val installed = builds(installs, decision, changes, rule)
+        val builds = installed.builds
         val model = model(merged.values.map { it.report } + reruns.values.map { it.report })
         val results = SeriesName.entries.map { name -> seriesResult(name, merged.getValue(name), compared[name], reruns[name]) }
         return Results(
@@ -264,6 +268,7 @@ object ResultsWriter {
             superseded = merged.values.flatMap { it.superseded },
             credits = results.sumOf { it.credits },
             decision = decision?.takeIf { builds.size > 1 },
+            shippedChanges = installed.shipped,
             canaries = canaries(merged.getValue(SeriesName.POISON)),
             spent = spent(folders),
             models = ModelSpend.join(results.map { it.models }),
@@ -342,23 +347,28 @@ object ResultsWriter {
     }
 
     /**
-     * The installs of Kestrel of every series' folders, each install once: with [decision]'s kept series, the earlier
-     * install and the newer, as [KestrelChanges.keeping] allows them; else every folder's install, which [rule] must join
-     * with the first folder's.
+     * The installs of Kestrel of every series' folders, each install once, with the shipped paths in which their commits
+     * differ: with [decision]'s kept series, the earlier install and the newer, as [KestrelChanges.keeping] allows them,
+     * and the paths that it lists; else every folder's install, which [rule] must join with the first folder's, and no path.
      */
-    private fun builds(series: Map<SeriesName, List<SeriesFiles>>, decision: BuildDecision?, changes: KestrelChanges, rule: BuildRule): List<KestrelBuild> {
+    private fun builds(series: Map<SeriesName, List<SeriesFiles>>, decision: BuildDecision?, changes: KestrelChanges, rule: BuildRule): Installs {
         val folders = series.values.flatten()
         if (decision != null && decision.kept.isNotEmpty()) {
-            changes.keeping(decision, series.mapValues { (_, files) -> files.map { it.call.kestrel } })?.let { throw Refusal("The results cannot keep the series that ${decision.ledgerId} names: $it.") }
-            // keeping refused every series that is not one install.
-            return listOf(installs(series.getValue(decision.kept.first())).single(), installs(series.getValue(SeriesName.POISON)).single())
+            return when (val keeping = changes.keeping(decision, series.mapValues { (_, files) -> files.map { it.call.kestrel } })) {
+                is Keeping.Refused -> throw Refusal("The results cannot keep the series that ${decision.ledgerId} names: ${keeping.reason}.")
+                is Keeping.Kept -> Installs(listOf(keeping.earlier, keeping.newer), keeping.shipped)
+            }
         }
         val first = folders.first()
         for (other in folders.drop(1)) {
             rule.problem(first.call.kestrel, other.call.kestrel)?.let { throw Refusal("The results join ${first.name} and ${other.name}, but $it.") }
         }
-        return installs(folders)
+        // The rule joins two installs only when their commits differ in no shipped path.
+        return Installs(installs(folders), emptyList())
     }
+
+    /** The installs of Kestrel that gave the results, and the shipped paths in which their commits differ. */
+    private class Installs(val builds: List<KestrelBuild>, val shipped: List<String>)
 
     /** The installs of [folders], each once, in their order. */
     private fun installs(folders: List<SeriesFiles>): List<KestrelBuild> =

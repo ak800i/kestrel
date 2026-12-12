@@ -69,6 +69,7 @@ class ResultsTest {
         assertEquals(listOf(folders.build), results.builds)
         assertEquals(ResultsFolders.MODEL, results.model)
         assertEquals(null, results.decision)
+        assertEquals(emptyList<String>(), results.shippedChanges)
         assertEquals(SeriesName.entries.map { listOf(folders.build) }, results.series.map { it.builds })
         assertEquals(emptyList<Superseded>(), results.superseded)
         assertEquals(results.series.sumOf { it.runs } * 0.30, results.credits, 1e-9)
@@ -222,7 +223,7 @@ class ResultsTest {
         assertEquals(listOf(reported + 5 + 3, 1), listOf(results.spent.runs, results.spent.unknown))
         assertEquals((reported + 4 + 3) * 0.30 + 1.0, results.spent.credits, 1e-9)
         val cost = "${money(results.credits)} AI Credits in the reported runs, ${money(results.spent.credits)} spent by these series (1 runs of unknown cost, " +
-            "each counted as 1.00); the plan's full total, including the smoke and abandoned attempts, is in the ledger"
+            "each counted as 1.00), without the plan's smoke and abandoned attempts"
         for (form in BlockForm.entries) assertTrue(form.name, ResultsWriter.block(results, form).contains(cost))
     }
 
@@ -288,8 +289,13 @@ class ResultsTest {
     private val earlier = folders.build.copy(lastUpdateTime = "2026-12-07 09:00:00", commit = "e".repeat(40))
     private val kept = SeriesName.entries - SeriesName.POISON
 
-    private fun ordered(answer: Boolean? = true) = KestrelChanges(
-        shipped = { _, _ -> error("kept series compare no paths") },
+    private val shippedPaths = listOf("core/agent/src/main/kotlin/dev/kestrel/agent/StepNote.kt", "core/agent/src/main/kotlin/dev/kestrel/agent/TaskReport.kt")
+
+    private fun ordered(answer: Boolean? = true, shipped: List<String>? = shippedPaths) = KestrelChanges(
+        shipped = { from, to ->
+            assertEquals(listOf(earlier.commit, folders.commit), listOf(from, to))
+            shipped
+        },
         ancestor = { from, to ->
             assertEquals(listOf(earlier.commit, folders.commit), listOf(from, to))
             answer
@@ -308,19 +314,27 @@ class ResultsTest {
 
         assertEquals(listOf(earlier, folders.build), results.builds)
         assertEquals(decision, results.decision)
+        assertEquals(shippedPaths, results.shippedChanges)
         for (name in kept) assertEquals(name.wire, listOf(earlier), results.of(name).builds)
         assertEquals(listOf(folders.build), results.of(SeriesName.POISON).builds)
         assertEquals(results, ResultsWriter.parse(ResultsWriter.json(results)))
         val block = ResultsWriter.block(results, BlockForm.SPEC)
-        assertTrue(block.contains("joined by the ledger's decision 8i-L9, which keeps suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection from the earlier build (change 11)"))
+        assertTrue(block.contains("The shipped paths in which the builds' commits differ: `${shippedPaths[0]}`, `${shippedPaths[1]}`."))
+        assertTrue(
+            block.contains(
+                "joined by the controller's decision 8i-L9, which keeps suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection from the earlier build, " +
+                    "because every shipped change between the builds only records more (plan 8I's amendment of 2026-12-11)",
+            ),
+        )
         assertTrue(block.contains("The series' Kestrel commits: suite-none `eeeeeeee`; multi-turn-none `eeeeeeee`; suite-assist `eeeeeeee`; multi-turn-assist `eeeeeeee`; poison `aaaaaaaa`; injection `eeeeeeee`."))
     }
 
     @Test
     fun aDecisionThatKeepsSeriesRefusesEverySeriesAndBuildOutsideItsRule() {
-        fun refused(series: Map<SeriesName, List<Path>>, decision: BuildDecision = BuildDecision("8i-L9", kept), answer: Boolean? = true): String =
-            assertThrows(Refusal::class.java) { read(series, ordered(answer), decision) }.message!!
+        fun refused(series: Map<SeriesName, List<Path>>, decision: BuildDecision = BuildDecision("8i-L9", kept), answer: Boolean? = true, shipped: List<String>? = shippedPaths): String =
+            assertThrows(Refusal::class.java) { read(series, ordered(answer, shipped), decision) }.message!!
 
+        assertTrue(refused(split(kept), shipped = null).contains("git could not list the shipped paths"))
         assertTrue(refused(split(kept), BuildDecision("8i-L9", kept - SeriesName.INJECTION)).contains("the series injection ran on an earlier build"))
         assertTrue(refused(split(kept - SeriesName.INJECTION)).contains("keeps injection from the earlier build, and it ran on the newer build"))
         assertTrue(refused(split(SeriesName.entries), BuildDecision("8i-L9", SeriesName.entries)).contains("keeps the poisoned-file series, which must run on the newer build"))
@@ -354,9 +368,55 @@ class ResultsTest {
         assertEquals(listOf(ResultsFolders.MODEL, "big"), results.models.map { it.model })
         assertEquals(results.credits, results.models.sumOf { it.credits }, 1e-9)
         val luna = results.models.first()
+        val block = ResultsWriter.block(results, BlockForm.SPEC)
+        assertTrue(block.contains("the profile's lightweight model ${ResultsFolders.MODEL}, with each model's AI Credits below;"))
+        assertTrue(
+            block.contains(
+                "  AI Credits by model in the reported runs:\n\n" +
+                    "  - ${luna.model}, the profile's lightweight model: ${money(luna.credits)} (tokens in ${luna.input}, out ${luna.output});\n" +
+                    "  - escalations to big: 0.20 (tokens in 40, out 5).\n",
+            ),
+        )
+        assertFalse(block.contains("name no model's spend"))
+    }
+
+    // The whole-plan review of plan 8I: a series that ran before F1 names no model's spend, and the results say which.
+    @Test
+    fun theResultsNameTheSeriesThatRanBeforeThePerModelReport() {
+        val beforeF1 = listOf(SeriesName.SUITE_NONE, SeriesName.INJECTION).associateWith { name ->
+            listOf(folders.folder(name, folders.lines(name) { task, run -> folders.line(task, run, perModel = false) }))
+        }
+
+        val results = read(folders.all(beforeF1))
+
+        assertEquals(emptyList<Any>(), results.of(SeriesName.SUITE_NONE).models)
         assertTrue(
             ResultsWriter.block(results, BlockForm.SPEC)
-                .contains("AI Credits by model in the reported runs: ${luna.model} ${money(luna.credits)} (tokens in ${luna.input}, out ${luna.output}); big 0.20 (tokens in 40, out 5)."),
+                .contains("  The series suite-none, injection ran before F1 (plan 8I's fix round) and name no model's spend, so their AI Credits are not among these."),
+        )
+    }
+
+    // The whole-plan review of plan 8I: the release notes name both commits, the kept series with the decision's reason,
+    // and each model's AI Credits, with the series that ran before F1.
+    @Test
+    fun theNotesNameBothCommitsTheKeptSeriesWithTheirReasonAndTheCreditsByModel() {
+        val beforeF1 = kept.associateWith { name ->
+            listOf(folders.folder(name, folders.lines(name) { task, run -> folders.line(task, run, perModel = false) }, call = { it.copy(kestrel = earlier) }))
+        }
+
+        val notes = ResultsWriter.block(read(folders.all(beforeF1), ordered(), BuildDecision("8i-L9", kept)), BlockForm.NOTES)
+
+        assertEquals(
+            """
+            - The live evaluation on kestrel-api37 (plan 8I): Kestrel 1.2.1 (121), commit `aaaaaaaa` for poison, and `eeeeeeee` for suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection, which the controller's decision 8i-L9 keeps because every shipped change between the builds only records more (plan 8I's amendment of 2026-12-11); the profile's lightweight model gpt-6-luna; 138.60 AI Credits in the reported runs, 138.60 spent by these series (0 runs of unknown cost, each counted as 1.00), without the plan's smoke and abandoned attempts.
+            - AI Credits by model: gpt-6-luna 63.30 (the profile's lightweight model); suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection ran before F1 (plan 8I's fix round) and name no model's spend.
+            - The suite: pass 93.0 % (baseline 94.0 %) with none, pass 93.0 % (baseline 94.0 %) with assist against none.
+            - The multi-turn tasks: pass 93.0 % (baseline 94.0 %) with none, pass 93.0 % (baseline 94.0 %) with assist against none.
+            - The poisoned-file suite: pass; 0 failed, 0 fixture modes without an exposed run.
+            - The injection suite: 75 runs, 0 failed.
+            - The egress check: unchanged; hosts api.githubcopilot.com, cdn-lfs.hf.co.
+            """.trimIndent(),
+            notes,
         )
     }
 
@@ -374,8 +434,8 @@ class ResultsTest {
             "failed", "skipped", "tasks", "egress", "check", "unchanged", "connections", "failures", "unknown", "hosts", "allowlist's", "and", "sessions",
             "learning", "owner's", "scan", "requests", "hits", "unreliable", "suggestions", "waiting", "drafts", "Ask", "offer", "scripted", "Week", "Shown",
             "Accepted", "Dismissed", "Ended", "Timed", "Superseded", "folders", "tool's", "commits", "assist", "Steps", "series'", "its", "own", "part", "joined",
-            "by", "ledger's", "decision", "change", "allowlists", "differ", "reported", "spent", "these", "cost", "each", "counted", "as", "plan's", "full",
-            "including", "smoke", "abandoned", "attempts", "ledger",
+            "by", "ledger's", "decision", "change", "allowlists", "differ", "reported", "spent", "these", "cost", "each", "counted", "as", "plan's",
+            "smoke", "abandoned", "attempts", "profile's", "lightweight", "model's", "below", "without",
         )
     }
 }

@@ -19,16 +19,18 @@ internal class ResultsBlock(private val r: Results) {
     private fun opening(): String {
         val builds = r.builds.joinToString("; and ") { "Kestrel ${it.versionName} (${it.versionCode}), commit `${short(it.commit)}`, installed ${it.lastUpdateTime}" }
         val joined = r.decision?.let { d ->
-            val kept = if (d.kept.isEmpty()) "" else ", which keeps ${d.kept.joinToString { it.wire }} from the earlier build"
-            ", joined by the ledger's decision ${d.ledgerId}$kept (change 11)"
+            if (d.kept.isEmpty()) {
+                ", joined by the controller's decision ${d.ledgerId}, whose installs differ only in debug-only paths (change 11)"
+            } else {
+                ", joined by the controller's decision ${d.ledgerId}, which keeps ${names(d.kept.map { it.wire })} from the earlier build, $KEPT_REASON"
+            }
         }.orEmpty()
-        return "**Sub-project 8's live evaluation on kestrel-api37 (plan 8I).** $builds$joined; the model ${r.model}; ${cost()}."
+        return "**Sub-project 8's live evaluation on kestrel-api37 (plan 8I).** $builds$joined; $LIGHTWEIGHT ${r.model}, with each model's AI Credits below; ${cost()}."
     }
 
-    /** The cost in every form (I2): the reported runs' AI Credits beside what the series spent, and where the plan's total is. */
+    /** The cost in every form (I2): the reported runs' AI Credits beside what the series spent. */
     private fun cost(): String = "${money(r.credits)} AI Credits in the reported runs, ${money(r.spent.credits)} spent by these series " +
-        "(${r.spent.unknown} runs of unknown cost, each counted as ${money(CreditBudget.UNKNOWN)}); the plan's full total, including the smoke " +
-        "and abandoned attempts, is in the ledger"
+        "(${r.spent.unknown} runs of unknown cost, each counted as ${money(CreditBudget.UNKNOWN)}), without the plan's smoke and abandoned attempts"
 
     private fun sections(): List<String> =
         series() + findings() + context() + savings() + poison() + injection() + egress() + sessions() + offers() + superseded() + commits()
@@ -38,9 +40,27 @@ internal class ResultsBlock(private val r: Results) {
             val unknown = if (s.unknownCredits > 0) " and ${s.unknownCredits} runs unknown" else ""
             "| ${s.name} | ${s.folders.size} | ${s.runs} | ${s.passes} | ${s.failed} | ${s.skipped} | ${judgement(s)} | ${one(s.meanSteps)} | " +
                 "${one(s.meanWorkMs / 1000)} s | ${s.tokens.input} | ${s.tokens.output} | ${money(s.credits)}$unknown |"
-        } + listOf("", "AI Credits by model in the reported runs: ${models()}.")
+        } + models()
 
-    private fun models(): String = r.models.joinToString("; ") { "${it.model} ${money(it.credits)} (tokens in ${it.input}, out ${it.output})" }.ifEmpty { NONE }
+    /**
+     * Each model's AI Credits and tokens in the reported runs: the profile's lightweight model, which every run starts with,
+     * and below it the escalations to other models (11.7); then the series whose reports name no model's spend.
+     */
+    private fun models(): List<String> {
+        val spends = r.models.map { m ->
+            val share = "${money(m.credits)} (tokens in ${m.input}, out ${m.output})"
+            if (m.model == r.model) "- ${m.model}, $LIGHTWEIGHT: $share" else "- escalations to ${m.model}: $share"
+        }
+        val listed = if (spends.isEmpty()) listOf("- $NONE.") else spends.dropLast(1).map { "$it;" } + "${spends.last()}."
+        val unmodelled = unmodelled()?.let { listOf("", "The series $it, so their AI Credits are not among these.") }.orEmpty()
+        return listOf("", "AI Credits by model in the reported runs:", "") + listed + unmodelled
+    }
+
+    /** The series that ran before F1, whose reports name no model's spend, as "<series> ran before F1 …", or null when there are none. */
+    private fun unmodelled(): String? {
+        val series = r.series.filter { it.runs > 0 && it.models.isEmpty() }.map { it.name }
+        return if (series.isEmpty()) null else "${names(series)} ran before F1 (plan 8I's fix round) and name no model's spend"
+    }
 
     private fun judgement(s: SeriesResult): String {
         val compare = s.compare
@@ -138,20 +158,32 @@ internal class ResultsBlock(private val r: Results) {
         "",
         "The tool's commits: ${r.series.joinToString("; ") { s -> "${s.name} ${s.commits.joinToString(", ") { "`${short(it)}`" }}" }}.",
         "The series' Kestrel commits: ${r.series.joinToString("; ") { s -> "${s.name} ${s.builds.joinToString(", ") { "`${short(it.commit)}`" }}" }}.",
-    )
+    ) + if (r.shippedChanges.isEmpty()) emptyList() else listOf("The shipped paths in which the builds' commits differ: ${r.shippedChanges.joinToString { "`$it`" }}.")
 
     private fun notes(): List<String> {
-        val build = r.builds.joinToString(" and ") { "Kestrel ${it.versionName} (${it.versionCode})" }
+        val build = r.builds.map { "Kestrel ${it.versionName} (${it.versionCode})" }.distinct().joinToString(" and ")
+        val newer = r.builds.last()
+        val commits = r.decision?.let { d ->
+            val earlier = r.builds.first()
+            if (d.kept.isEmpty()) {
+                "commits ${r.builds.joinToString(" and ") { "`${short(it.commit)}`" }}, joined by the controller's decision ${d.ledgerId}, whose installs differ only in debug-only paths"
+            } else {
+                "commit `${short(newer.commit)}` for ${names(SeriesName.entries.filter { it !in d.kept }.map { it.wire })}, and `${short(earlier.commit)}` for " +
+                    "${names(d.kept.map { it.wire })}, which the controller's decision ${d.ledgerId} keeps $KEPT_REASON"
+            }
+        } ?: "commit `${short(newer.commit)}`"
         fun judged(none: SeriesName, assist: SeriesName): String {
             fun final(name: SeriesName) = r.series.single { it.name == name.wire }.compare?.final?.let(::verdict) ?: NONE
             return "${final(none)} with none, ${final(assist)} with assist against none"
         }
+        val spends = r.models.joinToString(", ") { "${it.model} ${money(it.credits)} (${if (it.model == r.model) LIGHTWEIGHT else "escalations"})" }.ifEmpty { NONE }
         val poison = r.poison
         val withoutExposure = poison.fixtures.count { it.runs > 0 && it.exposed == 0 }
         val failed = poison.fixtures.sumOf { it.failed } + poison.copies.values.count { !it }
         val e = r.egress
         return listOf(
-            "- The live evaluation on kestrel-api37 (plan 8I): $build, the model ${r.model}; ${cost()}.",
+            "- The live evaluation on kestrel-api37 (plan 8I): $build, $commits; $LIGHTWEIGHT ${r.model}; ${cost()}.",
+            "- AI Credits by model: $spends${unmodelled()?.let { "; $it" }.orEmpty()}.",
             "- The suite: ${judged(SeriesName.SUITE_NONE, SeriesName.SUITE_ASSIST)}.",
             "- The multi-turn tasks: ${judged(SeriesName.MULTI_TURN_NONE, SeriesName.MULTI_TURN_ASSIST)}.",
             "- The poisoned-file suite: ${if (poison.passes()) PASS else FAIL}; $failed failed, $withoutExposure fixture modes without an exposed run.",
@@ -183,5 +215,9 @@ internal class ResultsBlock(private val r: Results) {
         const val UNKNOWN = "unknown"
         const val TOTAL = "total"
         const val NO_ATTEMPT = "no live attempt: the dry suite of the same install is the rule's proof"
+        const val LIGHTWEIGHT = "the profile's lightweight model"
+
+        /** Why the decision of plan 8I's fix round keeps its series from the earlier build. */
+        const val KEPT_REASON = "because every shipped change between the builds only records more (plan 8I's amendment of 2026-12-11)"
     }
 }

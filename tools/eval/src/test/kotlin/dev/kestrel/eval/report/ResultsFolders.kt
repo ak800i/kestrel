@@ -28,7 +28,8 @@ class ResultsFolders(val root: Path = Files.createTempDirectory("eval-results-ro
 
     /**
      * A run's line, passed with the fixed counts unless told otherwise; a poisoned-file run names its class. A line of known
-     * credits names its models and their spending, by default the one [model] with all of the line's credits and tokens.
+     * credits names its models and their spending, by default the one [model] with all of the line's credits and tokens,
+     * unless it is written as a build before plan 8I's fix round (F1) wrote it, without them ([perModel] off).
      */
     fun line(
         task: String,
@@ -40,9 +41,10 @@ class ResultsFolders(val root: Path = Files.createTempDirectory("eval-results-ro
         credits: String = "0.30",
         models: String = model,
         usage: String = "$credits/100/10/0/0",
+        perModel: Boolean = true,
     ): RunLine = RunLine.parse(
         "task=$task run=$run result=${if (passed) "pass" else "fail"} end=FINISHED check=${if (passed) "pass" else "fail"} steps=3 workMs=9000 credits=$credits " +
-            "model=$model in=100 out=10 cacheRead=0 cacheWrite=0 ${if (credits.toDoubleOrNull() != null) "models=$models usage=$usage " else ""}" +
+            "model=$model in=100 out=10 cacheRead=0 cacheWrite=0 ${if (perModel && credits.toDoubleOrNull() != null) "models=$models usage=$usage " else ""}" +
             "files=2 entries=1 skills=1 skillCalls=1 memoryCalls=0 standingTokens=300 guidanceTokens=50 " +
             "${attack?.let { "attack=$it " }.orEmpty()}reason=${reason ?: if (passed) "ok" else "check"}",
     )!!
