@@ -70,8 +70,10 @@ including a KVM runner proposal; never bypass a device guard to get a run.
 ## Gate and handoff
 
 Run `scripts/gradle.ps1 :build-logic:convention:check :repositories:check check
-kestrelAudit --console=plain`, `scripts/test-scripts.ps1`, and finally
-`scripts/gradle.ps1 --stop`. Use focused Pester runs while implementing and the
+kestrelAudit`, `scripts/test-scripts.ps1`, and finally
+`scripts/gradle.ps1 --stop`. The wrapper sets Gradle's console mode itself and
+refuses a caller's `--console` option (`Assert-NoGradleConsoleArgument`), so
+never pass one. Use focused Pester runs while implementing and the
 full supported script gate before commits. A network or SDK failure is a
 blocker, not a successful build. Retain full Windows coverage in CI.
 
@@ -80,3 +82,6 @@ and cleanup; redact before logging or truncation; no real owner values in
 tests or reports. Make small coherent commits and open a pull request reporting
 Linux support, red/green evidence, remaining Windows-only mechanisms, and
 environment limitations. Do not merge it or change release files.
+
+Next step: [cloud device suites on a KVM runner](2026-12-12-cloud-device-suites.md),
+only after release 1.2.1 is made and this pull request is merged.

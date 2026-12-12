@@ -78,16 +78,17 @@ an ordinary child process for a detached emulator. Windows named-mutex contentio
 release and abandonment are also exercised by the portable test harness on Linux,
 but that alone does not prove an entire device run safe.
 
-A follow-up device port should run on an isolated Linux GitHub Actions runner with
-readable/writable `/dev/kvm`, at least 6 available CPUs and enough memory for the
-4096 MB AVD, SwiftShader and the build beside it (start with a 16 GiB or larger runner
-and measure). Verify cgroup as well as host limits. Port the native mechanisms behind
-their existing functions, prove bounded cancellation and parent-death cleanup without
-an unsynced emulator stop, and retain all current health, capacity and data guards
-before enabling a device job. Use only the clean `kestrel-api37b`, x86_64 API 37,
-6 guest CPUs, SwiftShader, disabled crash reporting and cold starts without snapshots;
-select suites from [the existing clean/owner registry](#the-test-avds), not a new list.
-KVM alone is not sufficient, and this change adds no device workflow.
+The device port is planned in [the cloud device suites plan](superpowers/plans/2026-12-12-cloud-device-suites.md): a
+dispatch-only workflow on a GitHub-hosted `ubuntu-24.04` runner, which has `/dev/kvm` once a udev rule opens it, with the
+emulator started by `reactivecircus/android-emulator-runner`. A standard runner of a public repository has 4 CPUs and
+16 GB, not the 6 guest CPUs that the test AVDs use, so the plan measures whether each suite is reliable there (3, 4 and 6
+CPUs, repeated) before any result counts, and records the outcome as a named host class of one AVD rule, shared with
+`scripts\lib\test-avds.json`, never as an inferred value. It ports the native mechanisms behind their existing
+functions, proves bounded cancellation and parent-death cleanup without an unsynced emulator stop, and retains all
+current health, capacity and data guards before any device job is enabled. Only a clean AVD, the equivalent of
+`kestrel-api37b`, runs there: x86_64 API 37, SwiftShader, disabled crash reporting and cold starts without snapshots;
+the suites come from [the existing clean/owner registry](#the-test-avds), not a new list. KVM alone is not sufficient,
+nothing of it is implemented before release 1.2.1, and this change adds no device workflow.
 
 The owner's `kestrel-api37`, live provider/evaluation runs, A71 USB sessions, local
 keys and private corpus, and release device steps stay on the owner's PC. No cloud

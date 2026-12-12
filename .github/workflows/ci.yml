@@ -1,6 +1,9 @@
 name: CI
 
+# A dispatch runs the same jobs on any branch, for a run that the cloud agent cannot get from a push: a pull request run
+# of its push waits for the owner's approval.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
