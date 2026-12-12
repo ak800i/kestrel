@@ -395,13 +395,17 @@ Describe 'The memory of the update from 1.1.x' {
         @(Split-UpgradeInputText '').Count | Should -Be 0
     }
 
-    It 'has the memory of 1.1.x to make for 1.2.0 and later only' {
-        Test-UpgradeMemoryScenario -From '1.1.0' -To '1.2.0' | Should -BeTrue
-        Test-UpgradeMemoryScenario -From '1.1.3' -To '1.3.0' | Should -BeTrue
-        Test-UpgradeMemoryScenario -From '1.0.0' -To '1.1.0' | Should -BeFalse
-        Test-UpgradeMemoryScenario -From '1.1.0' -To '1.1.1' | Should -BeFalse
-        Test-UpgradeMemoryScenario -From '1.2.0' -To '1.2.1' | Should -BeFalse
-        Test-UpgradeMemoryScenario -From '1.1.0-rc.1' -To '1.2.0' | Should -BeFalse
+    It 'makes the memory of 1.1.x for 1.2.0 and later, the customizations of 1.2.x for a later release, and nothing else' {
+        Get-UpgradeScenario -From '1.1.0' -To '1.2.0' | Should -BeExactly 'memory'
+        Get-UpgradeScenario -From '1.1.3' -To '1.3.0' | Should -BeExactly 'memory'
+        Get-UpgradeScenario -From '1.2.0' -To '1.2.1' | Should -BeExactly 'customizations'
+        Get-UpgradeScenario -From '1.2.1' -To '1.3.0' | Should -BeExactly 'customizations'
+        Get-UpgradeScenario -From '1.0.0' -To '1.1.0' | Should -BeNullOrEmpty
+        Get-UpgradeScenario -From '1.1.0' -To '1.1.1' | Should -BeNullOrEmpty
+        Get-UpgradeScenario -From '1.2.1' -To '1.2.0' | Should -BeNullOrEmpty
+        Get-UpgradeScenario -From '1.2.0' -To '1.2.0' | Should -BeNullOrEmpty
+        Get-UpgradeScenario -From '1.3.0' -To '1.4.0' | Should -BeNullOrEmpty
+        Get-UpgradeScenario -From '1.1.0-rc.1' -To '1.2.0' | Should -BeNullOrEmpty
     }
 
     It 'reads the old Memory page''s fact, alias, active and waiting route notes and routine from its scrolled screens' {
@@ -434,10 +438,14 @@ Describe 'The memory of the update from 1.1.x' {
         $log = "<hierarchy><node text=""$sentence"" bounds=""[0,0][9,9]"" /><node text=""Kestrel started."" bounds=""[0,0][9,9]"" /></hierarchy>"
         $read = Get-UpgradeConversionLog $log
         $read.Sentences | Should -Be 1
+        $read.Moved | Should -Be 1
         $read.Failed | Should -BeFalse
         $failed = Get-UpgradeConversionLog $log.Replace('Kestrel started.', 'Kestrel could not read the routines saved before 1.2.0. It keeps them and tries again at its next start.')
         $failed.Failed | Should -BeTrue
-        (Get-UpgradeConversionLog $log.Replace('1 routine.', '0 routines.')).Sentences | Should -Be 0
+        $other = Get-UpgradeConversionLog $log.Replace('1 routine.', '0 routines.')
+        $other.Sentences | Should -Be 0
+        $other.Moved | Should -Be 1
+        (Get-UpgradeConversionLog '<hierarchy><node text="Kestrel started." bounds="[0,0][9,9]" /></hierarchy>').Moved | Should -Be 0
     }
 
     It 'reads the Customizations screen''s converted items and the folder line with no folder' {
@@ -446,29 +454,33 @@ Describe 'The memory of the update from 1.1.x' {
         $instructions = "<hierarchy>$folder<node text=""instructions/apps/dev.kestrel.testapp.instructions.md"" bounds=""[0,0][9,9]"" /></hierarchy>"
         $skills = "<hierarchy>$folder<node text=""upgrade-views"" bounds=""[0,0][9,9]"" /></hierarchy>"
 
-        $read = Get-UpgradeCustomizations -Memory @($memory) -Instructions @($instructions) -Skills @($skills)
+        $read = Get-UpgradeCustomizations -Scenario memory -Memory @($memory) -Instructions @($instructions) -Skills @($skills)
         foreach ($name in 'Facts', 'AppInstructions', 'Routine', 'NoFolder') { $read.$name | Should -BeTrue -Because $name }
-        (Get-UpgradeCustomizations -Memory @($memory.Replace($folder, '<node text="Kestrel&apos;s folder is ready." bounds="[0,0][9,9]" />')) -Instructions @($instructions) -Skills @($skills)).NoFolder | Should -BeFalse
-        (Get-UpgradeCustomizations -Memory @($memory.Replace('Kept only', 'Kept')) -Instructions @($instructions) -Skills @($skills)).Facts | Should -BeFalse
-        (Get-UpgradeCustomizations -Memory @($memory) -Instructions @($instructions) -Skills @($skills.Replace('upgrade-views', 'other'))).Routine | Should -BeFalse
+        (Get-UpgradeCustomizations -Scenario memory -Memory @($memory.Replace($folder, '<node text="Kestrel&apos;s folder is ready." bounds="[0,0][9,9]" />')) -Instructions @($instructions) -Skills @($skills)).NoFolder | Should -BeFalse
+        (Get-UpgradeCustomizations -Scenario memory -Memory @($memory.Replace('Kept only', 'Kept')) -Instructions @($instructions) -Skills @($skills)).Facts | Should -BeFalse
+        (Get-UpgradeCustomizations -Scenario memory -Memory @($memory) -Instructions @($instructions) -Skills @($skills.Replace('upgrade-views', 'other'))).Routine | Should -BeFalse
+        (Get-UpgradeCustomizations -Scenario customizations -Memory @($memory) -Instructions @($instructions) -Skills @($skills)).Facts | Should -BeFalse
     }
 
     It 'names everything that the new release shows wrong of the converted memory' {
-        $log = [pscustomobject]@{ Sentences = 1; Failed = $false }
+        $log = [pscustomobject]@{ Sentences = 1; Moved = 1; Failed = $false }
         $screen = [pscustomobject]@{ Facts = $true; AppInstructions = $true; Routine = $true; NoFolder = $true }
         $guidance = [pscustomobject]@{ Routes = $true; Alias = $true; Fact = $true }
         $kept = [pscustomobject]@{ Conversion = $log; Restarted = $log; Customizations = $screen; Guidance = $guidance; Replayed = $true; ReplayRequests = 0 }
-        @(Get-UpgradeNewMemoryChange $kept).Count | Should -Be 0
+        @(Get-UpgradeNewMemoryChange $kept -Scenario memory).Count | Should -Be 0
 
-        $twice = [pscustomobject]@{ Sentences = 2; Failed = $false }
+        $twice = [pscustomobject]@{ Sentences = 2; Moved = 2; Failed = $false }
         $lost = [pscustomobject]@{ Conversion = $log; Restarted = $twice; Customizations = $screen; Guidance = [pscustomobject]@{ Routes = $false; Alias = $true; Fact = $true }; Replayed = $false; ReplayRequests = 3 }
-        @(Get-UpgradeNewMemoryChange $lost) | Should -Be @(
+        @(Get-UpgradeNewMemoryChange $lost -Scenario memory) | Should -Be @(
             'conversion: after a second start the activity log holds 2 entries of the conversion, not 1'
             'guidance: the first request of the task that names the fixture app holds no line of its routes'
             'routine: its phrasing did not replay it to the Views page'
             'routine: its replay sent 3 requests to the model')
         $silent = [pscustomobject]@{ Conversion = $log; Restarted = $log; Customizations = $screen; Guidance = $null; Replayed = $true; ReplayRequests = 0 }
-        @(Get-UpgradeNewMemoryChange $silent) | Should -Be @('guidance: the task that names the fixture app, the alias and the fact sent no request')
+        @(Get-UpgradeNewMemoryChange $silent -Scenario memory) | Should -Be @('guidance: the task that names the fixture app, the alias and the fact sent no request')
+        $another = [pscustomobject]@{ Sentences = 1; Moved = 2; Failed = $false }
+        @(Get-UpgradeNewMemoryChange ([pscustomobject]@{ Conversion = $another; Restarted = $log; Customizations = $screen; Guidance = $guidance; Replayed = $true; ReplayRequests = 0 }) -Scenario memory) |
+            Should -Be @('conversion: the activity log holds 2 entries of a conversion, not 1')
     }
 
     It 'finds the last field of a label, below cards whose fields have the same label' {
@@ -532,5 +544,92 @@ Describe 'The memory of the update from 1.1.x' {
         Wait-UpgradeValue { $reads.Add(1); $reads.Count } { param($now) $now -gt 5 } 0 | Should -Be 1
         $moving = [System.Collections.Generic.List[int]]::new()
         Wait-UpgradeStablePlace { $moving.Add(1); [pscustomobject]@{ X = $moving.Count; Y = 0 } } 0 -PauseMilliseconds 1 | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'The customizations of the update from 1.2.x' {
+    BeforeAll {
+        # A node of a 'uiautomator dump' with the text $Text.
+        function New-TextNode([string]$Text) { '<node text="' + [System.Security.SecurityElement]::Escape($Text) + '" bounds="[0,0][9,9]" />' }
+        $folder = New-TextNode 'Kestrel has no folder yet.'
+        $entries = @(Get-UpgradeMemoryFileEntries)
+        $memory = "<hierarchy>$folder$(($entries | ForEach-Object { New-TextNode $_.Shown }) -join '')</hierarchy>"
+        $instructions = "<hierarchy>$folder$(New-TextNode 'instructions/apps/dev.kestrel.testapp.instructions.md')</hierarchy>"
+        $skills = "<hierarchy>$folder$(New-TextNode 'upgrade-views')</hierarchy>"
+    }
+
+    It 'types the memory file''s alias and a long fact with an = on one line each, which the Memory tab shows in their written form' {
+        $entries.Count | Should -Be 2
+        $alias, $fact = $entries
+        $alias.Typed | Should -BeExactly 'mom -> contact Upgrade Mom'
+        $alias.Shown | Should -BeExactly "mom $([char]0x2192) contact Upgrade Mom"
+        $fact.Typed | Should -BeExactly $fact.Shown
+        $fact.Shown | Should -Match '^upgrade note = "upgradefactstart colour = blue, .+ upgradefactend"$'
+        $fact.Shown.Length | Should -BeGreaterThan 500
+        $fact.Shown.Length | Should -BeLessOrEqual 1000
+        foreach ($line in Get-UpgradeMemoryFileLines) { { ConvertTo-DeviceInputText $line } | Should -Not -Throw }
+        @(Get-UpgradeMemoryFileLines) | Should -Be @("- $($alias.Typed)", "- $($fact.Typed)")
+        $marks = Get-UpgradeGuidanceMarks "$UpgradeTestAliasKey = Upgrade Mom`n$($fact.Shown)"
+        $marks.Alias | Should -BeTrue
+        $marks.Fact | Should -BeTrue
+    }
+
+    It 'reads the Customizations screen''s memory file entries, app instructions, routine and the folder line with no folder' {
+        $read = Get-UpgradeCustomizations -Scenario customizations -Memory @($memory) -Instructions @($instructions) -Skills @($skills)
+        foreach ($name in 'Facts', 'AppInstructions', 'Routine', 'NoFolder') { $read.$name | Should -BeTrue -Because $name }
+        foreach ($entry in $entries) {
+            (Get-UpgradeCustomizations -Scenario customizations -Memory @($memory.Replace((New-TextNode $entry.Shown), '')) -Instructions @($instructions) -Skills @($skills)).Facts | Should -BeFalse
+        }
+        (Get-UpgradeCustomizations -Scenario memory -Memory @($memory) -Instructions @($instructions) -Skills @($skills)).Facts | Should -BeFalse
+    }
+
+    It 'finds the Review tab by its count, and the route suggestion of the fixture app with the route line that both runs proposed' {
+        $tab = "<hierarchy>$(New-TextNode 'Memory')$(New-TextNode 'Review (2)')</hierarchy>"
+        Find-UpgradeReviewTab $tab | Should -BeExactly 'Review (2)'
+        Find-UpgradeReviewTab "<hierarchy>$(New-TextNode 'Review')$(New-TextNode 'Review (x)')</hierarchy>" | Should -BeNullOrEmpty
+        Find-UpgradeReviewTab 'not xml' | Should -BeNullOrEmpty
+
+        $route = Get-UpgradeRoute 'Remember me'
+        $question = "Should I add this line under ""Routes"" in Kestrel fixtures's instructions? - $route"
+        Test-UpgradeRouteSuggestion "<hierarchy>$(New-TextNode $question)$(New-TextNode 'Accept')</hierarchy>" | Should -BeTrue
+        Test-UpgradeRouteSuggestion "<hierarchy>$(New-TextNode "$question (version 1.0, en-US)")</hierarchy>" | Should -BeTrue
+        Test-UpgradeRouteSuggestion "<hierarchy>$(New-TextNode "$question $([char]0x2192) back")</hierarchy>" | Should -BeFalse
+        Test-UpgradeRouteSuggestion "<hierarchy>$(New-TextNode $question.Replace($route, (Get-UpgradeRoute 'Remember me' -Waiting)))</hierarchy>" | Should -BeFalse
+        Test-UpgradeRouteSuggestion "<hierarchy>$(New-TextNode 'Should I save this as a skill?')</hierarchy>" | Should -BeFalse
+        Test-UpgradeRouteSuggestion 'not xml' | Should -BeFalse
+    }
+
+    It 'names everything that the old release does not show of the customizations that the test made, and another recording' {
+        $screen = [pscustomobject]@{ Facts = $true; AppInstructions = $true; Routine = $true; NoFolder = $true }
+        $made = [pscustomobject]@{ Customizations = $screen; RecordedSteps = @('open_app', 'tap') }
+        @(Get-UpgradeOldCustomizationsChange $made).Count | Should -Be 0
+        $missing = [pscustomobject]@{
+            Customizations = [pscustomobject]@{ Facts = $false; AppInstructions = $false; Routine = $true; NoFolder = $false }
+            RecordedSteps = @('open_app')
+        }
+        @(Get-UpgradeOldCustomizationsChange $missing) | Should -Be @(
+            'customizations: the old release''s Memory tab does not show the memory file''s entries that the test saved'
+            'customizations: the old release''s Instructions tab does not show the fixture app''s instructions file of the accepted route'
+            'customizations: the old release''s folder line does not say that Kestrel has no folder'
+            'routine: the old release recorded its steps as open_app, not open_app, tap')
+    }
+
+    It 'names everything that the new release shows wrong of the customizations, a conversion among them' {
+        $none = [pscustomobject]@{ Sentences = 0; Moved = 0; Failed = $false }
+        $screen = [pscustomobject]@{ Facts = $true; AppInstructions = $true; Routine = $true; NoFolder = $true }
+        $guidance = [pscustomobject]@{ Routes = $true; Alias = $true; Fact = $true }
+        $kept = [pscustomobject]@{ Conversion = $none; Restarted = $none; Customizations = $screen; Guidance = $guidance; Replayed = $true; ReplayRequests = 0 }
+        @(Get-UpgradeNewMemoryChange $kept -Scenario customizations).Count | Should -Be 0
+
+        $moved = [pscustomobject]@{ Sentences = 0; Moved = 1; Failed = $true }
+        $lost = [pscustomobject]@{
+            Conversion = $moved; Restarted = $moved; Guidance = $guidance; Replayed = $true; ReplayRequests = 0
+            Customizations = [pscustomobject]@{ Facts = $false; AppInstructions = $true; Routine = $true; NoFolder = $true }
+        }
+        @(Get-UpgradeNewMemoryChange $lost -Scenario customizations) | Should -Be @(
+            'conversion: the activity log holds 1 entries of a conversion, not 0'
+            'conversion: the activity log says that a part of the memory did not move'
+            'conversion: after a second start the activity log holds 1 entries of a conversion, not 0'
+            'customizations: the Memory tab does not show the memory file''s entries that the test saved')
     }
 }

@@ -102,6 +102,26 @@ function Get-UpgradeFactLines {
     @("upgradefactstart colour = blue, $filler", "the second line, $filler upgradefactend")
 }
 
+# The customizations that the test makes in a 1.2.x release, which a later release keeps as they are (design spec, 18.8's
+# plan R4): a memory file of the Customizations screen (Get-UpgradeMemoryFileName) with the alias and a fact of one line
+# with an '=', which the memory's one entry rule (EntryText, spec 22.3.5) writes as a JSON string; the route line of the
+# two verified runs, which the old release suggests and the test accepts; and the routine that "Save that as" saves.
+function Get-UpgradeMemoryFileName { 'upgrade' }
+
+# The memory file's two entries: as the test types them in Kestrel's editor (Typed: the alias with the ASCII arrow '->',
+# which adb can type, and the fact with its value quoted), and as the Memory tab shows them in their one written form
+# (Shown: the alias with the arrow U+2192). The fact's value starts and ends with the words that Get-UpgradeGuidanceMarks
+# finds, and the written entry stays within an entry's 1,000 characters.
+function Get-UpgradeMemoryFileEntries {
+    $filler = (1..20 | ForEach-Object { "part $_ of the long fact" }) -join ', '
+    $fact = "$UpgradeTestFactKey = ""upgradefactstart colour = blue, $filler upgradefactend"""
+    [pscustomobject]@{ Typed = "$UpgradeTestAliasKey -> $UpgradeTestAliasValue"; Shown = "$UpgradeTestAliasKey $([char]0x2192) $UpgradeTestAliasValue" }
+    [pscustomobject]@{ Typed = $fact; Shown = $fact }
+}
+
+# The memory file's text as the test types it into the editor, one line per entry.
+function Get-UpgradeMemoryFileLines { Get-UpgradeMemoryFileEntries | ForEach-Object { "- $($_.Typed)" } }
+
 # The route notes that the stub proposes in finish, by the label of the fixture's control that the observation showed: the
 # active one, which both runs propose, and the waiting one, which only the first run proposes.
 function Get-UpgradeRoute([string]$Label, [switch]$Waiting) {
@@ -625,6 +645,21 @@ function Get-UpgradeScrollSwipe([string]$Dump) {
     @("$x", "$($box.Top + [int][math]::Floor($height * 0.8))", "$x", "$($box.Top + [int][math]::Floor($height * 0.2))")
 }
 
+# The text of the Customizations screen's Review tab in a 'uiautomator dump', which names the number of what waits there
+# ('Review (2)'); $null when the dump shows no such tab, or is not XML. Like Find-UpgradeField, it only searches the dump.
+function Find-UpgradeReviewTab([string]$Dump) {
+    @(Get-UiDumpNodes @($Dump) | ForEach-Object { $_.GetAttribute('text') } | Where-Object { $_ -cmatch '^Review \(\d+\)$' }) | Select-Object -First 1
+}
+
+# Whether a 'uiautomator dump' shows the suggestion of the route line that both runs of the fixture task proposed, the
+# active route (Get-UpgradeRoute), in the question that its card shows (MemoryTexts.suggestion of a route): the question,
+# then the line that Accept writes, '- <route>', with the app's version and the phone's language after it in brackets
+# when the route has them. A dump can hold the owner's notifications, so this only searches it and never prints it.
+function Test-UpgradeRouteSuggestion([string]$Dump) {
+    $pattern = '^Should I add this line under "Routes" in .+\? - ' + [regex]::Escape((Get-UpgradeRoute $UpgradeTestTapLabel)) + '( \([^()]*\))?$'
+    @(Get-UiDumpNodes @($Dump) | Where-Object { $_.GetAttribute('text') -cmatch $pattern }).Count -gt 0
+}
+
 # Whether 'dumpsys window windows' ($WindowDump, its lines) lists the window of the old release's question card, which
 # 1.1.0's QuestionCard names "Kestrel question" (CARD_TITLE). The card is an accessibility overlay, which 'uiautomator
 # dump' leaves out of the screen's description, so its window shows that the routine offer waits for its answer.
@@ -691,13 +726,19 @@ function Get-UpgradeDataChange($Before, $After) {
     }
 }
 
-# Whether the test has the memory of the old release $From to make for the new release $To (version names): 1.1.x's
-# memory, which 1.2.0 and every later release convert at their first start.
-function Test-UpgradeMemoryScenario([string]$From, [string]$To) {
+# The data that the test makes in the old release $From for the new release $To (version names), by the old release's
+# version: 'memory', 1.1.x's memory, which 1.2.0 and every later release convert at their first start (plan R3); or
+# 'customizations', 1.2.x's customizations, which every later release keeps as they are (plan R4). $null for any other
+# pair, and when $To is not newer than $From: a release that follows another version first teaches the test the data of
+# that version.
+function Get-UpgradeScenario([string]$From, [string]$To) {
     $parse = { param($Name) if ($Name -match '^(\d+)\.(\d+)\.(\d+)$') { [version]$Name } else { $null } }
     $old = & $parse $From
     $new = & $parse $To
-    $null -ne $old -and $null -ne $new -and $old.Major -eq 1 -and $old.Minor -eq 1 -and $new -ge [version]'1.2.0'
+    if ($null -eq $old -or $null -eq $new -or $new -le $old -or $old.Major -ne 1) { return $null }
+    if ($old.Minor -eq 1 -and $new -ge [version]'1.2.0') { return 'memory' }
+    if ($old.Minor -eq 2) { return 'customizations' }
+    $null
 }
 
 # The nodes of several 'uiautomator dump's of one scrolled page, as XML nodes; a dump that is not XML gives none.
@@ -750,25 +791,33 @@ function Get-UpgradeOldMemory([string[]]$Dumps, [string[]]$RecordedSteps) {
 }
 
 # What the new release's activity log, in a dump of its page, shows of the conversion: how many entries are exactly its
-# sentence for the test's memory (Get-UpgradeConversionSentence), and whether an entry says that a part of the memory
-# saved before 1.2.0 did not move (ConversionStart.failed and .unreadable).
+# sentence for the test's memory (Sentences, Get-UpgradeConversionSentence), how many are a conversion's sentence of any
+# counts (Moved, ConversionStart.sentence), and whether an entry says that a part of the memory saved before 1.2.0 did not
+# move (ConversionStart.failed and .unreadable).
 function Get-UpgradeConversionLog([string]$Dump) {
-    $nodes = @(Get-UiDumpNodes @($Dump))
+    $texts = @(Get-UiDumpNodes @($Dump) | ForEach-Object { $_.GetAttribute('text') })
     [pscustomobject]@{
-        Sentences = @($nodes | Where-Object { $_.GetAttribute('text') -ceq (Get-UpgradeConversionSentence) }).Count
-        Failed = @($nodes | Where-Object { $_.GetAttribute('text') -match '^Kestrel could not (move|read) the .* saved before 1\.2\.0' }).Count -gt 0
+        Sentences = @($texts | Where-Object { $_ -ceq (Get-UpgradeConversionSentence) }).Count
+        Moved = @($texts | Where-Object { $_.StartsWith('Kestrel moved its memory into its store of customizations: ', [System.StringComparison]::Ordinal) }).Count
+        Failed = @($texts | Where-Object { $_ -match '^Kestrel could not (move|read) the .* saved before 1\.2\.0' }).Count -gt 0
     }
 }
 
-# What the new release's Customizations screen shows of the converted memory, from the dumps of its tabs: the Memory
-# tab's facts saved before 1.2.0 with the private mark (Facts), the fixture app's instructions file on the Instructions
-# tab (AppInstructions), the routine's skill folder on the Skills tab (Routine), and the folder's line with no folder
-# (NoFolder).
-function Get-UpgradeCustomizations([string[]]$Memory, [string[]]$Instructions, [string[]]$Skills) {
+# What the Customizations screen shows of the test's memory and customizations, from the dumps of its tabs, by the
+# scenario (Get-UpgradeScenario): the Memory tab's facts (Facts), for 'memory' those saved before 1.2.0 with the private
+# mark, and for 'customizations' the memory file's entries in their written form (Get-UpgradeMemoryFileEntries); the
+# fixture app's instructions file on the Instructions tab (AppInstructions), the routine's skill folder on the Skills tab
+# (Routine), and the folder's line with no folder (NoFolder).
+function Get-UpgradeCustomizations([ValidateSet('memory', 'customizations')][string]$Scenario, [string[]]$Memory, [string[]]$Instructions, [string[]]$Skills) {
     $texts = { param($Dumps) @(Get-UiDumpNodes $Dumps | ForEach-Object { $_.GetAttribute('text') } | Where-Object { $_ }) }
     $memory = & $texts $Memory
+    $facts = if ($Scenario -eq 'memory') {
+        ($memory -ccontains 'Saved before 1.2.0') -and @($memory | Where-Object { $_.Contains("Kept only in Kestrel's encrypted store.") }).Count -gt 0
+    } else {
+        @(Get-UpgradeMemoryFileEntries | Where-Object { $memory -cnotcontains $_.Shown }).Count -eq 0
+    }
     [pscustomobject]@{
-        Facts = ($memory -ccontains 'Saved before 1.2.0') -and @($memory | Where-Object { $_.Contains("Kept only in Kestrel's encrypted store.") }).Count -gt 0
+        Facts = $facts
         AppInstructions = @(& $texts $Instructions | Where-Object { $_.Contains("instructions/apps/$UpgradeTestFixturePackage.instructions.md") }).Count -gt 0
         Routine = @(& $texts $Skills | Where-Object { $_.Contains((Get-UpgradeSkillName)) }).Count -gt 0
         NoFolder = $memory -ccontains 'Kestrel has no folder yet.'
@@ -784,8 +833,26 @@ function Get-UpgradeOldMemoryChange($Before) {
     foreach ($name in 'Fact', 'Alias', 'ActiveRoute', 'WaitingRoute', 'Routine') {
         if (-not $Before.$name) { "memory: the old release's Memory page does not show the $($name.ToLowerInvariant()) that the test made" }
     }
-    if ((@($Before.RecordedSteps) -join ',') -cne ($UpgradeTestRoutineSteps -join ',')) {
-        "routine: the old release recorded its steps as $(@($Before.RecordedSteps) -join ', '), not $($UpgradeTestRoutineSteps -join ', ')"
+    Get-UpgradeRecordingChange $Before.RecordedSteps
+}
+
+# A message for each of the test's customizations that the old release's Customizations screen does not show ($Before:
+# Customizations, Get-UpgradeCustomizations of 'customizations'), and for a routine whose recorded steps (RecordedSteps)
+# are not $UpgradeTestRoutineSteps.
+function Get-UpgradeOldCustomizationsChange($Before) {
+    $screen = $Before.Customizations
+    if (-not $screen.Facts) { "customizations: the old release's Memory tab does not show the memory file's entries that the test saved" }
+    if (-not $screen.AppInstructions) { "customizations: the old release's Instructions tab does not show the fixture app's instructions file of the accepted route" }
+    if (-not $screen.Routine) { "customizations: the old release's Skills tab does not show the routine's skill" }
+    if (-not $screen.NoFolder) { "customizations: the old release's folder line does not say that Kestrel has no folder" }
+    Get-UpgradeRecordingChange $Before.RecordedSteps
+}
+
+# A message when the tools of the steps that the old release recorded for the routine, as its model request listed them
+# (Get-UpgradeRecordedSteps), are not $UpgradeTestRoutineSteps.
+function Get-UpgradeRecordingChange([string[]]$RecordedSteps) {
+    if ((@($RecordedSteps) -join ',') -cne ($UpgradeTestRoutineSteps -join ',')) {
+        "routine: the old release recorded its steps as $(@($RecordedSteps) -join ', '), not $($UpgradeTestRoutineSteps -join ', ')"
     }
 }
 
@@ -793,17 +860,27 @@ function Get-UpgradeOldMemoryChange($Before) {
 # line names the component) is the test's entry, which lands on the Views page ($UpgradeTestFixtureEntry).
 function Test-UpgradeFixtureEntry([string[]]$Resolved) { "$(@($Resolved | Where-Object { $_.Trim() }) | Select-Object -Last 1)".Trim() -ceq $UpgradeTestFixtureEntry }
 
-# A message for each thing that the new release shows wrong of the converted memory ($After): Conversion and Restarted
-# (Get-UpgradeConversionLog after the first start and after a second one), Customizations (Get-UpgradeCustomizations),
-# Guidance (the stub's record of the first request of the task that names the app, the alias and the fact), Replayed
-# (whether the routine's phrasing brought up the fixture's Views page and the transcript's sentence of the routine's run)
-# and ReplayRequests (the chat requests during it).
-function Get-UpgradeNewMemoryChange($After) {
-    if ($After.Conversion.Sentences -ne 1) { "conversion: the activity log holds $($After.Conversion.Sentences) entries '$(Get-UpgradeConversionSentence)', not 1" }
+# A message for each thing that the new release shows wrong of the test's memory or customizations ($After), by the
+# scenario (Get-UpgradeScenario): Conversion and Restarted (Get-UpgradeConversionLog after the first start and after a
+# second one: for 'memory' the one conversion of the test's memory, and for 'customizations' none, because the
+# customizations of 1.2.x are in the store already), Customizations (Get-UpgradeCustomizations), Guidance (the stub's record
+# of the first request of the task that names the app, the alias and the fact), Replayed (whether the routine's phrasing
+# brought up the fixture's Views page and the transcript's sentence of the routine's run) and ReplayRequests (the chat
+# requests during it).
+function Get-UpgradeNewMemoryChange($After, [Parameter(Mandatory = $true)][ValidateSet('memory', 'customizations')][string]$Scenario) {
+    if ($Scenario -eq 'memory') {
+        if ($After.Conversion.Sentences -ne 1) { "conversion: the activity log holds $($After.Conversion.Sentences) entries '$(Get-UpgradeConversionSentence)', not 1" }
+        elseif ($After.Conversion.Moved -ne 1) { "conversion: the activity log holds $($After.Conversion.Moved) entries of a conversion, not 1" }
+    } elseif ($After.Conversion.Moved -ne 0) { "conversion: the activity log holds $($After.Conversion.Moved) entries of a conversion, not 0" }
     if ($After.Conversion.Failed -or $After.Restarted.Failed) { 'conversion: the activity log says that a part of the memory did not move' }
-    if ($After.Restarted.Sentences -ne 1) { "conversion: after a second start the activity log holds $($After.Restarted.Sentences) entries of the conversion, not 1" }
+    if ($Scenario -eq 'memory') {
+        if ($After.Restarted.Sentences -ne 1) { "conversion: after a second start the activity log holds $($After.Restarted.Sentences) entries of the conversion, not 1" }
+    } elseif ($After.Restarted.Moved -ne 0) { "conversion: after a second start the activity log holds $($After.Restarted.Moved) entries of a conversion, not 0" }
     $screen = $After.Customizations
-    if (-not $screen.Facts) { 'customizations: the Memory tab does not show the private facts saved before 1.2.0' }
+    if (-not $screen.Facts) {
+        if ($Scenario -eq 'memory') { 'customizations: the Memory tab does not show the private facts saved before 1.2.0' }
+        else { "customizations: the Memory tab does not show the memory file's entries that the test saved" }
+    }
     if (-not $screen.AppInstructions) { "customizations: the Instructions tab does not show the fixture app's instructions file" }
     if (-not $screen.Routine) { "customizations: the Skills tab does not show the routine's skill" }
     if (-not $screen.NoFolder) { 'customizations: the folder line does not say that Kestrel has no folder' }

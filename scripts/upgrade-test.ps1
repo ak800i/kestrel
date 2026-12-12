@@ -17,7 +17,17 @@
 # update it checks, with no folder chosen: the activity log's one sentence of the conversion, also after a second start;
 # the Customizations screen's private facts, the fixture app's instructions, the routine's skill and no folder; that a
 # task that names the app, the alias and the fact sends them in its first request; and that the routine's phrasing
-# replays it without a request. An old release of another version is refused: its memory is another test's.
+# replays it without a request.
+# From 1.2.x to a later release, the test makes 1.2.x's customizations instead (design spec 18.8, plan R4), which the
+# new release keeps as they are, with no conversion: on the Customizations screen's Memory tab, a memory file with the
+# alias and a fact of one line with an '=', typed in Kestrel's editor; with the agent, which the stub drives as above, two
+# verified runs of the fixture task, whose second makes the route line's suggestion, which the test accepts on the
+# Review tab; and the routine that "Save that as" saves from the second run, which must hold the same two steps. After
+# the update it checks, with no folder chosen: no conversion on the activity log, also after a second start; the
+# Customizations screen's memory file entries, the fixture app's instructions file, the routine's skill and no folder;
+# the first request of the task that names the app, the alias and the fact; and the routine's replay without a request.
+# An old release of another version is refused: its data is another test's, which a release that follows that version
+# first teaches the test.
 # Both APKs must carry Kestrel's release key alone (-Signer Release, the default), so such an APK never goes onto
 # kestrel-api37, whose debug build holds the owner's data; a rehearsal before the release candidate exists gives two
 # APKs that carry this computer's debug key alone (-Signer Debug; scripts\upgrade-rehearsal.ps1 makes them). Every wait
@@ -78,9 +88,11 @@ if ((ConvertFrom-Badging "$(& (Get-UpgradeBuildTool 'aapt2.exe') dump badging $f
 "to: $($versions[1].VersionName) ($($versions[1].VersionCode))"
 "signer: $Signer"
 if ($versions[1].VersionCode -le $versions[0].VersionCode) { throw 'The new APK must have a higher version code than the old one.' }
-if (-not (Test-UpgradeMemoryScenario -From $versions[0].VersionName -To $versions[1].VersionName)) {
-    throw "The test makes the memory of 1.1.x, which 1.2.0 and later convert; it has no memory to make in $($versions[0].VersionName) for $($versions[1].VersionName)."
+$scenario = Get-UpgradeScenario -From $versions[0].VersionName -To $versions[1].VersionName
+if (-not $scenario) {
+    throw "The test makes the memory of 1.1.x and the customizations of 1.2.x; it has none to make in $($versions[0].VersionName) for $($versions[1].VersionName)."
 }
+"old data: $scenario"
 $existing = @(Get-UpgradeTestAvdLeft $avdHome)
 if ($existing) { throw "The AVD $UpgradeTestAvd exists already ($($existing -join ', ')). The test makes its own and deletes it: delete that one with avdmanager delete avd --name $UpgradeTestAvd." }
 $devices = Invoke-TimedProcess -FilePath $adb -ArgumentList 'devices' -TimeoutSeconds 30
@@ -440,7 +452,7 @@ function Wait-ConversationShows([string]$Text, [int]$Seconds = 60) {
     if (-not (Test-UiTextHeld $screen $Text)) { throw "The conversation screen did not show '$Text' within $Seconds s." }
 }
 
-# Makes 1.1.0's memory in the old release (Test-UpgradeMemoryScenario): the alias and the fact, then two verified runs of
+# Makes 1.1.0's memory in the old release (Get-UpgradeScenario's 'memory'): the alias and the fact, then two verified runs of
 # the fixture task, the first of which proposes the waiting route note, and the routine of the offer after the second.
 # Returns what its Memory page shows once it lists the routine, or after 60 s, with the tools of the steps that the old
 # release recorded for the routine (Get-UpgradeOldMemory).
@@ -453,11 +465,80 @@ function New-OldMemory {
     Wait-UpgradeValue { Open-Page 'MEMORY'; Get-UpgradeOldMemory (Read-ScrolledPage) -RecordedSteps $recorded } { param($memory) $memory.Routine } 60
 }
 
-# The activity log's entries of the conversion (Get-UpgradeConversionLog), on the first screen of its page, where the
-# newest entries are.
+# Opens the Customizations screen from the conversation screen's menu. The conversation screen starts as its task's root
+# (singleTask), which ends a Customizations screen that an earlier visit left above it, so each visit shows the tabs with
+# the store as it is now, never a file that the earlier visit left open.
+function Open-Customizations {
+    Open-ConversationScreen
+    Invoke-Tap 'More'
+    Invoke-Tap 'Customizations'
+}
+
+# Saves the memory file (Get-UpgradeMemoryFileName) with the alias and the fact (Get-UpgradeMemoryFileLines) on the old
+# release's Customizations screen: its Memory tab's field for a new memory file's name and Add open Kestrel's editor of
+# memory/<name>.md, whose Save opens the saved file's page, which shows the file's text rendered above the editor, so
+# that the fact's line is one text of its own there.
+function Add-MemoryFile {
+    Open-Customizations
+    Invoke-Tap 'Memory'
+    Set-Field 'New memory file (its name)' (Get-UpgradeMemoryFileName)
+    Invoke-Tap 'Add'
+    Set-Field 'Text' ((Get-UpgradeMemoryFileLines) -join "`n")
+    Invoke-Tap 'Save'
+    $fact = @(Get-UpgradeMemoryFileEntries)[-1].Typed
+    if (-not (Wait-Node -Text $fact -Seconds 30)) { throw "The memory file's page did not show its saved text within 30 s of Save." }
+}
+
+# "Save that as" the routine's name, in a new conversation after the second run: the old release asks the model for the
+# routine of the run's recording, reads its phrasings back, and saves it after the test's Yes, which it then says.
+function Save-NamedRoutine {
+    $routines = Get-StubReplies $stub 'make_routine'
+    Send-Task "Save that as $UpgradeTestRoutineName"
+    $made = Wait-UpgradeValue { Get-StubReplies $stub 'make_routine' } { param($count) $count -gt $routines } 60
+    if ($made -le $routines) { throw "Kestrel did not ask the model for the routine within 60 s of 'Save that as'." }
+    Wait-ConversationShows "I'll run this when you say: $(($UpgradeTestPhrasings | ForEach-Object { "'$_'" }) -join ' or '). Save it?"
+    Invoke-Tap 'Yes'
+    Wait-ConversationShows "Saved the routine '$UpgradeTestRoutineName'."
+}
+
+# Accepts the suggestion of the route line that both runs proposed (Test-UpgradeRouteSuggestion) on the old release's
+# Review tab, whose text names the number of what waits there (Find-UpgradeReviewTab).
+function Approve-RouteSuggestion {
+    Open-Customizations
+    $tab = Wait-UpgradeValue { Find-UpgradeReviewTab (Read-Screen) } { param($now) $now } 15
+    if (-not $tab) { throw 'The Customizations screen shows no Review tab.' }
+    Invoke-Tap $tab
+    $shown = Read-ScreenUntil { param($screen) Test-UpgradeRouteSuggestion $screen } 20
+    if (-not (Test-UpgradeRouteSuggestion $shown)) { throw 'The Review tab does not show the suggestion of the route line that both runs proposed.' }
+    Invoke-Tap 'Accept'
+}
+
+# Makes 1.2.x's customizations in the old release (Get-UpgradeScenario): the memory file, two verified runs of the fixture
+# task, the routine that "Save that as" saves from the second, and the route line's suggestion accepted. Returns what its
+# Customizations screen shows once it shows all of them, or after 60 s (Customizations), with the tools of the steps that
+# the old release recorded for the routine (RecordedSteps).
+function New-OldCustomizations {
+    Add-MemoryFile
+    Enable-AgentService
+    Invoke-FixtureTask (Get-UpgradeTask Fixture)
+    Invoke-FixtureTask (Get-UpgradeTask Fixture)
+    Save-NamedRoutine
+    Approve-RouteSuggestion
+    $recorded = @((Get-StubRecord $stub).Records | Where-Object { $_.Kind -eq 'routine' } | Select-Object -Last 1 | ForEach-Object { $_.Steps })
+    $screen = Wait-UpgradeValue { Read-Customizations } { param($now) $now.Facts -and $now.AppInstructions -and $now.Routine } 60
+    [pscustomobject]@{ Customizations = $screen; RecordedSteps = $recorded }
+}
+
+function Format-OldCustomizations($Before) {
+    $screen = $Before.Customizations
+    "facts=$($screen.Facts) appInstructions=$($screen.AppInstructions) routine=$($screen.Routine) noFolder=$($screen.NoFolder) recorded=$(@($Before.RecordedSteps) -join ',')"
+}
+
+# The activity log's entries of a conversion (Get-UpgradeConversionLog), on the first screen of its page, where the
+# newest entries are, once one shows or after 20 s, the time that a conversion's entry has to show when none must.
 function Read-ConversionLog {
     Open-Page 'ACTIVITY_LOG'
-    $dump = Read-ScreenUntil { param($screen) (Get-UpgradeConversionLog $screen).Sentences -gt 0 } 20
+    $dump = Read-ScreenUntil { param($screen) (Get-UpgradeConversionLog $screen).Moved -gt 0 } 20
     Get-UpgradeConversionLog $dump
 }
 
@@ -469,12 +550,10 @@ function Restart-Kestrel {
     Enable-AgentService
 }
 
-# Opens the Customizations screen from the conversation screen's menu and reads its Memory, Instructions and Skills tabs
-# (Get-UpgradeCustomizations).
+# Opens the Customizations screen and reads its Memory, Instructions and Skills tabs (Get-UpgradeCustomizations of the
+# test's scenario).
 function Read-Customizations {
-    Open-ConversationScreen
-    Invoke-Tap 'More'
-    Invoke-Tap 'Customizations'
+    Open-Customizations
     $tab = {
         param([string]$Name)
         Invoke-Tap $Name
@@ -483,7 +562,7 @@ function Read-Customizations {
     $memory = & $tab 'Memory'
     $instructions = & $tab 'Instructions'
     $skills = & $tab 'Skills'
-    Get-UpgradeCustomizations -Memory $memory -Instructions $instructions -Skills $skills
+    Get-UpgradeCustomizations -Scenario $scenario -Memory $memory -Instructions $instructions -Skills $skills
 }
 
 # Runs the task that names the fixture app, the alias and the fact, and returns the stub's record of its first request.
@@ -493,11 +572,11 @@ function Read-Guidance {
     @((Get-StubRecord $stub).Records | Where-Object { $_.Path -eq '/v1/chat/completions' }) | Select-Object -Skip $before -First 1
 }
 
-# Types the routine's first phrasing, which the new release replays from the converted routine without the model, and
+# Types the routine's first phrasing, which the new release replays from the old release's routine without the model, and
 # returns whether the fixture's Views page came to the front and the transcript says that the routine ran, with the
 # number of chat requests during it. While the replay runs, it reads the activity in front from Android's window list
 # (Test-UpgradeViewsInFront), never the screen.
-function Invoke-ConvertedRoutine {
+function Invoke-OldRoutine {
     $before = (Get-StubRecord $stub).Chats
     Send-Task $UpgradeTestPhrasings[0]
     $inFront = { Test-UpgradeViewsInFront @((Invoke-Device @('shell', 'dumpsys', 'window') -Seconds 30 -AllowFailure) -split '\r?\n') }
@@ -512,14 +591,15 @@ function Invoke-ConvertedRoutine {
     }
 }
 
-# What the new release does with the converted memory (Get-UpgradeMemoryChange's $After), before any folder is chosen.
+# What the new release does with the old release's memory or customizations (Get-UpgradeNewMemoryChange's $After), before
+# any folder is chosen.
 function Read-NewMemory {
     $conversion = Read-ConversionLog
     Restart-Kestrel
     $restarted = Read-ConversionLog
     $customizations = Read-Customizations
     $guidance = Read-Guidance
-    $replay = Invoke-ConvertedRoutine
+    $replay = Invoke-OldRoutine
     [pscustomobject]@{
         Conversion = $conversion; Restarted = $restarted; Customizations = $customizations
         Guidance = $guidance; Replayed = $replay.Replayed; ReplayRequests = $replay.Requests
@@ -530,7 +610,7 @@ function Format-OldMemory($Memory) { "fact=$($Memory.Fact) alias=$($Memory.Alias
 
 function Format-NewMemory($Memory) {
     $guidance = $Memory.Guidance
-    "conversions=$($Memory.Conversion.Sentences) afterRestart=$($Memory.Restarted.Sentences) failed=$($Memory.Conversion.Failed -or $Memory.Restarted.Failed) " +
+    "conversions=$($Memory.Conversion.Moved) afterRestart=$($Memory.Restarted.Moved) failed=$($Memory.Conversion.Failed -or $Memory.Restarted.Failed) " +
         "facts=$($Memory.Customizations.Facts) appInstructions=$($Memory.Customizations.AppInstructions) routine=$($Memory.Customizations.Routine) noFolder=$($Memory.Customizations.NoFolder) " +
         "routes=$($guidance.Routes) alias=$($guidance.Alias) fact=$($guidance.Fact) replayed=$($Memory.Replayed) replayRequests=$($Memory.ReplayRequests)"
 }
@@ -636,10 +716,17 @@ try {
     if ($before.TestMode -eq $default) { throw 'Test mode did not change from its default.' }
     $problems = @(Get-UpgradeDataChange -Before $before -After $before)
     if ($problems.Count) { throw "The old release's data is not complete: $($problems -join '; ')" }
-    $oldMemory = New-OldMemory
-    "memory before: $(Format-OldMemory $oldMemory)"
-    $problems = @(Get-UpgradeOldMemoryChange $oldMemory)
-    if ($problems.Count) { throw "The old release's memory is not complete: $($problems -join '; ')" }
+    if ($scenario -eq 'memory') {
+        $oldMemory = New-OldMemory
+        "memory before: $(Format-OldMemory $oldMemory)"
+        $problems = @(Get-UpgradeOldMemoryChange $oldMemory)
+        if ($problems.Count) { throw "The old release's memory is not complete: $($problems -join '; ')" }
+    } else {
+        $oldCustomizations = New-OldCustomizations
+        "customizations before: $(Format-OldCustomizations $oldCustomizations)"
+        $problems = @(Get-UpgradeOldCustomizationsChange $oldCustomizations)
+        if ($problems.Count) { throw "The old release's customizations are not complete: $($problems -join '; ')" }
+    }
     $recordBefore = Get-StubRecord $stub
     "requests before the update: $($recordBefore.Total), with the key: $($recordBefore.Authorized), of the chat model: $($recordBefore.Chats)"
 
@@ -667,7 +754,7 @@ try {
     "kestrel crashes after the update: $crashes"
     $changes = @(Get-UpgradeDataChange -Before $before -After $after) +
         @(Get-UpgradeRequestChange -Before $recordBefore -Read $recordRead -RefreshBase $recordRefreshBase -Refresh $recordRefresh) +
-        @(Get-UpgradeNewMemoryChange $newMemory)
+        @(Get-UpgradeNewMemoryChange $newMemory -Scenario $scenario)
     if ($withoutKey -gt 0) { $changes += "key: $withoutKey requests of the chat model did not carry the profile's key" }
     if ($crashes -gt 0) { $changes += "crashes: $crashes after the update" }
     if ($changes.Count) { throw "The update did not keep the data: $($changes -join '; ')" }
