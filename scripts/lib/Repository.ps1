@@ -51,6 +51,27 @@ function Invoke-RepositoryWrapper([string[]]$Arguments) {
     }
 }
 
+# The home folder of the JDK that Gradle runs the build on: the build's one JDK, which gradle\gradle-daemon-jvm.properties
+# defines and Gradle provisions in every environment (docs\building.md, "The JDK"). Gradle's task jdkHome writes it into
+# build\jdk-home.txt; the run uses no daemon, so that none stays behind, holding memory, beside a device run. Throws when
+# Gradle fails or names a folder without java.
+function Get-KestrelJdk {
+    Invoke-RepositoryGradle @('--quiet', '--no-daemon', 'jdkHome') | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Gradle's task jdkHome, which names the build's JDK, failed with exit code $LASTEXITCODE." }
+    $jdk = [IO.File]::ReadAllText((Join-Path (Get-RepositoryRoot) 'build/jdk-home.txt')).Trim()
+    if (-not (Test-Path -LiteralPath (Join-Path $jdk "bin/$(Get-HostProgramName 'java')") -PathType Leaf)) {
+        throw "Gradle's task jdkHome named $jdk, which has no bin/$(Get-HostProgramName 'java')."
+    }
+    $jdk
+}
+
+# Sets JAVA_HOME of this process to the build's one JDK (Get-KestrelJdk), for the scripts that run a tool of a JDK, such
+# as java, keytool or jwebserver, or one of the Android SDK's tools that run on Java, such as sdkmanager, avdmanager or
+# apksigner, which take the JDK that JAVA_HOME names.
+function Use-KestrelJdk {
+    $env:JAVA_HOME = Get-KestrelJdk
+}
+
 # The value of the property $Name in the repository's gradle.properties, as Gradle reads a 'name=value' line there, or
 # $null when the file has no such line.
 function Get-RepositoryGradleProperty([string]$Name) {

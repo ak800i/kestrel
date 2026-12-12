@@ -55,11 +55,10 @@ Describe 'connected-test.ps1' {
             '-Pandroid.testInstrumentationRunnerArguments.clearPackageData=false'
         )
         $saved = @{}
-        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL', 'KESTREL_FAKE_ADB', 'KESTREL_FAKE_GRADLE', 'KESTREL_WATCH_LOG') {
+        foreach ($name in 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL', 'KESTREL_FAKE_ADB', 'KESTREL_FAKE_GRADLE', 'KESTREL_WATCH_LOG') {
             $saved[$name] = [Environment]::GetEnvironmentVariable($name)
         }
-        # Use-KestrelToolchain needs a JDK and an Android SDK folder, which the fakes do not use.
-        $env:JAVA_HOME = $TestDrive
+        # Use-KestrelToolchain needs an Android SDK folder, which the fakes do not use.
         $env:ANDROID_HOME = $TestDrive
         $env:ANDROID_SDK_ROOT = $null
         $env:KESTREL_FAKE_ADB = Join-Path $TestDrive 'device.json'

@@ -19,6 +19,7 @@ BeforeAll {
     foreach ($function in $functions) { . ([scriptblock]::Create($function.Extent.Text)) }
     # The toolchain and the device checks of scripts\lib, which the tests mock.
     function Use-KestrelToolchain { }
+    function Use-KestrelJdk { }
     function Assert-TestDevice([string]$Serial) { }
     function Get-EmulatorHealthRefusal([string]$Serial) { }
     function Assert-NoOwnerFolder([string]$Serial) { }
@@ -162,7 +163,7 @@ Describe 'scripts\eval.ps1' {
     It 'ends with exit code 2 when scripts\gradle.ps1 throws' {
         $root = New-Repository $built
         Set-WriteTime $root 'tools\eval\build.gradle.kts' $later
-        Mock Invoke-Gradle { throw 'Set JAVA_HOME to a JDK 21.' }
+        Mock Invoke-Gradle { throw 'Gradle could not start.' }
 
         Invoke-EvalScript $root @('list') 3>$null | Should -Be 2
     }

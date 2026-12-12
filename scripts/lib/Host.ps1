@@ -25,10 +25,10 @@ function Resolve-ToolchainDirectory([string]$Path, [string]$Setting) {
     (Get-Item -LiteralPath $Path).FullName
 }
 
+# The Android SDK that the scripts use. The JDK is not part of it: the build has one JDK, which
+# gradle\gradle-daemon-jvm.properties defines and Gradle provisions, and the scripts that run a tool of a JDK take that one
+# (Use-KestrelJdk in scripts\lib\Repository.ps1).
 function Get-KestrelToolchain {
-    $java = $env:JAVA_HOME
-    if (-not $java -and (Test-KestrelWindows)) { $java = 'C:\Program Files\Android\Android Studio\jbr' }
-    $java = Resolve-ToolchainDirectory -Path $java -Setting 'JAVA_HOME (JDK 21)'
     $sdk = $env:ANDROID_HOME
     if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
     if (-not $sdk -and (Test-KestrelWindows)) { $sdk = 'D:\AndroidVMs\SDK' }
@@ -40,7 +40,7 @@ function Get-KestrelToolchain {
             throw 'ANDROID_HOME and ANDROID_SDK_ROOT name different SDK directories; set them to the same SDK.'
         }
     }
-    [pscustomobject]@{ JavaHome = $java; AndroidHome = $sdk }
+    [pscustomobject]@{ AndroidHome = $sdk }
 }
 
 function Assert-WindowsDeviceHost([string]$Operation) {

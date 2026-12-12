@@ -1,5 +1,6 @@
-# Runs the Gradle wrapper with the JDK and the Android SDK that Get-KestrelToolchain finds (scripts\lib\Host.ps1: JAVA_HOME
-# and ANDROID_HOME first, and on the owner's PC Android Studio's JDK and the shared SDK), for builds and checks.
+# Runs the Gradle wrapper with the Android SDK that Get-KestrelToolchain finds (scripts\lib\Host.ps1: ANDROID_HOME first,
+# and on the owner's PC the shared SDK), for builds and checks. Gradle runs the build on the build's one JDK, which
+# gradle\gradle-daemon-jvm.properties defines and Gradle provisions itself (docs\building.md, "The JDK").
 # It sets Gradle's console mode itself ($GradleConsoleArgument in scripts\lib\Repository.ps1) and refuses a caller's
 # --console option, before it starts Gradle (Assert-NoGradleConsoleArgument in scripts\lib\DeviceGuard.ps1, through
 # Invoke-RepositoryGradle): Gradle refuses a second --console option, even an identical one.

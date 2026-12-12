@@ -36,10 +36,9 @@ Describe 'gradle.ps1' {
             'try { & "$PSScriptRoot\scripts\gradle.ps1" @args } catch { "refused: $($_.Exception.Message)"; exit 1 }'
             'exit $LASTEXITCODE'
         )
-        # Use-KestrelToolchain needs a JDK and an Android SDK folder, which the fake Gradle does not use.
+        # Use-KestrelToolchain needs an Android SDK folder, which the fake Gradle does not use.
         $saved = @{}
-        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
-        $env:JAVA_HOME = $TestDrive
+        foreach ($name in 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
         $env:ANDROID_HOME = $TestDrive
         $env:ANDROID_SDK_ROOT = $null
 

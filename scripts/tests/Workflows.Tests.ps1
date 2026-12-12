@@ -53,4 +53,42 @@ Describe 'The workflows' {
         }
         @($refused) | Should -BeNullOrEmpty
     }
+
+    # The build has one JDK, which gradle/gradle-daemon-jvm.properties defines and Gradle provisions in every environment
+    # (docs/building.md, "The JDK"); until 2026-12-12 CI set up a Temurin 21 of its own beside it.
+    It 'set up no JDK of their own' {
+        $setups = @(Get-WorkflowCommands | Where-Object { $_.Command -match '\bactions/setup-java\b' } |
+            ForEach-Object { "$($_.File): $($_.Command)" })
+
+        $setups | Should -BeNullOrEmpty
+    }
+
+    # Until 2026-12-12 CI's sdkmanager, the license step of android-actions/setup-android, release.yml's apksigner and
+    # Gradle's client ran on the runner's own Java 17, beside the build's JDK.
+    It 'run every Java tool and Gradle on the build''s JDK, which they set up before the first one' {
+        $actions = Join-Path $repository '.github/actions'
+        # The local actions that give their job the build's JDK: setup-jdk, and the actions that use it.
+        $providers = @('setup-jdk') + @(Get-ChildItem -LiteralPath $actions -Directory | Where-Object {
+                (Get-Content -Raw -LiteralPath (Join-Path $_.FullName 'action.yml')) -match 'uses:\s*\./\.github/actions/setup-jdk\b'
+            } | ForEach-Object { $_.Name })
+        $javaTool = '\b(sdkmanager|avdmanager|apksigner|keytool|gradlew)\b|scripts[/\\]gradle\.ps1|android-actions/setup-android\b'
+
+        $early = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repository '.github') -Recurse -File -Filter '*.yml') {
+            $name = $file.FullName.Substring($repository.Length + 1)
+            $job = ''
+            $ready = $false
+            $inJobs = $false
+            foreach ($line in [IO.File]::ReadAllLines($file.FullName)) {
+                $text = $line.Trim()
+                if ($line -match '^jobs:\s*$') { $inJobs = $true; continue }
+                # A workflow's job starts with its name, indented by two spaces under jobs:; an action is one job.
+                if ($inJobs -and $line -match '^  (?<job>[\w-]+):\s*$') { $job = $Matches.job; $ready = $false; continue }
+                if ($text.StartsWith('#') -or $text -match '^(-\s*)?(name|description):') { continue }
+                $uses = [regex]::Match($text, 'uses:\s*\./\.github/actions/(?<action>[\w-]+)')
+                if ($uses.Success -and $uses.Groups['action'].Value -in $providers) { $ready = $true; continue }
+                if (-not $ready -and $text -match $javaTool) { "${name} ${job}: $text" }
+            }
+        }
+        @($early) | Should -BeNullOrEmpty
+    }
 }

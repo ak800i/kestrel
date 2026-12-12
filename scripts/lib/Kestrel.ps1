@@ -7,9 +7,11 @@
 . "$PSScriptRoot\EmulatorCapacity.ps1"
 . "$PSScriptRoot/Host.ps1"
 
+# Points this process at the Android SDK (Get-KestrelToolchain in scripts\lib\Host.ps1). It leaves JAVA_HOME alone: a
+# script that runs a tool of a JDK, or one of the SDK's tools that run on Java, calls Use-KestrelJdk
+# (scripts\lib\Repository.ps1) for the build's one JDK.
 function Use-KestrelToolchain {
     $toolchain = Get-KestrelToolchain
-    $env:JAVA_HOME = $toolchain.JavaHome
     $env:ANDROID_HOME = $toolchain.AndroidHome
     # Newer emulator versions may ignore the legacy ANDROID_SDK_HOME variable, so point them at the AVDs directly.
     if (-not $env:ANDROID_AVD_HOME) { $env:ANDROID_AVD_HOME = Get-AvdHome }

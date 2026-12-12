@@ -490,9 +490,8 @@ Describe 'hook.ps1 on a clean AVD' {
         Move-Item -LiteralPath $program -Destination (Join-Path $tools (Get-HostProgramName 'adb'))
         $device = Join-Path $TestDrive 'device.json'
         $saved = @{}
-        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'KESTREL_FAKE_ADB') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
-        # Use-KestrelToolchain needs a JDK and an AVD folder, which the fake does not use.
-        $env:JAVA_HOME = $TestDrive
+        foreach ($name in 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'KESTREL_FAKE_ADB') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+        # Use-KestrelToolchain needs an AVD folder, which the fake does not use.
         $env:ANDROID_HOME = $sdk
         $env:ANDROID_SDK_ROOT = $null
         $env:ANDROID_AVD_HOME = $TestDrive

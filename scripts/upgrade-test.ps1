@@ -51,10 +51,14 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\Repository.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
 . "$PSScriptRoot\lib\UpgradeTest.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial (Get-UpgradeTestSerial) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
+# avdmanager, apksigner and keytool run on the build's JDK.
+Use-KestrelJdk
 # The port of the stub model server on this computer, which the AVD reaches at 127.0.0.1 through adb reverse.
 $UpgradeTestStubPort = 18080
 # Where a stopped test leaves the last screen description that it read (Save-LastScreen); a run deletes the last run's.

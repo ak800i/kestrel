@@ -42,11 +42,10 @@ Describe 'install.ps1' {
         . "$PSScriptRoot\FakeProgram.ps1"
         $fakeAdb = New-FakeProgram -Name fake-adb -Folder $TestDrive
         $saved = @{}
-        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'KESTREL_FAKE_ADB', 'KESTREL_FAKE_APK_VERSION') {
+        foreach ($name in 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'KESTREL_FAKE_ADB', 'KESTREL_FAKE_APK_VERSION') {
             $saved[$name] = [Environment]::GetEnvironmentVariable($name)
         }
-        # Use-KestrelToolchain needs a JDK and an Android SDK folder, which the fakes do not use.
-        $env:JAVA_HOME = $TestDrive
+        # Use-KestrelToolchain needs an Android SDK folder, which the fakes do not use.
         $env:ANDROID_HOME = $TestDrive
         $env:ANDROID_SDK_ROOT = $null
         $env:KESTREL_FAKE_ADB = Join-Path $TestDrive 'device.json'
