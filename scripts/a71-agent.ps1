@@ -911,8 +911,8 @@ function Invoke-OwnerItem([string]$Name, [scriptblock]$Body) {
 }
 
 # Restarts kestrel-api37 with its window ($Window) or without one, through Restart-KestrelEmulator, which closes it only
-# after its console named kestrel-api37 and Android wrote its disk (Stop-KestrelEmulator), and brings Android back from
-# its Quick Boot snapshot. The owner's data on it (the
+# after its console named kestrel-api37 and Android wrote its disk (Stop-KestrelEmulator), and starts it from a cold
+# boot, as every start of a test AVD. The owner's data on it (the
 # Google accounts and Kestrel's profiles, AGENTS.md) is read just before and compared just after, so that only the
 # restart is checked, not the owner's item between two restarts. Every failure stops the sitting (New-SittingStop): a
 # failed restart, an error while the data or the window type is read, because the emulator's window state is then

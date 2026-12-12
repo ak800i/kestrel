@@ -1298,7 +1298,7 @@ Describe 'The emulator''s GPU mode' {
     It 'refuses a mode that is not one of the known modes, before it closes the emulator' {
         Mock Invoke-TimedProcess { }
 
-        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot -Gpu 'Host' |
+        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -Gpu 'Host' |
             Should -BeExactly "'Host' is not a GPU mode of the test AVDs; use one of: swiftshader, host. The emulator on emulator-5554 was not closed"
         Should -Invoke Invoke-TimedProcess -Times 0 -Exactly
     }
@@ -1352,15 +1352,15 @@ Describe 'Starting a test AVD' {
         Should -Invoke Start-EmulatorProcess -Times 0 -Exactly
     }
 
-    It 'starts the AVD on its fixed port, without a window and from a cold boot when asked, and waits for its boot under the lock' {
+    It 'starts the AVD on its fixed port, without a window and always from a cold boot that saves no snapshot, and waits for its boot under the lock' {
         Mock Find-EmulatorOnPort { $null }
         Mock Start-EmulatorProcess { $calls.Add("process $($ArgumentList -join ' ') held=$($StartLock.Held)"); [System.Diagnostics.Process]::GetCurrentProcess() }
         Mock Wait-TestAvdBooted { $calls.Add("boot $Name $($Process.Id -eq $PID)"); 'emulator-5560' }
 
-        Start-TestAvdProcess -StartLock ([pscustomobject]@{ AvdName = 'kestrel-api37b'; Held = $true }) -Avd (Get-SharedTestAvd kestrel-api37b) -Window $false -ColdBoot -Gpu swiftshader |
+        Start-TestAvdProcess -StartLock ([pscustomobject]@{ AvdName = 'kestrel-api37b'; Held = $true }) -Avd (Get-SharedTestAvd kestrel-api37b) -Window $false -Gpu swiftshader |
             Should -BeExactly 'emulator-5560'
 
-        @($calls) | Should -Be @('process -avd kestrel-api37b -no-boot-anim -gpu swiftshader -port 5560 -no-snapshot-load -no-window held=True', 'boot kestrel-api37b True')
+        @($calls) | Should -Be @('process -avd kestrel-api37b -no-boot-anim -gpu swiftshader -port 5560 -no-snapshot-load -no-snapshot-save -no-window held=True', 'boot kestrel-api37b True')
     }
 
     It 'refuses an AVD that is no shared test AVD, before it reads anything' {
@@ -1431,7 +1431,7 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     It 'leaves the emulator open when sync fails or does not return, and names the operator''s close of an emulator that does not answer' {
         $device.Sync = [pscustomobject]@{ Completed = $true; ExitCode = 1; Output = '' }
         $advice = "If kestrel-api37 does not answer 'adb shell', only the operator closes it, with & 'adb' -s emulator-5554 emu kill, and an agent stops and reports it. " +
-            "Then wait until its qemu process has ended, start it with scripts\start-emulator.ps1 -ColdBoot, and check & 'adb' -s emulator-5554 shell pm path dev.kestrel " +
+            "Then wait until its qemu process has ended, start it with scripts\start-emulator.ps1, which always boots it cold, and check & 'adb' -s emulator-5554 shell pm path dev.kestrel " +
             "(it must name a base.apk), the Google accounts and Kestrel's profile, because that close can lose what Android had not written yet, such as the last install; " +
             "whether to install Kestrel again with scripts\install.ps1 is the operator's decision"
         Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly "'adb shell sync' ended with exit code 1, so kestrel-api37 was not closed, because what Android has not written to its disk yet would be lost. $advice"
@@ -1451,7 +1451,7 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     }
 
     It 'restarts through the same stop: Kestrel''s APK read, sync, kill, the start, and the APK read again' {
-        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot | Should -BeNullOrEmpty
+        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false | Should -BeNullOrEmpty
 
         @($calls) | Should -BeExactly @('emu avd name', 'shell pm path dev.kestrel; echo kestrel-end', 'room kestrel-api37 replacing=True', 'emu avd name', 'shell sync',
             'emu kill', 'devices', 'start held=True', 'shell pm path dev.kestrel; echo kestrel-end')
@@ -1460,15 +1460,15 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     It 'reads this computer''s room before the close, and leaves the emulator running when there is none' {
         Mock Assert-EmulatorCapacity { $calls.Add('room'); throw 'Refusing to start kestrel-api37 beside kestrel-api37b: no room.' }
 
-        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot | Should -BeExactly 'Refusing to start kestrel-api37 beside kestrel-api37b: no room. kestrel-api37 on emulator-5554 was not closed'
+        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false | Should -BeExactly 'Refusing to start kestrel-api37 beside kestrel-api37b: no room. kestrel-api37 on emulator-5554 was not closed'
 
         @($calls) | Should -BeExactly @('emu avd name', 'shell pm path dev.kestrel; echo kestrel-end', 'room')
         Should -Invoke Start-TestAvdProcess -Times 0 -Exactly
     }
 
     It 'starts the emulator again with the default GPU mode, or with the one that it was asked for' {
-        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot | Should -BeNullOrEmpty
-        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot -Gpu host | Should -BeNullOrEmpty
+        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false | Should -BeNullOrEmpty
+        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -Gpu host | Should -BeNullOrEmpty
 
         Should -Invoke Start-TestAvdProcess -Times 1 -Exactly -ParameterFilter { $Gpu -ceq $KestrelEmulatorGpu }
         Should -Invoke Start-TestAvdProcess -Times 1 -Exactly -ParameterFilter { $Gpu -ceq 'host' }
@@ -1477,7 +1477,7 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     It 'stops with the reason, and installs nothing, when Kestrel''s package lost its APK in the boot' {
         Mock Start-TestAvdProcess { $device.Apk = 'kestrel-end'; 'emulator-5554' }
 
-        $reason = Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot
+        $reason = Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false
 
         $reason | Should -Match "^Kestrel's package dev\.kestrel on emulator-5554 has no APK after the restart \('pm path dev\.kestrel' names none\)"
         $reason | Should -Match "whether to run scripts\\install\.ps1 -Serial emulator-5554 is the operator's decision$"
@@ -1487,7 +1487,7 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     It 'does not ask for the APK after the boot when Kestrel was not installed before' {
         $device.Apk = 'kestrel-end'
 
-        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false -ColdBoot | Should -BeNullOrEmpty
+        Restart-KestrelEmulator -Serial 'emulator-5554' -Window $false | Should -BeNullOrEmpty
 
         @($calls | Where-Object { $_ -like 'shell pm path*' }).Count | Should -Be 1
     }

@@ -8,11 +8,11 @@
 # The emulator keeps running after this script ends: it starts outside the process tree and job of the shell that runs
 # the script (Start-EmulatorProcess in scripts\lib\Kestrel.ps1), so that stopping a hung command, or that shell, never
 # closes it without the sync of scripts\stop-emulator.ps1.
-# -ColdBoot starts Android afresh instead of from the emulator's Quick Boot snapshot. Use it after closing a slow
-# emulator, because the snapshot would bring the slow state back. scripts\cold-boot.ps1 does both for a running test AVD,
-# with the owner's data, or a clean AVD's lack of it, checked around the boot. Close a test AVD with
-# scripts\stop-emulator.ps1, which lets Android write its disk first, so that a cold boot does not lose what was installed
-# last.
+# Every start is a cold start: Android starts afresh, never from the emulator's Quick Boot snapshot, and the emulator
+# saves no snapshot when it closes ($TestAvdColdStartOptions in scripts\lib\Kestrel.ps1 says why).
+# scripts\cold-boot.ps1 restarts a running test AVD, with the owner's data, or a clean AVD's lack of it, checked around
+# the boot. Close a test AVD with scripts\stop-emulator.ps1, which lets Android write its disk first, so that a cold boot
+# does not lose what was installed last.
 # The emulator runs without a window (-no-window), because only its window links Android's clipboard to Windows'
 # clipboard. The window does so while the emulator's setting "Enable clipboard sharing" is on, and that setting is one
 # for every AVD of this Windows user (zoran too); the emulator has no command-line option, feature or AVD setting for it.
@@ -24,10 +24,10 @@
 # -Gpu sets how the emulator renders, one of the modes of $EmulatorGpuModes in scripts\lib\Kestrel.ps1, by default
 # $KestrelEmulatorGpu there, which says why that mode is the default. When the AVD already runs, the script warns
 # if it renders otherwise than asked: its qemu process's command line tells the mode.
-param([string]$Avd, [switch]$ColdBoot, [switch]$Window, [string]$Gpu)
+param([string]$Avd, [switch]$Window, [string]$Gpu)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 Use-KestrelToolchain
 if (-not $Gpu) { $Gpu = $KestrelEmulatorGpu }
 if (-not $Avd) { $Avd = (Get-OwnerAvd).Name }
-Write-Output (Start-KestrelEmulator -AvdName $Avd -Window $Window.IsPresent -ColdBoot:$ColdBoot -Gpu $Gpu)
+Write-Output (Start-KestrelEmulator -AvdName $Avd -Window $Window.IsPresent -Gpu $Gpu)

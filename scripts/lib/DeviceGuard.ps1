@@ -1295,7 +1295,7 @@ function Wait-EmulatorHealthy([string]$Serial) {
 #      through a run on kestrel-api37, and a check after the boot alone could not tell the owner's profile from one that
 #      replaced it; on a clean AVD the check that it holds no Google account and no Copilot profile (Assert-CleanAvd).
 #      Refusing changes nothing on the device;
-#   3. Restart-KestrelEmulator -ColdBoot without a window and with the GPU mode $Gpu, which closes nothing unless the
+#   3. Restart-KestrelEmulator without a window and with the GPU mode $Gpu, which closes nothing unless the
 #      emulator's console answers exactly a test AVD's name, nor when this computer has no room for it beside the other
 #      emulators (read under the lock of the emulator starts, Use-EmulatorStartLock), closes it through
 #      Stop-KestrelEmulator ('sync' in Android, then 'adb emu kill'), starts it from a cold boot with the GPU mode $Gpu,
@@ -1317,7 +1317,7 @@ function Invoke-KestrelColdBoot([string]$Serial, [string]$Gpu = $KestrelEmulator
             "so the boot could not check that the default profile keeps its ID and its credential (AGENTS.md). Make Kestrel " +
             'answer scripts\hook.ps1 provider-standin first; for an emulator that does not answer, restart it by hand as docs\testing.md says.')
     }
-    $problem = Restart-KestrelEmulator -Serial $Serial -Window $false -ColdBoot -Gpu $Gpu
+    $problem = Restart-KestrelEmulator -Serial $Serial -Window $false -Gpu $Gpu
     if ($problem) { throw "The cold boot of $($avd.Name) failed: $problem." }
     $changes = @(Complete-DeviceDataGuard -Guard $guard -Serial $Serial -During 'the cold boot')
     if ($changes.Count -gt 0) { throw ($changes -join ' ') }

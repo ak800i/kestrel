@@ -1,6 +1,8 @@
 # Cold-boots the test AVD on -Serial, kestrel-api37 or its clean twin kestrel-api37b, without a window, and checks around
 # the boot that the owner's Google accounts and Kestrel's profiles on kestrel-api37 are as before, or that kestrel-api37b
-# still holds no Google account and no Copilot profile (Invoke-KestrelColdBoot in scripts\lib\DeviceGuard.ps1). Run it
+# still holds no Google account and no Copilot profile (Invoke-KestrelColdBoot in scripts\lib\DeviceGuard.ps1). Every
+# start of a test AVD is a cold start (scripts\start-emulator.ps1, $TestAvdColdStartOptions in scripts\lib\Kestrel.ps1),
+# so this script is the way to restart one that runs, closed cleanly and with those checks around the boot. Run it
 # before each long device suite: an emulator degrades under long test activity, the gates refuse to start on it then
 # (Get-EmulatorHealthRefusal), and only a cold boot brings it back. After the boot it waits until the emulator passes the
 # gates' health check, for at most 5 minutes, so that a gate started after it accepts the emulator. It refuses every

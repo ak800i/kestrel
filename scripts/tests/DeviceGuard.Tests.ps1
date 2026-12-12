@@ -892,7 +892,7 @@ Describe 'Invoke-KestrelColdBoot' {
         Mock Assert-TestDevice { $steps.Add("Assert-TestDevice $Serial needs=$Needs") }
         Mock Get-AcceptedTestAvd { Get-OwnerAvd }
         Mock Get-OwnerDataState { $steps.Add("Get-OwnerDataState $Serial"); $state }
-        Mock Restart-KestrelEmulator { $steps.Add("Restart-KestrelEmulator $Serial window=$Window cold=$ColdBoot gpu=$Gpu") }
+        Mock Restart-KestrelEmulator { $steps.Add("Restart-KestrelEmulator $Serial window=$Window gpu=$Gpu") }
         Mock Compare-OwnerData { $steps.Add("Compare-OwnerData $Serial during=$During") }
         Mock Wait-EmulatorHealthy { $steps.Add("Wait-EmulatorHealthy $Serial") }
     }
@@ -903,7 +903,7 @@ Describe 'Invoke-KestrelColdBoot' {
         @($steps) | Should -BeExactly @(
             'Assert-TestDevice emulator-5554 needs=clean'
             'Get-OwnerDataState emulator-5554'
-            'Restart-KestrelEmulator emulator-5554 window=False cold=True gpu=swiftshader'
+            'Restart-KestrelEmulator emulator-5554 window=False gpu=swiftshader'
             'Compare-OwnerData emulator-5554 during=the cold boot'
             'Wait-EmulatorHealthy emulator-5554'
         )
@@ -913,7 +913,7 @@ Describe 'Invoke-KestrelColdBoot' {
     It 'starts the emulator again with the GPU mode that it was asked for, and refuses an unknown mode before it reads or closes anything' {
         Invoke-KestrelColdBoot -Serial emulator-5554 -Gpu host
 
-        @($steps) | Should -Contain 'Restart-KestrelEmulator emulator-5554 window=False cold=True gpu=host'
+        @($steps) | Should -Contain 'Restart-KestrelEmulator emulator-5554 window=False gpu=host'
 
         $steps.Clear()
         { Invoke-KestrelColdBoot -Serial emulator-5554 -Gpu angle } |
@@ -974,7 +974,7 @@ Describe 'Invoke-KestrelColdBoot' {
         @($steps) | Should -BeExactly @(
             'Assert-TestDevice emulator-5560 needs=clean'
             'Get-OwnerDataState emulator-5560'
-            'Restart-KestrelEmulator emulator-5560 window=False cold=True gpu=swiftshader'
+            'Restart-KestrelEmulator emulator-5560 window=False gpu=swiftshader'
             'Get-OwnerDataState emulator-5560'
             'Wait-EmulatorHealthy emulator-5560'
         )

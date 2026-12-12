@@ -66,7 +66,7 @@
 #             emulator, 'adb reboot' has crashed or frozen this computer's emulator in about half of the runs, also soon
 #             after a cold boot, so the script instead closes it through Stop-KestrelEmulator ('sync' in Android, then
 #             'adb emu kill', and the wait until its qemu process has ended and adb lists it no more), and starts it again with
-#             scripts\start-emulator.ps1 -ColdBoot, which must give it the same serial and Kestrel's APK. For Kestrel,
+#             scripts\start-emulator.ps1's cold start, which must give it the same serial and Kestrel's APK. For Kestrel,
 #             both end its process with the device and connect its accessibility service after the start. Start a run
 #             with -Reboot on an emulator from a cold boot too: run scripts\cold-boot.ps1 -Serial $serial first. When
 #             the device does not come back ('adb reboot' or 'adb emu kill' has not returned within its limit, or the
@@ -434,7 +434,7 @@ function Get-RestoreTime {
 # cold boot. It comes back without a window, as scripts\start-emulator.ps1 starts it. Returns nothing when the emulator
 # answers again with the same serial, and otherwise why the check fails.
 function Restart-Emulator {
-    Restart-KestrelEmulator -Serial $Serial -Window $false -ColdBoot
+    Restart-KestrelEmulator -Serial $Serial -Window $false
 }
 
 # The riids of Kestrel's recordings that 'dumpsys audio' lists now.
