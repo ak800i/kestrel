@@ -114,14 +114,14 @@ function Save-CheckedDownload([string]$Url, [string]$Target, $Size, [string]$Sha
     }
 }
 
-# Unpacks the members that $Files name from an archive into the cache, with Windows' own tar.exe.
+# Unpacks the members that $Files name from an archive into the cache, with the host's tar.
 function Expand-ModelFiles([string]$Archive, $Files, [string]$Cache) {
     $folder = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Path $folder | Out-Null
     try {
         $members = @($Files | ForEach-Object { [string]$_.member })
-        & "$env:SystemRoot\System32\tar.exe" -x -f $Archive -C $folder @members
-        if ($LASTEXITCODE -ne 0) { throw "tar.exe could not unpack $Archive." }
+        & (Get-HostTar) -x -f $Archive -C $folder @members
+        if ($LASTEXITCODE -ne 0) { throw "tar could not unpack $Archive." }
         foreach ($file in $Files) {
             $source = Join-Path $folder ([string]$file.member -replace '/', '\')
             $target = Get-CachedModelFile -Cache $Cache -Path $file.path

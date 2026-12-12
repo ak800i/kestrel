@@ -12,6 +12,7 @@ Describe 'gradle.ps1' {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\gradle.ps1') -Destination (Join-Path $root 'scripts')
         . "$PSScriptRoot\ScriptLibrary.ps1"
         Copy-ScriptLibrary -Root $root -Library 'Repository.ps1', 'DeviceGuard.ps1'
+        . "$PSScriptRoot/../lib/Host.ps1"
         # This computer for the memory guard (Wait-GradleMemory), from the files of Set-FakeHostRoom.
         Set-FakeHostRoom -Root $root
         $emulators = Join-Path $root 'fake-emulators.txt'
@@ -19,13 +20,14 @@ Describe 'gradle.ps1' {
         $arguments = Join-Path $root 'gradlew-arguments.txt'
         $serial = Join-Path $root 'gradlew-serial.txt'
         $folder = Join-Path $root 'gradlew-folder.txt'
-        Set-Content -LiteralPath (Join-Path $root 'gradlew.bat') -Encoding Ascii -Value @(
-            '@echo off'
-            'echo %*> "%~dp0gradlew-arguments.txt"'
-            'echo %ANDROID_SERIAL%> "%~dp0gradlew-serial.txt"'
-            'echo %CD%> "%~dp0gradlew-folder.txt"'
-            'exit /b 0'
+        $fixture = Join-Path $root 'fake-gradlew.ps1'
+        Set-Content -LiteralPath $fixture -Value @(
+            '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-arguments.txt''), ($args -join '' ''))'
+            '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-serial.txt''), "$env:ANDROID_SERIAL")'
+            '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-folder.txt''), (Get-Location).ProviderPath)'
+            'exit 0'
         )
+        New-TestScriptLauncher -Path (Join-Path $root (Get-HostProgramName 'gradlew' '.bat')) -Script $fixture
         $shell = (Get-Process -Id $PID).Path
         # Runs gradle.ps1 as a script of its own and prints the message of a refusal on one line, which the shells would
         # wrap at the console's width when they show the error.
@@ -36,9 +38,10 @@ Describe 'gradle.ps1' {
         )
         # Use-KestrelToolchain needs a JDK and an Android SDK folder, which the fake Gradle does not use.
         $saved = @{}
-        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SERIAL') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
         $env:JAVA_HOME = $TestDrive
         $env:ANDROID_HOME = $TestDrive
+        $env:ANDROID_SDK_ROOT = $null
 
         # Runs the copy of gradle.ps1 with the arguments and with ANDROID_SERIAL set to -Serial, or unset, and returns its
         # exit code and output.
@@ -104,6 +107,22 @@ Describe 'gradle.ps1' {
 
         $run.Code | Should -Be 1
         $run.Output | Should -BeExactly "refused: Refusing the Gradle argument '--serial=emulator-5554'. gradle.ps1 reaches no device."
+        $arguments | Should -Not -Exist
+    }
+
+    # CI's build job, 2026-12-12: the workflows called gradle.ps1 with --console=plain, which it passes itself, and Gradle
+    # refused the build with "Multiple arguments were provided for command-line option '--console'" before any compiling.
+    It 'refuses a console option of the caller, <Name>, because it sets Gradle''s console mode itself, and does not start Gradle' -ForEach @(
+        @{ Name = 'the one that it passes itself'; Given = @('check', '--console=plain'); Refused = '--console=plain' }
+        @{ Name = 'another mode'; Given = @('--console=rich', 'check'); Refused = '--console=rich' }
+        @{ Name = 'with its value after it'; Given = @('check', '--console', 'plain'); Refused = '--console' }
+        @{ Name = 'one that a call without a task carries'; Given = @('--console=plain', '--stop'); Refused = '--console=plain' }
+    ) {
+        $run = Invoke-Gradle -Arguments $Given -Serial ''
+
+        $run.Code | Should -Be 1
+        $run.Output | Should -BeExactly ("refused: Refusing the Gradle argument '$Refused'. The scripts set Gradle's console mode themselves, and " +
+            'Gradle refuses a second --console option, even an identical one. Leave it out.')
         $arguments | Should -Not -Exist
     }
 

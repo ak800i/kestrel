@@ -72,8 +72,12 @@ Describe 'Assert-EmulatorCapacity' {
 
 Describe 'Start-EmulatorProcess' {
     BeforeEach {
+        $savedAndroidHome = $env:ANDROID_HOME
+        $env:ANDROID_HOME = $TestDrive
         Mock Start-DetachedProcess { 'started' }
     }
+
+    AfterEach { $env:ANDROID_HOME = $savedAndroidHome }
 
     It 'starts an emulator only under the held lock of the emulator starts for the AVD of its -avd' {
         $held = [pscustomobject]@{ AvdName = 'kestrel-api37b'; Held = $true }
@@ -107,7 +111,8 @@ Describe 'Use-EmulatorStartLock' {
             $release = if ($Abandon) { '' } else { "[IO.File]::WriteAllText('$Released', 'released'); `$m.ReleaseMutex();" }
             $script = "`$m = [System.Threading.Mutex]::new(`$false, '$EmulatorStartLockName'); `$null = `$m.WaitOne(); " +
                 "[IO.File]::WriteAllText('$ready', 'held'); Start-Sleep -Seconds $Seconds; $release"
-            $holder = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile', '-Command', $script -WindowStyle Hidden -PassThru
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+            $holder = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-EncodedCommand', $encoded -NoNewWindow -PassThru
             $deadline = (Get-Date).AddSeconds(30)
             while (-not (Test-Path -LiteralPath $ready) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
             if (-not (Test-Path -LiteralPath $ready)) { throw 'The lock holder did not take the lock within 30 s.' }
@@ -116,7 +121,7 @@ Describe 'Use-EmulatorStartLock' {
         # Whether another process can take the tests' lock at once, so that no one holds it.
         function Test-LockFree {
             $script = "`$m = [System.Threading.Mutex]::new(`$false, '$EmulatorStartLockName'); if (`$m.WaitOne(0)) { `$m.ReleaseMutex(); 'free' } else { 'held' }"
-            (& powershell.exe -NoProfile -Command $script) -eq 'free'
+            (& (Get-Process -Id $PID).Path -NoProfile -Command $script) -eq 'free'
         }
     }
 
@@ -478,7 +483,8 @@ Describe 'Invoke-GradleRunGuard' {
             $ready = Join-Path $TestDrive "held-$([guid]::NewGuid().ToString('N'))"
             $script = "`$m = [System.Threading.Mutex]::new(`$false, '$GradleRunLockName'); `$null = `$m.WaitOne(); " +
                 "[IO.File]::WriteAllText('$ready', 'held'); Start-Sleep -Seconds $Seconds; [IO.File]::WriteAllText('$Released', 'released'); `$m.ReleaseMutex()"
-            $holder = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile', '-Command', $script -WindowStyle Hidden -PassThru
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+            $holder = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-EncodedCommand', $encoded -NoNewWindow -PassThru
             $deadline = (Get-Date).AddSeconds(30)
             while (-not (Test-Path -LiteralPath $ready) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
             if (-not (Test-Path -LiteralPath $ready)) { throw 'The lock holder did not take the lock within 30 s.' }
@@ -487,7 +493,7 @@ Describe 'Invoke-GradleRunGuard' {
         # Whether another process can take the tests' lock at once, so that no one holds it.
         function Test-RunLockFree {
             $script = "`$m = [System.Threading.Mutex]::new(`$false, '$GradleRunLockName'); if (`$m.WaitOne(0)) { `$m.ReleaseMutex(); 'free' } else { 'held' }"
-            (& powershell.exe -NoProfile -Command $script) -eq 'free'
+            (& (Get-Process -Id $PID).Path -NoProfile -Command $script) -eq 'free'
         }
     }
 

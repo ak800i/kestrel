@@ -3,21 +3,35 @@
 # scripts\install.ps1 by its full path from another worktree's folder built that folder's older Kestrel and installed it
 # on kestrel-api37, whose database that build could not open. Dot-source this file; Invoke-RepositoryGradle also needs
 # scripts\lib\Kestrel.ps1 (Wait-GradleMemory, and Invoke-TimedProcess for Get-GradleDaemonStatus) and
-# scripts\lib\DeviceGuard.ps1 (Test-GradleArgumentsNameTask).
+# scripts\lib\DeviceGuard.ps1 (Test-GradleArgumentsNameTask, Assert-NoGradleConsoleArgument).
+. "$PSScriptRoot/Host.ps1"
+
+# Gradle's console mode in every run of the scripts, and the only place that sets it: the plain console, which writes its
+# output line by line, as CI's logs and the scripts' output files need. Gradle refuses a second --console option, even an
+# identical one ("Multiple arguments were provided for command-line option '--console'"), so no caller passes one
+# (Invoke-RepositoryGradle refuses it; Assert-NoGradleConsoleArgument in scripts\lib\DeviceGuard.ps1).
+$GradleConsoleArgument = '--console=plain'
+
+function Get-RepositoryWrapper {
+    Join-Path (Get-RepositoryRoot) (Get-HostProgramName -Name 'gradlew' -WindowsSuffix '.bat')
+}
 
 # The repository's root folder, as a full path.
 function Get-RepositoryRoot {
     [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 }
 
-# Runs the repository's Gradle wrapper with --console=plain and the arguments, in the repository's root folder, so that
-# Gradle builds this repository's project. It is the scripts' one way to Gradle (scripts\gradle.ps1, connected-test.ps1
-# and install.ps1 run Gradle only through it). It stands in for the wrapper itself: Gradle's output is its output, and
+# Runs the repository's Gradle wrapper with $GradleConsoleArgument and the arguments, in the repository's root folder, so
+# that Gradle builds this repository's project. It is the scripts' one way to Gradle (scripts\gradle.ps1, connected-test.ps1
+# and install.ps1 run Gradle only through it), so it is also where a caller's own --console option is refused, before
+# anything else and whatever the caller is: it throws without waiting for the room of a run and without starting Gradle
+# (Assert-NoGradleConsoleArgument). It stands in for the wrapper itself: Gradle's output is its output, and
 # $LASTEXITCODE is Gradle's exit code. The caller's current folder is put back afterwards. A call that names a task runs,
 # while two emulators run, under the lock of the Gradle runs, after waiting until this computer has the room of a Gradle
 # run beside them, and throws when it does not get the lock or the room in time (Invoke-GradleRunGuard and
 # Wait-GradleMemory in scripts\lib\EmulatorCapacity.ps1); a call without a task, such as --stop, does not wait.
 function Invoke-RepositoryGradle([string[]]$Arguments) {
+    Assert-NoGradleConsoleArgument -Arguments $Arguments
     if (Test-GradleArgumentsNameTask -Arguments $Arguments) {
         Invoke-GradleRunGuard -Run { Invoke-RepositoryWrapper $Arguments }
     } else {
@@ -25,13 +39,13 @@ function Invoke-RepositoryGradle([string[]]$Arguments) {
     }
 }
 
-# Runs the repository's Gradle wrapper with --console=plain and the arguments, in the repository's root folder, and puts
-# the caller's current folder back afterwards (Invoke-RepositoryGradle).
+# Runs the repository's Gradle wrapper with $GradleConsoleArgument and the arguments, in the repository's root folder, and
+# puts the caller's current folder back afterwards (Invoke-RepositoryGradle).
 function Invoke-RepositoryWrapper([string[]]$Arguments) {
     $root = Get-RepositoryRoot
     Push-Location -LiteralPath $root
     try {
-        & (Join-Path $root 'gradlew.bat') --console=plain @Arguments
+        & (Get-RepositoryWrapper) $GradleConsoleArgument @Arguments
     } finally {
         Pop-Location
     }
@@ -56,7 +70,7 @@ function Get-GradleDaemonStatus([int]$TimeoutSeconds = $GradleStatusSeconds) {
     $root = Get-RepositoryRoot
     Push-Location -LiteralPath $root
     try {
-        $answer = Invoke-TimedProcess -FilePath (Join-Path $root 'gradlew.bat') -ArgumentList '--status', '--console=plain' -TimeoutSeconds $TimeoutSeconds
+        $answer = Invoke-TimedProcess -FilePath (Get-RepositoryWrapper) -ArgumentList '--status', $GradleConsoleArgument -TimeoutSeconds $TimeoutSeconds
     } finally {
         Pop-Location
     }

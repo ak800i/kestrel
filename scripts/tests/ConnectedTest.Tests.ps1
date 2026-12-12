@@ -28,11 +28,7 @@ Describe 'connected-test.ps1' {
         # The repository's database version, which the fake device's Kestrel has too unless a test says otherwise.
         New-Item -ItemType Directory -Path (Join-Path $root 'core\privacy') | Out-Null
         [IO.File]::WriteAllText((Join-Path $root 'core\privacy\database-version.txt'), "6`n")
-        Set-Content -LiteralPath (Join-Path $root 'gradlew.bat') -Encoding Ascii -Value @(
-            '@echo off'
-            'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0fake-gradlew.ps1" %*'
-            'exit /b %ERRORLEVEL%'
-        )
+        New-TestScriptLauncher -Path (Join-Path $root (Get-HostProgramName 'gradlew' '.bat')) -Script (Join-Path $root 'fake-gradlew.ps1')
         # The fake Gradle: KESTREL_FAKE_GRADLE says what the run does to the fake device.
         Set-Content -LiteralPath (Join-Path $root 'fake-gradlew.ps1') -Value @(
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-arguments.txt''), ($args -join [char]10))'
@@ -59,12 +55,13 @@ Describe 'connected-test.ps1' {
             '-Pandroid.testInstrumentationRunnerArguments.clearPackageData=false'
         )
         $saved = @{}
-        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL', 'KESTREL_FAKE_ADB', 'KESTREL_FAKE_GRADLE', 'KESTREL_WATCH_LOG') {
+        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL', 'KESTREL_FAKE_ADB', 'KESTREL_FAKE_GRADLE', 'KESTREL_WATCH_LOG') {
             $saved[$name] = [Environment]::GetEnvironmentVariable($name)
         }
         # Use-KestrelToolchain needs a JDK and an Android SDK folder, which the fakes do not use.
         $env:JAVA_HOME = $TestDrive
         $env:ANDROID_HOME = $TestDrive
+        $env:ANDROID_SDK_ROOT = $null
         $env:KESTREL_FAKE_ADB = Join-Path $TestDrive 'device.json'
         # The script runs as inside a watched run (scripts\lib\Watchdog.ps1), so it runs its work in the test's PowerShell.
         $env:KESTREL_WATCH_LOG = Join-Path $TestDrive 'run.log'

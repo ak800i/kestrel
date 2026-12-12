@@ -39,7 +39,7 @@ The work so far ran as subagent-driven development: a controller agent writes a 
 Rules that came out of that work and still hold:
 
 - **Plans specify behaviour, not finished code**: for each task, the interfaces that other tasks depend on, the decisions and their reasons, the behaviours that the tests must cover, the files that the task owns, and the gate commands with their expected outcome. The implementer writes the code test-first.
-- **The gate** of every change is `scripts/gradle.ps1 :build-logic:convention:check :repositories:check check kestrelAudit` (unit tests, Android lint, ktlint, the device tests' build and the privacy audit) and `scripts/test-scripts.ps1` (Pester and PSScriptAnalyzer). CI runs both on Linux on every push to `main` and every pull request ([.github/workflows/ci.yml](../.github/workflows/ci.yml)).
+- **The gate** of every change is `scripts/gradle.ps1 :build-logic:convention:check :repositories:check check kestrelAudit` (unit tests, Android lint, ktlint, the device tests' build and the privacy audit) and `scripts/test-scripts.ps1` (Pester and PSScriptAnalyzer). CI runs them on every push to `main` and every pull request ([.github/workflows/ci.yml](../.github/workflows/ci.yml)), but not both on Linux: the Gradle gate runs on `ubuntu-24.04`, and `scripts/test-scripts.ps1` ran only on `windows-2025`, in Windows PowerShell 5.1 and in PowerShell 7 ([section 9](#9-corrections)).
 - **Every commit builds on its own**, and its message ends with the trailer `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`.
 - **Text files** use LF line ends and end with exactly one line break; `scripts/test-scripts.ps1` checks it.
 - **Each implementer goes through a self-check** before it reports, and says so: (1) is any rule written in two places? (2) is any data read twice where one read would do? (3) does every wait or background job have a time limit, run as a single flight, and get cancelled on time? (4) is text redacted before it is cut, logged or sent to the model? (5) does any test or log hold a real value of the owner's?
@@ -54,7 +54,7 @@ All tooling was written for and run on the owner's Windows 11 PC. Your first tas
 
 What is already true:
 
-- The scripts are PowerShell 7 (`pwsh`), which runs on Linux. CI already runs Gradle's gate and the Pester tests of the scripts on `ubuntu-24.04` ([ci.yml](../.github/workflows/ci.yml)), so the build and the script tests work there.
+- The scripts are PowerShell 7 (`pwsh`), which runs on Linux. CI already runs Gradle's gate on `ubuntu-24.04` ([ci.yml](../.github/workflows/ci.yml)), so the build works there. The Pester tests of the scripts ran only on `windows-2025`, never on Linux, so nobody knew whether they work there ([section 9](#9-corrections)).
 - CI installs the SDK packages that the build needs: `platforms;android-37.0`, `build-tools;36.0.0`, `ndk;27.1.12297006` and `cmake;3.22.1`, with Java 21 (Temurin).
 
 What is Windows-specific and needs your attention (a starting list, not complete; find the rest):
@@ -62,7 +62,7 @@ What is Windows-specific and needs your attention (a starting list, not complete
 - `scripts/lib/Kestrel.ps1`'s `Use-KestrelToolchain` and `Get-Adb` find the JDK and the SDK at Windows paths (Android Studio's `jbr`, `D:\AndroidVMs\SDK`). On Linux they should use `JAVA_HOME` and `ANDROID_HOME`/`ANDROID_SDK_ROOT`, with one rule for finding them.
 - `scripts/gradle.ps1` runs `gradlew.bat`; the host-wide locks use Windows named mutexes (`Global\KestrelEmulatorStart`, `Global\KestrelGradleRun`); the capacity check of `scripts/lib/EmulatorCapacity.ps1` reads Windows' memory counters; the watchdog reads Windows processes. Each needs a Linux equivalent behind the same function, not a second copy of the rule.
 - Paths are written with backslashes in many scripts and documents.
-- Tests in `scripts/tests/` that assume Windows; CI's Linux job shows which ones it skips or how it runs them today.
+- Tests in `scripts/tests/` that assume Windows. CI has no Linux job for the scripts, so a first run on Linux finds them; decide for each whether it is portable or only Windows can run it, and skip the second kind by one rule that names why and is visible in CI's output.
 - The setup of your own environment: Copilot's coding agent reads `.github/workflows/copilot-setup-steps.yml` to prepare its machine. Consider adding one that installs Java 21, the SDK packages above, `pwsh`, Pester and PSScriptAnalyzer, so that every later session starts ready.
 
 **The emulator in the cloud.** The Android emulator needs hardware acceleration (KVM, `/dev/kvm`) to be usable. Find out whether your environment has it. If it has, make the test AVDs (`scripts/create-avd.ps1`, the registry `scripts/lib/test-avds.json`) work there, x86_64, API 37, 6 CPUs, `-gpu swiftshader`, cold starts only (`-no-snapshot-load -no-snapshot-save`, as the scripts now always pass). If it has not, say so, with the evidence, and propose where the clean device suites could run instead (for example a GitHub Actions runner with KVM enabled).
@@ -98,3 +98,7 @@ Until the owner says otherwise, the local agent on his PC may still work in the 
 3. Run the gate of section 4 as CI does. It should pass unchanged; if it does not, that is your first finding.
 4. Write a short plan for the tooling task of section 5, following section 4's rules, and commit it under `docs/superpowers/plans/`.
 5. Carry it out, test-first, in small commits, and open a pull request with a report: what works now, what changed, and what stays on the PC.
+
+## 9. Corrections
+
+- **2026-12-12, by the cloud agent ([pull request #1](https://github.com/ak800i/kestrel/pull/1)).** Sections 4 and 5 said that CI runs the Pester tests of the scripts on Linux, and that the script tests therefore work there. They had never run there: CI ran the Gradle gate on `ubuntu-24.04` and `scripts/test-scripts.ps1` only on `windows-2025`, once in Windows PowerShell 5.1 and once in PowerShell 7. The first run on Linux (Ubuntu 24.04, PowerShell 7.7.1) had 650 tests passed and 538 failed, which is the finding that step 3 of section 8 asks for ([the plan](superpowers/plans/2026-12-12-linux-tooling.md)). Sections 4 and 5 now say what CI ran. The pull request adds `ubuntu-24.04` to the `scripts` job and makes the tests pass there; the tests that only Windows can run are skipped by one named rule, `scripts/tests/WindowsNative.psd1`, which the job summary lists by name and which fails the gate when the list grows unreviewed.

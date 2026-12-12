@@ -1,6 +1,9 @@
 name: CI
 
+# A dispatch runs the same jobs on any branch, for a run that the cloud agent cannot get from a push: a pull request run
+# of its push waits for the owner's approval.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -14,40 +17,15 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          # This action saves and restores no part of Gradle User Home. The next step saves only the downloaded
-          # dependencies and the Gradle distributions (caches/modules-2 and wrapper/dists), not the rest of Gradle User
-          # Home, such as caches/journal-1, so Gradle cannot tell which downloads a build stopped using: they stay in every
-          # later cache entry. When an entry has grown too large, change the prefix gradle- of both the key and the
-          # restore key once, so that the next job starts with a fresh cache.
-          cache-provider: external
-      - name: Restore Gradle's downloads
-        # Maven Central answers GitHub's runners HTTP 429 (Too Many Requests) when a job downloads every dependency at
-        # once, as a cold cache does. The exact key changes with the files that decide what the build downloads and from
-        # where, and the prefix key restores the newest earlier entry, so that a changed build downloads only what is
-        # new. A job whose cache holds all of the build's artifacts sends Gradle no request at all, because the settings
-        # plugin in build-logic/repositories resolves plugins without their markers and asks each repository only for
-        # the groups that it hosts. actions/cache saves only after a successful job, so a failed download never reaches
-        # the cache.
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/wrapper/dists
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'build-logic/convention/src/main/**', 'build-logic/repositories/src/**', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
-      - name: Install Android SDK packages
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
+      - uses: ./.github/actions/setup-scripts
+      - uses: ./.github/actions/setup-android
       - name: Unit tests, Android lint, ktlint, the device tests' build and the privacy audit
-        run: ./gradlew :build-logic:convention:check :repositories:check check kestrelAudit --console=plain
+        shell: pwsh
+        run: ./scripts/gradle.ps1 :build-logic:convention:check :repositories:check check kestrelAudit
+      - name: Stop build daemons
+        if: always()
+        shell: pwsh
+        run: ./scripts/gradle.ps1 --stop
       - name: Check that generated files are committed
         run: |
           git status --porcelain
@@ -62,33 +40,26 @@ jobs:
             **/build/test-results/
 
   scripts:
-    # The PowerShell scripts must work in Windows PowerShell 5.1 and in PowerShell 7, which only Windows has together.
-    # Each shell's part runs on a runner of its own, side by side (scripts\test-scripts.ps1 -Shell), because both in one
-    # job took up to 18 of its 20 minutes.
-    name: scripts (${{ matrix.shell }})
-    runs-on: windows-2025
+    # The tests that only Windows can run (scripts/tests/WindowsNative.psd1 names each reason) run in both Windows jobs and
+    # are skipped on Linux. Each job's summary lists them by name, and the gate fails when their number grows unreviewed.
+    name: scripts (${{ matrix.os }}, ${{ matrix.shell }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shell: [powershell, pwsh]
+        include:
+          - os: windows-2025
+            shell: powershell
+          - os: windows-2025
+            shell: pwsh
+          - os: ubuntu-24.04
+            shell: pwsh
     steps:
       - uses: actions/checkout@v7
-      - name: Install Pester and PSScriptAnalyzer for PowerShell 7
-        if: matrix.shell == 'pwsh'
-        shell: pwsh
-        run: |
-          Set-PSRepository PSGallery -InstallationPolicy Trusted
-          Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -SkipPublisherCheck -Force
-          Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
-      - name: Install Pester for Windows PowerShell 5.1
-        if: matrix.shell == 'powershell'
-        shell: powershell
-        run: |
-          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          Install-PackageProvider NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null
-          Set-PSRepository PSGallery -InstallationPolicy Trusted
-          Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -SkipPublisherCheck -Force
+      - uses: ./.github/actions/setup-scripts
+        with:
+          shell: ${{ matrix.shell }}
       - name: Script tests and script analysis
         shell: pwsh
-        run: scripts\test-scripts.ps1 -Shell ${{ matrix.shell }}
+        run: ./scripts/test-scripts.ps1 -Shell ${{ matrix.shell }}

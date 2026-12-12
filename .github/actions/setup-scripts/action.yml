@@ -1,0 +1,39 @@
+name: Set up script verification
+description: Install the script gate's pinned dependencies without changing PowerShell profiles.
+inputs:
+  shell:
+    description: PowerShell edition to prepare
+    default: pwsh
+runs:
+  using: composite
+  steps:
+    - name: Ensure PowerShell on Ubuntu
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        if ! command -v pwsh >/dev/null; then
+          curl --fail --silent --show-error --location \
+            https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb \
+            --output "$RUNNER_TEMP/packages-microsoft-prod.deb"
+          sudo dpkg -i "$RUNNER_TEMP/packages-microsoft-prod.deb"
+          sudo apt-get update --quiet
+          sudo apt-get install --yes powershell
+        fi
+    - name: Set up the portable test fixture compiler
+      if: runner.os == 'Linux'
+      uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: '8.0.x'
+    - name: Install script modules
+      shell: ${{ inputs.shell }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          Install-PackageProvider NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null
+        }
+        $dependencies = Import-PowerShellDataFile ./scripts/lib/ScriptDependencies.psd1
+        Install-Module Pester -RequiredVersion $dependencies.Pester -Scope CurrentUser -SkipPublisherCheck -Force
+        if ('${{ inputs.shell }}' -eq 'pwsh') {
+          Install-Module PSScriptAnalyzer -RequiredVersion $dependencies.PSScriptAnalyzer -Scope CurrentUser -Force
+        }

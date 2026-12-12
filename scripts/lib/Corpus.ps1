@@ -15,7 +15,7 @@ function Read-Corpus([string]$Path) {
     $readings = @('Name', 'WakeUp', 'Stop', 'StopNamed', 'PauseListening', 'TurnOff', 'OpenSettings', 'Task', 'Other', '-')
     $ids = @{}
     $number = 0
-    foreach ($line in [IO.File]::ReadAllLines($Path, [Text.UTF8Encoding]::new($false))) {
+    foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Path).ProviderPath, [Text.UTF8Encoding]::new($false))) {
         $number++
         if (-not $line.Trim() -or $line.TrimStart().StartsWith('#')) { continue }
         $where = "${Path}:${number}:"
@@ -52,7 +52,7 @@ function Read-CorpusScenes([string]$Path) {
     $scenes = @{}
     $lines = @{}
     $number = 0
-    foreach ($line in [IO.File]::ReadAllLines($Path, [Text.UTF8Encoding]::new($false))) {
+    foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Path).ProviderPath, [Text.UTF8Encoding]::new($false))) {
         $number++
         if (-not $line.Trim() -or $line.TrimStart().StartsWith('#')) { continue }
         $where = "${Path}:${number}:"
@@ -86,7 +86,7 @@ function Read-CorpusScenes([string]$Path) {
 function Read-CorpusContacts([string]$Path) {
     $contacts = $null
     $number = 0
-    foreach ($line in [IO.File]::ReadAllLines($Path, [Text.UTF8Encoding]::new($false))) {
+    foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Path).ProviderPath, [Text.UTF8Encoding]::new($false))) {
         $number++
         $head, $rest = $line -split '\|', 2
         if ($null -eq $rest -or $head.Trim() -ne 'contacts') { continue }

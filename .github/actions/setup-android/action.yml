@@ -1,0 +1,31 @@
+name: Set up Android build
+description: Prepare the Java, SDK and dependency cache shared by CI and cloud development.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: '21'
+    - uses: gradle/actions/setup-gradle@v6
+      with:
+        cache-provider: external
+    - name: Restore Gradle's downloads
+      # Keep only downloads, not journals or outputs. Change both prefixes to discard an oversized cache.
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          ~/.gradle/wrapper/dists
+        key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'build-logic/convention/src/main/**', 'build-logic/repositories/src/**', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
+        restore-keys: |
+          gradle-${{ runner.os }}-
+    - uses: android-actions/setup-android@v3
+      with:
+        packages: ''
+    - name: Install Android SDK packages
+      shell: bash
+      run: |
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+          "platforms;android-37.0" "build-tools;36.0.0" \
+          "ndk;27.1.12297006" "cmake;3.22.1"
