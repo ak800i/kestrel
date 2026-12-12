@@ -207,7 +207,7 @@ public static class FakeAdbFiles {
 
     // The folder or file on this computer that stands for a path on the device.
     private static string LocalPath(string devicePath) {
-        return Path.Combine(root, devicePath.TrimStart('/').Replace('/', '\\'));
+        return Path.Combine(root, devicePath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
     }
 
     // The owner and mode of a folder of the fake device.

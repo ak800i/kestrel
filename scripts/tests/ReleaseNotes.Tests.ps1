@@ -11,12 +11,12 @@ BeforeAll {
 
 Describe 'The release notes' {
     It 'finds the notes of a release and of its pre-releases, and refuses other tags' {
-        $notes = Join-Path (Join-Path (Join-Path 'C:\kestrel' 'docs') 'release-notes') '1.1.0.md'
+        $notes = Join-Path $TestDrive 'docs/release-notes/1.1.0.md'
 
-        Get-ReleaseNotesPath -Tag 'v1.1.0' -Root 'C:\kestrel' | Should -BeExactly $notes
-        Get-ReleaseNotesPath -Tag 'v1.1.0-rc.1' -Root 'C:\kestrel' | Should -BeExactly $notes
-        { Get-ReleaseNotesPath -Tag '1.1.0' -Root 'C:\kestrel' } | Should -Throw "*is not a release tag*"
-        { Get-ReleaseNotesPath -Tag 'v1.1' -Root 'C:\kestrel' } | Should -Throw "*is not a release tag*"
+        Get-ReleaseNotesPath -Tag 'v1.1.0' -Root $TestDrive | Should -BeExactly $notes
+        Get-ReleaseNotesPath -Tag 'v1.1.0-rc.1' -Root $TestDrive | Should -BeExactly $notes
+        { Get-ReleaseNotesPath -Tag '1.1.0' -Root $TestDrive } | Should -Throw "*is not a release tag*"
+        { Get-ReleaseNotesPath -Tag 'v1.1' -Root $TestDrive } | Should -Throw "*is not a release tag*"
     }
 
     It 'accepts notes that name their known gaps and says what is missing otherwise' {

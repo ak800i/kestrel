@@ -206,7 +206,7 @@ If the A71 misses the transcription target, instant commands switch to a small s
 - **Test device 1:** a new emulator called `kestrel-api37`, running Android 17 (API 37) with the Google Play x86_64 system image, so that test apps can be installed from the Play Store. The existing emulator `zoran` is not touched.
 - **Test device 2:** the owner's spare Galaxy A71 (SM-A715F) with Android 13 / One UI 5.1 and the owner's own accounts (D25). It is the slowest device and the only Samsung test device.
 - **Platform levels:** `minSdk 33` (because of the A71), `targetSdk 37` and `compileSdk 37`.
-- **Development PC:** Windows, with the Android SDK in `D:\AndroidVMs\SDK` and Android Studio installed. Gradle runs on the JDK that comes with Android Studio. The SDK needs the API 37 platform and system image, a download of about 1.5 GB that the owner approved.
+- **Development PC:** Windows, with the Android SDK in `D:\AndroidVMs\SDK` and Android Studio installed. Gradle runs the build on one JDK in every environment, the Temurin release that `gradle/gradle-daemon-jvm.properties` names, which it downloads itself ([building](../../building.md#the-jdk)). The SDK needs the API 37 platform and system image, a download of about 1.5 GB that the owner approved.
 - **LLM:** the owner's GitHub Copilot subscription (D9).
 
 ## 7. Architecture

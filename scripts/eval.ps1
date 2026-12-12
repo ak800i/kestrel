@@ -13,7 +13,7 @@
 # only when a file of tools\eval or of build-logic (outside the output folders of each Gradle build and project there),
 # or gradle\libs.versions.toml or settings.gradle.kts is newer than the stamp tools\eval\build\eval-built.stamp, which it
 # writes after each build that succeeded, and then stops the Gradle daemon, as AGENTS.md asks. It runs the tool with
-# JAVA_HOME's java.exe, the installed copy's lib\* and its main class, not through Gradle's eval.bat, so that cmd.exe
+# the java.exe of the build's JDK (Use-KestrelJdk in scripts\lib\Repository.ps1), the installed copy's lib\* and its main class, not through Gradle's eval.bat, so that cmd.exe
 # changes none of the arguments; the tool runs in the repository's folder, where it finds corpus\owner, eval-results and
 # scripts\install.ps1, and writes to this console directly, so its output is not in this script's pipeline. Ctrl+C
 # reaches the tool, whose shutdown hook puts the device back. Commands: run, suite, compare, savings, injection, rehearse,
@@ -54,6 +54,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
+. "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 . "$PSScriptRoot\lib\FileTime.ps1"
 
@@ -152,10 +153,11 @@ function Invoke-EvalScript([string]$Root, [string[]]$Arguments) {
             Write-Warning 'scripts\gradle.ps1 :tools:eval:installDist failed, so :tools:eval did not run.'
             return 2
         }
-        # The tool finds adb through ANDROID_HOME and runs on JAVA_HOME, which Use-KestrelToolchain sets.
+        # The tool finds adb through ANDROID_HOME, which Use-KestrelToolchain sets, and runs on the build's JDK.
         Use-KestrelToolchain
+        Use-KestrelJdk
     } catch {
-        Write-Warning "scripts\eval.ps1 could not build :tools:eval, so it did not run: $($_.Exception.Message)"
+        Write-Warning "scripts\eval.ps1 could not build :tools:eval or find the build's JDK, so it did not run: $($_.Exception.Message)"
         return 2
     }
     $device = Get-EvalDevice $Arguments

@@ -24,6 +24,8 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Picker.ps1"
 . "$PSScriptRoot\lib\CleanAvdApps.ps1"
 Use-KestrelToolchain
+# sdkmanager and avdmanager run on the build's JDK.
+Use-KestrelJdk
 
 if (-not $Name) { $Name = (Get-OwnerAvd).Name }
 if (-not (Get-SharedTestAvd -Name $Name)) {

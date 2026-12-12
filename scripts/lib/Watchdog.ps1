@@ -636,6 +636,7 @@ function Start-WatchedChild([string]$Command, [string]$LogPath, [string]$JobName
 # (a kill-on-close job object, which the child joins; Close-WatchedRun releases it, and so does this process's normal
 # end) and its process.
 function Start-WatchedRun([string]$Script, [System.Collections.IDictionary]$Parameters, [string]$LogFolder, $Timing) {
+    Assert-WindowsDeviceHost -Operation 'Starting a watched device run'
     $log = New-RunLogPath -Script $Script -Folder $LogFolder
     $folder = "$log.watch"
     New-Item -ItemType Directory -Path $folder | Out-Null
