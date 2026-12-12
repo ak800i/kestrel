@@ -63,3 +63,8 @@ jobs:
       - name: Script tests and script analysis
         shell: pwsh
         run: ./scripts/test-scripts.ps1 -Shell ${{ matrix.shell }}
+      # Proves in each shell what the tests prove with a stand-in for Gradle: Gradle provisions the release that
+      # gradle/gradle-daemon-jvm.properties names, whatever Java the runner has, and the scripts take it.
+      - uses: ./.github/actions/setup-jdk
+        with:
+          shell: ${{ matrix.shell }}

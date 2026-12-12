@@ -1,12 +1,10 @@
 name: Set up Android build
-description: Prepare the Java, SDK and dependency cache shared by CI and cloud development.
+# The JDK is the build's one JDK, which gradle/gradle-daemon-jvm.properties defines and Gradle provisions, in CI as
+# everywhere (setup-jdk; docs/building.md, "The JDK"); the SDK's tools below run on it.
+description: Prepare the build's JDK, the Android SDK and the dependency cache shared by CI and cloud development.
 runs:
   using: composite
   steps:
-    - uses: actions/setup-java@v6
-      with:
-        distribution: temurin
-        java-version: '21'
     - uses: gradle/actions/setup-gradle@v6
       with:
         cache-provider: external
@@ -20,6 +18,7 @@ runs:
         key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'build-logic/convention/src/main/**', 'build-logic/repositories/src/**', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
         restore-keys: |
           gradle-${{ runner.os }}-
+    - uses: ./.github/actions/setup-jdk
     - uses: android-actions/setup-android@v3
       with:
         packages: ''

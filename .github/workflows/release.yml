@@ -35,10 +35,6 @@ jobs:
           . ./scripts/lib/ReleaseNotes.ps1
           $path = Assert-ReleaseNotes -Tag $env:GITHUB_REF_NAME -Root $env:GITHUB_WORKSPACE
           "path=$path" >> $env:GITHUB_OUTPUT
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
         with:
           # As in ci.yml: the next step saves only the downloaded dependencies and the Gradle distributions.
@@ -53,6 +49,8 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'build-logic/convention/src/main/**', 'build-logic/repositories/src/**', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
           restore-keys: |
             gradle-${{ runner.os }}-
+      # The build's one JDK, as in ci.yml: Gradle provisions it, and sdkmanager, Gradle and apksigner below run on it.
+      - uses: ./.github/actions/setup-jdk
       - name: Install Android SDK packages
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
