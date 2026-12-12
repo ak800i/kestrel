@@ -2,10 +2,14 @@
 
 ## Building
 
-Kestrel builds on Windows with PowerShell. You need:
+Kestrel builds on Windows and Linux with PowerShell 7. You need:
 
-- the JDK that comes with Android Studio, in `C:\Program Files\Android\Android Studio\jbr` (if it is not there, set `JAVA_HOME` to a JDK 21);
-- the Android SDK with the packages `platforms;android-37.0`, `ndk;27.1.12297006` and `cmake;3.22.1` (for Kestrel's small native library in `:core:voice`), in the folder that `ANDROID_HOME` names (`D:\AndroidVMs\SDK` if the variable is not set).
+- a JDK 21 in `JAVA_HOME`; only on Windows, when that variable is absent, the scripts use Android Studio's `C:\Program Files\Android\Android Studio\jbr`;
+- the Android SDK with `platforms;android-37.0`, `build-tools;36.0.0`, `ndk;27.1.12297006` and `cmake;3.22.1` (the last two for `:core:voice`), in `ANDROID_HOME` or, when absent, `ANDROID_SDK_ROOT`. If both variables are set they must name the same directory. Only Windows has the fallback `D:\AndroidVMs\SDK`.
+
+`scripts/lib/Host.ps1` owns host and toolchain discovery. Explicit paths are checked and never silently replaced by Windows defaults. `scripts/gradle.ps1` selects `gradlew` on Linux and `gradlew.bat` on Windows, retaining the same repository, device-task and serial guards. In a Linux shell, use `pwsh -NoProfile -File ./scripts/gradle.ps1 check`; inside PowerShell use `./scripts/gradle.ps1 check`. Forward slashes work on both hosts.
+
+CI and `.github/workflows/copilot-setup-steps.yml` share the setup actions under `.github/actions/`: Java 21, the SDK packages, Gradle's download cache, PowerShell, and the script-test dependencies. Cloud setup runs `:repositories:check` to fetch and exercise project dependencies even on a cache miss, then stops Gradle. Automatic cloud setup takes effect only after its workflow is merged to `main`; opening its PR does not configure other sessions.
 
 ```powershell
 scripts\gradle.ps1 assembleDebug                    # build the app
@@ -21,7 +25,9 @@ A release build (`scripts\gradle.ps1 :app:assembleRelease`) is signed only when 
 
 The first build downloads sherpa-onnx's Android library (39 MB), which contains the speech engines, from sherpa-onnx's GitHub release. Gradle checks its SHA-256 hash against `gradle/verification-metadata.xml`. The library contains its own copy of ONNX Runtime, so a new version of sherpa-onnx needs a new audit of that copy (`audit/rules.txt`) and a new hash.
 
-`scripts\test-scripts.ps1` tests the PowerShell scripts with Pester in Windows PowerShell 5.1 and in PowerShell 7, and checks them with PSScriptAnalyzer; the comment at its top lists the modules that it needs. CI runs each shell's part in a job of its own, side by side, with `-Shell powershell` and `-Shell pwsh`.
+`scripts/test-scripts.ps1` runs Pester, PSScriptAnalyzer and the text-file check. Its default is both shells on Windows and PowerShell 7 on Linux; `-Shell powershell` is refused on Linux. CI retains both Windows jobs and also runs the PowerShell 7 gate on Ubuntu. `scripts/lib/ScriptDependencies.psd1` pins Pester and PSScriptAnalyzer for the runner and setup action. Install those modules with `Install-Module -RequiredVersion <version> -Scope CurrentUser` (Pester also needs `-SkipPublisherCheck`). Linux additionally needs the .NET 8 SDK or newer and `tar`: the fake native programs build with `scripts/tests/FakeProgram.csproj`, while Windows keeps its .NET Framework compiler. The fakes use only generated fixture data and no device.
+
+Windows WMI, console and job-object integration tests are marked Windows-only, not removed; their portable decision, privacy, restore and argument tests run on both hosts. Device execution remains Windows-only pending a verified Linux lifecycle port ([testing](testing.md#linux-and-cloud-device-runs)).
 
 Gradle and the Kotlin compiler keep running in the background between builds. During a build they use about 3 GB and 2 GB of memory. They stop by themselves 15 minutes after the last build, and `scripts\gradle.ps1 --stop` stops them at once. Gradle runs them on Java 21, as `gradle/gradle-daemon-jvm.properties` asks, so a Gradle that you start from another JDK, such as the one that `JAVA_HOME` names, uses the same processes as `scripts\gradle.ps1`, as long as Android Studio's JDK is the only Java 21 on the computer.
 

@@ -23,11 +23,7 @@ Describe 'install.ps1' {
         $install = Join-Path $root 'scripts\install.ps1'
         $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
         $gradleCall = Join-Path $root 'gradlew-call.txt'
-        Set-Content -LiteralPath (Join-Path $root 'gradlew.bat') -Encoding Ascii -Value @(
-            '@echo off'
-            'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0fake-gradlew.ps1" %*'
-            'exit /b %ERRORLEVEL%'
-        )
+        New-TestScriptLauncher -Path (Join-Path $root (Get-HostProgramName 'gradlew' '.bat')) -Script (Join-Path $root 'fake-gradlew.ps1')
         # The fake Gradle: it writes down its working folder and arguments, and makes the debug APK with the database version
         # in KESTREL_FAKE_APK_VERSION.
         Set-Content -LiteralPath (Join-Path $root 'fake-gradlew.ps1') -Value @(
@@ -46,12 +42,13 @@ Describe 'install.ps1' {
         . "$PSScriptRoot\FakeProgram.ps1"
         $fakeAdb = New-FakeProgram -Name fake-adb -Folder $TestDrive
         $saved = @{}
-        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_AVD_HOME', 'KESTREL_FAKE_ADB', 'KESTREL_FAKE_APK_VERSION') {
+        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'KESTREL_FAKE_ADB', 'KESTREL_FAKE_APK_VERSION') {
             $saved[$name] = [Environment]::GetEnvironmentVariable($name)
         }
         # Use-KestrelToolchain needs a JDK and an Android SDK folder, which the fakes do not use.
         $env:JAVA_HOME = $TestDrive
         $env:ANDROID_HOME = $TestDrive
+        $env:ANDROID_SDK_ROOT = $null
         $env:KESTREL_FAKE_ADB = Join-Path $TestDrive 'device.json'
         Mock Get-Adb { $fakeAdb }
 

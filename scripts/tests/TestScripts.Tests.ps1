@@ -6,9 +6,10 @@
 param()
 
 BeforeAll {
+    . "$PSScriptRoot/../lib/Host.ps1"
     $tokens = $null
     $errors = $null
-    $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\test-scripts.ps1", [ref]$tokens, [ref]$errors)
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../test-scripts.ps1'), [ref]$tokens, [ref]$errors)
     $function = $tree.Find({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-ScriptCheckRun'
@@ -19,14 +20,22 @@ BeforeAll {
 
 Describe 'Get-ScriptCheckRun' {
     It 'runs every part in its shell without a choice' {
-        Format-Run (Get-ScriptCheckRun -Shell 'All') | Should -Be @('Tests in powershell', 'Tests in pwsh', 'Analysis in pwsh', 'Text in pwsh')
+        Format-Run (Get-ScriptCheckRun -Shell 'All' -Windows $true) | Should -Be @('Tests in powershell', 'Tests in pwsh', 'Analysis in pwsh', 'Text in pwsh')
     }
 
     It "runs only Windows PowerShell 5.1's tests for powershell" {
-        Format-Run (Get-ScriptCheckRun -Shell 'powershell') | Should -Be @('Tests in powershell')
+        Format-Run (Get-ScriptCheckRun -Shell 'powershell' -Windows $true) | Should -Be @('Tests in powershell')
     }
 
     It "runs PowerShell 7's tests, the analysis and the text check for pwsh" {
         Format-Run (Get-ScriptCheckRun -Shell 'pwsh') | Should -Be @('Tests in pwsh', 'Analysis in pwsh', 'Text in pwsh')
+    }
+
+    It 'runs the complete PowerShell 7 gate by default on Linux' {
+        Format-Run (Get-ScriptCheckRun -Shell 'All' -Windows $false) | Should -Be @('Tests in pwsh', 'Analysis in pwsh', 'Text in pwsh')
+    }
+
+    It 'refuses an explicitly requested Windows PowerShell on Linux' {
+        { Get-ScriptCheckRun -Shell 'powershell' -Windows $false } | Should -Throw '*Windows PowerShell is available only on Windows*'
     }
 }

@@ -8,7 +8,7 @@ param()
 BeforeAll {
     $tokens = $null
     $errors = $null
-    $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\provider-check.ps1", [ref]$tokens, [ref]$errors)
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../provider-check.ps1'), [ref]$tokens, [ref]$errors)
     $helpers = @('Get-LivePlan', 'ConvertFrom-LiveAnswer', 'Test-LivePassed', 'Test-ModelMissing', 'Format-LiveLine')
     $functions = $tree.FindAll({
             param($node)

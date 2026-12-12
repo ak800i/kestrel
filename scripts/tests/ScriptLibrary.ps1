@@ -2,7 +2,7 @@
 # drive. Dot-source it in a test file's BeforeAll.
 
 # The files that scripts\lib\Kestrel.ps1 needs beside itself: what it dot-sources, and the registry of the test AVDs.
-$KestrelLibraryFiles = @('Kestrel.ps1', 'Watchdog.ps1', 'TestAvds.ps1', 'test-avds.json', 'EmulatorCapacity.ps1')
+$KestrelLibraryFiles = @('Kestrel.ps1', 'Host.ps1', 'Watchdog.ps1', 'TestAvds.ps1', 'test-avds.json', 'EmulatorCapacity.ps1')
 
 # Copies scripts\lib\Kestrel.ps1 with the files that it needs ($KestrelLibraryFiles), and the further files of
 # scripts\lib named in $Library, into <Root>\scripts\lib, which it makes.
@@ -11,6 +11,19 @@ function Copy-ScriptLibrary([string]$Root, [string[]]$Library = @()) {
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
     foreach ($file in @($KestrelLibraryFiles) + @($Library)) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$file") -Destination $folder
+    }
+}
+
+# A native entry point for a PowerShell fixture, with the same argument and exit-code contract on both hosts.
+function New-TestScriptLauncher([string]$Path, [string]$Script) {
+    $shell = (Get-Process -Id $PID).Path
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        [IO.File]::WriteAllText($Path, "@echo off`r`n`"$shell`" -NoProfile -ExecutionPolicy Bypass -File `"$Script`" %*`r`nexit /b %ERRORLEVEL%`r`n")
+    } else {
+        $quote = { param($Value) "'" + $Value.Replace("'", "'`"'`"'") + "'" }
+        [IO.File]::WriteAllText($Path, "#!/bin/sh`nexec $(& $quote $shell) -NoProfile -File $(& $quote $Script) `"`$@`"`n")
+        & chmod +x $Path
+        if ($LASTEXITCODE -ne 0) { throw "Could not make the fixture $Path executable." }
     }
 }
 

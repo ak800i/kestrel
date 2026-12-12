@@ -11,7 +11,7 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\DeviceGuard.ps1"
     $tokens = $null
     $errors = $null
-    $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\a71-providers.ps1", [ref]$tokens, [ref]$errors)
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../a71-providers.ps1'), [ref]$tokens, [ref]$errors)
     $helpers = @('Get-SessionSteps', 'Get-RetryOverride', 'Get-BoundsCentre', 'Get-LiveSkipReason', 'Test-KestrelInFront',
         'Get-DeviceName', 'Wait-ServiceBound')
     $functions = $tree.FindAll({
@@ -119,10 +119,11 @@ Describe 'a71-providers.ps1' {
         . "$PSScriptRoot\FakeProgram.ps1"
         $fakeAdb = New-FakeProgram -Name fake-adb -Folder $TestDrive
         $saved = @{}
-        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_AVD_HOME', 'KESTREL_FAKE_ADB', 'KESTREL_WATCH_LOG') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'KESTREL_FAKE_ADB', 'KESTREL_WATCH_LOG') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
         # Use-KestrelToolchain needs a JDK and an Android SDK folder, which the fakes do not use.
         $env:JAVA_HOME = $TestDrive
         $env:ANDROID_HOME = $TestDrive
+        $env:ANDROID_SDK_ROOT = $null
         $env:KESTREL_FAKE_ADB = Join-Path $TestDrive 'device.json'
         # The session runs as inside a watched run (scripts\lib\Watchdog.ps1), so it runs its work in the test's PowerShell.
         $env:KESTREL_WATCH_LOG = Join-Path $TestDrive 'run.log'

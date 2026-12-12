@@ -5,7 +5,8 @@
 #   in powershell and in pwsh:  Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -SkipPublisherCheck -Force
 # in pwsh:                    Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
 # -Shell powershell or -Shell pwsh runs only that shell's parts, so that CI runs the two shells on runners of their own,
-# side by side; without it, the script runs them all, one after the other.
+# side by side; without it, Windows runs them all and Linux runs only PowerShell 7. Linux's native test fixtures also
+# need the .NET 8 SDK or newer. ScriptDependencies.psd1 pins the module versions for this script and CI's setup.
 # Example: scripts\test-scripts.ps1
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', 'Invoke-Pester/Configuration',
     Justification = 'The script loads Pester 6.2.0; the 5.1 profile knows only the Pester 3.4 that comes with Windows PowerShell.')]
@@ -15,11 +16,14 @@ param(
     [ValidateSet('All', 'powershell', 'pwsh')][string]$Shell = 'All'
 )
 $ErrorActionPreference = 'Stop'
+$dependencies = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'lib/ScriptDependencies.psd1')
+. (Join-Path $PSScriptRoot 'lib/Host.ps1')
 
 # The parts of the checks, each with the shell that runs it, in their order; with $Shell, only that shell's parts.
-function Get-ScriptCheckRun([string]$Shell) {
+function Get-ScriptCheckRun([string]$Shell, [bool]$Windows = (Test-KestrelWindows)) {
+    if (-not $Windows -and $Shell -eq 'powershell') { throw 'Windows PowerShell is available only on Windows; use -Shell pwsh.' }
     @(
-        @{ Shell = 'powershell'; Part = 'Tests' }
+        if ($Windows) { @{ Shell = 'powershell'; Part = 'Tests' } }
         @{ Shell = 'pwsh'; Part = 'Tests' }
         @{ Shell = 'pwsh'; Part = 'Analysis' }
         @{ Shell = 'pwsh'; Part = 'Text' }
@@ -27,7 +31,7 @@ function Get-ScriptCheckRun([string]$Shell) {
 }
 
 if ($Part -eq 'Tests') {
-    Import-Module Pester -RequiredVersion 6.2.0
+    Import-Module Pester -RequiredVersion $dependencies.Pester
     $configuration = New-PesterConfiguration
     $configuration.Run.Path = Join-Path $PSScriptRoot 'tests'
     $configuration.Run.PassThru = $true
@@ -41,7 +45,7 @@ if ($Part -eq 'Tests') {
 }
 
 if ($Part -eq 'Analysis') {
-    Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0
+    Import-Module PSScriptAnalyzer -RequiredVersion $dependencies.PSScriptAnalyzer
     $settings = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'PSScriptAnalyzerSettings.psd1')
     $tests = Join-Path $PSScriptRoot 'tests'
     $findings = @(foreach ($file in Get-ChildItem $PSScriptRoot -Recurse -Filter *.ps1) {

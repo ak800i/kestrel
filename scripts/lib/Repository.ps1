@@ -4,6 +4,11 @@
 # on kestrel-api37, whose database that build could not open. Dot-source this file; Invoke-RepositoryGradle also needs
 # scripts\lib\Kestrel.ps1 (Wait-GradleMemory, and Invoke-TimedProcess for Get-GradleDaemonStatus) and
 # scripts\lib\DeviceGuard.ps1 (Test-GradleArgumentsNameTask).
+. "$PSScriptRoot/Host.ps1"
+
+function Get-RepositoryWrapper {
+    Join-Path (Get-RepositoryRoot) (Get-HostProgramName -Name 'gradlew' -WindowsSuffix '.bat')
+}
 
 # The repository's root folder, as a full path.
 function Get-RepositoryRoot {
@@ -31,7 +36,7 @@ function Invoke-RepositoryWrapper([string[]]$Arguments) {
     $root = Get-RepositoryRoot
     Push-Location -LiteralPath $root
     try {
-        & (Join-Path $root 'gradlew.bat') --console=plain @Arguments
+        & (Get-RepositoryWrapper) --console=plain @Arguments
     } finally {
         Pop-Location
     }
@@ -56,7 +61,7 @@ function Get-GradleDaemonStatus([int]$TimeoutSeconds = $GradleStatusSeconds) {
     $root = Get-RepositoryRoot
     Push-Location -LiteralPath $root
     try {
-        $answer = Invoke-TimedProcess -FilePath (Join-Path $root 'gradlew.bat') -ArgumentList '--status', '--console=plain' -TimeoutSeconds $TimeoutSeconds
+        $answer = Invoke-TimedProcess -FilePath (Get-RepositoryWrapper) -ArgumentList '--status', '--console=plain' -TimeoutSeconds $TimeoutSeconds
     } finally {
         Pop-Location
     }

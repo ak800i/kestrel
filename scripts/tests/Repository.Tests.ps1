@@ -20,11 +20,12 @@ BeforeAll {
     $elsewhere = Join-Path $TestDrive 'elsewhere'
     New-Item -ItemType Directory -Path $elsewhere | Out-Null
     foreach ($folder in $root, $elsewhere) {
-        Set-Content -LiteralPath (Join-Path $folder 'gradlew.bat') -Encoding Ascii -Value @(
-            '@echo off'
-            'echo %~dp0 %CD% %*> "%~dp0gradlew-call.txt"'
-            'exit /b 3'
+        $fixture = Join-Path $folder 'fake-gradlew.ps1'
+        Set-Content -LiteralPath $fixture -Value @(
+            '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-call.txt''), "$PSScriptRoot $((Get-Location).ProviderPath) $($args -join '' '')")'
+            'exit 3'
         )
+        New-TestScriptLauncher -Path (Join-Path $folder (Get-HostProgramName 'gradlew' '.bat')) -Script $fixture
     }
 }
 
@@ -41,7 +42,7 @@ Describe 'Get-RepositoryRoot and Invoke-RepositoryGradle' {
         } finally {
             Pop-Location
         }
-        (Get-Content -LiteralPath (Join-Path $root 'gradlew-call.txt')) | Should -BeExactly "$root\ $root --console=plain :app:assembleDebug kestrelAudit"
+        (Get-Content -LiteralPath (Join-Path $root 'gradlew-call.txt')) | Should -BeExactly "$root $root --console=plain :app:assembleDebug kestrelAudit"
         Join-Path $elsewhere 'gradlew-call.txt' | Should -Not -Exist
     }
 
@@ -57,12 +58,12 @@ Describe 'Get-RepositoryRoot and Invoke-RepositoryGradle' {
             $call | Should -Not -Exist
 
             Invoke-RepositoryGradle @('--stop')
-            (Get-Content -LiteralPath $call) | Should -BeExactly "$root\ $root --console=plain --stop"
+            (Get-Content -LiteralPath $call) | Should -BeExactly "$root $root --console=plain --stop"
 
             # The resident daemons of the last run hold most of what the next one needs, and it reuses them (gate 8H-3).
             Set-Content -LiteralPath (Join-Path $root 'fake-gradle-room.txt') -Value '3600', '3200'
             Invoke-RepositoryGradle @(':app:assembleDebug')
-            (Get-Content -LiteralPath $call) | Should -BeExactly "$root\ $root --console=plain :app:assembleDebug"
+            (Get-Content -LiteralPath $call) | Should -BeExactly "$root $root --console=plain :app:assembleDebug"
         } finally {
             Remove-Item -LiteralPath (Join-Path $root 'fake-emulators.txt'), (Join-Path $root 'fake-memory.txt'), (Join-Path $root 'fake-gradle-room.txt') -ErrorAction SilentlyContinue
         }
@@ -116,7 +117,7 @@ Describe 'The database version' {
         # git writes notes to its error output, which 'Stop' would turn into errors.
         $git = {
             $ErrorActionPreference = 'Continue'
-            git -C $root -c user.name=Test -c user.email=test@example.org -c core.autocrlf=false @args 2>&1 | Out-Null
+            git -C $root -c user.name=Test -c user.email=test@example.org -c core.autocrlf=false -c commit.gpgsign=false @args 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "git $args failed." }
         }
         $commit = {

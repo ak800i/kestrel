@@ -233,7 +233,7 @@ Describe 'The corpora of the A71 sessions'' automatic checks' {
             'nothing', 'first', 'second', 'third', 'hello', 'alarm', 'music', 'media', 'display', 'keyboard', 'password'
         $numbers = 'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
             'twenty', 'hundred', 'thousand'
-        $sentences = @([IO.File]::ReadAllLines("$root\room-sound.txt", [Text.UTF8Encoding]::new($false)) |
+        $sentences = @([IO.File]::ReadAllLines((Join-Path $root 'room-sound.txt'), [Text.UTF8Encoding]::new($false)) |
                 Where-Object { $_.Trim() -and -not $_.TrimStart().StartsWith('#') })
 
         $sentences.Count | Should -BeGreaterThan 60

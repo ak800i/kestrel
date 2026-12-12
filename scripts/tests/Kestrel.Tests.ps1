@@ -617,7 +617,7 @@ Describe 'The settings helpers' {
         It "waits only while Android lists Kestrel's service as enabled, binding or crashed, not while it is a shortcut target" {
             $kestrel = 'dev.kestrel/dev.kestrel.app.KestrelAccessibilityService'
             # The device's shell runs the filter; Git for Windows brings a POSIX shell with grep.
-            $sh = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'usr\bin\sh.exe'
+            $sh = if (Test-KestrelWindows) { Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'usr/bin/sh.exe' } else { '/bin/sh' }
             $listed = {
                 param([string[]]$Lines)
                 $dump = Join-Path $TestDrive 'accessibility.txt'
@@ -1031,7 +1031,7 @@ Describe 'Invoke-TimedProcess' {
         New-Item -ItemType Directory $folder | Out-Null
         Set-Content -LiteralPath (Join-Path $folder 'release.apk') -Value 'apk'
         $processFolder = [Environment]::CurrentDirectory
-        [Environment]::CurrentDirectory = $env:SystemRoot
+        [Environment]::CurrentDirectory = $TestDrive
         Push-Location $folder
         try {
             $result = Invoke-TimedProcess -FilePath $shell -ArgumentList '-NoProfile', '-Command', '[Console]::Out.Write([IO.File]::ReadAllText([IO.Path]::GetFullPath(''release.apk'')).Trim())' -TimeoutSeconds 60
@@ -1045,7 +1045,7 @@ Describe 'Invoke-TimedProcess' {
     }
 }
 
-Describe 'Start-DetachedProcess' {
+Describe 'Start-DetachedProcess (Windows WMI)' -Skip:([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     BeforeAll {
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
         # The shell that runs the tests, Windows PowerShell 5.1 or PowerShell 7, stands in for the emulator.
@@ -1114,7 +1114,7 @@ Describe 'Start-EmulatorProcess' {
     BeforeAll {
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
         $androidHome = $env:ANDROID_HOME
-        $env:ANDROID_HOME = 'D:\sdk'
+        $env:ANDROID_HOME = $TestDrive
     }
 
     AfterAll {
@@ -1126,13 +1126,13 @@ Describe 'Start-EmulatorProcess' {
 
         $started = Start-EmulatorProcess -ArgumentList '-avd', 'kestrel-api37', '-gpu', 'swiftshader' -StartLock ([pscustomobject]@{ AvdName = 'kestrel-api37'; Held = $true })
 
-        $started.FilePath | Should -BeExactly 'D:\sdk\emulator\emulator.exe'
+        $started.FilePath | Should -BeExactly (Join-Path $TestDrive 'emulator/emulator.exe')
         $started.ArgumentList | Should -Be @('-avd', 'kestrel-api37', '-gpu', 'swiftshader', '-crash-report-mode', 'disabled', '-no-metrics')
         $started.WindowStyle | Should -BeExactly 'Minimized'
     }
 }
 
-Describe 'Get-EmulatorProcess' {
+Describe 'Get-EmulatorProcess (Windows CIM)' -Skip:([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     BeforeAll {
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
         $processes = @(

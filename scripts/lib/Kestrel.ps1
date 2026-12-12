@@ -5,17 +5,12 @@
 . "$PSScriptRoot\Watchdog.ps1"
 . "$PSScriptRoot\TestAvds.ps1"
 . "$PSScriptRoot\EmulatorCapacity.ps1"
+. "$PSScriptRoot/Host.ps1"
 
 function Use-KestrelToolchain {
-    # Gradle runs on the JDK that comes with Android Studio (design spec, section 6).
-    $studioJdk = 'C:\Program Files\Android\Android Studio\jbr'
-    if (Test-Path $studioJdk) {
-        $env:JAVA_HOME = $studioJdk
-    } elseif (-not $env:JAVA_HOME) {
-        throw 'Set JAVA_HOME to a JDK 21.'
-    }
-    if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = 'D:\AndroidVMs\SDK' }
-    if (-not (Test-Path $env:ANDROID_HOME)) { throw "Android SDK not found at $env:ANDROID_HOME" }
+    $toolchain = Get-KestrelToolchain
+    $env:JAVA_HOME = $toolchain.JavaHome
+    $env:ANDROID_HOME = $toolchain.AndroidHome
     # Newer emulator versions may ignore the legacy ANDROID_SDK_HOME variable, so point them at the AVDs directly.
     if (-not $env:ANDROID_AVD_HOME) { $env:ANDROID_AVD_HOME = Get-AvdHome }
 }
@@ -24,12 +19,12 @@ function Get-AvdHome {
     if ($env:ANDROID_AVD_HOME) { return $env:ANDROID_AVD_HOME }
     if ($env:ANDROID_EMULATOR_HOME) { return (Join-Path $env:ANDROID_EMULATOR_HOME 'avd') }
     if ($env:ANDROID_USER_HOME) { return (Join-Path $env:ANDROID_USER_HOME 'avd') }
-    if ($env:ANDROID_SDK_HOME) { return (Join-Path $env:ANDROID_SDK_HOME '.android\avd') }
-    return (Join-Path $env:USERPROFILE '.android\avd')
+    if ($env:ANDROID_SDK_HOME) { return (Join-Path $env:ANDROID_SDK_HOME '.android/avd') }
+    return (Join-Path (Get-HostHome) '.android/avd')
 }
 
 function Get-Adb {
-    return (Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe')
+    return (Join-Path $env:ANDROID_HOME "platform-tools/$(Get-HostProgramName 'adb')")
 }
 
 # The serials that Assert-TestDevice accepted, each with the device property and the pattern that the device matched.
@@ -745,6 +740,7 @@ $ProcessCreateFailures = @{ 2 = 'access denied'; 3 = 'insufficient privilege'; 8
 # start it, or when it ended before its process could be opened, as a program that fails at once can.
 function Start-DetachedProcess([string]$FilePath, [string[]]$ArgumentList = @(),
     [ValidateSet('Normal', 'Minimized', 'Hidden')][string]$WindowStyle = 'Normal') {
+    Assert-WindowsDeviceHost -Operation 'Starting a detached emulator'
     $showWindow = @{ Hidden = 0; Normal = 1; Minimized = 2 }[$WindowStyle]
     $environment = [string[]]@([Environment]::GetEnvironmentVariables().GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
     # 0x10 is CREATE_NEW_CONSOLE.

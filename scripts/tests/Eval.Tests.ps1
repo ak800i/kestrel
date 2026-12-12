@@ -10,7 +10,7 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\FileTime.ps1"
     $tokens = $null
     $errors = $null
-    $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\eval.ps1", [ref]$tokens, [ref]$errors)
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../eval.ps1'), [ref]$tokens, [ref]$errors)
     $helpers = @('Get-EvalDevice', 'Get-SourceFile', 'Get-NewestSource', 'Test-EvalStale', 'Invoke-Gradle', 'Update-EvalTool', 'Invoke-Java', 'Invoke-EvalScript')
     $functions = $tree.FindAll({
             param($node)

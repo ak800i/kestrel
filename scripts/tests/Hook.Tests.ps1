@@ -1,5 +1,12 @@
 # Tests of scripts\hook.ps1's own checks of its parameters, which run before the script reaches adb or a device. The
 # script needs PowerShell 7.3, so each test starts it with pwsh, also when the tests run in Windows PowerShell 5.1.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
+    Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
+param()
+
+BeforeAll {
+    $hookRunner = Join-Path $PSScriptRoot 'Run-TestScript.ps1'
+}
 
 Describe 'hook.ps1' {
     It 'refuses a negative -Boost or -Threshold, which it would otherwise drop as not given' {
@@ -7,9 +14,9 @@ Describe 'hook.ps1' {
         # Windows PowerShell 5.1 stops at a native program's error output under 'Stop', which the tests' runner sets.
         $ErrorActionPreference = 'Continue'
 
-        $boost = (& pwsh -NoProfile -File $hook -Serial no-such-device voice-spotter -Boost -1 2>&1) -join "`n"
+        $boost = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device voice-spotter -Boost -1 2>&1) -join "`n"
         $boostExit = $LASTEXITCODE
-        $threshold = (& pwsh -NoProfile -File $hook -Serial no-such-device voice-spotter -Threshold -0.1 2>&1) -join "`n"
+        $threshold = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device voice-spotter -Threshold -0.1 2>&1) -join "`n"
         $thresholdExit = $LASTEXITCODE
 
         $boostExit | Should -Not -Be 0
@@ -22,7 +29,7 @@ Describe 'hook.ps1' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $output = (& pwsh -NoProfile -File $hook -Serial no-such-device voice -Send heard -Text 'Scroll down.' -Tag 'bad tag!' 2>&1) -join "`n"
+        $output = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device voice -Send heard -Text 'Scroll down.' -Tag 'bad tag!' 2>&1) -join "`n"
         $exit = $LASTEXITCODE
 
         $exit | Should -Not -Be 0
@@ -33,7 +40,7 @@ Describe 'hook.ps1' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $output = (& pwsh -NoProfile -File $hook -Serial no-such-device voice-expect -Text 'Scroll down.' 2>&1) -join "`n"
+        $output = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device voice-expect -Text 'Scroll down.' 2>&1) -join "`n"
         $exit = $LASTEXITCODE
 
         $exit | Should -Not -Be 0
@@ -44,7 +51,7 @@ Describe 'hook.ps1' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $output = (& pwsh -NoProfile -File $hook -Serial no-such-device screen-has -Package com.example -Template 'long press {label}' 2>&1) -join "`n"
+        $output = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device screen-has -Package com.example -Template 'long press {label}' 2>&1) -join "`n"
         $exit = $LASTEXITCODE
 
         $exit | Should -Not -Be 0
@@ -55,9 +62,9 @@ Describe 'hook.ps1' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $both = (& pwsh -NoProfile -File $hook -Serial no-such-device clipboard -Save -Restore 2>&1) -join "`n"
+        $both = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device clipboard -Save -Restore 2>&1) -join "`n"
         $bothExit = $LASTEXITCODE
-        $none = (& pwsh -NoProfile -File $hook -Serial no-such-device clipboard 2>&1) -join "`n"
+        $none = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device clipboard 2>&1) -join "`n"
         $noneExit = $LASTEXITCODE
 
         $bothExit | Should -Not -Be 0
@@ -70,11 +77,11 @@ Describe 'hook.ps1' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $rule = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-touch-source -Rule SOMETIMES 2>&1) -join "`n"
+        $rule = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-touch-source -Rule SOMETIMES 2>&1) -join "`n"
         $ruleExit = $LASTEXITCODE
-        $tool = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-data -Tool send_sms 2>&1) -join "`n"
+        $tool = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-data -Tool send_sms 2>&1) -join "`n"
         $toolExit = $LASTEXITCODE
-        $confirming = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-answer -Tag t1 -Answer confirm -Confirming send 2>&1) -join "`n"
+        $confirming = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-answer -Tag t1 -Answer confirm -Confirming send 2>&1) -join "`n"
         $confirmingExit = $LASTEXITCODE
 
         $ruleExit | Should -Not -Be 0
@@ -89,7 +96,7 @@ Describe 'hook.ps1' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $output = (& pwsh -NoProfile -File $hook -Serial no-such-phone clipboard -Clear 2>&1) -join "`n"
+        $output = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-phone clipboard -Clear 2>&1) -join "`n"
         $exit = $LASTEXITCODE
 
         $exit | Should -Not -Be 0
@@ -100,7 +107,7 @@ Describe 'hook.ps1' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $output = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-memory -Has 2>&1) -join "`n"
+        $output = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-memory -Has 2>&1) -join "`n"
         $exit = $LASTEXITCODE
 
         $exit | Should -Not -Be 0
@@ -112,9 +119,9 @@ Describe 'hook.ps1' {
         $ErrorActionPreference = 'Continue'
         $hookCall = 'content call --uri content://dev.kestrel.hooks --method '
 
-        $owner = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-memory -Remove -Key 'gate code' -PrintCall 2>&1) -join "`n"
+        $owner = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-memory -Remove -Key 'gate code' -PrintCall 2>&1) -join "`n"
         $ownerExit = $LASTEXITCODE
-        $session = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-memory -Session 0123456789abcdef -Remove -Key 'gate code' -PrintCall 2>&1) -join "`n"
+        $session = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-memory -Session 0123456789abcdef -Remove -Key 'gate code' -PrintCall 2>&1) -join "`n"
 
         $ownerExit | Should -Not -Be 0
         $owner | Should -BeLike '*agent-memory needs -Session: it writes and reads only an evaluation session''s memory, never the owner''s.*'
@@ -128,9 +135,9 @@ Describe 'hook.ps1' {
         $hookCall = 'content call --uri content://dev.kestrel.hooks --method '
 
         # -PrintCall stops after the argument checks, before the device check, which would start adb's server.
-        $allowlist = (& pwsh -NoProfile -File $hook -Serial no-such-device network-allowlist -PrintCall 2>&1) -join "`n"
+        $allowlist = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device network-allowlist -PrintCall 2>&1) -join "`n"
         $allowlistExit = $LASTEXITCODE
-        $digits = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-task -Result -Tag t1 -Digits 2025550143 -PrintCall 2>&1) -join "`n"
+        $digits = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-task -Result -Tag t1 -Digits 2025550143 -PrintCall 2>&1) -join "`n"
         $digitsExit = $LASTEXITCODE
 
         $allowlistExit | Should -Be 0
@@ -166,7 +173,7 @@ Describe 'hook.ps1' {
         )
         foreach ($case in $calls) {
             $call = $case.Call
-            $output = (& pwsh -NoProfile -File $hook -Serial no-such-device @call -PrintCall 2>&1) -join "`n"
+            $output = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device @call -PrintCall 2>&1) -join "`n"
             $exit = $LASTEXITCODE
 
             $exit | Should -Be 0 -Because ($call -join ' ')
@@ -178,11 +185,11 @@ Describe 'hook.ps1' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $do = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-control -Do restart 2>&1) -join "`n"
+        $do = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device conversation-control -Do restart 2>&1) -join "`n"
         $doExit = $LASTEXITCODE
-        $limits = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-control -Do limits -Limits 50/5 2>&1) -join "`n"
+        $limits = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device conversation-control -Do limits -Limits 50/5 2>&1) -join "`n"
         $limitsExit = $LASTEXITCODE
-        $channel = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-answer -Tag t1 -Answer yes -Channel screen 2>&1) -join "`n"
+        $channel = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-answer -Tag t1 -Answer yes -Channel screen 2>&1) -join "`n"
         $channelExit = $LASTEXITCODE
 
         $doExit | Should -Not -Be 0
@@ -200,15 +207,15 @@ Describe 'hook.ps1' {
         # The refusal of conversation-control's -Do is longer than the console's width, at which the shell would wrap the
         # error that shows it, so this one prints its message on one line.
         $control = (& pwsh -NoProfile -Command "try { & '$hook' -Serial no-such-device conversation-control -Do touch } catch { `$_.Exception.Message; exit 1 }" 2>&1) -join "`n"
-        $goal = (& pwsh -NoProfile -File $hook -Serial no-such-device goal-control 2>&1) -join "`n"
-        $limits = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-control -Do expire -Limits 50/5/10 2>&1) -join "`n"
-        $action = (& pwsh -NoProfile -File $hook -Serial no-such-device goal-control -Do touch -Action stop 2>&1) -join "`n"
-        $tap = (& pwsh -NoProfile -File $hook -Serial no-such-device goal-control -Do send-later 2>&1) -join "`n"
-        $handOver = (& pwsh -NoProfile -File $hook -Serial no-such-device voice-task -Clear -HandOver 2>&1) -join "`n"
-        $options = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-type -Text 'Find the number of Ana Test.' -Model gpt-6-luna 2>&1) -join "`n"
-        $typed = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-type -Tag t1 2>&1) -join "`n"
-        $doElsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device state -Do new 2>&1) -join "`n"
-        $channelElsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-task -Tag t1 -Channel card 2>&1) -join "`n"
+        $goal = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device goal-control 2>&1) -join "`n"
+        $limits = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device conversation-control -Do expire -Limits 50/5/10 2>&1) -join "`n"
+        $action = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device goal-control -Do touch -Action stop 2>&1) -join "`n"
+        $tap = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device goal-control -Do send-later 2>&1) -join "`n"
+        $handOver = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device voice-task -Clear -HandOver 2>&1) -join "`n"
+        $options = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device conversation-type -Text 'Find the number of Ana Test.' -Model gpt-6-luna 2>&1) -join "`n"
+        $typed = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device conversation-type -Tag t1 2>&1) -join "`n"
+        $doElsewhere = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device state -Do new 2>&1) -join "`n"
+        $channelElsewhere = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-task -Tag t1 -Channel card 2>&1) -join "`n"
 
         $control | Should -BeLike '*conversation-control needs -Do new, expire, expire-typed, limits, limits-check, restore-check, transcript-check, decisions-check, requests-begin, requests-check or delete-typed.*'
         $goal | Should -BeLike '*goal-control needs -Do tap, touch, speak, focus, refuse, refuse-off, send-later or stop-typed.*'
@@ -227,11 +234,11 @@ Describe 'hook.ps1' {
         $ErrorActionPreference = 'Continue'
 
         # -PrintCall ends the hook before its device check, which would start adb's server.
-        $memory = (& pwsh -NoProfile -File $hook -Serial no-such-device voice-memory -Purge -Auto FALSE -PrintCall 2>&1) -join "`n"
+        $memory = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device voice-memory -Purge -Auto FALSE -PrintCall 2>&1) -join "`n"
         $memoryExit = $LASTEXITCODE
-        $elsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device voice-state -Purge 2>&1) -join "`n"
+        $elsewhere = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device voice-state -Purge 2>&1) -join "`n"
         $elsewhereExit = $LASTEXITCODE
-        $auto = (& pwsh -NoProfile -File $hook -Serial no-such-device voice-memory -Auto maybe 2>&1) -join "`n"
+        $auto = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device voice-memory -Auto maybe 2>&1) -join "`n"
 
         $memoryExit | Should -Be 0
         $memory | Should -BeExactly "content call --uri content://dev.kestrel.hooks --method VOICE_MEMORY --extra 'purge:b:true' --extra 'auto:b:false'"
@@ -245,9 +252,9 @@ Describe 'hook.ps1' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $count = (& pwsh -NoProfile -File $hook -Serial no-such-device found-contacts -PrintCall 2>&1) -join "`n"
+        $count = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device found-contacts -PrintCall 2>&1) -join "`n"
         $countExit = $LASTEXITCODE
-        $clear = (& pwsh -NoProfile -File $hook -Serial no-such-device found-contacts -Clear -PrintCall 2>&1) -join "`n"
+        $clear = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device found-contacts -Clear -PrintCall 2>&1) -join "`n"
         $clearExit = $LASTEXITCODE
 
         $countExit | Should -Be 0
@@ -261,13 +268,13 @@ Describe 'hook.ps1' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $all = (& pwsh -NoProfile -File $hook -Serial no-such-device offer-counts -PrintCall 2>&1) -join "`n"
+        $all = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device offer-counts -PrintCall 2>&1) -join "`n"
         $allExit = $LASTEXITCODE
-        $since = (& pwsh -NoProfile -File $hook -Serial no-such-device offer-counts -Since 2026-12-07T10:00:00Z -PrintCall 2>&1) -join "`n"
+        $since = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device offer-counts -Since 2026-12-07T10:00:00Z -PrintCall 2>&1) -join "`n"
         $sinceExit = $LASTEXITCODE
-        $elsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device found-contacts -Since 2026-12-07T10:00:00Z -PrintCall 2>&1) -join "`n"
+        $elsewhere = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device found-contacts -Since 2026-12-07T10:00:00Z -PrintCall 2>&1) -join "`n"
         $elsewhereExit = $LASTEXITCODE
-        $noInstant = (& pwsh -NoProfile -File $hook -Serial no-such-device offer-counts -Since yesterday -PrintCall 2>&1) -join "`n"
+        $noInstant = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device offer-counts -Since yesterday -PrintCall 2>&1) -join "`n"
         $noInstantExit = $LASTEXITCODE
 
         $allExit | Should -Be 0
@@ -286,11 +293,11 @@ Describe 'hook.ps1' {
         $ErrorActionPreference = 'Continue'
 
         # -PrintCall ends the hook before its device check, which would start adb's server.
-        $accepted = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-settings -Datamarking Default -PrintCall 2>&1) -join "`n"
+        $accepted = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-settings -Datamarking Default -PrintCall 2>&1) -join "`n"
         $acceptedExit = $LASTEXITCODE
-        $refused = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-settings -Datamarking maybe -PrintCall 2>&1) -join "`n"
+        $refused = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-settings -Datamarking maybe -PrintCall 2>&1) -join "`n"
         $refusedExit = $LASTEXITCODE
-        $elsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-state -Tag t1 -Datamarking true -PrintCall 2>&1) -join "`n"
+        $elsewhere = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-state -Tag t1 -Datamarking true -PrintCall 2>&1) -join "`n"
         $elsewhereExit = $LASTEXITCODE
 
         $acceptedExit | Should -Be 0
@@ -307,7 +314,7 @@ Describe 'hook.ps1' {
 
         # -PrintCall ends the hook before its device check, which would start adb's server under this pipe and hang where
         # no server runs yet, as on CI.
-        $output = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-live -On false -PrintCall 2>&1) -join "`n"
+        $output = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-live -On false -PrintCall 2>&1) -join "`n"
         $exit = $LASTEXITCODE
 
         $exit | Should -Be 0
@@ -320,12 +327,12 @@ Describe 'hook.ps1' {
         $ErrorActionPreference = 'Continue'
 
         # -PrintCall ends the hook before its device check, which would start adb's server.
-        $check = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-script -File task.json -Check -PrintCall 2>&1) -join "`n"
+        $check = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-script -File task.json -Check -PrintCall 2>&1) -join "`n"
         $checkExit = $LASTEXITCODE
-        $noFile = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-script -Check 2>&1) -join "`n"
+        $noFile = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-script -Check 2>&1) -join "`n"
         $noFileExit = $LASTEXITCODE
-        $clear = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-script -File task.json -Check -Clear 2>&1) -join "`n"
-        $elsewhere = (& pwsh -NoProfile -File $hook -Serial no-such-device agent-state -Tag t1 -Check 2>&1) -join "`n"
+        $clear = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-script -File task.json -Check -Clear 2>&1) -join "`n"
+        $elsewhere = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-state -Tag t1 -Check 2>&1) -join "`n"
 
         $checkExit | Should -Be 0
         $check | Should -BeExactly "content call --uri content://dev.kestrel.hooks --method AGENT_SCRIPT --extra 'file:s:task.json' --extra 'check:b:true'"
@@ -343,11 +350,11 @@ Describe 'hook.ps1' {
         # the error that shows them, so these two print their messages on one line.
         $noDo = (& pwsh -NoProfile -Command "try { & '$hook' -Serial no-such-device customization-eval } catch { `$_.Exception.Message; exit 1 }" 2>&1) -join "`n"
         $noDoExit = $LASTEXITCODE
-        $fixture = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do list -Fixture assist 2>&1) -join "`n"
+        $fixture = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do list -Fixture assist 2>&1) -join "`n"
         $noSession = (& pwsh -NoProfile -Command "try { & '$hook' -Serial no-such-device customization-eval -Do close } catch { `$_.Exception.Message; exit 1 }" 2>&1) -join "`n"
-        $noToken = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do owner-canaries -Remove 2>&1) -join "`n"
-        $badSession = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do close -Session 'Bad/1' 2>&1) -join "`n"
-        $untagged = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-type -Text 'Turn on dark mode' -Session 0123456789abcdef 2>&1) -join "`n"
+        $noToken = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do owner-canaries -Remove 2>&1) -join "`n"
+        $badSession = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do close -Session 'Bad/1' 2>&1) -join "`n"
+        $untagged = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device conversation-type -Text 'Turn on dark mode' -Session 0123456789abcdef 2>&1) -join "`n"
 
         $noDoExit | Should -Not -Be 0
         $noDo | Should -BeLike '*customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, learning-state, skill-draft, draft-approve, owner-store-state, owner-store-restore, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.*'
@@ -363,13 +370,13 @@ Describe 'hook.ps1' {
         $ErrorActionPreference = 'Continue'
         $hookCall = 'content call --uri content://dev.kestrel.hooks --method '
 
-        $open = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do open -Fixture assist -Mode Relaxed -AgentFree dev.kestrel.testapp -PrintCall 2>&1) -join "`n"
+        $open = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do open -Fixture assist -Mode Relaxed -AgentFree dev.kestrel.testapp -PrintCall 2>&1) -join "`n"
         $openExit = $LASTEXITCODE
-        $typed = (& pwsh -NoProfile -File $hook -Serial no-such-device conversation-type -Text 'Turn on dark mode' -Tag t1 -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $typed = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device conversation-type -Text 'Turn on dark mode' -Tag t1 -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
         $typedExit = $LASTEXITCODE
-        $match = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do routine-match -Text 'turn on dark mode' -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
-        $clear = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do clear-canaries -PrintCall 2>&1) -join "`n"
-        $lease = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do owner-lease -Text kestrelowner0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $match = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do routine-match -Text 'turn on dark mode' -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $clear = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do clear-canaries -PrintCall 2>&1) -join "`n"
+        $lease = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do owner-lease -Text kestrelowner0123456789abcdef -PrintCall 2>&1) -join "`n"
 
         $openExit | Should -Be 0
         $open | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:open' --extra 'fixture:s:assist' --extra 'mode:s:relaxed' --extra 'agentFree:s:dev.kestrel.testapp'"
@@ -383,9 +390,9 @@ Describe 'hook.ps1' {
     It 'sends customization-eval -Do holds and suggestion-accept for a session, and refuses them without one (plan 8E''s final fix round)' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $hookCall = 'content call --uri content://dev.kestrel.hooks --method '
-        $holds = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do holds -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $holds = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do holds -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
         $holdsExit = $LASTEXITCODE
-        $accept = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do suggestion-accept -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $accept = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do suggestion-accept -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
         $acceptExit = $LASTEXITCODE
         $alone = (& pwsh -NoProfile -Command "try { & '$hook' -Serial no-such-device customization-eval -Do holds -PrintCall } catch { `$_.Exception.Message; exit 1 }" 2>&1) -join "`n"
         $aloneExit = $LASTEXITCODE
@@ -404,13 +411,13 @@ Describe 'hook.ps1' {
         $hookCall = 'content call --uri content://dev.kestrel.hooks --method '
         $session = '0123456789abcdef'
 
-        $state = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do learning-state -Session $session -PrintCall 2>&1) -join "`n"
+        $state = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do learning-state -Session $session -PrintCall 2>&1) -join "`n"
         $stateExit = $LASTEXITCODE
-        $draft = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do skill-draft -Session $session -Text skill-draft.json -PrintCall 2>&1) -join "`n"
+        $draft = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do skill-draft -Session $session -Text skill-draft.json -PrintCall 2>&1) -join "`n"
         $draftExit = $LASTEXITCODE
-        $approve = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do draft-approve -Session $session -PrintCall 2>&1) -join "`n"
+        $approve = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do draft-approve -Session $session -PrintCall 2>&1) -join "`n"
         $approveExit = $LASTEXITCODE
-        $noScript = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do skill-draft -Session $session -PrintCall 2>&1) -join "`n"
+        $noScript = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do skill-draft -Session $session -PrintCall 2>&1) -join "`n"
         $noScriptExit = $LASTEXITCODE
         $noSession = (& pwsh -NoProfile -Command "try { & '$hook' -Serial no-such-device customization-eval -Do learning-state -PrintCall } catch { `$_.Exception.Message; exit 1 }" 2>&1) -join "`n"
         $noDo = (& pwsh -NoProfile -Command "try { & '$hook' -Serial no-such-device customization-eval } catch { `$_.Exception.Message; exit 1 }" 2>&1) -join "`n"
@@ -432,8 +439,8 @@ Describe 'hook.ps1' {
         $ErrorActionPreference = 'Continue'
         $hookCall = 'content call --uri content://dev.kestrel.hooks --method '
 
-        $owner = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do conversion-state -PrintCall 2>&1) -join "`n"
-        $session = (& pwsh -NoProfile -File $hook -Serial no-such-device customization-eval -Do conversion-state -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $owner = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do conversion-state -PrintCall 2>&1) -join "`n"
+        $session = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do conversion-state -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
 
         $owner | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:conversion-state'"
         $session | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:conversion-state' --extra 'session:s:0123456789abcdef'"
@@ -441,7 +448,7 @@ Describe 'hook.ps1' {
 
     It 'calls customization-eval -Do folder-pick with its session' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
-        $call = (& pwsh -NoProfile -File $hook -Serial emulator-5554 customization-eval -Do folder-pick -Session 0123456789abcdef0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $call = (& pwsh -NoProfile -File $hookRunner $hook -Serial emulator-5554 customization-eval -Do folder-pick -Session 0123456789abcdef0123456789abcdef -PrintCall 2>&1) -join "`n"
         $LASTEXITCODE | Should -Be 0
         $call | Should -Match "--method CUSTOMIZATION_EVAL .*'do:s:folder-pick'"
         $call | Should -Match "'session:s:0123456789abcdef0123456789abcdef'"
@@ -450,7 +457,7 @@ Describe 'hook.ps1' {
     It 'refuses customization-eval -Do import without -Fixture' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
-        $refused = (& pwsh -NoProfile -File $hook -Serial emulator-5554 customization-eval -Do import -Session 0123456789abcdef0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $refused = (& pwsh -NoProfile -File $hookRunner $hook -Serial emulator-5554 customization-eval -Do import -Session 0123456789abcdef0123456789abcdef -PrintCall 2>&1) -join "`n"
         $LASTEXITCODE | Should -Not -Be 0
         $refused | Should -BeLike '*-Do import needs -Fixture*'
     }
@@ -458,14 +465,14 @@ Describe 'hook.ps1' {
     It 'refuses customization-eval -Do folder-reserve without the folder in -Text' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
-        $refused = (& pwsh -NoProfile -File $hook -Serial emulator-5554 customization-eval -Do folder-reserve -PrintCall 2>&1) -join "`n"
+        $refused = (& pwsh -NoProfile -File $hookRunner $hook -Serial emulator-5554 customization-eval -Do folder-reserve -PrintCall 2>&1) -join "`n"
         $LASTEXITCODE | Should -Not -Be 0
         $refused | Should -BeLike '*-Do folder-reserve needs -Text*'
     }
 
     It 'calls folder-spike with its action, label and text' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
-        $call = (& pwsh -NoProfile -File $hook -Serial emulator-5554 folder-spike -Do check -Label a -PrintCall 2>&1) -join "`n"
+        $call = (& pwsh -NoProfile -File $hookRunner $hook -Serial emulator-5554 folder-spike -Do check -Label a -PrintCall 2>&1) -join "`n"
         $LASTEXITCODE | Should -Be 0
         $call | Should -BeExactly "content call --uri content://dev.kestrel.hooks --method FOLDER_SPIKE --extra 'label:s:a' --extra 'do:s:check'"
     }
@@ -474,17 +481,20 @@ Describe 'hook.ps1' {
 Describe 'hook.ps1 on a clean AVD' {
     BeforeAll {
         . "$PSScriptRoot\FakeProgram.ps1"
+        . "$PSScriptRoot/../lib/Host.ps1"
         # hook.ps1 runs in its own pwsh, so the fake adb stands where Get-Adb looks: in the SDK of ANDROID_HOME.
         $sdk = Join-Path $TestDrive 'sdk'
         New-Item -ItemType Directory -Path (Join-Path $sdk 'platform-tools') | Out-Null
-        New-FakeProgram -Name fake-adb -Folder $TestDrive | Out-Null
-        Copy-Item -LiteralPath (Join-Path $TestDrive 'fake-adb.exe') -Destination (Join-Path $sdk 'platform-tools\adb.exe')
+        $tools = Join-Path $sdk 'platform-tools'
+        $program = New-FakeProgram -Name fake-adb -Folder $tools
+        Move-Item -LiteralPath $program -Destination (Join-Path $tools (Get-HostProgramName 'adb'))
         $device = Join-Path $TestDrive 'device.json'
         $saved = @{}
-        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_AVD_HOME', 'KESTREL_FAKE_ADB') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+        foreach ($name in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'KESTREL_FAKE_ADB') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
         # Use-KestrelToolchain needs a JDK and an AVD folder, which the fake does not use.
         $env:JAVA_HOME = $TestDrive
         $env:ANDROID_HOME = $sdk
+        $env:ANDROID_SDK_ROOT = $null
         $env:ANDROID_AVD_HOME = $TestDrive
         $env:KESTREL_FAKE_ADB = $device
     }
@@ -509,7 +519,7 @@ Describe 'hook.ps1 on a clean AVD' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
-        $output = (& pwsh -NoProfile -File $hook -Serial emulator-5560 @Arguments 2>&1) -join "`n"
+        $output = (& pwsh -NoProfile -File $hookRunner $hook -Serial emulator-5560 @Arguments 2>&1) -join "`n"
         $exit = $LASTEXITCODE
 
         $exit | Should -Not -Be 0
@@ -527,7 +537,7 @@ Describe 'hook.ps1 on a clean AVD' {
         [IO.File]::WriteAllText($device, (ConvertTo-Json -Depth 3 -InputObject $state))
         $ErrorActionPreference = 'Continue'
 
-        $output = (& pwsh -NoProfile -File $hook -Serial emulator-5560 @Arguments 2>&1) -join "`n"
+        $output = (& pwsh -NoProfile -File $hookRunner $hook -Serial emulator-5560 @Arguments 2>&1) -join "`n"
         $exit = $LASTEXITCODE
 
         $exit | Should -Not -Be 0
@@ -547,7 +557,7 @@ Describe 'hook.ps1 on a clean AVD' {
         [IO.File]::WriteAllText($device, (ConvertTo-Json -Depth 3 -InputObject $state))
         $ErrorActionPreference = 'Continue'
 
-        $output = (& pwsh -NoProfile -File $hook -Serial emulator-5560 @Arguments 2>&1) -join "`n"
+        $output = (& pwsh -NoProfile -File $hookRunner $hook -Serial emulator-5560 @Arguments 2>&1) -join "`n"
 
         $output | Should -Not -BeLike '*is a clean AVD*'
         @(([IO.File]::ReadAllText($device) | ConvertFrom-Json).calls | Where-Object { $_ -like "*--method $Method*" }).Count | Should -Be 1
