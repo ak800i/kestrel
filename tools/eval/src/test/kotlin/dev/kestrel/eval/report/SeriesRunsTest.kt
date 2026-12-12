@@ -87,6 +87,7 @@ class SeriesRunsTest {
         val changes = KestrelChanges(
             shipped = { _, to -> if (to == "b".repeat(40)) emptyList() else listOf("app/src/main/kotlin/dev/kestrel/app/Agent.kt") },
             ancestor = { _, _ -> error("the debug-only rule asks for no order") },
+            sources = { _, _ -> error("the debug-only rule lists no main sources") },
         )
         assertTrue(refusal(later(call(kestrel = debugOnly))).contains("install"))
         assertEquals(2, SeriesRuns.merge(listOf(first, later(call(kestrel = debugOnly))), changes.accepting("8i-L1")).lines.size)

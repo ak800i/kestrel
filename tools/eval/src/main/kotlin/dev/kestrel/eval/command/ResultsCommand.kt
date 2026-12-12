@@ -45,7 +45,8 @@ object LivePlans {
  * kept. Every file's region is checked before anything is written, so a refusal (exit code 2) writes nothing. Two installs
  * of Kestrel join only by change 11's rule over git's diff of the shipped paths ([Resume.shippedChanges]) with the ledger's
  * decision `--accept-builds`, or, when the decision names the series that it keeps, with those series on an earlier build
- * whose commit is an ancestor of the newer one ([Resume.isAncestor]; [KestrelChanges.keeping]). Returns 0.
+ * whose commit is an ancestor of the newer one ([Resume.isAncestor]; [KestrelChanges.keeping]), and then `results.json`
+ * lists the main sources in which the two commits differ ([Resume.mainSourceChanges]). Returns 0.
  */
 class ResultsCommand(private val environment: Environment, private val command: Command.Results) {
     fun execute(): Int {
@@ -75,6 +76,7 @@ class ResultsCommand(private val environment: Environment, private val command: 
         val changes = KestrelChanges(
             shipped = { from, to -> Resume.shippedChanges(environment, from, to) },
             ancestor = { earlier, later -> Resume.isAncestor(environment, earlier, later) },
+            sources = { from, to -> Resume.mainSourceChanges(environment, from, to) },
         )
         return ResultsWriter.read(
             series = command.series.mapValues { (_, folders) -> folders.map { environment.root.resolve(it) } },

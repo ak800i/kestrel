@@ -131,6 +131,12 @@ class Resume private constructor(val folder: SuiteFolder, val call: SuiteCall, v
         fun shippedChanges(environment: Environment, from: String, to: String): List<String>? = changes(environment, from, to, SHIPPED_PATHS)
 
         /**
+         * The files of Kestrel's main sources ([KestrelChanges.MAIN_SOURCES]) that differ between the commits [from] and [to],
+         * or null when git failed: the paths that `results.json` lists for a decision that keeps series from an earlier build.
+         */
+        fun mainSourceChanges(environment: Environment, from: String, to: String): List<String>? = changes(environment, from, to, listOf("--") + KestrelChanges.MAIN_SOURCES)
+
+        /**
          * Whether the commit [earlier] is an ancestor of [later] (git's `merge-base --is-ancestor`, a commit being its own),
          * or null when git could not tell: change 11's order of an earlier build's kept series and the newer build
          * ([dev.kestrel.eval.report.KestrelChanges.keeping]).

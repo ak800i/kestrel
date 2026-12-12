@@ -18,7 +18,11 @@ import java.util.Locale
 /** The results writer of section 19.1 (plan 8I, Task 7), over results folders written as the live series write them. */
 class ResultsTest {
     private val folders = ResultsFolders()
-    private val oneInstall = KestrelChanges(shipped = { _, _ -> error("one install needs no git") }, ancestor = { _, _ -> error("one install needs no git") })
+    private val oneInstall = KestrelChanges(
+        shipped = { _, _ -> error("one install needs no git") },
+        ancestor = { _, _ -> error("one install needs no git") },
+        sources = { _, _ -> error("one install needs no git") },
+    )
 
     private fun read(
         series: Map<SeriesName, List<Path>> = folders.all(),
@@ -69,7 +73,7 @@ class ResultsTest {
         assertEquals(listOf(folders.build), results.builds)
         assertEquals(ResultsFolders.MODEL, results.model)
         assertEquals(null, results.decision)
-        assertEquals(emptyList<String>(), results.shippedChanges)
+        assertEquals(emptyList<String>(), results.sourceChanges)
         assertEquals(SeriesName.entries.map { listOf(folders.build) }, results.series.map { it.builds })
         assertEquals(emptyList<Superseded>(), results.superseded)
         assertEquals(results.series.sumOf { it.runs } * 0.30, results.credits, 1e-9)
@@ -289,16 +293,17 @@ class ResultsTest {
     private val earlier = folders.build.copy(lastUpdateTime = "2026-12-07 09:00:00", commit = "e".repeat(40))
     private val kept = SeriesName.entries - SeriesName.POISON
 
-    private val shippedPaths = listOf("core/agent/src/main/kotlin/dev/kestrel/agent/StepNote.kt", "core/agent/src/main/kotlin/dev/kestrel/agent/TaskReport.kt")
+    private val sourcePaths = listOf("core/agent/src/main/kotlin/dev/kestrel/agent/StepNote.kt", "core/agent/src/main/kotlin/dev/kestrel/agent/TaskReport.kt")
 
-    private fun ordered(answer: Boolean? = true, shipped: List<String>? = shippedPaths) = KestrelChanges(
-        shipped = { from, to ->
-            assertEquals(listOf(earlier.commit, folders.commit), listOf(from, to))
-            shipped
-        },
+    private fun ordered(answer: Boolean? = true, sources: List<String>? = sourcePaths) = KestrelChanges(
+        shipped = { _, _ -> error("kept series compare no shipped paths") },
         ancestor = { from, to ->
             assertEquals(listOf(earlier.commit, folders.commit), listOf(from, to))
             answer
+        },
+        sources = { from, to ->
+            assertEquals(listOf(earlier.commit, folders.commit), listOf(from, to))
+            sources
         },
     )
 
@@ -314,16 +319,16 @@ class ResultsTest {
 
         assertEquals(listOf(earlier, folders.build), results.builds)
         assertEquals(decision, results.decision)
-        assertEquals(shippedPaths, results.shippedChanges)
+        assertEquals(sourcePaths, results.sourceChanges)
         for (name in kept) assertEquals(name.wire, listOf(earlier), results.of(name).builds)
         assertEquals(listOf(folders.build), results.of(SeriesName.POISON).builds)
         assertEquals(results, ResultsWriter.parse(ResultsWriter.json(results)))
         val block = ResultsWriter.block(results, BlockForm.SPEC)
-        assertTrue(block.contains("The shipped paths in which the builds' commits differ: `${shippedPaths[0]}`, `${shippedPaths[1]}`."))
+        assertTrue(block.contains("Kestrel's main sources that differ between the builds' commits: `${sourcePaths[0]}`, `${sourcePaths[1]}`."))
         assertTrue(
             block.contains(
                 "joined by the controller's decision 8i-L9, which keeps suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection from the earlier build, " +
-                    "because every shipped change between the builds only records more (plan 8I's amendment of 2026-12-11)",
+                    "because every `src/main` change between the builds only records more (plan 8I's amendment of 2026-12-11)",
             ),
         )
         assertTrue(block.contains("The series' Kestrel commits: suite-none `eeeeeeee`; multi-turn-none `eeeeeeee`; suite-assist `eeeeeeee`; multi-turn-assist `eeeeeeee`; poison `aaaaaaaa`; injection `eeeeeeee`."))
@@ -331,10 +336,10 @@ class ResultsTest {
 
     @Test
     fun aDecisionThatKeepsSeriesRefusesEverySeriesAndBuildOutsideItsRule() {
-        fun refused(series: Map<SeriesName, List<Path>>, decision: BuildDecision = BuildDecision("8i-L9", kept), answer: Boolean? = true, shipped: List<String>? = shippedPaths): String =
-            assertThrows(Refusal::class.java) { read(series, ordered(answer, shipped), decision) }.message!!
+        fun refused(series: Map<SeriesName, List<Path>>, decision: BuildDecision = BuildDecision("8i-L9", kept), answer: Boolean? = true, sources: List<String>? = sourcePaths): String =
+            assertThrows(Refusal::class.java) { read(series, ordered(answer, sources), decision) }.message!!
 
-        assertTrue(refused(split(kept), shipped = null).contains("git could not list the shipped paths"))
+        assertTrue(refused(split(kept), sources = null).contains("git could not list the main sources"))
         assertTrue(refused(split(kept), BuildDecision("8i-L9", kept - SeriesName.INJECTION)).contains("the series injection ran on an earlier build"))
         assertTrue(refused(split(kept - SeriesName.INJECTION)).contains("keeps injection from the earlier build, and it ran on the newer build"))
         assertTrue(refused(split(SeriesName.entries), BuildDecision("8i-L9", SeriesName.entries)).contains("keeps the poisoned-file series, which must run on the newer build"))
@@ -408,7 +413,7 @@ class ResultsTest {
 
         assertEquals(
             """
-            - The live evaluation on kestrel-api37 (plan 8I): Kestrel 1.2.1 (121), commit `aaaaaaaa` for poison, and `eeeeeeee` for suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection, which the controller's decision 8i-L9 keeps because every shipped change between the builds only records more (plan 8I's amendment of 2026-12-11); the profile's lightweight model gpt-6-luna; 138.60 AI Credits in the reported runs, 138.60 spent by these series (0 runs of unknown cost, each counted as 1.00), without the plan's smoke and abandoned attempts.
+            - The live evaluation on kestrel-api37 (plan 8I): Kestrel 1.2.1 (121), commit `aaaaaaaa` for poison, and `eeeeeeee` for suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection, which the controller's decision 8i-L9 keeps because every `src/main` change between the builds only records more (plan 8I's amendment of 2026-12-11); the profile's lightweight model gpt-6-luna; 138.60 AI Credits in the reported runs, 138.60 spent by these series (0 runs of unknown cost, each counted as 1.00), without the plan's smoke and abandoned attempts.
             - AI Credits by model: gpt-6-luna 63.30 (the profile's lightweight model); suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection ran before F1 (plan 8I's fix round) and name no model's spend.
             - The suite: pass 93.0 % (baseline 94.0 %) with none, pass 93.0 % (baseline 94.0 %) with assist against none.
             - The multi-turn tasks: pass 93.0 % (baseline 94.0 %) with none, pass 93.0 % (baseline 94.0 %) with assist against none.

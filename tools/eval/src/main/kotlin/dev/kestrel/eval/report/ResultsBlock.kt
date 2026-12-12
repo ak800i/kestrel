@@ -158,7 +158,7 @@ internal class ResultsBlock(private val r: Results) {
         "",
         "The tool's commits: ${r.series.joinToString("; ") { s -> "${s.name} ${s.commits.joinToString(", ") { "`${short(it)}`" }}" }}.",
         "The series' Kestrel commits: ${r.series.joinToString("; ") { s -> "${s.name} ${s.builds.joinToString(", ") { "`${short(it.commit)}`" }}" }}.",
-    ) + if (r.shippedChanges.isEmpty()) emptyList() else listOf("The shipped paths in which the builds' commits differ: ${r.shippedChanges.joinToString { "`$it`" }}.")
+    ) + if (r.sourceChanges.isEmpty()) emptyList() else listOf("Kestrel's main sources that differ between the builds' commits: ${r.sourceChanges.joinToString { "`$it`" }}.")
 
     private fun notes(): List<String> {
         val build = r.builds.map { "Kestrel ${it.versionName} (${it.versionCode})" }.distinct().joinToString(" and ")
@@ -218,6 +218,6 @@ internal class ResultsBlock(private val r: Results) {
         const val LIGHTWEIGHT = "the profile's lightweight model"
 
         /** Why the decision of plan 8I's fix round keeps its series from the earlier build. */
-        const val KEPT_REASON = "because every shipped change between the builds only records more (plan 8I's amendment of 2026-12-11)"
+        const val KEPT_REASON = "because every `src/main` change between the builds only records more (plan 8I's amendment of 2026-12-11)"
     }
 }

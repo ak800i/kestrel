@@ -50,8 +50,8 @@ fun interface BuildRule {
 
 /** What [KestrelChanges.keeping] found for a decision's kept series. */
 sealed interface Keeping {
-    /** The installs keep the series: the kept series' [earlier] build, the [newer] build of every other, and the [shipped] paths in which their commits differ. */
-    data class Kept(val earlier: KestrelBuild, val newer: KestrelBuild, val shipped: List<String>) : Keeping
+    /** The installs keep the series: the kept series' [earlier] build, the [newer] build of every other, and the paths of Kestrel's main sources in which their commits differ ([sources]). */
+    data class Kept(val earlier: KestrelBuild, val newer: KestrelBuild, val sources: List<String>) : Keeping
 
     /** The installs do not keep the series, and [reason] says why. */
     data class Refused(val reason: String) : Keeping
@@ -66,11 +66,13 @@ sealed interface Keeping {
  * whose commit is an ancestor of the newer one, beside the series of the newer build ([keeping]). [shipped] answers the paths
  * of the shipped Kestrel in which two commits differ (git's diff without the [DEBUG_ONLY] paths, `Resume.shippedChanges`),
  * or null when git cannot tell; [ancestor] whether the first commit is an ancestor of the second (`Resume.isAncestor`), or
- * null when git cannot tell.
+ * null when git cannot tell; [sources] the paths of Kestrel's [MAIN_SOURCES] in which two commits differ
+ * (`Resume.mainSourceChanges`), or null when git cannot tell.
  */
 class KestrelChanges(
     private val shipped: (from: String, to: String) -> List<String>?,
     private val ancestor: (earlier: String, later: String) -> Boolean?,
+    private val sources: (from: String, to: String) -> List<String>?,
 ) {
     /**
      * The rule that joins the folders of one series, and the two series of a savings pair, under [decision]: one install
@@ -84,10 +86,10 @@ class KestrelChanges(
      * series ran on one install; the poisoned-file series, whose fixtures and pass rule the fix round changed, on the newer
      * install, and so every series that the decision does not name; every series that it names on one earlier install,
      * whose commit is an ancestor of the newer's and neither built with changes; and the two series of each savings pair on
-     * one install, because their savings compare their runs. The claim that every shipped change between the two builds
-     * only records more, and so changes no decision of the kept series, is the controller's decision in plan 8I's amendment
-     * of 2026-12-11: this rule does not check it. It lists the shipped paths in which the two commits differ
-     * ([Keeping.Kept.shipped]), which `results.json` records, so that the claim can be checked against them.
+     * one install, because their savings compare their runs. The claim that every change of Kestrel's main sources between
+     * the two builds only records more, and so changes no decision of the kept series, is the controller's decision in plan
+     * 8I's amendment of 2026-12-11: this rule does not check it. It lists the paths of the main sources in which the two
+     * commits differ ([Keeping.Kept.sources]), which `results.json` records, so that the claim can be checked against them.
      */
     fun keeping(decision: BuildDecision, installs: Map<SeriesName, List<KestrelBuild?>>): Keeping {
         require(decision.kept.isNotEmpty()) { "Only a decision that keeps series keeps them." }
@@ -119,7 +121,7 @@ class KestrelChanges(
             else -> when (ancestor(from, to)) {
                 null -> refused("git could not tell whether $from comes before $to")
                 false -> refused("the earlier build's commit $from is no ancestor of the newer build's $to")
-                true -> shipped(from, to)?.let { Keeping.Kept(earlier, newer, it) } ?: refused("git could not list the shipped paths in which $from and $to differ")
+                true -> sources(from, to)?.let { Keeping.Kept(earlier, newer, it) } ?: refused("git could not list the main sources in which $from and $to differ")
             }
         }
     }
@@ -166,5 +168,11 @@ class KestrelChanges(
          * paths and Kestrel's [DEBUG_SOURCE_SETS], which the shipped Kestrel does not contain.
          */
         val DEBUG_ONLY: List<String> = listOf(NEUTRAL) + DEBUG_SOURCE_SETS.map { ":(exclude,glob)**/src/$it/**" }
+
+        /**
+         * git's pathspec of Kestrel's main sources, the app's and its core modules' `src/main`: the paths in which plan 8I's
+         * amendment of 2026-12-11 claims that every change between the two builds only records more.
+         */
+        val MAIN_SOURCES: List<String> = listOf(":(glob)app/src/main/**", ":(glob)core/*/src/main/**")
     }
 }

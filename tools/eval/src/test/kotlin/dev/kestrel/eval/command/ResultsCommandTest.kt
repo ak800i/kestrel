@@ -33,6 +33,22 @@ class ResultsCommandTest {
 
     private fun document(name: String, text: String): Path = fake.root.resolve(name).also { Files.createDirectories(it.parent) }.also { Files.write(it, text.toByteArray()) }
 
+    // The whole-plan review of plan 8I: the kept series' claim is about the app's main sources, which results.json lists.
+    @Test
+    fun theMainSourcesThatDifferAreThoseOfTheAppAndItsCoreModulesOnly() {
+        val repository = TestRepository()
+        val paths = listOf(
+            "app/src/main/kotlin/A.kt", "app/src/debug/kotlin/D.kt", "core/agent/src/main/kotlin/B.kt", "core/agent/src/test/kotlin/T.kt",
+            "scripts/lib/S.ps1", "tools/eval/src/main/kotlin/E.kt",
+        )
+        for (path in paths) repository.write(path, "1")
+        val first = repository.commit()
+        for (path in paths) repository.write(path, "2")
+        val second = repository.commit()
+
+        assertEquals(listOf("app/src/main/kotlin/A.kt", "core/agent/src/main/kotlin/B.kt"), Resume.mainSourceChanges(repository.environment, first, second))
+    }
+
     // Behaviour 4, with git's diff of the shipped paths in a repository of Kestrel's .gitattributes (T5 m1).
     @Test
     fun twoInstallsJoinOnlyWhenTheyDifferInDebugOnlyPathsAndWithTheLedgersDecision() {
