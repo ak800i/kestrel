@@ -9,7 +9,7 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\Session.ps1"
     $tokens = $null
     $errors = $null
-    $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\a71-session.ps1", [ref]$tokens, [ref]$errors)
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../a71-session.ps1'), [ref]$tokens, [ref]$errors)
     $helpers = @('Get-NoticeLetter', 'Invoke-CorpusClip', 'Initialize-Air', 'Start-Kestrel',
         'Get-AssistantVolume', 'Set-AssistantVolume', 'Invoke-BargeInStep')
     $functions = $tree.FindAll({
@@ -58,7 +58,7 @@ Describe 'The helpers of the A71 session of sub-project 2' {
                 c041 = [pscustomobject]@{ Id = 'c041'; Text = 'Kestrel.'; Spotted = $true }
                 k023 = [pscustomobject]@{ Id = 'k023'; Text = 'Open the weather.'; Spotted = $false }
             }
-            $generatedRoot = 'C:\corpus\generated'
+            $generatedRoot = Join-Path $TestDrive 'generated'
             Mock Send-Heard { }
             Mock Invoke-Clip { }
             Mock Add-Result { }
@@ -71,7 +71,7 @@ Describe 'The helpers of the A71 session of sub-project 2' {
 
             Invoke-CorpusClip c041 piper
 
-            Should -Invoke Invoke-Clip -Times 1 -Exactly -ParameterFilter { $Path -eq 'C:\corpus\generated\piper\c041.wav' -and $Gain -eq 0.4 }
+            Should -Invoke Invoke-Clip -Times 1 -Exactly -ParameterFilter { $Path -eq (Join-Path $generatedRoot 'piper/c041.wav') -and $Gain -eq 0.4 }
             $DryRun = $true
             Invoke-CorpusClip c041
             Invoke-CorpusClip k023

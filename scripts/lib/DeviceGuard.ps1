@@ -82,12 +82,15 @@ function Test-GradleTaskValueOption([string]$Name, [string]$Task) {
 # Reads Gradle's command line as Gradle 9.9.1's parser (org.gradle.cli.CommandLineParser) reads it, and returns each
 # argument with its kind, for scripts\gradle.ps1:
 #   Serial         --serial, the Android Gradle plugin's option that would choose the device and so pass by ANDROID_SERIAL
-#   Option         every other option, with its value when the value is attached to it (--console=plain, -Pname=value)
+#   Console        --console, which the scripts set themselves (Assert-NoGradleConsoleArgument): --console=plain, --console and
+#                  -console, whose value follows as a Value; not after '--', where a task's options follow
+#   Option         every other option, with its value when the value is attached to it (-Pname=value)
 #   Value          the value of the option before it (--tests dev.kestrel.app.X, -P name=value)
 #   ExcludedTask   the task that the -x or --exclude-task before it keeps from running
 #   ConnectedTest, Device or Build   a task, as Get-GradleTaskKind tells
 # An option that takes a value takes the next argument unless that one starts with '-'; a short option also takes the
-# rest of its argument (-xcheck, -x=check). The parser also accepts a long option after one '-' (-console plain).
+# rest of its argument (-xcheck, -x=check). The parser also accepts a long option after one '-' (-console plain), but
+# reads -console=plain as the unknown short option -c.
 # After '--', only tasks and their options follow. Where Gradle could read an argument as a task, it counts as one.
 function Get-GradleArgumentKinds([string[]]$Arguments) {
     $afterOptions = $false
@@ -117,6 +120,7 @@ function Get-GradleArgumentKinds([string[]]$Arguments) {
             # follows it in the same argument takes nothing more.
             if ($GradleValueOptions -ccontains $Matches[1]) { $valueOf = $Matches[1] }
         }
+        if ($kind -eq 'Option' -and -not $afterOptions -and $argument -cmatch '^(--console(=.*)?|-console)$') { $kind = 'Console' }
         [pscustomobject]@{ Argument = $argument; Kind = $kind }
     }
 }
@@ -143,6 +147,21 @@ function Assert-GradleBuildArguments([string[]]$Arguments) {
     }
 }
 
+# Refuses a --console option in Gradle arguments that the scripts pass on. The scripts' one way to Gradle sets Gradle's
+# console mode itself ($GradleConsoleArgument in scripts\lib\Repository.ps1), and Gradle refuses a second --console option,
+# even an identical one, with "Multiple arguments were provided for command-line option '--console'" and its usage text,
+# which failed the build job of CI on 2026-12-12, where the workflows gave scripts\gradle.ps1 the option that it passes
+# itself. So no caller sets it: Invoke-RepositoryGradle refuses it for every script, and the workflows' tests read their
+# calls by this rule too.
+function Assert-NoGradleConsoleArgument([string[]]$Arguments) {
+    foreach ($parsed in Get-GradleArgumentKinds -Arguments $Arguments) {
+        if ($parsed.Kind -eq 'Console') {
+            throw ("Refusing the Gradle argument '$($parsed.Argument)'. The scripts set Gradle's console mode themselves, and Gradle " +
+                'refuses a second --console option, even an identical one. Leave it out.')
+        }
+    }
+}
+
 # The arguments of scripts\connected-test.ps1 ----------------------------------------------------------------------
 
 # The Gradle properties with which scripts\connected-test.ps1 runs every connected test, so that the Android Gradle
@@ -160,9 +179,9 @@ $KestrelDataProperties = [ordered]@{
 }
 
 # The flags that a caller may give scripts\connected-test.ps1. They change only what Gradle prints, whether it reuses its
-# caches and whether it goes on after a failure.
-$ConnectedTestFlags = @('--info', '--quiet', '-q', '--stacktrace', '--console=plain', '--offline', '--continue', '--rerun-tasks',
-    '--no-configuration-cache')
+# caches and whether it goes on after a failure. The console mode is not among them: the scripts set it themselves
+# (Assert-NoGradleConsoleArgument).
+$ConnectedTestFlags = @('--info', '--quiet', '-q', '--stacktrace', '--offline', '--continue', '--rerun-tasks', '--no-configuration-cache')
 
 # The instrumentation arguments that a caller may not give scripts\connected-test.ps1, each with what it holds: the run's
 # id, which the script makes itself for each run (plan 8H, Task 10); the runner builder that :app's build sets, which a
@@ -182,9 +201,10 @@ $ConnectedTestOwnRunnerArguments = [ordered]@{
 # (-Pandroid.testInstrumentationRunnerArguments.<name>=<value>) other than those of $ConnectedTestOwnRunnerArguments,
 # '-x <task>' or '--exclude-task <task>', the flags of $ConnectedTestFlags and the script's own properties as the script
 # passes them, which it then passes once. It refuses every other argument: one that sets a property of
-# $KestrelDataProperties otherwise, and also Gradle's other options, such as an init script, another project folder or
-# another Gradle user home, which could change what the plugin does.
+# $KestrelDataProperties otherwise, a --console option (Assert-NoGradleConsoleArgument), and also Gradle's other options,
+# such as an init script, another project folder or another Gradle user home, which could change what the plugin does.
 function Get-ConnectedTestArguments([string[]]$Arguments, [string]$RunId, [string]$AvdRole) {
+    Assert-NoGradleConsoleArgument -Arguments $Arguments
     $own = @(foreach ($name in $KestrelDataProperties.Keys) { "-P$name=$($KestrelDataProperties[$name])" })
     $passed = [System.Collections.Generic.List[string]]::new()
     for ($index = 0; $index -lt $Arguments.Count; $index++) {

@@ -7,6 +7,13 @@
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
 
+BeforeDiscovery {
+    . "$PSScriptRoot/WindowsNative.ps1"
+    $WindowsConsole = Get-WindowsNativeSkip -Reason Console
+    $WindowsJobObject = Get-WindowsNativeSkip -Reason JobObject
+    $WindowsWmi = Get-WindowsNativeSkip -Reason Wmi
+}
+
 BeforeAll {
     . "$PSScriptRoot\..\lib\Kestrel.ps1"
     . "$PSScriptRoot\..\lib\FileTime.ps1"
@@ -99,7 +106,22 @@ exit 5
     # drive, as the watched runs' cmd.exe (their log) and the waiting run's child do, or whose encoded command does, as
     # the PowerShell of a watched run (scripts\lib\WatchedRun.ps1) does.
     function Get-LeftProcess([datetime]$Since) {
-        foreach ($process in @(Get-CimInstance Win32_Process)) {
+        $processes = if (Test-KestrelWindows) {
+            @(Get-CimInstance Win32_Process)
+        } else {
+            foreach ($candidate in Get-Process) {
+                if ($candidate.Id -eq $PID -or $candidate.StartTime -lt $Since) { continue }
+                try {
+                    $line = [IO.File]::ReadAllText("/proc/$($candidate.Id)/cmdline").Replace([char]0, ' ')
+                } catch [IO.FileNotFoundException] {
+                    continue
+                } catch [IO.DirectoryNotFoundException] {
+                    continue
+                }
+                [pscustomobject]@{ ProcessId = $candidate.Id; Name = $candidate.ProcessName; CreationDate = $candidate.StartTime; CommandLine = $line }
+            }
+        }
+        foreach ($process in $processes) {
             if ($process.CreationDate -lt $Since -or $process.ProcessId -eq $PID) { continue }
             $line = "$($process.CommandLine)"
             if ($line -match '-EncodedCommand\s+(\S+)') {
@@ -402,7 +424,7 @@ Describe 'The notices' {
         $env:KESTREL_WATCH_LOG = $log
         $during = [System.Collections.Generic.List[object]]::new()
         Mock Get-ConsoleLine { foreach ($notice in Read-WatchNotices "$log.watch") { $during.Add($notice) }; [System.Threading.Tasks.Task]::FromResult('y') }
-        Mock Write-Host { }
+        Mock Write-OwnerConsole { }
 
         Read-OwnerAnswer 'Type 4711 when the phone shows it' | Should -Be 'y'
 
@@ -412,7 +434,7 @@ Describe 'The notices' {
         @(Read-WatchNotices "$log.watch").Count | Should -Be 0
     }
 
-    It 'show the owner''s text on the console only once the watchdog has shown the run''s earlier output, or after the time limit' {
+    It 'show the owner''s text on the Windows console only once the watchdog has shown the run''s earlier output, or after the time limit' @WindowsConsole {
         $log = Join-Path $TestDrive 'shown.log'
         New-Item -ItemType Directory -Path "$log.watch" -Force | Out-Null
         [IO.File]::WriteAllText($log, 'x' * 100)
@@ -463,7 +485,7 @@ Describe 'The probes' {
         Test-ThreadsSuspended (Get-ThreadStateCounts @()) | Should -BeFalse
     }
 
-    It 'read the TCP listeners and the table of processes with a time limit' {
+    It 'read Windows TCP listeners and processes with a time limit' @WindowsWmi {
         Mock Get-CimInstance { }
         $null = Read-WatchEmulator -Serial 'emulator-5554'
         $null = Get-WatchRunTree ([pscustomobject]@{ Process = [pscustomobject]@{ Id = 1 } })
@@ -477,7 +499,7 @@ Describe 'The watched run''s command' {
     BeforeEach { $testRecord = Start-TestRecord }
     AfterEach { Assert-NothingLeft $testRecord }
 
-    It 'gives the script its parameters as they were bound, and the process the script''s exit code' {
+    It 'gives the Windows job its parameters as they were bound, and the process the script''s exit code' @WindowsJobObject {
         $echo = New-RunScript @'
 param([string]$Text, [string[]]$List, [switch]$On, [switch]$Off, [int]$Number, [double]$Fraction, [string]$Empty, [string]$Out)
 [IO.File]::WriteAllText($Out, (ConvertTo-Json -Compress -InputObject @{ Text = $Text; List = $List; On = [bool]$On; Off = [bool]$Off; Number = $Number; Fraction = $Fraction; Empty = $Empty; Count = $PSBoundParameters.Count }))
@@ -585,7 +607,7 @@ Describe 'Stop-WatchedRun' {
         $stop.Ended | Should -Be @('adb.exe (4242)')
     }
 }
-Describe 'Watch-Run' {
+Describe 'Watch-Run (Windows job objects)' @WindowsJobObject {
     BeforeEach {
         $testRecord = Start-TestRecord
         $savedAlert = $env:KESTREL_ALERT_DIR

@@ -1,0 +1,25 @@
+name: Set up the build's JDK
+# The build's one JDK, which gradle/gradle-daemon-jvm.properties defines (docs/building.md, "The JDK"): the scripts'
+# resolver (Get-KestrelJdk in scripts/lib/Repository.ps1) has Gradle provision it, and the step names it in JAVA_HOME
+# for the job's later steps, so that Gradle's client and the Android SDK's Java tools run on it too, not on the runner's
+# own Java. It needs the Android SDK that the runner has, to configure the build.
+description: Provision the build's one JDK through Gradle and name it in JAVA_HOME for the job's later steps.
+inputs:
+  shell:
+    description: PowerShell edition that runs the scripts' resolver
+    default: pwsh
+runs:
+  using: composite
+  steps:
+    - name: The build's JDK, which Gradle provisions
+      shell: ${{ inputs.shell }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        . ./scripts/lib/Kestrel.ps1
+        . ./scripts/lib/Repository.ps1
+        . ./scripts/lib/DeviceGuard.ps1
+        Use-KestrelToolchain
+        $jdk = Get-KestrelJdk
+        "The build's JDK: $jdk"
+        Get-Content -LiteralPath (Join-Path $jdk 'release')
+        [IO.File]::AppendAllText($env:GITHUB_ENV, "JAVA_HOME=$jdk`n")

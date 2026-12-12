@@ -97,7 +97,8 @@ Describe 'Save-ModelFiles' {
         Set-Content -LiteralPath (Join-Path $sources 'pack\data\b.txt') -Value 'member b' -NoNewline
         Set-Content -LiteralPath (Join-Path $sources 'pack\c.txt') -Value 'member c' -NoNewline
         $archive = Join-Path $sources 'pack.tar.bz2'
-        & "$env:SystemRoot\System32\tar.exe" -c -j -f $archive -C $sources pack
+        & (Get-HostTar) -c -j -f $archive -C $sources pack
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create the fixture archive.' }
 
         function Get-TestHash([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
 

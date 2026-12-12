@@ -2,10 +2,14 @@ package dev.kestrel.build.repositories;
 
 import java.util.List;
 import java.util.function.Supplier;
+import javax.inject.Inject;
 import org.gradle.api.Plugin;
 import org.gradle.api.artifacts.dsl.RepositoryHandler;
 import org.gradle.api.artifacts.repositories.ArtifactRepository;
 import org.gradle.api.initialization.Settings;
+import org.gradle.api.plugins.ExtensionAware;
+import org.gradle.jvm.toolchain.JavaToolchainResolverRegistry;
+import org.gradle.jvm.toolchain.JvmToolchainManagement;
 import org.gradle.plugin.management.PluginRequest;
 import org.gradle.plugin.management.PluginResolveDetails;
 
@@ -33,8 +37,15 @@ import org.gradle.plugin.management.PluginResolveDetails;
  * than a day. CI restores those records from an earlier job, often more than a day old, so such a job asked Maven
  * Central for jars that do not exist. Implementation modules have their jars, which Gradle keeps without asking again.
  * So a build whose cache holds all its artifacts sends no request at all.
+ *
+ * <p>The JDK that both builds run on comes from Eclipse Temurin's releases on GitHub. {@link TemurinResolver} is the
+ * one toolchain repository, which {@code updateDaemonJvm} asks for the addresses that gradle/gradle-daemon-jvm.properties
+ * pins (docs/building.md, "The JDK").
  */
-public final class RepositoriesPlugin implements Plugin<Settings> {
+public abstract class RepositoriesPlugin implements Plugin<Settings> {
+    @Inject
+    protected abstract JavaToolchainResolverRegistry getToolchainResolverRegistry();
+
     @Override
     public void apply(Settings settings) {
         RepositoryHandler plugins = settings.getPluginManagement().getRepositories();
@@ -47,6 +58,12 @@ public final class RepositoriesPlugin implements Plugin<Settings> {
         dependencies.mavenCentral();
 
         settings.getPluginManagement().getResolutionStrategy().eachPlugin(RepositoriesPlugin::useImplementationModule);
+
+        settings.getPlugins().apply("jvm-toolchain-management");
+        getToolchainResolverRegistry().register(TemurinResolver.class);
+        ((ExtensionAware) settings.getToolchainManagement()).getExtensions().getByType(JvmToolchainManagement.class)
+                .getJavaRepositories()
+                .repository("Temurin", repository -> repository.getResolverClass().set(TemurinResolver.class));
     }
 
     /** Declares the repository that {@code repository} adds as the only one that is asked for the groups. */
