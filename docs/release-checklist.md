@@ -182,10 +182,16 @@ Passes with the noted mode, `live=off`, `accessibility back: True` (`Restore-Acc
 Write `docs\release-notes\<version>.md`: what the version brings, and a section `## Known gaps` with one line `- …` for each known gap: the gaps of section 19.1 that the version still has; each task that steps 6 and 7 named as collapsed, that ran as a known gap, untestable or skipped on a device; each step or device of this checklist that did not run, and why; each open check of the plans that the release completes; and the live series of a plan that comes after the release, such as plan 8I's for 1.2.0. For 1.2.1 (plan R4), the notes' evaluation lines come from plan 8I's results file, never by hand: add the two lines `<!-- eval-results 8i notes -->` and `<!-- /eval-results -->` where the lines belong, then run `scripts\eval.ps1 results --from <results.json> --into docs\release-notes\1.2.1.md` with the `results.json` that plan 8I's ledger names, which writes the lines between them (design spec, section 19.1, plan 8I). Then:
 
 ~~~powershell
-Select-String -Path docs\release-notes\<version>.md -Pattern '<(?!!-- /?eval-results)'; . scripts\lib\ReleaseNotes.ps1; Assert-ReleaseNotes -Tag v<version> -Root (Get-Location).Path
+Select-String -Path docs\release-notes\<version>.md -Pattern '^(?!<!-- eval-results 8i notes -->$|<!-- /eval-results -->$).*<'; . scripts\lib\ReleaseNotes.ps1; Assert-ReleaseNotes -Tag v<version> -Root (Get-Location).Path
 ~~~
 
-Passes when the first command prints nothing (the markers of the evaluation's lines are the only `<` that it allows) and the second prints the notes' path. Commit the notes, push them to `main`, and wait until CI passes on that commit, as in step 2; section 19.1's line of the pass follows step 14, because it holds the update test's result.
+Passes when the first command prints nothing (the two marker lines of the evaluation's lines, each alone on its line, are the only lines with a `<` that it allows) and the second prints the notes' path. Commit the notes. For 1.2.1, then check that the writer gives the committed lines again, so that they are its own:
+
+~~~powershell
+scripts\eval.ps1 results --from <results.json> --into docs\release-notes\1.2.1.md; git diff --exit-code -- docs\release-notes\1.2.1.md
+~~~
+
+Passes when `git diff --exit-code` prints nothing and ends with 0: the writer changed nothing. Push the notes to `main`, and wait until CI passes on that commit, as in step 2; section 19.1's line of the pass follows step 14, because it holds the update test's result.
 
 ## 14. The pre-release, and the update from the previous release
 

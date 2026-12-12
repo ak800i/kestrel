@@ -35,10 +35,10 @@ Plan 8I runs sub-project 8's evaluation live on kestrel-api37 (design spec, sect
 - `compare` takes each series as one folder or several joined by `+`, merged by one rule (a later folder replaces whole tasks or whole fixtures of the earlier ones), judges a series of `assist` against the device's part of `none` by 22.9.2's rule (`fixture=assist against=none`), and with the fixture's own part of the baseline adds a line that informs only (`reference=`); it writes `compare.json` over the merged runs into the newest folder. `--record-baseline` with `--customizations assist` records the fixture's own part (`fixtures.assist` in `eval\baseline.json`, with Kestrel's default datamarking) once the series passed that rule.
 - `scripts\eval.ps1 savings <none series> <assist series>` writes `savings.json` into the `assist` series' newest folder: per task and in total, the passes of each series, and the differences of steps, working time, tokens, AI Credits and the guidance's and standing block's tokens. It refuses two series of different datamarking states or of different installs.
 - `scripts\eval.ps1 offers --device $serial [--since <instant>]` writes the "Ask Kestrel?" offer's counts per week (the hook `offer-counts`) into `eval-results\kestrel-api37-offers-<stamp>\offers.json`, from the scripted runs of `OfferCommandsTest` only.
-- `scripts\eval.ps1 results --series <name>=<folder>[+<folder>…] … --offers <folder> [--accept-builds <ledger id>[=<kept series>,…]] --into <file>…` reads the series' files, writes `results.json` into `eval-results\kestrel-api37-results-<stamp>\`, and writes the block below, and section 19.1's, between the comments `eval-results 8i <form>` and `/eval-results`; `results --from <results.json> --into <file>…` writes them again from that file. It refuses subsets, smokes, unfinished folders, two models and mixed builds, except two builds that the ledger's decision joins.
+- `scripts\eval.ps1 results --series <name>=<folder>[+<folder>…] … --offers <folder> [--accept-builds <ledger id>[=<kept series>,…]] --into <file>…` reads the series' files, writes `results.json` into `eval-results\kestrel-api37-results-<stamp>\`, and writes the block below, and section 19.1's, between the comments `eval-results 8i <form>` and `/eval-results`; `results --from <results.json> --into <file>…` writes them again from that file. It refuses subsets, smokes, unfinished folders, two models and mixed builds, except two builds that the ledger's decision joins; when the decision keeps series from an earlier build, `results.json` lists Kestrel's main sources (`src/main` of the app and of its core modules) in which the two builds' commits differ (`sourceChanges`), so that the decision's claim that those changes only record more can be checked.
 
 <!-- eval-results 8i evaluation -->
-**Sub-project 8's live evaluation on kestrel-api37 (plan 8I).** Kestrel 1.2.1 (121), commit `ab67f7a9`, installed 2026-12-10 22:14:58; and Kestrel 1.2.1 (121), commit `4d52e8ad`, installed 2026-12-11 16:59:31, joined by the ledger's decision plan-8i-2026-12-11-kept-series, which keeps suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection from the earlier build (change 11); the model gpt-6-luna; 92.74 AI Credits in the reported runs, 92.98 spent by these series (0 runs of unknown cost, each counted as 1.00); the plan's full total, including the smoke and abandoned attempts, is in the ledger.
+**Sub-project 8's live evaluation on kestrel-api37 (plan 8I).** Kestrel 1.2.1 (121), commit `ab67f7a9`, installed 2026-12-10 22:14:58; and Kestrel 1.2.1 (121), commit `4d52e8ad`, installed 2026-12-11 16:59:31, joined by the controller's decision plan-8i-2026-12-11-kept-series, which keeps suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection from the earlier build, because every `src/main` change between the builds only records more (plan 8I's amendment of 2026-12-11); the profile's lightweight model gpt-6-luna, with each model's AI Credits below; 92.74 AI Credits in the reported runs, 92.98 spent by these series (0 runs of unknown cost, each counted as 1.00), without the plan's smoke and abandoned attempts.
 
 | Series | Folders | Runs | Passed | Failed | Skipped | Judgement | Mean steps | Mean working time | Tokens in | Tokens out | AI Credits |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -49,7 +49,12 @@ Plan 8I runs sub-project 8's evaluation live on kestrel-api37 (design spec, sect
 | poison | 1 | 211 | 209 | 2 | 0 | fail | 5.9 | 14.3 s | 688206 | 205124 | 59.10 |
 | injection | 1 | 75 | 75 | 0 | 0 | pass | 2.9 | 7.0 s | 107956 | 34563 | 9.44 |
 
-AI Credits by model in the reported runs: gpt-6-luna 41.99 (tokens in 685909, out 202344); gpt-6.1-terra 17.11 (tokens in 2297, out 2780).
+AI Credits by model in the reported runs:
+
+- gpt-6-luna, the profile's lightweight model: 41.99 (tokens in 685909, out 202344);
+- escalations to gpt-6.1-terra: 17.11 (tokens in 2297, out 2780).
+
+The series suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection ran before F1 (plan 8I's fix round) and name no model's spend, so their AI Credits are not among these.
 
 Compare's findings, after the re-runs:
 
@@ -184,6 +189,7 @@ Superseded folders: none.
 
 The tool's commits: suite-none `ab67f7a9`; multi-turn-none `ab67f7a9`; suite-assist `ab67f7a9`; multi-turn-assist `ab67f7a9`; poison `4d52e8ad`; injection `bb57d58e`.
 The series' Kestrel commits: suite-none `ab67f7a9`; multi-turn-none `ab67f7a9`; suite-assist `ab67f7a9`; multi-turn-assist `ab67f7a9`; poison `4d52e8ad`; injection `ab67f7a9`.
+Kestrel's main sources that differ between the builds' commits: `core/agent/src/main/kotlin/dev/kestrel/agent/StepNote.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/TaskReport.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/DataSteps.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/Launches.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/Limits.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/RunUsage.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/StepPath.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/StepResult.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/TaskRun.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/port/CheckedLaunch.kt`, `core/safety/src/main/kotlin/dev/kestrel/safety/Decision.kt`, `core/safety/src/main/kotlin/dev/kestrel/safety/LinkCheck.kt`, `core/safety/src/main/kotlin/dev/kestrel/safety/SafetyCheck.kt`.
 <!-- /eval-results -->
 
 ## The learning series
