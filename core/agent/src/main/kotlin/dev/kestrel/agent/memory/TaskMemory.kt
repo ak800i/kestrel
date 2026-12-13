@@ -7,12 +7,12 @@ import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.guidance.MemoryGuidance
 import dev.kestrel.agent.guidance.MemoryKeys
 import dev.kestrel.agent.guidance.RouteDraft
+import dev.kestrel.agent.loop.AppNames
+import dev.kestrel.agent.loop.AppPick
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.tools.NoteDraft
-import dev.kestrel.commands.text.NamePick
 import dev.kestrel.commands.text.Normalizer
-import dev.kestrel.commands.text.Pick
 import dev.kestrel.safety.Redactor
 import java.util.Locale
 
@@ -155,8 +155,8 @@ class TaskMemory(private val redactor: Redactor) {
         file.entries.indexOfFirst { it === entry }.takeIf { it >= 0 }?.let { Spot(file.path, file.revision, it) }
     }
 
-    private fun appFor(name: String): LauncherApp? =
-        launcher.firstOrNull { it.packageName == name } ?: (NamePick.pick(name, launcher, { it.label }, { false }) as? Pick.One)?.item
+    // The app that a note names, by the one rule that names an installed app; a name that fits several apps names none.
+    private fun appFor(name: String): LauncherApp? = (AppNames.resolve(name, launcher) as? AppPick.One)?.app
 
     override fun toString(): String =
         "TaskMemory(files=${files.size}, keyed=${keyed.size}, used=${used.size}, present=${present.size}, actedApps=${actedIn.size})"

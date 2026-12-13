@@ -32,6 +32,7 @@ import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Gate
+import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.RecentContacts
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
@@ -181,6 +182,21 @@ class MemoryTest {
         val seen = harness.model.requests.first().messages.filterIsInstance<ChatMessage.User>().flatMap { it.parts }.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
         assertTrue("Chat 1 with a long name here" in seen && "Bread and milk" !in seen && "Message preview number 1 " !in seen)
         assertEquals(listOf("tap \"Saved Messages\""), harness.guidance.learning.proposed.map { it.path })
+    }
+
+    // Spec 11.4 (plan 9A, review): a note's app is named by the one rule that names an installed app (AppNames), as open_app
+    // names it: the package's words tell two apps of the same label apart, and a name that fits both proposes no route.
+    @Test
+    fun aNotesAppIsNamedByTheOneRuleThatNamesAnInstalledApp() {
+        val memory = TaskMemory(Redactor(Vault()))
+        val google = LauncherApp("Maps", "com.google.android.apps.maps", "11.0")
+        val other = LauncherApp("Maps", "com.example.maps", "2.0")
+        memory.load(emptyList(), listOf(google, other))
+        memory.acted(google.packageName, "Directions")
+        val note = "tap \"Directions\""
+
+        assertEquals(listOf(google.packageName), memory.admitted(listOf(NoteDraft("Google Maps", note))).map { it.packageName })
+        assertTrue(memory.admitted(listOf(NoteDraft("Maps", note))).isEmpty())
     }
 
     @Test
