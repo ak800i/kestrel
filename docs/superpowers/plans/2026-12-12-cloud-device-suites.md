@@ -123,10 +123,12 @@ Today the same facts are written in several places. Each gets one home in the ru
 
 ## Task 2: the Linux device lifecycle, behind the existing functions
 
-The Linux entry points refuse today (`Assert-WindowsDeviceHost`, `docs/testing.md`). Port each one behind its own
-function, with the host switch `Test-KestrelWindows`, keep the Windows code and its tests unchanged, and remove a
-refusal only when its port has a proof. Nothing is a flag that skips a guard. Every proof runs on the Ubuntu `scripts`
-job, not skipped there, and the 33 Windows-native tests stay named by `WindowsNative.psd1`.
+Every device script refuses today on a host that is not a device host (`Test-DeviceHost` and `Assert-DeviceHost` in
+`scripts/lib/Host.ps1`, `docs/testing.md`), and so do the native readings and starts behind them. Port each mechanism
+behind its own function, with the host switch `Test-KestrelWindows`, and keep the Windows code and its tests unchanged.
+`Test-DeviceHost` admits Linux only when every port below has its proof, in the same change that says so. Nothing is a
+flag that skips a guard. Every proof runs on the Ubuntu `scripts` job, not skipped there, and the 33 Windows-native
+tests stay named by `WindowsNative.psd1`.
 
 1. **`Get-EmulatorProcess` and the setup readings.** Read `/proc/<pid>/cmdline` of `qemu-system*` instead of
    `Win32_Process`, returning the properties that `Read-EmulatorSetup`, `Stop-KestrelEmulator` and the waits read. Tested

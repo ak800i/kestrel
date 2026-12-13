@@ -23,6 +23,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 . "$PSScriptRoot\lib\Picker.ps1"
 . "$PSScriptRoot\lib\CleanAvdApps.ps1"
+Assert-DeviceHost -Operation 'scripts/create-avd.ps1'
 Use-KestrelToolchain
 # sdkmanager and avdmanager run on the build's JDK.
 Use-KestrelJdk

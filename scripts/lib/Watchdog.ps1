@@ -636,7 +636,7 @@ function Start-WatchedChild([string]$Command, [string]$LogPath, [string]$JobName
 # (a kill-on-close job object, which the child joins; Close-WatchedRun releases it, and so does this process's normal
 # end) and its process.
 function Start-WatchedRun([string]$Script, [System.Collections.IDictionary]$Parameters, [string]$LogFolder, $Timing) {
-    Assert-WindowsDeviceHost -Operation 'Starting a watched device run'
+    Assert-DeviceHost -Operation 'Starting a watched device run'
     $log = New-RunLogPath -Script $Script -Folder $LogFolder
     $folder = "$log.watch"
     New-Item -ItemType Directory -Path $folder | Out-Null
@@ -675,6 +675,8 @@ function Invoke-WatchedRun {
         [Nullable[int]]$WatchIntervalMinutes,
         [switch]$ProofInterval
     )
+    # The long device scripts refuse here, at their one entry, on a host that runs no device.
+    Assert-DeviceHost -Operation "scripts/$(Split-Path -Leaf $Script)"
     $timing = New-WatchTiming -Interval (Get-WatchInterval -Minutes $WatchIntervalMinutes -ProofInterval:$ProofInterval)
     # The probes use the SDK's adb.
     Use-KestrelToolchain

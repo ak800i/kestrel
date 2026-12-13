@@ -11,6 +11,7 @@
 param([Parameter(Mandatory = $true)][string]$Serial)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+Assert-DeviceHost -Operation 'scripts/stop-emulator.ps1'
 Use-KestrelToolchain
 $problem = Stop-KestrelEmulator -Serial $Serial
 if ($problem) { throw "The emulator on $Serial was not closed cleanly: $problem." }

@@ -500,6 +500,8 @@ Describe 'Invoke-GradleRunGuard' {
     BeforeEach {
         $GradleMemoryWaitMinutes = 30
         $steps = [System.Collections.Generic.List[string]]::new()
+        # The guard of a device host, beside the fake emulators below, on every host.
+        Mock Test-DeviceHost { $true }
         Mock Get-RunningEmulatorAvds { @('kestrel-api37', 'kestrel-api37b') }
         Mock Wait-GradleMemory { $steps.Add("room free=$(Test-RunLockFree)"); $script:waited = $Deadline }
         Mock Write-RunProgress {}
