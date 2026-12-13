@@ -135,7 +135,10 @@ internal class ProviderHooks(private val graph: AppGraph) {
         val case = extras.getString(EXTRA_CASE) ?: throw HookError("add --es case with one of ${CASES.joinToString()}")
         if (case !in CASES) throw HookError("add --es case with one of ${CASES.joinToString()}")
         val model = extras.getString(EXTRA_MODEL)
-        if (model == null && case != "allowance") throw HookError("add --es model <model name>")
+        if (model == null && case != "allowance" && case != "catalogue") throw HookError("add --es model <model name>")
+        if (case == "catalogue" && listOf(EXTRA_MODEL, EXTRA_HEADERS, EXTRA_MESSAGES_PATH).any(extras::containsKey)) {
+            throw HookError("the catalogue case takes no overrides")
+        }
         val headers = extras.getString(EXTRA_HEADERS)?.let(::headers).orEmpty()
         val messagesPath = extras.getString(EXTRA_MESSAGES_PATH)
         synchronized(lock) {
@@ -180,6 +183,14 @@ internal class ProviderHooks(private val graph: AppGraph) {
     private suspend fun runCase(case: String, name: String?, headers: Map<String, String>, messagesPath: String?): String {
         val server = synchronized(lock) { standIn }
         val catalog = graph.catalog
+        if (case == "catalogue") {
+            if (server != null) {
+                val source = CopilotModels(graph.providerHttp, server.base.toHttpUrl(), ApiKeyAuth("test-standin", KeyHeader.BEARER), emptyMap())
+                return "${CopilotCatalogueCase.run(source, standInModels())} standin=on"
+            }
+            val profile = copilotProfile()
+            return CopilotCatalogueCase.run(graph.providers.copilotModels(profile), graph.providers.models(profile.id).models)
+        }
         if (case == "allowance") {
             if (server != null) return "case=allowance outcome=skipped standin=on"
             val profile = copilotProfile()
@@ -192,8 +203,7 @@ internal class ProviderHooks(private val graph: AppGraph) {
         }
         val profile = if (server != null) standInProfile() else copilotProfile()
         val rows = if (server != null) standInModels() else graph.providers.models(profile.id).models
-        val wanted = CatalogLoader.normalise(name!!)
-        val listed = rows.firstOrNull { CatalogLoader.normalise(it.id) == wanted || CatalogLoader.normalise(it.name) == wanted }
+        val listed = CopilotCatalogueCase.selected(rows, name!!)
             ?: throw HookError("the subscription does not offer this model")
         val chosen = profile.copy(lightweight = ProfileModel(listed.id, jsonActions = case == "json"))
         var target = if (server != null) standInTarget(server, chosen, listed) else graph.providers.resolver.resolve(chosen, ModelRole.LIGHTWEIGHT)
@@ -201,7 +211,7 @@ internal class ProviderHooks(private val graph: AppGraph) {
             val inner = target.headers
             target = target.copy(headers = RequestHeaders { inner.headers(it) + headers })
         }
-        if (messagesPath != null) target = target.copy(options = target.options.copy(messagesPath = messagesPath))
+        if (messagesPath != null && target.style == RequestStyle.ANTHROPIC) target = target.copy(requestPath = messagesPath)
         if (case == "json") target = target.copy(model = target.model.copy(toolMode = ToolMode.JSON))
         val fixed = target
         // The stand-in's cases cost nothing; the owner's real cases count in the profile's spending.
@@ -288,7 +298,7 @@ internal class ProviderHooks(private val graph: AppGraph) {
     /** A target at the stand-in, built as CopilotTargets builds one, over the real ProviderHttp (design D20). */
     private fun standInTarget(server: ProviderStandIn, profile: Profile, listed: DiscoveredModel): ModelTarget {
         val entry = ModelEntries.withOwnerChoices(ModelEntries.entryFor(graph.catalog.provider(CatalogLoader.COPILOT), listed.id, listOf(listed)), profile.lightweight)
-        val style = listed.style ?: CopilotModels.styleFor(listed.id, null, emptyList())
+        val style = requireNotNull(listed.style)
         return ModelTarget(
             providerId = CatalogLoader.COPILOT,
             style = style,
@@ -297,6 +307,7 @@ internal class ProviderHooks(private val graph: AppGraph) {
             auth = ApiKeyAuth("test-standin", KeyHeader.BEARER),
             headers = CopilotHeaders.forRequests(graph.catalog.overrides.copilot.runtimeHeaders),
             options = CopilotTargets.options(style, entry.compat),
+            requestPath = requireNotNull(listed.copilotPath),
         )
     }
 
@@ -316,7 +327,7 @@ internal class ProviderHooks(private val graph: AppGraph) {
     companion object {
         val COMMANDS = setOf("PROVIDER_LIVE", "PROVIDER_STANDIN", "PROVIDER_DELETE")
         private const val AGENT = "agent"
-        val CASES = listOf("text", "tool", "image", "json", AGENT, "allowance")
+        val CASES = listOf("text", "tool", "image", "json", AGENT, "allowance", "catalogue")
 
         /** The word of the test picture, which the image case's model must read. */
         const val PICTURE_WORD = "ORANGE"

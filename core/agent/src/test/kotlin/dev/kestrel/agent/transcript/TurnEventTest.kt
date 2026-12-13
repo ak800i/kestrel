@@ -186,7 +186,7 @@ class TurnEventTest {
             RequestFailure.UNREACHABLE to "unreachable", RequestFailure.NOT_ALLOWED to "not-allowed",
             RequestFailure.LOCAL_NETWORK_NOT_ALLOWED to "local-network-not-allowed", RequestFailure.QUOTA_OR_POLICY to "quota-or-policy",
             RequestFailure.BAD_REQUEST to "bad-request", RequestFailure.BAD_CREDENTIAL to "bad-credential", RequestFailure.MALFORMED to "malformed",
-            RequestFailure.CANCELLED to "cancelled",
+            RequestFailure.of(ProviderError.ModelUnavailable) to "model-unavailable", RequestFailure.CANCELLED to "cancelled",
         )
         pinned(
             EndReasonWords, EndReason.entries, EndReason.FINISHED to "finished", EndReason.UNVERIFIED to "unverified",

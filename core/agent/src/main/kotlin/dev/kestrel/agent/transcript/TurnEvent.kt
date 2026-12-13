@@ -521,6 +521,7 @@ enum class RequestFailure(val wire: String) {
     LOCAL_NETWORK_NOT_ALLOWED("local-network-not-allowed"),
     QUOTA_OR_POLICY("quota-or-policy"),
     BAD_REQUEST("bad-request"),
+    MODEL_UNAVAILABLE("model-unavailable"),
     BAD_CREDENTIAL("bad-credential"),
     MALFORMED("malformed"),
 
@@ -544,6 +545,7 @@ enum class RequestFailure(val wire: String) {
             ProviderError.LocalNetworkNotAllowed -> LOCAL_NETWORK_NOT_ALLOWED
             is ProviderError.QuotaOrPolicy -> QUOTA_OR_POLICY
             is ProviderError.BadRequest -> BAD_REQUEST
+            ProviderError.ModelUnavailable -> MODEL_UNAVAILABLE
             ProviderError.BadCredential -> BAD_CREDENTIAL
             ProviderError.Malformed -> MALFORMED
         }

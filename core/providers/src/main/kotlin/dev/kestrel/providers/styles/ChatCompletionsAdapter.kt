@@ -46,7 +46,7 @@ internal class ChatCompletionsAdapter(private val http: ProviderHttp) : ChatAdap
         ChatRequests.check(request)
         val compat = CompatDefaults.resolve(target)
         val stream = target.options.stream ?: true
-        val url = target.baseUrl.newBuilder().addPathSegments("chat/completions").build()
+        val url = target.endpoint("chat/completions")
         val body = body(request, target, compat, stream)
         val gather = Gather(request, target)
         if (stream) {

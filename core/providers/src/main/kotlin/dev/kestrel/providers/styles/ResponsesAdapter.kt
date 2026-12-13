@@ -67,7 +67,7 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
     private suspend fun send(request: ChatRequest, target: ModelTarget): ChatResponse {
         val plan = target.options.chatgptPlan
         val stream = plan || target.options.stream != false
-        val url = target.baseUrl.newBuilder().addPathSegment("responses").build()
+        val url = target.endpoint("responses")
         val gather = Gather(request, target)
         try {
             val post = Wire.post(url, body(request, target, stream), target, request, stream)

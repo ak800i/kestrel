@@ -54,6 +54,15 @@ Describe 'The helpers of the live cases of sub-project 4' {
         { ConvertFrom-LiveAnswer 'running' } | Should -Throw 'Not an answer of provider-live*'
     }
 
+    It 'runs exactly one catalogue-only case with no model or generation cases' {
+        . "$PSScriptRoot/../lib/HookCall.ps1"
+        { Assert-ProviderLiveCase 'catalogue' } | Should -Not -Throw
+        $plan = @(Get-LivePlan -Case 'catalogue' -Model '')
+        $plan.Case | Should -Be 'catalogue'
+        $plan[0].Models | Should -BeNullOrEmpty
+        @(Get-LivePlan -Case '' -Model '').Case | Should -Not -Contain 'catalogue'
+    }
+
     It 'tries the next model only when the subscription does not offer one, and writes one line per case' {
         Test-ModelMissing (ConvertFrom-LiveAnswer 'case=text outcome=failed error=the-subscription-does-not-offer-this-model') | Should -BeTrue
         Test-ModelMissing (ConvertFrom-LiveAnswer 'case=text outcome=failed error=Timeout') | Should -BeFalse

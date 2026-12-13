@@ -1,0 +1,19 @@
+{
+  "data": [
+    {
+      "id": "claude-opus-5.5", "name": "Claude Opus 5.5", "policy": {"state": "disabled"},
+      "model_picker_enabled": false, "supported_endpoints": ["/v1/messages", "/chat/completions"],
+      "capabilities": {"supports": {"streaming": true, "tool_calls": true}}
+    },
+    {
+      "id": "claude-sonnet-5.5", "name": "Claude Sonnet 5.5", "policy": {"state": "enabled"},
+      "model_picker_enabled": true, "supported_endpoints": ["/v1/messages", "/chat/completions"],
+      "capabilities": {"supports": {"streaming": true, "tool_calls": true}}
+    },
+    {
+      "id": "gpt-6-luna", "name": "GPT-6 Luna", "policy": {"state": "enabled"},
+      "model_picker_enabled": true, "supported_endpoints": ["/responses", "ws:/responses"],
+      "capabilities": {"supports": {"streaming": true, "tool_calls": true}}
+    }
+  ]
+}

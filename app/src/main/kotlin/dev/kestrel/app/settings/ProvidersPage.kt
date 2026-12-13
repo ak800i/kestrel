@@ -65,6 +65,7 @@ import dev.kestrel.providers.catalog.Discovery
 import dev.kestrel.providers.catalog.ModelEntry
 import dev.kestrel.providers.catalog.ProviderEntry
 import dev.kestrel.providers.catalog.ToolMode
+import dev.kestrel.providers.client.OfferedModels
 import dev.kestrel.providers.cost.MonthUse
 import dev.kestrel.providers.cost.Price
 import dev.kestrel.providers.cost.Spending
@@ -785,7 +786,7 @@ private fun ProfilePage(data: ProviderData, profileId: String, onDeleted: (Boole
     val signIn by data.signIn.collectAsState()
     val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current
-    var rows by remember { mutableStateOf<List<ModelEntry>>(emptyList()) }
+    var rows by remember(profileId) { mutableStateOf<List<ModelEntry>?>(null) }
     var masked by remember { mutableStateOf<String?>(null) }
     var quotas by remember { mutableStateOf<String?>(null) }
     var newKey by remember { mutableStateOf("") }
@@ -838,7 +839,7 @@ private fun ProfilePage(data: ProviderData, profileId: String, onDeleted: (Boole
     if (switchedOff) {
         Text(stringResource(R.string.providers_switched_off_profile, switchTitle(identity)), style = MaterialTheme.typography.bodyMedium)
     }
-    HistoryBudgetSection(data, profile, rows) { budget -> attempt(label, { problem = it }) { data.setHistoryBudget(profile.id, budget) } }
+    HistoryBudgetSection(data, profile, rows.orEmpty()) { budget -> attempt(label, { problem = it }) { data.setHistoryBudget(profile.id, budget) } }
     if (profile.baseUrl?.startsWith("http://") == true) Text(stringResource(R.string.providers_unencrypted))
     masked?.let { Text(stringResource(R.string.providers_key_masked, it)) }
     profile.signedInAt?.let { Text(stringResource(R.string.providers_signed_in, DateFormat.getDateInstance().format(Date(it)))) }
@@ -910,13 +911,13 @@ private fun ProfilePage(data: ProviderData, profileId: String, onDeleted: (Boole
 
 /** One role's model on the profile page, with its switches and a price that the owner may type (design D7, D11 and D14). */
 @Composable
-private fun ProfileModelSection(data: ProviderData, profile: Profile, role: ModelRole, rows: List<ModelEntry>, onChange: (ProfileModel) -> Unit) {
+private fun ProfileModelSection(data: ProviderData, profile: Profile, role: ModelRole, rows: List<ModelEntry>?, onChange: (ProfileModel) -> Unit) {
     val current = profile.model(role)
     val title = stringResource(if (role == ModelRole.LIGHTWEIGHT) R.string.providers_lightweight else R.string.providers_versatile)
     Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-    val listed = rows.isEmpty() || rows.any { it.id == current.id }
-    Text(if (listed) current.id else "${current.id} (${stringResource(R.string.providers_not_offered)})")
-    for (row in rows.filter { it.id != current.id }) {
+    val unavailable = OfferedModels.unavailable(profile.providerId, current.id, rows)
+    Text(if (unavailable) "${current.id} (${stringResource(R.string.providers_not_offered)})" else current.id)
+    for (row in rows.orEmpty().filter { it.id != current.id }) {
         TextButton(onClick = { onChange(current.copy(id = row.id, price = null)) }) { Text(row.name) }
     }
     SwitchRow(stringResource(R.string.providers_json_actions), current.jsonActions) { onChange(current.copy(jsonActions = it)) }

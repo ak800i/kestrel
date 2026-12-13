@@ -9,7 +9,7 @@ $KestrelHookUri = 'content://dev.kestrel.hooks'
 # The live cases of the hook provider-live, the one list of the scripts (scripts\hook.ps1 -Case and
 # scripts\provider-check.ps1 -Case): Kestrel's ProviderHooks.CASES (app\src\debug\kotlin\dev\kestrel\app\debug\
 # ProviderHooks.kt), which refuses any other case on the device too.
-$ProviderLiveCases = @('text', 'tool', 'image', 'json', 'agent', 'allowance')
+$ProviderLiveCases = @('text', 'tool', 'image', 'json', 'agent', 'allowance', 'catalogue')
 
 # Refuses a -Case that is not one of $ProviderLiveCases, before any device, in any letter case, as ValidateSet did.
 function Assert-ProviderLiveCase([string]$Case) {

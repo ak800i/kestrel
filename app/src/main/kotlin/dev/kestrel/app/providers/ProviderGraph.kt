@@ -165,7 +165,7 @@ internal class ProviderGraph(
         .catch { report("Reading the provider setting", it) }
         .stateIn<ProvidersSetting?>(scope, SharingStarted.Eagerly, null)
 
-    private val copilot by lazy { CopilotTargets(catalog, credentials, CopilotDiscovery(http)) { profile, base -> moveCopilotBase(profile, base) } }
+    private val copilot by lazy { CopilotTargets(catalog, credentials, http) { profile, base -> moveCopilotBase(profile, base) } }
 
     val resolver: TargetResolver by lazy {
         TargetResolver(catalog, credentials, { settings.get(SettingKeys.providerModels(it)).models }, mapOf(CatalogLoader.COPILOT to copilot))
@@ -530,17 +530,26 @@ internal class ProviderGraph(
     /** The profile's model list from its provider, or null when the provider has none (design D11 to D13). */
     private suspend fun discover(profile: Profile): List<DiscoveredModel>? {
         val provider = catalog.provider(profile.providerId) ?: return null
+        if (profile.providerId == CatalogLoader.COPILOT) return copilotModels(profile).list()
         val choice = catalog.choice(profile.providerId, profile.choiceId)?.settings
         val base = ProfileHosts.baseUrl(profile, catalog) ?: return null
         val style = choice?.style ?: provider.style ?: RequestStyle.CHAT_COMPLETIONS
         val auth = credentials.auth(profile, choice?.keyHeader ?: TargetResolver.defaultKeyHeader(style))
         return when {
-            profile.providerId == CatalogLoader.COPILOT -> CopilotModels(http, base, auth, catalog.overrides.copilot.runtimeHeaders).list()
             SignInRegistry.kind(profile.providerId, profile.choiceId) == SignInKind.CHATGPT_PLAN -> ChatGptPlanModels(http, auth).list()
             SignInRegistry.kind(profile.providerId, profile.choiceId) == SignInKind.XAI -> XaiModels(http, auth, choice?.identityHeaders.orEmpty()).list()
             profile.localServer != null -> Discoveries.forLocalServer(profile.localServer!!, base, auth, http).list()
             else -> Discoveries.forProvider(provider, base, profile.region, auth, http)?.list()
         }
+    }
+
+    suspend fun copilotModels(profile: Profile): CopilotModels {
+        require(profile.providerId == CatalogLoader.COPILOT)
+        refuseSwitchedOff(profile.providerId, profile.choiceId)
+        val base = ProfileHosts.baseUrl(profile, catalog) ?: throw ProviderException(ProviderError.NotAllowed)
+        val token = profile.credentialId?.let { credentials.read(it) } as? Credential.GitHubToken
+            ?: throw ProviderException(ProviderError.SignInExpired(CatalogLoader.COPILOT))
+        return CopilotModels.forAccount(http, base, token, catalog.overrides.copilot.runtimeHeaders)
     }
 
     /** The check of a provider without a list: "Reply with OK." with the lightweight model (design D9). */

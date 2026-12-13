@@ -235,6 +235,8 @@ Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
 
 **Spec:** 10.3, 10.5; the cause that Task 2 recorded.
 
+**Gate 2 outcome:** All ten variants failed for both Claude models; plain Sonnet also returned a bare 404, while all ten GPT controls passed. No change to a request body is justified. The catalogue recording documented in `docs/providers.md` advertises `/v1/messages`; Kestrel posted to `/messages`. Keep the exact advertised model ID and supported HTTP path, and refuse models the account does not offer. This public recording proves the routing defect, not the owner's entitlement. For that distinction the one outstanding live check is the catalogue-only `scripts\provider-check.ps1 -Serial $serial -Case catalogue` on the owner's AVD, not another set of generation probes.
+
 **Interfaces:** decided by Task 2's result; the fix stays in `:core:providers`' adapter or in the model's capabilities that `CopilotModels` reads (`styleFor`, the model's limits), never in the agent. A recorded fixture `core/providers/src/test/resources/fixtures/anthropic/agent-copilot-opus.request.json` holds the request as built for Claude Opus 5.5 on Copilot after the fix, in the form of the existing fixtures.
 
 **Decisions:**

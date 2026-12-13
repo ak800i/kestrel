@@ -15,7 +15,8 @@
 # (asBuilt) and its variants, each with one field changed, and answers <variant>=ok or the failure's kind, with the
 # error's type, param and code as identifiers; it fails when the request as built failed. -Headers
 # ('name=value;name=value') and -MessagesPath are the debug overrides for a retry within the owner's session. -Model needs
-# -Case, and every case but the allowance needs -Model; the script says so before it touches a device. With
+# -Case, and every generation case needs -Model. -Case catalogue reads /models once and reports only the three
+# C3 probes' safe catalogue metadata; it sends no prompt and takes no overrides. With
 # provider-standin on, the cases go to the stand-in on the device and make no request off it; -RequireStandIn fails a
 # case whose answer does not say standin=on, so that a dry run never counts a real case as its own. -PassThru returns one
 # object for each case, for scripts\a71-providers.ps1. It exits with 1 when a case failed. It never prints a prompt, a
@@ -38,15 +39,18 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\HookCall.ps1"
+. "$PSScriptRoot\lib\Session.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 if ($PSBoundParameters.ContainsKey('Case')) { Assert-ProviderLiveCase $Case }
+if ($Case -eq 'catalogue' -and ($Model -or $Headers -or $MessagesPath)) { throw '-Case catalogue takes no model, headers or path.' }
 Use-KestrelToolchain
 
 # The session's cases (design D20): each entry is a case and the models to try in order.
 function Get-LivePlan([string]$Case, [string]$Model) {
     if ($Model -and -not $Case) { throw '-Model needs -Case; without -Case the script runs every case with its own models.' }
-    if ($Case -and $Case -ne 'allowance' -and -not $Model) { throw "-Case $Case needs -Model, the name of a Copilot model." }
+    if ($Case -and $Case -notin 'allowance', 'catalogue' -and -not $Model) { throw "-Case $Case needs -Model, the name of a Copilot model." }
     if ($Case) { return @([pscustomobject]@{ Case = $Case; Models = @(if ($Model) { $Model }) }) }
     $lightweight = @('GPT-6 Luna', 'Claude Haiku 5.5')
     $gemini = @('Gemini 3.8 Flash', 'Gemini 4 Hydrogen')
@@ -140,7 +144,15 @@ $results = foreach ($entry in $plan) {
     $answer = $null
     $used = $null
     foreach ($name in $models) {
-        $answer = Invoke-LiveCase -Case $entry.Case -Model $name -Headers $Headers -MessagesPath $MessagesPath -TimeoutSeconds (Get-LiveTimeout -Case $entry.Case -TimeoutSeconds $TimeoutSeconds)
+        $guard = if ($entry.Case -eq 'catalogue') { Start-DeviceDataGuard -Serial $Serial }
+        if ($guard.Kind -eq 'owner' -and -not $guard.Before.Profiles) { throw 'Could not verify the owner profile before the catalogue check.' }
+        try {
+            $answer = Invoke-LiveCase -Case $entry.Case -Model $name -Headers $Headers -MessagesPath $MessagesPath -TimeoutSeconds (Get-LiveTimeout -Case $entry.Case -TimeoutSeconds $TimeoutSeconds)
+        } finally {
+            if ($guard -and @(Complete-DeviceDataGuard -Guard $guard -Serial $Serial -During 'the catalogue check').Count) {
+                throw 'Owner-data verification failed after the catalogue check.'
+            }
+        }
         $used = $name
         if (-not (Test-ModelMissing $answer)) { break }
     }
