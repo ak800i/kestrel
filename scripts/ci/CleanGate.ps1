@@ -1,4 +1,5 @@
 function Get-CleanGate([string]$Gate) {
+    $clockFix = 'f805eddfc29cfd03b0a3296d55e90da37a94bad8'
     $pins = @{
         '9a-reproduce' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
         '9a-rehearse' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
@@ -7,12 +8,14 @@ function Get-CleanGate([string]$Gate) {
         '9a-progress' = 'b920a4d3e0e8336249120e49c2afe4a5fc62e44e'
         '9a-suite' = 'b920a4d3e0e8336249120e49c2afe4a5fc62e44e'
         '9a-datatools' = '99c37683db13998a1d5946b315d03dac3d49bafa'
+        '9a-clock-rehearse' = $clockFix
+        '9a-clock-run' = $clockFix
     }
     if (-not $pins.ContainsKey($Gate)) { throw "Unknown clean gate: $Gate." }
     $pins[$Gate]
 }
 
-# Counts only: never persist an alarm time, a label, a dump or a user-visible string.
+# Counts, static resource IDs and grammar only: never persist an alarm time, a label or a dump.
 function Get-CleanClockLayout([string]$Dump) {
     $tree = [regex]::Match($Dump, '(?s)<hierarchy\b.*?</hierarchy>')
     if (-not $tree.Success) { throw 'Clock returned an incomplete UI hierarchy.' }
@@ -23,6 +26,23 @@ function Get-CleanClockLayout([string]$Dump) {
     [pscustomobject]@{
         ClockNodes = $nodes.Count
         DisabledCards = @($nodes | Where-Object { $_.GetAttribute('content-desc') -match '\bAlarm is currently disabled\b' }).Count
+        CardShapes = @($nodes | ForEach-Object {
+                if ($_.GetAttribute('content-desc') -match '^alarm\s*(.*?)\.\s*(.*?)\balarm is currently (enabled|disabled)\s*[.!]?$') {
+                    $label = if ($Matches[1].Trim()) { ' *' } else { '' }
+                    $schedule = $Matches[2]
+                    $state = $Matches[3].ToLowerInvariant()
+                    $kinds = @([regex]::Matches($schedule, '[\p{L}\d:]+') | ForEach-Object {
+                            switch -Regex ($_.Value) {
+                                '^\d{1,2}:\d\d$' { 'time'; break }
+                                '^(am|pm)$' { 'meridiem'; break }
+                                '^(mon(day)?|tue(sday)?|wed(nesday)?|thu(rsday)?|fri(day)?|sat(urday)?|sun(day)?)$' { 'day'; break }
+                                '^(weekdays|weekends|tomorrow|today)$' { 'period'; break }
+                                default { '*' }
+                            }
+                        })
+                    (@("alarm$label .") + $kinds + "alarm is currently $state") -join ' '
+                }
+            } | Sort-Object -Unique)
         ClockResourceIds = @($nodes | ForEach-Object {
                 if ($_.GetAttribute('resource-id') -cmatch '^com\.google\.android\.deskclock:id/([a-z0-9_]+)$') { $Matches[1] }
             } | Sort-Object -Unique)

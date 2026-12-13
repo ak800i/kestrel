@@ -7,6 +7,14 @@ Describe 'The hosted clean gate' {
         { Get-CleanGate 'run --live' } | Should -Throw '*Unknown clean gate*'
     }
 
+    It 'rehearses and runs the corrected payload without moving either historical pin' {
+        $fixed = Get-CleanGate '9a-clock-rehearse'
+        $fixed | Should -Match '^[a-f0-9]{40}$'
+        Get-CleanGate '9a-clock-run' | Should -BeExactly $fixed
+        $fixed | Should -Not -BeExactly (Get-CleanGate '9a-rehearse')
+        Get-CleanGate '9a-reproduce' | Should -BeExactly (Get-CleanGate '9a-rehearse')
+    }
+
     It 'distinguishes a selected alarm label from a selected container and keeps only layout counts' {
         $tree = '<hierarchy><node package="com.google.android.deskclock" selected="true"><node package="com.google.android.deskclock" text="Alarm"/></node>' +
             '<node package="com.google.android.deskclock" text="8:50"/><node package="com.google.android.deskclock" text="AM"/>' +
@@ -18,6 +26,7 @@ Describe 'The hosted clean gate' {
         $layout.MeridiemNodes | Should -Be 1
         $layout.DisabledCards | Should -Be 1
         $layout.ClockResourceIds | Should -Contain 'alarm_card'
+        $layout.CardShapes | Should -Contain 'alarm * . alarm is currently disabled'
         ($layout | ConvertTo-Json) | Should -Not -Match 'private fixture|8:50'
         { Get-CleanClockLayout '<hierarchy>' } | Should -Throw '*incomplete*'
     }

@@ -34,11 +34,11 @@ function Write-ClockSetupEvidence {
 function Invoke-GateEval {
     $runs = Join-Path $Evidence 'runs.txt'
     switch ($Gate) {
-        '9a-rehearse' {
+        { $_ -in '9a-rehearse', '9a-clock-rehearse' } {
             $rehearsal = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') rehearse --device $serial --tasks meetings-alarms | Tee-Object -FilePath (Join-Path $Evidence 'rehearsal.log'))
             $code = $LASTEXITCODE
-            if ($code -eq 1 -and $rehearsal -contains 'rehearse=meetings-alarms result=fail reason=setup') { Write-ClockSetupEvidence }
-            $records = @($rehearsal -match '^rehearse=meetings-alarms result=pass reason=\S+$')
+            if ($rehearsal -match '^rehearse=meetings-alarms result=(fail|skipped) ') { Write-ClockSetupEvidence }
+            $records = @($rehearsal -match '^rehearse=meetings-alarms result=pass reason=ok$')
             if ($code -or $records.Count -ne 1) { throw 'The rehearsal did not pass and restore its fixtures.' }
             $records | Set-Content $runs
         }
@@ -55,7 +55,7 @@ function Invoke-GateEval {
             if ($code -eq 20) { throw 'STALLED: inspect the watchdog evidence before another run.' }
             if (-not (Test-Path -LiteralPath $runs)) { throw "eval exited $code before writing a run line; see its watchdog log." }
             $lines = @(Get-Content $runs)
-            if ($code -eq 1 -and $lines -match '\breason=setup\b') { Write-ClockSetupEvidence }
+            if ($lines -match '\breason=(setup|untestable|restore)\b') { Write-ClockSetupEvidence }
             Assert-CleanRunLines $lines -ExpectedRed:($Gate -in '9a-counts', '9a-reproduce') -Code $code
         }
     }
