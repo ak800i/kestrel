@@ -177,9 +177,17 @@ Start-Sleep -Seconds 60
             $caller.WaitForExit(3000) | Should -BeTrue
             Test-LiveFixture $emulator.Id | Should -BeTrue
         } finally { Stop-Fixture $emulator; Stop-Fixture $caller }
-        $process = Start-DetachedProcess $python @('-c', 'import sys; sys.exit(7)')
-        $process.WaitForExit(3000) | Should -BeTrue
-        $process.ExitCode | Should -Be 7
+        $previous = $env:KESTREL_EMULATOR_EVIDENCE
+        try {
+            $env:KESTREL_EMULATOR_EVIDENCE = $TestDrive
+            $process = Start-DetachedProcess $python @('-c', 'import sys; print("native diagnostic", file=sys.stderr); sys.exit(7)')
+            $process.WaitForExit(3000) | Should -BeTrue
+            $process.ExitCode | Should -Be 7
+            $evidence = @(Get-ChildItem -LiteralPath $TestDrive -Filter 'emulator-*.log')
+            $evidence.Count | Should -Be 1
+            Get-Content $evidence[0].FullName | Should -Contain 'native diagnostic'
+            Get-Content $evidence[0].FullName | Should -Contain 'emulatorExit=7'
+        } finally { $env:KESTREL_EMULATOR_EVIDENCE = $previous }
         { Start-DetachedProcess (Join-Path $TestDrive 'missing-program') } | Should -Throw '*detached*'
     }
 

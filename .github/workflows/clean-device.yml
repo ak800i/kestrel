@@ -117,6 +117,7 @@ jobs:
         env:
           GATE: ${{ inputs.gate }}
           ANDROID_AVD_HOME: ${{ runner.temp }}/clean-avds
+          KESTREL_EMULATOR_EVIDENCE: ${{ runner.temp }}/clean-evidence
         run: |
           ./build/payload/build/clean-host/scripts/ci/Invoke-CleanGate.ps1 -Gate $env:GATE -Evidence "$env:RUNNER_TEMP/clean-evidence"
       - name: Preserve device reports and watchdog evidence
@@ -125,6 +126,9 @@ jobs:
         run: |
           payload=build/payload
           out="$RUNNER_TEMP/clean-evidence"
+          # A guest can disappear before adb logcat is available. Preserve host-side crash/OOM evidence then too.
+          sudo journalctl -k -b --no-pager | awk '/qemu|emulator|oom-kill|Out of memory|segfault/' > "$out/kernel.txt"
+          df -h "$RUNNER_TEMP" > "$out/final-disk.txt"
           if test -d "$payload/build/clean-host/run-logs"; then cp -a "$payload/build/clean-host/run-logs" "$out/"; fi
           for reports in "$payload/core/datatools/build/outputs/androidTest-results" "$payload/core/datatools/build/reports/androidTests"; do
             if test -d "$reports"; then cp -a "$reports" "$out/"; fi

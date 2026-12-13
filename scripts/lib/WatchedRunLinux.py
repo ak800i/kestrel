@@ -1,6 +1,7 @@
 """Own a Linux watched process without privileges, a writable cgroup, shell command strings or a daemon."""
 
 import ctypes
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -147,15 +148,23 @@ def emulator_monitor(status, folder, argv):
     with open(os.devnull, "r+b", buffering=0) as null:
         for fd in (0, 1, 2):
             os.dup2(null.fileno(), fd)
-    with os.fdopen(status, "w", buffering=1) as reply:
+    with os.fdopen(status, "w", buffering=1) as reply, ExitStack() as streams:
         try:
-            program = subprocess.Popen(argv, env=env)
+            directory = env.pop("KESTREL_EMULATOR_EVIDENCE", None)
+            output = None
+            if directory:
+                path = Path(directory) / f"emulator-{os.getpid()}.log"
+                output = streams.enter_context(path.open("xb", buffering=0))
+            program = subprocess.Popen(argv, env=env, stdout=output, stderr=output)
         except OSError as error:
             reply.write(f"error {error.errno}\n")
             return
         reply.write(f"started {program.pid}\n")
+        code = exit_code(program.wait())
+        if output:
+            output.write(f"\nemulatorExit={code}\n".encode())
         try:
-            reply.write(f"{exit_code(program.wait())}\n")
+            reply.write(f"{code}\n")
         except BrokenPipeError:
             pass
     while True:
