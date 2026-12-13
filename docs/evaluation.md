@@ -29,6 +29,8 @@ For a series-integrity investigation only, set `KESTREL_TRACE_CLEAN_INTEGRITY=1`
 
 After a run that sent a command returns its verdict, `integrity-requests` records the increase in the app-wide request scan since the run began, the requests in its tagged conversations, and how many of those conversations an owner input reached. It reads the ledger between two scan counts, before cleanup deletes the conversations, followed by an `after-run` category check. `sample=moving` means a model call arrived during the read; only a stable pair can be compared. A difference is not proof of an owner command or a particular writer. An unreadable ledger is not zero: the run stops, and the normal restores and final comparison still run.
 
+A dry series that installs scripts requires `sessionScript=yes` from the installed debug build before changing a script or opening a session. The script belongs to the same evaluation session as its command. A resumed round uses its pin's space; "save that as" uses the saved goal's space. Removing a script affects only that space, and closing a session discards its script. A manual `agent-script` without a session still serves manual rounds, not evaluation rounds.
+
 ## Sub-project 8's live series
 
 Plan 8I runs sub-project 8's evaluation live on kestrel-api37 (design spec, sections 22.9 and 19.1), each series through the watchdog, which stops a stalled run with exit code 20 and an evidence file (a stalled series is never run again before its cause is found), and each inside `Use-KestrelForEval`:

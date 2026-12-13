@@ -29,11 +29,11 @@ class RoundModelsTest {
     fun aReleaseBuildUsesTheDefaultProfileOrSaysThatNoneIsSetUp() = runTest {
         val release = models(debuggable = false)
 
-        assertSame(profileModel, (release.choose(mapOf(RoundModels.MODEL to "gpt-5-mini"), ModelChoice.Auto) as RoundModels.Choice.Model).port)
+        assertSame(profileModel, (release.choose(mapOf(RoundModels.MODEL to "gpt-5-mini"), ModelChoice.Auto, null) as RoundModels.Choice.Model).port)
         assertEquals(listOf<String?>(null), asked)
 
         profile = null
-        assertEquals(RoundModels.Choice.Refused(AgentTexts.NO_PROFILE, EndReason.NO_PROFILE), release.choose(emptyMap(), ModelChoice.Auto))
+        assertEquals(RoundModels.Choice.Refused(AgentTexts.NO_PROFILE, EndReason.NO_PROFILE), release.choose(emptyMap(), ModelChoice.Auto, null))
     }
 
     @Test
@@ -41,19 +41,18 @@ class RoundModelsTest {
         val debug = models(debuggable = true)
         val refused = RoundModels.Choice.Refused(AgentTexts.couldNotStart(AgentTexts.TEST_BUILD), EndReason.NO_PROFILE)
 
-        assertEquals(refused, debug.choose(emptyMap(), ModelChoice.Auto))
+        assertEquals(refused, debug.choose(emptyMap(), ModelChoice.Auto, null))
         // The hook's extra live counts only while a live sitting is open.
-        assertEquals(refused, debug.choose(mapOf(RoundModels.LIVE to "true"), ModelChoice.Auto))
+        assertEquals(refused, debug.choose(mapOf(RoundModels.LIVE to "true"), ModelChoice.Auto, null))
 
         live = true
-        val chosen = debug.choose(mapOf(RoundModels.LIVE to "true", RoundModels.MODEL to "gpt-5-mini"), ModelChoice.Auto) as RoundModels.Choice.Model
+        val chosen = debug.choose(mapOf(RoundModels.LIVE to "true", RoundModels.MODEL to "gpt-5-mini"), ModelChoice.Auto, null) as RoundModels.Choice.Model
         assertSame(profileModel, chosen.port)
         assertEquals(listOf<String?>("gpt-5-mini"), asked)
 
         live = false
         val script = ScriptedModel(emptyList())
-        debug.modelOverride = script
-        assertEquals(script.model, (debug.choose(emptyMap(), ModelChoice.Auto) as RoundModels.Choice.Model).port.model)
+        assertEquals(script.model, (debug.choose(emptyMap(), ModelChoice.Auto, script) as RoundModels.Choice.Model).port.model)
     }
 
     // Plan 8B: the conversation's choice reaches the profile's model; the debug build's scripted model keeps its transport
@@ -61,14 +60,14 @@ class RoundModelsTest {
     @Test
     fun theConversationsChoiceReachesTheProfileAndTheScriptedModelTakesItsResolvedChoice() = runTest {
         val pin = ModelChoice.Pinned("profile-1", "gpt-6-luna")
-        models(debuggable = false).choose(emptyMap(), pin)
+        models(debuggable = false).choose(emptyMap(), pin, null)
         assertEquals(listOf<ModelChoice>(pin), choices)
 
         val debug = models(debuggable = true)
-        debug.modelOverride = ScriptedModel(emptyList())
+        val script = ScriptedModel(emptyList())
         resolved = RunChoice.FELL_BACK
 
-        assertEquals(RunChoice.FELL_BACK, (debug.choose(emptyMap(), pin) as RoundModels.Choice.Model).port.model.choice)
+        assertEquals(RunChoice.FELL_BACK, (debug.choose(emptyMap(), pin, script) as RoundModels.Choice.Model).port.model.choice)
     }
 
     // Review M4 of plan 8C's Task 12: every model that a round gets, a goal's or "save that as"'s, scripted or live, goes
@@ -77,17 +76,16 @@ class RoundModelsTest {
     fun everyChosenModelGoesPastTheRequestWatch() = runTest {
         val debug = models(debuggable = true)
         val script = ScriptedModel(emptyList())
-        debug.modelOverride = script
         val watched = mutableListOf<ModelPort>()
         debug.requestWatch = { port -> port.also { watched += it } }
 
-        val scripted = (debug.choose(emptyMap(), ModelChoice.Auto) as RoundModels.Choice.Model).port
+        val scripted = (debug.choose(emptyMap(), ModelChoice.Auto, script) as RoundModels.Choice.Model).port
         live = true
-        val profiled = (debug.choose(mapOf(RoundModels.LIVE to "true"), ModelChoice.Auto) as RoundModels.Choice.Model).port
+        val profiled = (debug.choose(mapOf(RoundModels.LIVE to "true"), ModelChoice.Auto, script) as RoundModels.Choice.Model).port
 
         assertEquals(listOf(scripted, profiled), watched)
         assertSame(profileModel, profiled)
         debug.requestWatch = null
-        assertSame(profileModel, (debug.choose(mapOf(RoundModels.LIVE to "true"), ModelChoice.Auto) as RoundModels.Choice.Model).port)
+        assertSame(profileModel, (debug.choose(mapOf(RoundModels.LIVE to "true"), ModelChoice.Auto, null) as RoundModels.Choice.Model).port)
     }
 }
