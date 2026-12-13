@@ -162,10 +162,19 @@ Describe 'Start-EmulatorProcess' {
     BeforeEach {
         $savedAndroidHome = $env:ANDROID_HOME
         $env:ANDROID_HOME = $TestDrive
+        $folder = New-Item -ItemType Directory -Force -Path (Join-Path $TestDrive 'emulator')
+        Set-Content -LiteralPath (Join-Path $folder.FullName 'source.properties') -Value "Pkg.Revision=$($TestAvdRegistry.emulator.revision)"
         Mock Start-DetachedProcess { 'started' }
     }
 
     AfterEach { $env:ANDROID_HOME = $savedAndroidHome }
+
+    It 'refuses a different emulator in the SDK even when starting an already created AVD under its lock' {
+        Set-Content -LiteralPath (Join-Path $TestDrive 'emulator/source.properties') -Value 'Pkg.Revision=100.1.1'
+        $held = [pscustomobject]@{ AvdName = 'kestrel-api37b'; Held = $true }
+        { Start-EmulatorProcess -ArgumentList '-avd', 'kestrel-api37b' -StartLock $held } | Should -Throw '*100.1.1*required*'
+        Should -Invoke Start-DetachedProcess -Times 0 -Exactly
+    }
 
     It 'starts an emulator only under the held lock of the emulator starts for the AVD of its -avd' {
         $held = [pscustomobject]@{ AvdName = 'kestrel-api37b'; Held = $true }

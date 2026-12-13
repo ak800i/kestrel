@@ -796,6 +796,7 @@ function Start-EmulatorProcess([string[]]$ArgumentList, $StartLock) {
     if (-not ($StartLock -and $StartLock.Held -and $StartLock.AvdName -ceq $avd)) {
         throw "Start-EmulatorProcess starts $avd only under the lock of the emulator starts for $avd (Use-EmulatorStartLock), which checks this computer's room first."
     }
+    Assert-KestrelEmulatorRevision (Join-Path $env:ANDROID_HOME 'emulator/source.properties')
     $options = @($ArgumentList) + @('-crash-report-mode', $EmulatorCrashReportMode, '-no-metrics')
     Start-DetachedProcess -FilePath (Join-Path $env:ANDROID_HOME "emulator/$(Get-HostProgramName 'emulator')") -ArgumentList $options -WindowStyle Minimized
 }

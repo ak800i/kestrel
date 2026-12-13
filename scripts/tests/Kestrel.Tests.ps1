@@ -1120,6 +1120,8 @@ Describe 'Start-EmulatorProcess' {
         . "$PSScriptRoot\..\lib\Kestrel.ps1"
         $androidHome = $env:ANDROID_HOME
         $env:ANDROID_HOME = $TestDrive
+        $folder = New-Item -ItemType Directory -Force -Path (Join-Path $TestDrive 'emulator')
+        Set-Content -LiteralPath (Join-Path $folder.FullName 'source.properties') -Value "Pkg.Revision=$($TestAvdRegistry.emulator.revision)"
     }
 
     AfterAll {
