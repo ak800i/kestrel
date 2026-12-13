@@ -177,8 +177,9 @@
 #   snapshots                               how many snapshots the screen layer has built and how long they took in all,
 #                                           and how many text boxes they asked the apps for and how long those took
 # The live tests of sub-project 4 (scripts\provider-check.ps1 and scripts\a71-providers.ps1 run these):
-#   provider-live -Case text|tool|image|json|agent -Model 'name' [-Headers 'name=value;name=value'] [-MessagesPath path]
-#                                           starts the case with the Copilot model of that name and the default
+#   provider-live -Case <case> -Model 'name' [-Headers 'name=value;name=value'] [-MessagesPath path]
+#                                           starts the case, one of $ProviderLiveCases (scripts\lib\HookCall.ps1) other
+#                                           than allowance, with the Copilot model of that name and the default
 #                                           profile, which must be a Copilot profile, and answers started; -Headers and
 #                                           -MessagesPath are debug overrides for a retry in the owner's session
 #   provider-live -Case allowance           starts Copilot's allowance call for the default profile
@@ -571,7 +572,7 @@ param(
     [switch]$Named,
     [double]$Boost = -1,
     [double]$Threshold = -1,
-    [ValidateSet('text', 'tool', 'image', 'json', 'agent', 'allowance')][string]$Case,
+    [string]$Case,
     [string]$Model,
     [string]$Headers,
     [string]$MessagesPath,
@@ -715,6 +716,7 @@ if ($Command -eq 'clipboard' -and $Clear -and $Serial -notlike 'emulator-*') { t
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 # plan 8H: a run's id, by the one pattern that Kestrel holds too.
 if ($Run) { Assert-OwnerStoreRunId $Run }
+if ($PSBoundParameters.ContainsKey('Case')) { Assert-ProviderLiveCase $Case }
 
 $extras = @()
 if ($Key) { $extras += Format-HookExtra key s $Key }

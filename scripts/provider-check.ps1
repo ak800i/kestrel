@@ -25,7 +25,7 @@
 #Requires -Version 7.3
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$Serial,
-    [Parameter(Position = 1)][ValidateSet('text', 'tool', 'image', 'json', 'agent', 'allowance')][string]$Case,
+    [Parameter(Position = 1)][string]$Case,
     [Parameter(Position = 2)][string]$Model,
     [Parameter(Position = 3)][string]$Headers,
     [Parameter(Position = 4)][string]$MessagesPath,
@@ -37,8 +37,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\HookCall.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
+if ($PSBoundParameters.ContainsKey('Case')) { Assert-ProviderLiveCase $Case }
 Use-KestrelToolchain
 
 # The session's cases (design D20): each entry is a case and the models to try in order.

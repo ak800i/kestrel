@@ -1,5 +1,5 @@
 # Tests of the helpers in scripts\provider-check.ps1. The script needs a device, so the tests load only its helper
-# functions from the script's syntax tree. scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in
+# functions from the script's syntax tree, and run the script only where it refuses its arguments before any device. scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in
 # PowerShell 7.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
@@ -94,5 +94,30 @@ Describe 'The helpers of the live cases of sub-project 4' {
         Get-LiveTimeout -Case 'agent' -TimeoutSeconds 0 | Should -Be 900
         Get-LiveTimeout -Case 'text' -TimeoutSeconds 0 | Should -Be 240
         Get-LiveTimeout -Case 'agent' -TimeoutSeconds 60 | Should -Be 60
+    }
+}
+
+Describe 'provider-check.ps1' {
+    It 'refuses a -Case that is not one of provider-live''s cases, by the scripts'' one list, before it reaches a device' {
+        $script = Join-Path $PSScriptRoot '../provider-check.ps1'
+        $runner = Join-Path $PSScriptRoot 'Run-TestScript.ps1'
+        . "$PSScriptRoot/../lib/HookCall.ps1"
+        $saved = [Environment]::GetEnvironmentVariable('KESTREL_WATCH_LOG')
+        # Windows PowerShell 5.1 stops at a native program's error output under 'Stop', which the tests' runner sets.
+        $ErrorActionPreference = 'Continue'
+        try {
+            # The script runs as the watchdog's child (scripts\lib\Watchdog.ps1), where it checks its arguments before it
+            # needs the Android SDK or a device, so the test needs neither.
+            $env:KESTREL_WATCH_LOG = Join-Path $TestDrive 'run.log'
+            New-Item -ItemType Directory -Path "$env:KESTREL_WATCH_LOG.watch" | Out-Null
+
+            $output = (& pwsh -NoProfile -File $runner $script -Serial no-such-device -Case speech -Model 'GPT-6 Luna' 2>&1) -join "`n"
+            $exit = $LASTEXITCODE
+        } finally {
+            [Environment]::SetEnvironmentVariable('KESTREL_WATCH_LOG', $saved)
+        }
+
+        $exit | Should -Not -Be 0
+        $output | Should -BeExactly "-Case speech is not a case of provider-live; give one of $($ProviderLiveCases -join ', ')."
     }
 }
