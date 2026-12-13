@@ -17,6 +17,7 @@ import dev.kestrel.screen.model.ScrollAxis
 import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
+import java.security.MessageDigest
 import kotlin.math.abs
 
 /**
@@ -218,6 +219,7 @@ class ObservationBuilder(
             if (changed) maskedBounds += copy.bounds
         }
 
+        val fingerprint = appFingerprint(snapshot, windows, lines)
         val title = front?.let { ScreenTitle.of(snapshot, it, input.appLabel) }?.let { redactor.redact(quoting.clean(it)) }
         // The launcher label comes from the app, so it is redacted like screen text (review 3 nit 3).
         val shownApp = input.appLabel?.let { redactor.redact(quoting.clean(it)) }
@@ -328,7 +330,42 @@ class ObservationBuilder(
             shownAppLabel = shownApp,
             quoting = quoting,
             betweenScreens = ScreenTree.betweenScreens(snapshot),
+            fingerprint = fingerprint,
         )
+    }
+
+    /**
+     * Only content owned by a shown application window counts (spec 11.7). Work before [build]'s prompt cap: an
+     * overlay can displace an app row from the prompt without changing that row. OCR comes from pixels, not nodes:
+     * its box must lie wholly in one window, with no higher window covering even part of it.
+     */
+    private fun appFingerprint(snapshot: ScreenSnapshot, windows: List<WindowSummary>, lines: List<Line>): String? {
+        val apps = windows.filter { it.kind == WindowKind.APPLICATION && !isSystemUi(it) }
+        if (apps.isEmpty()) return null
+        val rows = lines.groupBy { line ->
+            line.element?.windowId ?: snapshot.windows.firstOrNull { it.bounds.intersect(line.bounds) != null }
+                ?.takeIf { it.bounds.contains(line.bounds) }?.id
+        }
+        val content = buildString {
+            // Lengths keep app-controlled text from introducing field or window boundaries.
+            fun field(value: String) {
+                append(value.length).append(':').append(value)
+            }
+            for (window in apps) {
+                val owned = rows[window.id].orEmpty()
+                // A full-screen shade can leave the window in the list without exposing its tree.
+                if (owned.isEmpty() && snapshot.windowsAbove(window.id).any { it.contains(window.bounds) }) continue
+                field(window.packageName.orEmpty())
+                field(ScreenText.bare(ScreenTitle.of(snapshot, window, null) ?: window.title.orEmpty(), ScreenText.LABEL_LIMIT))
+                field(owned.size.toString())
+                for (line in owned) {
+                    field(line.body)
+                    field(Region.of(line.bounds, window.bounds).label)
+                }
+            }
+        }
+        if (content.isEmpty()) return null
+        return MessageDigest.getInstance("SHA-256").digest(content.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }
 
     /**

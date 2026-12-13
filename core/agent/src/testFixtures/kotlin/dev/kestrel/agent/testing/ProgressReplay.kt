@@ -2,7 +2,6 @@ package dev.kestrel.agent.testing
 
 import dev.kestrel.agent.loop.Outcome
 import dev.kestrel.agent.loop.Progress
-import dev.kestrel.agent.observe.Observation
 
 /** What a replayed step's action brought, as a run's result line names it. */
 enum class ReplayKind {
@@ -22,13 +21,13 @@ enum class ReplayKind {
 
 /**
  * One recorded step of a run (plan 9A, Task 7, behaviour 10): its [tool]'s name, what its action brought ([kind]), the
- * observation after it, if it brought one, a data tool's result text, and the target and the screen that it acted on, which
+ * run-local [appScreen] number after it, if it brought an observation, a data tool's result text, and the target and the screen that it acted on, which
  * today's rule needs. It holds the owner's data, so it prints only its tool and its kind.
  */
 data class ReplayStep(
     val tool: String,
     val kind: ReplayKind,
-    val observation: String? = null,
+    val appScreen: Int? = null,
     val data: String? = null,
     val target: String? = null,
     val screen: String? = null,
@@ -58,16 +57,16 @@ data class ReplayVerdict(
  * after which the run switched.
  */
 object ProgressReplay {
-    /** The verdicts of [steps], after the observations [before] them, the first of which is the run's first observation. */
-    fun replay(before: List<String>, steps: List<ReplayStep>): List<ReplayVerdict> {
+    /** The verdicts of [steps], with the transcript's app-screen numbers [before] them, starting at its first observation. */
+    fun replay(before: List<Int>, steps: List<ReplayStep>): List<ReplayVerdict> {
         require(before.isNotEmpty()) { "A replay starts from the run's first observation." }
-        val fingerprints = before.map(Observation::fingerprintOf)
+        val fingerprints = before.map(::key)
         val progress = Progress(fingerprints.first())
         fingerprints.drop(1).forEach(progress::saw)
         val seen = fingerprints.toMutableSet()
         val today = TodaysRule()
         return steps.map { step ->
-            val fingerprint = step.observation?.let(Observation::fingerprintOf)
+            val fingerprint = step.appScreen?.let(::key)
             ReplayVerdict(
                 newFingerprint = fingerprint != null && seen.add(fingerprint),
                 progressToday = today.record(step),
@@ -83,6 +82,12 @@ object ProgressReplay {
                 withoutProgressInARow = progress.withoutProgress,
             )
         }
+    }
+
+    // The transcript preserves the fingerprint's equality exactly, even when a shade tile looked just like an app row.
+    private fun key(number: Int): String? {
+        require(number >= 0) { "A recorded app-screen number cannot be negative." }
+        return number.takeUnless { it == 0 }?.toString()
     }
 
     // The outcome that a step of [kind] had in the loop; `look_closer`'s added elements and the owner's hand-over have none.

@@ -14,16 +14,16 @@ import dev.kestrel.agent.tools.Tools
  * The run has seen its [first] observation and every observation after a step; [saw] adds the ones that no counted step
  * brought, such as the screen after a pause.
  */
-class Progress(first: String) {
-    private val seen = mutableSetOf(first)
+class Progress(first: String?) {
+    private val seen = mutableSetOf<String>().apply { first?.let(::add) }
     private val results = mutableMapOf<String, MutableSet<String>>()
 
     var withoutProgress = 0
         private set
 
     /** The run saw the observation with [fingerprint] without a step that counts, which therefore makes no progress. */
-    fun saw(fingerprint: String) {
-        seen += fingerprint
+    fun saw(fingerprint: String?) {
+        fingerprint?.let(seen::add)
     }
 
     /**

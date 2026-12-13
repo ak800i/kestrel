@@ -59,7 +59,13 @@ sealed interface TurnEvent {
      */
     @Serializable
     @SerialName("run-input")
-    data class RunInput(override val run: String, val parts: List<InputPart>, val references: List<GuidanceReference> = emptyList()) : TurnEvent {
+    data class RunInput(
+        override val run: String,
+        val parts: List<InputPart>,
+        val references: List<GuidanceReference> = emptyList(),
+        /** The first observation's run-local app-screen number; 0 means no app window, null predates the recording. */
+        val appScreen: Int? = null,
+    ) : TurnEvent {
         /** The first request's `ChatRequest.context`: the context's parts in their order, or null when there is none. */
         val context: String?
             get() = InputPart.context(parts)
@@ -186,13 +192,15 @@ sealed interface TurnEvent {
         val screenshot: Boolean,
         val actionMillis: Long?,
         @Transient val image: Part.Image? = null,
+        /** As in [RunInput], only when the result brought an observation. Neither its hash nor window data is stored. */
+        val appScreen: Int? = null,
     ) : TurnEvent {
         override fun equals(other: Any?): Boolean =
             this === other || (other is ResultSent && stored() == other.stored())
 
         override fun hashCode(): Int = stored().hashCode()
 
-        private fun stored(): List<Any?> = listOf(run, call, request, step, tool, status, line, body, screenshot, actionMillis)
+        private fun stored(): List<Any?> = listOf(run, call, request, step, tool, status, line, body, screenshot, actionMillis, appScreen)
 
         override fun toString(): String =
             "ResultSent(run=$run, call=$call, request=$request, step=$step, status=$status, line=${line?.length}, body=${body?.length}, screenshot=$screenshot)"

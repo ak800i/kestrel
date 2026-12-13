@@ -434,6 +434,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         events.input(
             shared?.parts.orEmpty() + InputPart(InputPartKind.TASK, message.text) + InputPart(InputPartKind.FIRST_OBSERVATION, observation.text),
             standing?.references.orEmpty() + begun?.references.orEmpty(),
+            observation,
         )
     }
 
@@ -566,7 +567,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             ),
         )
         pendingPrompt = listOfNotNull(sentLine, next?.text, data?.text).joinToString("\n")
-        events.resultSent(done.status(), sentLine, next?.text ?: data?.text, done.screenshot, ports.clock.elapsedMillis() - started)
+        events.resultSent(done.status(), sentLine, data?.text, done.screenshot, ports.clock.elapsedMillis() - started, next)
         arrival?.let { arrived(it, step = replies) }
         // The owner reads the activity log, so its line has no marks; the PROMPT entry keeps what the model got.
         log(TaskLog.Kind.ACTION, "${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
@@ -683,7 +684,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val line = done.result?.let { StepResult.line(step, it) } ?: first.copy(outcome = outcome ?: Outcome.Answered).resultLine()
         // A routine's step goes to no model, so its body is the observation that Kestrel read after it.
-        events.resultSent(done.status(), line, next?.text ?: done.data?.text, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started)
+        events.resultSent(done.status(), line, done.data?.text, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started, observation = next)
         log(TaskLog.Kind.ACTION, "routine ${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, step, it, done.items) }
         if (done.executed && !done.failed) done.target?.packageName?.let { trace.acted(it) }
