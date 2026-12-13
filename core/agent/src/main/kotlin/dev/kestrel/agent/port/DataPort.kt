@@ -17,7 +17,18 @@ interface DataPort {
     /** Shares the task's media items ([items] are item numbers such as `m1`) with [packageName]. */
     suspend fun shareMedia(packageName: String, items: List<String>): DataResult
 
-    suspend fun listEvents(from: LocalDate, to: LocalDate): DataResult
+    /**
+     * The visible calendars that have events covering the local days [from] to [to], each with its count, in the order of
+     * their line ([CalendarInfo.line]); `list_events`' `calendar` names one of them (spec 11.5, plan 9A).
+     */
+    suspend fun calendars(from: LocalDate, to: LocalDate): Calendars
+
+    /**
+     * The events of the visible calendars that cover the local days [from] to [to], in time order, [EVENTS_PAGE] a page:
+     * the first line names every calendar with events in those days ([CalendarInfo.line]), [calendarIds] narrows the events
+     * to those calendars, and [page] counts from 1 (spec 11.5, plan 9A).
+     */
+    suspend fun listEvents(from: LocalDate, to: LocalDate, calendarIds: Set<Long>? = null, page: Int = 1): DataResult
 
     suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?): DataResult
 
@@ -51,6 +62,43 @@ interface DataPort {
     companion object {
         /** The fixed text of the line that `addContact` returns when the contact was already there and it added nothing. */
         const val ADDED_NOTHING = "added nothing: a contact with this name already has this number"
+
+        /** How many events a page of `list_events` holds (plan 9A). */
+        const val EVENTS_PAGE = 20
+    }
+}
+
+/** The calendars that `DataPort.calendars` read: [Found], or [Unread] with the permission to ask for or why it failed. */
+sealed interface Calendars {
+    data class Found(val calendars: List<CalendarInfo>) : Calendars {
+        override fun toString(): String = "Found(calendars=${calendars.size})"
+    }
+
+    data class Unread(val result: DataResult) : Calendars
+}
+
+/** A visible calendar with [count] events in the days asked for: its [name] and its [account] are the owner's text. */
+data class CalendarInfo(val id: Long, val name: String, val account: String, val count: Int) {
+    override fun toString(): String = "CalendarInfo(name=${name.length} chars, account=${account.length} chars, count=$count)"
+
+    companion object {
+        /** How many fields each calendar has in its [line]: its name, then its account. */
+        const val FIELDS_EACH = 2
+
+        /**
+         * The one line that names [calendars] (plan 9A): `list_events`' first line, and the line of a failed `calendar`.
+         * Calendar i has exactly [FIELDS_EACH] fields, its name under its count and its account, so that the agent reads
+         * each calendar's name and account as the model saw them; null without calendars.
+         */
+        fun line(calendars: List<CalendarInfo>): DataLine? {
+            if (calendars.isEmpty()) return null
+            val fixed = if (calendars.size == 1) "1 calendar with events" else "${calendars.size} calendars with events"
+            val fields = calendars.flatMap { calendar ->
+                val events = if (calendar.count == 1) "1 event" else "${calendar.count} events"
+                listOf(DataField("calendar ($events)", calendar.name), DataField("account", calendar.account))
+            }
+            return DataLine(fixed, fields)
+        }
     }
 }
 
@@ -86,9 +134,12 @@ sealed interface DataResult {
 
     data class NeedsAccess(val kind: AccessKind) : DataResult
 
-    /** [reason] is one of Kestrel's fixed sentences. */
-    data class Failed(val reason: String) : DataResult {
-        override fun toString(): String = "Failed(reason=${reason.length} chars)"
+    /**
+     * [reason] is one of Kestrel's fixed sentences; [lines] are items that tell the model how to go on, such as the
+     * calendars that a `calendar` which fits none can name (plan 9A).
+     */
+    data class Failed(val reason: String, val lines: List<DataLine> = emptyList()) : DataResult {
+        override fun toString(): String = "Failed(reason=${reason.length} chars, lines=${lines.size})"
     }
 }
 

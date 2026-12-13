@@ -135,10 +135,11 @@ sealed interface AgentCall {
         override fun toString(): String = "ShareMedia(app=${app.length} chars, items=${items.size})"
     }
 
-    data class ListEvents(val from: String, val to: String) : AgentCall {
+    /** [calendar] is a calendar's name or account as the calendars' line showed it; [page] counts from 1 (plan 9A). */
+    data class ListEvents(val from: String, val to: String, val calendar: String? = null, val page: Int = 1) : AgentCall {
         override val tool: String get() = Tools.LIST_EVENTS
 
-        override fun toString(): String = "ListEvents(from=${from.length} chars, to=${to.length} chars)"
+        override fun toString(): String = "ListEvents(from=${from.length} chars, to=${to.length} chars, calendar=${calendar?.length ?: 0} chars, page=$page)"
     }
 
     data class CreateEvent(val title: String, val start: String, val end: String?, val location: String?) : AgentCall {

@@ -88,6 +88,22 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.PLACEHOLDER_MISPLACED, "evidence"), fault("finish", """{"summary": "Done.", "evidence": [{"target": 1, "note": "[OTP_1]"}]}"""))
     }
 
+    // list_events names a calendar as its line showed it, an account that the redaction replaced by its placeholder too,
+    // and a page from 1 (plan 9A).
+    @Test
+    fun listEventsReadsACalendarThatMayBeAPlaceholderAndAPageFromOne() {
+        assertEquals(AgentCall.ListEvents("2026-11-20", "2026-11-21"), valid("list_events", """{"from": "2026-11-20", "to": "2026-11-21"}"""))
+        assertEquals(AgentCall.ListEvents("2026-11-20", "2026-11-20", "Work", 3), valid("list_events", """{"from": "2026-11-20", "to": "2026-11-20", "calendar": "Work", "page": 3}"""))
+        assertEquals("The argument page must be from 1 to 2147483647.", invalid("list_events", """{"from": "2026-11-20", "to": "2026-11-20", "page": 0}"""))
+        assertEquals(CallFault(CallRule.OUT_OF_RANGE, "page"), fault("list_events", """{"from": "2026-11-20", "to": "2026-11-20", "page": 0}"""))
+
+        Redactor(vault).redact("ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789")
+        assertEquals(AgentCall.ListEvents("2026-11-20", "2026-11-20", "[TOKEN_1]"), valid("list_events", """{"from": "2026-11-20", "to": "2026-11-20", "calendar": "[TOKEN_1]"}"""))
+        // Only in the calendar: a placeholder in a day is still misplaced, and one that the vault does not hold is unknown.
+        assertEquals(CallFault(CallRule.PLACEHOLDER_MISPLACED, "from"), fault("list_events", """{"from": "[TOKEN_1]", "to": "2026-11-20"}"""))
+        assertEquals(CallFault(CallRule.PLACEHOLDER_UNKNOWN, "calendar"), fault("list_events", """{"from": "2026-11-20", "to": "2026-11-20", "calendar": "[TOKEN_2]"}"""))
+    }
+
     @Test
     fun aValidCallBecomesItsAgentCall() {
         assertEquals(AgentCall.Tap(1, "send it", Category.SENDING), valid("tap", """{"target": 1, "reason": "send it", "category": "sending"}"""))

@@ -4,6 +4,7 @@ import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.HistoryPort
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.memory.RoutePath
+import dev.kestrel.agent.port.DataPort
 import dev.kestrel.providers.chat.ToolSpec
 import dev.kestrel.safety.Category
 import kotlinx.serialization.json.JsonArray
@@ -210,8 +211,13 @@ object Tools {
         ),
         tool(
             LIST_EVENTS,
-            "List calendar events between two days, at most $LIST_MAX.",
-            listOf("from" to string("The first day: YYYY-MM-DD."), "to" to string("The last day: YYYY-MM-DD.")),
+            "List calendar events between two days, ${DataPort.EVENTS_PAGE} a page.",
+            listOf(
+                "from" to string("The first day: YYYY-MM-DD."),
+                "to" to string("The last day: YYYY-MM-DD."),
+                "calendar" to string("A calendar's name or account, as the first line of a result names them; leave it out for every calendar."),
+                "page" to integer("From 1; the last line of a result names the next page."),
+            ),
             listOf("from", "to"),
         ),
         tool(

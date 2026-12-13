@@ -40,6 +40,7 @@ import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.AppsPort
 import dev.kestrel.agent.port.Badge
+import dev.kestrel.agent.port.Calendars
 import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.ConfirmEnd
@@ -256,6 +257,12 @@ class FakeData : DataPort {
 
     /** The handles that `delete_contact` got, in order. */
     val refs = mutableListOf<String>()
+
+    /** The calendar ids and the page that each `list_events` got, in order. */
+    val eventReads = mutableListOf<Pair<Set<Long>?, Int>>()
+
+    /** What `DataPort.calendars` answers. */
+    var calendarsFound: Calendars = Calendars.Found(emptyList())
     var forgotten = false
 
     /** Runs on every call, before its answer: a test may change the screen here, as an intent would. */
@@ -275,7 +282,8 @@ class FakeData : DataPort {
     override suspend fun findContact(name: String) = next("find_contact").also { names += name }
     override suspend fun findMedia(from: LocalDate, until: LocalDate, kinds: MediaKinds) = next("find_media")
     override suspend fun shareMedia(packageName: String, items: List<String>) = next("share_media")
-    override suspend fun listEvents(from: LocalDate, to: LocalDate) = next("list_events")
+    override suspend fun calendars(from: LocalDate, to: LocalDate): Calendars = calendarsFound.also { calls += "calendars" }
+    override suspend fun listEvents(from: LocalDate, to: LocalDate, calendarIds: Set<Long>?, page: Int) = next("list_events").also { eventReads += calendarIds to page }
     override suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?) = next("create_event")
     override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>) = next("set_alarm")
     override suspend fun setTimer(seconds: Int, label: String?) = next("set_timer")

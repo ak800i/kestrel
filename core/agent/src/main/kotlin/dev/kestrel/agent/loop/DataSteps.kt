@@ -19,6 +19,7 @@ import dev.kestrel.commands.text.Pick
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.HandOverKind
+import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.SafetyCheck
 import dev.kestrel.safety.SafetyRule
 import dev.kestrel.safety.ShareCount
@@ -86,7 +87,7 @@ internal class DataSteps(private val run: TaskRun) {
             }
             val front = ScreenTree.frontWindow(before)?.packageName
             val result = runAllowed(call, sharePackage, front, contact?.ref) ?: return Done(call.tool, Outcome.PermissionRefused)
-            if (result is DataResult.Failed) return Done(call.tool, Outcome.Failed(result.reason), detail = detail(call))
+            if (result is DataResult.Failed) return Done(call.tool, Outcome.Failed(result.reason), detail = detail(call), data = failedLines(result))
             // The app's screen that the tool prepared opens only through the launch check (plan 6B-basefix).
             val launched = (result as? DataResult.Opens)?.let { opens ->
                 val launch = when (val checked = run.launches.intent(opens.intent)) {
@@ -115,10 +116,18 @@ internal class DataSteps(private val run: TaskRun) {
         }
     }
 
+    // The items of a failed result that tell the model how to go on, as a result's text; null without any.
+    private fun failedLines(result: DataResult.Failed): Redacted? =
+        result.lines.takeIf { it.isNotEmpty() }?.let { DataResultText.of(DataResult.Ok(it), run.redactor, run.quoting) }
+
+    // A result line's values as the request would show them now: redacted by a copy of the run's vault, which the trial
+    // leaves as it is (plan 9A: list_events' calendar is matched against the calendars' line as the model saw it).
+    private fun shown(line: DataLine): List<String> = DataResultText.values(line, Redactor(run.redactor.vault.copy()), run.quoting)
+
     // Runs the tool; asks for a missing permission or access once and runs it again. Null: the owner refused (D12).
     private suspend fun runAllowed(call: AgentCall, sharePackage: String?, front: String?, contactRef: String? = null): DataResult? {
         val today = run.ports.clock.now().toLocalDate()
-        val first = ActionMapper.runData(call, run.ports.data, today, sharePackage, contactRef) ?: return DataResult.Failed(NOT_DATA)
+        val first = ActionMapper.runData(call, run.ports.data, today, ::shown, sharePackage, contactRef) ?: return DataResult.Failed(NOT_DATA)
         when (first) {
             is DataResult.NeedsPermission -> {
                 val end = run.waitForOwner { run.ports.owner.askPermission(first.permissions, why(call)) }
@@ -138,7 +147,7 @@ internal class DataSteps(private val run: TaskRun) {
             (run.launches.app(front) as? Launches.Launch.Go)?.let { run.launches.open(it.launch) }
             run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS)
         }
-        val again = ActionMapper.runData(call, run.ports.data, today, sharePackage, contactRef) ?: return DataResult.Failed(NOT_DATA)
+        val again = ActionMapper.runData(call, run.ports.data, today, ::shown, sharePackage, contactRef) ?: return DataResult.Failed(NOT_DATA)
         return when (again) {
             is DataResult.NeedsPermission -> null
             is DataResult.NeedsAccess -> DataResult.Failed(NO_ACCESS)
@@ -175,11 +184,11 @@ internal class DataSteps(private val run: TaskRun) {
             if (names.isNotEmpty()) run.remembering { run.ports.contacts.add(names) }
             if (asked is AgentCall.FindContact) run.found(asked.name, names)
             found = ok.lines.map { line ->
-                val name = line.fields.firstOrNull { it.name == NAME_FIELD }
+                val name = line.fields.indexOfFirst { it.name == NAME_FIELD }.takeIf { it >= 0 }
                 FoundContact(
                     line.ref,
-                    name?.value.orEmpty(),
-                    name?.let { field -> run.redactor.redact(run.quoting.clean(field.value), line.fields.filter { it !== field }.map { run.quoting.clean(it.value) }) }.orEmpty(),
+                    name?.let { line.fields[it].value }.orEmpty(),
+                    name?.let { DataResultText.value(line, it, run.redactor, run.quoting) }.orEmpty(),
                     line.fields.firstOrNull { it.name == PHONE_FIELD }?.value?.substringBefore(" ("),
                 )
             }
@@ -217,7 +226,7 @@ internal class DataSteps(private val run: TaskRun) {
         is AgentCall.DeleteContact -> "contact ${call.contact}"
         is AgentCall.FindMedia -> listOfNotNull(call.day, call.until?.let { "to $it" }).joinToString(" ") + ", " + call.kinds.name.lowercase(Locale.ROOT)
         is AgentCall.ShareMedia -> "${call.items.size} items"
-        is AgentCall.ListEvents -> "${call.from} to ${call.to}"
+        is AgentCall.ListEvents -> listOfNotNull("${call.from} to ${call.to}", call.calendar?.let { run.redactor.redact(it) }, "page ${call.page}".takeIf { call.page != 1 }).joinToString(", ")
         is AgentCall.CreateEvent -> run.redactor.redact(call.title)
         is AgentCall.SetAlarm -> "%02d:%02d".format(Locale.ROOT, call.hour, call.minute)
         is AgentCall.SetTimer -> "${call.seconds} s"

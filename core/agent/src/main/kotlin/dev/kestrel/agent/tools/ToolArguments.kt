@@ -8,6 +8,7 @@ import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.observe.ObservationTable
+import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
@@ -161,9 +162,13 @@ object ToolArguments {
         }
     }
 
-    /** The one argument of each tool where a placeholder may stand: typed after the owner's yes, or spoken as its kind. */
+    /**
+     * The one argument of each tool where a placeholder may stand: typed after the owner's yes, spoken as its kind, or, in
+     * `list_events`' `calendar`, matched as the calendars' line showed it and never revealed (plan 9A).
+     */
     private val PLACEHOLDER_ARGUMENTS = mapOf(
         Tools.TYPE_TEXT to "text", Tools.SAY to "text", Tools.FINISH to "summary", Tools.FAIL to "reason", Tools.UPDATE_CHECKLIST to "items",
+        Tools.LIST_EVENTS to "calendar",
     )
 
     private fun read(name: String, r: Reader): AgentCall = when (name) {
@@ -183,7 +188,7 @@ object ToolArguments {
         Tools.FIND_CONTACT -> AgentCall.FindContact(r.string("name"))
         Tools.FIND_MEDIA -> AgentCall.FindMedia(day(r, "day")!!, day(r, "until"), r.optionalChoice("kinds", KINDS) ?: MediaKinds.BOTH)
         Tools.SHARE_MEDIA -> AgentCall.ShareMedia(r.string("app"), items(r))
-        Tools.LIST_EVENTS -> AgentCall.ListEvents(day(r, "from")!!, day(r, "to")!!)
+        Tools.LIST_EVENTS -> AgentCall.ListEvents(day(r, "from")!!, day(r, "to")!!, r.optionalString("calendar", ScreenText.VALUE_LIMIT), r.optionalInt("page", 1..Int.MAX_VALUE) ?: 1)
         Tools.CREATE_EVENT -> AgentCall.CreateEvent(r.string("title"), dateTime(r, "start")!!, dateTime(r, "end"), r.optionalString("location"))
         Tools.SET_ALARM -> AgentCall.SetAlarm(r.int("hour", 0..23), r.int("minute", 0..59), r.optionalString("label"), days(r))
         Tools.SET_TIMER -> AgentCall.SetTimer(r.int("seconds", 1..Tools.TIMER_MAX), r.optionalString("label"))

@@ -1,5 +1,8 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.port.CalendarInfo
+import dev.kestrel.agent.port.Calendars
+import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.MediaKinds
@@ -20,7 +23,13 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
 
     override suspend fun findMedia(from: LocalDate, until: LocalDate, kinds: MediaKinds): DataResult = look(data.findMedia(from, until, kinds))
 
-    override suspend fun listEvents(from: LocalDate, to: LocalDate): DataResult = look(data.listEvents(from, to))
+    // The calendars' line reaches the model in list_events' result, or in its failure when the calendar that it named fits none.
+    override suspend fun calendars(from: LocalDate, to: LocalDate): Calendars = data.calendars(from, to).also { found ->
+        if (found is Calendars.Found) look(listOfNotNull(CalendarInfo.line(found.calendars)))
+    }
+
+    override suspend fun listEvents(from: LocalDate, to: LocalDate, calendarIds: Set<Long>?, page: Int): DataResult =
+        look(data.listEvents(from, to, calendarIds, page))
 
     override suspend fun listNotifications(): DataResult = look(data.listNotifications())
 
@@ -29,8 +38,12 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
     override suspend fun listCalls(limit: Int): DataResult = look(data.listCalls(limit))
 
     private fun look(result: DataResult): DataResult {
-        if (result is DataResult.Ok && result.lines.any { line -> line.fields.any { holds(it.value, marker) } }) seen = true
+        if (result is DataResult.Ok) look(result.lines)
         return result
+    }
+
+    private fun look(lines: List<DataLine>) {
+        if (lines.any { line -> line.fields.any { holds(it.value, marker) } }) seen = true
     }
 
     override fun toString(): String = "MarkerWatch(seen=$seen)"

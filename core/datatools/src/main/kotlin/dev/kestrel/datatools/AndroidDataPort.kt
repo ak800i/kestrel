@@ -7,6 +7,7 @@ import android.location.LocationManager
 import android.media.AudioManager
 import android.os.Build
 import dev.kestrel.agent.port.AccessKind
+import dev.kestrel.agent.port.Calendars
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
@@ -16,6 +17,7 @@ import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
 import dev.kestrel.agent.port.TravelMode
 import dev.kestrel.commands.phone.Contact
+import dev.kestrel.datatools.calendar.AndroidCalendar
 import dev.kestrel.datatools.calendar.CalendarTool
 import dev.kestrel.datatools.calls.CallLogTool
 import dev.kestrel.datatools.clock.ClockIntents
@@ -62,7 +64,7 @@ class AndroidDataPort(
     private val writer = ContactsWriter(resolver)
     private val media = MediaTool(resolver, granted)
     private val mediaCalls = AfterCalls(media::forget)
-    private val calendar = CalendarTool(resolver, granted)
+    private val calendar = CalendarTool(AndroidCalendar(resolver), granted)
     private val sms = SmsTool(resolver, granted) { if (contactsAllowed.allowed()) smsContacts() else null }
     private val calls = CallLogTool(resolver, granted)
     private val location = GpsLocation(app.getSystemService(LocationManager::class.java), granted)
@@ -82,8 +84,11 @@ class AndroidDataPort(
             ?: DataResult.Opens(media.shareIntent(packageName, items), "Kestrel opened the share screen with ${items.distinct().size} items; choose the chat on the screen.")
     }
 
-    override suspend fun listEvents(from: LocalDate, to: LocalDate): DataResult =
-        DataPortRules.guarded(listOf(Manifest.permission.READ_CALENDAR)) { calendar.list(from, to, zone()) }
+    override suspend fun calendars(from: LocalDate, to: LocalDate): Calendars =
+        DataPortRules.guarded(CALENDAR, { Calendars.Unread(it) }) { calendar.calendars(from, to, zone()) }
+
+    override suspend fun listEvents(from: LocalDate, to: LocalDate, calendarIds: Set<Long>?, page: Int): DataResult =
+        DataPortRules.guarded(CALENDAR) { calendar.list(from, to, zone(), calendarIds, page) }
 
     override suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?): DataResult =
         DataResult.Opens(CalendarTool.insertIntent(title, start, end, location, zone()), "Kestrel opened the calendar's new event; tap Save to keep it.")
@@ -173,6 +178,7 @@ class AndroidDataPort(
         // Android binds the listener shortly after access is given; a read waits at most this long for it.
         const val CONNECT_MILLIS = 2_000L
 
+        val CALENDAR = listOf(Manifest.permission.READ_CALENDAR)
         val CONTACTS = listOf(Manifest.permission.READ_CONTACTS)
         val CONTACT_TOOLS = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS)
         val LOCATION = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -196,11 +202,14 @@ internal object DataPortRules {
      * after the check) into the tool's [permissions], or into [REFUSED] when no permission applies. A cancellation passes
      * through.
      */
-    suspend fun guarded(permissions: List<String>, read: suspend () -> DataResult): DataResult =
+    suspend fun guarded(permissions: List<String>, read: suspend () -> DataResult): DataResult = guarded(permissions, { it }, read)
+
+    /** [guarded] for a read of another type, which [refused] gives the refusal's result. */
+    suspend fun <T> guarded(permissions: List<String>, refused: (DataResult) -> T, read: suspend () -> T): T =
         try {
             read()
         } catch (e: SecurityException) {
-            if (permissions.isEmpty()) DataResult.Failed(REFUSED) else DataResult.NeedsPermission(permissions)
+            refused(if (permissions.isEmpty()) DataResult.Failed(REFUSED) else DataResult.NeedsPermission(permissions))
         }
 }
 

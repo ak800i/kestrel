@@ -1,5 +1,6 @@
 package dev.kestrel.datatools
 
+import dev.kestrel.agent.port.Calendars
 import dev.kestrel.agent.port.DataResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -30,6 +31,9 @@ class AndroidDataPortTest {
         assertEquals(DataResult.NeedsPermission(listOf("android.permission.READ_SMS")), DataPortRules.guarded(listOf("android.permission.READ_SMS"), refused))
         assertEquals(DataResult.Failed(DataPortRules.REFUSED), DataPortRules.guarded(emptyList(), refused))
         assertEquals(DataResult.Ok(emptyList()), DataPortRules.guarded(listOf("android.permission.READ_SMS")) { DataResult.Ok(emptyList()) })
+        // A read of another type, such as the calendars that list_events' calendar names, carries the same refusal.
+        val calendars = DataPortRules.guarded(listOf("android.permission.READ_CALENDAR"), { Calendars.Unread(it) }) { throw SecurityException("revoked") }
+        assertEquals(Calendars.Unread(DataResult.NeedsPermission(listOf("android.permission.READ_CALENDAR"))), calendars)
         assertThrows(CancellationException::class.java) {
             runBlocking { DataPortRules.guarded(emptyList()) { throw CancellationException("stopped") } }
         }
