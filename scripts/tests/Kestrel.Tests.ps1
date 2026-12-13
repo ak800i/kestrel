@@ -1131,7 +1131,7 @@ Describe 'Start-EmulatorProcess' {
 
         $started = Start-EmulatorProcess -ArgumentList '-avd', 'kestrel-api37', '-gpu', 'swiftshader' -StartLock ([pscustomobject]@{ AvdName = 'kestrel-api37'; Held = $true })
 
-        $started.FilePath | Should -BeExactly (Join-Path $TestDrive 'emulator/emulator.exe')
+        $started.FilePath | Should -BeExactly (Join-Path $TestDrive "emulator/$(Get-HostProgramName 'emulator')")
         $started.ArgumentList | Should -Be @('-avd', 'kestrel-api37', '-gpu', 'swiftshader', '-crash-report-mode', 'disabled', '-no-metrics')
         $started.WindowStyle | Should -BeExactly 'Minimized'
     }

@@ -739,6 +739,7 @@ function Test-ThreadsSuspended($Counts) {
 function Read-WatchEmulator([string]$Serial) {
     if ($Serial -notmatch '^emulator-(\d+)$') { return $null }
     $port = [int]$Matches[1]
+    if (-not (Test-KestrelWindows)) { return (Invoke-LinuxProcessQuery 'console' @("$port")) }
     # State 2 is Listen; the query has a time limit, as Get-NetTCPConnection would not.
     $listener = @(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetTCPConnection -Filter "LocalPort = $port AND State = 2" `
             -OperationTimeoutSec $WatchdogQuerySeconds -ErrorAction SilentlyContinue) | Select-Object -First 1
@@ -752,6 +753,13 @@ function Read-WatchEmulator([string]$Serial) {
     $text = "$($process.ProcessName) (process $($process.Id), started $(Format-WatchTime $process.StartTime), CPU time $($process.TotalProcessorTime)): " +
         "$($threads.Count) threads, $((@($counts.Keys | ForEach-Object { "$_ $($counts[$_])" })) -join ', ')"
     [pscustomobject]@{ Serial = $Serial; Suspended = (Test-ThreadsSuspended $counts); Text = $text }
+}
+
+# The helper emits one JSON object per process; an unreadable host is a fault, never an empty process table.
+function Invoke-LinuxProcessQuery([string]$Operation, [string[]]$Words = @()) {
+    $records = & python3 -I (Join-Path $PSScriptRoot 'WatchedRunProc.py') $Operation @Words
+    if ($LASTEXITCODE -ne 0) { throw "The Linux process query '$Operation' failed with exit code $LASTEXITCODE." }
+    foreach ($record in $records) { $record | ConvertFrom-Json }
 }
 
 # 'adb devices -l' within $WatchdogProbeSeconds, for the evidence.

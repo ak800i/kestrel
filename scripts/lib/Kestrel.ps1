@@ -785,7 +785,7 @@ function Start-EmulatorProcess([string[]]$ArgumentList, $StartLock) {
         throw "Start-EmulatorProcess starts $avd only under the lock of the emulator starts for $avd (Use-EmulatorStartLock), which checks this computer's room first."
     }
     $options = @($ArgumentList) + @('-crash-report-mode', $EmulatorCrashReportMode, '-no-metrics')
-    Start-DetachedProcess -FilePath (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -ArgumentList $options -WindowStyle Minimized
+    Start-DetachedProcess -FilePath (Join-Path $env:ANDROID_HOME "emulator/$(Get-HostProgramName 'emulator')") -ArgumentList $options -WindowStyle Minimized
 }
 
 # Runs a program, such as adb, and waits at most $TimeoutSeconds for it to end, because an adb call to a frozen emulator
@@ -831,9 +831,17 @@ function Invoke-TimedProcess([string]$FilePath, [string[]]$ArgumentList = @(), [
 # Returns the qemu process that runs the emulator with the AVD $AvdName, or nothing. While an emulator starts or closes,
 # adb does not list it, but its process runs.
 function Get-EmulatorProcess([string]$AvdName) {
+    if (-not (Test-KestrelWindows)) {
+        Get-LinuxEmulatorProcess | Where-Object { $_.AvdName -ceq $AvdName }
+        return
+    }
     Get-CimInstance Win32_Process -Filter "Name LIKE 'qemu-system%'" |
         Where-Object { $_.CommandLine -match "-avd\s+$([regex]::Escape($AvdName))(\s|$)" }
 }
+
+function Get-LinuxEmulatorProcess { Invoke-LinuxProcessQuery 'emulators' }
+
+function Get-LinuxProcessRoom([int]$Id) { Invoke-LinuxProcessQuery 'room' @("$Id") }
 
 # Whether the emulator's setting "Enable clipboard sharing" (Extended controls > Settings) is on, from its stored $Value:
 # the emulator treats a missing value as on (winsys-qt.cpp reads it with the default true), and only 'false' as off.
