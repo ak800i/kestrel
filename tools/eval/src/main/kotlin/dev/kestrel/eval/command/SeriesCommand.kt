@@ -75,6 +75,10 @@ class SeriesCommand(
     /** The tasks of the folder that still have runs without a line, once a resumed series ended. */
     val incomplete: List<String> get() = recorder?.incomplete.orEmpty()
 
+    /** The kind of device that the series ran on, once it began. */
+    var device: DeviceKind? = null
+        private set
+
     /**
      * The datamarking that a fixture's part of the baseline records (plan 8I, change 10; Task 5 review): the state that the
      * series' runs used, as its folder records it, also when this call ran none of them; null when the folder does not know it.
@@ -90,6 +94,7 @@ class SeriesCommand(
     fun execute(serial: String, lines: (LineWriter) -> Unit): Int {
         val session = Session(environment, serial, needs)
         val device = session.device.kind
+        this.device = device
         val suite = pick(device)
         if (suite.isEmpty()) throw Refusal("The command $name has no task for ${device.label}.")
         val head = SeriesRecorder.head(environment)

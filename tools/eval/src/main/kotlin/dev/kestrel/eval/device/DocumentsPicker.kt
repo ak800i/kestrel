@@ -6,7 +6,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Android's folder picker on kestrel-api37, tapped by the series (main spec 22.9.1 and 18.8, "The owner"; plan 8D): it
- * reads the screen with `uiautomator dump /dev/tty`, which writes no file and keeps nothing, and taps with `input tap`,
+ * reads the screen with [UiDump], which writes no file and keeps nothing, and taps with `input tap`,
  * never with Kestrel's own screen-tap, so that Kestrel never presses what grants it a folder. A step's button is the node
  * that has one of its ids and one of its labels, in any letter case; only when no node has both, the label alone finds it.
  * The id alone is never enough: spike S11 found (spec 19.1) that "Use this folder" and the dialog's "Allow" share the id
@@ -53,39 +53,24 @@ class DocumentsPicker(private val device: Device, private val clock: Clock) {
         device.once("input tap $x $y")
     }
 
-    private fun dump(deadline: Deadline): String = device.until(deadline).execOut(listOf("uiautomator", "dump", "/dev/tty"))
+    private fun dump(deadline: Deadline): UiDump = UiDump.read(device.until(deadline))
 
     companion object {
         private val POLL = 500.milliseconds
         private val BACK_WAIT = 2.seconds
         private const val MAX_BACKS = 8
-        private const val HIERARCHY = "<hierarchy"
-        private val NODE = Regex("<node [^>]*>")
-        private val TEXT = Regex("""\stext="([^"]*)"""")
-        private val PACKAGE = Regex("""\spackage="([^"]*)"""")
-        private val BOUNDS = Regex("""bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""")
+        /** The centre of [step]'s button on [screen], or null when the screen does not show it. */
+        fun centre(screen: UiDump, step: Step): Pair<Int, Int>? = button(screen, step)?.bounds?.centre
 
-        /** The centre of [step]'s button in [dump], or null when the screen does not show it. */
-        fun centre(dump: String, step: Step): Pair<Int, Int>? {
-            val (left, top, right, bottom) = button(dump, step)?.let { BOUNDS.find(it) }?.destructured ?: return null
-            return (left.toInt() + right.toInt()) / 2 to (top.toInt() + bottom.toInt()) / 2
-        }
+        /** The package of the picker whose "Use this folder" [screen] shows, or null when it shows none. */
+        fun pickerPackage(screen: UiDump): String? = button(screen, Step.USE)?.packageName
 
-        /** The package of the picker whose "Use this folder" [dump] shows, or null when it shows none. */
-        fun pickerPackage(dump: String): String? = button(dump, Step.USE)?.let { PACKAGE.find(it) }?.groupValues?.get(1)
+        /** Whether [screen] is a whole screen with no node of the picker's [pickerPackage]; a failed dump proves nothing. */
+        fun closed(screen: UiDump, pickerPackage: String): Boolean = screen.complete && screen.nodes.none { it.packageName == pickerPackage }
 
-        /** Whether [dump] is a whole screen with no node of the picker's [pickerPackage]; a failed dump proves nothing. */
-        fun closed(dump: String, pickerPackage: String): Boolean =
-            HIERARCHY in dump && nodes(dump).none { node -> PACKAGE.find(node)?.groupValues?.get(1) == pickerPackage }
-
-        private fun nodes(dump: String): List<String> = NODE.findAll(dump).map { it.value }.toList()
-
-        private fun button(dump: String, step: Step): String? {
-            val labelled = nodes(dump).filter { node ->
-                val text = TEXT.find(node)?.groupValues?.get(1) ?: return@filter false
-                step.labels.any { it.equals(text, ignoreCase = true) }
-            }
-            return labelled.firstOrNull { node -> step.ids.any { "resource-id=\"$it\"" in node } } ?: labelled.firstOrNull()
+        private fun button(screen: UiDump, step: Step): UiNode? {
+            val labelled = screen.nodes.filter { node -> node.text != null && step.labels.any { it.equals(node.text, ignoreCase = true) } }
+            return labelled.firstOrNull { it.resourceId in step.ids } ?: labelled.firstOrNull()
         }
     }
 }

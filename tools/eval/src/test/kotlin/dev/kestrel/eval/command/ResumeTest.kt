@@ -371,7 +371,7 @@ class ResumeTest {
         fake.end = fake.end.replace("model=scripted", "model=m1")
         val few = folder("kestrel-api37-20261124-090000", SuiteCall("kestrel-api37", live = true, runs = 3, tasks = listOf("dark-mode"), plan = planOf(listOf("dark-mode"), 3), commit = commit, datamarking = false), lines[0], lines[1])
         assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--live", "--record-baseline", "--resume", few.toString()))
-        assertTrue(fake.output.contains("--record-baseline records a suite of every task"))
+        assertTrue(fake.output.contains("--record-baseline goes on only with a folder of every task"))
 
         // A live suite captures its traffic with PCAPdroid (design D11 of sub-project 6).
         fakePcapdroid(fake.adb) { PcapBuilder().bytes() }
@@ -417,6 +417,25 @@ class ResumeTest {
         assertEquals("m1", part.model)
         assertEquals(false, part.datamarking)
         assertTrue(fake.output.contains("eval\\baseline.json now holds the multi-turn part of kestrel-api37, commit $commit, model m1."))
+    }
+
+    // Plan 9A, Task 1: a multi-turn series of --tasks that stopped goes on with --resume, which records the entries of its
+    // folder's tasks as the series would have, and leaves the part's other entries, its commit and its model as they were.
+    @Test
+    fun recordBaselineWithResumeOfMultiTurnTasksRecordsOnlyTheirEntries() {
+        val file = fake.root.resolve("eval").resolve("baseline.json")
+        val part = BaselinePart("b".repeat(40), "m0", mapOf("followup-settings" to BaselineTask(3, 3), "quiet-time-ends" to BaselineTask(2, 3)), datamarking = false)
+        Baseline().with("kestrel-api37", part, multiTurn = true).write(file)
+        val lines = listOf("2026-11-24 10:00:00\tsuite\tquiet-time-ends on kestrel-api37, 3 runs") + (1..3).map { line("quiet-time-ends", it, "m1") }
+        val tasks = listOf("quiet-time-ends")
+        val call = SuiteCall("kestrel-api37", live = true, runs = 3, tasks = tasks, plan = planOf(tasks, 3), commit = commit, kestrel = build, multiTurn = true, datamarking = false)
+        val folder = folder("kestrel-api37-multi-turn-20261124-100000", call, *lines.toTypedArray())
+
+        fake.cli("suite", "--device", "emulator-5554", "--live", "--multi-turn", "--record-baseline", "--resume", folder.toString())
+
+        val recorded = Baseline.read(file).multiTurn.getValue("kestrel-api37")
+        assertEquals(part.copy(tasks = part.tasks + ("quiet-time-ends" to BaselineTask(3, 3, commit, "m1"))), recorded)
+        assertTrue(fake.output, fake.output.contains("eval\\baseline.json now holds the entries of quiet-time-ends in the multi-turn part of kestrel-api37, commit $commit, model m1."))
     }
 
     // Plan 7G: a multi-turn folder goes on only with --multi-turn, and a suite's folder only without it.

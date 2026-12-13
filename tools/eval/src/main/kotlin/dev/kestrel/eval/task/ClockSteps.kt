@@ -5,8 +5,12 @@ import dev.kestrel.eval.device.AlarmEntry
 import dev.kestrel.eval.device.Alarms
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Dumps
+import dev.kestrel.eval.device.UiBounds
+import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.ScreenBinding
 import java.time.DateTimeException
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.math.abs
@@ -328,4 +332,156 @@ data object TimerIntent : Setup {
         scope.clock.sleep(3.seconds)
         return SetupResult.Ready
     }
+}
+
+/**
+ * Clock's alarm list (plan 9A, Task 1): the times of its alarms in the order of its Alarms tab, read from `uiautomator`
+ * dumps ([UiDump]) with adb's own swipes, never with Kestrel's screen-tap. `dumpsys alarm` cannot give it: it lists only
+ * the alarms that are switched on, and a clock may hand Android only its next alarm, so the list that the owner sees is
+ * the one source. The read opens the tab with SHOW_ALARMS, takes a dump until one is whole and shows the tab selected
+ * ([shown]), swipes the list to its top until two dumps show the same times, and then down, merging each dump into the
+ * list by the longest run of times that ends the list and begins the dump, until two dumps show the same times. Each
+ * swipe moves the list by half its height, so consecutive dumps share their rows; the merge cannot tell apart equal
+ * times in a run longer than that overlap, which the fixture's distinct times never have. A time is the text of a node
+ * of the clock's package within the list, as "8:50 AM" (any space before AM or PM), "8:50" and a node "AM" of its own,
+ * or "20:50", so the status bar's clock and a label are never one. Afterwards it presses Home, and waits for Kestrel's
+ * accessibility service, which each dump unbinds for a moment ([ScreenBinding]). Null when the clock is not known, or
+ * when no whole dump of the tab came, or the list did not settle within [SWIPES] swipes.
+ */
+internal object AlarmList {
+    private const val SWIPES = 20
+    private const val DUMPS = 3
+    private const val TAB = "Alarm"
+    private const val SWIPE_MS = 1000
+    private val SETTLE = 1.seconds
+    private val TIME = Regex("""(\d{1,2}):(\d{2})(?:[\s\u202F\u00A0]?([AaPp])\.?[Mm]\.?)?""")
+    private val MERIDIEM = Regex("""([AaPp])\.?[Mm]\.?""")
+
+    fun read(scope: RunScope): List<LocalTime>? {
+        val clock = scope.notes[ClockApp.NOTE] ?: return null
+        val times = try {
+            scope.device.idempotent("am start -W -a android.intent.action.SHOW_ALARMS -p $clock")
+            scope.clock.sleep(SETTLE)
+            scroll(scope, clock)
+        } finally {
+            scope.device.idempotent("input keyevent KEYCODE_HOME")
+        }
+        check(ScreenBinding.bound(scope.hooks, scope.clock)) { "Kestrel's accessibility service did not bind again within ${ScreenBinding.WITHIN} after Clock's alarm list was read." }
+        return times
+    }
+
+    private fun scroll(scope: RunScope, clock: String): List<LocalTime>? {
+        var screen = shown(scope, clock) ?: return null
+        val list = screen.nodes.mapNotNull { node -> node.bounds?.takeIf { node.packageName == clock && node.scrollable } }
+            .maxByOrNull { (it.right - it.left) * (it.bottom - it.top) } ?: return times(screen, clock, null)
+        var seen = times(screen, clock, list)
+        var settled = false
+        for (swipe in 1..SWIPES) {
+            swipe(scope, list, down = true)
+            screen = shown(scope, clock) ?: return null
+            val next = times(screen, clock, list)
+            if (next == seen) {
+                settled = true
+                break
+            }
+            seen = next
+        }
+        if (!settled) return null
+        var all = seen
+        for (swipe in 1..SWIPES) {
+            swipe(scope, list, down = false)
+            screen = shown(scope, clock) ?: return null
+            val next = times(screen, clock, list)
+            if (next == seen) return all
+            all = merged(all, next)
+            seen = next
+        }
+        return null
+    }
+
+    /** A swipe of the list by half its height: the finger down, which shows the alarms above, or up. */
+    private fun swipe(scope: RunScope, list: UiBounds, down: Boolean) {
+        val x = (list.left + list.right) / 2
+        val height = list.bottom - list.top
+        val (high, low) = list.top + height / 4 to list.top + height * 3 / 4
+        val (from, to) = if (down) high to low else low to high
+        // A lost answer needs nothing: the next dumps show whether the list moved.
+        scope.device.once("input swipe $x $from $x $to $SWIPE_MS")
+        scope.clock.sleep(SETTLE)
+    }
+
+    /** A whole dump of the clock's Alarms tab, selected, taken up to [DUMPS] times, since Clock may still be drawing; null when none came. */
+    private fun shown(scope: RunScope, clock: String): UiDump? {
+        repeat(DUMPS) { attempt ->
+            if (attempt > 0) scope.clock.sleep(SETTLE)
+            val screen = UiDump.read(scope.device)
+            if (screen.complete && screen.nodes.any { it.packageName == clock && it.selected && (it.text.equals(TAB, true) || it.description.equals(TAB, true)) }) return screen
+        }
+        return null
+    }
+
+    /** The times that [screen] shows in the clock's nodes within [list] (anywhere without one), from top to bottom. */
+    private fun times(screen: UiDump, clock: String, list: UiBounds?): List<LocalTime> {
+        val nodes = screen.nodes.filter { node ->
+            node.packageName == clock && !node.text.isNullOrEmpty() &&
+                (list == null || node.bounds?.centre?.let { (x, y) -> x in list.left..list.right && y in list.top..list.bottom } == true)
+        }
+        return nodes.mapIndexedNotNull { index, node ->
+            val match = TIME.matchEntire(node.text!!.trim()) ?: return@mapIndexedNotNull null
+            val meridiem = match.groupValues[3].ifEmpty { nodes.getOrNull(index + 1)?.text?.trim()?.let { MERIDIEM.matchEntire(it)?.groupValues?.get(1) }.orEmpty() }
+            time(match.groupValues[1].toInt(), match.groupValues[2].toInt(), meridiem)
+        }
+    }
+
+    private fun time(hour: Int, minute: Int, meridiem: String): LocalTime? {
+        if (minute !in 0..59) return null
+        if (meridiem.isEmpty()) return if (hour in 0..23) LocalTime.of(hour, minute) else null
+        if (hour !in 1..12) return null
+        val afternoon = meridiem.equals("p", ignoreCase = true)
+        return LocalTime.of(hour % 12 + if (afternoon) 12 else 0, minute)
+    }
+
+    /** [list] followed by [next] without the longest run of times that ends [list] and begins [next]. */
+    private fun merged(list: List<LocalTime>, next: List<LocalTime>): List<LocalTime> {
+        val overlap = (minOf(list.size, next.size) downTo 0).first { list.takeLast(it) == next.take(it) }
+        return list + next.drop(overlap)
+    }
+}
+
+/**
+ * The run's own alarms at [times] (plan 9A, Task 1), labelled with its marker and set through Android's alarm intent with
+ * `EXTRA_SKIP_UI`, so without Clock's screen, after [ClockFree], whose restore (`pm clear` of Google Clock) deletes them.
+ * It refuses before any command on a phone ([NoOwnerAlarms]) and without ClockFree's clock. Each alarm is set once; a
+ * lost answer is read back with the rest from Clock's alarm list ([AlarmList]), which must hold every one of [times].
+ */
+data class TestAlarms(val times: List<LocalTime>) : Setup {
+    override fun apply(scope: RunScope): SetupResult {
+        (NoOwnerAlarms.apply(scope) as? SetupResult.Untestable)?.let { return it }
+        val clock = scope.notes[ClockApp.NOTE] ?: throw SetupFailed("The clock app is not known: ClockFree did not run first.")
+        val label = shellQuoted(scope.values.marker)
+        for (time in times) {
+            scope.restores.change("a test alarm set", AlarmCleanup.BY_HAND) {
+                scope.device.once(
+                    "am start -W -a android.intent.action.SET_ALARM --ei android.intent.extra.alarm.HOUR ${time.hour} --ei android.intent.extra.alarm.MINUTES ${time.minute} " +
+                        "--es android.intent.extra.alarm.MESSAGE $label --ez android.intent.extra.alarm.SKIP_UI true -p $clock",
+                )
+            }
+            scope.clock.sleep(1.seconds)
+        }
+        scope.clock.sleep(2.seconds)
+        val listed = AlarmList.read(scope) ?: throw SetupFailed("Clock's alarm list could not be read after the test alarms were set.")
+        val left = listed.toMutableList()
+        if (!times.all { left.remove(it) }) throw SetupFailed("A test alarm did not reach Clock's alarm list.")
+        return SetupResult.Ready
+    }
+}
+
+/**
+ * Clock's alarm list ([AlarmList]) holds exactly [times], each as often as it is given, in any order (plan 9A, Task 1).
+ * It reads times only, never a label, and fails when the list could not be read.
+ */
+data class ClockAlarmsAt(val times: List<LocalTime>) : Check {
+    override val wire: String get() = "clock-alarms-at"
+
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = AlarmList.read(scope)?.sorted() == times.sorted()
 }

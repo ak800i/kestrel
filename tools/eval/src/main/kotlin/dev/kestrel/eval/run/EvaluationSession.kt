@@ -278,7 +278,7 @@ class EvaluationSession private constructor(
                 }
                 val pick = inSession.customizationFolderState()["pick"]
                 if (pick != "chosen") throw Refusal("Kestrel refused the session's folder: $pick.")
-                if (!clock.waitUntil(PICK, POLL) { hooks.state()["screen"] == "on" }) throw Refusal("Kestrel's accessibility service did not bind again after the picker.")
+                if (!ScreenBinding.bound(hooks, clock)) throw Refusal("Kestrel's accessibility service did not bind again after the picker.")
                 val synced = operate(restores, inSession) { it.customizationSync() }
                 if (synced["state"] != "ready") throw Refusal("The session's folder is ${synced["state"]}, not ready.")
             }

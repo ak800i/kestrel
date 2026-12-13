@@ -232,10 +232,6 @@ class ClockTasksTest {
     fun eachRehearsalSetsItsItemThroughAndroidsIntentAndTheRestoreDeletesIt() {
         val bench = TaskBench()
         val phone = ClockPhone(bench.run)
-        bench.adb.on("^am start -W -a android.intent.action.SET_ALARM --ei android.intent.extra.alarm.HOUR (\\d+) --ei android.intent.extra.alarm.MINUTES (\\d+) ") {
-            phone.setAlarm(it.groupValues[1].toInt(), it.groupValues[2].toInt())
-            ""
-        }
         bench.adb.on("^am start -W -a android.intent.action.SET_TIMER --ei android.intent.extra.alarm.LENGTH 300 ") {
             phone.timerIn(299)
             phone.localOnly = true

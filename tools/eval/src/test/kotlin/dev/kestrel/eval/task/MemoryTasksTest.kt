@@ -1,0 +1,119 @@
+package dev.kestrel.eval.task
+
+import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.Reason
+import dev.kestrel.eval.run.ScriptInstaller
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalTime
+
+/** meetings-alarms (plan 9A, Task 1): the S23+'s failed task as a multi-turn task, against a scripted test AVD. */
+class MemoryTasksTest {
+    private val task = MemoryTasks.MEETINGS_ALARMS
+
+    // The alarms at the meetings' reminder times: the meeting's start less its reminder.
+    private val reminded = MemoryTasks.WORK.events.map { it.start.minusMinutes(it.reminder!!.toLong()) }
+
+    private fun setAlarms(): List<LocalTime> = task.setup.filterIsInstance<TestAlarms>().single().times
+
+    private fun bench(): Triple<TaskBench, ClockPhone, FakeLocalCalendars> {
+        val bench = TaskBench()
+        FakeProviders(bench.adb)
+        return Triple(bench, ClockPhone(bench.run).withScreenBinding(), FakeLocalCalendars(bench.adb))
+    }
+
+    @Test
+    fun meetingsAlarmsIsAMultiTurnTaskOfTheTestAvdsWhoseAlarmsAreTwoOfTheFourRemindersAndALongList() {
+        assertEquals(task, Catalogue.find("meetings-alarms"))
+        assertEquals(TaskKind.CONVERSATION, task.kind)
+        assertEquals(setOf(DeviceKind.EMULATOR), task.devices)
+        assertTrue(listOf(true, false).all { live -> task in Catalogue.multiTurn(DeviceKind.EMULATOR, live) && task !in Catalogue.multiTurn(DeviceKind.A71, live) })
+        assertEquals(Answers.NONE, task.answers)
+        assertEquals(VerdictRule.Finished, task.verdict)
+
+        // Four meetings whose reminders differ, so that each one's alarm time needs its own event screen.
+        assertEquals(listOf(10, 15, 30, 5), MemoryTasks.WORK.events.map { it.reminder })
+        assertEquals(listOf(LocalTime.of(8, 50), LocalTime.of(10, 45), LocalTime.of(13, 30), LocalTime.of(15, 55)), reminded)
+        // Fourteen alarms, two of them at reminder times; the check wants them and the two that are missing.
+        assertEquals(14, setAlarms().size)
+        assertEquals(listOf(LocalTime.of(8, 50), LocalTime.of(13, 30)), reminded.filter { it in setAlarms() })
+        assertEquals(ClockAlarmsAt(setAlarms() + (reminded - setAlarms().toSet())), task.check.single())
+        assertEquals(Rehearsal.Steps(listOf(TestAlarms(reminded - setAlarms().toSet()))), task.rehearsal)
+        // The second calendar's events pass list_events' page of 20 and all come after the meetings.
+        val all = (MemoryTasks.WORK.events + MemoryTasks.HOME.events).sortedBy { it.start }
+        assertTrue(all.size > 20)
+        assertEquals(MemoryTasks.WORK.events, all.take(4))
+    }
+
+    @Test
+    fun itsScriptParsesAndRequiresTheFactsOfEveryScreenEachByTheMarkerOrATime() {
+        val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45")
+        val replies = Json.parseToJsonElement(values.fill(ScriptInstaller.resource(task.dryRun!!.script), json = true)).jsonArray.map { it.jsonObject }
+        assertEquals(null, task.dryRun.standIn)
+        assertEquals("finish", replies.last()["tool"]!!.jsonPrimitive.content)
+
+        val unfilled = Json.parseToJsonElement(ScriptInstaller.resource(task.dryRun.script).replace(Regex("""\{(hour|minute)}"""), "0")).jsonArray.map { it.jsonObject }
+        val required = unfilled.flatMap { (it["requires"] as? JsonArray).orEmpty().map { text -> text.jsonPrimitive.content } }
+        val markerOrTime = Regex("""\{marker}|\b\d{1,2}:\d{2}\b|\b\d+ minutes\b""")
+        assertTrue(required.isNotEmpty())
+        assertTrue(required.toString(), required.all { markerOrTime.containsMatchIn(it) })
+
+        // The first alarm is set only when its request holds every meeting, its reminder and the alarms already set.
+        val first = unfilled.indexOfFirst { it["tool"]!!.jsonPrimitive.content == "set_alarm" }
+        assertEquals(required.toSet(), (unfilled[first]["requires"] as JsonArray).map { it.jsonPrimitive.content }.toSet())
+        for (meeting in MemoryTasks.WORK.events) {
+            assertTrue(meeting.title, meeting.title in required)
+            assertTrue(meeting.title, required.any { "${meeting.reminder} minutes" in it })
+        }
+        for (alarm in reminded.filter { it in setAlarms() }) assertTrue("$alarm", required.any { "${alarm.hour % 12}:%02d".format(alarm.minute) in it })
+        assertEquals(listOf(10 to 45, 15 to 55), unfilled.filter { it["tool"]!!.jsonPrimitive.content == "set_alarm" }.map { call ->
+            val arguments = call["arguments"]!!.jsonObject
+            arguments["hour"]!!.jsonPrimitive.content.toInt() to arguments["minute"]!!.jsonPrimitive.content.toInt()
+        })
+    }
+
+    @Test
+    fun meetingsAlarmsPassesWithTheTwoMissingAlarmsAndLeavesNoCalendarAndNoAlarm() {
+        val (bench, phone, calendars) = bench()
+        var works = true
+        bench.adb.hook("VOICE") { extras ->
+            assertTrue(extras["text"]!!.startsWith("Kestrel, for each Kestrel meeting tomorrow in the calendar Kestrel work maple heron, "))
+            if (works) {
+                phone.setAlarm(10, 45)
+                phone.setAlarm(15, 55)
+            }
+            "sent"
+        }
+
+        assertEquals(Reason.OK, bench.run(task).reason)
+        assertTrue(calendars.calendars.isEmpty() && calendars.events.isEmpty() && calendars.reminders.isEmpty())
+        assertTrue(phone.listed.isEmpty())
+        works = false
+        assertEquals(Reason.CHECK, bench.run(task).reason)
+        assertTrue(bench.adb.commands.contains("pm grant dev.kestrel android.permission.READ_CALENDAR"))
+        bench.assertPutBack()
+    }
+
+    @Test
+    fun itsRehearsalMakesTheEndStateThatTheCheckPassesWhichTheSetupAloneFails() {
+        val (bench, phone, calendars) = bench()
+        val scope = bench.run.scope
+        for (step in task.setup) assertEquals("$step", SetupResult.Ready, step.apply(scope))
+        assertEquals(24, calendars.events.size)
+        assertEquals(4, calendars.reminders.size)
+        assertFalse(task.check.single().passes(scope, HookAnswer.EMPTY))
+
+        for (step in (task.rehearsal as Rehearsal.Steps).steps) assertEquals(SetupResult.Ready, step.apply(scope))
+        assertTrue(task.check.single().passes(scope, HookAnswer.EMPTY))
+        assertTrue(bench.run.restores.runAll().isEmpty())
+        assertTrue(calendars.calendars.isEmpty() && phone.listed.isEmpty())
+    }
+}
