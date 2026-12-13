@@ -38,6 +38,7 @@ import dev.kestrel.providers.http.ProviderException
 import dev.kestrel.providers.http.ProviderHttp
 import dev.kestrel.providers.http.RefreshResult
 import dev.kestrel.providers.profiles.ChatGptRegistration
+import dev.kestrel.providers.profiles.HistoryBudgetChoice
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileHosts
@@ -620,6 +621,8 @@ internal class ProviderGraph(
 
     suspend fun setModel(profileId: String, role: ModelRole, model: ProfileModel) =
         updateProfile(profileId) { if (role == ModelRole.LIGHTWEIGHT) it.copy(lightweight = model) else it.copy(versatile = model) }
+
+    suspend fun setHistoryBudget(profileId: String, choice: HistoryBudgetChoice) = updateProfile(profileId) { it.copy(historyBudget = choice) }
 
     /**
      * Switches a borrowed sign-in on or off for every profile that uses it (design D9). Switching it off also ends a

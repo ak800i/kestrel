@@ -36,6 +36,7 @@ import dev.kestrel.providers.credentials.Credential
 import dev.kestrel.providers.discovery.DiscoveredModel
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.http.ProviderException
+import dev.kestrel.providers.profiles.HistoryBudgetChoice
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileModel
@@ -369,6 +370,13 @@ internal class FakeProviderData : ProviderData {
     override suspend fun rename(profileId: String, name: String) = Unit
 
     override suspend fun setModel(profileId: String, role: ModelRole, model: ProfileModel) = Unit
+
+    override suspend fun setHistoryBudget(profileId: String, choice: HistoryBudgetChoice) {
+        setting.value = setting.value.copy(profiles = setting.value.profiles.map { if (it.id == profileId) it.copy(historyBudget = choice) else it })
+    }
+
+    // The fake offers no model list, so neither model reports a window.
+    override suspend fun windows(profileId: String): ModelWindows = ModelWindows(null, null)
 
     override suspend fun setSwitch(identity: String, on: Boolean) {
         switches += identity to on

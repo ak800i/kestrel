@@ -15,6 +15,7 @@ import dev.kestrel.providers.chat.Usage
 import dev.kestrel.providers.client.ModelEntries
 import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.discovery.DiscoveredModel
+import dev.kestrel.providers.profiles.HistoryBudgetChoice
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
 import java.util.concurrent.ConcurrentHashMap
@@ -126,6 +127,8 @@ internal object ModelInfos {
             versatile = role(ModelRole.VERSATILE),
             // Spec 10.6: a sign-in whose subscription pays for the requests counts tokens and no credits (plan 8B).
             subscription = provider?.authChoices?.firstOrNull { it.choiceId == profile.choiceId }?.settings?.planUsage == true,
+            // D54: the owner's history budget of the profile, which the agent caps per request by the model that gets it.
+            historyBudget = (profile.historyBudget as? HistoryBudgetChoice.Tokens)?.tokens,
         )
     }
 }

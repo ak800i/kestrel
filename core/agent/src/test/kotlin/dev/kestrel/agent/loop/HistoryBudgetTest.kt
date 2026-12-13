@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.loop.HistoryBudget.Stage
 import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.port.RoleModel
+import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.providers.chat.RequestStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -12,7 +13,8 @@ import org.junit.Test
 class HistoryBudgetTest {
     private fun model(window: Int?) = RoleModel("Model", "model", RequestStyle.CHAT_COMPLETIONS, window, takesImages = false, signedThinking = false)
 
-    private fun budget(window: Int?, fixed: Int = 6_000, localOllama: Boolean = false) = HistoryBudget.of(model(window), localOllama, fixed)
+    private fun budget(window: Int?, fixed: Int = 6_000, localOllama: Boolean = false, chosen: Int? = null) =
+        HistoryBudget.of(model(window), localOllama, fixed, chosen)
 
     // Plan 9A, Task 5, behaviour 8: decision 1's one rule, from the window of the model that gets the request.
     @Test
@@ -65,5 +67,59 @@ class HistoryBudgetTest {
         assertEquals(8_000 + 12_000, budget.lowWater(Stage.SCREENS))
         assertEquals(8_000 + 18_000, budget.lowWater(Stage.FACTS))
         assertEquals(8_000 + 12_000, budget.lowWater(Stage.STEPS))
+    }
+
+    // Plan 9A, Task 5B, behaviour 2: Automatic is the default, a profile's model information without a number, and it keeps
+    // Task 5's budgets for the windows of Task 5's behaviour 8.
+    @Test
+    fun automaticIsTheDefaultAndKeepsTheBudgetOfTheWindow() {
+        val automatic = ScriptedModel.INFO.historyBudget
+        assertNull(automatic)
+
+        assertEquals(64_000, budget(400_000, chosen = automatic)!!.tokens)
+        assertEquals(32_000, budget(128_000, chosen = automatic)!!.tokens)
+        assertEquals(32_000, budget(null, chosen = automatic)!!.tokens)
+        assertEquals(15_096, budget(32_000, chosen = automatic)!!.tokens)
+        assertNull(budget(12_000, chosen = automatic))
+        assertEquals(25_395, budget(null, localOllama = true, chosen = automatic)!!.tokens)
+    }
+
+    // Behaviour 3: the owner's number replaces the base and is still kept within the model's ceiling and the request's floor.
+    @Test
+    fun aChosenNumberReplacesTheBaseWithinTheCeilingAndTheFloor() {
+        val capped = budget(128_000, chosen = 400_000)!!
+        assertEquals(123_904, capped.tokens)
+        assertEquals(123_904, capped.ceiling)
+        assertEquals(400_000, budget(1_000_000, chosen = 400_000)!!.tokens)
+        // The page's least number, 16,000, below the floor of a 20,000-token fixed part.
+        assertEquals(20_000 + 2 * ObservationBuilder.TOKEN_CAP + Conversation.MAX_OUTPUT_TOKENS, budget(128_000, fixed = 20_000, chosen = 16_000)!!.tokens)
+        assertEquals(16_000, budget(128_000, fixed = 2_000, chosen = 16_000)!!.tokens)
+        // A number cannot make a model hold a task whose floor passes its window.
+        assertNull(budget(12_000, chosen = 400_000))
+    }
+
+    // Behaviour 4: a model that reports no window may have a small one, so a chosen number is capped there by Automatic's
+    // value, and a local Ollama model keeps its num_ctx rule; the floor still holds.
+    @Test
+    fun aChosenNumberForAModelWithoutAWindowIsCappedByAutomaticsValue() {
+        val unknown = budget(null, chosen = 200_000)!!
+        assertEquals(32_000, unknown.tokens)
+        assertNull(unknown.ceiling)
+        assertEquals(16_000, budget(null, fixed = 2_000, chosen = 16_000)!!.tokens)
+        assertEquals(30_000 + 2 * ObservationBuilder.TOKEN_CAP + Conversation.MAX_OUTPUT_TOKENS, budget(null, fixed = 30_000, chosen = 200_000)!!.tokens)
+        assertEquals(25_395, budget(null, localOllama = true, chosen = 200_000)!!.tokens)
+        assertEquals(20_000, budget(null, localOllama = true, chosen = 20_000)!!.tokens)
+        assertEquals(32_000, budget(null)!!.tokens)
+    }
+
+    // Behaviour 6: the compaction's marks are those of the budget in force, here the owner's 100,000 tokens.
+    @Test
+    fun theMarksFollowTheChosenBudget() {
+        val budget = budget(1_000_000, fixed = 8_000, chosen = 100_000)!!
+
+        assertEquals(100_000, budget.tokens)
+        assertEquals(8_000 + 46_000, budget.lowWater(Stage.SCREENS))
+        assertEquals(8_000 + 69_000, budget.lowWater(Stage.FACTS))
+        assertEquals(8_000 + 46_000, budget.lowWater(Stage.STEPS))
     }
 }

@@ -33,17 +33,23 @@ class HistoryBudget internal constructor(val tokens: Int, val ceiling: Int?, pri
          * message) has [fixedTokens], or null when even the floor passes the ceiling, so that the model cannot hold the task.
          * The base is a quarter of the window, at most [MAX_BASE], or [UNKNOWN_WINDOW_BASE] for an unknown window; for a
          * [localOllama] model, whose `num_ctx` holds the request and the reply, the usable window is 90 % of the window, at
-         * most [OLLAMA_WINDOW], which is also its window when unknown. The floor is the fixed part, two full observations and
-         * the reply; the ceiling is the usable window less the reply.
+         * most [OLLAMA_WINDOW], which is also its window when unknown. The owner's [chosen] number, null for Automatic,
+         * replaces that base; a model without a ceiling, whose real window Kestrel cannot know, takes it only up to the base.
+         * The floor is the fixed part, two full observations and the reply; the ceiling is the usable window less the reply.
          */
-        fun of(model: RoleModel, localOllama: Boolean, fixedTokens: Int): HistoryBudget? {
+        fun of(model: RoleModel, localOllama: Boolean, fixedTokens: Int, chosen: Int?): HistoryBudget? {
             val window = model.contextWindow
             val usable = if (localOllama) (OLLAMA_SHARE * minOf(window ?: OLLAMA_WINDOW, OLLAMA_WINDOW)).toInt() else window
             val ceiling = usable?.let { it - Conversation.MAX_OUTPUT_TOKENS }
-            val base = when {
+            val automatic = when {
                 localOllama -> usable!!
                 window == null -> UNKNOWN_WINDOW_BASE
                 else -> minOf(window / SHARE, MAX_BASE)
+            }
+            val base = when {
+                chosen == null -> automatic
+                ceiling == null -> minOf(chosen, automatic)
+                else -> chosen
             }
             val floor = fixedTokens + 2 * ObservationBuilder.TOKEN_CAP + Conversation.MAX_OUTPUT_TOKENS
             if (ceiling != null && floor > ceiling) return null

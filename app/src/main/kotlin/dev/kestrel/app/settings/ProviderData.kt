@@ -1,5 +1,6 @@
 package dev.kestrel.app.settings
 
+import dev.kestrel.app.agent.ModelInfos
 import dev.kestrel.app.providers.CheckResult
 import dev.kestrel.app.providers.ProviderGraph
 import dev.kestrel.app.providers.SignInState
@@ -12,6 +13,7 @@ import dev.kestrel.providers.cost.PriceTable
 import dev.kestrel.providers.cost.Spending
 import dev.kestrel.providers.credentials.Credential
 import dev.kestrel.providers.discovery.DiscoveredModel
+import dev.kestrel.providers.profiles.HistoryBudgetChoice
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileModel
@@ -86,6 +88,12 @@ interface ProviderData {
 
     suspend fun setModel(profileId: String, role: ModelRole, model: ProfileModel)
 
+    /** The profile's history budget, Automatic or the owner's number of tokens (design D54). */
+    suspend fun setHistoryBudget(profileId: String, choice: HistoryBudgetChoice)
+
+    /** The windows of the profile's two models, as the agent reads them for its history budget. */
+    suspend fun windows(profileId: String): ModelWindows
+
     suspend fun setSwitch(identity: String, on: Boolean)
 
     suspend fun replaceCredential(profileId: String, result: SignInResult)
@@ -150,6 +158,14 @@ internal class StoredProviderData(private val graph: ProviderGraph, private val 
     override suspend fun rename(profileId: String, name: String) = withContext(io) { graph.rename(profileId, name) }
 
     override suspend fun setModel(profileId: String, role: ModelRole, model: ProfileModel) = withContext(io) { graph.setModel(profileId, role, model) }
+
+    override suspend fun setHistoryBudget(profileId: String, choice: HistoryBudgetChoice) = withContext(io) { graph.setHistoryBudget(profileId, choice) }
+
+    override suspend fun windows(profileId: String): ModelWindows = withContext(io) {
+        val profile = graph.stored.value?.profiles?.firstOrNull { it.id == profileId } ?: return@withContext ModelWindows(null, null)
+        val info = ModelInfos.of(profile, graph.catalog.provider(profile.providerId), graph.models(profileId).models)
+        ModelWindows(info.lightweight.contextWindow, info.versatile.contextWindow)
+    }
 
     override suspend fun setSwitch(identity: String, on: Boolean) = withContext(io) { graph.setSwitch(identity, on) }
 

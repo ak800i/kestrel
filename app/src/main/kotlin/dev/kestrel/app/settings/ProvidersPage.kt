@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +45,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,6 +70,7 @@ import dev.kestrel.providers.cost.Price
 import dev.kestrel.providers.cost.Spending
 import dev.kestrel.providers.credentials.Credential
 import dev.kestrel.providers.http.ProviderException
+import dev.kestrel.providers.profiles.HistoryBudgetChoice
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileModel
@@ -833,6 +838,7 @@ private fun ProfilePage(data: ProviderData, profileId: String, onDeleted: (Boole
     if (switchedOff) {
         Text(stringResource(R.string.providers_switched_off_profile, switchTitle(identity)), style = MaterialTheme.typography.bodyMedium)
     }
+    HistoryBudgetSection(data, profile, rows) { budget -> attempt(label, { problem = it }) { data.setHistoryBudget(profile.id, budget) } }
     if (profile.baseUrl?.startsWith("http://") == true) Text(stringResource(R.string.providers_unencrypted))
     masked?.let { Text(stringResource(R.string.providers_key_masked, it)) }
     profile.signedInAt?.let { Text(stringResource(R.string.providers_signed_in, DateFormat.getDateInstance().format(Date(it)))) }
@@ -930,6 +936,47 @@ private fun ProfileModelSection(data: ProviderData, profile: Profile, role: Mode
             if (inputPrice != null && outputPrice != null && inputPrice >= 0 && outputPrice >= 0) onChange(current.copy(price = Price(inputPrice, outputPrice)))
         }) { Text(stringResource(R.string.providers_save_price)) }
     }
+}
+
+/**
+ * The profile's history budget (spec 10.6, design D54; plan 9A): Automatic or a number of tokens, with both models' windows
+ * and what a larger history costs ([HistoryBudgetField]). The windows are read again when a model changes or after "Refresh".
+ */
+@Composable
+private fun HistoryBudgetSection(data: ProviderData, profile: Profile, rows: List<ModelEntry>, onSave: suspend (HistoryBudgetChoice) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var windows by remember(profile.id) { mutableStateOf<ModelWindows?>(null) }
+    LaunchedEffect(profile.id, profile.lightweight.id, profile.versatile.id, rows) { windows = data.windows(profile.id) }
+    val stored = profile.historyBudget
+    var automatic by rememberSaveable(profile.id, stored) { mutableStateOf(stored == HistoryBudgetChoice.Automatic) }
+    var tokens by rememberSaveable(profile.id, stored) { mutableStateOf((stored as? HistoryBudgetChoice.Tokens)?.tokens?.toString().orEmpty()) }
+    var refusal by remember(profile.id) { mutableStateOf<String?>(null) }
+    Text(stringResource(R.string.providers_history_budget), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+    val shown = windows ?: return
+    for (line in HistoryBudgetField.lines(shown)) Text(line, style = MaterialTheme.typography.bodySmall)
+    Column(Modifier.selectableGroup()) {
+        for (option in listOf(true, false)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .selectable(selected = automatic == option, role = Role.RadioButton) { automatic = option }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = automatic == option, onClick = null)
+                Text(
+                    stringResource(if (option) R.string.providers_history_automatic else R.string.providers_history_tokens),
+                    Modifier.padding(start = 8.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        }
+    }
+    if (!automatic) TextField(tokens, { tokens = it }, stringResource(R.string.providers_history_tokens), KeyboardType.Number)
+    TextButton(onClick = { scope.launch { refusal = HistoryBudgetField.save(automatic, tokens, shown, onSave) } }) {
+        Text(stringResource(R.string.providers_history_save))
+    }
+    refusal?.let { Text(it) }
 }
 
 @Composable

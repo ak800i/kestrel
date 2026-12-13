@@ -38,6 +38,11 @@ import org.junit.Test
 
 /** A round's limits with "Continue?" (design 7.4 of sub-project 7), and spec 11.7's escalation (design D7). */
 class LimitsTest {
+    private companion object {
+        // Steps between the long pages that take the lightweight requests past the chosen budget of behaviour 5's run.
+        const val STEPS_PAST_THE_CHOSEN_BUDGET = 60
+    }
+
     private fun twoScreens(): Pair<ScreenSnapshot, ScreenSnapshot> {
         val a = ScreenBuilder.screen("com.example.app") { text("Page A", 100, viewId = "toolbar_title"); button("Go to B", 600) }
         val b = ScreenBuilder.screen("com.example.app") { text("Page B", 100, viewId = "toolbar_title"); button("Go to A", 900) }
@@ -237,14 +242,13 @@ class LimitsTest {
     fun aSwitchOfModelsAppliesTheBudgetOfTheModelThatGetsTheRequest() = runTest {
         val text = buildJsonObject { put("text", "I will tap it.") }
         val stop = call("fail", null, null, null, "reason" to "Stop.")
-        val probe = longPagesHarness(listOf(stop), ScriptedModel.INFO).also { it.run(keepGoing(GoalLimits())) }.model.requests.single()
-        val fixed = RequestTokens.of(probe) - RequestTokens.of(probe.messages[1])
+        val fixed = longPagesFixedTokens()
         val window = fixed + 2 * ObservationBuilder.TOKEN_CAP + 2 * Conversation.MAX_OUTPUT_TOKENS
         val info = ScriptedModel.INFO.copy(
             lightweight = ScriptedModel.INFO.lightweight.copy(contextWindow = 400_000),
             versatile = ScriptedModel.INFO.versatile.copy(contextWindow = window),
         )
-        val versatileBudget = HistoryBudget.of(info.versatile, localOllama = false, fixedTokens = fixed)!!
+        val versatileBudget = HistoryBudget.of(info.versatile, localOllama = false, fixedTokens = fixed, chosen = null)!!
         assertEquals(fixed + 2 * ObservationBuilder.TOKEN_CAP + Conversation.MAX_OUTPUT_TOKENS, versatileBudget.tokens)
         val harness = longPagesHarness(goingOn(20) + listOf(text, text, stop), info)
 
@@ -260,7 +264,54 @@ class LimitsTest {
         assertTrue(firstScreenText(versatile).startsWith("First screen:"))
     }
 
+    // Plan 9A, Task 5B, behaviour 5: the owner's number replaces the base of both models, and each request still gets the cap
+    // of the model that gets it, whose marks the compaction takes. The run shows it at a smaller scale: the chosen number is
+    // below the lightweight model's ceiling, so it compacts the lightweight requests, and above the versatile model's, so
+    // the request after the switch is compacted to the versatile model's own marks.
+    @Test
+    fun aChosenBudgetIsCappedByTheWindowOfTheModelThatGetsTheRequest() = runTest {
+        val large = ScriptedModel.INFO.lightweight.copy(contextWindow = 1_000_000)
+        val smaller = ScriptedModel.INFO.versatile.copy(contextWindow = 200_000)
+        assertEquals(300_000, HistoryBudget.of(large, localOllama = false, fixedTokens = 8_000, chosen = 300_000)!!.tokens)
+        val capped = HistoryBudget.of(smaller, localOllama = false, fixedTokens = 8_000, chosen = 300_000)!!
+        assertEquals(195_904, capped.tokens)
+        assertEquals(8_000 + (195_904 - 8_000) / 2, capped.lowWater(HistoryBudget.Stage.SCREENS))
+
+        val text = buildJsonObject { put("text", "I will tap it.") }
+        val stop = call("fail", null, null, null, "reason" to "Stop.")
+        val fixed = longPagesFixedTokens()
+        val versatileWindow = fixed + 2 * ObservationBuilder.TOKEN_CAP + 2 * Conversation.MAX_OUTPUT_TOKENS + 2_000
+        val versatileCeiling = versatileWindow - Conversation.MAX_OUTPUT_TOKENS
+        // Twice the versatile model's room and more, so that the lightweight requests after a compaction still pass its ceiling.
+        val chosen = fixed + 2 * (versatileCeiling - fixed) + 4_000
+        val info = ScriptedModel.INFO.copy(
+            lightweight = large,
+            versatile = ScriptedModel.INFO.versatile.copy(contextWindow = versatileWindow),
+            historyBudget = chosen,
+        )
+        val versatileBudget = HistoryBudget.of(info.versatile, localOllama = false, fixedTokens = fixed, chosen = chosen)!!
+        assertEquals(versatileCeiling, versatileBudget.tokens)
+        val harness = longPagesHarness(goingOn(STEPS_PAST_THE_CHOSEN_BUDGET) + listOf(text, text, stop), info)
+
+        harness.run(keepGoing(GoalLimits()))
+
+        assertEquals(List(STEPS_PAST_THE_CHOSEN_BUDGET + 2) { ModelRole.LIGHTWEIGHT } + ModelRole.VERSATILE, harness.model.roles)
+        val light = harness.model.requests.dropLast(1).map(RequestTokens::of)
+        assertTrue("$light", light.all { it <= chosen })
+        assertTrue("$light", light.zipWithNext().any { (before, after) -> after < before })
+        assertTrue("$light", light.last() > versatileBudget.tokens)
+        val versatile = RequestTokens.of(harness.model.requests.last())
+        assertTrue("$versatile", versatile <= versatileBudget.lowWater(HistoryBudget.Stage.SCREENS))
+    }
+
     private fun firstScreenText(request: ChatRequest): String = ((request.messages[1] as ChatMessage.User).parts.first() as Part.Text).text
+
+    // The fixed part of a request on the long pages: its first request less its first observation.
+    private suspend fun longPagesFixedTokens(): Int {
+        val stop = call("fail", null, null, null, "reason" to "Stop.")
+        val probe = longPagesHarness(listOf(stop), ScriptedModel.INFO).also { it.run(keepGoing(GoalLimits())) }.model.requests.single()
+        return RequestTokens.of(probe) - RequestTokens.of(probe.messages[1])
+    }
 
     // Two pages of sixteen long rows each, whose observations outweigh each step's call and result line.
     private fun longPagesHarness(replies: List<JsonObject>, info: ModelInfo): Harness {

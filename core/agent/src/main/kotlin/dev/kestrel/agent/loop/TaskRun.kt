@@ -704,8 +704,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             val current = escalation.current
             val reasoning = Conversation.reasoning(role)
             val choice = choices.choice(current.id, reasoning)
-            // The history budget of the model that gets the request, also after a switch (D54).
-            val budget = HistoryBudget.of(current, ports.model.model.localOllama, conversation.fixedTokens)
+            // The history budget of the model that gets the request, also after a switch, from the owner's setting (D54).
+            val info = ports.model.model
+            val budget = HistoryBudget.of(current, info.localOllama, conversation.fixedTokens, info.historyBudget)
                 ?: throw Ended(EndReason.CONTEXT_TOO_SMALL, RunCourse.OUTSIDE)
             val request = conversation.request(choice, reasoning, replies + 1, budget) ?: throw Ended(EndReason.CONTEXT_TOO_SMALL, RunCourse.OUTSIDE)
             log(TaskLog.Kind.PROMPT, "model=${current.id} role=$role new: $pendingPrompt")
