@@ -49,25 +49,18 @@ function Invoke-CalendarDeclineProbe {
         $seen = @()
         while (Test-CleanCalendarBack $front $seen) {
             $seen += $front
-            $deadline = (Get-Date).AddSeconds(30)
-            do {
+            $choice = Wait-CleanCalendarChoice $front {
                 $call = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty' -TimeoutSeconds 15
                 if (-not $call.Completed -or $call.ExitCode) { throw 'Could not read the public account choices.' }
-                $current = Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities')
-                if ($current -cne $front) { break }
-                $options = Get-CleanCalendarExitOptions $call.Output 'com.google.android.gms'
-                $options | ConvertTo-Json | Set-Content (Join-Path $Evidence "calendar-options-$front.json")
-                if ($options.PromptVisible -or $options.Options.Count) { break }
-                Start-Sleep -Seconds 1
-            } while ((Get-Date) -lt $deadline)
-            if ($current -cne $front) { $front = $current; continue }
+                $call.Output
+            } { Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities') } (Get-Date).AddSeconds(30)
+            if ($choice.Page) { $choice.Page | ConvertTo-Json | Set-Content (Join-Path $Evidence "calendar-options-$front.json") }
+            "choice=$($choice.Action) samples=$($choice.Samples)" | Add-Content $record
+            if ($choice.Action -ceq 'transition') { $front = $choice.Front; continue }
+            if ($choice.Action -cnotin 'Skip', 'Back') { throw "skip=$($choice.Action); no input sent." }
             $inputCommand = 'input keyevent KEYCODE_BACK'
-            $action = 'Back'
-            if ($front -ceq 'google-account-web' -and $options.Options -ccontains 'Skip') {
-                $skip = Get-CleanCalendarSkip $call.Output $front
-                $inputCommand = "input tap $($skip.X) $($skip.Y)"
-                $action = 'Skip'
-            }
+            $action = $choice.Action
+            if ($action -ceq 'Skip') { $inputCommand = "input tap $($choice.Tap.X) $($choice.Tap.Y)" }
             $guarded = Format-TestDeviceCommand -Serial $serial -Command "$inputCommand && echo sent"
             $sent = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'shell', $guarded -TimeoutSeconds 10
             if (-not $sent.Completed -or $sent.ExitCode -ne 0 -or $sent.Output.Trim() -cne 'sent') { throw 'Could not confirm cancellation of the account screen.' }

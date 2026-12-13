@@ -110,6 +110,31 @@ function Get-CleanCalendarSkip([string]$Dump, [string]$Front) {
     [pscustomobject]@{ X = [int][math]::Floor(($left + $right) / 2); Y = [int][math]::Floor(($top + $bottom) / 2) }
 }
 
+function Wait-CleanCalendarChoice([string]$Expected, [scriptblock]$ReadPage, [scriptblock]$ReadFront, [DateTime]$Deadline) {
+    $result = [pscustomobject]@{ Front = $Expected; Action = 'not-offered'; Samples = 0; Page = $null; Tap = $null }
+    do {
+        $dump = & $ReadPage
+        $result.Samples++
+        $result.Front = & $ReadFront
+        if ($result.Front -cne $Expected) { $result.Action = 'transition'; break }
+        $result.Page = Get-CleanCalendarExitOptions $dump 'com.google.android.gms'
+        if ($Expected -ceq 'google-account') { $result.Action = 'Back'; break }
+        if ($result.Page.Options -ccontains 'Skip') {
+            try {
+                $result.Tap = Get-CleanCalendarSkip $dump $result.Front
+                $result.Action = 'Skip'
+                break
+            } catch [System.Management.Automation.RuntimeException] {
+                if ($_.Exception.Message -cnotmatch '^skip=([a-z-]+); no input sent\.$') { throw }
+                $result.Action = $Matches[1]
+            }
+        }
+        if ((Get-Date) -ge $Deadline) { break }
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $Deadline)
+    $result
+}
+
 function Get-CleanCalendarControls([string]$Dump) {
     $xml = Read-CleanCalendarTree $Dump
     $nodes = $xml.SelectNodes('//node[@package="com.google.android.calendar"]')

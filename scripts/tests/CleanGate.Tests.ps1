@@ -78,6 +78,23 @@ Describe 'The hosted clean gate' {
         (Get-CleanCalendarSkip $tree.Replace($skip, $nested) 'google-account-web').X | Should -Be 50
     }
 
+    It 'waits for the opt-out itself, not just for the sign-in form to appear' {
+        $p = 'com.google.android.gms'
+        $form = "<hierarchy><node package='$p' text='Sign in'/></hierarchy>"
+        $button = "<node package='$p' text='Skip' clickable='true' enabled='true' bounds='[5,5][15,15]'/>"
+        $frames = [Collections.Generic.Queue[string]]::new()
+        $frames.Enqueue($form)
+        $frames.Enqueue($form.Replace('</hierarchy>', "$button</hierarchy>"))
+        Mock Start-Sleep {}
+        $result = Wait-CleanCalendarChoice 'google-account-web' { $frames.Dequeue() } { 'google-account-web' } (Get-Date).AddSeconds(30)
+        $result.Action | Should -BeExactly 'Skip'
+        $result.Samples | Should -Be 2
+        $result.Tap.X | Should -Be 10
+        $ended = Wait-CleanCalendarChoice 'google-account-web' { $form } { 'google-account-web' } (Get-Date).AddSeconds(-1)
+        $ended.Action | Should -BeExactly 'not-offered'
+        $ended.Tap | Should -BeNullOrEmpty
+    }
+
     It 'rehearses and runs the corrected payload without moving either historical pin' {
         $fixed = Get-CleanGate '9a-clock-rehearse'
         $fixed | Should -Match '^[a-f0-9]{40}$'

@@ -35,3 +35,5 @@ In `49150094134`, Back from the account web page returned directly to Home and s
 `49153035144` found a labelled `Skip` on the rendered account web prompt. Distinguish that public opt-out from Android Back: press it only on the confirmed sign-in page, with exactly one enabled, actionable `Skip` and valid bounds. Never press Next or any other sign-in control. Recheck that the twin is clean, then run the same seeded rehearsal; a click or a return to Calendar is not itself a pass.
 
 `49155758421` saw the label but could not verify the control and sent no input. Classify that refusal without screen text. Two accessible labels belonging to one enabled clickable button are one action; two distinct targets, a mixed control, a missing sign-in heading or invalid bounds forbid the tap.
+
+`49158490656` saw a rendered form with no opt-out on its first sample, so it actually tested Back again, not Skip. The web-page probe waits within one deadline for the actionable opt-out itself. No fallback to Back on that page; retain the sample count and categorical result, and stop if a safe action never appears.
