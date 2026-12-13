@@ -201,7 +201,7 @@ class ConversationTest {
         request(conversation, 4, tight(conversation, 4))
 
         assertEquals(listOf(0, 1), conversation.shrunkSteps)
-        assertEquals(0, conversation.leftOutSteps)
+        assertEquals(emptyList<Int>(), conversation.leftOutSteps)
     }
 
     @Test
@@ -331,7 +331,7 @@ class ConversationTest {
         val shrunk = conversation.shrunkSteps
         assertTrue("$shrunk", shrunk.size >= 2)
         assertEquals(listOf(0) + (3 until 3 + shrunk.size - 1), shrunk)
-        assertEquals(0, conversation.leftOutSteps)
+        assertEquals(emptyList<Int>(), conversation.leftOutSteps)
     }
 
     // Behaviour 5: when every earlier screen has shrunk and the request still holds more than half the room, the oldest
@@ -356,7 +356,7 @@ class ConversationTest {
         assertTrue("$shrunk", shrunk.size in 2..6)
         assertEquals(listOf(0) + (1 until shrunk.size), shrunk)
         assertTrue(texts(request).contains(dataResult(12) + "\n" + facts.last().data!!.text))
-        assertEquals(0, conversation.leftOutSteps)
+        assertEquals(emptyList<Int>(), conversation.leftOutSteps)
     }
 
     // Behaviour 6: then the oldest steps are left out whole, down to half the room, a skill step's text with its step and
@@ -382,7 +382,7 @@ class ConversationTest {
         request(conversation, 7, tight(conversation, 7))
         assertTrue(texts(request(conversation, 7)).any { skill in it })
         assertTrue(conversation.holdsStep(1))
-        assertEquals(0, conversation.leftOutSteps)
+        assertEquals(emptyList<Int>(), conversation.leftOutSteps)
 
         val budget = HistoryBudget(fixed + (RequestTokens.of(request(conversation, 7)) - fixed) * 3 / 5, null, fixed)
         val request = request(conversation, 7, budget)
@@ -391,8 +391,8 @@ class ConversationTest {
         assertEquals(budget.tokens, conversation.compactedAt)
         assertTrue(RequestTokens.of(request) <= budget.lowWater(Stage.STEPS))
         val left = conversation.leftOutSteps
-        assertTrue("$left", left >= 1)
-        assertEquals("($left earlier steps left out.)", texts[2])
+        assertTrue("$left", left.isNotEmpty())
+        assertEquals("(${left.size} earlier steps left out.)", texts[2])
         assertFalse(texts.any { skill in it })
         assertFalse(conversation.holdsStep(1))
         assertTrue(texts.contains(owner.text))
@@ -618,10 +618,47 @@ class ConversationTest {
 
         request(conversation, 9, HistoryBudget(fixed + (tokens - fixed) / 3, null, fixed))
 
-        assertTrue(conversation.leftOutSteps >= 1)
+        assertTrue(conversation.leftOutSteps.isNotEmpty())
         assertFalse(conversation.holdsStep(1))
         assertTrue(conversation.holdsStep(8))
         assertFalse(conversation.holdsStep(0))
+    }
+
+    // Section 11.2: a compaction leaves out the oldest steps whole, a step with the screen after a pause that came with it,
+    // also where the step alone reaches the mark, and the requests count each step once. Each budget from half the history's
+    // room to three fifths of it compacts a conversation of its own, so that one of them leaves out the first step alone.
+    @Test
+    fun aStepLeftOutGoesWholeWithTheScreenAfterItsPauseAndCountsOnce() {
+        val paused = Redacted.kestrel("The task was paused; this is the screen now.")
+        fun built(): Conversation {
+            val observations = mutableListOf(observe(1, page(0)))
+            val conversation = conversation(observations[0])
+            conversation.add(skillStep(1, "Skill \"Trip plans\": " + "Ask before booking anything. ".repeat(70)))
+            observations += observe(2, page(1), observations.last())
+            conversation.addObservation(1, paused, observations.last())
+            for (step in 2..6) {
+                observations += observe(step + 1, page(step), observations.last())
+                conversation.add(tapStep(step, observations.last()))
+            }
+            return conversation
+        }
+
+        val lefts = (50..60).map { percent ->
+            val conversation = built()
+            val fixed = conversation.fixedTokens
+            val tokens = RequestTokens.of(request(conversation, 7))
+            val texts = texts(request(conversation, 7, HistoryBudget(fixed + (tokens - fixed) * percent / 100, null, fixed)))
+            val left = conversation.leftOutSteps
+            assertEquals("$percent", (1..left.size).toList(), left)
+            assertEquals("$percent", emptyList<Int>(), left.filter { it in conversation.shrunkSteps })
+            if (left.isNotEmpty()) {
+                assertFalse("$percent", texts.any { paused.text in it || "Screen after the pause" in it })
+                assertEquals("(${left.size} earlier steps left out.)", texts[2])
+            }
+            left
+        }
+
+        assertTrue("$lefts", listOf(1) in lefts)
     }
 
     // The count that the budget used before plan 9A moved it, written out on its own: each text by spec 11.3's count, a

@@ -151,8 +151,11 @@ class Conversation(
      */
     val shrunkSteps: List<Int> get() = entries.filter { it.state == State.SHRUNK }.map { it.number }.distinct()
 
-    /** How many earlier steps the requests leave out, which a compaction's last stage left out whole (spec 11.2). */
-    val leftOutSteps: Int get() = entries.count { it.state == State.LEFT_OUT }
+    /**
+     * The earlier steps that the requests leave out, which a compaction's last stage left out whole, each once and in their
+     * order (spec 11.2); the transcript's `RequestSent` counts them.
+     */
+    val leftOutSteps: List<Int> get() = entries.filter { it.state == State.LEFT_OUT }.map { it.number }.distinct()
 
     fun add(step: Step) {
         unconfirmed = null
@@ -294,11 +297,14 @@ class Conversation(
         shrink(Kind.SCREEN, budget.lowWater(Stage.SCREENS))
         if (total > budget.lowWater(Stage.SCREENS)) shrink(Kind.FACT, budget.lowWater(Stage.FACTS))
         if (total > budget.lowWater(Stage.FACTS)) {
-            // The first observation stays as the run's start; the oldest steps after it go whole.
-            for (index in 1 until entries.size) {
+            // The first observation stays as the run's start; the oldest steps after it go whole: a step's entries together,
+            // with the screen after a pause that came with it, and none while one of them is protected. Messages stay.
+            val steps = (1 until entries.size)
+                .filter { entries[it].kind != Kind.MESSAGE && entries[it].state != State.LEFT_OUT }
+                .groupBy { entries[it].number }
+            for (step in steps.values) {
                 if (total <= budget.lowWater(Stage.STEPS)) break
-                val entry = entries[index]
-                if (entry.kind != Kind.MESSAGE && index !in kept && entry.state != State.LEFT_OUT) change(index, State.LEFT_OUT)
+                if (step.none { it in kept }) step.forEach { change(it, State.LEFT_OUT) }
             }
         }
         if (signedThinking) for (index in 0..last) entries[index].reply = entries[index].reply?.let(::withoutSignedThinking)
@@ -320,7 +326,7 @@ class Conversation(
 
     private fun leftOutTokens(): Int = leftOutLine()?.let(RequestTokens::of) ?: 0
 
-    private fun leftOutLine(): ChatMessage? = leftOutSteps.takeIf { it > 0 }?.let { user("($it earlier steps left out.)") }
+    private fun leftOutLine(): ChatMessage? = leftOutSteps.size.takeIf { it > 0 }?.let { user("($it earlier steps left out.)") }
 
     private fun messages(): Pair<List<ChatMessage>, Int> {
         val messages = mutableListOf<ChatMessage>(taskMessage)
@@ -374,7 +380,7 @@ class Conversation(
 
     private fun user(text: String) = ChatMessage.User(listOf(Part.Text(text)))
 
-    override fun toString(): String = "Conversation(steps=${entries.size - 1}, leftOut=$leftOutSteps, growsOnly=$growing)"
+    override fun toString(): String = "Conversation(steps=${entries.size - 1}, leftOut=${leftOutSteps.size}, growsOnly=$growing)"
 
     companion object {
         /** Both roles' limit; the limit includes reasoning on most styles, and unused tokens cost nothing (D3). */
