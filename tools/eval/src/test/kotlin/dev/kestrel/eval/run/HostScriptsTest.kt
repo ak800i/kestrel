@@ -9,7 +9,8 @@ import java.nio.file.Files
 import kotlin.time.Duration.Companion.seconds
 
 class HostScriptsTest {
-    @get:Rule val folder = TemporaryFolder()
+    @get:Rule
+    val folder = TemporaryFolder()
 
     @Test
     fun runsThePowerShellScriptWithItsArgumentsAndReturnsItsStatus() {

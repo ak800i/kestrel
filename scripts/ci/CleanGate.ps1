@@ -1,0 +1,45 @@
+function Get-CleanGate([string]$Gate) {
+    $pins = @{
+        '9a-reproduce' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
+        '9a-rehearse' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
+        '9a-counts' = 'bc1df2490d29ae592696b3248fc9e52e7c6a3c3a'
+        '9a-memory' = '2e4d38f3e477ba9b6d61fb40ef53bc91a48b9c82'
+        '9a-progress' = 'b920a4d3e0e8336249120e49c2afe4a5fc62e44e'
+        '9a-suite' = 'b920a4d3e0e8336249120e49c2afe4a5fc62e44e'
+        '9a-datatools' = '99c37683db13998a1d5946b315d03dac3d49bafa'
+    }
+    if (-not $pins.ContainsKey($Gate)) { throw "Unknown clean gate: $Gate." }
+    $pins[$Gate]
+}
+
+function Assert-CleanConnectedReport([string]$Reports, [string[]]$Expected) {
+    if (-not $Expected) { throw 'No pinned test cases found.' }
+    $passed = @(foreach ($file in Get-ChildItem -LiteralPath $Reports -Recurse -Filter 'TEST-*.xml' -File) {
+            $xml = [xml](Get-Content -LiteralPath $file.FullName -Raw)
+            foreach ($case in $xml.SelectNodes('//testcase[@classname="dev.kestrel.datatools.DataToolsTest"]')) {
+                if ($case.SelectSingleNode('error|failure|skipped')) { throw "Did not pass: $($case.name)." }
+                $case.GetAttribute('name')
+            }
+        })
+    foreach ($case in $Expected) {
+        if (@($passed -ceq $case).Count -ne 1) { throw "Missing or duplicated pinned case $case." }
+    }
+    if ($passed.Count -ne $Expected.Count) { throw 'The connected report contains extra cases.' }
+    $passed.Count
+}
+
+# A planned red still has to reach the fail call at the first set_alarm (script step 15).
+# It is not proof of which fact was missing: that requires the matching request/observation.
+function Assert-CleanRunLines([string[]]$Lines, [switch]$ExpectedRed, [int]$Code) {
+    if ($Code -ne [int]$ExpectedRed.IsPresent -or $Lines.Count -ne 3) { throw "Unexpected run lines or exit status: count=$($Lines.Count) exit=$Code." }
+    for ($i = 0; $i -lt 3; $i++) {
+        $line = $Lines[$i]
+        $fields = if ($ExpectedRed) { 'result=fail', 'end=FAILED_BY_MODEL', 'steps=15' } else { 'result=pass', 'end=FINISHED', 'reason=ok' }
+        $words = ($line -split '\s+')
+        if ($words -cnotcontains 'task=meetings-alarms' -or $words -cnotcontains "run=$($i + 1)" -or
+            @($fields | Where-Object { $words -cnotcontains $_ }).Count -or
+            ($ExpectedRed -and $words -cnotcontains 'reason=end' -and $words -cnotcontains 'reason=check')) {
+            throw "Unexpected run lines for meetings-alarms run $($i + 1)."
+        }
+    }
+}

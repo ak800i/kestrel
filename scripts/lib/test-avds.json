@@ -2,7 +2,7 @@
   "image": "system-images;android-37.0;google_apis_playstore;x86_64",
   "profile": "pixel_8",
   "emulator": { "revision": "37.2.13", "build": "16740729" },
-  "hardware": { "cpus": 6, "ramMB": 4096, "keyboard": "yes", "dataPartition": "16G" },
+  "hardware": { "cpus": 6, "ramMB": 4096, "keyboard": "yes", "dataPartition": "16G", "sdCard": "512M" },
   "launch": { "gpu": "swiftshader", "crashReportMode": "disabled", "coldStartOptions": ["-no-snapshot-load", "-no-snapshot-save"] },
   "avds": [
     { "name": "kestrel-api37", "role": "owner", "port": null, "disposable": false, "locks": ["emulator-kestrel-api37.lock", "emulator.lock"] },

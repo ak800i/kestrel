@@ -1,0 +1,122 @@
+# One ephemeral hosted VM, one clean twin, one pinned gate. No free-form device, Gradle task or eval argument.
+#Requires -Version 7.3
+param([Parameter(Mandatory)][string]$Gate, [Parameter(Mandatory)][string]$Evidence)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/CleanGate.ps1"
+. "$PSScriptRoot/../lib/Kestrel.ps1"
+. "$PSScriptRoot/../lib/Session.ps1"
+. "$PSScriptRoot/../lib/DeviceGuard.ps1"
+. "$PSScriptRoot/../lib/Repository.ps1"
+
+function Invoke-GateScript([string]$Name, [string[]]$Arguments) {
+    & pwsh -NoProfile -File (Join-Path $scripts $Name) @Arguments | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "$Name failed with exit $LASTEXITCODE." }
+}
+
+function Assert-GateDevice {
+    if ((Find-EmulatorOnPort $avd.Port) -cne $avd.Name) { throw 'The console no longer identifies the clean twin.' }
+    Assert-TestDevice -Serial $serial -Needs clean
+    if ((Get-AcceptedTestAvd -Serial $serial).Name -cne $avd.Name) { throw 'The Android device is not the clean twin.' }
+    Assert-CleanAvd -Serial $serial
+}
+
+if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Linux') { throw 'This gate needs a fresh GitHub-hosted Linux runner.' }
+Assert-DeviceHost -Operation 'Hosted clean gate'
+$pin = Get-CleanGate $Gate
+$root = Get-RepositoryRoot
+$scripts = (Get-Item (Join-Path $PSScriptRoot '..')).FullName
+$tooling = & git -C $env:GITHUB_WORKSPACE rev-parse HEAD
+$actual = & git -C $root rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $actual -cne $pin -or $tooling -cne $env:GITHUB_SHA) { throw 'Unexpected payload or tooling commit.' }
+$adapter = 'tools/eval/src/main/kotlin/dev/kestrel/eval/run/HostScripts.kt'
+$changed = @(& git -C $root status --porcelain --untracked-files=all)
+if ($LASTEXITCODE -or $changed.Count -ne 1 -or $changed[0] -cne " M $adapter") { throw 'The historical checkout must differ only in its host script adapter.' }
+"payload=$pin`ntooling=$tooling`nadapter=$((Get-FileHash (Join-Path $root $adapter)).Hash)" | Set-Content (Join-Path $Evidence 'provenance.txt')
+Use-KestrelToolchain
+$clean = @(Get-SharedTestAvds | Where-Object Role -CEQ clean)
+if ($clean.Count -ne 1 -or -not $clean[0].Port) { throw 'The registry must name one shared clean AVD with a fixed port.' }
+$avd = $clean[0]
+$serial = "emulator-$($avd.Port)"
+$adb = Get-Adb
+$devices = @(& $adb devices)
+if ($LASTEXITCODE -ne 0 -or @($devices | Where-Object { $_.Trim() -and $_ -notmatch '^List of devices attached\s*$' }).Count) { throw 'The runner must start with no attached devices.' }
+if (Test-Path (Join-Path (Get-AvdHome) "$($avd.Name).avd")) { throw 'The runner already has the clean AVD; refusing to reuse its data.' }
+New-Item -ItemType Directory -Force -Path (Get-AvdHome) | Out-Null
+$locks = Join-Path $root '.superpowers/sdd'
+if (-not (Enter-AvdLock $avd.Name $locks "Actions $env:GITHUB_RUN_ID")) { throw 'The clean twin is locked.' }
+$gradleLock = Join-Path $locks 'gradle.lock'
+$held = $false
+$started = $false
+try {
+    $held = Enter-EmulatorLock $gradleLock "Actions $env:GITHUB_RUN_ID"
+    if (-not $held) { throw 'Another heavy job holds gradle.lock.' }
+    Invoke-GateScript 'create-avd.ps1' @('-Name', $avd.Name, '-LockHeld')
+    $startLines = @(& pwsh -NoProfile -File (Join-Path $scripts 'start-emulator.ps1') -Avd $avd.Name)
+    $startedSerials = @($startLines -cmatch '^emulator-\d+$')
+    if ($LASTEXITCODE -ne 0 -or $startedSerials.Count -ne 1 -or $startedSerials[0] -cne $serial) { throw 'The start script did not return the registered clean serial.' }
+    $serial = $startedSerials[0]
+    $started = $true
+    Assert-GateDevice
+    Invoke-GateScript 'cold-boot.ps1' @('-Serial', $serial)
+    Assert-GateDevice
+    $setup = Read-EmulatorSetup $serial
+    $problem = Get-EmulatorSetupProblem $setup $serial $avd.Name
+    if ($problem) { throw $problem }
+    $setup | ConvertTo-Json | Set-Content (Join-Path $Evidence 'guest.json')
+    $installCode = Invoke-WatchedRun -Script (Join-Path $scripts 'install.ps1') -Parameters @{ Serial = $serial } -Serial $serial
+    if ($installCode -ne 0) { throw "The watched install failed with exit $installCode." }
+    $apk = Join-Path $root 'app/build/outputs/apk/debug/app-debug.apk'
+    $stamp = & unzip -p $apk assets/build/commit.txt
+    if ($LASTEXITCODE -or $stamp -cne "$pin 0") { throw "APK built from another commit or a dirty worktree: $stamp." }
+    if ($Gate -ceq '9a-datatools') {
+        Invoke-GateScript 'connected-test.ps1' @('-Serial', $serial, ':core:datatools:connectedDebugAndroidTest', '-Pandroid.testInstrumentationRunnerArguments.class=dev.kestrel.datatools.DataToolsTest')
+        $tests = Get-Content -LiteralPath (Join-Path $root 'core/datatools/src/androidTest/kotlin/dev/kestrel/datatools/DataToolsTest.kt') -Raw
+        $cases = @([regex]::Matches($tests, '(?m)^\s*@Test\s+fun\s+(\w+)\(') | ForEach-Object { $_.Groups[1].Value })
+        $passed = Assert-CleanConnectedReport (Join-Path $root 'core/datatools/build/outputs/androidTest-results') $cases
+        Assert-GateDevice
+        $left = Invoke-SettingsCommand -Serial $serial -Command "content query --uri content://com.android.calendar/calendars --projection _id --where `"account_name='kestrel-test'`""
+        if ("$left".Trim() -cne 'No result found.') { throw 'Could not confirm an empty fixture calendar account.' }
+        "passed=$passed`nfixtureCalendarsLeft=0" | Set-Content (Join-Path $Evidence 'connected.txt')
+    } else {
+        $calendar = @(& $adb -s $serial shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR)
+        if ($LASTEXITCODE -or -not ($calendar -match '^[\w.]+/[\w.]+$')) { throw 'No calendar activity resolved on the twin.' }
+        $calendar | Set-Content (Join-Path $Evidence 'calendar.txt')
+        $runs = Join-Path $Evidence 'runs.txt'
+        switch ($Gate) {
+            '9a-rehearse' {
+                $rehearsal = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') rehearse --device $serial --tasks meetings-alarms | Tee-Object -FilePath (Join-Path $Evidence 'rehearsal.log'))
+                $records = @($rehearsal -match '^rehearse=meetings-alarms result=pass reason=\S+$')
+                if ($LASTEXITCODE -or $records.Count -ne 1) { throw 'The rehearsal did not pass and restore its fixtures.' }
+                $records | Set-Content $runs
+            }
+            '9a-suite' {
+                Invoke-GateScript 'eval.ps1' @('suite', '--device', $serial, '--tasks', 'meetings-alarms', '--multi-turn', '--runs', '3')
+                $series = @(Get-ChildItem (Join-Path $root 'eval-results') -Recurse -File -Filter 'runs.txt')
+                if ($series.Count -ne 1) { throw 'The clean suite wrote no unique runs.txt.' }
+                Copy-Item $series[0].FullName $runs
+                Assert-CleanRunLines (Get-Content $runs) -Code 0
+            }
+            default {
+                & pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') run --device $serial --task meetings-alarms --runs 3 --results $runs | Out-Host
+                $code = $LASTEXITCODE
+                if ($code -eq 20) { throw 'STALLED: inspect the watchdog evidence before another run.' }
+                Assert-CleanRunLines (Get-Content $runs) -ExpectedRed:($Gate -in '9a-counts', '9a-reproduce') -Code $code
+            }
+        }
+    }
+} finally {
+    try {
+        if ($started) {
+            try {
+                Assert-GateDevice
+                & $adb -s $serial logcat -d -v threadtime -s AndroidRuntime:E TestRunner:I ActivityTaskManager:W | Set-Content (Join-Path $Evidence 'logcat.txt')
+                if ($LASTEXITCODE) { throw 'The clean device logcat could not be collected.' }
+            } finally {
+                if ((Find-EmulatorOnPort $avd.Port) -ceq $avd.Name) { Invoke-GateScript 'stop-emulator.ps1' @('-Serial', $serial) }
+            }
+        }
+    } finally {
+        if ($held) { Remove-Item -LiteralPath $gradleLock }
+        Exit-AvdLock $avd.Name $locks
+    }
+}

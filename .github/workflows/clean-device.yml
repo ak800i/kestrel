@@ -28,6 +28,9 @@ jobs:
             nproc
             grep -E '^(MemTotal|MemAvailable|SwapTotal):' /proc/meminfo
             df -h "$RUNNER_TEMP"
+            uname -sr
+            echo "ImageVersion=$ImageVersion"
+            cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max
             stat -c '%n %F %a' /dev/kvm
             python3 -c 'import fcntl; f=open("/dev/kvm","r+b",buffering=0); version=fcntl.ioctl(f,0xae00); print(f"KVM API {version}"); assert version == 12'
           } | tee "$RUNNER_TEMP/clean-evidence/host.txt"
@@ -45,6 +48,84 @@ jobs:
           $rows = @($packages | Where-Object { ($_ -split '\|')[0].Trim() -ceq $TestAvdRegistry.image })
           if (-not $rows) { throw "Required image $($TestAvdRegistry.image) is unavailable." }
           $rows | Tee-Object -FilePath $report -Append
+      - name: Resolve the immutable payload
+        if: inputs.gate != 'preflight'
+        id: target
+        env:
+          GATE: ${{ inputs.gate }}
+        shell: pwsh
+        run: |
+          . ./scripts/ci/CleanGate.ps1
+          "pin=$(Get-CleanGate $env:GATE)" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v7
+        if: inputs.gate != 'preflight'
+        with:
+          ref: ${{ steps.target.outputs.pin }}
+          path: build/payload
+          persist-credentials: false
+      - name: Stage host scripts separately from the pinned app and tests
+        if: inputs.gate != 'preflight'
+        shell: bash
+        run: |
+          payload=build/payload
+          adapter=tools/eval/src/main/kotlin/dev/kestrel/eval/run/HostScripts.kt
+          mkdir -p "$payload/build/clean-host"
+          cp -a scripts "$payload/build/clean-host/"
+          # All five payloads share this original adapter; do not overwrite another revision's behavior.
+          test "$(git -C "$payload" rev-parse "HEAD:$adapter")" = 2ace9c4c3220e09aa6f4587b1299827ac2f5fdd4
+          cp "$adapter" "$payload/$adapter"
+          printf '\n/.superpowers/sdd/*.lock\n' >> "$payload/.git/info/exclude"
+          # The installed host adapter is the only permitted tracked change. The APK embeds its original <pin> 0.
+          diff -u "$adapter" "$payload/$adapter"
+      - name: Provision the registered emulator without replacing the runner's installed one
+        if: inputs.gate != 'preflight'
+        shell: bash
+        run: |
+          sdk="$RUNNER_TEMP/clean-sdk"
+          mkdir "$sdk"
+          for component in cmdline-tools platform-tools platforms build-tools ndk cmake licenses; do
+            test -d "$ANDROID_HOME/$component"
+            ln -s "$ANDROID_HOME/$component" "$sdk/$component"
+          done
+          registry=scripts/lib/test-avds.json
+          build=$(jq -er '.emulator.build' "$registry")
+          rev=$(jq -er '.emulator.revision' "$registry")
+          if grep -Fqx "Pkg.Revision=$rev" "$ANDROID_HOME/emulator/source.properties"; then
+            ln -s "$ANDROID_HOME/emulator" "$sdk/emulator"
+          else
+            curl --fail --location --show-error --silent "https://dl.google.com/android/repository/emulator-linux_x64-$build.zip" -o "$RUNNER_TEMP/emulator.zip"
+            sha256sum "$RUNNER_TEMP/emulator.zip" > "$RUNNER_TEMP/clean-evidence/archive.sha256"
+            unzip -q "$RUNNER_TEMP/emulator.zip" -d "$sdk"
+            rm "$RUNNER_TEMP/emulator.zip"
+          fi
+          "$sdk/emulator/emulator" -version | tee "$RUNNER_TEMP/clean-evidence/emulator-version.txt"
+          grep -Fq "$build" "$RUNNER_TEMP/clean-evidence/emulator-version.txt"
+          "$sdk/emulator/emulator" -accel-check | tee "$RUNNER_TEMP/clean-evidence/acceleration.txt"
+          grep -iE 'KVM.*usable' "$RUNNER_TEMP/clean-evidence/acceleration.txt"
+          echo 'KESTREL_CLEAN_KVM=verified' >> "$GITHUB_ENV"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+      - name: Run the guarded historical clean gate
+        if: inputs.gate != 'preflight'
+        shell: pwsh
+        env:
+          GATE: ${{ inputs.gate }}
+          ANDROID_AVD_HOME: ${{ runner.temp }}/clean-avds
+        run: |
+          ./build/payload/build/clean-host/scripts/ci/Invoke-CleanGate.ps1 -Gate $env:GATE -Evidence "$env:RUNNER_TEMP/clean-evidence"
+      - name: Preserve device reports and watchdog evidence
+        if: always() && inputs.gate != 'preflight'
+        shell: bash
+        run: |
+          payload=build/payload
+          out="$RUNNER_TEMP/clean-evidence"
+          if test -d "$payload/build/clean-host/run-logs"; then cp -a "$payload/build/clean-host/run-logs" "$out/"; fi
+          for reports in "$payload/core/datatools/build/outputs/androidTest-results" "$payload/core/datatools/build/reports/androidTests"; do
+            if test -d "$reports"; then cp -a "$reports" "$out/"; fi
+          done
+      - name: Stop the build daemons
+        if: always()
+        shell: pwsh
+        run: ./scripts/gradle.ps1 --stop
       - name: Upload clean-run evidence
         if: always()
         uses: actions/upload-artifact@v7

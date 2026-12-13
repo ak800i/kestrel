@@ -51,7 +51,7 @@ $avdDir = Join-Path $avdHome "$name.avd"
 $config = Join-Path $avdDir 'config.ini'
 $new = -not (Test-Path $avdDir)
 if ($new) {
-    New-KestrelImageAvd -Name $name -Extra '--sdcard', '512M'
+    New-KestrelImageAvd -Name $name -Extra '--sdcard', $TestAvdRegistry.hardware.sdCard
 } else {
     Write-Host "$name already exists in $avdHome"
 }

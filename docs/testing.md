@@ -68,37 +68,15 @@ Every long script takes `-WatchIntervalMinutes`, 10 by default and 10 to 15 for 
 Linux supports builds, file-only eval commands (`list`, `results`, `savings`, and `compare` without a device), and non-device script verification. `offers --device` reads a device hook and is not file-only.
 
 The hosted preflight is dispatched with `gh workflow run ci.yml --ref <branch> -f clean_device=preflight`. Download `clean-device-preflight-1` with `gh run download <run-id>` to see the actual KVM API, host capacity, emulator revision and image availability. A successful preflight is **not** a device-suite result.
+
+The `9a-*` dispatch choices are closed gates, not free-form eval commands. Each checks out its exact payload, stages the newer PowerShell host scripts under that checkout's ignored `build/clean-host/`, and changes only `:tools:eval`'s process adapter to launch those scripts in `pwsh`. It refuses any other tracked change and checks the APK's embedded `<payload commit> 0`, not just the branch name. The app, instrumented tests, task catalogue, script fixtures, verdicts and model code all come from the payload. Separate VMs run the expected-red reproduction and its rehearsal. A red at another step, a skip, an aborted run or an empty report is not a successful reproduction.
 The initial cloud host checked on 12 December 2026 has no `/dev/kvm`, only 2 CPUs and
 7.5 GiB RAM without swap. No emulator or owner device was started. A software-only
 emulator would not validate the timing or safety of the device suites.
 
-The remaining Windows mechanisms are the watchdog's job objects, console-only owner
-output, WMI-detached emulator starts, CIM process/listener readings and measured
-Windows capacity counters. So the scripts reach emulators and devices only from a device host, which one function
-decides: `Test-DeviceHost` in `scripts\lib\Host.ps1`, today Windows alone. On any other host every device script refuses
-at its entry with one message, `Assert-DeviceHost`, before it reads the toolchain or a device: each short device script
-(`Get-ShortDeviceScripts`) right before `Use-KestrelToolchain`, and each long one in the first line of its watched run
-(`Invoke-WatchedRun`). The native readings and starts behind them (`Read-HostMemory`, `Read-HostCapacity`,
-`Get-RunningEmulatorAvds`, `Start-WatchedRun` and `Start-DetachedProcess`) refuse in the same words, so no part of the
-lifecycle bypasses the watchdog, assumes free capacity, or substitutes an ordinary child process for a detached
-emulator. Two things stay usable there because they reach no device: `scripts\hook.ps1 ... -PrintCall`, which only
-prints the hook's call, and `scripts\gradle.ps1`, whose guard waits for room beside emulators only on a device host, and
-which still refuses every device task by itself. Windows named-mutex contention, release and abandonment are also
-exercised by the portable test harness on Linux, but that alone does not prove an entire device run safe. The tests of
-a whole device script run it from a copy of the library that counts as a device host (`Set-FakeDeviceHost` in
-`scripts\tests\ScriptLibrary.ps1`), against fakes of its devices and of the host's room.
+`Test-DeviceHost` in `scripts/lib/Host.ps1` admits Windows or the opted-in, GitHub-hosted Linux job after it verifies KVM. Other hosts refuse before reaching adb. Short device entries are recognized when they load the library; long ones enter `Invoke-WatchedRun`. `hook.ps1 -PrintCall` still needs no device. Ordinary Gradle builds count running emulators even on Linux; the capacity decision and thresholds do not depend on the host OS.
 
-The device port is planned in [the cloud device suites plan](superpowers/plans/2026-12-12-cloud-device-suites.md): a
-dispatch-only workflow on a GitHub-hosted `ubuntu-24.04` runner, which has `/dev/kvm` once a udev rule opens it, with the
-emulator started by `reactivecircus/android-emulator-runner`. A standard runner of a public repository has 4 CPUs and
-16 GB, not the 6 guest CPUs that the test AVDs use, so the plan measures whether each suite is reliable there (3, 4 and 6
-CPUs, repeated) before any result counts, and records the outcome as a named host class of one AVD rule, shared with
-`scripts\lib\test-avds.json`, never as an inferred value. It ports the native mechanisms behind their existing
-functions, proves bounded cancellation and parent-death cleanup without an unsynced emulator stop, and retains all
-current health, capacity and data guards before any device job is enabled. Only a clean AVD, the equivalent of
-`kestrel-api37b`, runs there: x86_64 API 37, SwiftShader, disabled crash reporting and cold starts without snapshots;
-the suites come from [the existing clean/owner registry](#the-test-avds), not a new list. KVM alone is not sufficient,
-nothing of it is implemented before release 1.2.1, and this change adds no device workflow.
+The [implementation plan](superpowers/plans/2026-12-13-cloud-clean-avd.md) uses the hosted KVM permission rule, but not a second emulator launcher. The scripts own the AVD from creation through synced close. The job starts with no attached devices, takes the twin and Gradle locks, verifies both the console name and Android's identity, and only then collects clean-device evidence. Guest settings come from `scripts/lib/test-avds.json`, including six guest CPUs; host measurements belong beside the result, not in an alternate AVD configuration.
 
 The owner's `kestrel-api37`, live provider/evaluation runs, A71 USB sessions, local
 keys and private corpus, and release device steps stay on the owner's PC. No cloud
