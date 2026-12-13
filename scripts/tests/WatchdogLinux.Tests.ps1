@@ -103,6 +103,34 @@ with socket.socket() as sock:
         } finally { Stop-Fixture $process }
     }
 
+    It 'does not credit the full anonymous resident set of a process whose fork still owns the same pages' {
+        $fixture = Join-Path $TestDrive 'shared-pages.py'
+        [IO.File]::WriteAllText($fixture, @'
+import os, sys, time
+pages = bytearray(32 * 1024 * 1024)
+for offset in range(0, len(pages), 4096):
+    pages[offset] = 1
+child = os.fork()
+if child:
+    with open(sys.argv[1], "w") as out:
+        out.write(str(child))
+    os.waitpid(child, 0)
+else:
+    until = time.monotonic() + 15
+    while not os.path.exists(sys.argv[1] + ".done") and time.monotonic() < until:
+        time.sleep(0.05)
+'@)
+        $parent = Start-Fixture $python @($fixture, $record)
+        try {
+            $child = [int](Wait-FixtureFile $record $parent)
+            (Get-LinuxProcessRoom $child).WorkingSetSize | Should -BeLessThan 16MB
+        } finally {
+            [IO.File]::WriteAllText("$record.done", 'release')
+            $null = $parent.WaitForExit(3000)
+            Stop-Fixture $parent
+        }
+    }
+
     It 'preserves status, native stderr, literal arguments and notices without logging console-only text' {
         $script = New-FixtureScript @'
 param($Library, $Word)
@@ -173,6 +201,43 @@ try {
         [IO.File]::ReadAllText("$record.restored") | Should -Be 'yes'
         [IO.File]::ReadAllText($run.Evidence) | Should -Match "it ended sleep \($id\).*the run ended by itself"
         Test-LiveFixture $id | Should -BeFalse
+    }
+
+    It 'never signals or records a process that no longer has the stalled leaf identity' {
+        $script = New-FixtureScript @'
+param($Record)
+$leaf = [Diagnostics.Process]::Start('/bin/sleep', '40')
+[IO.File]::WriteAllText($Record, "$($leaf.Id)")
+try { Start-Sleep -Seconds 40 } finally { $leaf.Kill(); $leaf.WaitForExit() }
+'@
+        $run = Start-WatchedRun $script @{ Record = $record } $logs $timing
+        $id = [int](Wait-FixtureFile $record $run.Process)
+        try {
+            $leaf = Get-WatchRunTree $run | Where-Object ProcessId -eq $id
+            $leaf.StartTicks--
+            Stop-WatchProcess $leaf | Should -BeNullOrEmpty
+            Test-LiveFixture $id | Should -BeTrue
+        } finally {
+            Request-WatchedStop $run 'fixture complete'
+            $null = $run.Process.WaitForExit(5000)
+        }
+    }
+
+    It 'does not report completed restores when the worker dies while restoring' {
+        $script = New-FixtureScript @'
+param($Record)
+[IO.File]::WriteAllText($Record, 'ready')
+try { Start-Sleep -Seconds 45 }
+finally { [Environment]::Exit(0) }
+'@
+        $run = Start-WatchedRun $script @{ Record = $record } $logs $timing
+        $null = Wait-FixtureFile $record $run.Process
+        $result = Watch-Run $run -Timing $timing -Probes $probes -Echo { }
+        $result.ExitCode | Should -Be 20
+        $run.Process.ExitCode | Should -Not -Be 0
+        $evidence = [IO.File]::ReadAllText($run.Evidence)
+        $evidence | Should -Match 'worker ended without completing its runspace'
+        $evidence | Should -Not -Match 'so its finally blocks ran'
     }
 
     It 'force-cleans adopted descendants but leaves the explicitly detached session and its output independent' {

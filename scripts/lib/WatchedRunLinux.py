@@ -119,7 +119,7 @@ def supervise(parent, grace, argv):
                             if result.si_code == os.CLD_EXITED and (folder / "released").exists():
                                 released = True
                                 return worker.wait()
-                            return result.si_status if result.si_code == os.CLD_EXITED else 128 + result.si_status
+                            return (result.si_status or 1) if result.si_code == os.CLD_EXITED else 128 + result.si_status
                         if fd == owner.fileno():
                             poll.unregister(owner)
                             orphan_deadline = time.monotonic() + grace

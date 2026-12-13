@@ -1,5 +1,6 @@
 """Linux process readings for the watchdog and emulator capacity checks. Output is JSON, not ps text."""
 
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -42,17 +43,30 @@ def processes():
 
 
 def process_room(pid):
-    # Only count anonymous resident pages and swap, not mappings shared with the host's other processes.
-    sizes = {}
+    # Private anonymous RSS is a lower bound on what closing this process returns to MemAvailable.
+    # RssAnon alone includes COW pages still used by a fork. Per mapping, subtract all non-anonymous
+    # resident pages from the exclusive pages, and count only VM_ACCOUNT ("ac") private reservations
+    # for commit headroom. Neither file cache nor an uncharged/disjoint shared mapping is extra room.
+    resident = committed = 0
+    private = False
     try:
-        for line in (PROC / str(pid) / "status").read_bytes().splitlines():
-            key, _, value = line.partition(b":")
-            if key in (b"RssAnon", b"VmSwap"):
-                sizes[key] = int(value.split()[0]) * 1024
+        with (PROC / str(pid) / "smaps").open("rb") as mappings:
+            for line in mappings:
+                if re.match(rb"^[0-9a-f]+-[0-9a-f]+ ", line):
+                    private = line.split(None, 2)[1].endswith(b"p")
+                    sizes = {}
+                elif private:
+                    key, _, value = line.partition(b":")
+                    if key in (b"Size", b"Rss", b"Anonymous", b"Private_Clean", b"Private_Dirty"):
+                        sizes[key] = int(value.split()[0])
+                    elif key == b"VmFlags":
+                        exclusive = sizes[b"Private_Clean"] + sizes[b"Private_Dirty"]
+                        resident += max(0, exclusive - (sizes[b"Rss"] - sizes[b"Anonymous"]))
+                        if b"ac" in value.split():
+                            committed += sizes[b"Size"]
     except UNREADABLE:
-        pass
-    rss = sizes.get(b"RssAnon", 0)
-    return {"WorkingSetSize": rss, "PrivatePageCount": rss + sizes.get(b"VmSwap", 0)}
+        resident = committed = 0
+    return {"WorkingSetSize": resident * 1024, "PrivatePageCount": committed * 1024}
 
 
 def qemus():
@@ -156,23 +170,50 @@ def owned_tree(root, folder):
     for row in rows.values():
         children.setdefault(row["ParentProcessId"], []).append(row)
     tree = [rows[root]]
+    visited = {root}
     for row in tree:
         for child in children.get(row["ProcessId"], []):
-            if not (folder / f"detached-{identity(child)}").exists():
+            if (child["ProcessId"] not in visited and child["StartTicks"] >= row["StartTicks"]
+                    and not (folder / f"detached-{identity(child)}").exists()):
                 tree.append(child)
+                visited.add(child["ProcessId"])
     return tree
 
 
 def end_leaf(root, folder, pid, start):
-    # Pin the target before checking its membership and birth time, so PID reuse cannot redirect the signal.
+    # A process-table snapshot is for display, not authority to signal. Pin every link from
+    # the leaf to our still-live supervisor, so even a reused intermediate PID cannot join
+    # a foreign process to this tree. Only the pinned leaf descriptor receives a signal.
     try:
-        with os.fdopen(os.pidfd_open(pid), "rb", buffering=0) as handle:
-            if any(row["ProcessId"] == pid and row["StartTicks"] == start for row in owned_tree(root, folder)[1:]):
-                signal.pidfd_send_signal(handle.fileno(), signal.SIGKILL)
-                if not select.select([handle], [], [], 10)[0]:
-                    raise RuntimeError("The kernel did not end the watched call.")
+        with ExitStack() as handles:
+            chain = select.poll()
+            seen = set()
+            current = pid
+            while current > 1 and current not in seen:
+                seen.add(current)
+                fd = os.pidfd_open(current)
+                handles.callback(os.close, fd)
+                chain.register(fd, select.POLLIN)
+                row = dict(process_stat(PROC / str(current) / "stat"), ProcessId=current)
+                if current == pid:
+                    leaf = fd
+                    if row["StartTicks"] != start:
+                        return False
+                if (folder / f"detached-{identity(row)}").exists():
+                    return False
+                if current == root:
+                    if len(seen) < 3 or not (folder / f"supervisor-{identity(row)}").exists() or chain.poll(0):
+                        return False
+                    signal.pidfd_send_signal(leaf, signal.SIGKILL)
+                    ended = select.poll()
+                    ended.register(leaf, select.POLLIN)
+                    if not ended.poll(10000):
+                        raise RuntimeError("The kernel did not end the watched call.")
+                    return True
+                current = row["ParentProcessId"]
     except GONE:
         pass
+    return False
 
 
 if __name__ == "__main__":
@@ -188,7 +229,7 @@ if __name__ == "__main__":
         for record in owned_tree(int(sys.argv[2]), Path(sys.argv[3])):
             print(json.dumps(record))
     elif operation == "end-leaf":
-        end_leaf(int(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]))
+        print(json.dumps(end_leaf(int(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]))))
     elif operation == "end-worker-group":
         worker = int(sys.argv[2])
         if worker <= 1 or os.getppid() != worker or os.getsid(worker) != worker or os.getpgid(worker) != worker:
