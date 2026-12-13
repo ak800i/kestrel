@@ -151,7 +151,8 @@ enum class PinContext(val wire: String) {
  * reads back without them. A run whose answer names its command's context ([pinContext]; plan 8I, Task 4) writes it as
  * `context=<word>` after the counts. A run whose answer names the kind of the provider's error ([ERROR]; plan 8I's fix
  * round), as a run that ended `end=PROVIDER`, writes `error=<kind>` right after `end=`, and a failed run whose check failed
- * names it ([failed]) as `failed=<word>` right before `reason=`.
+ * names it ([failed]) as `failed=<word>` right before `reason=`. A run whose answer counts its model switches ([switches];
+ * plan 9A, Task 4) writes `switches=<n>` right after `steps=`; a line from before them reads back without them.
  */
 data class RunLine(
     val task: String,
@@ -180,6 +181,9 @@ data class RunLine(
     /** The context that Kestrel's pin of the run's commands named, or null when the answer names none. */
     val pinContext: PinContext? get() = PinContext.of(answer)
 
+    /** The run's model switches (plan 9A, Task 4), or null when its answer counts none. */
+    val switches: Int? get() = answer?.get(SWITCHES)?.toIntOrNull()
+
     /**
      * The run's AI Credits as its line writes them: [credits], else its answer's by [ModelSpend.credits], the sum over its
      * models, else `0.00`; `unknown` when they could not be read.
@@ -189,7 +193,7 @@ data class RunLine(
     fun text(): String {
         fun field(name: String, default: String) = answer?.get(name) ?: default
         return "task=$task run=$run result=${result.wire} end=${field("end", "none")} ${answer?.get(ERROR)?.let { "$ERROR=$it " }.orEmpty()}" +
-            "check=${check.wire} steps=${field("steps", "0")} " +
+            "check=${check.wire} steps=${field("steps", "0")} ${answer?.get(SWITCHES)?.let { "$SWITCHES=$it " }.orEmpty()}" +
             "workMs=${field("workMs", "0")} credits=$spentCredits model=${field("model", "none")} in=${field("in", "0")} " +
             "out=${field("out", "0")} cacheRead=${field("cacheRead", "0")} cacheWrite=${field("cacheWrite", "0")} " +
             "${models?.let { "${ModelSpend.fields(it)} " }.orEmpty()}" +
@@ -202,6 +206,9 @@ data class RunLine(
     companion object {
         /** The kind of the provider's error that ended a run `end=PROVIDER`, as agent-task answers it (plan 8I's fix round). */
         const val ERROR = "error"
+
+        /** The run's model switches, as agent-task answers them (plan 9A, Task 4). */
+        const val SWITCHES = "switches"
 
         private const val FAILED = "failed"
         private const val OWN_TASK = "ownTask"

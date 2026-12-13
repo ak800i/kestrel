@@ -167,6 +167,11 @@ data class TaskReport(
     val interruption: Interruption? = null,
     val path: List<StepNote> = emptyList(),
     val context: ContextCounts? = null,
+    /**
+     * How many times spec 11.7's escalation switched the run to the versatile model, also when both roles name one model
+     * and the switch only resets the counts (plan 9A, Task 4), which the measurements of the working memory compare.
+     */
+    val switches: Int = 0,
 ) {
     init {
         require((end == EndReason.INTERRUPTED) == (interruption != null)) { "An interruption has a cause, and only it has one." }
@@ -185,5 +190,5 @@ data class TaskReport(
             "sends=${sends.size}, recipients=${recipients.size}, steps=$steps, workMillis=$workMillis, credits=$credits, " +
             "tokens=${inputTokens + outputTokens}, cacheRead=$cacheRead, models=${usage.size}, confirmed=$confirmed, unconfirmed=$unconfirmed, " +
             "beforeTestMode=$beforeTestMode, shareItems=$shareItems, recording=${recording != null}, " +
-            "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size}, context=$context)"
+            "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size}, context=$context, switches=$switches)"
 }

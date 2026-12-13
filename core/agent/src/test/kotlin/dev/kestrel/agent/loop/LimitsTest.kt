@@ -6,6 +6,7 @@ import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.Screens
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.GoalLimits
+import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.Gate
@@ -66,6 +67,7 @@ class LimitsTest {
 
         assertEquals(EndReason.STOPPED_AT_LIMIT, report.end)
         assertEquals(4, harness.model.requests.size)
+        assertEquals(0, report.switches)
         val (question, kind) = harness.owner.asked.single()
         assertEquals(AnswerKind.LIMIT, kind)
         assertTrue(question, question.startsWith("I've used 4 model replies on this. "))
@@ -176,7 +178,8 @@ class LimitsTest {
     }
 
     // Plan 8I's fix round (F1): the report names each model that answered the run, with its own credits and tokens, in the
-    // order of their first answers, and the run's credits and tokens are their sums.
+    // order of their first answers, and the run's credits and tokens are their sums. Plan 9A, Task 4: the scripted model's
+    // tokens are its requests' by the one count, with the cache's share of the same model's previous request.
     @Test
     fun theReportNamesEachModelThatAnsweredWithItsOwnCreditsAndTokens() = runTest {
         val text = buildJsonObject {
@@ -188,12 +191,21 @@ class LimitsTest {
 
         val report = harness.run("Open Ana's chat")
 
+        val requests = harness.model.requests
+        val cached = RequestTokens.cached(requests[0], requests[1]).toLong()
+        val light = (RequestTokens.of(requests[0]) + RequestTokens.of(requests[1])).toLong()
+        val said = ScreenText.tokens("I will tap it.").toLong()
+        val stopped = ScreenText.tokens("fail" + buildJsonObject { put("reason", "Stop.") }.toString()).toLong()
+        assertTrue(cached > 0)
         assertEquals(
-            listOf(ModelUsage("scripted-light", 0.4, 2_000, 100, 1_000), ModelUsage("scripted-versatile", 1.5, 1_000, 50, 500)),
+            listOf(
+                ModelUsage("scripted-light", 0.4, light - cached, 2 * said, cached),
+                ModelUsage("scripted-versatile", 1.5, RequestTokens.of(requests[2]).toLong(), stopped, 0),
+            ),
             report.usage,
         )
         assertEquals(1.9, report.credits, 1e-9)
-        assertEquals(3_000L, report.inputTokens)
+        assertEquals(light - cached + RequestTokens.of(requests[2]), report.inputTokens)
         assertEquals("scripted-light", report.modelId)
     }
 
@@ -224,6 +236,8 @@ class LimitsTest {
         assertEquals(EndReason.STUCK, report.end)
         assertEquals(List(3) { ModelRole.LIGHTWEIGHT } + List(3) { ModelRole.VERSATILE }, harness.model.roles)
         assertEquals(Limits.STUCK_QUESTION, harness.owner.asked.single().first)
+        // Plan 9A, Task 4: the report counts the run's switch of models, which the measurements compare.
+        assertEquals(1, report.switches)
     }
 
     @Test

@@ -1,9 +1,12 @@
 package dev.kestrel.agent.testing
 
+import dev.kestrel.agent.loop.RequestTokens
+import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.Part
+import dev.kestrel.providers.chat.Usage
 import dev.kestrel.providers.profiles.ModelRole
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonPrimitive
@@ -32,6 +35,36 @@ class ScriptedModelTest {
 
         assertEquals("wait", call.name)
         assertEquals("1", call.arguments["seconds"]!!.jsonPrimitive.content)
+    }
+
+    // Plan 9A, Task 4 (behaviour 3): the scripted model reports each request by the one count, the part that the same role's
+    // previous answered request left in the cache as `cacheRead` and the rest as `input`, and its reply by the same count,
+    // with the credits that the reply sets; another role's model has its own cache.
+    @Test
+    fun theUsageIsTheRequestsCountWithThePreviousRequestsCachedPrefixAsTheCachesShare() = runTest {
+        val script = """{"replies": [{"tool": "wait", "arguments": {"seconds": 1}}, {"tool": "wait", "arguments": {"seconds": 2}, "credits": 0.3}, {"tool": "wait", "arguments": {"seconds": 3}}]}"""
+        val model = ScriptedModel.fromJson(script)
+        val task = ChatMessage.User(listOf(Part.Text("Compare my meetings with my alarms")))
+        val screen = ChatMessage.User(listOf(Part.Text("First screen: Calendar, 3 events")))
+        val firstRequest = request("Facts the owner saved: none.", task, screen).copy(cacheAfter = 0)
+
+        val first = model.call(ModelRole.LIGHTWEIGHT, firstRequest, 1)
+        val reply = first.response.message
+        val secondRequest = firstRequest.copy(
+            messages = firstRequest.messages + reply + ChatMessage.ToolResult(reply.toolCalls.single().id, "wait", "Step 1: waited 1 s."),
+            cacheAfter = 1,
+        )
+        val secondCall = model.call(ModelRole.LIGHTWEIGHT, secondRequest, 2)
+        val second = secondCall.response.usage
+
+        fun text(message: ChatMessage.User) = ScreenText.tokens((message.parts.single() as Part.Text).text)
+        val called = reply.toolCalls.single()
+        assertEquals(Usage(input = RequestTokens.of(firstRequest).toLong(), output = ScreenText.tokens(called.name + called.arguments.toString()).toLong()), first.response.usage)
+        val prefix = ScreenText.tokens("Kestrel") + ScreenText.tokens("Facts the owner saved: none.") + text(task)
+        assertEquals(prefix.toLong(), second.cacheRead)
+        assertEquals(RequestTokens.of(secondRequest).toLong(), second.input + second.cacheRead)
+        assertEquals(0.3, secondCall.cost.credits, 0.0)
+        assertEquals(0L, model.call(ModelRole.VERSATILE, secondRequest, 3).response.usage.cacheRead)
     }
 
     @Test

@@ -119,6 +119,22 @@ class OutcomesTest {
         assertNull(ContextCounts.of(merged))
     }
 
+    // Plan 9A, Task 4: a run of several commands, as a multi-turn task's, has the sum of its commands' model switches, only
+    // when every command answered them: a command of an older build, or one that a restart lost, answered none.
+    @Test
+    fun aRunsSwitchesAreItsCommandsSumOnlyWhenEveryCommandAnsweredThem() {
+        val paused = "state=done end=PAUSED_AT_LIMIT steps=2 switches=1 credits=0.20"
+        val finished = "state=done end=FINISHED steps=1 switches=0 credits=0.10"
+
+        val merged = Outcomes.merge(listOf(command("t1", paused, expected = "PAUSED_AT_LIMIT"), command("t2", finished)))
+
+        assertEquals("1", merged?.get("switches"))
+        val older = Outcomes.merge(listOf(command("t1", "state=done end=PAUSED_AT_LIMIT steps=2", expected = "PAUSED_AT_LIMIT"), command("t2", finished)))
+        assertNull(older?.get("switches"))
+        val lost = SentCommand("t1", null).apply { this.lost = true }
+        assertNull(Outcomes.merge(listOf(lost, command("t2", finished)))?.get("switches"))
+    }
+
     // Spec 16.5: the detail line names each command's steps, as agent-task named them, and none for a command without them.
     @Test
     fun thePathNamesEachCommandsStepsInTheirOrder() {

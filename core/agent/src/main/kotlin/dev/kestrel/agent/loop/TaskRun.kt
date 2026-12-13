@@ -1133,6 +1133,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         checklist = checklists.checklist,
         path = path.notes,
         context = contextCounts(),
+        switches = escalation.switches,
     ).also { ending = it to course }
 
     /** Writes [text] to the activity log; a failure of the log never ends the task. */

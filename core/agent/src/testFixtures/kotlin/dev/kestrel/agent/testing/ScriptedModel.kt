@@ -1,6 +1,7 @@
 package dev.kestrel.agent.testing
 
 import dev.kestrel.agent.guidance.GuidanceText
+import dev.kestrel.agent.loop.RequestTokens
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.ModelPort
@@ -60,7 +61,10 @@ import kotlinx.serialization.json.put
  * with each datamarking mark as a space (design D13 of sub-project 6), for its targets and for `requires` and `refuses`.
  * When the gate before a tool kind held the model's call (its result starts with [GuidanceText.NOT_YET]; spec 22.5.3), the
  * model gives the same reply again, once, as a model that read the owner's instructions calls again, without taking a
- * reply from the script or checking its `requires` again (plan 8C). toString prints only counts.
+ * reply from the script or checking its `requires` again (plan 8C). Its usage is its request's tokens by
+ * [RequestTokens.of], of which the cache served [RequestTokens.cached] after the last request that the same role answered
+ * (each role is its own model, with its own cache, and a call that throws fills none), and its reply's tokens by the same
+ * count, so that a run's tokens follow what its requests hold (plan 9A, Task 4). toString prints only counts.
  */
 class ScriptedModel(
     replies: List<JsonObject>,
@@ -76,6 +80,9 @@ class ScriptedModel(
         replies.forEachIndexed(::validate)
     }
     private val recorded = mutableListOf<Pair<ModelRole, ChatRequest>>()
+
+    // Each role's last answered request, whose cached prefix its next request reads.
+    private val answered = mutableMapOf<ModelRole, ChatRequest>()
 
     val requests: List<ChatRequest> get() = recorded.map { it.second }
     val roles: List<ModelRole> get() = recorded.map { it.first }
@@ -97,7 +104,11 @@ class ScriptedModel(
         val stop = reply["stop"]?.jsonPrimitive?.contentOrNull?.let { StopReason.valueOf(it) }
             ?: if (parts.any { it is AssistantPart.ToolCall }) StopReason.TOOL_CALL else StopReason.END
         val id = if (role == ModelRole.LIGHTWEIGHT) model.lightweight.id else model.versatile.id
-        val response = ChatResponse(ChatMessage.Assistant(parts), stop, Usage(input = 1_000, output = 50, cacheRead = 500), id, invalid)
+        val message = ChatMessage.Assistant(parts)
+        val cached = RequestTokens.cached(answered[role], request).toLong()
+        val usage = Usage(input = RequestTokens.of(request) - cached, output = RequestTokens.of(message).toLong(), cacheRead = cached)
+        answered[role] = request
+        val response = ChatResponse(message, stop, usage, id, invalid)
         return PricedResponse(response, Cost(credits / 100, credits, estimated = false, priceKnown = true, planUsage = false), RequestStyle.CHAT_COMPLETIONS)
     }
 

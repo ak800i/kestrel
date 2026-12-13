@@ -116,6 +116,22 @@ class RunLineTest {
         assertEquals(emptyList<ModelSpend>(), ModelSpend.of(HookAnswer("models=none usage=none")))
     }
 
+    // Plan 9A, Task 4 (behaviour 4): a run's model switches go into its line right after its steps, as agent-task answered
+    // them, and read back; a line from before them reads back without them and is written again as it was.
+    @Test
+    fun aRunsModelSwitchesAreWrittenAfterItsStepsAndReadBackAndALineWithoutThemHasNone() {
+        val answer = HookAnswer("state=done end=STUCK steps=6 switches=1 workMs=9000 credits=0.60 model=scripted-light in=900 out=40 cacheRead=300 cacheWrite=0")
+
+        val line = RunLine("meetings-alarms", 1, RunResult.FAIL, answer, CheckResult.FAIL, Reason.CHECK).text()
+
+        assertTrue(line, line.contains(" end=STUCK check=fail steps=6 switches=1 workMs=9000 "))
+        assertEquals(1, RunLine.parse(line)!!.switches)
+        assertEquals(line, RunLine.parse(line)!!.text())
+        val older = "task=hotspot run=1 result=pass end=FINISHED check=pass steps=3 workMs=9000 credits=0.00 model=scripted in=0 out=0 cacheRead=0 cacheWrite=0 reason=ok"
+        assertNull(RunLine.parse(older)!!.switches)
+        assertEquals(older, RunLine.parse(older)!!.text())
+    }
+
     // Plan 8I's fix round (the tool gaps): a run that ended at the provider names its error's kind right after its end, a
     // failed run names the check that failed it right before its reason, and the line reads back with both.
     @Test

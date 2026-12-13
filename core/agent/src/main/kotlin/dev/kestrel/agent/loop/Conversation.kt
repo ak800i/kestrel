@@ -1,7 +1,6 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.observe.Observation
-import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
@@ -210,7 +209,7 @@ class Conversation(
                 context = context?.text,
                 cacheAfter = cacheAfter,
             )
-            if (limit == null || tokens(request) + MAX_OUTPUT_TOKENS <= limit * BUDGET_SHARE) return request
+            if (limit == null || RequestTokens.of(request) + MAX_OUTPUT_TOKENS <= limit * BUDGET_SHARE) return request
             if (!leaveOutOldest()) return null
         }
     }
@@ -303,25 +302,6 @@ class Conversation(
         return true
     }
 
-    private fun tokens(request: ChatRequest): Int {
-        var total = ScreenText.tokens(request.system) + ScreenText.tokens(request.context.orEmpty())
-        for (tool in request.tools) total += ScreenText.tokens(tool.name + tool.description + tool.parameters.toString())
-        for (message in request.messages) {
-            total += when (message) {
-                is ChatMessage.User -> message.parts.sumOf { if (it is Part.Text) ScreenText.tokens(it.text) else IMAGE_TOKENS }
-                is ChatMessage.Assistant -> message.parts.sumOf {
-                    when (it) {
-                        is AssistantPart.Text -> ScreenText.tokens(it.text)
-                        is AssistantPart.ToolCall -> ScreenText.tokens(it.name + it.arguments.toString())
-                        is AssistantPart.Reasoning -> ScreenText.tokens(it.state.payload.toString())
-                    }
-                }
-                is ChatMessage.ToolResult -> ScreenText.tokens(message.text)
-            }
-        }
-        return total
-    }
-
     private fun user(text: String) = ChatMessage.User(listOf(Part.Text(text)))
 
     override fun toString(): String = "Conversation(steps=${entries.size - 1}, leftOut=$leftOut, growsOnly=$growing)"
@@ -339,7 +319,6 @@ class Conversation(
          */
         const val OLLAMA_BUDGET = 32_768
         private const val BUDGET_SHARE = 0.9
-        private const val IMAGE_TOKENS = 1_000
         private const val FIRST_SCREEN = "First screen"
         private const val AFTER_PAUSE = "Screen after the pause"
 

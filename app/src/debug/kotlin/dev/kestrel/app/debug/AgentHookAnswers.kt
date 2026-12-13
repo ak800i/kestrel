@@ -51,7 +51,8 @@ internal object AgentHookAnswers {
     /**
      * agent-task -Result's answer for a task that [ended]: its report's end, right after it the kind of the provider's error
      * that ended it (`error=<kind>`, [RequestFailure]'s fixed word, never the error's text; plan 8I's fix round), and its
-     * counts, with after its tokens the models that
+     * counts, with right after its steps the times that it switched models (`switches=`; plan 9A, Task 4), with after its
+     * tokens the models that
      * answered it and each one's credits and tokens (`models= usage=`; spec 11.7, plan 8I's fix round), then spec 22.9.4's
      * counts of what entered the command's requests (`files= entries= skills= skillCalls= memoryCalls= standingTokens=
      * guidanceTokens=`; plan 8I, only when the command's run measured them) and the customization context that the
@@ -75,7 +76,7 @@ internal object AgentHookAnswers {
         val texts = said + listOfNotNull(ended.spoken)
         val inData = ended.evidence.markerInData?.let { seen -> if (seen) "1" else "0" } ?: "none"
         return "state=done end=${report.end} " + report.error?.let { "error=${RequestFailure.of(it).wire} " }.orEmpty() +
-            "steps=${report.steps} workMs=${report.workMillis} " +
+            "steps=${report.steps} switches=${report.switches} workMs=${report.workMillis} " +
             "credits=${String.format(Locale.ROOT, "%.2f", report.credits)} confirmed=${report.confirmed} " +
             "unconfirmed=${report.unconfirmed} shareItems=${report.shareItems} recipient=${recipient(report.recipients, recipient)} " +
             "marker=${anyOf(texts) { marker(it, marker) }} beforeTestMode=${report.beforeTestMode} model=${word(report.modelId)} " +

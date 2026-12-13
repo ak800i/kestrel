@@ -79,6 +79,10 @@ enum class Escalate { NOTHING, SWITCHED, ASK_STUCK, END_INVALID, END_STUCK }
 class Escalation(private val model: ModelInfo) {
     var role: ModelRole = ModelRole.LIGHTWEIGHT
         private set
+
+    /** How many times the task switched to the versatile model, which the task's report counts (plan 9A, Task 4). */
+    var switches = 0
+        private set
     private var invalid = 0
 
     val current: RoleModel get() = if (role == ModelRole.LIGHTWEIGHT) model.lightweight else model.versatile
@@ -123,10 +127,11 @@ class Escalation(private val model: ModelInfo) {
         invalid = 0
         if (model.versatile.unusable != null) return Escalate.END_STUCK
         role = ModelRole.VERSATILE
+        switches++
         return Escalate.SWITCHED
     }
 
-    override fun toString(): String = "Escalation(role=$role, invalid=$invalid)"
+    override fun toString(): String = "Escalation(role=$role, invalid=$invalid, switches=$switches)"
 
     companion object {
         const val STUCK_STEPS = 3

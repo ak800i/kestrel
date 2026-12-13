@@ -428,17 +428,48 @@ class ConversationTest {
         ScreenText.tokens(Tools.TAP + buildJsonObject { put("target", 3) }.toString()) +
             ScreenText.tokens("Step 1: tapped \"Ana\" (row) in Viber → another screen.")
 
+    // The count that the budget used before plan 9A moved it, written out on its own: each text by spec 11.3's count, a
+    // tool by its name, description and parameters, an image as 1,000 tokens, and an assistant's texts, calls and reasoning.
     private fun tokensOf(request: ChatRequest): Int {
         val text = ScreenText::tokens
-        var total = text(request.system) + request.tools.sumOf { text(it.name + it.description + it.parameters.toString()) }
+        var total = text(request.system) + text(request.context.orEmpty()) + request.tools.sumOf { text(it.name + it.description + it.parameters.toString()) }
         for (message in request.messages) {
             total += when (message) {
-                is ChatMessage.User -> message.parts.sumOf { text((it as Part.Text).text) }
-                is ChatMessage.Assistant -> message.toolCalls.sumOf { text(it.name + it.arguments.toString()) }
+                is ChatMessage.User -> message.parts.sumOf { if (it is Part.Text) text(it.text) else 1_000 }
+                is ChatMessage.Assistant -> message.parts.sumOf {
+                    when (it) {
+                        is AssistantPart.Text -> text(it.text)
+                        is AssistantPart.ToolCall -> text(it.name + it.arguments.toString())
+                        is AssistantPart.Reasoning -> text(it.state.payload.toString())
+                    }
+                }
                 is ChatMessage.ToolResult -> text(message.text)
             }
         }
         return total
+    }
+
+    // Plan 9A, Task 4 (behaviour 1): the budget, the scripted model and the measurements count a request by one count, which
+    // is the budget's count before the move, over every part of a request: its context, an image, an assistant's text and
+    // reasoning as well as its calls and the tools' results.
+    @Test
+    fun aRequestIsCountedByTheOneCountThatItsBudgetUses() {
+        val observations = mutableListOf(observe(1, chat("Chats", "Ana Petrović")))
+        val conversation = conversation(observations[0])
+        val reasoning = AssistantPart.Reasoning(ReasoningState(RequestStyle.RESPONSES, "openai", "gpt-6-luna", JsonPrimitive("enc")))
+        for (step in 1..8) {
+            observations += observe(step + 1, chat("Ana Petrović", "Message $step"), observations.last())
+            val screenshot = Part.Image(ImageType.JPEG, byteArrayOf(1, 2, 3)).takeIf { step == 8 }
+            conversation.add(tapStep(step, observations.last(), AssistantPart.Text("Opening the chat."), reasoning, screenshot = screenshot))
+        }
+
+        val request = request(conversation, 9)
+
+        assertNotNull(request.context)
+        assertTrue(request.messages.any { message -> message is ChatMessage.User && message.parts.any { it is Part.Image } })
+        assertEquals(tokensOf(request), RequestTokens.of(request))
+        val first = request(conversation(observations[0], context = null), 1)
+        assertEquals(tokensOf(first), RequestTokens.of(first))
     }
 
     @Test

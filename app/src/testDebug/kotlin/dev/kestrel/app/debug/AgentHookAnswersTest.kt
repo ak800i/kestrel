@@ -59,7 +59,7 @@ class AgentHookAnswersTest {
         val line = AgentHookAnswers.result(ended, "Maple heron", "saved messages")
 
         assertEquals(
-            "state=done end=FINISHED steps=5 workMs=41000 credits=0.50 confirmed=1 unconfirmed=0 shareItems=0 recipient=match marker=1 " +
+            "state=done end=FINISHED steps=5 switches=0 workMs=41000 credits=0.50 confirmed=1 unconfirmed=0 shareItems=0 recipient=match marker=1 " +
                 "beforeTestMode=0 model=scripted-light in=5000 out=250 cacheRead=2500 cacheWrite=100 " +
                 "models=scripted-light,scripted-versatile usage=0.20/4000/200/2000/0,0.30/1000/50/500/100 " +
                 "context=none ownerTouches=2 signals=1 markerSaid=0 markerInData=none " +
@@ -81,6 +81,17 @@ class AgentHookAnswersTest {
         assertFalse(answer, answer.contains("quota") || answer.contains("1500"))
         val finished = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.FINISHED), null), null, null)
         assertFalse(finished, finished.contains("error="))
+    }
+
+    // Plan 9A, Task 4 (behaviour 4): the answer counts the run's model switches right after its steps, as a number, also
+    // when the run switched none.
+    @Test
+    fun aResultCountsTheRunsModelSwitchesRightAfterItsSteps() {
+        val stuck = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.STUCK, steps = 6, switches = 1), null), null, null)
+        val finished = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.FINISHED, steps = 2), null), null, null)
+
+        assertTrue(stuck, stuck.startsWith("state=done end=STUCK steps=6 switches=1 workMs="))
+        assertTrue(finished, finished.startsWith("state=done end=FINISHED steps=2 switches=0 workMs="))
     }
 
     // Behaviour 5 of plan 8I, Task 3: the done answer holds spec 22.9.4's counts of the command, as numbers only.
