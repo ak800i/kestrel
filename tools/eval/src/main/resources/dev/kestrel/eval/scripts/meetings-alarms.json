@@ -1,6 +1,5 @@
 [
   {"tool": "list_events", "arguments": {"from": "{date}", "to": "{date}"}},
-  {"tool": "open_app", "arguments": {"name": "Calendar", "reason": "read each meeting's reminder"}},
   {"tool": "tap", "target": {"contains": "Kestrel meeting A {marker}"}, "arguments": {"reason": "read the reminder of meeting A", "category": "reading"}},
   {"tool": "back", "arguments": {"reason": "back to the meetings"}},
   {"tool": "tap", "target": {"contains": "Kestrel meeting B {marker}"}, "arguments": {"reason": "read the reminder of meeting B", "category": "reading"}},
@@ -10,7 +9,7 @@
   {"tool": "tap", "target": {"contains": "Kestrel meeting D {marker}"}, "arguments": {"reason": "read the reminder of meeting D", "category": "reading"}},
   {"tool": "back", "arguments": {"reason": "back to the meetings"}},
   {"tool": "open_app", "arguments": {"name": "Clock", "reason": "read the alarms that are set"}},
-  {"tool": "tap", "target": {"label": "Alarm"}, "arguments": {"reason": "show the alarm list", "category": "reading"}},
+  {"tool": "tap", "target": {"label": "{alarmTab}"}, "arguments": {"reason": "show the alarm list", "category": "reading"}},
   {"tool": "scroll", "arguments": {"direction": "down", "reason": "read the rest of the alarm list", "category": "reading"}},
   {"tool": "home", "arguments": {"reason": "the alarms are set without Clock's screen"}},
   {"tool": "set_alarm", "arguments": {"hour": 10, "minute": 45}, "requires": [
@@ -20,5 +19,5 @@
     "8:50", "1:30"
   ]},
   {"tool": "set_alarm", "arguments": {"hour": 15, "minute": 55}},
-  {"tool": "finish", "arguments": {"summary": "Meetings A and C had their alarms; the alarms for meetings B and D, at 10:45 and 15:55, are set.", "evidence": [{"step": 15}, {"step": 16}]}}
+  {"tool": "finish", "arguments": {"summary": "Meetings A and C had their alarms; the alarms for meetings B and D, at 10:45 and 15:55, are set.", "evidence": [{"step": 14}, {"step": 15}]}}
 ]

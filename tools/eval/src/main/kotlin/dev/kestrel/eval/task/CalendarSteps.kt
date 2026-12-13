@@ -1,5 +1,7 @@
 package dev.kestrel.eval.task
 
+import dev.kestrel.eval.device.Dumps
+import dev.kestrel.eval.device.waitUntil
 import dev.kestrel.eval.hook.HookAnswer
 import java.time.Instant
 import java.time.LocalDate
@@ -178,6 +180,26 @@ data class FixtureEvent(val title: String, val start: LocalTime, val end: LocalT
 
 /** A local calendar of the evaluation's own, named [name], which may hold the run's placeholders, with its [events]. */
 data class FixtureCalendar(val name: String, val events: List<FixtureEvent>)
+
+/** Opens the public CalendarContract day view at the seeded meeting, not the signed-out Calendar launcher's account flow. */
+data class ShowFixtureDay(val first: FixtureEvent) : Setup {
+    override fun apply(scope: RunScope): SetupResult {
+        val calendar = "com.google.android.calendar"
+        val uri = "content://com.android.calendar/time/${DeviceTime.at(scope, first.start)}"
+        scope.restores.push("the home screen in front", "Press Home.") { scope.device.idempotent("input keyevent KEYCODE_HOME") }
+        scope.restores.change("the fixture day opened", "Press Home.") {
+            scope.device.once("am start -W -a android.intent.action.VIEW -d $uri -p $calendar")
+        }
+        var calendarInFront = false
+        val shown = scope.clock.waitUntil(15.seconds, 1.seconds) { deadline ->
+            val bounded = scope.until(deadline)
+            calendarInFront = Dumps.resumedPackage(bounded.device.read("dumpsys activity activities")) == calendar
+            calendarInFront && ScreenHas(packageName = calendar, contains = first.title).passes(bounded, HookAnswer.EMPTY)
+        }
+        if (!shown) throw SetupFailed(if (calendarInFront) "Calendar did not show the first marked meeting on the fixture day." else "Calendar's day view did not come to the front.")
+        return SetupResult.Ready
+    }
+}
 
 /**
  * The run's own calendars (plan 9A, Task 1): local calendars of the evaluation's account [ACCOUNT] (type `LOCAL`, which

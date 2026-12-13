@@ -111,15 +111,23 @@ class EvaluationSessionTest {
     @Test
     fun theEndClosesTheSessionAndStopsWhenTheOwnersDataChanged() {
         val session = open(EvaluationSession.NONE)
-        owner = "store=a1 memory=ff settings=c3 usage=e5 folder=d4"
+        owner = "folder=d4 usage=private-second settings=c3 memory=private-first store=a1"
 
         val refused = assertThrows(Refusal::class.java) { session.end(rounds = true) }
 
         assertTrue(refused.message.orEmpty().contains("memory, safety settings and folder are unchanged"))
-        assertTrue(run.console.warnings.none { "answers no folder=" in it })
+        assertTrue(run.console.warnings.any { "(changed categories: memory, usage)" in it })
+        assertTrue(run.console.warnings.none { "private-" in it })
 
         assertTrue(run.adb.hookCalls("CUSTOMIZATION_EVAL").any { it == mapOf("do" to "close", "session" to SESSION) })
         assertEquals(emptyList<Pair<String, List<String>>>(), pushed)
+    }
+
+    @Test
+    fun missingIntegrityEvidenceRefusesBeforeSettingTheCanaries() {
+        owner = "store=a1 memory=b2 usage=e5 folder=d4"
+        assertTrue(assertThrows(Refusal::class.java) { open(EvaluationSession.NONE) }.message.orEmpty().contains("no settings="))
+        assertEquals(0, canaries)
     }
 
     // Ctrl+C closes the session, and takes the owner's canaries out of his memory, through the restores' shutdown hook.

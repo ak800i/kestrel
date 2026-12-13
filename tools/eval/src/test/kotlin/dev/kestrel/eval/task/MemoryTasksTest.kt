@@ -24,10 +24,51 @@ class MemoryTasksTest {
 
     private fun setAlarms(): List<LocalTime> = task.setup.filterIsInstance<TestAlarms>().single().times
 
-    private fun bench(): Triple<TaskBench, ClockPhone, FakeLocalCalendars> {
-        val bench = TaskBench()
+    private fun bench(live: Boolean = false): Triple<TaskBench, ClockPhone, FakeLocalCalendars> {
+        val bench = TaskBench(live = live)
         FakeProviders(bench.adb)
-        return Triple(bench, ClockPhone(bench.run).withScreenBinding(), FakeLocalCalendars(bench.adb))
+        val phone = ClockPhone(bench.run).withScreenBinding()
+        val calendars = FakeLocalCalendars(bench.adb)
+        var front = "com.google.android.apps.nexuslauncher"
+        bench.adb.on("^dumpsys activity activities$") { "topResumedActivity=ActivityRecord{abc u0 $front/.Main t1}" }
+        bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/time/(\\d+) -p com.google.android.calendar$") {
+            check(it.groupValues[1].toLong() == calendars.events.first().start)
+            front = "com.google.android.calendar"
+            "Status: ok"
+        }
+        bench.adb.hook("SCREEN_HAS") { extras ->
+            val visible = extras["package"] == "com.google.android.calendar" && calendars.events.any { it.title == extras["contains"] }
+            "app=com.google.android.calendar count=${if (visible) 1 else 0}"
+        }
+        return Triple(bench, phone, calendars)
+    }
+
+    @Test
+    fun dryStartsOnTheFixtureDayWithoutRelaunchingCalendarAndLiveStillStartsAtHome() {
+        for (live in listOf(false, true)) {
+            val (bench, _, _) = bench(live)
+            var spoke = false
+            bench.adb.hook("VOICE") {
+                spoke = true
+                assertEquals(!live, bench.adb.commands.any { "content://com.android.calendar/time/" in it })
+                "sent"
+            }
+            bench.run(task)
+            assertTrue("The command did not start", spoke)
+        }
+        val replies = Json.parseToJsonElement(ScriptInstaller.resource(task.dryRun!!.script)).jsonArray
+        assertFalse(replies.any { it.jsonObject["arguments"]?.jsonObject?.get("name")?.jsonPrimitive?.content == "Calendar" })
+    }
+
+    @Test
+    fun aSuccessfulIntentWithoutTheFirstMarkedMeetingNeverStartsTheScript() {
+        val (bench, _, calendars) = bench()
+        bench.adb.hook("SCREEN_HAS") { "app=com.google.android.calendar count=0" }
+        val result = bench.run(task)
+        assertEquals(Reason.SETUP, result.reason)
+        assertTrue(bench.adb.hookCalls("VOICE").isEmpty())
+        assertTrue(calendars.calendars.isEmpty())
+        bench.assertPutBack()
     }
 
     @Test
@@ -55,7 +96,7 @@ class MemoryTasksTest {
 
     @Test
     fun itsScriptParsesAndRequiresTheFactsOfEveryScreenEachByTheMarkerOrATime() {
-        val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45")
+        val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms")
         val replies = Json.parseToJsonElement(values.fill(ScriptInstaller.resource(task.dryRun!!.script), json = true)).jsonArray.map { it.jsonObject }
         assertEquals(null, task.dryRun.standIn)
         assertEquals("finish", replies.last()["tool"]!!.jsonPrimitive.content)
@@ -79,6 +120,17 @@ class MemoryTasksTest {
             arguments["hour"]!!.jsonPrimitive.content.toInt() to arguments["minute"]!!.jsonPrimitive.content.toInt()
         }
         assertEquals(listOf(10 to 45, 15 to 55), alarmsSet)
+    }
+
+    @Test
+    fun dryScriptTapsTheActualTabLabelFromTheClockPreflight() {
+        val (bench, phone, _) = bench()
+        phone.opens = "Alarms"
+        assertEquals(SetupResult.Ready, ClockFree.apply(bench.run.scope))
+        bench.run.scope.values.date = "2026-11-24"
+        val script = bench.run.scope.values.fill(ScriptInstaller.resource(task.dryRun!!.script))
+        val tap = Json.parseToJsonElement(script).jsonArray.map { it.jsonObject }.single { it["arguments"]?.jsonObject?.get("reason")?.jsonPrimitive?.content == "show the alarm list" }
+        assertEquals("Alarms", tap.getValue("target").jsonObject.getValue("label").jsonPrimitive.content)
     }
 
     @Test
