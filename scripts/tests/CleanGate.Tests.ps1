@@ -217,6 +217,15 @@ Describe 'The hosted clean gate' {
         @($pins | Sort-Object -Unique).Count | Should -Be 4
     }
 
+    It 'requires identical request and restore evidence for both versions of the original workload' {
+        Get-CleanIntegrityMode '9a-integrity-requests' | Should -BeExactly 'requests'
+        Get-CleanIntegrityMode '9a-integrity-scoped' | Should -BeExactly 'requests'
+        Get-CleanIntegrityMode '9a-integrity-phase' | Should -BeExactly 'phases'
+        Get-CleanIntegrityMode '9a-day-after' | Should -BeNullOrEmpty
+        $pins = @('9a-integrity-requests', '9a-integrity-scoped', '9a-isolation-before', '9a-isolation-after' | ForEach-Object { Get-CleanGate $_ })
+        @($pins | Sort-Object -Unique).Count | Should -Be 4
+    }
+
     It 'does not credit request attribution from moving, missing, mismatched or out-of-order samples' {
         $trace = @('integrity phase=armed reference=baseline changed=store', 'integrity phase=opened reference=armed changed=none')
         $lines = @()

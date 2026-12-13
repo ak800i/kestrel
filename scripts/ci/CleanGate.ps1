@@ -20,10 +20,17 @@ function Get-CleanGate([string]$Gate) {
         '9a-calendar-decline' = $calibration
         '9a-integrity-phase' = '128ee90b79b21f1102d5fc5892716b714bb69309'
         '9a-integrity-requests' = 'bff89ac91967c6fdeafcf6a5bb71cb9bb70d94ae'
+        '9a-integrity-scoped' = '73e2942efb0ae780bc0ac11ecd4816a21a01a951'
         '9a-isolation-before' = 'b0959904ed5afd29cf6d36cb712834cd468e56b7'
+        '9a-isolation-after' = '2e4fe1179c7359476dc352b835eea26117f65fd5'
     }
     if (-not $pins.ContainsKey($Gate)) { throw "Unknown clean gate: $Gate." }
     $pins[$Gate]
+}
+
+function Get-CleanIntegrityMode([string]$Gate) {
+    if ($Gate -ceq '9a-integrity-phase') { return 'phases' }
+    if ($Gate -cin '9a-integrity-requests', '9a-integrity-scoped') { return 'requests' }
 }
 
 function Get-CleanCalendarFront([string[]]$Activities) {

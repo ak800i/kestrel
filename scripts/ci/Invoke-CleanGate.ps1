@@ -112,10 +112,10 @@ function Invoke-GateEval {
             if (-not (Test-Path -LiteralPath $runs)) { throw "eval exited $code before writing a run line; see its watchdog log." }
             $lines = @(Get-Content $runs)
             if ($lines -match '\breason=(setup|untestable|restore)\b') { Write-ClockSetupEvidence }
-            if ($Gate -in '9a-integrity-phase', '9a-integrity-requests') {
+            if ($integrityMode) {
                 $trace = @($observations -cmatch '^integrity[ -]')
                 $trace | Set-Content (Join-Path $Evidence 'integrity.txt')
-                Assert-CleanIntegrityControl $lines $details $trace $code -MeasureRequests:($Gate -ceq '9a-integrity-requests')
+                Assert-CleanIntegrityControl $lines $details $trace $code -MeasureRequests:($integrityMode -ceq 'requests')
             } elseif ($Gate -in '9a-day-before', '9a-day-after') {
                 $replies = Get-Content -LiteralPath (Join-Path $root 'tools/eval/src/main/resources/dev/kestrel/eval/scripts/meetings-alarms.json') -Raw | ConvertFrom-Json
                 Assert-CleanRunLines $lines -ExpectedRed:($Gate -ceq '9a-day-before') -Code $code -Replies $replies -Details $details
@@ -129,6 +129,7 @@ function Invoke-GateEval {
 if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Linux') { throw 'This gate needs a fresh GitHub-hosted Linux runner.' }
 Assert-DeviceHost -Operation 'Hosted clean gate'
 $pin = Get-CleanGate $Gate
+$integrityMode = Get-CleanIntegrityMode $Gate
 $root = Get-RepositoryRoot
 $scripts = (Get-Item (Join-Path $PSScriptRoot '..')).FullName
 $tooling = & git -C $env:GITHUB_WORKSPACE rev-parse HEAD
@@ -220,7 +221,7 @@ try {
         $modelsCode = Invoke-WatchedRun -Script (Join-Path $scripts 'push-models.ps1') -Parameters @{ Serial = $serial; Cache = (Join-Path $env:RUNNER_TEMP 'kestrel-models') } -Serial $serial
         if ($modelsCode -ne 0) { throw "Model provisioning failed with exit $modelsCode; see its watchdog log." }
         Invoke-SettingsCommand -Serial $serial -Command 'pm grant dev.kestrel android.permission.RECORD_AUDIO' | Out-Null
-        if ($Gate -in '9a-integrity-phase', '9a-integrity-requests', '9a-calendar-calibration', '9a-calendar-decline') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
+        if ($integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-decline') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
         Use-KestrelForEval -Serial $serial -Block { Invoke-GateEval }
     }
 } finally {
