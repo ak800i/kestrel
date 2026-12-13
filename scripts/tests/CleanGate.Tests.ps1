@@ -96,6 +96,28 @@ Describe 'The hosted clean gate' {
         $after | Should -Not -BeExactly (Get-CleanGate '9a-clock-run')
     }
 
+    It 'does not credit a quiet integrity trace unless the original workload actually ran and restored three times' {
+        $trace = @('integrity phase=armed reference=baseline changed=store', 'integrity phase=opened reference=armed changed=none')
+        $lines = @()
+        $details = @()
+        foreach ($i in 1..3) {
+            $trace += 'integrity phase=before-run reference=armed changed=none'
+            $lines += "task=meetings-alarms run=$i result=fail end=KESTREL_ERROR steps=2 reason=end context=evaluation"
+            $details += "detail task=meetings-alarms run=$i leftChanged=none path=list_events,open_app"
+        }
+        $trace += 'integrity phase=before-close reference=armed changed=none', 'integrity phase=closed reference=armed changed=none', 'integrity phase=restored reference=baseline changed=none'
+        { Assert-CleanIntegrityControl $lines $details $trace 1 } | Should -Not -Throw
+        { Assert-CleanIntegrityControl $lines $details ($trace -replace 'phase=restored reference=baseline changed=none', 'phase=restored reference=baseline changed=usage') 1 } | Should -Throw '*integrity*'
+        { Assert-CleanIntegrityControl $lines $details $trace[0..6] 1 } | Should -Throw '*integrity*'
+        { Assert-CleanIntegrityControl $lines ($details -replace 'list_events,open_app', 'list_events,fail') $trace 1 } | Should -Throw '*workload*'
+        { Assert-CleanIntegrityControl $lines $details $trace 2 } | Should -Throw '*exit*'
+    }
+
+    It 'keeps the seeded calibration and original-workload integrity experiment apart from measured gates' {
+        $pins = @('9a-calendar-calibration', '9a-integrity-phase', '9a-day-after', '9a-clock-run' | ForEach-Object { Get-CleanGate $_ })
+        @($pins | Sort-Object -Unique).Count | Should -Be 4
+    }
+
     It 'requires all pinned instrumented cases, not a successful Gradle exit or an empty or skipped report' {
         $reports = Join-Path $TestDrive 'reports'
         New-Item -ItemType Directory $reports | Out-Null

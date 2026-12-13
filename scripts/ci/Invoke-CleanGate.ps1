@@ -34,10 +34,10 @@ function Write-ClockSetupEvidence([string]$FileName = 'clock-after-restore.json'
 function Invoke-GateEval {
     $runs = Join-Path $Evidence 'runs.txt'
     switch ($Gate) {
-        { $_ -in '9a-rehearse', '9a-clock-rehearse' } {
+        { $_ -in '9a-rehearse', '9a-clock-rehearse', '9a-calendar-calibration' } {
             $rehearsal = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') rehearse --device $serial --tasks meetings-alarms | Tee-Object -FilePath (Join-Path $Evidence 'rehearsal.log'))
             $code = $LASTEXITCODE
-            if ($rehearsal -match '^rehearse=meetings-alarms result=(fail|skipped) ') { Write-ClockSetupEvidence }
+            if ($Gate -ne '9a-calendar-calibration' -and ($rehearsal -match '^rehearse=meetings-alarms result=(fail|skipped) ')) { Write-ClockSetupEvidence }
             $records = @($rehearsal -match '^rehearse=meetings-alarms result=pass reason=ok$')
             if ($code -or $records.Count -ne 1) { throw 'The rehearsal did not pass and restore its fixtures.' }
             $records | Set-Content $runs
@@ -50,14 +50,17 @@ function Invoke-GateEval {
             Assert-CleanRunLines (Get-Content $runs) -Code 0
         }
         default {
-            $details = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') run --device $serial --task meetings-alarms --runs 3 --results $runs |
-                    ForEach-Object { $_ | Out-Host; if ($_ -cmatch '^detail task=meetings-alarms ') { $_ } })
+            $observations = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') run --device $serial --task meetings-alarms --runs 3 --results $runs |
+                    ForEach-Object { $_ | Out-Host; if ($_ -cmatch '^(detail task=meetings-alarms |integrity phase=)') { $_ } })
             $code = $LASTEXITCODE
+            $details = @($observations -cmatch '^detail ')
             if ($code -eq 20) { throw 'STALLED: inspect the watchdog evidence before another run.' }
             if (-not (Test-Path -LiteralPath $runs)) { throw "eval exited $code before writing a run line; see its watchdog log." }
             $lines = @(Get-Content $runs)
             if ($lines -match '\breason=(setup|untestable|restore)\b') { Write-ClockSetupEvidence }
-            if ($Gate -in '9a-day-before', '9a-day-after') {
+            if ($Gate -eq '9a-integrity-phase') {
+                Assert-CleanIntegrityControl $lines $details @($observations -cmatch '^integrity ') $code
+            } elseif ($Gate -in '9a-day-before', '9a-day-after') {
                 $replies = Get-Content -LiteralPath (Join-Path $root 'tools/eval/src/main/resources/dev/kestrel/eval/scripts/meetings-alarms.json') -Raw | ConvertFrom-Json
                 Assert-CleanRunLines $lines -ExpectedRed:($Gate -ceq '9a-day-before') -Code $code -Replies $replies -Details $details
             } else {
@@ -155,6 +158,7 @@ try {
         $modelsCode = Invoke-WatchedRun -Script (Join-Path $scripts 'push-models.ps1') -Parameters @{ Serial = $serial; Cache = (Join-Path $env:RUNNER_TEMP 'kestrel-models') } -Serial $serial
         if ($modelsCode -ne 0) { throw "Model provisioning failed with exit $modelsCode; see its watchdog log." }
         Invoke-SettingsCommand -Serial $serial -Command 'pm grant dev.kestrel android.permission.RECORD_AUDIO' | Out-Null
+        if ($Gate -in '9a-integrity-phase', '9a-calendar-calibration') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
         Use-KestrelForEval -Serial $serial -Block { Invoke-GateEval }
     }
 } finally {

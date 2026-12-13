@@ -15,6 +15,8 @@ function Get-CleanGate([string]$Gate) {
         '9a-calendar-layout' = $clockFix
         '9a-day-before' = '2b6f702e837f69181e372c6f0c7512ccff817eb8'
         '9a-day-after' = '89bab0bb12a6d268b7e7a35c5dcee5d51ab2297a'
+        '9a-calendar-calibration' = 'aea0886b015b43f06d9e31b8f833f6ede8fd61e5'
+        '9a-integrity-phase' = '128ee90b79b21f1102d5fc5892716b714bb69309'
     }
     if (-not $pins.ContainsKey($Gate)) { throw "Unknown clean gate: $Gate." }
     $pins[$Gate]
@@ -29,6 +31,25 @@ function Get-CleanCalendarFront([string[]]$Activities) {
         }
     }
     'unknown'
+}
+
+function Assert-CleanIntegrityControl([string[]]$Lines, [string[]]$Details, [string[]]$Trace, [int]$Code) {
+    if ($Code -ne 1) { throw "Original-workload eval exit was $Code, not 1; see the integrity and restore evidence." }
+    if ($Lines.Count -ne 3 -or $Details.Count -ne 3) { throw 'Incomplete original workload.' }
+    for ($i = 0; $i -lt 3; $i++) {
+        $words = $Lines[$i] -split '\s+'
+        $expected = 'task=meetings-alarms', "run=$($i + 1)", 'result=fail', 'end=KESTREL_ERROR', 'steps=2', 'reason=end', 'context=evaluation'
+        $detail = $Details[$i] -split '\s+'
+        if (@($expected | Where-Object { $words -cnotcontains $_ }).Count -or
+            -not $Details[$i].StartsWith("detail task=meetings-alarms run=$($i + 1) ") -or
+            $detail -cnotcontains 'path=list_events,open_app' -or $detail -cnotcontains 'leftChanged=none') {
+            throw "Original workload not observed and restored in run $($i + 1)."
+        }
+    }
+    $expectedTrace = @('integrity phase=armed reference=baseline changed=store', 'integrity phase=opened reference=armed changed=none') +
+        @('integrity phase=before-run reference=armed changed=none') * 3 +
+        @('integrity phase=before-close reference=armed changed=none', 'integrity phase=closed reference=armed changed=none', 'integrity phase=restored reference=baseline changed=none')
+    if (($Trace -join "`n") -cne ($expectedTrace -join "`n")) { throw 'The clean integrity trace differed from the control; inspect its phase and category names.' }
 }
 
 function Get-CleanCalendarControls([string]$Dump) {
