@@ -95,6 +95,23 @@ Describe 'The hosted clean gate' {
         $ended.Tap | Should -BeNullOrEmpty
     }
 
+    It 'never treats an incomplete account hierarchy as a negative or an actionable sample' {
+        $p = 'com.google.android.gms'
+        $partial = "<hierarchy><node package='$p' text='Skip' clickable='true'"
+        $frames = [Collections.Generic.Queue[string]]::new()
+        $frames.Enqueue($partial)
+        $frames.Enqueue("<hierarchy><node package='$p' text='Sign in'/><node package='$p' text='Skip' clickable='true' enabled='true' bounds='[5,5][15,15]'/></hierarchy>")
+        Mock Start-Sleep {}
+        $choice = Wait-CleanCalendarChoice 'google-account-web' { $frames.Dequeue() } { 'google-account-web' } (Get-Date).AddSeconds(30)
+        $choice.Action | Should -BeExactly 'Skip'
+        $choice.Samples | Should -Be 2
+        $choice.Unreadable | Should -Be 1
+        $unread = Wait-CleanCalendarChoice 'google-account-web' { $partial } { 'google-account-web' } (Get-Date).AddSeconds(-1)
+        $unread.Action | Should -BeExactly 'no-hierarchy'
+        $unread.Page | Should -BeNullOrEmpty
+        $unread.Tap | Should -BeNullOrEmpty
+    }
+
     It 'rehearses and runs the corrected payload without moving either historical pin' {
         $fixed = Get-CleanGate '9a-clock-rehearse'
         $fixed | Should -Match '^[a-f0-9]{40}$'
@@ -187,6 +204,25 @@ Describe 'The hosted clean gate' {
     It 'keeps the seeded calibration and original-workload integrity experiment apart from measured gates' {
         $pins = @('9a-calendar-calibration', '9a-integrity-phase', '9a-day-after', '9a-clock-run' | ForEach-Object { Get-CleanGate $_ })
         @($pins | Sort-Object -Unique).Count | Should -Be 4
+    }
+
+    It 'does not credit request attribution from moving, missing, mismatched or out-of-order samples' {
+        $trace = @('integrity phase=armed reference=baseline changed=store', 'integrity phase=opened reference=armed changed=none')
+        $lines = @()
+        $details = @()
+        foreach ($i in 1..3) {
+            $trace += 'integrity phase=before-run reference=armed changed=none', "integrity-requests run=$i scanned=3 tagged=3 ownerActed=0 sample=stable", 'integrity phase=after-run reference=armed changed=none'
+            $lines += "task=meetings-alarms run=$i result=fail end=KESTREL_ERROR steps=2 reason=end context=evaluation"
+            $details += "detail task=meetings-alarms run=$i leftChanged=none path=list_events,open_app"
+        }
+        $trace += 'integrity phase=before-close reference=armed changed=none', 'integrity phase=closed reference=armed changed=none', 'integrity phase=restored reference=baseline changed=none'
+        { Assert-CleanIntegrityControl $lines $details $trace 1 -MeasureRequests } | Should -Not -Throw
+        foreach ($bad in 'sample=moving', 'tagged=2', 'ownerActed=1', 'run=2') {
+            $changed = $trace.Clone()
+            $changed[3] = $changed[3] -replace (($bad -split '=')[0] + '=\S+'), $bad
+            { Assert-CleanIntegrityControl $lines $details $changed 1 -MeasureRequests } | Should -Throw '*request*'
+        }
+        { Assert-CleanIntegrityControl $lines $details @($trace -cnotmatch '^integrity-requests run=2 ') 1 -MeasureRequests } | Should -Throw '*request*'
     }
 
     It 'requires all pinned instrumented cases, not a successful Gradle exit or an empty or skipped report' {

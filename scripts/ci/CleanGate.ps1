@@ -19,6 +19,7 @@ function Get-CleanGate([string]$Gate) {
         '9a-calendar-calibration' = $calibration
         '9a-calendar-decline' = $calibration
         '9a-integrity-phase' = '128ee90b79b21f1102d5fc5892716b714bb69309'
+        '9a-integrity-requests' = 'bff89ac91967c6fdeafcf6a5bb71cb9bb70d94ae'
     }
     if (-not $pins.ContainsKey($Gate)) { throw "Unknown clean gate: $Gate." }
     $pins[$Gate]
@@ -44,7 +45,7 @@ function Test-CleanCalendarBack([string]$Front, [string[]]$Sent) {
     $Front -cin 'google-account', 'google-account-web' -and $Sent -cnotcontains $Front
 }
 
-function Assert-CleanIntegrityControl([string[]]$Lines, [string[]]$Details, [string[]]$Trace, [int]$Code) {
+function Assert-CleanIntegrityControl([string[]]$Lines, [string[]]$Details, [string[]]$Trace, [int]$Code, [switch]$MeasureRequests) {
     if ($Code -ne 1) { throw "Original-workload eval exit was $Code, not 1; see the integrity and restore evidence." }
     if ($Lines.Count -ne 3 -or $Details.Count -ne 3) { throw 'Incomplete original workload.' }
     for ($i = 0; $i -lt 3; $i++) {
@@ -57,15 +58,27 @@ function Assert-CleanIntegrityControl([string[]]$Lines, [string[]]$Details, [str
             throw "Original workload not observed and restored in run $($i + 1)."
         }
     }
-    $expectedTrace = @('integrity phase=armed reference=baseline changed=store', 'integrity phase=opened reference=armed changed=none') +
-        @('integrity phase=before-run reference=armed changed=none') * 3 +
-        @('integrity phase=before-close reference=armed changed=none', 'integrity phase=closed reference=armed changed=none', 'integrity phase=restored reference=baseline changed=none')
+    $expectedTrace = @('integrity phase=armed reference=baseline changed=store', 'integrity phase=opened reference=armed changed=none')
+    foreach ($number in 1..3) {
+        $expectedTrace += 'integrity phase=before-run reference=armed changed=none'
+        if ($MeasureRequests) {
+            $sample = $Trace[$expectedTrace.Count]
+            if (-not $sample -or $sample -cnotmatch "^integrity-requests run=$number scanned=([1-9]\d*) tagged=\1 ownerActed=0 sample=stable$") {
+                throw "Missing, moving or unmatched request evidence for run $number; inspect its counts, not its contents."
+            }
+            $expectedTrace += $sample, 'integrity phase=after-run reference=armed changed=none'
+        }
+    }
+    $expectedTrace += 'integrity phase=before-close reference=armed changed=none', 'integrity phase=closed reference=armed changed=none', 'integrity phase=restored reference=baseline changed=none'
     if (($Trace -join "`n") -cne ($expectedTrace -join "`n")) { throw 'The clean integrity trace differed from the control; inspect its phase and category names.' }
 }
 
-function Read-CleanCalendarTree([string]$Dump) {
+function Read-CleanCalendarTree([string]$Dump, [switch]$AllowIncomplete) {
     $tree = [regex]::Match($Dump, '(?s)<hierarchy\b.*?</hierarchy>')
-    if (-not $tree.Success) { throw 'Calendar returned an incomplete UI hierarchy.' }
+    if (-not $tree.Success) {
+        if ($AllowIncomplete) { return }
+        throw 'Calendar returned an incomplete UI hierarchy.'
+    }
     [xml]$tree.Value
 }
 
@@ -75,8 +88,10 @@ function Get-CleanControlWords($Nodes, [string[]]$Words) {
     }
 }
 
-function Get-CleanCalendarExitOptions([string]$Dump, [ValidateSet('com.google.android.gms', 'com.google.android.calendar')][string]$Package) {
-    $nodes = (Read-CleanCalendarTree $Dump).SelectNodes("//node[@package='$Package']")
+function Get-CleanCalendarExitOptions([string]$Dump, [ValidateSet('com.google.android.gms', 'com.google.android.calendar')][string]$Package, [switch]$AllowIncomplete) {
+    $tree = Read-CleanCalendarTree $Dump -AllowIncomplete:$AllowIncomplete
+    if ($null -eq $tree) { return }
+    $nodes = $tree.SelectNodes("//node[@package='$Package']")
     if (-not $nodes.Count) { throw 'The expected foreground package is absent from the hierarchy.' }
     [pscustomobject]@{
         PromptVisible = @(Get-CleanControlWords $nodes @('Sign in', 'Email or phone', 'Next', 'Create account')).Count -gt 0
@@ -111,15 +126,16 @@ function Get-CleanCalendarSkip([string]$Dump, [string]$Front) {
 }
 
 function Wait-CleanCalendarChoice([string]$Expected, [scriptblock]$ReadPage, [scriptblock]$ReadFront, [DateTime]$Deadline) {
-    $result = [pscustomobject]@{ Front = $Expected; Action = 'not-offered'; Samples = 0; Page = $null; Tap = $null }
+    $result = [pscustomobject]@{ Front = $Expected; Action = 'not-offered'; Samples = 0; Unreadable = 0; Page = $null; Tap = $null }
     do {
         $dump = & $ReadPage
         $result.Samples++
         $result.Front = & $ReadFront
         if ($result.Front -cne $Expected) { $result.Action = 'transition'; break }
-        $result.Page = Get-CleanCalendarExitOptions $dump 'com.google.android.gms'
-        if ($Expected -ceq 'google-account') { $result.Action = 'Back'; break }
-        if ($result.Page.Options -ccontains 'Skip') {
+        $page = Get-CleanCalendarExitOptions $dump 'com.google.android.gms' -AllowIncomplete
+        if ($null -eq $page) { $result.Unreadable++ } else { $result.Page = $page }
+        if ($null -ne $page -and $Expected -ceq 'google-account') { $result.Action = 'Back'; break }
+        if ($null -ne $page -and $page.Options -ccontains 'Skip') {
             try {
                 $result.Tap = Get-CleanCalendarSkip $dump $result.Front
                 $result.Action = 'Skip'
@@ -132,6 +148,7 @@ function Wait-CleanCalendarChoice([string]$Expected, [scriptblock]$ReadPage, [sc
         if ((Get-Date) -ge $Deadline) { break }
         Start-Sleep -Seconds 1
     } while ((Get-Date) -lt $Deadline)
+    if ($result.Action -ceq 'not-offered' -and $result.Unreadable -eq $result.Samples) { $result.Action = 'no-hierarchy' }
     $result
 }
 

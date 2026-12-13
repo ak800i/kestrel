@@ -37,3 +37,7 @@ In `49150094134`, Back from the account web page returned directly to Home and s
 `49155758421` saw the label but could not verify the control and sent no input. Classify that refusal without screen text. Two accessible labels belonging to one enabled clickable button are one action; two distinct targets, a mixed control, a missing sign-in heading or invalid bounds forbid the tap.
 
 `49158490656` saw a rendered form with no opt-out on its first sample, so it actually tested Back again, not Skip. The web-page probe waits within one deadline for the actionable opt-out itself. No fallback to Back on that page; retain the sample count and categorical result, and stop if a safe action never appears.
+
+`49161705134` stopped on an incomplete UI hierarchy before choosing anything. Within the same deadline, distinguish an unreadable frame from a complete page without a public opt-out. Recheck the foreground for every read; never act on a partial hierarchy. Record sample counts, not the contents.
+
+The original integrity refusal had a second scripted invocation in run 2 that the two quiet controls did not. `9a-integrity-requests` repeats that workload on `bff89ac` with the original app and fixture. Before cleanup, compare the app-wide request scan and the count in this run's conversations, and sample the five integrity categories again. Archive the ordered count and category lines even when they differ; do not identify a writer from counts alone or credit this diagnostic as a history comparison.
