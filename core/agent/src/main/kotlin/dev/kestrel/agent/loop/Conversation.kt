@@ -336,7 +336,7 @@ class Conversation(
     private fun compact(budget: HistoryBudget): Compaction {
         var total = tokens()
         if (total <= budget.tokens) return Compaction.NONE
-        val kept = protectedEntries()
+        val kept = protectedSteps()
         var last = -1
         fun change(index: Int, state: State) {
             rewriting()
@@ -349,31 +349,32 @@ class Conversation(
         fun shrink(kind: Kind, mark: Int) {
             for ((index, entry) in entries.withIndex()) {
                 if (total <= mark) return
-                if (entry.kind == kind && index !in kept && !entry.state.shortened) change(index, State.SHRUNK)
+                if (entry.kind == kind && entry.number !in kept && !entry.state.shortened) change(index, State.SHRUNK)
             }
         }
         shrink(Kind.SCREEN, budget.lowWater(Stage.SCREENS))
         if (total > budget.lowWater(Stage.SCREENS)) shrink(Kind.FACT, budget.lowWater(Stage.FACTS))
         if (total > budget.lowWater(Stage.FACTS)) {
             // The first observation stays as the run's start; the oldest steps after it go whole: a step's entries together,
-            // with the screen after a pause that came with it, and none while one of them is protected. Messages stay.
+            // with the screen after a pause that came with it, and no protected step. Messages stay.
             val steps = (1 until entries.size)
-                .filter { entries[it].kind != Kind.MESSAGE && entries[it].state != State.LEFT_OUT }
+                .filter { entries[it].kind != Kind.MESSAGE && entries[it].state != State.LEFT_OUT && entries[it].number !in kept }
                 .groupBy { entries[it].number }
             for (step in steps.values) {
                 if (total <= budget.lowWater(Stage.STEPS)) break
-                if (step.none { it in kept }) step.forEach { change(it, State.LEFT_OUT) }
+                step.forEach { change(it, State.LEFT_OUT) }
             }
         }
         if (signedThinking) for (index in 0..last) entries[index].reply = entries[index].reply?.let(::withoutSignedThinking)
         return if (tokens() <= budget.tokens) Compaction.DONE else Compaction.TOO_LARGE
     }
 
-    // The entries that never shrink and are never left out: the newest observation's, the step before it and the newest two
-    // steps. Owner messages and guidance messages are never touched by their kind.
-    private fun protectedEntries(): Set<Int> {
-        val steps = entries.indices.filter { entries[it].kind != Kind.MESSAGE }
-        val newest = entries.indexOfLast { it.observation != null }
+    // The steps whose entries never shrink and are never left out, by their numbers, since the screen after a pause shares
+    // its step's number: the newest observation's step, the step before it and the newest two steps. Owner messages and
+    // guidance messages are never touched by their kind.
+    private fun protectedSteps(): Set<Int> {
+        val steps = entries.filter { it.kind != Kind.MESSAGE }.map { it.number }.distinct()
+        val newest = entries.last { it.observation != null }.number
         return setOfNotNull(newest, steps.lastOrNull { it < newest }) + steps.takeLast(2)
     }
 

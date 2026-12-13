@@ -619,17 +619,19 @@ class ConversationTest {
     fun anObservationAfterAPauseGoesInAUserMessageAndShrinksToo() {
         val first = observe(1, page(0))
         val second = observe(2, page(1), first)
-        val third = observe(3, page(2), second)
+        val paused = observe(3, page(2), second)
         val conversation = conversation(first)
-        conversation.addObservation(1, Redacted.kestrel("The task was paused; this is the screen now."), second)
-        assertEquals("The task was paused; this is the screen now.\n" + second.text, texts(request(conversation, 1))[2])
+        conversation.add(tapStep(1, second))
+        conversation.addObservation(1, Redacted.kestrel("The task was paused; this is the screen now."), paused)
+        assertEquals("The task was paused; this is the screen now.\n" + paused.text, texts(request(conversation, 2))[4])
 
-        conversation.add(tapStep(1, third))
-        conversation.add(tapStep(2, observe(4, page(3), third)))
-        assertEquals("The task was paused; this is the screen now.\n" + second.earlier(), texts(request(conversation, 3))[2])
-        val request = request(conversation, 3, tight(conversation, 3))
+        val fourth = observe(4, page(3), paused)
+        conversation.add(tapStep(2, fourth))
+        conversation.add(tapStep(3, observe(5, page(4), fourth)))
+        assertEquals("The task was paused; this is the screen now.\n" + paused.earlier(), texts(request(conversation, 4))[4])
+        val request = request(conversation, 4, tight(conversation, 4))
 
-        assertEquals(second.firstScreen().replaceFirst("First screen", "Screen after the pause"), texts(request)[2])
+        assertEquals(paused.firstScreen().replaceFirst("First screen", "Screen after the pause"), texts(request)[4])
     }
 
     // Spec 22.6.2 (plan 8C): a step holds its texts while it is in the request; a step that a compaction left out does
@@ -689,6 +691,29 @@ class ConversationTest {
         }
 
         assertTrue("$lefts", listOf(1) in lefts)
+    }
+
+    // D54: the newest observation, the step before it and the newest two steps are protected by their step numbers, since
+    // the screen after a pause shares its step's number; so after a pause the step before the paused one stays in full too.
+    @Test
+    fun afterAPauseTheStepBeforeThePausedStepNeverShrinks() {
+        val observations = mutableListOf(observe(1, page(0)))
+        val conversation = conversation(observations[0])
+        for (step in 1..5) {
+            observations += observe(step + 1, page(step), observations.last())
+            conversation.add(tapStep(step, observations.last()))
+        }
+        observations += observe(7, page(6), observations.last())
+        conversation.addObservation(5, Redacted.kestrel("The task was paused; this is the screen now."), observations.last())
+        val fixed = conversation.fixedTokens
+        val tokens = RequestTokens.of(request(conversation, 6))
+
+        val texts = texts(request(conversation, 6, HistoryBudget(fixed + (tokens - fixed) * 3 / 5, null, fixed)))
+
+        assertTrue(conversation.shrunkSteps.isNotEmpty())
+        assertEquals(emptyList<Int>(), (conversation.shrunkSteps + conversation.leftOutSteps).filter { it >= 4 })
+        assertTrue(texts.contains(TAP_RESULT + "\n" + observations[4].earlier()))
+        assertTrue(texts.contains(TAP_RESULT + "\n" + observations[5].earlier()))
     }
 
     // The count that the budget used before plan 9A moved it, written out on its own: each text by spec 11.3's count, a
