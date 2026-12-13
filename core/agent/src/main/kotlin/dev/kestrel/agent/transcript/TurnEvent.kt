@@ -76,8 +76,8 @@ sealed interface TurnEvent {
     /**
      * Request number [request] of the run goes to [model] in [role], for the run's step [step]. [shrunk] names the steps
      * whose observation, data lines or screenshot it carried as their one-line summary (0 is the run's first observation),
-     * and [leftOut] how many earlier steps it left out (a local model's budget), as the request really was (spec 22.2.1).
-     * [name] is the model's name as the owner reads it, for the turn's footer (plan 8B).
+     * and [leftOut] how many earlier steps it left out (a compaction's last stage, D54), as the request really was (spec
+     * 22.2.1). [name] is the model's name as the owner reads it, for the turn's footer (plan 8B).
      */
     @Serializable
     @SerialName("request-sent")

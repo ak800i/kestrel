@@ -424,7 +424,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             first = observation,
             taskId = task.id,
             signedThinking = model.lightweight.signedThinking || model.versatile.signedThinking,
-            budget = Conversation.budget(model.localOllama, model.lightweight.contextWindow),
         )
         pendingPrompt = observation.text
         events.started(RunKind.AGENT, RunCause.of(task.resume, routineFailed = routineNote != null), model)
@@ -705,9 +704,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             val current = escalation.current
             val reasoning = Conversation.reasoning(role)
             val choice = choices.choice(current.id, reasoning)
-            // A local Ollama model's history fits the window of the model that gets the request, also after a switch.
-            conversation.budget = Conversation.budget(ports.model.model.localOllama, current.contextWindow)
-            val request = conversation.request(choice, reasoning, replies + 1) ?: throw Ended(EndReason.CONTEXT_TOO_SMALL, RunCourse.OUTSIDE)
+            // The history budget of the model that gets the request, also after a switch (D54).
+            val budget = HistoryBudget.of(current, ports.model.model.localOllama, conversation.fixedTokens)
+                ?: throw Ended(EndReason.CONTEXT_TOO_SMALL, RunCourse.OUTSIDE)
+            val request = conversation.request(choice, reasoning, replies + 1, budget) ?: throw Ended(EndReason.CONTEXT_TOO_SMALL, RunCourse.OUTSIDE)
             log(TaskLog.Kind.PROMPT, "model=${current.id} role=$role new: $pendingPrompt")
             events.requestSent(replies + 1, role, current, conversation.shrunkSteps, conversation.leftOutSteps)
             // Plan 8H: what this request holds is present in the run from now on.

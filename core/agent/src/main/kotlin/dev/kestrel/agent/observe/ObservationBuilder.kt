@@ -519,21 +519,22 @@ class ObservationBuilder(
         }
     }
 
-    private companion object {
+    companion object {
+        /** An observation's cap in tokens (spec 11.3), which the history budget's floor counts twice (D54). */
         const val TOKEN_CAP = 2500
-        const val NO_LABEL = "(no label)"
-        val MORE = mapOf("up" to "above", "down" to "below", "left" to "left", "right" to "right")
+        private const val NO_LABEL = "(no label)"
+        private val MORE = mapOf("up" to "above", "down" to "below", "left" to "left", "right" to "right")
 
-        fun actionable(element: ScreenElement): Boolean =
+        private fun actionable(element: ScreenElement): Boolean =
             element.clickable || element.longClickable || element.editable || element.checkable || element.scrollable || element.slider
 
         /** The label's sources in spec 9.2's order, with the tooltip last. */
-        fun ownLabel(element: ScreenElement): String? =
+        private fun ownLabel(element: ScreenElement): String? =
             listOf(element.text, element.contentDescription, element.supplementalDescription, element.hint, element.tooltip)
                 .firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
 
         /** A field's name and whether it is its hint: its own description, supplemental description, else its hint. */
-        fun fieldName(element: ScreenElement): Pair<String, Boolean>? {
+        private fun fieldName(element: ScreenElement): Pair<String, Boolean>? {
             listOf(element.contentDescription, element.supplementalDescription).firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
                 ?.let { return it to false }
             element.hint?.trim()?.takeIf { it.isNotEmpty() }?.let { return it to true }
@@ -541,15 +542,15 @@ class ObservationBuilder(
         }
 
         /** A field's value apart from its hint: a field that shows only its hint is empty (spec 9.2). */
-        fun fieldValue(element: ScreenElement): String? {
+        private fun fieldValue(element: ScreenElement): String? {
             if (element.password) return null
             val text = element.text ?: return ""
             val hint = element.hint?.trim()
             return if (hint != null && text.trim() == hint) "" else text
         }
 
-        fun area(bounds: IntRect): Long = bounds.width.toLong() * bounds.height
+        private fun area(bounds: IntRect): Long = bounds.width.toLong() * bounds.height
 
-        fun distance(a: IntRect, b: IntRect): Long = abs(a.centerX - b.centerX).toLong() + abs(a.centerY - b.centerY)
+        private fun distance(a: IntRect, b: IntRect): Long = abs(a.centerX - b.centerX).toLong() + abs(a.centerY - b.centerY)
     }
 }

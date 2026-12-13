@@ -271,7 +271,7 @@ internal class RunGuidance(
     }
 
     /**
-     * [part] arrived in the result of [step], which a local model's budget may leave out; null when it arrived in a message
+     * [part] arrived in the result of [step], which a compaction may leave out (D54); null when it arrived in a message
      * that every request holds (the owner's steering, the screen after a pause).
      */
     fun arrived(part: Part, step: Int?) {
