@@ -761,6 +761,9 @@ The safety check puts every proposed action into one of the categories that form
    - delete, remove, erase, clear, discard, trash and bin (obriši, obrišite, izbriši, izbrišite, ukloni, uklonite) suggest deleting, except a "Clear" inside a text field or its row, alone or with text, search, query or the field's name, which only empties the field;
    - pay, buy, order, checkout, place order, subscribe and purchase (plati, platite, kupi, kupite, naruči, naručite, pretplati) suggest a payment;
    - install, allow, grant, permit, uninstall and "activate this device admin app" (instaliraj, instalirajte, dozvoli, dozvolite) suggest the protected category.
+
+   The words count wherever they stand in a label, in a record's own text too, such as an event's title in its chip in the calendar or a message's preview in a chat's row (plan 9A, note b). A tap's effect can't be told from the form of its label: an event's chip opens the event, while a messenger's row of a missed call may call back, so no position, punctuation, time or row exempts a word. A task gets past such a label only through a tool whose effect Kestrel's code knows, such as `list_events`, which reads the events without a tap.
+
 3. **Context rules:**
    - a compose screen, one with a text field that is focused or holds text and is no search, URL or address field, makes a tap on an unlabelled button in the field's row or in the bar right above or below it sending;
    - in a phone app or a contacts app, every action except scrolling, back, home and waiting is a call;
