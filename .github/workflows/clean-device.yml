@@ -93,17 +93,21 @@ jobs:
           registry=scripts/lib/test-avds.json
           build=$(jq -er '.emulator.build' "$registry")
           rev=$(jq -er '.emulator.revision' "$registry")
-          if grep -Fqx "Pkg.Revision=$rev" "$ANDROID_HOME/emulator/source.properties"; then
+          if test -f "$ANDROID_HOME/emulator/source.properties" && grep -Fqx "Pkg.Revision=$rev" "$ANDROID_HOME/emulator/source.properties"; then
             ln -s "$ANDROID_HOME/emulator" "$sdk/emulator"
           else
             curl --fail --location --show-error --silent "https://dl.google.com/android/repository/emulator-linux_x64-$build.zip" -o "$RUNNER_TEMP/emulator.zip"
             sha256sum "$RUNNER_TEMP/emulator.zip" > "$RUNNER_TEMP/clean-evidence/archive.sha256"
+            printf '%s  %s\n' "$(jq -er '.emulator.linuxSha256' "$registry")" "$RUNNER_TEMP/emulator.zip" | sha256sum --check
             unzip -q "$RUNNER_TEMP/emulator.zip" -d "$sdk"
             rm "$RUNNER_TEMP/emulator.zip"
           fi
-          "$sdk/emulator/emulator" -version | tee "$RUNNER_TEMP/clean-evidence/emulator-version.txt"
+          # The published x86_64 QEMU links libpulse even before boot, including with a headless AVD.
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0
+          "$sdk/emulator/emulator" -no-window -version 2>&1 | tee "$RUNNER_TEMP/clean-evidence/emulator-version.txt"
           grep -Fq "$build" "$RUNNER_TEMP/clean-evidence/emulator-version.txt"
-          "$sdk/emulator/emulator" -accel-check | tee "$RUNNER_TEMP/clean-evidence/acceleration.txt"
+          "$sdk/emulator/emulator" -accel-check 2>&1 | tee "$RUNNER_TEMP/clean-evidence/acceleration.txt"
           grep -iE 'KVM.*usable' "$RUNNER_TEMP/clean-evidence/acceleration.txt"
           echo 'KESTREL_CLEAN_KVM=verified' >> "$GITHUB_ENV"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"

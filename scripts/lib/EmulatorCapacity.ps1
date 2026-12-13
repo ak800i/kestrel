@@ -124,7 +124,8 @@ function Read-HostCpuSample {
         $sample = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
         return [pscustomobject]@{ Total = [double]$sample.Timestamp_Sys100NS; Idle = [double]$sample.PercentProcessorTime }
     }
-    $line = [IO.File]::ReadLines((Join-Path $LinuxCapacityProcRoot 'stat')) | Select-Object -First 1
+    $reader = [IO.File]::OpenText((Join-Path $LinuxCapacityProcRoot 'stat'))
+    try { $line = $reader.ReadLine() } finally { $reader.Dispose() }
     if ($line -cnotmatch '^cpu\s+((?:\d+\s+){7}\d+)(?:\s|$)') { throw 'No aggregate CPU counters in /proc/stat.' }
     $ticks = [long[]]($Matches[1] -split '\s+')
     [pscustomobject]@{ Total = ($ticks | Measure-Object -Sum).Sum; Idle = $ticks[3] + $ticks[4] }
