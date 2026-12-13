@@ -24,6 +24,17 @@ Describe 'The hosted clean gate' {
         Get-CleanCalendarFront @(' topResumedActivity=ActivityRecord{abc u0 com.google.android.calendar/.AllInOneActivity t13}') | Should -BeExactly 'calendar'
     }
 
+    It 'declines only the recorded account introduction, never a later Google screen or an underlying activity' {
+        $intro = 'topResumedActivity=ActivityRecord{abc u0 com.google.android.gms/.auth.uiflows.addaccount.AccountIntroActivity t13}'
+        Get-CleanCalendarFront @($intro.Replace('/.auth', '/com.google.android.gms.auth')) | Should -BeExactly 'google-account'
+        Get-CleanCalendarFront @($intro.Replace('AccountIntroActivity', 'SomeOtherActivity')) | Should -Not -BeExactly 'google-account'
+        Get-CleanCalendarFront @($intro.Replace('topResumedActivity=', 'Hist #0: ')) | Should -Not -BeExactly 'google-account'
+    }
+
+    It 'measures cancellation against the same seeded calibration without using a historical result pin' {
+        Get-CleanGate '9a-calendar-decline' | Should -BeExactly (Get-CleanGate '9a-calendar-calibration')
+    }
+
     It 'rehearses and runs the corrected payload without moving either historical pin' {
         $fixed = Get-CleanGate '9a-clock-rehearse'
         $fixed | Should -Match '^[a-f0-9]{40}$'

@@ -31,13 +31,48 @@ function Write-ClockSetupEvidence([string]$FileName = 'clock-after-restore.json'
     } finally { Invoke-SettingsCommand -Serial $serial -Command 'input keyevent KEYCODE_HOME' | Out-Null }
 }
 
+function Invoke-CalendarDeclineProbe {
+    Assert-GateDevice
+    $record = Join-Path $Evidence 'calendar-decline.txt'
+    try {
+        $launch = Invoke-SettingsCommand -Serial $serial -Command 'am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.google.android.calendar'
+        if (-not ($launch -match '^Status:\s*ok\s*$')) { throw 'Could not launch Calendar for the signed-out check.' }
+        $deadline = (Get-Date).AddSeconds(20)
+        do {
+            $front = Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities')
+            if ($front -ceq 'google-account') { break }
+            Start-Sleep -Seconds 1
+        } while ((Get-Date) -lt $deadline)
+        "before=$front" | Set-Content $record
+        if ($front -cne 'google-account') { throw 'The recorded account introduction was not in front; no Back was sent.' }
+        # Back is not idempotent. Never replay it on the next activity after a lost adb answer.
+        $back = Format-TestDeviceCommand -Serial $serial -Command 'input keyevent KEYCODE_BACK && echo sent'
+        $sent = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'shell', $back -TimeoutSeconds 10
+        if (-not $sent.Completed -or $sent.ExitCode -ne 0 -or $sent.Output.Trim() -cne 'sent') { throw 'Could not confirm cancellation of the account introduction.' }
+        foreach ($phase in 'returned', 'settled') {
+            Start-Sleep -Seconds 3
+            $front = Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities')
+            "$phase=$front" | Add-Content $record
+            if ($front -ceq 'calendar') {
+                $call = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty' -TimeoutSeconds 30
+                if (-not $call.Completed -or $call.ExitCode) { throw 'Could not read the returned Calendar controls.' }
+                Get-CleanCalendarControls $call.Output | ConvertTo-Json | Set-Content (Join-Path $Evidence "calendar-decline-$phase.json")
+            }
+        }
+    } finally {
+        Invoke-SettingsCommand -Serial $serial -Command 'input keyevent KEYCODE_HOME' | Out-Null
+        Assert-GateDevice
+    }
+}
+
 function Invoke-GateEval {
     $runs = Join-Path $Evidence 'runs.txt'
     switch ($Gate) {
-        { $_ -in '9a-rehearse', '9a-clock-rehearse', '9a-calendar-calibration' } {
+        { $_ -in '9a-rehearse', '9a-clock-rehearse', '9a-calendar-calibration', '9a-calendar-decline' } {
+            if ($Gate -ceq '9a-calendar-decline') { Invoke-CalendarDeclineProbe }
             $rehearsal = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') rehearse --device $serial --tasks meetings-alarms | Tee-Object -FilePath (Join-Path $Evidence 'rehearsal.log'))
             $code = $LASTEXITCODE
-            if ($Gate -ne '9a-calendar-calibration' -and ($rehearsal -match '^rehearse=meetings-alarms result=(fail|skipped) ')) { Write-ClockSetupEvidence }
+            if ($Gate -in '9a-rehearse', '9a-clock-rehearse' -and ($rehearsal -match '^rehearse=meetings-alarms result=(fail|skipped) ')) { Write-ClockSetupEvidence }
             $records = @($rehearsal -match '^rehearse=meetings-alarms result=pass reason=ok$')
             if ($code -or $records.Count -ne 1) { throw 'The rehearsal did not pass and restore its fixtures.' }
             $records | Set-Content $runs
@@ -158,7 +193,7 @@ try {
         $modelsCode = Invoke-WatchedRun -Script (Join-Path $scripts 'push-models.ps1') -Parameters @{ Serial = $serial; Cache = (Join-Path $env:RUNNER_TEMP 'kestrel-models') } -Serial $serial
         if ($modelsCode -ne 0) { throw "Model provisioning failed with exit $modelsCode; see its watchdog log." }
         Invoke-SettingsCommand -Serial $serial -Command 'pm grant dev.kestrel android.permission.RECORD_AUDIO' | Out-Null
-        if ($Gate -in '9a-integrity-phase', '9a-calendar-calibration') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
+        if ($Gate -in '9a-integrity-phase', '9a-calendar-calibration', '9a-calendar-decline') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
         Use-KestrelForEval -Serial $serial -Block { Invoke-GateEval }
     }
 } finally {

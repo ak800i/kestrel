@@ -1,5 +1,6 @@
 function Get-CleanGate([string]$Gate) {
     $clockFix = '1e0adec2d5824059e29ee14876d30653e6f7e669'
+    $calibration = 'aea0886b015b43f06d9e31b8f833f6ede8fd61e5'
     $pins = @{
         '9a-reproduce' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
         '9a-rehearse' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
@@ -15,7 +16,8 @@ function Get-CleanGate([string]$Gate) {
         '9a-calendar-layout' = $clockFix
         '9a-day-before' = '2b6f702e837f69181e372c6f0c7512ccff817eb8'
         '9a-day-after' = '89bab0bb12a6d268b7e7a35c5dcee5d51ab2297a'
-        '9a-calendar-calibration' = 'aea0886b015b43f06d9e31b8f833f6ede8fd61e5'
+        '9a-calendar-calibration' = $calibration
+        '9a-calendar-decline' = $calibration
         '9a-integrity-phase' = '128ee90b79b21f1102d5fc5892716b714bb69309'
     }
     if (-not $pins.ContainsKey($Gate)) { throw "Unknown clean gate: $Gate." }
@@ -25,8 +27,12 @@ function Get-CleanGate([string]$Gate) {
 function Get-CleanCalendarFront([string[]]$Activities) {
     foreach ($line in $Activities) {
         if ($line -match '\btopResumedActivity=ActivityRecord\{\S+ u\d+ ([\w.]+)/([\w.$]+)') {
-            if ($Matches[1] -ceq 'com.google.android.gms' -and $Matches[2] -match 'auth\.uiflows\.') { return 'google-account' }
+            if ($Matches[1] -ceq 'com.google.android.gms') {
+                if ($Matches[2] -cin '.auth.uiflows.addaccount.AccountIntroActivity', 'com.google.android.gms.auth.uiflows.addaccount.AccountIntroActivity') { return 'google-account' }
+                return 'google-services'
+            }
             if ($Matches[1] -ceq 'com.google.android.calendar') { return 'calendar' }
+            if ($Matches[1] -ceq 'com.google.android.apps.nexuslauncher') { return 'home' }
             return 'other'
         }
     }
