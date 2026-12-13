@@ -223,6 +223,7 @@ function Initialize-CleanAvdApps([string]$AvdName, [string]$LockFolder, [switch]
         $serial = Find-EmulatorSerial $AvdName
         $started = -not $serial
         if ($started) { $serial = Start-KestrelEmulator -AvdName $AvdName -Window $false }
+        $setupFailure = $null
         try {
             Assert-TestDevice -Serial $serial -Needs clean
             if ((Get-AcceptedTestAvd -Serial $serial).Name -cne $AvdName) { throw "$serial is not $AvdName." }
@@ -238,10 +239,16 @@ function Initialize-CleanAvdApps([string]$AvdName, [string]$LockFolder, [switch]
             }
             $refusal = Get-CleanAvdRefusal -Serial $serial -When 'after its apps were set up'
             if ($refusal) { throw $refusal }
+        } catch {
+            $setupFailure = $_
+            throw
         } finally {
             if ($started) {
                 $unclosed = Stop-KestrelEmulator -Serial $serial
-                if ($unclosed) { Write-Warning "$AvdName was not closed: $unclosed" }
+                if ($unclosed) {
+                    if (-not $setupFailure) { throw "$AvdName was not closed: $unclosed" }
+                    Write-Warning "$AvdName was not closed: $unclosed"
+                }
             }
         }
     } finally {

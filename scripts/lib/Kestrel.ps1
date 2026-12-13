@@ -1199,10 +1199,16 @@ function Stop-KestrelEmulator([string]$Serial) {
     }
     $kill = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $Serial, 'emu', 'kill' -TimeoutSeconds 30
     if (-not $kill.Completed) { return "'adb emu kill' did not return within 30 s, so the emulator may have frozen" }
+    if ($kill.ExitCode -ne 0) { return "'adb emu kill' failed for ${name}: adb exited $($kill.ExitCode)" }
+    # adb can exit zero after printing a negative reply from the console.
+    if ($kill.Output -match '(?m)^KO(?:[:\s]|$)') { return "'adb emu kill' failed for ${name}: the console refused the close" }
     $deadline = (Get-Date).AddSeconds($EmulatorCloseSeconds)
     while ((Get-EmulatorProcess $name) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
     $left = @(Get-EmulatorProcess $name)
-    if ($left) { return "$name did not close within $EmulatorCloseSeconds s of 'adb emu kill' (its qemu process has the ID $($left[0].ProcessId))" }
+    if ($left) {
+        $ack = if ($kill.Output -match '(?im)^OK:\s*killing emulator\b') { 'acknowledged' } else { 'not acknowledged' }
+        return "$name did not close within $EmulatorCloseSeconds s of 'adb emu kill' (console close $ack; its qemu process has the ID $($left[0].ProcessId))"
+    }
     # adb drops the serial only a moment after the qemu process has ended (about 0.5 s on 8 December 2026). A start on
     # the AVD's fixed port in that moment found the serial listed and its console silent, and refused the port as taken
     # by an emulator that does not answer (Start-TestAvdProcess), so the close ends only when adb lists it no more.

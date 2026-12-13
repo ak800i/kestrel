@@ -249,6 +249,13 @@ Describe 'Initialize-CleanAvdApps' {
         $steps[-2..-1] | Should -Be @('stop', 'unlock kestrel-api37b')
     }
 
+    It 'does not report a ready AVD if the one it started failed its synced close' {
+        Mock Stop-KestrelEmulator { 'fixture close failure' }
+        $script:states.Enqueue('finished')
+        { Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder } | Should -Throw '*fixture close failure*'
+        $steps[-1] | Should -Be 'unlock kestrel-api37b'
+    }
+
     It 'fails when the AVD is not clean afterwards' {
         Mock Get-CleanAvdRefusal { 'kestrel-api37b holds 1 Google account' }
         $script:states.Enqueue('finished')

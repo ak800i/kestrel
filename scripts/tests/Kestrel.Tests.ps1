@@ -1417,6 +1417,16 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
         @($calls) | Should -BeExactly @('emu avd name', 'shell sync', 'emu kill', 'devices')
     }
 
+    It 'reports <kind> instead of treating completion of the adb client as a delivered close' -ForEach @(
+        @{ kind = 'a transport error'; code = 1; reply = ''; reason = 'adb exited 1' }
+        @{ kind = 'a console refusal'; code = 0; reply = 'KO: arbitrary console text'; reason = 'the console refused the close' }
+    ) {
+        Mock Invoke-TimedProcess -ParameterFilter { "$ArgumentList" -eq '-s emulator-5554 emu kill' } {
+            [pscustomobject]@{ Completed = $true; ExitCode = $code; Output = $reply }
+        }
+        Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly "'adb emu kill' failed for kestrel-api37: $reason"
+    }
+
     It 'returns only once adb lists the closed emulator no more, so that a start on its port finds the port free' {
         $device.Listed = 2
 
