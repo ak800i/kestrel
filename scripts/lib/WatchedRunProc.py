@@ -4,11 +4,14 @@ import json
 import os
 from pathlib import Path
 import re
+import select
+import signal
 import sys
 
 
 PROC = Path("/proc")
 GONE = (FileNotFoundError, ProcessLookupError)
+UNREADABLE = GONE + (PermissionError,)
 
 
 def process_stat(path):
@@ -46,7 +49,7 @@ def process_room(pid):
             key, _, value = line.partition(b":")
             if key in (b"RssAnon", b"VmSwap"):
                 sizes[key] = int(value.split()[0]) * 1024
-    except (*GONE, PermissionError):
+    except UNREADABLE:
         pass
     rss = sizes.get(b"RssAnon", 0)
     return {"WorkingSetSize": rss, "PrivatePageCount": rss + sizes.get(b"VmSwap", 0)}
@@ -135,9 +138,41 @@ def console_reading(port):
             text = (f"{row['Name']} (process {row['ProcessId']}, start ticks {row['StartTicks']}): "
                     f"{sum(counts.values())} threads, " + ", ".join(f"{key} {counts[key]}" for key in sorted(counts)))
             return {"Serial": f"emulator-{port}", "Suspended": set(counts) <= {"T", "t"}, "Text": text}
-        except (*GONE, PermissionError):
+        except UNREADABLE:
             continue
-    raise RuntimeError(f"No observable qemu console listener on port {port}.")
+    return {"Serial": f"emulator-{port}", "Suspended": False, "Unobservable": True,
+            "Text": f"No observable qemu console listener on port {port}."}
+
+
+def identity(row):
+    return f"{row['ProcessId']}-{row['StartTicks']}"
+
+
+def owned_tree(root, folder):
+    rows = {r["ProcessId"]: r for r in processes()}
+    if root not in rows or not (folder / f"supervisor-{identity(rows[root])}").exists():
+        return []
+    children = {}
+    for row in rows.values():
+        children.setdefault(row["ParentProcessId"], []).append(row)
+    tree = [rows[root]]
+    for row in tree:
+        for child in children.get(row["ProcessId"], []):
+            if not (folder / f"detached-{identity(child)}").exists():
+                tree.append(child)
+    return tree
+
+
+def end_leaf(root, folder, pid, start):
+    # Pin the target before checking its membership and birth time, so PID reuse cannot redirect the signal.
+    try:
+        with os.fdopen(os.pidfd_open(pid), "rb", buffering=0) as handle:
+            if any(row["ProcessId"] == pid and row["StartTicks"] == start for row in owned_tree(root, folder)[1:]):
+                signal.pidfd_send_signal(handle.fileno(), signal.SIGKILL)
+                if not select.select([handle], [], [], 10)[0]:
+                    raise RuntimeError("The kernel did not end the watched call.")
+    except GONE:
+        pass
 
 
 if __name__ == "__main__":
@@ -149,5 +184,15 @@ if __name__ == "__main__":
         print(json.dumps(process_room(int(sys.argv[2]))))
     elif operation == "console":
         print(json.dumps(console_reading(int(sys.argv[2]))))
+    elif operation == "tree":
+        for record in owned_tree(int(sys.argv[2]), Path(sys.argv[3])):
+            print(json.dumps(record))
+    elif operation == "end-leaf":
+        end_leaf(int(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]))
+    elif operation == "end-worker-group":
+        worker = int(sys.argv[2])
+        if worker <= 1 or os.getppid() != worker or os.getsid(worker) != worker or os.getpgid(worker) != worker:
+            sys.exit("Refusing to end a non-worker process group.")
+        os.killpg(worker, signal.SIGKILL)
     else:
         sys.exit("Unknown Linux process query.")

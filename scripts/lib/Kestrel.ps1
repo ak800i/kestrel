@@ -747,6 +747,18 @@ $ProcessCreateFailures = @{ 2 = 'access denied'; 3 = 'insufficient privilege'; 8
 function Start-DetachedProcess([string]$FilePath, [string[]]$ArgumentList = @(),
     [ValidateSet('Normal', 'Minimized', 'Hidden')][string]$WindowStyle = 'Normal') {
     Assert-DeviceHost -Operation 'Starting a detached emulator'
+    if (-not (Test-KestrelWindows)) {
+        $info = New-LinuxLaunchInfo (@('detach', $FilePath) + $ArgumentList)
+        $info.RedirectStandardOutput = $true
+        $relay = [Diagnostics.Process]::Start($info)
+        $reply = $relay.StandardOutput.ReadLineAsync()
+        if (-not $reply.Wait(10000) -or $reply.Result -notmatch '^started (\d+)$') {
+            throw "Could not start the detached program $FilePath (no successful exec acknowledgement)."
+        }
+        # The detached monitor, not a process beneath the calling shell, owns the actual program.
+        # This direct child's exit status is the program's, including a failure during boot.
+        return $relay
+    }
     $showWindow = @{ Hidden = 0; Normal = 1; Minimized = 2 }[$WindowStyle]
     $environment = [string[]]@([Environment]::GetEnvironmentVariables().GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
     # 0x10 is CREATE_NEW_CONSOLE.

@@ -336,6 +336,17 @@ function Write-OwnerConsole([string]$Text, [switch]$NoNewline) {
         return
     }
     Wait-WatchShown
+    if (-not (Test-KestrelWindows)) {
+        # A hosted clean run has no controlling terminal. Never substitute its redirected output.
+        try {
+            $console = [IO.File]::Open('/dev/tty', 'Open', 'Write', 'ReadWrite')
+            try {
+                $bytes = [Text.Encoding]::UTF8.GetBytes($(if ($NoNewline) { $Text } else { "$Text`n" }))
+                $console.Write($bytes, 0, $bytes.Length)
+            } finally { $console.Dispose() }
+        } catch [IO.IOException] { Write-Verbose 'No controlling terminal for console-only output.' }
+        return
+    }
     Initialize-WatchNative
     $null = [KestrelWatch.ConsoleOut]::Write($(if ($NoNewline) { $Text } else { "$Text`r`n" }))
 }
@@ -500,6 +511,12 @@ function Stop-WatchedCommand($Shell, [string]$Reason, $Watchdog, [IntPtr]$Job, [
         if (-not $deadline -and $Watchdog -and $Watchdog.HasExited) { $deadline = [DateTime]::UtcNow.AddSeconds($GraceSeconds) }
         if ($deadline -and [DateTime]::UtcNow -gt $deadline) {
             Write-Host "Kestrel's watchdog: the run did not stop within $GraceSeconds s of its watchdog's end, so it ends its processes."
+            if (-not (Test-KestrelWindows)) {
+                # The native supervisor normally enforces this deadline. Its own abrupt death leaves
+                # the worker as the leader of the isolated process group.
+                Invoke-LinuxProcessQuery 'end-worker-group' @("$PID")
+                [Environment]::Exit(1)
+            }
             if ($Job -ne [IntPtr]::Zero) { [KestrelWatch.Job]::Kill($Job) }
             foreach ($process in @(Get-ProcessTree -Processes (Get-CimInstance Win32_Process -OperationTimeoutSec $WatchdogQuerySeconds) -Id $PID) | Select-Object -Skip 1) {
                 Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
@@ -614,9 +631,15 @@ function Remove-OldRunLogs([string]$Folder, [DateTime]$Now) {
 function Start-WatchedChild([string]$Command, [string]$LogPath, [string]$JobName, [int]$GraceSeconds) {
     $shell = (Get-Process -Id $PID).Path
     $launcher = Join-Path $PSScriptRoot 'WatchedRun.ps1'
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
+    if (-not (Test-KestrelWindows)) {
+        $info = New-LinuxLaunchInfo @('supervise', "$PID", "$GraceSeconds", $shell, '-NoProfile', '-File', $launcher,
+            '-EncodedCommand', $encoded, '-GraceSeconds', "$GraceSeconds")
+        $info.EnvironmentVariables[$WatchdogLogVariable] = $LogPath
+        return [Diagnostics.Process]::Start($info)
+    }
     # cmd.exe would read these characters in the command line that it runs.
     foreach ($path in $LogPath, $shell, $launcher) { if ($path -match '[%^&|<>"!]') { throw "The watchdog cannot run with the path $path, which cmd.exe would change." } }
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
     $arguments = '/d /s /c ""{0}" -NoProfile -ExecutionPolicy Bypass -File "{1}" -EncodedCommand {2} -WatchdogId {3} -JobName {4} -GraceSeconds {5} > "{6}" 2>&1"' -f
         $shell, $launcher, $encoded, $PID, $JobName, $GraceSeconds, $LogPath
     # cmd.exe accepts a command line of at most 8191 characters.
@@ -640,15 +663,19 @@ function Start-WatchedRun([string]$Script, [System.Collections.IDictionary]$Para
     $log = New-RunLogPath -Script $Script -Folder $LogFolder
     $folder = "$log.watch"
     New-Item -ItemType Directory -Path $folder | Out-Null
-    Initialize-WatchNative
-    $jobName = "KestrelWatch-$([guid]::NewGuid().ToString('N'))"
-    $job = [KestrelWatch.Job]::Create($jobName)
-    [KestrelWatch.Job]::ReleaseAtExit($job)
+    $jobName = ''
+    $job = [IntPtr]::Zero
+    if (Test-KestrelWindows) {
+        Initialize-WatchNative
+        $jobName = "KestrelWatch-$([guid]::NewGuid().ToString('N'))"
+        $job = [KestrelWatch.Job]::Create($jobName)
+        [KestrelWatch.Job]::ReleaseAtExit($job)
+    }
     try {
         $process = Start-WatchedChild -Command (Format-WatchedCommand -Script $Script -Parameters $Parameters) -LogPath $log -JobName $jobName `
             -GraceSeconds ([int][math]::Ceiling($Timing.Grace.TotalSeconds))
     } catch {
-        [KestrelWatch.Job]::Release($job)
+        if ($job -ne [IntPtr]::Zero) { [KestrelWatch.Job]::Release($job) }
         throw
     }
     [pscustomobject]@{ Script = $Script; Log = $log; Folder = $folder; Evidence = "$log.stall.txt"; Journal = "$log.checks.txt"; Job = $job; Process = $process }
@@ -762,6 +789,14 @@ function Invoke-LinuxProcessQuery([string]$Operation, [string[]]$Words = @()) {
     foreach ($record in $records) { $record | ConvertFrom-Json }
 }
 
+function New-LinuxLaunchInfo([string[]]$Words) {
+    $info = [Diagnostics.ProcessStartInfo]::new('python3')
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
+    foreach ($word in (@('-EsB', (Join-Path $PSScriptRoot 'WatchedRunLinux.py')) + $Words)) { $info.ArgumentList.Add($word) }
+    $info
+}
+
 # 'adb devices -l' within $WatchdogProbeSeconds, for the evidence.
 function Read-WatchAdbDevices {
     $call = Invoke-TimedProcess -FilePath (Get-Adb) -ArgumentList 'devices', '-l' -TimeoutSeconds $WatchdogProbeSeconds
@@ -827,6 +862,9 @@ function Get-WatchHealthFailure($Readings) {
         }
         if (-not $reading.Device.Answered) {
             return [pscustomobject]@{ Signal = 'device-unanswered'; Serial = $reading.Serial; Detail = $reading.Device.Text }
+        }
+        if ($reading.Emulator -and $reading.Emulator.Unobservable) {
+            return [pscustomobject]@{ Signal = 'watchdog-fault'; Serial = $reading.Serial; Detail = $reading.Emulator.Text }
         }
     }
     $null
@@ -901,7 +939,7 @@ function Format-WatchReadings($Readings) {
     if (-not $Readings) { return 'no device was to answer' }
     (@(foreach ($reading in $Readings) {
                 $device = if ($reading.Device.Answered) { 'answered' } else { 'did not answer' }
-                $qemu = if (-not $reading.Emulator) { '' } elseif ($reading.Emulator.Suspended) { ', qemu suspended' } else { ', qemu not suspended' }
+                $qemu = if (-not $reading.Emulator) { '' } elseif ($reading.Emulator.Suspended) { ', qemu suspended' } elseif ($reading.Emulator.Unobservable) { ', qemu not observable' } else { ', qemu not suspended' }
                 "$($reading.Serial) $device$qemu"
             })) -join ', '
 }
@@ -1055,7 +1093,15 @@ function Write-WatchAlert($Run, $Stall) {
 }
 
 # The processes of the run's tree, from Windows' table of processes (Get-ProcessTree), read within $WatchdogQuerySeconds.
-function Get-WatchRunTree($Run) { @(Get-ProcessTree -Processes (Get-CimInstance Win32_Process -OperationTimeoutSec $WatchdogQuerySeconds) -Id $Run.Process.Id) }
+function Get-WatchRunTree($Run) {
+    if (-not (Test-KestrelWindows)) {
+        foreach ($row in Invoke-LinuxProcessQuery 'tree' @("$($Run.Process.Id)", $Run.Folder)) {
+            $row | Add-Member -NotePropertyMembers @{ Supervisor = $Run.Process.Id; WatchFolder = $Run.Folder } -PassThru
+        }
+        return
+    }
+    @(Get-ProcessTree -Processes (Get-CimInstance Win32_Process -OperationTimeoutSec $WatchdogQuerySeconds) -Id $Run.Process.Id)
+}
 
 # Whether the process $Process is an emulator's, which the watchdog never ends.
 function Test-EmulatorImage($Process) { "$($Process.Name)" -like 'emulator*.exe' -or "$($Process.Name)" -like 'qemu-system*' }
@@ -1092,6 +1138,10 @@ function Test-WatchDeviceFailing([string[]]$Serial, $Probes) {
 # Windows to end it, so it waits, at most $WatchdogEndMilliseconds, until the process is gone: a caller that reads the
 # tree or returns right after it must not find the process still there.
 function Stop-WatchProcess($Process) {
+    if ($Process.Supervisor) {
+        Invoke-LinuxProcessQuery 'end-leaf' @("$($Process.Supervisor)", $Process.WatchFolder, "$($Process.ProcessId)", "$($Process.StartTicks)")
+        return "$($Process.Name) ($($Process.ProcessId))"
+    }
     $handle = Get-Process -Id ([int]$Process.ProcessId) -ErrorAction SilentlyContinue
     if ($handle) {
         Stop-Process -Id ([int]$Process.ProcessId) -Force -ErrorAction SilentlyContinue
@@ -1102,6 +1152,13 @@ function Stop-WatchProcess($Process) {
 
 # Ends the run's whole tree, by ID, children before their parents, but no emulator. Returns Killed and Spared.
 function Stop-WatchedTree($Run) {
+    if (-not (Test-KestrelWindows)) {
+        [IO.File]::WriteAllText((Join-Path $Run.Folder 'force'), 'end the owned processes')
+        if (-not $Run.Process.WaitForExit($WatchdogEndMilliseconds)) { throw 'The Linux supervisor did not finish forced cleanup.' }
+        $report = [IO.File]::ReadAllText((Join-Path $Run.Folder 'cleanup.json')) | ConvertFrom-Json
+        if ($report.Error) { throw "$($report.Error)" }
+        return [pscustomobject]@{ Killed = @($report.Killed); Spared = @() }
+    }
     $killed = [System.Collections.Generic.List[string]]::new()
     $spared = [System.Collections.Generic.List[string]]::new()
     $tree = @(try { Get-WatchRunTree $Run } catch { @([pscustomobject]@{ ProcessId = $Run.Process.Id; Name = 'cmd.exe' }) })
@@ -1125,7 +1182,7 @@ function Test-WatchStopTaken($Run) { Test-Path -LiteralPath (Join-Path $Run.Fold
 function Select-WatchStalledCalls($Run, $Calls) {
     $now = @(try { Get-WatchRunTree $Run } catch { @() })
     foreach ($call in @($Calls)) {
-        if (@($now | Where-Object { $_.ProcessId -eq $call.ProcessId -and $_.CreationDate -eq $call.CreationDate }).Count -gt 0) { $call }
+        if (@($now | Where-Object { $_.ProcessId -eq $call.ProcessId -and $_.CreationDate -eq $call.CreationDate -and $_.StartTicks -eq $call.StartTicks }).Count -gt 0) { $call }
     }
 }
 
@@ -1166,7 +1223,7 @@ function Stop-WatchedRun($Run, $Tail, [scriptblock]$Echo, $Timing, [string[]]$Se
         }
         $now = [DateTime]::UtcNow
         foreach ($leaf in Get-WatchStopLeaves $Run) {
-            $key = "$($leaf.ProcessId)/$($leaf.CreationDate.Ticks)"
+            $key = "$($leaf.ProcessId)/$($leaf.CreationDate.Ticks)/$($leaf.StartTicks)"
             if (-not $seen.ContainsKey($key)) { $seen[$key] = $now; continue }
             if ($now - $seen[$key] -ge $Timing.Leaf) {
                 $endedLater.Add((Stop-WatchProcess $leaf))

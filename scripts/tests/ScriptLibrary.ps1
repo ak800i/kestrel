@@ -2,7 +2,7 @@
 # drive. Dot-source it in a test file's BeforeAll.
 
 # The files that scripts\lib\Kestrel.ps1 needs beside itself: what it dot-sources, and the registry of the test AVDs.
-$KestrelLibraryFiles = @('Kestrel.ps1', 'Host.ps1', 'Watchdog.ps1', 'WatchedRunProc.py', 'TestAvds.ps1', 'test-avds.json', 'EmulatorCapacity.ps1')
+$KestrelLibraryFiles = @('Kestrel.ps1', 'Host.ps1', 'Watchdog.ps1', 'WatchedRunProc.py', 'WatchedRunLinux.py', 'TestAvds.ps1', 'test-avds.json', 'EmulatorCapacity.ps1')
 
 # Copies scripts\lib\Kestrel.ps1 with the files that it needs ($KestrelLibraryFiles), and the further files of
 # scripts\lib named in $Library, into <Root>\scripts\lib, which it makes.
