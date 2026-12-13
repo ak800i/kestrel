@@ -224,18 +224,19 @@ Describe 'A host that runs no device' {
         { Assert-DeviceHost -Operation 'scripts/fixture.ps1' } | Should -Throw -ExpectedMessage ($refusal -f 'scripts/fixture.ps1')
     }
 
-    It 'refuses to read the running emulators and this computer''s room, rather than guess them' {
-        Mock Get-Process { throw 'read the processes' }
+    It 'does not assume that there are no emulators when their count is unreadable' {
+        Mock Get-RunningEmulatorAvds { throw 'Cannot enumerate emulator processes.' }
 
-        { Get-RunningEmulatorAvds } | Should -Throw -ExpectedMessage ($refusal -f 'Reading the running emulators')
-        { Read-HostMemory } | Should -Throw -ExpectedMessage ($refusal -f 'Reading emulator capacity')
-        { Read-HostCapacity -Seconds 0 } | Should -Throw -ExpectedMessage ($refusal -f 'Reading emulator capacity')
+        { Invoke-GradleRunGuard -Run { throw 'started Gradle' } } | Should -Throw 'Cannot enumerate emulator processes.'
     }
 
-    It 'runs Gradle at once, because the scripts start no emulator there for the guard to make room beside' {
-        Mock Get-RunningEmulatorAvds { throw 'read the running emulators' }
+    It 'runs a build without the Android toolchain or capacity readings when the process count is zero' {
+        Mock Get-RunningEmulatorAvds {}
+        Mock Use-KestrelToolchain { throw 'read the toolchain' }
+        Mock Wait-GradleMemory { throw 'read the room' }
 
         Invoke-GradleRunGuard -Run { 'ran' } | Should -BeExactly 'ran'
+        Should -Invoke Get-RunningEmulatorAvds -Times 1 -Exactly
     }
 
     It 'refuses a long device script at the watchdog''s entry, before it reads the toolchain or starts the run' {

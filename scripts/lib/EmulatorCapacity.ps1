@@ -7,7 +7,7 @@
 # The lock makes the starts on this computer one after the other, from the reading of its room until the started
 # emulator has booted: two starts at once would both read the room that only one of them may take, and a start while
 # another emulator boots would read memory and CPUs that are about to change. A restart (Restart-KestrelEmulator) reads
-# the room under the same lock before it closes the emulator, so that a refusal leaves it running.#
+# the room under the same lock before it closes the emulator, so that a refusal leaves it running.
 # When another emulator already runs, a start goes on only when this computer has room for one more, and refuses
 # otherwise, because two emulators on a computer that cannot carry them slow each other down until the tests fail for
 # reasons that are not Kestrel's, or freeze. It reads, over $EmulatorCapacitySampleSeconds:
@@ -89,30 +89,55 @@ function Wait-EmulatorStartLock([System.Threading.Mutex]$Mutex, [string]$AvdName
     }
 }
 
-# Reads this computer's memory: the available physical memory (AvailableMB), the commit limit (CommitLimitMB) and the
-# commit headroom below it (CommitHeadroomMB), from Windows' raw memory counters, which read the same in every language
-# of Windows. The one reading of the memory for the room of an emulator (Read-HostCapacity) and of a Gradle run
-# (Wait-GradleMemory).
+$LinuxCapacityProcRoot = '/proc'
+
+# Both admission decisions use available physical memory and the headroom below the commit limit. Linux can already
+# have committed more than its limit; keep that negative headroom. A missing counter is not zero committed memory.
 function Read-HostMemory {
-    Assert-DeviceHost -Operation 'Reading emulator capacity'
-    $memory = Get-CimInstance Win32_PerfRawData_PerfOS_Memory
+    if (Test-KestrelWindows) {
+        $memory = Get-CimInstance Win32_PerfRawData_PerfOS_Memory
+        return [pscustomobject]@{
+            AvailableMB = [int]([double]$memory.AvailableBytes / 1MB)
+            CommitLimitMB = [int]([double]$memory.CommitLimit / 1MB)
+            CommitHeadroomMB = [int](([double]$memory.CommitLimit - [double]$memory.CommittedBytes) / 1MB)
+        }
+    }
+
+    $kib = @{}
+    foreach ($line in [IO.File]::ReadLines((Join-Path $LinuxCapacityProcRoot 'meminfo'))) {
+        if ($line -cmatch '^(MemAvailable|CommitLimit|Committed_AS):\s+(\d+)\s+kB\s*$') { $kib[$Matches[1]] = [long]$Matches[2] }
+    }
+    foreach ($field in 'MemAvailable', 'CommitLimit', 'Committed_AS') {
+        if (-not $kib.ContainsKey($field)) { throw "No $field in kB in /proc/meminfo." }
+    }
     [pscustomobject]@{
-        AvailableMB = [int]([double]$memory.AvailableBytes / 1MB)
-        CommitLimitMB = [int]([double]$memory.CommitLimit / 1MB)
-        CommitHeadroomMB = [int](([double]$memory.CommitLimit - [double]$memory.CommittedBytes) / 1MB)
+        AvailableMB = [long][math]::Floor($kib.MemAvailable / 1024)
+        CommitLimitMB = [long][math]::Floor($kib.CommitLimit / 1024)
+        CommitHeadroomMB = [long][math]::Floor(($kib.CommitLimit - $kib.Committed_AS) / 1024)
     }
 }
 
-# Reads this computer's room: its memory (Read-HostMemory) and the busy share of all CPUs over $Seconds
-# (CpuBusyPercent), from the raw processor counters of _Total, which read the same in every language of Windows.
+# Cumulative total and idle time in the same units. The Linux aggregate already includes guest time in user/nice;
+# iowait, like idle, was not busy time.
+function Read-HostCpuSample {
+    if (Test-KestrelWindows) {
+        $sample = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
+        return [pscustomobject]@{ Total = [double]$sample.Timestamp_Sys100NS; Idle = [double]$sample.PercentProcessorTime }
+    }
+    $line = [IO.File]::ReadLines((Join-Path $LinuxCapacityProcRoot 'stat')) | Select-Object -First 1
+    if ($line -cnotmatch '^cpu\s+((?:\d+\s+){7}\d+)(?:\s|$)') { throw 'No aggregate CPU counters in /proc/stat.' }
+    $ticks = [long[]]($Matches[1] -split '\s+')
+    [pscustomobject]@{ Total = ($ticks | Measure-Object -Sum).Sum; Idle = $ticks[3] + $ticks[4] }
+}
+
 function Read-HostCapacity([int]$Seconds = $EmulatorCapacitySampleSeconds) {
-    Assert-DeviceHost -Operation 'Reading emulator capacity'
-    $first = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
+    $first = Read-HostCpuSample
     Start-Sleep -Seconds $Seconds
-    $last = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
+    $last = Read-HostCpuSample
     $memory = Read-HostMemory
-    # PercentProcessorTime counts the idle time in units of 100 ns, against the timestamp in the same units.
-    $idle = ([double]$last.PercentProcessorTime - [double]$first.PercentProcessorTime) / ([double]$last.Timestamp_Sys100NS - [double]$first.Timestamp_Sys100NS)
+    $elapsed = $last.Total - $first.Total
+    if ($elapsed -le 0) { throw 'There was no CPU time between the two host samples.' }
+    $idle = ($last.Idle - $first.Idle) / $elapsed
     [pscustomobject]@{
         AvailableMB = $memory.AvailableMB
         CommitLimitMB = $memory.CommitLimitMB
@@ -159,13 +184,18 @@ function Get-EmulatorCapacityProblems($Reading, [int]$RamMB) {
     }
 }
 
-# The AVDs of the emulators that run now, by their qemu processes' -avd option; one that started without it counts as
-# 'an emulator'. It reads them only on a device host (Assert-DeviceHost).
+# Each running qemu counts, even when its AVD is unknown. This is a process inventory, not a device operation:
+# it needs neither an SDK nor adb, and it counts emulators still booting or started outside the scripts.
 function Get-RunningEmulatorAvds {
-    Assert-DeviceHost -Operation 'Reading the running emulators'
-    foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name LIKE 'qemu-system%'")) {
-        $name = ConvertFrom-EmulatorOptionCommandLine "$($process.CommandLine)" 'avd'
-        if ($name) { $name } else { 'an emulator' }
+    if (Test-KestrelWindows) {
+        foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name LIKE 'qemu-system%'")) {
+            $name = ConvertFrom-EmulatorOptionCommandLine "$($process.CommandLine)" 'avd'
+            if ($name) { $name } else { 'an emulator' }
+        }
+        return
+    }
+    foreach ($process in @(Get-LinuxEmulatorProcess)) {
+        if ($process.AvdName -cmatch '\A[a-zA-Z0-9._-]+\z') { $process.AvdName } else { 'an emulator' }
     }
 }
 
@@ -245,14 +275,50 @@ function ConvertFrom-GradleStatus([string[]]$Lines) {
     }
 }
 
-# This computer's Java processes, each with its ProcessId, ParentProcessId, CommandLine, WorkingSetSize and
-# PrivatePageCount (Win32_Process).
-function Get-JavaProcesses { @(Get-CimInstance Win32_Process -Filter "Name='java.exe'") }
+function ConvertFrom-WindowsJavaProcess($Process) {
+    [pscustomobject]@{
+        ProcessId = $Process.ProcessId
+        ParentProcessId = $Process.ParentProcessId
+        Words = @("$($Process.CommandLine)" -split '\s+')
+        KotlinDaemon = "$($Process.CommandLine)" -cmatch '\borg\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon\b'
+        WorkingSetSize = $Process.WorkingSetSize
+        PrivatePageCount = $Process.PrivatePageCount
+    }
+}
 
-# Whether the command line $CommandLine of a JVM holds each of the options $Options as a word of its own.
-function Test-JvmOptions([string]$CommandLine, [string[]]$Options) {
-    $words = @("$CommandLine" -split '\s+')
-    @($Options | Where-Object { $words -cnotcontains $_ }).Count -eq 0
+# On Linux only the idle Gradle PIDs and their Java children can be reused. Do not fetch unrelated processes' argv.
+# A process that exits during the reading leaves no room to count.
+function Get-JavaProcesses([int[]]$IdleProcessId) {
+    if (Test-KestrelWindows) {
+        foreach ($item in @(Get-CimInstance Win32_Process -Filter "Name='java.exe'")) { ConvertFrom-WindowsJavaProcess $item }
+        return
+    }
+    foreach ($item in [Diagnostics.Process]::GetProcessesByName('java')) {
+        try {
+            $id = $item.Id
+            $dir = Join-Path $LinuxCapacityProcRoot $id
+            $status = [IO.File]::ReadAllText((Join-Path $dir 'status'))
+            if ($status -cnotmatch '(?m)^PPid:\s+(\d+)$') { throw "Cannot read the parent of Java process $id." }
+            $parent = [int]$Matches[1]
+            if ($id -notin $IdleProcessId -and $parent -notin $IdleProcessId) { continue }
+            $words = [IO.File]::ReadAllText((Join-Path $dir 'cmdline')).TrimEnd([char]0).Split([char]0)
+            $kotlin = $words -ccontains 'org.jetbrains.kotlin.daemon.KotlinCompileDaemon'
+            if (-not $kotlin -and $words -cnotcontains 'org.gradle.launcher.daemon.bootstrap.GradleDaemon') { continue }
+            $room = Get-LinuxProcessRoom -Id $id
+            [pscustomobject]@{
+                ProcessId = $id; ParentProcessId = $parent; Words = $words; KotlinDaemon = $kotlin
+                WorkingSetSize = $room.WorkingSetSize; PrivatePageCount = $room.PrivatePageCount
+            }
+        } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+            continue
+        } finally {
+            $item.Dispose()
+        }
+    }
+}
+
+function Test-JvmOptions([string[]]$Words, [string[]]$Options) {
+    @($Options | Where-Object { $Words -cnotcontains $_ }).Count -eq 0
 }
 
 # The JVM options of this repository's Gradle daemon (org.gradle.jvmargs) and Kotlin daemon (kotlin.daemon.jvmargs, or
@@ -281,15 +347,14 @@ function Read-ReusableGradleRoom([int]$TimeoutSeconds = $GradleStatusSeconds) {
     $idle = @($daemons | Where-Object { $_.Status -ceq 'IDLE' } | ForEach-Object { $_.Id })
     if ($idle.Count -eq 0) { return $none }
     $options = Get-RepositoryDaemonOptions
-    $java = @(Get-JavaProcesses)
-    $gradle = $java | Where-Object { [int]$_.ProcessId -in $idle -and (Test-JvmOptions $_.CommandLine $options.Gradle) } |
+    $java = @(Get-JavaProcesses -IdleProcessId $idle)
+    $gradle = $java | Where-Object { [int]$_.ProcessId -in $idle -and (Test-JvmOptions $_.Words $options.Gradle) } |
         Sort-Object { [double]$_.WorkingSetSize } | Select-Object -First 1
     if (-not $gradle) { return $none }
     $counted = @($gradle)
     if (-not @($daemons | Where-Object { $_.Status -ceq 'BUSY' })) {
         $counted += @($java | Where-Object {
-                "$($_.CommandLine)" -cmatch '\borg\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon\b' -and [int]$_.ParentProcessId -eq [int]$gradle.ProcessId -and
-                (Test-JvmOptions $_.CommandLine $options.Kotlin)
+                $_.KotlinDaemon -and [int]$_.ParentProcessId -eq [int]$gradle.ProcessId -and (Test-JvmOptions $_.Words $options.Kotlin)
             } | Sort-Object { [double]$_.WorkingSetSize } | Select-Object -First 1)
     }
     [pscustomobject]@{
@@ -383,10 +448,9 @@ $GradleRunLockSliceSeconds = 30
 # daemon takes a build cannot be read without starting Gradle apart from its output. It waits for the lock at most
 # $GradleMemoryWaitMinutes, and the wait for the room shares that deadline (Wait-GradleMemory); it throws when the lock
 # stays taken until then. A full connected run, such as :app's of about 30 minutes, holds the lock about as long as that,
-# so a run queued behind one is refused, and its message says so. On a host that runs no device (Test-DeviceHost), where
-# the scripts start no emulator, it runs $Run at once.
+# so a run queued behind one is refused, and its message says so. Device admission is separate: an ordinary build also
+# counts the actual emulator processes before deciding whether it needs this lock.
 function Invoke-GradleRunGuard([scriptblock]$Run) {
-    if (-not (Test-DeviceHost)) { return (& $Run) }
     $deadline = (Get-GradleWaitClock).AddMinutes($GradleMemoryWaitMinutes)
     $running = @(Get-RunningEmulatorAvds)
     if ($running.Count -lt 2) { return (& $Run) }
