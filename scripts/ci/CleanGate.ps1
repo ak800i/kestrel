@@ -20,6 +20,7 @@ function Get-CleanGate([string]$Gate) {
         '9a-calendar-decline' = $calibration
         '9a-integrity-phase' = '128ee90b79b21f1102d5fc5892716b714bb69309'
         '9a-integrity-requests' = 'bff89ac91967c6fdeafcf6a5bb71cb9bb70d94ae'
+        '9a-isolation-before' = 'b0959904ed5afd29cf6d36cb712834cd468e56b7'
     }
     if (-not $pins.ContainsKey($Gate)) { throw "Unknown clean gate: $Gate." }
     $pins[$Gate]
@@ -233,11 +234,12 @@ function Get-CleanClockLayout([string]$Dump) {
     }
 }
 
-function Assert-CleanConnectedReport([string]$Reports, [string[]]$Expected) {
+function Assert-CleanConnectedReport([string]$Reports, [string[]]$Expected, [string]$Class = 'dev.kestrel.datatools.DataToolsTest') {
     if (-not $Expected) { throw 'No pinned test cases found.' }
     $passed = @(foreach ($file in Get-ChildItem -LiteralPath $Reports -Recurse -Filter 'TEST-*.xml' -File) {
             $xml = [xml](Get-Content -LiteralPath $file.FullName -Raw)
-            foreach ($case in $xml.SelectNodes('//testcase[@classname="dev.kestrel.datatools.DataToolsTest"]')) {
+            foreach ($case in $xml.SelectNodes('//testcase')) {
+                if ($case.GetAttribute('classname') -cne $Class) { throw "Unexpected instrumentation class for $($case.name)." }
                 if ($case.SelectSingleNode('error|failure|skipped')) { throw "Did not pass: $($case.name)." }
                 $case.GetAttribute('name')
             }

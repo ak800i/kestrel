@@ -134,7 +134,7 @@ jobs:
           sudo journalctl -k -b --no-pager | awk '/qemu|emulator|oom-kill|Out of memory|segfault/' > "$out/kernel.txt"
           df -h "$RUNNER_TEMP" > "$out/final-disk.txt"
           if test -d "$payload/build/clean-host/run-logs"; then cp -a "$payload/build/clean-host/run-logs" "$out/"; fi
-          for reports in "$payload/core/datatools/build/outputs/androidTest-results" "$payload/core/datatools/build/reports/androidTests"; do
+          for reports in "$payload"/{app,core/datatools}/build/{outputs/androidTest-results,reports/androidTests}; do
             if test -d "$reports"; then cp -a "$reports" "$out/"; fi
           done
       - name: Stop the build daemons

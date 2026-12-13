@@ -12,6 +12,17 @@ Describe 'The hosted clean gate' {
         Get-CleanGate '9a-datatools-reviewed' | Should -Not -BeExactly (Get-CleanGate '9a-datatools')
     }
 
+    It 'requires the selected isolation case in its own instrumentation class' {
+        $reports = Join-Path $TestDrive 'isolation'
+        New-Item -ItemType Directory $reports | Out-Null
+        $report = Join-Path $reports 'TEST-isolation.xml'
+        $class = 'dev.kestrel.app.debug.AgentHooksTest'
+        Set-Content $report "<testsuite><testcase classname='$class' name='isolation'/></testsuite>"
+        Assert-CleanConnectedReport $reports @('isolation') -Class $class | Should -Be 1
+        Set-Content $report '<testsuite><testcase classname="dev.kestrel.datatools.DataToolsTest" name="isolation"/></testsuite>'
+        { Assert-CleanConnectedReport $reports @('isolation') -Class $class } | Should -Throw '*isolation*'
+    }
+
     It 'collects only static Calendar controls, never labels, dates, event titles or other apps' {
         $layout = Get-CleanCalendarControls '<hierarchy><node package="com.google.android.calendar" resource-id="com.google.android.calendar:id/oobe_next" text="private one"/><node package="other" resource-id="other:id/private_two" content-desc="private three"/></hierarchy>'
         $layout.CalendarIds | Should -Contain 'oobe_next'
