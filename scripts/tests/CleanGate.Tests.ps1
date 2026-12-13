@@ -42,6 +42,21 @@ Describe 'The hosted clean gate' {
         { Assert-CleanRunLines @($red[0], $red[1]) -ExpectedRed -Code 1 } | Should -Throw '*run lines*'
     }
 
+    It 'records card and switch structure even when the description uses line breaks and no period' {
+        $p = 'com.google.android.deskclock'
+        $tree = "<hierarchy><node package='$p' resource-id='${p}:id/alarm_card' content-desc='8:30 AM&#10;private fixture&#10;Alarm is currently disabled'>" +
+            "<node package='$p' resource-id='${p}:id/days_of_week' text='Mon, Tue, Wed, Thu, Fri'/>" +
+            "<node package='$p' resource-id='${p}:id/onoff' checkable='true' checked='false'/></node></hierarchy>"
+        $facts = (Get-CleanClockLayout $tree).CardNodes
+        $facts.Count | Should -Be 3
+        $facts[0].Description | Should -BeExactly 'time am * * alarm is currently disabled'
+        $facts[1].Parent | Should -BeExactly 'alarm_card'
+        $facts[1].Text | Should -BeExactly 'mon , tue , wed , thu , fri'
+        $facts[2].State | Should -BeExactly 'off'
+        ($facts | ConvertTo-Json) | Should -Not -Match 'private|fixture|8:30'
+        Get-CleanGate '9a-clock-layout' | Should -BeExactly (Get-CleanGate '9a-clock-rehearse')
+    }
+
     It 'requires all pinned instrumented cases, not a successful Gradle exit or an empty or skipped report' {
         $reports = Join-Path $TestDrive 'reports'
         New-Item -ItemType Directory $reports | Out-Null

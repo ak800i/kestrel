@@ -10,9 +10,24 @@ function Get-CleanGate([string]$Gate) {
         '9a-datatools' = '99c37683db13998a1d5946b315d03dac3d49bafa'
         '9a-clock-rehearse' = $clockFix
         '9a-clock-run' = $clockFix
+        '9a-clock-layout' = $clockFix
     }
     if (-not $pins.ContainsKey($Gate)) { throw "Unknown clean gate: $Gate." }
     $pins[$Gate]
+}
+
+# Tokens of the public Clock UI only. Replace every other word and every time; do not assume a sentence template.
+function Get-CleanClockWords([string]$Text) {
+    @([regex]::Matches($Text, '\d{1,2}:\d\d|[\p{L}\d]+|[.,:/\u2013-]') | ForEach-Object {
+            $word = $_.Value.ToLowerInvariant()
+            switch -Regex ($word) {
+                '^\d{1,2}:\d\d$' { 'time'; break }
+                '^(alarm|alarms|is|currently|enabled|disabled|am|pm|every|on|at|and|to|weekdays?|weekends?|tomorrow|today)$' { $word; break }
+                '^(mon(day)?|tue(sday)?|wed(nesday)?|thu(rsday)?|fri(day)?|sat(urday)?|sun(day)?)$' { $word; break }
+                '^[.,:/\u2013-]$' { $word; break }
+                default { '*' }
+            }
+        }) -join ' '
 }
 
 # Counts, static resource IDs and grammar only: never persist an alarm time, a label or a dump.
@@ -25,6 +40,19 @@ function Get-CleanClockLayout([string]$Dump) {
     $texts = @($nodes | ForEach-Object { $_.GetAttribute('text').Trim() })
     [pscustomobject]@{
         ClockNodes = $nodes.Count
+        CardNodes = @($nodes | ForEach-Object {
+                if ($_.GetAttribute('resource-id') -cmatch '^com\.google\.android\.deskclock:id/(alarm_card|alarm_card_layout|digital_clock|days_of_week|onoff|clock_switch_flow|tab_menu_alarm)$') {
+                    $id = $Matches[1]
+                    $parent = $_.SelectSingleNode('ancestor::node[@resource-id!=""][1]')
+                    [pscustomobject]@{
+                        Id = $id
+                        Parent = if ($parent -and $parent.GetAttribute('resource-id') -cmatch '^com\.google\.android\.deskclock:id/([a-z0-9_]+)$') { $Matches[1] } else { 'none' }
+                        Text = Get-CleanClockWords $_.GetAttribute('text')
+                        Description = Get-CleanClockWords $_.GetAttribute('content-desc')
+                        State = if ($_.GetAttribute('checkable') -ceq 'true') { if ($_.GetAttribute('checked') -ceq 'true') { 'on' } else { 'off' } } else { 'none' }
+                    }
+                }
+            })
         DisabledCards = @($nodes | Where-Object { $_.GetAttribute('content-desc') -match '\bAlarm is currently disabled\b' }).Count
         CardShapes = @($nodes | ForEach-Object {
                 if ($_.GetAttribute('content-desc') -match '^alarm\s*(.*?)\.\s*(.*?)\balarm is currently (enabled|disabled)\s*[.!]?$') {

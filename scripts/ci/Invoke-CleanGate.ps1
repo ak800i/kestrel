@@ -20,14 +20,14 @@ function Assert-GateDevice {
     Assert-CleanAvd -Serial $serial
 }
 
-function Write-ClockSetupEvidence {
-    # Look only after eval and its restores have ended. This separate observation cannot affect the pinned verdict.
+function Write-ClockSetupEvidence([string]$FileName = 'clock-after-restore.json') {
+    # Never inspect during an evaluation. The standalone layout gate has a fresh AVD and never installs a fixture.
     Assert-GateDevice
     try {
         Invoke-SettingsCommand -Serial $serial -Command 'am start -W -a android.intent.action.SHOW_ALARMS -p com.google.android.deskclock' | Out-Null
         $call = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty' -TimeoutSeconds 30
         if (-not $call.Completed -or $call.ExitCode -ne 0) { throw 'Clock did not return a hierarchy within the probe deadline.' }
-        Get-CleanClockLayout $call.Output | ConvertTo-Json | Set-Content (Join-Path $Evidence 'clock-after-restore.json')
+        Get-CleanClockLayout $call.Output | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Evidence $FileName)
     } finally { Invoke-SettingsCommand -Serial $serial -Command 'input keyevent KEYCODE_HOME' | Out-Null }
 }
 
@@ -104,6 +104,10 @@ try {
     $problem = Get-EmulatorSetupProblem $setup $serial $avd.Name
     if ($problem) { throw $problem }
     $setup | ConvertTo-Json | Set-Content (Join-Path $Evidence 'guest.json')
+    if ($Gate -ceq '9a-clock-layout') {
+        Write-ClockSetupEvidence 'clock-factory.json'
+        return
+    }
     $installCode = Invoke-WatchedRun -Script (Join-Path $scripts 'install.ps1') -Parameters @{ Serial = $serial } -Serial $serial
     if ($installCode -ne 0) { throw "The watched install failed with exit $installCode." }
     $apk = Join-Path $root 'app/build/outputs/apk/debug/app-debug.apk'
