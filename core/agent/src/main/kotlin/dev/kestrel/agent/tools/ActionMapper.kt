@@ -2,8 +2,7 @@ package dev.kestrel.agent.tools
 
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.TableEntry
-import dev.kestrel.agent.port.CalendarInfo
-import dev.kestrel.agent.port.Calendars
+import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
@@ -176,19 +175,11 @@ object ActionMapper {
 
     private const val BAD_DATE = "The date is not valid."
 
-    /** The sentence of a `calendar` that names no single calendar with events in the days; the calendars' line follows. */
-    const val NO_CALENDAR = "No single calendar with events in these days has this name or account."
-
-    // list_events with a calendar: the calendars of the days first, so that the name is matched against their line as the
-    // request showed it; a calendar that fits none fails with that line, which tells the model the names it can use.
+    // list_events with a calendar: the port matches the name against the calendars' line of its own read, as the request
+    // showed it; a calendar that fits none fails with that line, which tells the model the names it can use.
     private suspend fun listEvents(call: AgentCall.ListEvents, from: LocalDate, to: LocalDate, port: DataPort, shown: (DataLine) -> List<String>): DataResult {
-        val asked = call.calendar ?: return port.listEvents(from, to, null, call.page)
-        val found = when (val calendars = port.calendars(from, to)) {
-            is Calendars.Unread -> return calendars.result
-            is Calendars.Found -> calendars.calendars
-        }
-        val ids = CalendarPick.ids(asked, found, shown) ?: return DataResult.Failed(NO_CALENDAR, listOfNotNull(CalendarInfo.line(found)))
-        return port.listEvents(from, to, ids, call.page)
+        val filter = call.calendar?.let { asked -> CalendarFilter { found -> CalendarPick.ids(asked, found, shown) } }
+        return port.listEvents(from, to, filter, call.page)
     }
 
     /** The sentence of a `delete_contact` without an earlier `find_contact` (design D19 of sub-project 6). */

@@ -3,8 +3,8 @@ package dev.kestrel.datatools.calendar
 import android.Manifest
 import android.content.Intent
 import android.provider.CalendarContract
+import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.CalendarInfo
-import dev.kestrel.agent.port.Calendars
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
@@ -25,32 +25,27 @@ import java.time.ZoneId
  * the reminders of a page's events; [granted] tells whether Kestrel holds a permission.
  */
 class CalendarTool(private val source: CalendarSource, private val granted: (String) -> Boolean) {
-    /** The calendars with events that cover the days, in the order of their line ([CalendarInfo.line]). */
-    suspend fun calendars(from: LocalDate, to: LocalDate, zone: ZoneId): Calendars {
-        if (!granted(Manifest.permission.READ_CALENDAR)) return Calendars.Unread(NEEDS_READ)
-        return Calendars.Found(calendarsOf(withContext(Dispatchers.IO) { covered(from, to, zone) }))
-    }
-
     /**
-     * Page [page] (from 1) of the events that cover the days, narrowed to [calendarIds] when given; the first line names
-     * every calendar with events in those days, also when [calendarIds] narrows the events, and a last line tells which
-     * page comes next while more follow. A page past the end fails with the count.
+     * Page [page] (from 1) of the events that cover the days, from one read of the instances: the first line names every
+     * calendar with events in those days, also when [calendars] narrows the events to the calendars that it picks from
+     * them; a filter that picks none fails with [CalendarFilter.failed], and a last line tells which page comes next while
+     * more follow. A page past the end fails with the count.
      */
-    suspend fun list(from: LocalDate, to: LocalDate, zone: ZoneId, calendarIds: Set<Long>?, page: Int): DataResult {
+    suspend fun list(from: LocalDate, to: LocalDate, zone: ZoneId, calendars: CalendarFilter?, page: Int): DataResult {
         if (!granted(Manifest.permission.READ_CALENDAR)) return NEEDS_READ
-        return withContext(Dispatchers.IO) {
-            val covered = covered(from, to, zone)
-            val events = covered.filter { calendarIds == null || it.calendarId in calendarIds }
-            val pages = maxOf(1, (events.size + PAGE - 1) / PAGE)
-            if (page > pages) return@withContext DataResult.Failed("Page $page is past the end: ${count(events.size)} on ${count(pages, "page")}.")
-            val first = (page - 1) * PAGE
-            val shown = events.subList(first, minOf(events.size, first + PAGE))
-            val reminders = if (shown.isEmpty()) emptyMap() else source.reminders(shown.map { it.eventId }.toSet()).groupBy { it.eventId }
-            val lines = listOfNotNull(CalendarInfo.line(calendarsOf(covered))) +
-                shown.map { DataLines.event(it, reminders[it.eventId].orEmpty(), zone) } +
-                listOfNotNull(next(first, shown.size, events.size, page, pages))
-            DataResult.Ok(lines)
-        }
+        val covered = withContext(Dispatchers.IO) { covered(from, to, zone) }
+        val found = calendarsOf(covered)
+        val ids = calendars?.let { filter -> filter.ids(found) ?: return CalendarFilter.failed(found) }
+        val events = covered.filter { ids == null || it.calendarId in ids }
+        val pages = maxOf(1, (events.size + PAGE - 1) / PAGE)
+        if (page > pages) return DataResult.Failed("Page $page is past the end: ${count(events.size)} on ${count(pages, "page")}.")
+        val first = (page - 1) * PAGE
+        val shown = events.subList(first, minOf(events.size, first + PAGE))
+        val reminders = if (shown.isEmpty()) emptyMap() else withContext(Dispatchers.IO) { source.reminders(shown.map { it.eventId }.toSet()) }.groupBy { it.eventId }
+        val lines = listOfNotNull(CalendarInfo.line(found)) +
+            shown.map { DataLines.event(it, reminders[it.eventId].orEmpty(), zone) } +
+            listOfNotNull(next(first, shown.size, events.size, page, pages))
+        return DataResult.Ok(lines)
     }
 
     /** The provider's instances that cover the days ([covers]), in time order. */

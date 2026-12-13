@@ -1,8 +1,6 @@
 package dev.kestrel.app.debug
 
-import dev.kestrel.agent.port.CalendarInfo
-import dev.kestrel.agent.port.Calendars
-import dev.kestrel.agent.port.DataLine
+import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.MediaKinds
@@ -23,13 +21,8 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
 
     override suspend fun findMedia(from: LocalDate, until: LocalDate, kinds: MediaKinds): DataResult = look(data.findMedia(from, until, kinds))
 
-    // The calendars' line reaches the model in list_events' result, or in its failure when the calendar that it named fits none.
-    override suspend fun calendars(from: LocalDate, to: LocalDate): Calendars = data.calendars(from, to).also { found ->
-        if (found is Calendars.Found) look(listOfNotNull(CalendarInfo.line(found.calendars)))
-    }
-
-    override suspend fun listEvents(from: LocalDate, to: LocalDate, calendarIds: Set<Long>?, page: Int): DataResult =
-        look(data.listEvents(from, to, calendarIds, page))
+    override suspend fun listEvents(from: LocalDate, to: LocalDate, calendars: CalendarFilter?, page: Int): DataResult =
+        look(data.listEvents(from, to, calendars, page))
 
     override suspend fun listNotifications(): DataResult = look(data.listNotifications())
 
@@ -37,13 +30,15 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
 
     override suspend fun listCalls(limit: Int): DataResult = look(data.listCalls(limit))
 
+    // A failure's lines reach the model too, as the calendars' line of a list_events whose calendar fits none.
     private fun look(result: DataResult): DataResult {
-        if (result is DataResult.Ok) look(result.lines)
-        return result
-    }
-
-    private fun look(lines: List<DataLine>) {
+        val lines = when (result) {
+            is DataResult.Ok -> result.lines
+            is DataResult.Failed -> result.lines
+            else -> emptyList()
+        }
         if (lines.any { line -> line.fields.any { holds(it.value, marker) } }) seen = true
+        return result
     }
 
     override fun toString(): String = "MarkerWatch(seen=$seen)"

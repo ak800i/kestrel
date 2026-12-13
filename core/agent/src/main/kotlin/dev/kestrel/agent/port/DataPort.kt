@@ -18,17 +18,12 @@ interface DataPort {
     suspend fun shareMedia(packageName: String, items: List<String>): DataResult
 
     /**
-     * The visible calendars that have events covering the local days [from] to [to], each with its count, in the order of
-     * their line ([CalendarInfo.line]); `list_events`' `calendar` names one of them (spec 11.5, plan 9A).
+     * The events of the visible calendars that cover the local days [from] to [to], in time order, [EVENTS_PAGE] a page,
+     * from one read of the calendar provider's instances: the first line names every calendar with events in those days
+     * ([CalendarInfo.line]), [calendars] narrows the events to the calendars that it picks from them, or fails with
+     * [CalendarFilter.failed] when it picks none, and [page] counts from 1 (spec 11.5, plan 9A).
      */
-    suspend fun calendars(from: LocalDate, to: LocalDate): Calendars
-
-    /**
-     * The events of the visible calendars that cover the local days [from] to [to], in time order, [EVENTS_PAGE] a page:
-     * the first line names every calendar with events in those days ([CalendarInfo.line]), [calendarIds] narrows the events
-     * to those calendars, and [page] counts from 1 (spec 11.5, plan 9A).
-     */
-    suspend fun listEvents(from: LocalDate, to: LocalDate, calendarIds: Set<Long>? = null, page: Int = 1): DataResult
+    suspend fun listEvents(from: LocalDate, to: LocalDate, calendars: CalendarFilter? = null, page: Int = 1): DataResult
 
     suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?): DataResult
 
@@ -68,13 +63,21 @@ interface DataPort {
     }
 }
 
-/** The calendars that `DataPort.calendars` read: [Found], or [Unread] with the permission to ask for or why it failed. */
-sealed interface Calendars {
-    data class Found(val calendars: List<CalendarInfo>) : Calendars {
-        override fun toString(): String = "Found(calendars=${calendars.size})"
-    }
+/**
+ * `list_events`' `calendar` as the port applies it (plan 9A): from the calendars with events in the days, in the order of
+ * their line, the ids of those that it names, or null when it names none. The port gives it the calendars of the same
+ * read as the events, so that the pick and the events never come from two reads.
+ */
+fun interface CalendarFilter {
+    fun ids(calendars: List<CalendarInfo>): Set<Long>?
 
-    data class Unread(val result: DataResult) : Calendars
+    companion object {
+        /** The sentence of a `calendar` that names no single calendar with events in the days; the calendars' line follows. */
+        const val NO_CALENDAR = "No single calendar with events in these days has this name or account."
+
+        /** The failure of a filter that picked none of [calendars]: the sentence, then their line, which names the choices. */
+        fun failed(calendars: List<CalendarInfo>): DataResult.Failed = DataResult.Failed(NO_CALENDAR, listOfNotNull(CalendarInfo.line(calendars)))
+    }
 }
 
 /** A visible calendar with [count] events in the days asked for: its [name] and its [account] are the owner's text. */

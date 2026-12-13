@@ -4,7 +4,7 @@ import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.TestTree
-import dev.kestrel.agent.port.Calendars
+import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
@@ -180,8 +180,7 @@ class ActionMapperTest {
         override suspend fun findContact(name: String) = ok.also { calls += "findContact" }
         override suspend fun findMedia(from: LocalDate, until: LocalDate, kinds: MediaKinds) = ok.also { calls += "findMedia $from $until $kinds" }
         override suspend fun shareMedia(packageName: String, items: List<String>) = ok.also { calls += "shareMedia $packageName ${items.size}" }
-        override suspend fun calendars(from: LocalDate, to: LocalDate) = Calendars.Found(emptyList()).also { calls += "calendars" }
-        override suspend fun listEvents(from: LocalDate, to: LocalDate, calendarIds: Set<Long>?, page: Int) = ok.also { calls += "listEvents" }
+        override suspend fun listEvents(from: LocalDate, to: LocalDate, calendars: CalendarFilter?, page: Int) = ok.also { calls += "listEvents" }
         override suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?) = ok.also { calls += "createEvent $start" }
         override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>) = ok.also { calls += "setAlarm" }
         override suspend fun setTimer(seconds: Int, label: String?) = ok.also { calls += "setTimer" }

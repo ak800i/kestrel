@@ -1,12 +1,11 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.CalendarInfo
-import dev.kestrel.agent.port.Calendars
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
-import dev.kestrel.agent.tools.ActionMapper
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,7 +24,7 @@ class CalendarStepsTest {
 
     private suspend fun read(calendars: List<CalendarInfo>, vararg more: Pair<String, Any>): Harness {
         val harness = Harness(Screens.chats(), listOf(listEvents(*more), finish(1)))
-        harness.data.calendarsFound = Calendars.Found(calendars)
+        harness.data.calendarsFound = calendars
         harness.data.answer("list_events", event)
         assertEquals(EndReason.FINISHED, harness.run("what is in my work calendar today").end)
         return harness
@@ -43,14 +42,20 @@ class CalendarStepsTest {
         assertEquals(listOf(setOf(4L) to 1), read(listOf(work, family), "calendar" to "Famly").data.eventReads)
         val all = read(listOf(home, work))
         assertEquals(listOf(null to 1), all.data.eventReads)
-        assertFalse(all.data.calls.contains("calendars"))
+    }
+
+    // A listing by a calendar is one read of the port, which reads the provider's instances once and picks the calendar from
+    // the calendars of that same read, so the pick and the events can't come from two reads that differ.
+    @Test
+    fun aListingByACalendarIsOneReadOfThePort() = runTest {
+        assertEquals(listOf("list_events"), read(listOf(home, work), "calendar" to "work").data.calls)
     }
 
     @Test
     fun anAccountThatTheRedactionReplacedIsNamedByThePlaceholderThatTheRequestCarried() = runTest {
         val projects = CalendarInfo(5, "Projects", "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", 4)
         val harness = Harness(Screens.chats(), listOf(listEvents(), listEvents("calendar" to "[TOKEN_1]"), finish(2)))
-        harness.data.calendarsFound = Calendars.Found(listOf(home, projects))
+        harness.data.calendarsFound = listOf(home, projects)
         harness.data.answer("list_events", DataResult.Ok(listOf(CalendarInfo.line(listOf(home, projects))!!)), event)
 
         assertEquals(EndReason.FINISHED, harness.run("what is in my projects calendar today").end)
@@ -63,12 +68,12 @@ class CalendarStepsTest {
     @Test
     fun aCalendarThatFitsNoneFailsWithTheCalendarsLine() = runTest {
         val harness = Harness(Screens.chats(), listOf(listEvents("calendar" to "Gym"), call("fail", null, null, null, "reason" to "Stop.")))
-        harness.data.calendarsFound = Calendars.Found(listOf(home, work))
+        harness.data.calendarsFound = listOf(home, work)
 
         harness.run("what is in my gym calendar today")
 
         val text = harness.lastRequestText()
-        assertTrue(text, text.contains("failed: ${ActionMapper.NO_CALENDAR.removeSuffix(".")}"))
+        assertTrue(text, text.contains("failed: ${CalendarFilter.NO_CALENDAR.removeSuffix(".")}"))
         assertTrue(text, text.contains("2 calendars with events · calendar (2 events): \"Home\" · account: \"home@example.com\" · calendar (3 events): \"Work\""))
         assertTrue(harness.data.eventReads.isEmpty())
     }

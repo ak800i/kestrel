@@ -26,6 +26,7 @@ import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.port.AccessKind
+import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.IntentExtra
 import dev.kestrel.agent.port.IntentSpec
@@ -229,7 +230,7 @@ class DataToolsTest {
         val evening = DAY.atTime(20, 0).atZone(zone).toInstant().toEpochMilli()
         addTestEvent(second, "Kestrel test evening", evening, evening + 600_000)
         val tool = CalendarTool(AndroidCalendar(resolver), ::held)
-        fun page(ids: Set<Long>?, number: Int) = runBlocking { tool.list(DAY, DAY, zone, ids, number) }
+        fun page(ids: Set<Long>?, number: Int) = runBlocking { tool.list(DAY, DAY, zone, ids?.let { picked -> CalendarFilter { picked } }, number) }
 
         val first = waitFor { (page(null, 1) as DataResult.Ok).lines.takeIf { it.size == 22 } }
 

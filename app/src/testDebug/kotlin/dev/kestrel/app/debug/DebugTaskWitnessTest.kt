@@ -1,7 +1,7 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.CalendarInfo
-import dev.kestrel.agent.port.Calendars
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
@@ -41,14 +41,13 @@ class DebugTaskWitnessTest {
 
     // list_events names the calendars with events to the model, also in a failure when no calendar fits (plan 9A).
     @Test
-    fun aMarkerInACalendarsNameIsSeenWhenTheCalendarsAreRead() = runTest {
+    fun aMarkerInACalendarsNameIsSeenInTheFailureOfACalendarThatFitsNone() = runTest {
         val data = FakeData()
-        val found = Calendars.Found(listOf(CalendarInfo(1, "Kestrel test Maple heron", "test@example.com", 1)))
-        data.calendarsFound = found
+        data.calendarsFound = listOf(CalendarInfo(1, "Kestrel test Maple heron", "test@example.com", 1))
         val watch = MarkerWatch(data, "maple heron")
         val day = LocalDate.of(2026, 11, 25)
 
-        assertEquals(found, watch.calendars(day, day))
+        assertEquals(CalendarFilter.failed(data.calendarsFound), watch.listEvents(day, day, { null }, 1))
         assertTrue(watch.seen)
     }
 

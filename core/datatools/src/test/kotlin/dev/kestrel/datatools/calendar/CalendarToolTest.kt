@@ -2,8 +2,8 @@ package dev.kestrel.datatools.calendar
 
 import android.Manifest
 import android.provider.CalendarContract
+import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.CalendarInfo
-import dev.kestrel.agent.port.Calendars
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
@@ -82,23 +82,27 @@ class CalendarToolTest {
     }
 
     @Test
-    fun calendarIdsNarrowTheEventsAndTheCountWhileTheFirstLineStillNamesEveryCalendar() = runTest {
+    fun aCalendarFilterPicksFromTheCalendarsOfTheSameReadAndNarrowsTheEventsWhileTheFirstLineStillNamesEveryCalendar() = runTest {
         // An event of the next day is in no count, and a calendar with only such events is not named.
-        val tool = CalendarTool(Source(day51 + row(99, TRIPS, millis("2026-11-21T09:00")))) { true }
+        val source = Source(day51 + row(99, TRIPS, millis("2026-11-21T09:00")))
+        val tool = CalendarTool(source) { true }
+        val offered = mutableListOf<List<CalendarInfo>>()
+        val work = CalendarFilter { calendars -> setOf(WORK).also { offered += calendars } }
 
-        val found = tool.calendars(day, day, zone) as Calendars.Found
-        assertEquals(listOf(CalendarInfo(HOME, "Home", "home@example.com", 25), CalendarInfo(WORK, "Work", "work@example.com", 26)), found.calendars)
+        val first = tool.list(day, day, zone, work, 1) as DataResult.Ok
+        assertEquals(listOf(listOf(CalendarInfo(HOME, "Home", "home@example.com", 25), CalendarInfo(WORK, "Work", "work@example.com", 26))), offered)
+        assertEquals(1, source.instanceQueries)
+        assertEquals(bothCalendars, first.lines.first())
+        assertEquals((1..39 step 2).map { "Event %02d".format(it) }, titles(first))
+        assertEquals(DataLine("Events 1–20 of 26; page 2 gives the rest.", emptyList()), first.lines.last())
+        assertEquals((41..51 step 2).map { "Event %02d".format(it) }, titles(tool.list(day, day, zone, work, 2)))
 
-        val work = tool.list(day, day, zone, setOf(WORK), 1) as DataResult.Ok
-        assertEquals(bothCalendars, work.lines.first())
-        assertEquals((1..39 step 2).map { "Event %02d".format(it) }, titles(work))
-        assertEquals(DataLine("Events 1–20 of 26; page 2 gives the rest.", emptyList()), work.lines.last())
-        assertEquals((41..51 step 2).map { "Event %02d".format(it) }, titles(tool.list(day, day, zone, setOf(WORK), 2)))
-
+        // A filter that picks none fails with the calendars' line of that read, which names the choices.
+        assertEquals(DataResult.Failed(CalendarFilter.NO_CALENDAR, listOf(bothCalendars)), tool.list(day, day, zone, { null }, 1))
         assertEquals(DataResult.Ok(emptyList()), tool.list(day.plusDays(2), day.plusDays(2), zone, null, 1))
         val refused = CalendarTool(Source(day51)) { false }
-        assertEquals(DataResult.NeedsPermission(listOf(Manifest.permission.READ_CALENDAR)), refused.list(day, day, zone, null, 1))
-        assertEquals(Calendars.Unread(DataResult.NeedsPermission(listOf(Manifest.permission.READ_CALENDAR))), refused.calendars(day, day, zone))
+        assertEquals(DataResult.NeedsPermission(listOf(Manifest.permission.READ_CALENDAR)), refused.list(day, day, zone, work, 1))
+        assertEquals(2, offered.size)
     }
 
     @Test
@@ -148,7 +152,7 @@ class CalendarToolTest {
 
         assertEquals(listOf("Overlaps", "Today"), titles(result))
         assertTrue(result.lines[2].fixed, result.lines[2].fixed.startsWith("event · 2026-11-20 · all day"))
-        assertEquals(listOf(1, 1), (tool.calendars(day, day, zone) as Calendars.Found).calendars.map { it.count })
+        assertEquals(listOf("calendar (1 event)", "account", "calendar (1 event)", "account"), result.lines[0].fields.map { it.name })
     }
 
     private companion object {

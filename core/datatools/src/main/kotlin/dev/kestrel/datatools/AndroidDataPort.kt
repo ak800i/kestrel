@@ -7,7 +7,7 @@ import android.location.LocationManager
 import android.media.AudioManager
 import android.os.Build
 import dev.kestrel.agent.port.AccessKind
-import dev.kestrel.agent.port.Calendars
+import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
@@ -84,11 +84,8 @@ class AndroidDataPort(
             ?: DataResult.Opens(media.shareIntent(packageName, items), "Kestrel opened the share screen with ${items.distinct().size} items; choose the chat on the screen.")
     }
 
-    override suspend fun calendars(from: LocalDate, to: LocalDate): Calendars =
-        DataPortRules.guarded(CALENDAR, { Calendars.Unread(it) }) { calendar.calendars(from, to, zone()) }
-
-    override suspend fun listEvents(from: LocalDate, to: LocalDate, calendarIds: Set<Long>?, page: Int): DataResult =
-        DataPortRules.guarded(CALENDAR) { calendar.list(from, to, zone(), calendarIds, page) }
+    override suspend fun listEvents(from: LocalDate, to: LocalDate, calendars: CalendarFilter?, page: Int): DataResult =
+        DataPortRules.guarded(CALENDAR) { calendar.list(from, to, zone(), calendars, page) }
 
     override suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?): DataResult =
         DataResult.Opens(CalendarTool.insertIntent(title, start, end, location, zone()), "Kestrel opened the calendar's new event; tap Save to keep it.")
@@ -202,14 +199,11 @@ internal object DataPortRules {
      * after the check) into the tool's [permissions], or into [REFUSED] when no permission applies. A cancellation passes
      * through.
      */
-    suspend fun guarded(permissions: List<String>, read: suspend () -> DataResult): DataResult = guarded(permissions, { it }, read)
-
-    /** [guarded] for a read of another type, which [refused] gives the refusal's result. */
-    suspend fun <T> guarded(permissions: List<String>, refused: (DataResult) -> T, read: suspend () -> T): T =
+    suspend fun guarded(permissions: List<String>, read: suspend () -> DataResult): DataResult =
         try {
             read()
         } catch (e: SecurityException) {
-            refused(if (permissions.isEmpty()) DataResult.Failed(REFUSED) else DataResult.NeedsPermission(permissions))
+            if (permissions.isEmpty()) DataResult.Failed(REFUSED) else DataResult.NeedsPermission(permissions)
         }
 }
 
