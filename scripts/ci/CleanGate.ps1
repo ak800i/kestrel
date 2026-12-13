@@ -18,9 +18,11 @@ function Get-CleanGate([string]$Gate) {
         '9a-day-after' = '89bab0bb12a6d268b7e7a35c5dcee5d51ab2297a'
         '9a-calendar-calibration' = $calibration
         '9a-calendar-decline' = $calibration
+        '9a-calendar-form' = $calibration
         '9a-integrity-phase' = '128ee90b79b21f1102d5fc5892716b714bb69309'
         '9a-integrity-requests' = 'bff89ac91967c6fdeafcf6a5bb71cb9bb70d94ae'
         '9a-integrity-scoped' = '73e2942efb0ae780bc0ac11ecd4816a21a01a951'
+        '9a-integrity-writer' = 'f40942f7394ac2722875e470dc269204c10a8bd2'
         '9a-isolation-before' = 'b0959904ed5afd29cf6d36cb712834cd468e56b7'
         '9a-isolation-after' = '2e4fe1179c7359476dc352b835eea26117f65fd5'
     }
@@ -30,7 +32,18 @@ function Get-CleanGate([string]$Gate) {
 
 function Get-CleanIntegrityMode([string]$Gate) {
     if ($Gate -ceq '9a-integrity-phase') { return 'phases' }
-    if ($Gate -cin '9a-integrity-requests', '9a-integrity-scoped') { return 'requests' }
+    if ($Gate -cin '9a-integrity-requests', '9a-integrity-scoped', '9a-integrity-writer') { return 'requests' }
+}
+
+function Invoke-CleanUsageWitness([scriptblock]$Read, [scriptblock]$Series, [string]$Path) {
+    if (([string](& $Read 'arm')).Trim() -cne 'witness=armed') { throw 'The clean usage witness was not armed; no series started.' }
+    try { & $Series } finally {
+        $after = ([string](& $Read 'compare')).Trim()
+        if ($after -cnotmatch '\Awitness=compared pin=(same|added|changed|removed) others=(same|changed)\z') {
+            throw 'The clean usage witness returned no valid comparison.'
+        }
+        $after | Set-Content -LiteralPath $Path
+    }
 }
 
 function Get-CleanCalendarFront([string[]]$Activities) {
@@ -101,8 +114,14 @@ function Get-CleanCalendarExitOptions([string]$Dump, [ValidateSet('com.google.an
     if ($null -eq $tree) { return }
     $nodes = $tree.SelectNodes("//node[@package='$Package']")
     if (-not $nodes.Count) { throw 'The expected foreground package is absent from the hierarchy.' }
+    $prompt = @('Sign in', 'Email or phone', 'Next', 'Create account')
+    $labels = @(Get-CleanControlWords $nodes ($prompt + @('Use your Google Account', 'Add your account', 'Forgot email?', 'Enter your password',
+                "Couldn't sign in", "Couldn$([char]0x2019)t sign in", 'Check your connection', 'Try again', "Checking info$([char]0x2026)", 'Checking info...', 'Skip account setup?')))
     [pscustomobject]@{
-        PromptVisible = @(Get-CleanControlWords $nodes @('Sign in', 'Email or phone', 'Next', 'Create account')).Count -gt 0
+        PromptVisible = @($labels | Where-Object { $_ -in $prompt }).Count -gt 0
+        FormLabels = $labels
+        EditFields = @($nodes | Where-Object { $_.GetAttribute('class') -ceq 'android.widget.EditText' }).Count
+        PasswordFields = @($nodes | Where-Object { $_.GetAttribute('password') -ceq 'true' }).Count
         Options = @(Get-CleanControlWords $nodes @('Use without an account', 'Continue without an account', 'Stay signed out', 'Not now', 'No thanks', 'Skip', 'Cancel'))
     }
 }

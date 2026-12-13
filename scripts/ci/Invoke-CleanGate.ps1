@@ -31,7 +31,7 @@ function Write-ClockSetupEvidence([string]$FileName = 'clock-after-restore.json'
     } finally { Invoke-SettingsCommand -Serial $serial -Command 'input keyevent KEYCODE_HOME' | Out-Null }
 }
 
-function Invoke-CalendarDeclineProbe {
+function Invoke-CalendarDeclineProbe([switch]$ReadOnly) {
     Assert-GateDevice
     $record = Join-Path $Evidence 'calendar-decline.txt'
     try {
@@ -57,6 +57,7 @@ function Invoke-CalendarDeclineProbe {
             if ($choice.Page) { $choice.Page | ConvertTo-Json | Set-Content (Join-Path $Evidence "calendar-options-$front.json") }
             "choice=$($choice.Action) samples=$($choice.Samples) unreadable=$($choice.Unreadable)" | Add-Content $record
             if ($choice.Action -ceq 'transition') { $front = $choice.Front; continue }
+            if ($ReadOnly) { return }
             if ($choice.Action -cnotin 'Skip', 'Back') { throw "skip=$($choice.Action); no input sent." }
             $inputCommand = 'input keyevent KEYCODE_BACK'
             $action = $choice.Action
@@ -170,6 +171,10 @@ try {
     $problem = Get-EmulatorSetupProblem $setup $serial $avd.Name
     if ($problem) { throw $problem }
     $setup | ConvertTo-Json | Set-Content (Join-Path $Evidence 'guest.json')
+    if ($Gate -ceq '9a-calendar-form') {
+        Invoke-CalendarDeclineProbe -ReadOnly
+        return
+    }
     if ($Gate -ceq '9a-clock-layout') {
         Write-ClockSetupEvidence 'clock-factory.json'
         return
@@ -222,7 +227,15 @@ try {
         if ($modelsCode -ne 0) { throw "Model provisioning failed with exit $modelsCode; see its watchdog log." }
         Invoke-SettingsCommand -Serial $serial -Command 'pm grant dev.kestrel android.permission.RECORD_AUDIO' | Out-Null
         if ($integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-decline') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
-        Use-KestrelForEval -Serial $serial -Block { Invoke-GateEval }
+        Use-KestrelForEval -Serial $serial -Block {
+            if ($Gate -ceq '9a-integrity-writer') {
+                Invoke-CleanUsageWitness {
+                    param($phase)
+                    Assert-GateDevice
+                    Invoke-KestrelHook -Serial $serial -Command 'customization-eval' -Arguments @('-Do', 'owner-check', '-Text', "usage-witness-$phase")
+                } { Invoke-GateEval } (Join-Path $Evidence 'usage-witness.txt')
+            } else { Invoke-GateEval }
+        }
     }
 } finally {
     try {

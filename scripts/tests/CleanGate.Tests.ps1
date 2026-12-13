@@ -35,6 +35,20 @@ Describe 'The hosted clean gate' {
         Get-CleanCalendarFront @(' topResumedActivity=ActivityRecord{abc u0 com.google.android.calendar/.AllInOneActivity t13}') | Should -BeExactly 'calendar'
     }
 
+    It 'classifies public form controls without recording field contents or authorizing Skip' {
+        $dump = '<hierarchy><node package="com.google.android.gms" text="Use your Google Account"/><node package="com.google.android.gms" text="Next"/>' +
+            '<node package="com.google.android.gms" text="Skip"/><node package="com.google.android.gms" class="android.widget.EditText" password="true" text="fixture value"/>' +
+            '<node package="other" text="Email or phone"/></hierarchy>'
+        $page = Get-CleanCalendarExitOptions $dump 'com.google.android.gms'
+        $page.FormLabels | Should -Contain 'Use your Google Account'
+        $page.FormLabels | Should -Contain 'Next'
+        $page.FormLabels | Should -Not -Contain 'Email or phone'
+        $page.EditFields | Should -Be 1
+        $page.PasswordFields | Should -Be 1
+        ($page | ConvertTo-Json) | Should -Not -Match 'fixture value'
+        { Get-CleanCalendarSkip $dump 'google-account-web' } | Should -Throw '*unverified-prompt*'
+    }
+
     It 'declines only the recorded account introduction, never a later Google screen or an underlying activity' {
         $intro = 'topResumedActivity=ActivityRecord{abc u0 com.google.android.gms/.auth.uiflows.addaccount.AccountIntroActivity t13}'
         Get-CleanCalendarFront @($intro.Replace('/.auth', '/com.google.android.gms.auth')) | Should -BeExactly 'google-account'
@@ -224,6 +238,18 @@ Describe 'The hosted clean gate' {
         Get-CleanIntegrityMode '9a-day-after' | Should -BeNullOrEmpty
         $pins = @('9a-integrity-requests', '9a-integrity-scoped', '9a-isolation-before', '9a-isolation-after' | ForEach-Object { Get-CleanGate $_ })
         @($pins | Sort-Object -Unique).Count | Should -Be 4
+    }
+
+    It 'retains only the pin-versus-other comparison even when the guarded series refuses' {
+        $file = Join-Path $TestDrive 'witness.txt'
+        $probe = { param($phase) if ($phase -ceq 'arm') { 'witness=armed' } else { 'witness=compared pin=added others=same' } }
+        { Invoke-CleanUsageWitness $probe { throw 'series refused' } $file } | Should -Throw '*series refused*'
+        Get-Content $file | Should -BeExactly 'witness=compared pin=added others=same'
+        $unsafe = Join-Path $TestDrive 'unsafe.txt'
+        { Invoke-CleanUsageWitness { 'private fixture value' } { throw 'series started' } $unsafe } | Should -Throw '*not armed*'
+        $bad = { param($phase) if ($phase -ceq 'arm') { 'witness=armed' } else { 'witness=compared pin=added others=same private fixture value' } }
+        { Invoke-CleanUsageWitness $bad {} $unsafe } | Should -Throw '*no valid comparison*'
+        Test-Path $unsafe | Should -BeFalse
     }
 
     It 'does not credit request attribution from moving, missing, mismatched or out-of-order samples' {
