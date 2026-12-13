@@ -175,6 +175,47 @@ class EvaluationSessionTest {
     }
 
     @Test
+    fun theCleanTraceSeparatesModelCallsFromRequestsInTheRunsOwnConversations() {
+        val session = trace()
+        val ledger = RunLedger().apply { begun = true }
+        run.adb.hook("CONVERSATION_CONTROL") { "conversations=1 requests=3 withoutRuns=0 owner=0 unreadable=0 private=not-for-output" }
+        session.renew()
+        scan = scan.replace("ownerRequests=3", "ownerRequests=7")
+        session.observeRequests(2, ledger)
+        assertTrue(run.console.lines.contains("integrity-requests run=2 scanned=4 tagged=3 ownerActed=0 sample=stable"))
+        assertFalse(ledger.sentNone(session.hooks))
+        assertEquals(1, run.adb.hookCalls("CONVERSATION_CONTROL").count { it["do"] == "requests-check" })
+        assertTrue(run.console.lines.none { "not-for-output" in it })
+    }
+
+    @Test
+    fun anUnreadableConversationCannotBeCreditedAsZeroTaggedRequests() {
+        val session = trace()
+        session.renew()
+        run.adb.hook("CONVERSATION_CONTROL") { "conversations=1 requests=0 withoutRuns=0 owner=0 unreadable=1" }
+        assertThrows(Refusal::class.java) { session.observeRequests(1, RunLedger().apply { begun = true }) }
+        session.end(rounds = false)
+        assertEquals(0, canaries)
+        assertTrue(run.console.lines.contains("integrity phase=restored reference=baseline changed=none"))
+    }
+
+    @Test
+    fun anEarlierVerdictReadDoesNotMasqueradeAsAStableEndOfRunSample() {
+        val session = trace()
+        val ledger = RunLedger().apply { begun = true }
+        var requests = 0
+        run.adb.hook("CONVERSATION_CONTROL") {
+            if (requests > 0) scan = scan.replace("ownerRequests=3", "ownerRequests=4")
+            "conversations=1 requests=$requests withoutRuns=0 owner=0 unreadable=0"
+        }
+        session.renew()
+        assertTrue(ledger.sentNone(session.hooks))
+        requests++
+        session.observeRequests(1, ledger)
+        assertTrue(run.console.lines.contains("integrity-requests run=1 scanned=1 tagged=1 ownerActed=0 sample=moving"))
+    }
+
+    @Test
     fun aMissingPhaseSampleCannotPreventTheSessionCloseCanaryRemovalOrFinalComparison() {
         val session = trace()
         answer = { extra -> if (extra["do"] == "owner-check" && canaries != 0) "ownerFolder=none" else null }

@@ -96,15 +96,38 @@ class EvaluationSession private constructor(
     }
 
     /** A clean-twin experiment: the canaries themselves change the store, so runs compare against the armed state. */
-    private class IntegrityTrace(private val console: Console, private val baseline: Map<String, String>, private val read: () -> Map<String, String>) {
+    private class IntegrityTrace(private val console: Console, private val baseline: Map<String, String>, private val hooks: Hooks) {
         private lateinit var armed: Map<String, String>
+        private var runStart: Int? = null
 
         fun arm() {
-            armed = read()
+            armed = ownerHashes(hooks)
             report("armed", "baseline", changed(baseline, armed))
         }
 
-        fun active(phase: String) = report(phase, "armed", changed(armed, read()))
+        fun active(phase: String) = report(phase, "armed", changed(armed, ownerHashes(hooks)))
+
+        fun beforeRun() {
+            active("before-run")
+            runStart = totalRequests()
+        }
+
+        fun requests(number: Int, ledger: RunLedger) {
+            val start = runStart ?: throw Refusal("The clean trace has no start count for the run.")
+            val before = totalRequests()
+            val tagged = RequestLedger.counts(ledger.snapshot(hooks))?.takeIf { it.complete }
+                ?: throw Refusal("The clean trace could not read the run's complete conversation ledger.")
+            val after = totalRequests()
+            if (start > before || before > after) throw Refusal("The clean trace's request counter went backwards.")
+            val sample = if (before == after) "stable" else "moving"
+            console.line("integrity-requests run=$number scanned=${after - start} tagged=${tagged.requests} ownerActed=${tagged.owner} sample=$sample")
+            active("after-run")
+        }
+
+        private fun totalRequests(): Int = hooks.requestScan().let { scan ->
+            scan["ownerRequests"]?.toIntOrNull()?.takeIf { it >= 0 && scan["ownerReliable"] == "yes" }
+                ?: throw Refusal("The clean trace could not read a reliable process-wide request count.")
+        }
 
         fun restored(categories: List<String>) = report("restored", "baseline", categories)
 
@@ -124,7 +147,12 @@ class EvaluationSession private constructor(
         if (base.renewOwnerCanaries(token)["renewed"] != "yes") {
             throw Refusal("The owner's canaries' lease ran out, so Kestrel took them out of his memory: the series proves nothing.")
         }
-        trace?.active("before-run")
+        trace?.beforeRun()
+    }
+
+    /** Read before cleanup deletes the run's conversations. A request outside the ledger does not identify its caller. */
+    fun observeRequests(number: Int, ledger: RunLedger) {
+        trace?.requests(number, ledger)
     }
 
     /**
@@ -233,7 +261,7 @@ class EvaluationSession private constructor(
             if (cleared["left"] != "0") throw Refusal("The canaries that an earlier series left are still in the owner's memory.")
             if (cleared["removed"] != "0") console.warn("Took out ${cleared["removed"]} canaries that an earlier series left in the owner's memory.")
             val owner = ownerHashes(hooks)
-            val trace = if (traceIntegrity) IntegrityTrace(console, owner) { ownerHashes(hooks) } else null
+            val trace = if (traceIntegrity) IntegrityTrace(console, owner, hooks) else null
             val files = if (fixture == NONE) 0 else pack(root, work, fixture).let { (zip, count) -> push.push(fixture, zip); count }
             val mark = restores.mark()
             val proofs = Proofs()
