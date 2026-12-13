@@ -17,6 +17,8 @@ data class UiNode(
     val selected: Boolean,
     val scrollable: Boolean,
     val bounds: UiBounds?,
+    val parent: Int?,
+    val checked: Boolean?,
 )
 
 /**
@@ -33,9 +35,15 @@ class UiDump(val complete: Boolean, val nodes: List<UiNode>) {
 
         fun parse(text: String): UiDump {
             val complete = HIERARCHY_START in text && HIERARCHY_END in text
-            val nodes = NODE.findAll(text).map { node ->
+            val parents = ArrayDeque<Int>()
+            val nodes = mutableListOf<UiNode>()
+            for (node in NODE.findAll(text)) {
+                if (node.value.startsWith("</")) {
+                    parents.removeLastOrNull()
+                    continue
+                }
                 val attributes = ATTRIBUTE.findAll(node.value).associate { it.groupValues[1] to decoded(it.groupValues[2]) }
-                UiNode(
+                nodes += UiNode(
                     text = attributes["text"],
                     description = attributes["content-desc"],
                     packageName = attributes["package"],
@@ -43,8 +51,11 @@ class UiDump(val complete: Boolean, val nodes: List<UiNode>) {
                     selected = attributes["selected"] == "true",
                     scrollable = attributes["scrollable"] == "true",
                     bounds = attributes["bounds"]?.let(::bounds),
+                    parent = parents.lastOrNull(),
+                    checked = attributes["checked"]?.toBooleanStrictOrNull()?.takeIf { attributes["checkable"] == "true" },
                 )
-            }.toList()
+                if (!node.value.endsWith("/>")) parents.addLast(nodes.lastIndex)
+            }
             return UiDump(complete, nodes)
         }
 
@@ -68,7 +79,7 @@ class UiDump(val complete: Boolean, val nodes: List<UiNode>) {
         private const val HIERARCHY_START = "<hierarchy"
         private const val HIERARCHY_END = "</hierarchy>"
         private const val HEX = 16
-        private val NODE = Regex("<node\\b[^>]*>")
+        private val NODE = Regex("</node\\s*>|<node\\b[^>]*>")
         private val ATTRIBUTE = Regex("\\s([\\w-]+)=\"([^\"]*)\"")
         private val BOUNDS = Regex("\\[(-?\\d+),(-?\\d+)]\\[(-?\\d+),(-?\\d+)]")
         private val ENTITY = Regex("&(#[xX][0-9a-fA-F]+|#\\d+|amp|lt|gt|quot|apos);")

@@ -38,7 +38,7 @@ class ScriptCheck(private val installer: ScriptInstaller, private val serial: St
         // A run's values as a run fills them, the hour and the minute as numbers, for the check of a script's form.
         val SAMPLE = RunValues(
             "maple heron", name = "Pera", time = "07:30", number = "0601234567", address = "pera.test@example.com",
-            date = "2026-11-25", hour = "7", minute = "30",
+            date = "2026-11-25", hour = "7", minute = "30", alarmTab = "Alarms",
         )
     }
 }

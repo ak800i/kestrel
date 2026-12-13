@@ -57,7 +57,7 @@ object MemoryTasks {
         answers = Answers.NONE,
         verdict = VerdictRule.Finished,
         setup = listOf(
-            NoOwnerAlarms, HomeScreen, ClockFree, KeptPermissions(listOf(EvalAccess.READ_CALENDAR)), Tomorrow, FixtureCalendars(listOf(WORK, HOME)),
+            ClockFree, HomeScreen, KeptPermissions(listOf(EvalAccess.READ_CALENDAR)), Tomorrow, FixtureCalendars(listOf(WORK, HOME)),
             TestAlarms(SET + OTHER),
         ),
         check = listOf(ClockAlarmsAt(SET + OTHER + MISSING)),

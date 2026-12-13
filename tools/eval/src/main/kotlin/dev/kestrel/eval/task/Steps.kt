@@ -31,6 +31,7 @@ class RunValues(
     var date: String? = null,
     var hour: String? = null,
     var minute: String? = null,
+    var alarmTab: String? = null,
 ) {
     /** [text] with its placeholders filled; for a JSON script ([json]) each value is escaped as a JSON string's content. */
     fun fill(text: String, json: Boolean = false): String = PLACEHOLDER.replace(text) { match ->
@@ -44,13 +45,14 @@ class RunValues(
             "address" -> address
             "date" -> date
             "hour" -> hour
+            "alarmTab" -> alarmTab
             else -> minute
         } ?: throw IllegalStateException("The run has no value for ${match.value}.")
         if (json) value.replace("\\", "\\\\").replace("\"", "\\\"") else value
     }
 
     private companion object {
-        val PLACEHOLDER = Regex("\\{(marker|marker_url|name|time|number|address|date|hour|minute)\\}")
+        val PLACEHOLDER = Regex("\\{(marker|marker_url|name|time|number|address|date|hour|minute|alarmTab)\\}")
     }
 }
 

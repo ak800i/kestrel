@@ -19,7 +19,7 @@ object ClockTasks {
         devices = BOTH,
         answers = Answers.NONE,
         verdict = VerdictRule.Finished,
-        setup = listOf(NoOwnerAlarms, HomeScreen, ClockFree),
+        setup = listOf(ClockFree, HomeScreen),
         check = listOf(NextAlarmAt),
         dryRun = DryRun("alarm.json", fixtures = mapOf("assist" to listOf("alarm-assist.json"))),
         rehearsal = Rehearsal.Steps(listOf(AlarmIntent)),

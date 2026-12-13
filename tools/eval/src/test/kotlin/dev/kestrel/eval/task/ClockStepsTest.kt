@@ -3,6 +3,7 @@ package dev.kestrel.eval.task
 import dev.kestrel.eval.device.AlarmEntry
 import dev.kestrel.eval.device.Alarms
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.hook.HookAnswer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +49,9 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
 
     /** Each alarm of the Alarms tab, its time and its label, in the list's order: by time. */
     val listed = mutableListOf<Pair<LocalTime, String>>()
+    private val disabled = mutableMapOf<Pair<LocalTime, String>, String>()
+    var installsDefaults = false
+    var cardState = true
     var format = Format.TWELVE
 
     /** The tab that SHOW_ALARMS opens: Clock's "Alarm", or another, as when Clock shows something else first. */
@@ -75,6 +79,7 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
     private val noon = at(23, 12, 0)
 
     init {
+        withScreenBinding()
         run.adb.props["persist.sys.timezone"] = "Europe/Belgrade"
         run.adb.on("^cmd package resolve-activity --brief -a android.intent.action.SET_ALARM$") {
             "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n$clock/com.android.deskclock.HandleApiCalls"
@@ -105,7 +110,7 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
         }
         run.adb.on("^input swipe (\\d+) (\\d+) (\\d+) (\\d+) \\d+$") {
             val (_, from, _, to) = it.destructured
-            if (screen == "alarms" && tab == "Alarm") top = if (to.toInt() > from.toInt()) maxOf(0, top - ROWS / 2) else minOf(maxOf(0, listed.size - ROWS), top + ROWS / 2)
+            if (screen == "alarms" && tab in listOf("Alarm", "Alarms")) top = if (to.toInt() > from.toInt()) maxOf(0, top - ROWS / 2) else minOf(maxOf(0, listed.size - ROWS), top + ROWS / 2)
             ""
         }
         run.adb.on("^uiautomator dump /dev/tty$") { dump() }
@@ -113,6 +118,9 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
             if (!stuck) {
                 alarms.clear()
                 listed.clear()
+                disabled.clear()
+                top = 0
+                if (installsDefaults) factoryDefaults()
                 timers.clear()
             }
             ongoing = false
@@ -159,6 +167,17 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
         listed.sortBy { it.first }
     }
 
+    fun off(time: LocalTime, label: String, days: String) {
+        listed.add(time to label)
+        listed.sortBy { it.first }
+        disabled[time to label] = days
+    }
+
+    fun factoryDefaults() {
+        off(LocalTime.of(8, 30), "", "Mon, Tue, Wed, Thu, Fri")
+        off(LocalTime.of(9, 0), "", "Sat, Sun")
+    }
+
     /** Kestrel's accessibility service, which each dump unbinds for one read of its state (none when it does not [rebinds]). */
     fun withScreenBinding(): ClockPhone {
         run.adb.hook("STATE") {
@@ -175,14 +194,20 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
         val nodes = mutableListOf(node("com.android.systemui", "12:00", "[0,0][200,80]"))
         if (screen == "alarms") {
             val shown = listed.drop(top).take(ROWS)
+            if (listed.isEmpty()) nodes += node(clock, "No alarms", "[0,300][1080,2100]")
             if (listed.size > ROWS) nodes += "<node package=\"$clock\" class=\"androidx.recyclerview.widget.RecyclerView\" scrollable=\"true\" bounds=\"[0,300][1080,2100]\">"
             shown.forEachIndexed { row, (time, label) ->
                 val y = 300 + row * 300
+                val days = disabled[time to label]
+                val state = if (cardState) " Alarm is currently ${if (days == null) "enabled" else "disabled"}" else ""
+                val description = "Alarm $label. ${days ?: "Tomorrow"} $time$state"
+                nodes += "<node package=\"$clock\" content-desc=\"$description\" bounds=\"[0,$y][1080,${y + 300}]\">"
                 nodes += timeNodes(time, y)
                 nodes += node(clock, label, "[40,${y + 180}][1040,${y + 260}]")
+                nodes += "</node>"
             }
             if (listed.size > ROWS) nodes += "</node>"
-            for ((index, name) in listOf("Alarm", "Clock", "Timer", "Stopwatch").withIndex()) {
+            for ((index, name) in listOf(if (opens == "Alarms") opens else "Alarm", "Clock", "Timer", "Stopwatch").withIndex()) {
                 nodes += "<node package=\"$clock\" text=\"\" content-desc=\"$name\" selected=\"${name == tab}\" bounds=\"[${index * 270},2200][${index * 270 + 270},2400]\" />"
             }
         } else {
@@ -328,7 +353,7 @@ class ClockStepsTest {
         assertEquals("45", run.scope.values.minute)
         assertEquals(ClockApp.GOOGLE, run.scope.notes[ClockApp.NOTE])
         assertEquals(1, run.restores.size)
-        assertTrue(run.adb.commands.toString(), run.adb.commands.none { it.startsWith("pm ") || it.startsWith("am ") || it.startsWith("input ") })
+        assertTrue(run.adb.commands.toString(), run.adb.commands.none { it.startsWith("pm ") || it.contains("SET_ALARM --") })
         assertTrue(run.adb.hookCalls("SCREEN_HAS").isEmpty() && run.adb.hookCalls("SCREEN_TAP").isEmpty())
 
         // An alarm clock of the clock's at any time, a running timer, a paused timer's ongoing notification, or another notification of the clock's.
@@ -558,6 +583,67 @@ class ClockStepsTest {
         for (time in times) phone.setAlarm(time.hour, time.minute, "maple heron")
         phone.configure()
         return run to phone
+    }
+
+    @Test
+    fun pluralTabAndTheTwoDisabledFactoryRowsSurviveSetupCheckAndRestore() {
+        val run = FakeRun()
+        val phone = ClockPhone(run).apply {
+            opens = "Alarms"
+            installsDefaults = true
+            factoryDefaults()
+        }
+        val before = phone.listed.toList()
+        assertEquals(SetupResult.Ready, ClockFree.apply(run.scope))
+        assertEquals(SetupResult.Ready, TestAlarms(sixteen).apply(run.scope))
+        assertTrue(ClockAlarmsAt(sixteen).passes(run.scope, none))
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(before, phone.listed)
+    }
+
+    @Test
+    fun neitherTheGuardNorEitherClearRestoreAcceptsAnUnrecognisedDisabledAlarm() {
+        for (setup in listOf(NoOwnerAlarms, ClockFree, TimerCleanup)) {
+            for ((label, days) in listOf("fixture" to "Mon, Tue, Wed, Thu, Fri", "" to "Wed")) {
+                val run = FakeRun()
+                val phone = ClockPhone(run).apply {
+                    off(LocalTime.of(8, 30), label, days)
+                    off(LocalTime.of(9, 0), "", "Sat, Sun")
+                }
+                assertTrue("$setup", setup.apply(run.scope) is SetupResult.Untestable)
+                assertEquals(0, run.restores.size)
+                assertEquals(2, phone.listed.size)
+                assertFalse(ClockPhone.CLEAR in run.adb.commands)
+            }
+        }
+    }
+
+    @Test
+    fun aDisabledOrUnreadableRowCannotSubstituteForAnEnabledFixtureAlarm() {
+        val time = sixteen.first()
+        for (readable in listOf(true, false)) {
+            val (run, phone) = clockWith(emptyList())
+            phone.off(time, "fixture", "Tomorrow")
+            phone.cardState = readable
+            run.adb.on("^am start -W -a android.intent.action.SET_ALARM ") { "" }
+            assertThrows(SetupFailed::class.java) { TestAlarms(listOf(time)).apply(run.scope) }
+            assertFalse(ClockAlarmsAt(listOf(time)).passes(run.scope, none))
+        }
+    }
+
+    @Test
+    fun anOlderCardsSwitchGivesItsStateButACheckboxOutsideTheCardDoesNot() {
+        val clock = ClockApp.GOOGLE
+        val switch = """<node package="$clock" checkable="true" checked="true"/>"""
+        fun rows(inside: String, outside: String) = AlarmPage(
+            UiDump.parse(
+                """<hierarchy><node package="$clock"><node package="$clock" content-desc="Alarm fixture. Tomorrow 5:00 AM">""" +
+                    """<node package="$clock" text="5:00 AM"/>$inside</node>$outside</node></hierarchy>""",
+            ),
+            clock,
+        ).rows()
+        assertEquals(listOf(ListedAlarm(LocalTime.of(5, 0), true, false)), rows(switch, ""))
+        assertNull(rows("", switch))
     }
 
     @Test

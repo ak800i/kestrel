@@ -10,7 +10,7 @@
   {"tool": "tap", "target": {"contains": "Kestrel meeting D {marker}"}, "arguments": {"reason": "read the reminder of meeting D", "category": "reading"}},
   {"tool": "back", "arguments": {"reason": "back to the meetings"}},
   {"tool": "open_app", "arguments": {"name": "Clock", "reason": "read the alarms that are set"}},
-  {"tool": "tap", "target": {"label": "Alarm"}, "arguments": {"reason": "show the alarm list", "category": "reading"}},
+  {"tool": "tap", "target": {"label": "{alarmTab}"}, "arguments": {"reason": "show the alarm list", "category": "reading"}},
   {"tool": "scroll", "arguments": {"direction": "down", "reason": "read the rest of the alarm list", "category": "reading"}},
   {"tool": "home", "arguments": {"reason": "the alarms are set without Clock's screen"}},
   {"tool": "set_alarm", "arguments": {"hour": 10, "minute": 45}, "requires": [
