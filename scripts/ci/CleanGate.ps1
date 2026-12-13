@@ -12,6 +12,27 @@ function Get-CleanGate([string]$Gate) {
     $pins[$Gate]
 }
 
+# Counts only: never persist an alarm time, a label, a dump or a user-visible string.
+function Get-CleanClockLayout([string]$Dump) {
+    $tree = [regex]::Match($Dump, '(?s)<hierarchy\b.*?</hierarchy>')
+    if (-not $tree.Success) { throw 'Clock returned an incomplete UI hierarchy.' }
+    $xml = [xml]$tree.Value
+    $nodes = $xml.SelectNodes('//node[@package="com.google.android.deskclock"]')
+    $exact = @($nodes | Where-Object { $_.GetAttribute('text') -eq 'Alarm' -or $_.GetAttribute('content-desc') -eq 'Alarm' })
+    $texts = @($nodes | ForEach-Object { $_.GetAttribute('text').Trim() })
+    [pscustomobject]@{
+        ClockNodes = $nodes.Count
+        PermissionNodes = $xml.SelectNodes('//node[contains(@package,"permissioncontroller")]').Count
+        AlarmLabels = $exact.Count
+        SelectedAlarm = @($exact | Where-Object { $_.GetAttribute('selected') -ceq 'true' }).Count
+        SelectedAlarmContainer = @($exact | Where-Object { $_.SelectSingleNode('ancestor::node[@selected="true"]') }).Count
+        ScrollContainers = @($nodes | Where-Object { $_.GetAttribute('scrollable') -ceq 'true' }).Count
+        CombinedTimes = @($texts -match '^\d{1,2}:\d{2}\s*[ap]\.?m\.?$').Count
+        BareTimes = @($texts -match '^\d{1,2}:\d{2}$').Count
+        MeridiemNodes = @($texts -match '^[ap]\.?m\.?$').Count
+    }
+}
+
 function Assert-CleanConnectedReport([string]$Reports, [string[]]$Expected) {
     if (-not $Expected) { throw 'No pinned test cases found.' }
     $passed = @(foreach ($file in Get-ChildItem -LiteralPath $Reports -Recurse -Filter 'TEST-*.xml' -File) {

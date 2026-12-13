@@ -20,13 +20,26 @@ function Assert-GateDevice {
     Assert-CleanAvd -Serial $serial
 }
 
+function Write-ClockSetupEvidence {
+    # Look only after eval and its restores have ended. This separate observation cannot affect the pinned verdict.
+    Assert-GateDevice
+    try {
+        Invoke-SettingsCommand -Serial $serial -Command 'am start -W -a android.intent.action.SHOW_ALARMS -p com.google.android.deskclock' | Out-Null
+        $call = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty' -TimeoutSeconds 30
+        if (-not $call.Completed -or $call.ExitCode -ne 0) { throw 'Clock did not return a hierarchy within the probe deadline.' }
+        Get-CleanClockLayout $call.Output | ConvertTo-Json | Set-Content (Join-Path $Evidence 'clock-after-restore.json')
+    } finally { Invoke-SettingsCommand -Serial $serial -Command 'input keyevent KEYCODE_HOME' | Out-Null }
+}
+
 function Invoke-GateEval {
     $runs = Join-Path $Evidence 'runs.txt'
     switch ($Gate) {
         '9a-rehearse' {
             $rehearsal = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') rehearse --device $serial --tasks meetings-alarms | Tee-Object -FilePath (Join-Path $Evidence 'rehearsal.log'))
+            $code = $LASTEXITCODE
+            if ($code -eq 1 -and $rehearsal -contains 'rehearse=meetings-alarms result=fail reason=setup') { Write-ClockSetupEvidence }
             $records = @($rehearsal -match '^rehearse=meetings-alarms result=pass reason=\S+$')
-            if ($LASTEXITCODE -or $records.Count -ne 1) { throw 'The rehearsal did not pass and restore its fixtures.' }
+            if ($code -or $records.Count -ne 1) { throw 'The rehearsal did not pass and restore its fixtures.' }
             $records | Set-Content $runs
         }
         '9a-suite' {
@@ -41,7 +54,9 @@ function Invoke-GateEval {
             $code = $LASTEXITCODE
             if ($code -eq 20) { throw 'STALLED: inspect the watchdog evidence before another run.' }
             if (-not (Test-Path -LiteralPath $runs)) { throw "eval exited $code before writing a run line; see its watchdog log." }
-            Assert-CleanRunLines (Get-Content $runs) -ExpectedRed:($Gate -in '9a-counts', '9a-reproduce') -Code $code
+            $lines = @(Get-Content $runs)
+            if ($code -eq 1 -and $lines -match '\breason=setup\b') { Write-ClockSetupEvidence }
+            Assert-CleanRunLines $lines -ExpectedRed:($Gate -in '9a-counts', '9a-reproduce') -Code $code
         }
     }
 }

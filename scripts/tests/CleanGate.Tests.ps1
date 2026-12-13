@@ -7,6 +7,19 @@ Describe 'The hosted clean gate' {
         { Get-CleanGate 'run --live' } | Should -Throw '*Unknown clean gate*'
     }
 
+    It 'distinguishes a selected alarm label from a selected container and keeps only layout counts' {
+        $tree = '<hierarchy><node package="com.google.android.deskclock" selected="true"><node package="com.google.android.deskclock" text="Alarm"/></node>' +
+            '<node package="com.google.android.deskclock" text="8:50"/><node package="com.google.android.deskclock" text="AM"/>' +
+            '<node package="com.google.android.deskclock" content-desc="private fixture label"/></hierarchy>UI hierarchy dumped to: /dev/tty'
+        $layout = Get-CleanClockLayout $tree
+        $layout.SelectedAlarm | Should -Be 0
+        $layout.SelectedAlarmContainer | Should -Be 1
+        $layout.BareTimes | Should -Be 1
+        $layout.MeridiemNodes | Should -Be 1
+        ($layout | ConvertTo-Json) | Should -Not -Match 'private fixture|8:50'
+        { Get-CleanClockLayout '<hierarchy>' } | Should -Throw '*incomplete*'
+    }
+
     It 'does not count skipped, duplicated, setup-failed or missing run lines as a historical reproduction' {
         $red = @(1..3 | ForEach-Object { "task=meetings-alarms run=$_ result=fail end=FAILED_BY_MODEL steps=15 reason=end" })
         { Assert-CleanRunLines $red -ExpectedRed -Code 1 } | Should -Not -Throw
