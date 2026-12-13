@@ -157,7 +157,19 @@ internal object TranscriptWords {
     fun tokens(input: Long, output: Long, cached: Long): String = String.format(Locale.ROOT, "Tokens: %,d in, %,d out, %,d cached", input, output, cached)
 
     /** Which earlier steps a request carried as their one-line summaries (0 is the run's first screen). */
-    fun shrunk(steps: List<Int>): String {
+    fun shrunk(steps: List<Int>): String = "This request carried ${named(steps)} as their one-line summaries."
+
+    fun leftOut(steps: Int): String = "It left out $steps earlier steps."
+
+    /** The history budget in force for a request (spec 22.2.1; plan 9A): the owner's number, or Automatic's. */
+    fun budget(tokens: Int, chosen: Boolean): String =
+        String.format(Locale.ROOT, "History budget: %,d tokens (%s)", tokens, if (chosen) "your choice" else "automatic")
+
+    /** The request after a compaction (D54): the steps that it shrank or left out, in the ranges of [shrunk]. */
+    fun compacted(steps: List<Int>, budget: Int): String = String.format(Locale.ROOT, "Kestrel shortened %s to stay within %,d tokens.", named(steps), budget)
+
+    // Steps by their numbers in ranges, such as "the first screen and steps 1–4, 7–8" (0 is the run's first screen).
+    private fun named(steps: List<Int>): String {
         val sorted = steps.distinct().sorted()
         val numbers = sorted.filter { it > 0 }
         val runs = mutableListOf<String>()
@@ -172,10 +184,8 @@ internal object TranscriptWords {
             "the first screen".takeIf { sorted.firstOrNull() == 0 },
             runs.takeIf { it.isNotEmpty() }?.let { (if (numbers.size == 1) "step " else "steps ") + it.joinToString(", ") },
         )
-        return "This request carried ${parts.joinToString(" and ")} as their one-line summaries."
+        return parts.joinToString(" and ")
     }
-
-    fun leftOut(steps: Int): String = "It left out $steps earlier steps."
 
     private const val MINUTE_MILLIS = 60_000L
 

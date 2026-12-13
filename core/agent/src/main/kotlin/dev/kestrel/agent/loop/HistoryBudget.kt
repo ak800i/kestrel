@@ -7,9 +7,10 @@ import dev.kestrel.agent.port.RoleModel
  * The history budget of one request (spec 11.2 and D54; plan 9A, decision 1): the [tokens] that the request may hold, by
  * [RequestTokens]' count, for the model that gets it. Past it, the conversation compacts the history in stages, each down
  * to its own low-water mark in the room that the fixed part leaves ([lowWater]). The [ceiling] is the model's window less
- * the reply, which a request that only grows must not pass (D32 item 9), or null when the window is unknown.
+ * the reply, which a request that only grows must not pass (D32 item 9), or null when the window is unknown. [chosen] says
+ * that the owner's number is the setting in force, not Automatic (plan 9A, Task 5B), for the transcript (Task 6).
  */
-class HistoryBudget internal constructor(val tokens: Int, val ceiling: Int?, private val fixed: Int) {
+class HistoryBudget internal constructor(val tokens: Int, val ceiling: Int?, private val fixed: Int, val chosen: Boolean = false) {
     /** A compaction's stages, in their order: the earlier screens shrink, then the facts, then the oldest steps go whole. */
     enum class Stage { SCREENS, FACTS, STEPS }
 
@@ -19,7 +20,7 @@ class HistoryBudget internal constructor(val tokens: Int, val ceiling: Int?, pri
         return fixed + if (stage == Stage.FACTS) room * 3 / 4 else room / 2
     }
 
-    override fun toString(): String = "HistoryBudget(tokens=$tokens, ceiling=${ceiling ?: "none"}, fixed=$fixed)"
+    override fun toString(): String = "HistoryBudget(tokens=$tokens, ceiling=${ceiling ?: "none"}, fixed=$fixed, chosen=$chosen)"
 
     companion object {
         private const val SHARE = 4
@@ -53,7 +54,7 @@ class HistoryBudget internal constructor(val tokens: Int, val ceiling: Int?, pri
             }
             val floor = fixedTokens + 2 * ObservationBuilder.TOKEN_CAP + Conversation.MAX_OUTPUT_TOKENS
             if (ceiling != null && floor > ceiling) return null
-            return HistoryBudget(minOf(maxOf(base, floor), ceiling ?: Int.MAX_VALUE), ceiling, fixedTokens)
+            return HistoryBudget(minOf(maxOf(base, floor), ceiling ?: Int.MAX_VALUE), ceiling, fixedTokens, chosen = chosen != null)
         }
     }
 }

@@ -97,15 +97,21 @@ internal class RunEvents(
 
     /**
      * The run's next request goes to [model] in [role], for step [step]; [shrunk] and [leftOut] say what of the history it
-     * carried shrunk or left out ([Conversation.shrunkSteps], [Conversation.leftOutSteps]).
+     * carried shrunk or left out ([Conversation.shrunkSteps], [Conversation.leftOutSteps]), within [budget], after the
+     * compaction at [compactedAt] when it needed one ([Conversation.compactedAt]).
      */
-    suspend fun requestSent(step: Int, role: ModelRole, model: RoleModel, shrunk: List<Int>, leftOut: Int) = within { open ->
-        open.requests++
-        request = open.requests
-        requestAt = clock.elapsedMillis()
-        if (model.name !in open.models) open.models += model.name
-        emit(TurnEvent.RequestSent(open.id, open.requests, step, role, model.id, shrunk, leftOut, model.name))
-    }
+    suspend fun requestSent(step: Int, role: ModelRole, model: RoleModel, shrunk: List<Int>, leftOut: List<Int>, budget: HistoryBudget, compactedAt: Int?) =
+        within { open ->
+            open.requests++
+            request = open.requests
+            requestAt = clock.elapsedMillis()
+            if (model.name !in open.models) open.models += model.name
+            emit(
+                TurnEvent.RequestSent(
+                    open.id, open.requests, step, role, model.id, shrunk, leftOut.size, model.name, leftOut, budget.tokens, budget.chosen, compactedAt,
+                ),
+            )
+        }
 
     /** The request that waits got no response: [failure] names why, by its fixed word ([RequestFailure]). */
     suspend fun requestFailed(failure: RequestFailure) = within { open ->

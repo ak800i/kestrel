@@ -17,6 +17,7 @@ import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.transcript.RunChoice
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.Part
@@ -302,6 +303,34 @@ class LimitsTest {
         assertTrue("$light", light.last() > versatileBudget.tokens)
         val versatile = RequestTokens.of(harness.model.requests.last())
         assertTrue("$versatile", versatile <= versatileBudget.lowWater(HistoryBudget.Stage.SCREENS))
+    }
+
+    // Plan 9A, Task 6, behaviour 1: every request carries the budget in force and whether the owner chose it; a request after
+    // a compaction carries that compaction's budget, and the next request without one carries none. A compaction always
+    // shrinks a step that the request before it held in full or leaves one out, so it shows as a change of those two lists.
+    // A run on Automatic carries Automatic's budget of the model that gets the request.
+    @Test
+    fun eachRequestCarriesTheBudgetInForceAndTheRequestAfterACompactionSaysSo() = runTest {
+        val stop = call("fail", null, null, null, "reason" to "Stop.")
+        val fixed = longPagesFixedTokens()
+        val large = ScriptedModel.INFO.lightweight.copy(contextWindow = 1_000_000)
+        val chosen = fixed + 4 * ObservationBuilder.TOKEN_CAP + Conversation.MAX_OUTPUT_TOKENS
+        val owners = longPagesHarness(goingOn(30) + stop, ScriptedModel.INFO.copy(lightweight = large, historyBudget = chosen))
+
+        owners.run(keepGoing(GoalLimits()))
+
+        val sent = owners.goal.events.filterIsInstance<TurnEvent.RequestSent>()
+        assertEquals(31, sent.size)
+        assertTrue(sent.all { it.budget == chosen && it.budgetChosen })
+        val compacted = listOf(false) + sent.zipWithNext { before, after -> (before.shrunk to before.leftOutSteps) != (after.shrunk to after.leftOutSteps) }
+        assertEquals(compacted.map { if (it) chosen else null }, sent.map { it.compactedAt })
+        assertTrue("$compacted", compacted.zipWithNext().any { (compaction, next) -> compaction && !next })
+
+        val automatic = longPagesHarness(goingOn(2) + stop, ScriptedModel.INFO.copy(lightweight = large))
+        automatic.run(keepGoing(GoalLimits()))
+
+        val budget = HistoryBudget.of(large, localOllama = false, fixedTokens = fixed, chosen = null)!!.tokens
+        assertEquals(List(3) { budget to false }, automatic.goal.events.filterIsInstance<TurnEvent.RequestSent>().map { it.budget to it.budgetChosen })
     }
 
     private fun firstScreenText(request: ChatRequest): String = ((request.messages[1] as ChatMessage.User).parts.first() as Part.Text).text

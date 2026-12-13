@@ -32,7 +32,10 @@ class TurnEventTest {
     private val events: List<TurnEvent> = listOf(
         TurnEvent.RunStarted(run, RunKind.ROUTINE, RunCause.COMMAND, "Copilot", "light", "versatile", routine = words),
         TurnEvent.RunInput(run, listOf(InputPart(InputPartKind.RECORDS, words), InputPart(InputPartKind.TASK, words), InputPart(InputPartKind.FIRST_OBSERVATION, words))),
-        TurnEvent.RequestSent(run, 1, 1, ModelRole.LIGHTWEIGHT, "light", shrunk = listOf(0), leftOut = 1),
+        TurnEvent.RequestSent(
+            run, 1, 4, ModelRole.LIGHTWEIGHT, "light", shrunk = listOf(0, 1), leftOut = 1, leftOutSteps = listOf(2), budget = 64_000, budgetChosen = true,
+            compactedAt = 64_000,
+        ),
         TurnEvent.ResponseReceived(
             run, 1, 900, words, ThinkingKind.SUMMARY, words, listOf(ModelCall("call-1", "say", Json.parseToJsonElement("""{"text":"$words"}""").jsonObject)),
             UnusableCall(InvalidKind.BAD_JSON, words), StopReason.TOOL_CALL, usage, 0.1, 0.001, costEstimated = false, hidden = true,
@@ -109,7 +112,8 @@ class TurnEventTest {
         val stored = listOf(
             """{"type":"run-started","run":"$run","kind":"routine","cause":"command","provider":"Copilot","lightweight":"light","versatile":"versatile","routine":"$words"}""",
             """{"type":"run-input","run":"$run","parts":[{"kind":"records","text":"$words"},{"kind":"task","text":"$words"},{"kind":"first-observation","text":"$words"}]}""",
-            """{"type":"request-sent","run":"$run","request":1,"step":1,"role":"lightweight","model":"light","shrunk":[0],"leftOut":1}""",
+            """{"type":"request-sent","run":"$run","request":1,"step":4,"role":"lightweight","model":"light","shrunk":[0,1],"leftOut":1,"leftOutSteps":[2],""" +
+                """"budget":64000,"budgetChosen":true,"compactedAt":64000}""",
             """{"type":"response-received","run":"$run","request":1,"latencyMillis":900,"text":"$words","thinking":"summary","summary":"$words",""" +
                 """"calls":[{"id":"call-1","name":"say","arguments":{"text":"$words"}}],"unusable":{"kind":"bad-json","text":"$words"},"stop":"tool-call",""" +
                 """"usage":$usage,"credits":0.1,"usd":0.001,"costEstimated":false,"hidden":true}""",

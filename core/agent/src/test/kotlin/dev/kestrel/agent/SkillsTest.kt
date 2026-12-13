@@ -343,8 +343,12 @@ class SkillsTest {
 
         val results = harness.results()
         assertEquals("Result (step 2): Already loaded at step 1.", results[1].line)
-        // The first four requests hold every step; the fifth, after the second long screen, left the oldest out.
-        assertEquals(listOf(0, 0, 0, 0), harness.goal.events.filterIsInstance<TurnEvent.RequestSent>().take(4).map { it.leftOut })
+        // The first four requests hold every step; the fifth, after the second long screen, left the oldest out, and its event
+        // names that step and says that a compaction came before it (plan 9A, Task 6).
+        val sent = harness.goal.events.filterIsInstance<TurnEvent.RequestSent>().take(5)
+        assertEquals(listOf(0, 0, 0, 0, 1), sent.map { it.leftOut })
+        assertEquals(listOf(emptyList(), emptyList(), emptyList(), emptyList(), listOf(1)), sent.map { it.leftOutSteps })
+        assertEquals(listOf(false, false, false, false, true), sent.map { it.compactedAt != null })
         assertTrue(harness.requestText(4).contains("earlier steps left out.)"))
         assertEquals(CallStatus.DONE, results[4].status)
         assertTrue(results[4].line!!.startsWith("Result (step 5): loaded the owner's skill \"big\"."))

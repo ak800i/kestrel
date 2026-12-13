@@ -77,7 +77,10 @@ sealed interface TurnEvent {
      * Request number [request] of the run goes to [model] in [role], for the run's step [step]. [shrunk] names the steps
      * whose observation, data lines or screenshot it carried as their one-line summary (0 is the run's first observation),
      * and [leftOut] how many earlier steps it left out (a compaction's last stage, D54), as the request really was (spec
-     * 22.2.1). [name] is the model's name as the owner reads it, for the turn's footer (plan 8B).
+     * 22.2.1). [name] is the model's name as the owner reads it, for the turn's footer (plan 8B). [leftOutSteps] names the
+     * steps that it left out, [budget] is the history budget in force, the owner's number when [budgetChosen] and else
+     * Automatic's, and [compactedAt] the budget of the compaction that this request needed, or null when it needed none (plan
+     * 9A, Task 6); an event that an older build stored reads them as empty, null and false.
      */
     @Serializable
     @SerialName("request-sent")
@@ -90,8 +93,17 @@ sealed interface TurnEvent {
         val shrunk: List<Int> = emptyList(),
         val leftOut: Int = 0,
         val name: String? = null,
+        val leftOutSteps: List<Int> = emptyList(),
+        val budget: Int? = null,
+        val budgetChosen: Boolean = false,
+        val compactedAt: Int? = null,
     ) : TurnEvent {
-        override fun toString(): String = "RequestSent(run=$run, request=$request, step=$step, role=$role, shrunk=${shrunk.size}, leftOut=$leftOut)"
+        /** The steps that the request carried shrunk or left out, in their order. */
+        val shortened: List<Int>
+            get() = (shrunk + leftOutSteps).distinct().sorted()
+
+        override fun toString(): String =
+            "RequestSent(run=$run, request=$request, step=$step, role=$role, shrunk=${shrunk.size}, leftOut=$leftOut, budget=$budget, compactedAt=$compactedAt)"
     }
 
     /**

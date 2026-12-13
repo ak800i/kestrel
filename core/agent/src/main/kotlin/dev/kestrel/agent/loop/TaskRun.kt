@@ -710,7 +710,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 ?: throw Ended(EndReason.CONTEXT_TOO_SMALL, RunCourse.OUTSIDE)
             val request = conversation.request(choice, reasoning, replies + 1, budget) ?: throw Ended(EndReason.CONTEXT_TOO_SMALL, RunCourse.OUTSIDE)
             log(TaskLog.Kind.PROMPT, "model=${current.id} role=$role new: $pendingPrompt")
-            events.requestSent(replies + 1, role, current, conversation.shrunkSteps, conversation.leftOutSteps.size)
+            events.requestSent(replies + 1, role, current, conversation.shrunkSteps, conversation.leftOutSteps, budget, conversation.compactedAt)
             // Plan 8H: what this request holds is present in the run from now on.
             guidance.sent()
             memory.sent()
