@@ -28,6 +28,8 @@ data class DryRun(
      * one for each restart (plan 8C), so that a fixture's run requires what its files bring into each request.
      */
     val fixtures: Map<String, List<String>> = emptyMap(),
+    /** Real-device starting state needed only by the script, after the task's shared setup and before its first turn. */
+    val setup: List<Setup> = emptyList(),
 ) {
     init {
         require(fixtures.values.all { it.size == restarts.size + 1 }) { "A fixture's scripts are a first script and one for each restart" }

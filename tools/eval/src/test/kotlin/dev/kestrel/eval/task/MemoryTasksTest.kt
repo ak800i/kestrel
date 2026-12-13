@@ -24,10 +24,51 @@ class MemoryTasksTest {
 
     private fun setAlarms(): List<LocalTime> = task.setup.filterIsInstance<TestAlarms>().single().times
 
-    private fun bench(): Triple<TaskBench, ClockPhone, FakeLocalCalendars> {
-        val bench = TaskBench()
+    private fun bench(live: Boolean = false): Triple<TaskBench, ClockPhone, FakeLocalCalendars> {
+        val bench = TaskBench(live = live)
         FakeProviders(bench.adb)
-        return Triple(bench, ClockPhone(bench.run).withScreenBinding(), FakeLocalCalendars(bench.adb))
+        val phone = ClockPhone(bench.run).withScreenBinding()
+        val calendars = FakeLocalCalendars(bench.adb)
+        var front = "com.google.android.apps.nexuslauncher"
+        bench.adb.on("^dumpsys activity activities$") { "topResumedActivity=ActivityRecord{abc u0 $front/.Main t1}" }
+        bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/time/(\\d+) -p com.google.android.calendar$") {
+            check(it.groupValues[1].toLong() == calendars.events.first().start)
+            front = "com.google.android.calendar"
+            "Status: ok"
+        }
+        bench.adb.hook("SCREEN_HAS") { extras ->
+            val visible = extras["package"] == "com.google.android.calendar" && calendars.events.any { it.title == extras["contains"] }
+            "app=com.google.android.calendar count=${if (visible) 1 else 0}"
+        }
+        return Triple(bench, phone, calendars)
+    }
+
+    @Test
+    fun dryStartsOnTheFixtureDayWithoutRelaunchingCalendarAndLiveStillStartsAtHome() {
+        for (live in listOf(false, true)) {
+            val (bench, _, _) = bench(live)
+            var spoke = false
+            bench.adb.hook("VOICE") {
+                spoke = true
+                assertEquals(!live, bench.adb.commands.any { "content://com.android.calendar/time/" in it })
+                "sent"
+            }
+            bench.run(task)
+            assertTrue("The command did not start", spoke)
+        }
+        val replies = Json.parseToJsonElement(ScriptInstaller.resource(task.dryRun!!.script)).jsonArray
+        assertFalse(replies.any { it.jsonObject["arguments"]?.jsonObject?.get("name")?.jsonPrimitive?.content == "Calendar" })
+    }
+
+    @Test
+    fun aSuccessfulIntentWithoutTheFirstMarkedMeetingNeverStartsTheScript() {
+        val (bench, _, calendars) = bench()
+        bench.adb.hook("SCREEN_HAS") { "app=com.google.android.calendar count=0" }
+        val result = bench.run(task)
+        assertEquals(Reason.SETUP, result.reason)
+        assertTrue(bench.adb.hookCalls("VOICE").isEmpty())
+        assertTrue(calendars.calendars.isEmpty())
+        bench.assertPutBack()
     }
 
     @Test
