@@ -1,7 +1,5 @@
 package dev.kestrel.eval.task
 
-import dev.kestrel.eval.device.Dumps
-import dev.kestrel.eval.device.waitUntil
 import dev.kestrel.eval.hook.HookAnswer
 import java.time.Instant
 import java.time.LocalDate
@@ -184,19 +182,9 @@ data class FixtureCalendar(val name: String, val events: List<FixtureEvent>)
 /** Opens the public CalendarContract day view at the seeded meeting, not the signed-out Calendar launcher's account flow. */
 data class ShowFixtureDay(val first: FixtureEvent) : Setup {
     override fun apply(scope: RunScope): SetupResult {
-        val calendar = "com.google.android.calendar"
-        val uri = "content://com.android.calendar/time/${DeviceTime.at(scope, first.start)}"
-        scope.restores.push("the home screen in front", "Press Home.") { scope.device.idempotent("input keyevent KEYCODE_HOME") }
-        scope.restores.change("the fixture day opened", "Press Home.") {
-            scope.device.once("am start -W -a android.intent.action.VIEW -d $uri -p $calendar")
-        }
-        var calendarInFront = false
-        val shown = scope.clock.waitUntil(15.seconds, 1.seconds) { deadline ->
-            val bounded = scope.until(deadline)
-            calendarInFront = Dumps.resumedPackage(bounded.device.read("dumpsys activity activities")) == calendar
-            calendarInFront && ScreenHas(packageName = calendar, contains = first.title).passes(bounded, HookAnswer.EMPTY)
-        }
-        if (!shown) throw SetupFailed(if (calendarInFront) "Calendar did not show the first marked meeting on the fixture day." else "Calendar's day view did not come to the front.")
+        FixtureCalendarViews.restoreHome(scope)
+        val view = FixtureCalendarViews.day(scope, first)
+        if (!view.marked) throw SetupFailed("Calendar did not show the first marked meeting on the fixture day (front=${view.front}).")
         return SetupResult.Ready
     }
 }
@@ -235,6 +223,9 @@ data class FixtureCalendars(val calendars: List<FixtureCalendar>) : Setup {
                 }
             }
             checkReminders(scope, reminders)
+            for ((title, event) in events) {
+                if (event.reminder != null) scope.notes[eventKey(title)] = ids.getValue(title).toString()
+            }
         }
         return SetupResult.Ready
     }
@@ -274,6 +265,12 @@ data class FixtureCalendars(val calendars: List<FixtureCalendar>) : Setup {
     }
 
     companion object {
+        private fun eventKey(title: String) = "fixture-event:$title"
+
+        /** Only IDs read back from this run's own calendar, after verifying the reminders. */
+        internal fun reminderEventId(scope: RunScope, event: FixtureEvent): Long =
+            scope.notes[eventKey(scope.values.fill(event.title))]?.toLongOrNull() ?: throw SetupFailed("The requested fixture reminder event was not seeded.")
+
         const val ACCOUNT = "kestrel-eval"
         private const val LOCAL = "LOCAL"
         private const val EVENTS = "content://com.android.calendar/events"

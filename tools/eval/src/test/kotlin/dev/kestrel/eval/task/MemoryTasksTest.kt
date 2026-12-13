@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalTime
@@ -87,7 +88,7 @@ class MemoryTasksTest {
         assertEquals(14, setAlarms().size)
         assertEquals(listOf(LocalTime.of(8, 50), LocalTime.of(13, 30)), reminded.filter { it in setAlarms() })
         assertEquals(ClockAlarmsAt(setAlarms() + (reminded - setAlarms().toSet())), task.check.single())
-        assertEquals(Rehearsal.Steps(listOf(TestAlarms(reminded - setAlarms().toSet()))), task.rehearsal)
+        assertEquals(listOf(TestAlarms(reminded - setAlarms().toSet())), (task.rehearsal as Rehearsal.Steps).steps.filterIsInstance<TestAlarms>())
         // The second calendar's events pass list_events' page of 20 and all come after the meetings.
         val all = (MemoryTasks.WORK.events + MemoryTasks.HOME.events).sortedBy { it.start }
         assertTrue(all.size > 20)
@@ -156,7 +157,7 @@ class MemoryTasksTest {
     }
 
     @Test
-    fun itsRehearsalMakesTheEndStateThatTheCheckPassesWhichTheSetupAloneFails() {
+    fun itsRehearsalReadsFourMarkedDetailScreensAndMakesTheEndStateThatTheSetupAloneFails() {
         val (bench, phone, calendars) = bench()
         val scope = bench.run.scope
         for (step in task.setup) assertEquals("$step", SetupResult.Ready, step.apply(scope))
@@ -164,9 +165,46 @@ class MemoryTasksTest {
         assertEquals(4, calendars.reminders.size)
         assertFalse(task.check.single().passes(scope, HookAnswer.EMPTY))
 
+        val viewed = fixtureViews(bench, calendars)
         for (step in (task.rehearsal as Rehearsal.Steps).steps) assertEquals(SetupResult.Ready, step.apply(scope))
+        assertEquals(calendars.reminders.map { it.event }, viewed)
+        assertEquals(4, bench.run.console.lines.count { "view=event" in it && "marked=yes" in it && "reminder=minutes-before" in it })
         assertTrue(task.check.single().passes(scope, HookAnswer.EMPTY))
         assertTrue(bench.run.restores.runAll().isEmpty())
         assertTrue(calendars.calendars.isEmpty() && phone.listed.isEmpty())
+    }
+
+    @Test
+    fun theCalibrationDoesNotCreditAReminderOnAnotherEventOrDiscloseItsText() {
+        val (bench, _, calendars) = bench()
+        val scope = bench.run.scope
+        task.setup.forEach { it.apply(scope) }
+        fixtureViews(bench, calendars, wrongEvent = true)
+        try {
+            assertThrows(SetupFailed::class.java) { (task.rehearsal as Rehearsal.Steps).steps.forEach { it.apply(scope) } }
+            assertTrue(bench.run.console.lines.any { "view=event" in it && "marked=no" in it && "reminder=unverified" in it })
+            assertTrue(bench.run.console.lines.none { "unrelated text" in it || scope.values.marker in it })
+        } finally {
+            assertTrue(bench.run.restores.runAll().isEmpty())
+        }
+    }
+
+    private fun fixtureViews(bench: TaskBench, calendars: FakeLocalCalendars, wrongEvent: Boolean = false): List<Long> {
+        val viewed = mutableListOf<Long>()
+        var event: FakeLocalCalendars.Event? = null
+        bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/events/(\\d+) .*") {
+            val id = it.groupValues[1].toLong()
+            event = calendars.events.single { row -> row.id == id }
+            viewed += id
+            "Status: ok"
+        }
+        bench.adb.hook("SCREEN_HAS") { args ->
+            val expected = event
+            val title = if (wrongEvent) "unrelated text" else expected?.title
+            val minutes = calendars.reminders.singleOrNull { it.event == expected?.id }?.minutes
+            val found = args["contains"]?.let { it == title || it == "$minutes minutes before" } ?: false
+            "app=com.google.android.calendar count=${if (found) 1 else 0}"
+        }
+        return viewed
     }
 }
