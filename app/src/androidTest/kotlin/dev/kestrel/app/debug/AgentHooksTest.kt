@@ -2,13 +2,25 @@ package dev.kestrel.app.debug
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.goal.NoGoal
+import dev.kestrel.agent.goal.NoHistory
+import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.port.ModelChoice
+import dev.kestrel.agent.testing.FakeOwner
 import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.customization.RoomCustomizationRows
+import dev.kestrel.app.customization.RoundCustomizations
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.KESTREL
 import dev.kestrel.app.settings.AdvancedSettings
+import dev.kestrel.conversation.goal.RoundGuidance
+import dev.kestrel.conversation.goal.RoundSetup
+import dev.kestrel.conversation.goal.RoundStart
+import dev.kestrel.customization.store.UsageIds
 import dev.kestrel.safety.SelfChats
 import dev.kestrel.screen.act.TouchBranch
 import dev.kestrel.screen.act.TouchRule
@@ -98,19 +110,83 @@ class AgentHooksTest {
         val file = File(folder, "hooks-test.json").apply { writeText("""[{"tool": "fail", "arguments": {"reason": "I stop here."}}]""") }
         try {
             // A check reads the script by the scripted model's rules and installs nothing (plan 7G).
-            graph.roundModels.modelOverride = null
+            graph.roundCustomizations.owner.scriptedModel = null
             assertEquals("script=valid replies=1", answer(hook("AGENT_SCRIPT", "file" to "hooks-test.json", "check" to true)))
-            assertNull(graph.roundModels.modelOverride)
+            assertNull(graph.roundCustomizations.owner.scriptedModel)
             assertEquals("script=installed replies=1", answer(hook("AGENT_SCRIPT", "file" to "hooks-test.json")))
-            assertNotNull(graph.roundModels.modelOverride)
+            assertNotNull(graph.roundCustomizations.owner.scriptedModel)
             assertTrue(failure(hook("AGENT_SCRIPT", "file" to "../hooks-test.json")).startsWith("error: add --es file"))
 
             assertEquals("script=none", answer(hook("AGENT_SCRIPT", "clear" to true)))
-            assertNull(graph.roundModels.modelOverride)
+            assertNull(graph.roundCustomizations.owner.scriptedModel)
         } finally {
-            graph.roundModels.modelOverride = null
+            graph.roundCustomizations.owner.scriptedModel = null
             file.delete()
         }
+    }
+
+    @Test
+    fun anEvaluationScriptCannotPrepareOrPinAnotherSessionsRound() = runBlocking {
+        val sessions = EvaluationSessions.of(graph)
+        val source = sessions.create(RoundOverrides.NONE)
+        try {
+            val other = sessions.create(RoundOverrides.NONE)
+            try {
+                val folder = File(context.filesDir, AgentScripts.FOLDER).apply { mkdirs() }
+                val file = File(folder, "session-script-test.json").apply { writeText("""[{"tool":"finish","arguments":{"summary":"Done."}}]""") }
+                try {
+                    fun start(session: String, guidance: RoundGuidance) =
+                        RoundStart(1, mapOf(RoundCustomizations.OPTION to session), FakeOwner(), NoGoal, NoHistory, ModelChoice.Auto, guidance)
+                    suspend fun routine(session: String) = graph.goalEnvironment.prepare(
+                        RoundStart(1, emptyMap(), FakeOwner(), NoGoal, NoHistory, ModelChoice.Auto, RoundGuidance.Routine(CustomizationContext.Evaluation(session))),
+                    )
+
+                    assertEquals("script=installed replies=1", answer(hook("AGENT_SCRIPT", "file" to file.name, "session" to source)))
+                    val rows = RoomCustomizationRows(requireNotNull(sessions.kept(other)).customizations)
+                    suspend fun hasPins() = rows.read { it.usage(UsageIds.PINS) != null }
+                    assertFalse(hasPins())
+                    val foreign = graph.goalEnvironment.prepare(start(other, RoundGuidance.PinFirst))
+                    if (foreign is RoundSetup.Ready) {
+                        try {
+                            foreign.pin?.let { requireNotNull(sessions.open(other)).store.commandEnded(it) }
+                        } finally {
+                            foreign.release()
+                        }
+                    }
+                    assertFalse("A foreign script wrote the disposable session's open-pins usage row without a model request.", hasPins())
+                    assertEquals(EndReason.NO_PROFILE, (foreign as? RoundSetup.Refused)?.end)
+                    assertEquals(EndReason.NO_PROFILE, (routine(other) as? RoundSetup.Refused)?.end)
+                    assertEquals("script=none", answer(hook("AGENT_SCRIPT", "clear" to true, "session" to other)))
+                    val first = graph.goalEnvironment.prepare(start(source, RoundGuidance.PinFirst)) as RoundSetup.Ready
+                    val pin = requireNotNull(first.pin)
+                    try {
+                        first.release()
+                        val resumed = graph.goalEnvironment.prepare(start(other, RoundGuidance.Pinned(pin))) as RoundSetup.Ready
+                        try {
+                            assertEquals(pin.context, resumed.context)
+                        } finally {
+                            resumed.release()
+                        }
+                        (routine(source) as RoundSetup.Ready).release()
+                    } finally {
+                        requireNotNull(sessions.open(source)).store.commandEnded(pin)
+                    }
+                    assertEquals("script=none", answer(hook("AGENT_SCRIPT", "clear" to true, "session" to source)))
+                    assertEquals(EndReason.NO_PROFILE, (routine(source) as? RoundSetup.Refused)?.end)
+                } finally {
+                    try {
+                        answer(hook("AGENT_SCRIPT", "clear" to true, "session" to source))
+                    } finally {
+                        file.delete()
+                    }
+                }
+            } finally {
+                sessions.close(other)
+            }
+        } finally {
+            sessions.close(source)
+        }
+        Unit
     }
 
     @Test

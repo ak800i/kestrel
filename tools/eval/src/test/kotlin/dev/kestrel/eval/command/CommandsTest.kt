@@ -101,6 +101,24 @@ class CommandsTest {
     }
 
     @Test
+    fun aDryRunsInstallationAndRemovalBothNameItsEvaluationSession() {
+        assertEquals(Cli.EXIT_PASSED, fake.cli("run", "--device", "emulator-5554", "--task", "stand-in-hotspot", "--runs", "1"))
+        val session = requireNotNull(fake.adb.hookCalls("VOICE").first { it["tag"] != null }["session"])
+        val changes = fake.adb.hookCalls("AGENT_SCRIPT").filter { it["check"] == null }
+        assertTrue(changes.any { it["file"] != null } && changes.any { it["clear"] == "true" })
+        assertTrue("Install or clear reached outside the command's session.", changes.all { it["session"] == session })
+    }
+
+    @Test
+    fun aDrySeriesRefusesAnUnscopedBuildBeforeChangingAnyScript() {
+        fake.adb.hook("STATE") { "screen=on testMode=on numbers=0 ${fake.build} contextAnswer=yes" }
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("run", "--device", "emulator-5554", "--task", "stand-in-hotspot", "--runs", "1"))
+        assertTrue(fake.output.contains("session-scoped scripts"))
+        assertTrue(fake.adb.hookCalls("AGENT_SCRIPT").isEmpty())
+        assertTrue(fake.adb.hookCalls("CUSTOMIZATION_EVAL").none { it["do"] == "open" || it["do"] == "owner-canaries" })
+    }
+
+    @Test
     fun aTaskWithoutAFormWithoutAModelIsSkippedWithItsReason() {
         assertEquals(Cli.EXIT_PASSED, fake.cli("run", "--device", "emulator-5554", "--task", "waze-home", "--dry-run"))
 

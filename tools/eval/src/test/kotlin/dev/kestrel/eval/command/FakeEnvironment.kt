@@ -90,7 +90,7 @@ class FakeEnvironment {
             MessageDigest.getInstance("SHA-256").digest(TEST_APP).joinToString("") { "%02x".format(it.toInt() and 0xff) } + "  /data/app/testapp/base.apk"
         }
         adb.on("^dumpsys account$") { (1..accounts).joinToString("\n") { "    Account {name=account$it@example.com, type=com.google}" } }
-        adb.hook("STATE") { "screen=on testMode=on numbers=0 $build contextAnswer=yes" }
+        adb.hook("STATE") { "screen=on testMode=on numbers=0 $build contextAnswer=yes sessionScript=yes" }
         adb.on("^dumpsys package dev\\.kestrel$") {
             "  Package [dev.kestrel] (316e119):\n    userId=$KESTREL_UID\n    versionCode=100 minSdk=33 targetSdk=37\n    versionName=1.0.0\n    lastUpdateTime=$installed\n" + adb.runtimePermissions("dev.kestrel")
         }

@@ -36,5 +36,9 @@ internal class ScriptedModelSetup(
         scope.restores.change("the scripted model installed", byHand(scope)) { scripts.install(scope.values.fill(text, json = true)) }
     }
 
-    private fun byHand(scope: RunScope) = "Run: scripts\\hook.ps1 -Serial ${scope.device.serial} agent-script -Clear"
+    private fun byHand(scope: RunScope) = if (scope.hooks.session != null) {
+        "None: the evaluation session's close also discards its scripted model."
+    } else {
+        "Run: scripts\\hook.ps1 -Serial ${scope.device.serial} agent-script -Clear"
+    }
 }

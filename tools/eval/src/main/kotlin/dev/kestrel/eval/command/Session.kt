@@ -60,13 +60,18 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
      * with `--live` the live gate.
      */
     fun prepare(tasks: List<Task>, live: Boolean, scripts: List<String>) {
-        if (!live) LiveSession(hooks, console, device.serial).ensureOff()
-        preflight.prepare(needsTestApp = tasks.any { it.needsTestApp })
-        if (!PinContext.answered(hooks.state())) {
-            throw Refusal(
-                "Kestrel's agent-task does not answer the context that ran each command (its state hook answers no contextAnswer=yes), so no run " +
-                    "could show that it stayed in the evaluation session; install a build with plan 8I's Task 4.",
-            )
+        preflight.prepare(needsTestApp = tasks.any { it.needsTestApp }) {
+            val state = hooks.state()
+            if (!PinContext.answered(state)) {
+                throw Refusal(
+                    "Kestrel's agent-task does not answer the context that ran each command (its state hook answers no contextAnswer=yes), so no run " +
+                        "could show that it stayed in the evaluation session; install a build with plan 8I's Task 4.",
+                )
+            }
+            if (scripts.isNotEmpty() && state["sessionScript"] != "yes") {
+                throw Refusal("Kestrel on ${device.serial} does not support session-scoped scripts; install the current debug build before running a dry series.")
+            }
+            if (!live) LiveSession(hooks, console, device.serial).ensureOff()
         }
         ScriptCheck(ScriptInstaller(device, hooks, work), device.serial).check(scripts)
         if (live) LiveGate(hooks, restores, device.serial).open()

@@ -684,7 +684,7 @@ class AppGraph(context: Context) {
     /** Which of Copilot's cache fields the agent's requests carry (design D5 of sub-project 5): one state for every task. */
     internal val agentCache: CacheState by lazy { CacheState { settings.get(SettingKeys.AGENT_CACHE_FIELDS) } }
 
-    /** How a round's model is chosen (design D28 of sub-project 5); the debug hooks install a test script here. */
+    /** Chooses a round's model, including the debug script of its resolved space. */
     internal val roundModels: RoundModels by lazy {
         RoundModels(debuggable, { settings.get(SettingKeys.AGENT_LIVE_SESSION) }, appModels::port, appModels::runChoice)
     }

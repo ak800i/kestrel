@@ -129,7 +129,7 @@ internal object AgentHookAnswers {
      * The `state` hook's answer about the build: the commit that it came from ([BuildCommit]), and that its agent-task
      * answers `context=` ([CONTEXT_ANSWER]), which `:tools:eval` checks before a series' first run (plan 8I, change 7).
      */
-    fun build(commit: String): String = "$commit $CONTEXT_ANSWER"
+    fun build(commit: String): String = "$commit $CONTEXT_ANSWER sessionScript=yes"
 
     private const val CONTEXT_ANSWER = "contextAnswer=yes"
 
