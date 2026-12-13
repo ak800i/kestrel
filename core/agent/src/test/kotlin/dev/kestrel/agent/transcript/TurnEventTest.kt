@@ -174,7 +174,10 @@ class TurnEventTest {
             serializer<CallStatus>(), CallStatus.entries, CallStatus.DONE to "done", CallStatus.FAILED to "failed", CallStatus.REFUSED to "refused",
             CallStatus.NOT_RUN to "not-run", CallStatus.INVALID to "invalid", CallStatus.CANCELLED to "cancelled",
         )
-        pinned(serializer<MessageKind>(), MessageKind.entries, MessageKind.STEERING to "steering", MessageKind.RESUMED to "resumed", MessageKind.REPROMPT to "reprompt")
+        pinned(
+            serializer<MessageKind>(), MessageKind.entries, MessageKind.STEERING to "steering", MessageKind.RESUMED to "resumed",
+            MessageKind.REPROMPT to "reprompt", MessageKind.STUCK_SWITCH to "stuck-switch",
+        )
         pinned(
             serializer<RequestFailure>(), RequestFailure.entries,
             RequestFailure.UNAUTHORIZED to "unauthorized", RequestFailure.SIGN_IN_EXPIRED to "sign-in-expired",

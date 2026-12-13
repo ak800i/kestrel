@@ -135,6 +135,11 @@ class Escalation(private val model: ModelInfo) {
 
     companion object {
         const val STUCK_STEPS = 3
+
+        /** Kestrel's own message after the last step at a switch for steps without progress (spec 11.7; plan 9A, Task 7). */
+        const val STUCK_SWITCH_NOTE =
+            "Kestrel: the last $STUCK_STEPS steps brought nothing new, so a more capable model goes on. Use what the earlier steps read, " +
+                "or a data tool, before you open a screen again."
         const val LIGHT_INVALID = 2
         const val VERSATILE_INVALID = 3
     }

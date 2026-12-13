@@ -7,6 +7,7 @@ import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScrollAxis
 import dev.kestrel.screen.model.Signature
+import java.security.MessageDigest
 
 /**
  * What [ObservationBuilder] needs for one observation. [last] is the text of the "Last:" line without "Last: ", built
@@ -121,6 +122,9 @@ class Observation(
     /** The screen that a routine's step records of this observation (section 11.9): its signature, or none between two screens. */
     val screen: Signature? get() = signature.takeUnless { betweenScreens }
 
+    /** What tells this observation's content from another's ([fingerprintOf]; spec 11.7, plan 9A), computed once. */
+    val fingerprint: String = fingerprintOf(text)
+
     /**
      * The text once a newer observation exists (design D3): the first line starts "Earlier screen (step N); its numbers
      * are no longer valid.", and the numbers at the start of each line, in "Focus:" and in the "Last:" line become `(n)`,
@@ -130,8 +134,8 @@ class Observation(
         val lines = Normalizer.lines(text)
         return lines.mapIndexed { index, line ->
             when {
-                index == 0 -> relabel(line.replaceFirst(Regex("^Observation \\d+"), "Earlier screen (step $step); its numbers are no longer valid."))
-                line.startsWith("Last: ") -> relabel(line)
+                index == 0 -> relabel(line.replaceFirst(HEADER_NUMBER, "Earlier screen (step $step); its numbers are no longer valid."))
+                line.startsWith(LAST) -> relabel(line)
                 else -> LINE_NUMBER.replace(line) { "(${it.groupValues[1]})${it.groupValues[2]}" }
             }
         }.joinToString("\n")
@@ -146,14 +150,37 @@ class Observation(
 
     override fun toString(): String = "Observation(step=$step, length=${text.length}, entries=${table.size}, notifications=$notifications)"
 
-    private companion object {
-        val LINE_NUMBER = Regex("^\\[(\\d+)](\\*?)")
+    companion object {
+        /**
+         * The fingerprint of an observation's [text] (spec 11.7; plan 9A, Task 7): a SHA-256 of the app, the title and the
+         * element lines as they are, digits in their text included, with only the header's own number, the `Last:` line,
+         * and each line's leading element number `[n]` and its `*` mark left out. Two observations of the same content
+         * have the same fingerprint at any step, after any action; a number inside quoted text stays.
+         */
+        fun fingerprintOf(text: String): String {
+            val content = Normalizer.lines(text).mapIndexedNotNull { index, line ->
+                when {
+                    index == 0 -> line.replaceFirst(HEADER_NUMBER, "")
+                    line.startsWith(LAST) -> null
+                    else -> LINE_NUMBER.replaceFirst(line, "")
+                }
+            }
+            val digest = MessageDigest.getInstance("SHA-256").digest(content.joinToString("\n").toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        private val HEADER_NUMBER = Regex("^Observation \\d+")
+
+        /** The start of the line that says what the last action did, which [ObservationBuilder] writes. */
+        internal const val LAST = "Last: "
+
+        private val LINE_NUMBER = Regex("^\\[(\\d+)](\\*?)")
 
         /**
          * `[n]` → `(n)` outside the quotes of [line]. An escaped `\"` neither starts nor ends a quote; the app's label in
          * the header is escaped without quotes.
          */
-        fun relabel(line: String): String {
+        private fun relabel(line: String): String {
             val out = StringBuilder(line.length)
             var quoted = false
             var index = 0

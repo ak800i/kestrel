@@ -1,5 +1,6 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.MemoryCounts
 import dev.kestrel.agent.loop.HistoryBudget.Stage
 import dev.kestrel.agent.observe.Observation
 import dev.kestrel.agent.tools.Tools
@@ -75,11 +76,12 @@ class Step(
  * Kestrel keeps every assistant message as it came, with its reasoning state, except that for a model with Claude's
  * signed thinking outside Copilot ([signedThinking]) a compaction removes the reasoning of the assistant messages up to the
  * last step that it changed (D32 item 9), and [growOnly] undoes the rewrites that no accepted request carried and stops
- * every later one. An owner's message while the goal acts (design 7.3 of sub-project 7), and Kestrel's message with the
- * owner's instructions that arrived after his steering or with the screen after a pause (spec 22.5.3; plan 8C), are user
- * messages after the last step, which never change, never shrink and are never left out, so they only append to what the
- * caches hold. Every text in here is [Redacted] or an [Observation], which the observation builder redacted, so nothing is
- * redacted twice (D17).
+ * every later one. An owner's message while the goal acts (design 7.3 of sub-project 7), Kestrel's message with the
+ * owner's instructions that arrived after his steering or with the screen after a pause (spec 22.5.3; plan 8C), and
+ * Kestrel's message at a switch of models for steps without progress (spec 11.7; plan 9A), are user messages after the
+ * last step, which never change, never shrink and are never left out, so they only append to what the caches hold. The
+ * conversation counts what its working memory did ([memory]). Every text in here is [Redacted] or an [Observation], which
+ * the observation builder redacted, so nothing is redacted twice (D17).
  */
 class Conversation(
     private val system: String,
@@ -105,7 +107,16 @@ class Conversation(
     // What a compaction may do to an entry: a screen shrinks first, a fact last, a step only goes whole, a message stays.
     private enum class Kind { SCREEN, FACT, STEP, MESSAGE }
 
-    private enum class State { FULL, EARLIER, SHRUNK, LEFT_OUT }
+    private enum class State {
+        FULL,
+        EARLIER,
+        SHRUNK,
+        LEFT_OUT,
+        ;
+
+        // Whether a compaction took what the entry brought out of the requests: shrunk to its summary, or left out whole.
+        val shortened: Boolean get() = this == SHRUNK || this == LEFT_OUT
+    }
 
     private class Entry(
         val number: Int,
@@ -142,6 +153,28 @@ class Conversation(
     /** The newest observation, whose numbers the model may use. */
     val newestObservation: Observation get() = entries.last { it.observation != null }.observation!!
 
+    // The working memory's counts (plan 9A, Task 7): the compactions, the shortened facts that a data step read again, and
+    // the steps that brought a shortened observation's content again.
+    private var compactions = 0
+    private val reread = mutableSetOf<Entry>()
+    private var reopened = 0
+
+    /**
+     * What the working memory did so far (plan 9A, Task 7), counts only, for the run's report: the requests that a
+     * compaction changed; the facts that are shrunk or left out, which are the facts that a compaction's second stage
+     * shrank, since its third leaves out only steps whose facts it shrank; how many of those a later data step read again
+     * by the same tool with the same arguments; and the steps whose observation has the fingerprint of an observation that
+     * is shrunk or left out. A screen after a pause counts as no step, and a fact that [growOnly]'s undo gave back in full
+     * no longer counts as shrunk.
+     */
+    val memory: MemoryCounts
+        get() = MemoryCounts(
+            compactions = compactions,
+            factsShrunk = entries.count { it.kind == Kind.FACT && it.state.shortened },
+            factsReread = reread.size,
+            screensReopenedAfterShrink = reopened,
+        )
+
     /** Whether the conversation only grows from now on (D32 item 9's fallback). */
     val growsOnly: Boolean get() = growing
 
@@ -159,6 +192,7 @@ class Conversation(
 
     fun add(step: Step) {
         unconfirmed = null
+        remember(step)
         val kind = when {
             step.data != null -> Kind.FACT
             step.observation == null -> Kind.STEP
@@ -200,11 +234,34 @@ class Conversation(
     fun addGuidance(number: Int, message: Redacted) = addMessage(number, message)
 
     /**
+     * Kestrel's own [message] after step [number] (spec 11.7; plan 9A, Task 7): why a more capable model goes on after
+     * steps without progress, in a user message of its own. As an owner's message, it never shrinks and a compaction never
+     * leaves it out, so every later request holds it unchanged in its place.
+     */
+    fun addKestrelMessage(number: Int, message: Redacted) = addMessage(number, message)
+
+    /**
      * Whether the requests still hold the reply and results of step [number] (spec 22.6.2; plan 8C): false once a
      * compaction left it out. A text in its results that never shrinks, such as a text that `skill` loaded or the owner's
      * instructions that arrived after it, is in the request while its step is held.
      */
     fun holdsStep(number: Int): Boolean = entries.any { it.number == number && it.original != null && it.state != State.LEFT_OUT }
+
+    // What a new step tells the working memory's counts: a data step that reads a shortened fact again by the same tool with
+    // the same arguments, and a step that brings a shortened observation's content again.
+    private fun remember(step: Step) {
+        val shortened = entries.filter { it.state.shortened }
+        if (step.data != null) {
+            val call = step.reply.toolCalls.first { it.id == step.observedCall }
+            reread += shortened.filter { it.kind == Kind.FACT && it.data != null && it.observedToolCall()?.sameCall(call) == true }
+        }
+        val fingerprint = step.observation?.fingerprint ?: return
+        if (shortened.any { it.observation?.fingerprint == fingerprint }) reopened++
+    }
+
+    private fun Entry.observedToolCall(): AssistantPart.ToolCall? = original?.toolCalls?.firstOrNull { it.id == observedCall }
+
+    private fun AssistantPart.ToolCall.sameCall(other: AssistantPart.ToolCall): Boolean = name == other.name && arguments == other.arguments
 
     // A user message after step [number] that never shrinks and is never left out.
     private fun addMessage(number: Int, message: Redacted) {
@@ -240,6 +297,7 @@ class Conversation(
     fun request(toolChoice: ToolChoice, reasoning: ReasoningLevel?, step: Int, budget: HistoryBudget): ChatRequest? {
         val compaction = if (growing) Compaction.NONE else compact(budget)
         compactedAt = budget.tokens.takeIf { compaction == Compaction.DONE }
+        if (compaction == Compaction.DONE) compactions++
         if (compaction == Compaction.TOO_LARGE) return null
         val (messages, cacheAfter) = messages()
         val request = ChatRequest(
@@ -291,7 +349,7 @@ class Conversation(
         fun shrink(kind: Kind, mark: Int) {
             for ((index, entry) in entries.withIndex()) {
                 if (total <= mark) return
-                if (entry.kind == kind && index !in kept && entry.state != State.SHRUNK && entry.state != State.LEFT_OUT) change(index, State.SHRUNK)
+                if (entry.kind == kind && index !in kept && !entry.state.shortened) change(index, State.SHRUNK)
             }
         }
         shrink(Kind.SCREEN, budget.lowWater(Stage.SCREENS))

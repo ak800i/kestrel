@@ -1,6 +1,7 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.DataResultText
+import dev.kestrel.agent.MemoryCounts
 import dev.kestrel.agent.loop.HistoryBudget.Stage
 import dev.kestrel.agent.observe.Observation
 import dev.kestrel.agent.observe.ObservationBuilder
@@ -96,11 +97,11 @@ class ConversationTest {
     private fun tapSummary(number: Int) = "Step $number: tapped \"Ana\" (row) in Viber → another screen."
 
     // A data tool's step: its result line with its lines below it, which are a fact (plan 9A, decision 1).
-    private fun dataStep(number: Int, lines: List<DataLine>): Step {
+    private fun dataStep(number: Int, lines: List<DataLine>, from: String = "2026-11-21"): Step {
         val id = "data-$number"
         return Step(
             number = number,
-            reply = ChatMessage.Assistant(listOf(AssistantPart.ToolCall(id, Tools.LIST_EVENTS, buildJsonObject { put("from", "2026-11-21") }))),
+            reply = ChatMessage.Assistant(listOf(AssistantPart.ToolCall(id, Tools.LIST_EVENTS, buildJsonObject { put("from", from) }))),
             results = listOf(ResultText(id, Tools.LIST_EVENTS, Redacted.kestrel(dataResult(lines.size)))),
             observedCall = id,
             data = DataResultText.of(DataResult.Ok(lines), redactor, Quoting.OFF),
@@ -357,6 +358,35 @@ class ConversationTest {
         assertEquals(listOf(0) + (1 until shrunk.size), shrunk)
         assertTrue(texts(request).contains(dataResult(12) + "\n" + facts.last().data!!.text))
         assertEquals(emptyList<Int>(), conversation.leftOutSteps)
+    }
+
+    // Plan 9A, Task 7, behaviour 9: the working memory's counts. A compaction shrinks the first screen and the oldest facts;
+    // reading one of those facts again by the same tool with the same arguments counts that fact once, however often, and
+    // each step that brings the shrunk first screen again counts; a fact or a screen that is still in full counts nothing.
+    @Test
+    fun theMemoryCountsTheFactsAndScreensThatTheRunReadAgainAfterTheyShrank() {
+        val observations = mutableListOf(observe(1, chat("Chats", "Ana Petrović")))
+        val conversation = conversation(observations[0])
+        val days = (1..6).map { "2026-11-%02d".format(20 + it) }
+        days.forEachIndexed { index, day -> conversation.add(dataStep(index + 1, meetings(index + 1, count = 12), from = day)) }
+        for (step in 7..8) {
+            observations += observe(step + 1, chat("Ana Petrović", "Message $step"), observations.last())
+            conversation.add(tapStep(step, observations.last()))
+        }
+        request(conversation, 9, tight(conversation, 9))
+        val shrunk = conversation.shrunkSteps
+        assertEquals(MemoryCounts(compactions = 1, factsShrunk = shrunk.size - 1), conversation.memory)
+
+        conversation.add(dataStep(9, meetings(1, count = 12), from = days.last()))
+        conversation.add(dataStep(10, meetings(1, count = 12), from = days.first()))
+        conversation.add(dataStep(11, meetings(1, count = 12), from = days.first()))
+        observations += observe(13, chat("Ana Petrović", "Message 8"), observations.last())
+        conversation.add(tapStep(12, observations.last()))
+        observations += observe(14, chat("Chats", "Ana Petrović"), observations.last())
+        conversation.add(tapStep(13, observations.last()))
+        conversation.add(tapStep(14, observe(15, chat("Chats", "Ana Petrović"), observations.last())))
+
+        assertEquals(MemoryCounts(compactions = 1, factsShrunk = shrunk.size - 1, factsReread = 1, screensReopenedAfterShrink = 2), conversation.memory)
     }
 
     // Behaviour 6: then the oldest steps are left out whole, down to half the room, a skill step's text with its step and

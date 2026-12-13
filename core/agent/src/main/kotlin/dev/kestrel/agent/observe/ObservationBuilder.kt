@@ -236,7 +236,7 @@ class ObservationBuilder(
         fun render(): Pair<String, Map<Line, Int>> {
             val numbers = lines.withIndex().associate { (position, line) -> line to position + 1 }
             val out = mutableListOf(header(numbers))
-            input.last?.let { out += "Last: $it" }
+            input.last?.let { out += Observation.LAST + it }
             for (line in lines) {
                 out += "[${numbers[line]}]" + (if (line.star) "*" else "") + " " + line.text() + " @" + line.region.label
                 if (line.leftOutAfter > 0) out += "(${line.leftOutAfter} lines left out)"

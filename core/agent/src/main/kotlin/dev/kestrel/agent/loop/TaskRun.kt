@@ -8,6 +8,7 @@ import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.Ledger
+import dev.kestrel.agent.MemoryCounts
 import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
@@ -199,7 +200,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** The run's events for the transcript (plan 8A), whose working time is the limits'. */
     val events = RunEvents(given.goal, given.clock, { limits.workMillis }, redactor) { kind, text -> log(kind, text) }
-    val progress = Progress()
+    lateinit var progress: Progress
+        private set
     val escalation = Escalation(ports.model.model)
     private val builder = ObservationBuilder(redactor, settings.agentFree, quoting)
     private val choices = ToolChoices()
@@ -416,6 +418,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         safety = safety.withRead(task.conversationQuoted)
         shared?.let { sent(it.text.text) }
         sent(message.text)
+        // Spec 11.7: the model's first observation counts as seen; the screens of a routine's replay before it reached no model.
+        progress = Progress(observation.fingerprint)
         conversation = Conversation(
             system = if (quoting.marked) SystemPrompt.MARKED else SystemPrompt.TEXT,
             tools = Tools.ALL,
@@ -489,7 +493,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     private suspend fun act(message: ChatMessage.Assistant, reply: Reply.Act) {
-        val signature = observation.signature
         val screen = observation.screen
         // The app in front of the screen that the model saw, in whose window a step without a target acts (plan 8H).
         val front = frontApp()
@@ -575,6 +578,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // app acts in none, nor does a data step.
         if (done.executed && !failed && done.tool in Tools.ON_SCREEN) (target?.packageName ?: front)?.let(memory::actedIn)
         checklists.stepped(done.tool)
+        // A step that counts neither way still showed the run its screen, which is no news later (spec 11.7).
+        if (done.invalid || !done.counted) next?.let { progress.saw(it.fingerprint) }
         if (done.invalid) {
             handle(escalation.invalid(progress))
             return
@@ -582,10 +587,20 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (done.executed) record(reply, target, screen, failed)
         // update_checklist neither makes progress nor counts as a step without progress (design 7.2 of sub-project 7).
         if (!done.counted) return
-        progress.record(done.tool, done.outcome, done.target?.key, signature, done.data?.text, added = done.progress == true)
+        progress.record(done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true)
         ledger(done, outcome)
         trace.ledger(ledger.lines)
-        handle(escalation.afterStep(progress))
+        val escalate = escalation.afterStep(progress)
+        if (escalate == Escalate.SWITCHED) stuckSwitch()
+        handle(escalate)
+    }
+
+    // Spec 11.7: a switch for steps without progress tells the model why, in Kestrel's message after the last step, which
+    // every later request holds; a switch after invalid calls adds none, since their results say what was wrong.
+    private suspend fun stuckSwitch() {
+        conversation.addKestrelMessage(replies, Redacted.kestrel(Escalation.STUCK_SWITCH_NOTE))
+        pendingPrompt += "\n" + Escalation.STUCK_SWITCH_NOTE
+        events.messageSent(MessageKind.STUCK_SWITCH, replies, Escalation.STUCK_SWITCH_NOTE)
     }
 
     // Spec 22.5.3: the first call of a tool kind whose guidance the run has not shown does not run. Its result is the
@@ -819,6 +834,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // The screen after the pause is new, so an app that stopped before it is no news.
         frontCheck.takeAppStopped()
         val next = observe(fresh(), last = null, targetKey = null)
+        progress.saw(next.fingerprint)
         conversation.addObservation(replies, Redacted.kestrel(RESUMED), next)
         // Spec 22.5.3: an app that is first in front after the pause gets its guidance with the new screen, in a message
         // that every later request holds.
@@ -1135,6 +1151,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         path = path.notes,
         context = contextCounts(),
         switches = escalation.switches,
+        memory = if (::conversation.isInitialized) conversation.memory else MemoryCounts(),
     ).also { ending = it to course }
 
     /** Writes [text] to the activity log; a failure of the log never ends the task. */

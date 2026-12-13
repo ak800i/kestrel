@@ -1,38 +1,49 @@
 package dev.kestrel.agent.loop
 
-import dev.kestrel.screen.model.Signature
+import dev.kestrel.agent.tools.Tools
 
 /**
- * Spec 11.7's progress, made exact (design D6; r61's rule that any success resets the count). A step makes progress when
- * its action's result is `another screen` or `the target changed`, or `the screen changed elsewhere` the first time on its
- * tool, target and screen; when set_slider moved a slider; when a data tool returns a result that differs from every
- * earlier result of the same tool; when `ask_user` got an answer; when `look_closer` added elements; and when the owner
- * finished a hand-over. Every other step makes none, and [withoutProgress] counts those in a row. Invalid tool calls are
- * counted apart (D7).
+ * Spec 11.7's progress as amended by plan 9A (decision 3): progress is something new to the run. A step makes progress
+ * when its action's result is `the target changed`, which Kestrel confirmed in a fresh snapshot, on any screen; when it is
+ * `another screen`, or `the screen changed elsewhere` of a tool other than scroll and swipe, and the screen after it has a
+ * fingerprint ([dev.kestrel.agent.observe.Observation.fingerprint]) that the run has not seen; when set_slider moved a
+ * slider; when a data tool returns a result that differs from every earlier result of the same tool; when `ask_user` got
+ * an answer; when `look_closer` added elements; and when the owner finished a hand-over. Every other step makes none, and
+ * [withoutProgress] counts those in a row. Invalid tool calls are counted apart (D7).
+ *
+ * The run has seen its [first] observation and every observation after a step; [saw] adds the ones that no counted step
+ * brought, such as the screen after a pause.
  */
-class Progress {
-    private val elsewhere = mutableSetOf<Triple<String, String?, Signature?>>()
+class Progress(first: String) {
+    private val seen = mutableSetOf(first)
     private val results = mutableMapOf<String, MutableSet<String>>()
 
     var withoutProgress = 0
         private set
 
+    /** The run saw the observation with [fingerprint] without a step that counts, which therefore makes no progress. */
+    fun saw(fingerprint: String) {
+        seen += fingerprint
+    }
+
     /**
-     * Whether a step with [outcome] made progress, and counts it. [dataText] is a data tool's result text, [added] says
-     * that `look_closer` added elements, and [ownerDidIt] that the owner finished a hand-over.
+     * Whether a step with [outcome] made progress, and counts it. [fingerprint] is that of the observation after the
+     * step, if it brought one; [dataText] is a data tool's result text, [added] says that `look_closer` added elements,
+     * and [ownerDidIt] that the owner finished a hand-over.
      */
     fun record(
         tool: String,
         outcome: Outcome?,
-        targetKey: String? = null,
-        signature: Signature? = null,
+        fingerprint: String? = null,
         dataText: String? = null,
         added: Boolean = false,
         ownerDidIt: Boolean = false,
     ): Boolean {
+        val new = fingerprint != null && seen.add(fingerprint)
         val made = ownerDidIt || added || when (outcome) {
-            is Outcome.AnotherScreen, Outcome.TargetChanged, Outcome.Answered -> true
-            Outcome.ChangedElsewhere -> elsewhere.add(Triple(tool, targetKey, signature))
+            Outcome.TargetChanged, Outcome.Answered -> true
+            is Outcome.AnotherScreen -> new
+            Outcome.ChangedElsewhere -> new && tool !in MOVING
             is Outcome.DataOk, Outcome.DataEmpty -> dataText != null && results.getOrPut(tool) { mutableSetOf() }.add(dataText)
             is Outcome.SliderAt -> outcome.moved
             else -> false
@@ -46,5 +57,10 @@ class Progress {
         withoutProgress = 0
     }
 
-    override fun toString(): String = "Progress(withoutProgress=$withoutProgress)"
+    override fun toString(): String = "Progress(seen=${seen.size}, withoutProgress=$withoutProgress)"
+
+    private companion object {
+        // A scroll's or a swipe's purpose is to move its target: a change elsewhere is never their progress.
+        val MOVING = setOf(Tools.SCROLL, Tools.SWIPE)
+    }
 }

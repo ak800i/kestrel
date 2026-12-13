@@ -10,12 +10,15 @@ import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
+import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.ModelInfo
+import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.FakeClock
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.agent.transcript.MessageKind
 import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.providers.chat.ChatMessage
@@ -42,30 +45,32 @@ class LimitsTest {
     private companion object {
         // Steps between the long pages that take the lightweight requests past the chosen budget of behaviour 5's run.
         const val STEPS_PAST_THE_CHOSEN_BUDGET = 60
+
+        const val CLOCK = "com.google.android.deskclock"
+
+        // The numbers of a time picker's dial that behaviour 5's alarms use.
+        val HOURS = listOf("6", "7")
+        val MINUTES = listOf("15", "30", "45")
     }
 
-    private fun twoScreens(): Pair<ScreenSnapshot, ScreenSnapshot> {
-        val a = ScreenBuilder.screen("com.example.app") { text("Page A", 100, viewId = "toolbar_title"); button("Go to B", 600) }
-        val b = ScreenBuilder.screen("com.example.app") { text("Page B", 100, viewId = "toolbar_title"); button("Go to A", 900) }
-        return a to b
-    }
+    private fun page(number: Int) = ScreenBuilder.screen("com.example.app") { text("Page $number", 100, viewId = "toolbar_title"); button("Next", 600) }
 
-    // Taps back and forth between the two pages: each of them is progress.
-    private fun goingOn(count: Int, credits: Double? = null): List<JsonObject> = (1..count).map {
-        if (it % 2 == 1) {
-            call("tap", "Go to B", null, credits, "reason" to "on", "category" to "reading")
-        } else {
-            call("tap", "Go to A", null, credits, "reason" to "back", "category" to "reading")
+    // Taps on to a page that the run has not seen, each time: each step is progress (spec 11.7).
+    private fun goingOn(count: Int, credits: Double? = null): List<JsonObject> =
+        List(count) { call("tap", "Next", null, credits, "reason" to "on", "category" to "reading") }
+
+    private fun harness(replies: List<JsonObject>): Harness = paging(replies, ScriptedModel.INFO, ::page)
+
+    // A run that starts on page 0, where each tap on "Next" shows the next page.
+    private fun paging(replies: List<JsonObject>, info: ModelInfo, page: (Int) -> ScreenSnapshot): Harness {
+        var shown = 0
+        return Harness(page(0), replies, model = info).apply {
+            screen.on({ action, current -> tapped(action, current) == "Next" }) { page(++shown) }
         }
     }
 
-    private fun harness(replies: List<JsonObject>): Harness {
-        val (a, b) = twoScreens()
-        return Harness(a, replies).apply {
-            screen.onTap("Go to B", b)
-            screen.onTap("Go to A", a)
-        }
-    }
+    // The label of the element that [action] taps on [screen], if it taps one.
+    private fun tapped(action: ScreenAction, screen: ScreenSnapshot): String? = (action as? ScreenAction.Tap)?.key?.let(screen::element)?.label
 
     private fun keepGoing(limits: GoalLimits) = TaskRequest(Harness.ID, "Keep going", limits = limits)
 
@@ -342,18 +347,12 @@ class LimitsTest {
         return RequestTokens.of(probe) - RequestTokens.of(probe.messages[1])
     }
 
-    // Two pages of sixteen long rows each, whose observations outweigh each step's call and result line.
-    private fun longPagesHarness(replies: List<JsonObject>, info: ModelInfo): Harness {
-        fun page(name: String, button: String) = ScreenBuilder.screen("com.example.app") {
-            text("Page $name", 100, viewId = "toolbar_title")
-            for (row in 0 until 16) text("Row $row of page $name: " + "the notes of the long meeting ".repeat(3), 220 + row * ScreenBuilder.ROW)
-            button(button, 2200)
-        }
-        val a = page("A", "Go to B")
-        val b = page("B", "Go to A")
-        return Harness(a, replies, model = info).apply {
-            screen.onTap("Go to B", b)
-            screen.onTap("Go to A", a)
+    // Pages of sixteen long rows each, whose observations outweigh each step's call and result line.
+    private fun longPagesHarness(replies: List<JsonObject>, info: ModelInfo): Harness = paging(replies, info) { number ->
+        ScreenBuilder.screen("com.example.app") {
+            text("Page $number", 100, viewId = "toolbar_title")
+            for (row in 0 until 16) text("Row $row of page $number: " + "the notes of the long meeting ".repeat(3), 220 + row * ScreenBuilder.ROW)
+            button("Next", 2200)
         }
     }
 
@@ -370,6 +369,160 @@ class LimitsTest {
         assertEquals(Limits.STUCK_QUESTION, harness.owner.asked.single().first)
         // Plan 9A, Task 4: the report counts the run's switch of models, which the measurements compare.
         assertEquals(1, report.switches)
+    }
+
+    // A day of two meetings, each with a screen of its own, and back to the day from either.
+    private fun meetingsHarness(replies: List<JsonObject>): Harness = Harness(Screens.day(), replies).apply { Screens.meetings(screen) }
+
+    private fun open(meeting: String) = call("tap", meeting, null, null, "reason" to "read it", "category" to "reading")
+
+    private fun back() = call("back", null, null, null, "reason" to "back to the day")
+
+    private fun scroll(direction: String) = call("scroll", null, null, null, "direction" to direction, "reason" to "read on", "category" to "reading")
+
+    private fun stop() = call("fail", null, null, null, "reason" to "Stop.")
+
+    private fun userTexts(request: ChatRequest): List<String?> =
+        request.messages.map { message -> (message as? ChatMessage.User)?.parts?.filterIsInstance<Part.Text>()?.joinToString("|") { it.text } }
+
+    // Plan 9A, Task 7, behaviour 3: once both meetings were seen, a back, a reopening and a back are three steps without
+    // progress, and the task switches models; the old rule took every other screen for progress.
+    @Test
+    fun reopeningAndBackingBetweenSeenScreensSwitchesModels() = runTest {
+        val harness = meetingsHarness(listOf(open("Meeting A"), back(), open("Meeting B"), back(), open("Meeting A"), back(), stop()))
+
+        val report = harness.run("Read my two meetings")
+
+        assertEquals(List(6) { ModelRole.LIGHTWEIGHT } + ModelRole.VERSATILE, harness.model.roles)
+        assertEquals(1, report.switches)
+    }
+
+    // Behaviour 8: the run's first screen counts as seen, so a run that only goes back to it after one meeting makes no
+    // progress by it.
+    @Test
+    fun aRunThatReturnsToItsFirstScreenMakesNoProgressByIt() = runTest {
+        val harness = meetingsHarness(listOf(open("Meeting A"), back(), open("Meeting A"), back(), stop()))
+
+        harness.run("Read my meeting")
+
+        assertEquals(List(4) { ModelRole.LIGHTWEIGHT } + ModelRole.VERSATILE, harness.model.roles)
+    }
+
+    // The screen after a pause counts as seen: a meeting that the owner opened during the pause is no news when the run
+    // opens it later.
+    @Test
+    fun theScreenAfterAPauseCountsAsSeen() = runTest {
+        val harness = meetingsHarness(listOf(open("Meeting A"), call("say", null, null, null, "text" to "One moment."), back(), open("Meeting B"), stop()))
+        // The gates of the first turn and its tap, then of the second turn and its `say`, at which the owner pauses.
+        harness.owner.gates += listOf(Gate.GO, Gate.GO, Gate.GO, Gate.RESUMED)
+        harness.owner.onSay = { harness.screen.current = Screens.meeting("Meeting B") }
+
+        harness.run("Read my two meetings")
+
+        assertTrue(harness.requestText(2).contains(TaskRun.RESUMED))
+        assertEquals(List(4) { ModelRole.LIGHTWEIGHT } + ModelRole.VERSATILE, harness.model.roles)
+    }
+
+    // Behaviour 7: the switch for steps without progress adds Kestrel's fixed message after the last step, which the
+    // requests after it hold unchanged in its place.
+    @Test
+    fun aSwitchForStepsWithoutProgressTellsTheModelWhy() = runTest {
+        val harness = meetingsHarness(listOf(open("Meeting A"), back(), open("Meeting B"), back(), open("Meeting A"), back(), open("Meeting B"), stop()))
+
+        harness.run("Read my two meetings")
+
+        val (afterSwitch, later) = harness.model.requests.takeLast(2)
+        val texts = userTexts(afterSwitch)
+        assertEquals(Escalation.STUCK_SWITCH_NOTE, texts.last())
+        assertTrue(afterSwitch.messages[texts.size - 2] is ChatMessage.ToolResult)
+        assertEquals(texts, userTexts(later).take(texts.size))
+        assertEquals(1, userTexts(later).count { it == Escalation.STUCK_SWITCH_NOTE })
+        val sent = harness.goal.events.filterIsInstance<TurnEvent.MessageSent>().single()
+        assertEquals(Triple(MessageKind.STUCK_SWITCH, 6, Escalation.STUCK_SWITCH_NOTE), Triple(sent.kind, sent.afterStep, sent.text))
+    }
+
+    // Behaviour 7: a switch after invalid calls adds no message, since their results say what was wrong.
+    @Test
+    fun aSwitchAfterInvalidCallsAddsNoMessage() = runTest {
+        val text = buildJsonObject { put("text", "Hmm.") }
+        val harness = Harness(Screens.chats(), listOf(text, text, stop()))
+
+        harness.run("Open Ana's chat")
+
+        assertEquals(listOf(ModelRole.LIGHTWEIGHT, ModelRole.LIGHTWEIGHT, ModelRole.VERSATILE), harness.model.roles)
+        assertFalse(userTexts(harness.model.requests.last()).contains(Escalation.STUCK_SWITCH_NOTE))
+        assertTrue(harness.goal.events.filterIsInstance<TurnEvent.MessageSent>().none { it.kind == MessageKind.STUCK_SWITCH })
+    }
+
+    // Behaviour 4: twelve scrolls that each move the list are twelve steps of progress, also the six back up over rows that
+    // the run has seen; three scrolls that change only the clock above the list are three steps without progress.
+    @Test
+    fun scrollsThatMoveTheListAreProgressAndScrollsThatChangeOnlyTheirSurroundingsAreNot() = runTest {
+        fun reader(clock: String, first: Int) = ScreenBuilder.screen("com.example.reader") {
+            text("Notes", 100, viewId = "toolbar_title")
+            text(clock, 200, viewId = "clock")
+            val rows = list("Items", 300, 2000, viewId = "items")
+            for (row in first until first + 5) text("Item $row of the long list", 320 + (row - first) * ScreenBuilder.ROW, parent = rows)
+        }
+        var first = 0
+        fun scrolled(direction: Direction): (ScreenAction, ScreenSnapshot) -> Boolean = { action, _ -> (action as? ScreenAction.Scroll)?.direction == direction }
+        val reading = Harness(reader("12:00", 0), List(6) { scroll("down") } + List(6) { scroll("up") } + stop()).apply {
+            screen.on(scrolled(Direction.DOWN)) { reader("12:00", first + 5).also { first += 5 } }
+            screen.on(scrolled(Direction.UP)) { reader("12:00", first - 5).also { first -= 5 } }
+        }
+
+        val read = reading.run("Read the whole list")
+
+        assertEquals(List(13) { ModelRole.LIGHTWEIGHT }, reading.model.roles)
+        assertEquals(0, read.switches)
+        assertTrue(reading.owner.asked.isEmpty())
+
+        var minute = 0
+        val ticking = Harness(reader("12:00", 0), List(3) { scroll("down") } + stop()).apply {
+            screen.on({ action, _ -> action is ScreenAction.Scroll }) { reader("12:0${++minute}", 0) }
+        }
+
+        ticking.run("Read the whole list")
+
+        assertEquals(List(3) { ModelRole.LIGHTWEIGHT } + ModelRole.VERSATILE, ticking.model.roles)
+    }
+
+    // Behaviour 5: three alarms, each through the same list, add screen and time picker. The add screen repeats, and so may
+    // a time that the picker's dial passes through, but each alarm's picker comes to a time that the run has not seen, and
+    // the list then shows one more alarm: the run is never switched or stopped.
+    @Test
+    fun oneThingDoneThreeTimesThroughTheSameScreensStaysProgress() = runTest {
+        val saved = mutableListOf<String>()
+        fun alarms() = ScreenBuilder.screen(CLOCK) {
+            text("Alarm", 100, viewId = "toolbar_title")
+            val list = list("Alarms", 300, 1800, viewId = "alarms")
+            saved.forEachIndexed { index, time -> text(time, 320 + index * ScreenBuilder.ROW, parent = list) }
+            button("Add alarm", 2000)
+        }
+
+        // The time picker's dial: a tap on one of its numbers changes the time that the picker's header shows.
+        fun picker(time: String) = ScreenBuilder.screen(CLOCK) {
+            text("Set alarm", 100, viewId = "toolbar_title")
+            text(time, 300, viewId = "header_time")
+            (HOURS + MINUTES).forEachIndexed { index, number -> button(number, 600 + index * ScreenBuilder.ROW) }
+            button("OK", 2000)
+        }
+        fun time(screen: ScreenSnapshot) = screen.elements.single { it.viewId == "$CLOCK:id/header_time" }.text!!
+        fun set(label: String) = call("tap", label, null, null, "reason" to "set the alarm", "category" to "ordinary_settings")
+        val replies = listOf("6:30", "6:45", "7:15").flatMap { alarm -> listOf(set("Add alarm"), set(alarm.substringBefore(':')), set(alarm.substringAfter(':')), set("OK")) }
+        val harness = Harness(alarms(), replies + stop()).apply {
+            screen.on({ action, current -> tapped(action, current) == "Add alarm" }) { picker("7:00") }
+            for (hour in HOURS) screen.on({ action, current -> tapped(action, current) == hour }) { picker("$hour:" + time(it).substringAfter(':')) }
+            for (minute in MINUTES) screen.on({ action, current -> tapped(action, current) == minute }) { picker(time(it).substringBefore(':') + ":$minute") }
+            screen.on({ action, current -> tapped(action, current) == "OK" }) { saved += time(it); alarms() }
+        }
+
+        val report = harness.run("Set alarms for 6:30, 6:45 and 7:15")
+
+        assertEquals(listOf("6:30", "6:45", "7:15"), saved)
+        assertEquals(List(13) { ModelRole.LIGHTWEIGHT }, harness.model.roles)
+        assertEquals(EndReason.FAILED_BY_MODEL, report.end)
+        assertTrue(harness.owner.asked.isEmpty())
     }
 
     @Test
@@ -399,7 +552,7 @@ class LimitsTest {
     // model never moves a pinned one.
     @Test
     fun threeInvalidCallsEndAPinnedModelsTaskWithoutASwitch() {
-        val progress = Progress()
+        val progress = Progress(first = "the first screen")
         val escalation = Escalation(ScriptedModel.INFO.copy(choice = RunChoice.PINNED))
 
         assertEquals(Escalate.NOTHING, escalation.invalid(progress))
@@ -411,7 +564,7 @@ class LimitsTest {
 
     @Test
     fun escalationResetsItsCountsAndStaysWhenTheVersatileModelIsRefused() {
-        val progress = Progress()
+        val progress = Progress(first = "the first screen")
         val escalation = Escalation(ScriptedModel.INFO)
         assertEquals(Escalate.NOTHING, escalation.invalid(progress))
         assertEquals(Escalate.SWITCHED, escalation.invalid(progress))

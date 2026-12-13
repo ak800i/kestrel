@@ -132,6 +132,25 @@ class RunLineTest {
         assertEquals(older, RunLine.parse(older)!!.text())
     }
 
+    // Plan 9A, Task 7 (behaviour 9): a run's working memory counts go into its line right after its switches, as agent-task
+    // answered them, and read back; a line from before them reads back without them and is written again as it was.
+    @Test
+    fun aRunsMemoryCountsAreWrittenAfterItsSwitchesAndReadBackAndALineWithoutThemHasNone() {
+        val answer = HookAnswer(
+            "state=done end=FINISHED steps=9 switches=0 compactions=2 factsShrunk=3 factsReread=1 reopenedShrunk=1 workMs=9000 credits=0.60 " +
+                "model=scripted-light in=900 out=40 cacheRead=300 cacheWrite=0",
+        )
+
+        val line = RunLine("meetings-alarms", 1, RunResult.PASS, answer, CheckResult.PASS, Reason.OK).text()
+
+        assertTrue(line, line.contains(" steps=9 switches=0 compactions=2 factsShrunk=3 factsReread=1 reopenedShrunk=1 workMs=9000 "))
+        assertEquals(MemoryCounts(compactions = 2, factsShrunk = 3, factsReread = 1, reopenedShrunk = 1), RunLine.parse(line)!!.memory)
+        assertEquals(line, RunLine.parse(line)!!.text())
+        val older = "task=hotspot run=1 result=pass end=FINISHED check=pass steps=3 switches=0 workMs=9000 credits=0.00 model=scripted in=0 out=0 cacheRead=0 cacheWrite=0 reason=ok"
+        assertNull(RunLine.parse(older)!!.memory)
+        assertEquals(older, RunLine.parse(older)!!.text())
+    }
+
     // Plan 8I's fix round (the tool gaps): a run that ended at the provider names its error's kind right after its end, a
     // failed run names the check that failed it right before its reason, and the line reads back with both.
     @Test

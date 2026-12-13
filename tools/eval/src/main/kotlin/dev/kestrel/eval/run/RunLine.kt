@@ -152,7 +152,8 @@ enum class PinContext(val wire: String) {
  * `context=<word>` after the counts. A run whose answer names the kind of the provider's error ([ERROR]; plan 8I's fix
  * round), as a run that ended `end=PROVIDER`, writes `error=<kind>` right after `end=`, and a failed run whose check failed
  * names it ([failed]) as `failed=<word>` right before `reason=`. A run whose answer counts its model switches ([switches];
- * plan 9A, Task 4) writes `switches=<n>` right after `steps=`; a line from before them reads back without them.
+ * plan 9A, Task 4) writes `switches=<n>` right after `steps=`, and a run whose answer counts what its working memory did
+ * ([memory]; plan 9A, Task 7) writes those counts right after them; a line from before them reads back without them.
  */
 data class RunLine(
     val task: String,
@@ -184,6 +185,9 @@ data class RunLine(
     /** The run's model switches (plan 9A, Task 4), or null when its answer counts none. */
     val switches: Int? get() = answer?.get(SWITCHES)?.toIntOrNull()
 
+    /** What the run's working memory did (plan 9A, Task 7), or null when its answer counts it not. */
+    val memory: MemoryCounts? get() = MemoryCounts.of(answer)
+
     /**
      * The run's AI Credits as its line writes them: [credits], else its answer's by [ModelSpend.credits], the sum over its
      * models, else `0.00`; `unknown` when they could not be read.
@@ -194,6 +198,7 @@ data class RunLine(
         fun field(name: String, default: String) = answer?.get(name) ?: default
         return "task=$task run=$run result=${result.wire} end=${field("end", "none")} ${answer?.get(ERROR)?.let { "$ERROR=$it " }.orEmpty()}" +
             "check=${check.wire} steps=${field("steps", "0")} ${answer?.get(SWITCHES)?.let { "$SWITCHES=$it " }.orEmpty()}" +
+            "${memory?.let { "${it.wire()} " }.orEmpty()}" +
             "workMs=${field("workMs", "0")} credits=$spentCredits model=${field("model", "none")} in=${field("in", "0")} " +
             "out=${field("out", "0")} cacheRead=${field("cacheRead", "0")} cacheWrite=${field("cacheWrite", "0")} " +
             "${models?.let { "${ModelSpend.fields(it)} " }.orEmpty()}" +

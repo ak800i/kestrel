@@ -135,6 +135,21 @@ class OutcomesTest {
         assertNull(Outcomes.merge(listOf(lost, command("t2", finished)))?.get("switches"))
     }
 
+    // Plan 9A, Task 7: a run of several commands has the sums of its commands' memory counts, since each command's run had
+    // its own working memory, only when every command answered all four.
+    @Test
+    fun aRunsMemoryCountsAreItsCommandsSumsOnlyWhenEveryCommandAnsweredThem() {
+        val paused = "state=done end=PAUSED_AT_LIMIT steps=2 switches=1 compactions=1 factsShrunk=2 factsReread=1 reopenedShrunk=0 credits=0.20"
+        val finished = "state=done end=FINISHED steps=1 switches=0 compactions=1 factsShrunk=1 factsReread=0 reopenedShrunk=2 credits=0.10"
+
+        val merged = Outcomes.merge(listOf(command("t1", paused, expected = "PAUSED_AT_LIMIT"), command("t2", finished)))
+
+        assertEquals(MemoryCounts(compactions = 2, factsShrunk = 3, factsReread = 1, reopenedShrunk = 2), MemoryCounts.of(merged))
+        val older = Outcomes.merge(listOf(command("t1", "state=done end=PAUSED_AT_LIMIT steps=2 switches=1", expected = "PAUSED_AT_LIMIT"), command("t2", finished)))
+        assertNull(MemoryCounts.of(older))
+        assertNull(older?.get("compactions"))
+    }
+
     // Spec 16.5: the detail line names each command's steps, as agent-task named them, and none for a command without them.
     @Test
     fun thePathNamesEachCommandsStepsInTheirOrder() {

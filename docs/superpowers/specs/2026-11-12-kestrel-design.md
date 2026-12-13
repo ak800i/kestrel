@@ -1548,7 +1548,7 @@ The transcript is a store of its own beside the records, because the records go 
   - `RequestFailed` (request, the provider error's kind by a fixed word, such as `timeout` or `bad-request`, or `cancelled` when the run ended while the request waited);
   - `CallDecided` (call, the safety check's verdict and category, the question, the hand-over's words or the block's reason, and the owner's answer, or `cancelled` when the run ended while the question showed);
   - `ResultSent` (call, status, the result line, the observation or data result as sent, whether a screenshot went, and the action's duration; every call of a reply has one, so a reply's other calls show as not run also when its first call ended the task);
-  - `MessageSent` (run, step, a message that Kestrel added to the history without a call: the owner's steering as the model got it, the screen after a pause, or the re-prompt after a reply without a usable call);
+  - `MessageSent` (run, step, a message that Kestrel added to the history without a call: the owner's steering as the model got it, the screen after a pause, the re-prompt after a reply without a usable call, or Kestrel's message at a switch of models for steps without progress (section 11.7; plan 9A));
   - `GuidanceArrived` (run, step, the guidance as sent, its references), from plan 8C;
   - `RunEnded` (run, end, totals: its requests and steps, its working time, which leaves out the waits for the owner as the round's limits count it and the turn's footer shows it, the time from its start to its end, and its credits and usage).
 

@@ -107,6 +107,7 @@ internal object TranscriptWords {
         MessageKind.STEERING -> "Kestrel told the model what you added"
         MessageKind.RESUMED -> "Kestrel showed the model the screen after the pause"
         MessageKind.REPROMPT -> "Kestrel asked the model again"
+        MessageKind.STUCK_SWITCH -> "Kestrel told the model that its last steps brought nothing new"
         null -> "Kestrel told the model something"
     }
 
