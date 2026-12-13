@@ -49,6 +49,17 @@ Describe 'The hosted clean gate' {
         Test-CleanCalendarBack $other @() | Should -BeFalse
     }
 
+    It 'reports only published signed-out choices on the actual foreground app, not account UI text' {
+        $tree = '<hierarchy><node package="com.google.android.gms" text="Use without an account"/><node package="com.google.android.gms" content-desc="Cancel"/>' +
+            '<node package="com.google.android.gms" text="Next"/><node package="com.google.android.gms" text="private fixture"/><node package="unrelated" text="Stay signed out"/></hierarchy>'
+        $page = Get-CleanCalendarExitOptions $tree 'com.google.android.gms'
+        $page.Options -join ',' | Should -BeExactly 'Use without an account,Cancel'
+        $page.PromptVisible | Should -BeTrue
+        ($page | ConvertTo-Json) | Should -Not -Match 'private fixture'
+        { Get-CleanCalendarExitOptions $tree 'com.google.android.calendar' } | Should -Throw '*foreground*'
+        { Get-CleanCalendarExitOptions '<incomplete>' 'com.google.android.gms' } | Should -Throw '*hierarchy*'
+    }
+
     It 'rehearses and runs the corrected payload without moving either historical pin' {
         $fixed = Get-CleanGate '9a-clock-rehearse'
         $fixed | Should -Match '^[a-f0-9]{40}$'

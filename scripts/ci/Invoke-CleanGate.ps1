@@ -35,8 +35,8 @@ function Invoke-CalendarDeclineProbe {
     Assert-GateDevice
     $record = Join-Path $Evidence 'calendar-decline.txt'
     try {
-        $launch = Invoke-SettingsCommand -Serial $serial -Command 'am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.google.android.calendar'
-        if (-not ($launch -match '^Status:\s*ok\s*$')) { throw 'Could not launch Calendar for the signed-out check.' }
+        $launch = Invoke-SettingsCommand -Serial $serial -Command 'am start -W -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR -p com.google.android.calendar'
+        if (-not ($launch -match '^Status:\s*ok\s*$')) { throw 'Could not open the registered calendar handler for the signed-out check.' }
         $deadline = (Get-Date).AddSeconds(20)
         do {
             $front = Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities')
@@ -44,12 +44,24 @@ function Invoke-CalendarDeclineProbe {
             Start-Sleep -Seconds 1
         } while ((Get-Date) -lt $deadline)
         "before=$front" | Set-Content $record
-        if (-not (Test-CleanCalendarBack $front @())) { throw 'Neither recorded account screen was in front; no Back was sent.' }
+        if ($front -cne 'calendar' -and -not (Test-CleanCalendarBack $front @())) { throw 'Neither Calendar nor a recorded account screen was in front; no Back was sent.' }
         # Back is not idempotent. Never replay it after a lost adb answer or twice on the same activity.
         $back = Format-TestDeviceCommand -Serial $serial -Command 'input keyevent KEYCODE_BACK && echo sent'
         $seen = @()
         while (Test-CleanCalendarBack $front $seen) {
             $seen += $front
+            $deadline = (Get-Date).AddSeconds(30)
+            do {
+                $call = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty' -TimeoutSeconds 15
+                if (-not $call.Completed -or $call.ExitCode) { throw 'Could not read the public account choices.' }
+                $current = Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities')
+                if ($current -cne $front) { break }
+                $options = Get-CleanCalendarExitOptions $call.Output 'com.google.android.gms'
+                $options | ConvertTo-Json | Set-Content (Join-Path $Evidence "calendar-options-$front.json")
+                if ($options.PromptVisible -or $options.Options.Count) { break }
+                Start-Sleep -Seconds 1
+            } while ((Get-Date) -lt $deadline)
+            if ($current -cne $front) { $front = $current; continue }
             $sent = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'shell', $back -TimeoutSeconds 10
             if (-not $sent.Completed -or $sent.ExitCode -ne 0 -or $sent.Output.Trim() -cne 'sent') { throw 'Could not confirm cancellation of the account screen.' }
             Start-Sleep -Seconds 2

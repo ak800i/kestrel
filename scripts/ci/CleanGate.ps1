@@ -63,18 +63,35 @@ function Assert-CleanIntegrityControl([string[]]$Lines, [string[]]$Details, [str
     if (($Trace -join "`n") -cne ($expectedTrace -join "`n")) { throw 'The clean integrity trace differed from the control; inspect its phase and category names.' }
 }
 
-function Get-CleanCalendarControls([string]$Dump) {
+function Read-CleanCalendarTree([string]$Dump) {
     $tree = [regex]::Match($Dump, '(?s)<hierarchy\b.*?</hierarchy>')
     if (-not $tree.Success) { throw 'Calendar returned an incomplete UI hierarchy.' }
-    $xml = [xml]$tree.Value
+    [xml]$tree.Value
+}
+
+function Get-CleanControlWords($Nodes, [string[]]$Words) {
+    foreach ($word in $Words) {
+        if (@($Nodes | Where-Object { $_.GetAttribute('text') -ieq $word -or $_.GetAttribute('content-desc') -ieq $word }).Count) { $word }
+    }
+}
+
+function Get-CleanCalendarExitOptions([string]$Dump, [ValidateSet('com.google.android.gms', 'com.google.android.calendar')][string]$Package) {
+    $nodes = (Read-CleanCalendarTree $Dump).SelectNodes("//node[@package='$Package']")
+    if (-not $nodes.Count) { throw 'The expected foreground package is absent from the hierarchy.' }
+    [pscustomobject]@{
+        PromptVisible = @(Get-CleanControlWords $nodes @('Sign in', 'Email or phone', 'Next', 'Create account')).Count -gt 0
+        Options = @(Get-CleanControlWords $nodes @('Use without an account', 'Continue without an account', 'Stay signed out', 'Not now', 'No thanks', 'Skip', 'Cancel'))
+    }
+}
+
+function Get-CleanCalendarControls([string]$Dump) {
+    $xml = Read-CleanCalendarTree $Dump
     $nodes = $xml.SelectNodes('//node[@package="com.google.android.calendar"]')
     [pscustomobject]@{
         CalendarIds = @($nodes | ForEach-Object {
                 if ($_.GetAttribute('resource-id') -cmatch '^com\.google\.android\.calendar:id/([a-z0-9_]+)$') { $Matches[1] }
             } | Sort-Object -Unique)
-        Controls = @(foreach ($word in 'Next', 'Got it', 'Skip', 'Start', 'Done', 'Schedule', 'Today', 'Add account') {
-                if (@($nodes | Where-Object { $_.GetAttribute('text') -ieq $word -or $_.GetAttribute('content-desc') -ieq $word }).Count) { $word }
-            })
+        Controls = @(Get-CleanControlWords $nodes @('Next', 'Got it', 'Skip', 'Start', 'Done', 'Schedule', 'Today', 'Add account'))
         PermissionDialog = $xml.SelectNodes('//node[contains(@package,"permissioncontroller")]').Count -gt 0
     }
 }
