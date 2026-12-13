@@ -18,6 +18,17 @@ function Get-CleanGate([string]$Gate) {
     $pins[$Gate]
 }
 
+function Get-CleanCalendarFront([string[]]$Activities) {
+    foreach ($line in $Activities) {
+        if ($line -match '\btopResumedActivity=ActivityRecord\{\S+ u\d+ ([\w.]+)/([\w.$]+)') {
+            if ($Matches[1] -ceq 'com.google.android.gms' -and $Matches[2] -match 'auth\.uiflows\.') { return 'google-account' }
+            if ($Matches[1] -ceq 'com.google.android.calendar') { return 'calendar' }
+            return 'other'
+        }
+    }
+    'unknown'
+}
+
 function Get-CleanCalendarControls([string]$Dump) {
     $tree = [regex]::Match($Dump, '(?s)<hierarchy\b.*?</hierarchy>')
     if (-not $tree.Success) { throw 'Calendar returned an incomplete UI hierarchy.' }

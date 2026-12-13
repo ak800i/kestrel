@@ -115,6 +115,9 @@ try {
                     else { "-a android.intent.action.VIEW -d content://com.android.calendar/time/$([DateTimeOffset]::UtcNow.AddDays(1).ToUnixTimeMilliseconds())" }
                 $launch = Invoke-SettingsCommand -Serial $serial -Command "am start -W $intent -p com.google.android.calendar"
                 if (-not ($launch -match '^Status:\s*ok\s*$')) { throw 'Could not open Calendar.' }
+                $front = Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities')
+                $front | Set-Content (Join-Path $Evidence "calendar-$screen-front.txt")
+                if ($front -ne 'calendar') { continue }
                 $call = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty' -TimeoutSeconds 30
                 if (-not $call.Completed -or $call.ExitCode) { throw 'Could not read Calendar.' }
                 Get-CleanCalendarControls $call.Output | ConvertTo-Json | Set-Content (Join-Path $Evidence "calendar-$screen.json")

@@ -19,6 +19,11 @@ Describe 'The hosted clean gate' {
         { Get-CleanCalendarControls 'incomplete' } | Should -Throw '*hierarchy*'
     }
 
+    It 'recognizes a resumed Google account screen without recording any of its content' {
+        Get-CleanCalendarFront @('intent=private', ' topResumedActivity=ActivityRecord{abc u0 com.google.android.gms/.auth.uiflows.addaccount.AccountIntroActivity t13}') | Should -BeExactly 'google-account'
+        Get-CleanCalendarFront @(' topResumedActivity=ActivityRecord{abc u0 com.google.android.calendar/.AllInOneActivity t13}') | Should -BeExactly 'calendar'
+    }
+
     It 'rehearses and runs the corrected payload without moving either historical pin' {
         $fixed = Get-CleanGate '9a-clock-rehearse'
         $fixed | Should -Match '^[a-f0-9]{40}$'
