@@ -23,6 +23,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           sudo udevadm settle
+          python3 -B -m unittest discover -s scripts/ci
           {
             git rev-parse HEAD
             nproc
@@ -30,7 +31,7 @@ jobs:
             df -h "$RUNNER_TEMP"
             uname -sr
             echo "ImageVersion=$ImageVersion"
-            cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max
+            python3 -I scripts/ci/cgroup_limits.py
             stat -c '%n %F %a' /dev/kvm
             python3 -c 'import fcntl; f=open("/dev/kvm","r+b",buffering=0); version=fcntl.ioctl(f,0xae00); print(f"KVM API {version}"); assert version == 12'
           } | tee "$RUNNER_TEMP/clean-evidence/host.txt"
@@ -82,8 +83,10 @@ jobs:
         shell: bash
         run: |
           sdk="$RUNNER_TEMP/clean-sdk"
-          mkdir "$sdk"
-          for component in cmdline-tools platform-tools platforms build-tools ndk cmake licenses; do
+          # sdkmanager and avdmanager infer their SDK from the physical tools path.
+          mkdir -p "$sdk/cmdline-tools"
+          cp -aL "$ANDROID_HOME/cmdline-tools/latest" "$sdk/cmdline-tools/latest"
+          for component in platform-tools platforms build-tools ndk cmake licenses; do
             test -d "$ANDROID_HOME/$component"
             ln -s "$ANDROID_HOME/$component" "$sdk/$component"
           done
