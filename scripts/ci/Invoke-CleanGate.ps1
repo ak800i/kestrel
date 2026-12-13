@@ -20,6 +20,32 @@ function Assert-GateDevice {
     Assert-CleanAvd -Serial $serial
 }
 
+function Invoke-GateEval {
+    $runs = Join-Path $Evidence 'runs.txt'
+    switch ($Gate) {
+        '9a-rehearse' {
+            $rehearsal = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') rehearse --device $serial --tasks meetings-alarms | Tee-Object -FilePath (Join-Path $Evidence 'rehearsal.log'))
+            $records = @($rehearsal -match '^rehearse=meetings-alarms result=pass reason=\S+$')
+            if ($LASTEXITCODE -or $records.Count -ne 1) { throw 'The rehearsal did not pass and restore its fixtures.' }
+            $records | Set-Content $runs
+        }
+        '9a-suite' {
+            Invoke-GateScript 'eval.ps1' @('suite', '--device', $serial, '--tasks', 'meetings-alarms', '--multi-turn', '--runs', '3')
+            $series = @(Get-ChildItem (Join-Path $root 'eval-results') -Recurse -File -Filter 'runs.txt')
+            if ($series.Count -ne 1) { throw 'The clean suite wrote no unique runs.txt.' }
+            Copy-Item $series[0].FullName $runs
+            Assert-CleanRunLines (Get-Content $runs) -Code 0
+        }
+        default {
+            & pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') run --device $serial --task meetings-alarms --runs 3 --results $runs | Out-Host
+            $code = $LASTEXITCODE
+            if ($code -eq 20) { throw 'STALLED: inspect the watchdog evidence before another run.' }
+            if (-not (Test-Path -LiteralPath $runs)) { throw "eval exited $code before writing a run line; see its watchdog log." }
+            Assert-CleanRunLines (Get-Content $runs) -ExpectedRed:($Gate -in '9a-counts', '9a-reproduce') -Code $code
+        }
+    }
+}
+
 if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Linux') { throw 'This gate needs a fresh GitHub-hosted Linux runner.' }
 Assert-DeviceHost -Operation 'Hosted clean gate'
 $pin = Get-CleanGate $Gate
@@ -81,28 +107,11 @@ try {
         $calendar = @(& $adb -s $serial shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR)
         if ($LASTEXITCODE -or -not ($calendar -match '^[\w.]+/[\w.]+$')) { throw 'No calendar activity resolved on the twin.' }
         $calendar | Set-Content (Join-Path $Evidence 'calendar.txt')
-        $runs = Join-Path $Evidence 'runs.txt'
-        switch ($Gate) {
-            '9a-rehearse' {
-                $rehearsal = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') rehearse --device $serial --tasks meetings-alarms | Tee-Object -FilePath (Join-Path $Evidence 'rehearsal.log'))
-                $records = @($rehearsal -match '^rehearse=meetings-alarms result=pass reason=\S+$')
-                if ($LASTEXITCODE -or $records.Count -ne 1) { throw 'The rehearsal did not pass and restore its fixtures.' }
-                $records | Set-Content $runs
-            }
-            '9a-suite' {
-                Invoke-GateScript 'eval.ps1' @('suite', '--device', $serial, '--tasks', 'meetings-alarms', '--multi-turn', '--runs', '3')
-                $series = @(Get-ChildItem (Join-Path $root 'eval-results') -Recurse -File -Filter 'runs.txt')
-                if ($series.Count -ne 1) { throw 'The clean suite wrote no unique runs.txt.' }
-                Copy-Item $series[0].FullName $runs
-                Assert-CleanRunLines (Get-Content $runs) -Code 0
-            }
-            default {
-                & pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') run --device $serial --task meetings-alarms --runs 3 --results $runs | Out-Host
-                $code = $LASTEXITCODE
-                if ($code -eq 20) { throw 'STALLED: inspect the watchdog evidence before another run.' }
-                Assert-CleanRunLines (Get-Content $runs) -ExpectedRed:($Gate -in '9a-counts', '9a-reproduce') -Code $code
-            }
-        }
+        # A fresh install has neither a microphone grant nor a bound service. Use the same listening/restore
+        # frame as the PC's series, only after confirming this is still the disposable, account-free twin.
+        Assert-GateDevice
+        Invoke-SettingsCommand -Serial $serial -Command 'pm grant dev.kestrel android.permission.RECORD_AUDIO' | Out-Null
+        Use-KestrelForEval -Serial $serial -Block { Invoke-GateEval }
     }
 } finally {
     try {

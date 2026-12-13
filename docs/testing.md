@@ -78,6 +78,8 @@ emulator would not validate the timing or safety of the device suites.
 
 The [implementation plan](superpowers/plans/2026-12-13-cloud-clean-avd.md) uses the hosted KVM permission rule, but not a second emulator launcher. The scripts own the AVD from creation through synced close. The job starts with no attached devices, takes the twin and Gradle locks, verifies both the console name and Android's identity, and only then collects clean-device evidence. Guest settings come from `scripts/lib/test-avds.json`, including six guest CPUs; host measurements belong beside the result, not in an alternate AVD configuration.
 
+For eval, the fresh twin receives Kestrel's microphone permission after the pinned install. `Use-KestrelForEval` binds the accessibility service and starts listening, then restores the settings and turns listening off. A refusal before a run writes results counts as **zero cases executed**, not an expected failing case. The artifact includes the clean emulator's own diagnostics and exit code even when adb disappears before it can return logcat.
+
 The owner's `kestrel-api37`, live provider/evaluation runs, A71 USB sessions, local
 keys and private corpus, and release device steps stay on the owner's PC. No cloud
 setup imports those files or signs into an account. The PC's `H:\Code\kestrel` and
