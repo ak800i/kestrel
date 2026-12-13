@@ -2,9 +2,8 @@
 # or its twin kestrel-api37b, which runs clean suites beside it (docs\testing.md, the test AVDs). It makes only the shared
 # test AVDs of scripts\lib\test-avds.json, each from the same system image, device profile and settings, and refuses any
 # other name, the disposable kestrel-release-test too, which scripts\upgrade-test.ps1 makes itself.
-# The image needs emulator 37.2.11 or newer. The owner approved one update of the shared emulator package
-# (35.3.11 to 37.2.13) on 12 November 2026, so this script installs only what is missing or too old and
-# never upgrades a package that already works. Other AVDs, such as zoran, are never changed. It writes the AVD's settings
+# The scripts require the one emulator revision of the registry; they never replace an installed emulator.
+# Other AVDs, such as zoran, are never changed. It writes the AVD's settings
 # (Get-KestrelAvdSettings in scripts\lib\Kestrel.ps1, such as its 6 CPUs) into its config.ini also when the AVD exists
 # already; a running AVD takes them at its next start. It signs nothing in: a new AVD has no Google account, and only the
 # owner adds his to kestrel-api37.
@@ -23,7 +22,6 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 . "$PSScriptRoot\lib\Picker.ps1"
 . "$PSScriptRoot\lib\CleanAvdApps.ps1"
-Assert-DeviceHost -Operation 'scripts/create-avd.ps1'
 Use-KestrelToolchain
 # sdkmanager and avdmanager run on the build's JDK.
 Use-KestrelJdk
@@ -36,16 +34,17 @@ $tools = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin'
 
 $missing = @()
 if (-not (Test-Path (Get-KestrelAvdImageFolder))) { $missing += $KestrelAvdImage }
-if (-not (Test-Path (Join-Path $env:ANDROID_HOME 'platforms\android-37.0'))) { $missing += 'platforms;android-37.0' }
+$platform = 'platforms;' + ($KestrelAvdImage -split ';')[1]
+if (-not (Test-Path (Join-Path $env:ANDROID_HOME ($platform -replace ';', '/')))) { $missing += $platform }
 $emulatorProperties = Join-Path $env:ANDROID_HOME 'emulator\source.properties'
-$emulatorRevision = if (Test-Path $emulatorProperties) { Select-String -Path $emulatorProperties -Pattern '^Pkg\.Revision=(.+)$' }
-if (-not $emulatorRevision -or [version]$emulatorRevision.Matches[0].Groups[1].Value -lt [version]'37.2.11') { $missing += 'emulator' }
+if (Test-Path $emulatorProperties) { Assert-KestrelEmulatorRevision $emulatorProperties } else { $missing += 'emulator' }
 if ($missing) {
-    & "$tools\sdkmanager.bat" --install @missing
+    & (Join-Path $tools (Get-HostProgramName sdkmanager '.bat')) --install @missing
     if ($LASTEXITCODE -ne 0) { throw 'sdkmanager failed' }
 } else {
     Write-Host 'The system image, the platform and the emulator are already installed.'
 }
+Assert-KestrelEmulatorRevision $emulatorProperties
 
 $avdHome = Get-AvdHome
 $avdDir = Join-Path $avdHome "$name.avd"
@@ -69,9 +68,9 @@ if (($before -join "`n") -cne ($after -join "`n")) {
     Write-Host "$config already has $described."
 }
 
-$avds = & (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -list-avds
+$avds = & (Join-Path $env:ANDROID_HOME "emulator/$(Get-HostProgramName emulator)") -list-avds
 Write-Host "AVDs: $($avds -join ', ')"
 if ($avds -notcontains $name) { throw "$name is missing from the AVD list" }
 if ((Get-SharedTestAvd -Name $name).Role -ceq 'clean') {
-    Initialize-CleanAvdApps -AvdName $name -LockFolder (Join-Path $PSScriptRoot '..\.superpowers\sdd') -LockHeld:$LockHeld
+    Initialize-CleanAvdApps -AvdName $name -LockFolder (Join-Path (Get-RepositoryRoot) '.superpowers/sdd') -LockHeld:$LockHeld
 }

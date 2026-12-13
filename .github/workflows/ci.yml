@@ -4,6 +4,12 @@ name: CI
 # of its push waits for the owner's approval.
 on:
   workflow_dispatch:
+    inputs:
+      clean_device:
+        description: Run the clean KVM gate instead of the build matrix
+        type: choice
+        default: none
+        options: [none, preflight]
   push:
     branches: [main]
   pull_request:
@@ -12,7 +18,14 @@ permissions:
   contents: read
 
 jobs:
+  clean-device:
+    if: github.event_name == 'workflow_dispatch' && inputs.clean_device != 'none' && inputs.clean_device != ''
+    uses: ./.github/workflows/clean-device.yml
+    with:
+      gate: ${{ inputs.clean_device }}
+
   build:
+    if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -40,6 +53,7 @@ jobs:
             **/build/test-results/
 
   scripts:
+    if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
     # The tests that only Windows can run (scripts/tests/WindowsNative.psd1 names each reason) run in both Windows jobs and
     # are skipped on Linux. Each job's summary lists them by name, and the gate fails when their number grows unreviewed.
     name: scripts (${{ matrix.os }}, ${{ matrix.shell }})

@@ -6,6 +6,10 @@
 . "$PSScriptRoot\TestAvds.ps1"
 . "$PSScriptRoot\EmulatorCapacity.ps1"
 . "$PSScriptRoot/Host.ps1"
+if ($MyInvocation.ScriptName) {
+    $entry = [IO.Path]::GetFileName($MyInvocation.ScriptName)
+    if ((Get-ShortDeviceScripts).ContainsKey($entry)) { Assert-DeviceHost -Operation "scripts/$entry" }
+}
 
 # Points this process at the Android SDK (Get-KestrelToolchain in scripts\lib\Host.ps1). It leaves JAVA_HOME alone: a
 # script that runs a tool of a JDK, or one of the SDK's tools that run on Java, calls Use-KestrelJdk
@@ -892,7 +896,7 @@ function Get-EmulatorWindowWarning([string]$AvdName, [string]$WindowType, [bool]
 #     failed, because their waits ran out, and the runs of TouchCommandsTest slowed down from 132 s to 222 s within 25
 #     minutes.
 $EmulatorGpuModes = @('swiftshader', 'host')
-$KestrelEmulatorGpu = 'swiftshader'
+$KestrelEmulatorGpu = $TestAvdRegistry.launch.gpu
 
 # The emulator's crash reporter stays off (-crash-report-mode disabled) in every emulator that a script starts
 # (Start-EmulatorProcess). With it on, also as 'never', which keeps the reports on this computer and which the scripts
@@ -902,18 +906,18 @@ $KestrelEmulatorGpu = 'swiftshader'
 # 2026, so qemu stays suspended without an end: the emulator freezes, with no adb and no console, until someone ends it.
 # With the reporter off, a crash ends the emulator within seconds, and Windows records it in its Application log
 # (Application Error, event 1000) with a dump in %LOCALAPPDATA%\CrashDumps (docs\testing.md, the emulator).
-$EmulatorCrashReportMode = 'disabled'
+$EmulatorCrashReportMode = $TestAvdRegistry.launch.crashReportMode
 
 # The CPUs of kestrel-api37 and kestrel-api37b (hw.cpu.ncore in their config.ini, which scripts\create-avd.ps1 writes): the
 # most that the emulator gives an x86_64 AVD. With 6 instead of 4 the instant commands' tests all passed and took 1 to 3 %
 # less time (emu-config-report.md). The gates refuse a test AVD that runs with another number, with another GPU mode than
 # $KestrelEmulatorGpu, or with its crash reporter on (Get-EmulatorSetupProblem in scripts\lib\DeviceGuard.ps1).
-$KestrelEmulatorCpus = 6
+$KestrelEmulatorCpus = $TestAvdRegistry.hardware.cpus
 
 # The system image and the device profile of kestrel-api37, from which scripts\create-avd.ps1 makes kestrel-api37 and its
 # twin kestrel-api37b, and scripts\upgrade-test.ps1 its disposable AVD (New-KestrelImageAvd).
-$KestrelAvdImage = 'system-images;android-37.0;google_apis_playstore;x86_64'
-$KestrelAvdDevice = 'pixel_8'
+$KestrelAvdImage = $TestAvdRegistry.image
+$KestrelAvdDevice = $TestAvdRegistry.profile
 
 # The folder of the SDK that holds kestrel-api37's system image once sdkmanager has installed it: the package's path,
 # whose parts the package's name separates with semicolons.
@@ -923,7 +927,7 @@ function Get-KestrelAvdImageFolder { Join-Path $env:ANDROID_HOME ($KestrelAvdIma
 # 'avdmanager create avd', and returns what avdmanager printed. Throws when avdmanager fails. The answer 'no' declines
 # avdmanager's question whether to make a custom hardware profile.
 function New-KestrelImageAvd([string]$Name, [string[]]$Extra = @()) {
-    $avdManager = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin\avdmanager.bat'
+    $avdManager = Join-Path $env:ANDROID_HOME "cmdline-tools/latest/bin/$(Get-HostProgramName avdmanager '.bat')"
     $output = 'no' | & $avdManager create avd --name $Name --package $KestrelAvdImage --device $KestrelAvdDevice @Extra
     if ($LASTEXITCODE -ne 0) { throw "avdmanager could not create the AVD $Name." }
     $output
@@ -935,8 +939,8 @@ function New-KestrelImageAvd([string]$Name, [string[]]$Extra = @()) {
 # only for a new one: kestrel-api37's data partition holds the owner's Google account and Kestrel's profile, and a new
 # size would make the emulator resize it at its next start.
 function Get-KestrelAvdSettings([switch]$New) {
-    $settings = [ordered]@{ 'hw.ramSize' = '4096'; 'hw.keyboard' = 'yes'; 'hw.cpu.ncore' = "$KestrelEmulatorCpus" }
-    if ($New) { $settings['disk.dataPartition.size'] = '16G' }
+    $settings = [ordered]@{ 'hw.ramSize' = "$($TestAvdRegistry.hardware.ramMB)"; 'hw.keyboard' = $TestAvdRegistry.hardware.keyboard; 'hw.cpu.ncore' = "$KestrelEmulatorCpus" }
+    if ($New) { $settings['disk.dataPartition.size'] = $TestAvdRegistry.hardware.dataPartition }
     $settings
 }
 
@@ -993,7 +997,7 @@ $EmulatorBootMinutes = 5
 # for good: its console answered, but Android's adbd never connected again, also after a restart of the adb server.
 # Android starts from its disk in a cold boot, which the sync of every close (Stop-KestrelEmulator) has written, so the
 # apps, their data and the settings are as they were; only what ran in Android's memory starts anew.
-$TestAvdColdStartOptions = @('-no-snapshot-load', '-no-snapshot-save')
+$TestAvdColdStartOptions = $TestAvdRegistry.launch.coldStartOptions
 
 # Starts the shared test AVD $AvdName (Get-SharedTestAvd) if it is not running, with its window when $Window, from a
 # cold boot ($TestAvdColdStartOptions), and with the GPU mode $Gpu, waits until Android has booted and returns its adb

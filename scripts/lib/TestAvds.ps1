@@ -23,9 +23,19 @@
 # makes it uses it.
 
 $TestAvdsFile = Join-Path $PSScriptRoot 'test-avds.json'
+$TestAvdRegistry = Get-Content -LiteralPath $TestAvdsFile -Raw | ConvertFrom-Json
 $TestAvdRoles = @('owner', 'clean')
 # The emulator's console ports are the even numbers from 5554 to 5682, and its adb port is the next one.
 $EmulatorPortRange = @(5554, 5682)
+
+function Assert-KestrelEmulatorRevision([string]$Properties) {
+    $match = Select-String -LiteralPath $Properties -Pattern '^Pkg\.Revision\s*=\s*(\S+)\s*$'
+    if (@($match).Count -ne 1) { throw "Cannot determine the emulator revision from $Properties." }
+    $revision = $match.Matches[0].Groups[1].Value
+    if ($revision -cne $TestAvdRegistry.emulator.revision) {
+        throw "Installed emulator $revision differs from the required $($TestAvdRegistry.emulator.revision) in $TestAvdsFile. No AVD was changed."
+    }
+}
 
 # Checks the registry's entries ($Entries, as ConvertFrom-Json reads the file's 'avds') and returns them as objects with
 # Name, Role, Port ($null without a fixed port), Disposable and Locks (file names). Throws with the reason when an entry is
@@ -65,7 +75,7 @@ function ConvertFrom-TestAvdEntries($Entries) {
 # The test AVDs of the registry, read once per process.
 function Get-TestAvds {
     if (-not $script:TestAvdsRead) {
-        $script:TestAvdsRead = @(ConvertFrom-TestAvdEntries (Get-Content -LiteralPath $TestAvdsFile -Raw | ConvertFrom-Json).avds)
+        $script:TestAvdsRead = @(ConvertFrom-TestAvdEntries $TestAvdRegistry.avds)
     }
     $script:TestAvdsRead
 }

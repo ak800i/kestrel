@@ -65,7 +65,9 @@ Every long script takes `-WatchIntervalMinutes`, 10 by default and 10 to 15 for 
 
 ## Linux and cloud device runs
 
-Linux currently supports builds and non-device script verification, not the device lifecycle.
+Linux supports builds, file-only eval commands (`list`, `results`, `savings`, and `compare` without a device), and non-device script verification. `offers --device` reads a device hook and is not file-only.
+
+The hosted preflight is dispatched with `gh workflow run ci.yml --ref <branch> -f clean_device=preflight`. Download `clean-device-preflight-1` with `gh run download <run-id>` to see the actual KVM API, host capacity, emulator revision and image availability. A successful preflight is **not** a device-suite result.
 The initial cloud host checked on 12 December 2026 has no `/dev/kvm`, only 2 CPUs and
 7.5 GiB RAM without swap. No emulator or owner device was started. A software-only
 emulator would not validate the timing or safety of the device suites.

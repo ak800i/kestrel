@@ -14,6 +14,33 @@ BeforeAll {
 }
 
 Describe 'The registry of the test AVDs' {
+    It 'rejects a different installed emulator revision, even when it is newer' {
+        $metadata = Join-Path $TestDrive 'source.properties'
+        Set-Content -LiteralPath $metadata -Value 'Pkg.Revision=100.1.1'
+        { Assert-KestrelEmulatorRevision $metadata } | Should -Throw '*100.1.1*required*'
+        Set-Content -LiteralPath $metadata -Value "Pkg.Revision=$($TestAvdRegistry.emulator.revision)"
+        { Assert-KestrelEmulatorRevision $metadata } | Should -Not -Throw
+    }
+
+    It 'uses the registered hardware for both an existing and a newly created AVD without resizing existing data' {
+        . "$PSScriptRoot/ScriptLibrary.ps1"
+        $root = Join-Path $TestDrive 'hardware'
+        Copy-ScriptLibrary -Root $root
+        $file = Join-Path $root 'scripts/lib/test-avds.json'
+        $registry = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
+        $registry | Add-Member -Force NoteProperty hardware ([pscustomobject]@{
+                cpus = 3; ramMB = 2048; keyboard = 'no'; dataPartition = '8G'
+            })
+        $registry | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $file
+        . (Join-Path $root 'scripts/lib/Kestrel.ps1')
+        $existing = Get-KestrelAvdSettings
+        $existing['hw.cpu.ncore'] | Should -BeExactly '3'
+        $existing['hw.ramSize'] | Should -BeExactly '2048'
+        $existing['hw.keyboard'] | Should -BeExactly 'no'
+        $existing.Contains('disk.dataPartition.size') | Should -BeFalse
+        (Get-KestrelAvdSettings -New)['disk.dataPartition.size'] | Should -BeExactly '8G'
+    }
+
     It 'has the owner''s AVD kestrel-api37 without a fixed port, its clean twin kestrel-api37b on a fixed one, and the disposable kestrel-release-test' {
         $avds = @(Get-TestAvds)
         @($avds | ForEach-Object { "$($_.Name) $($_.Role) $($_.Port) $($_.Disposable)" }) |

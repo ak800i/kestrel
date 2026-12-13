@@ -1,6 +1,6 @@
 # Cloud device suites on a KVM runner
 
-Status: planned. Nothing here is implemented before v1.2.1 is released and PR #1 is merged (handover, section 7).
+Status: original proposal. The [implementation plan](2026-12-13-cloud-clean-avd.md) supersedes its provisional decisions D2 and D4: the existing scripts own emulator startup on both hosts, under the same capacity and watchdog rules, without a second guest CPU setting.
 Work on a branch of its own, never `main`; release 1.2.1's files, `docs/release-notes/`, `docs/release-checklist.md` and
 spec section 19.1 stay untouched. This is the "next step" that `docs/testing.md` ("Linux and cloud device runs") names.
 

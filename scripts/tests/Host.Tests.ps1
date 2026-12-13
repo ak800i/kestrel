@@ -117,7 +117,7 @@ Describe 'The JDK of the scripts' {
     # Before 2026-12-12 these scripts ran their Java tools on whatever JDK JAVA_HOME named, on the owner's PC Java 22.
     It 'runs every Java tool of every script on it' {
         # A Java tool: a tool of a JDK, JAVA_HOME itself, or one of the Android SDK's tools that run on JAVA_HOME's JDK.
-        $javaTool = '\bbin[\\/](java|keytool|jwebserver)\b|\b(sdkmanager|avdmanager|apksigner)\.bat\b|\$env:JAVA_HOME\b'
+        $javaTool = '\bbin[\\/](java|keytool|jwebserver)\b|\b(sdkmanager|avdmanager|apksigner)(?:\.bat)?\b|\$env:JAVA_HOME\b'
         # Each script and each function of the library, with its code without comments and the commands that it calls.
         $parse = {
             param([string]$Path, [switch]$Library)
@@ -272,6 +272,13 @@ Describe 'A host that runs no device' {
         $root = Join-Path $TestDrive 'no device host'
         Copy-ScriptLibrary -Root $root -Library @(Get-ChildItem -LiteralPath "$PSScriptRoot/../lib" -File | Where-Object { $_.Name -notin $KestrelLibraryFiles } | ForEach-Object Name)
         Add-Content -LiteralPath (Join-Path $root 'scripts/lib/Host.ps1') -Value 'function Test-DeviceHost { $false }'
+        # A newly registered short entry gets the same refusal just by loading the scripts' library.
+        Add-Content -LiteralPath (Join-Path $root 'scripts/lib/Watchdog.ps1') -Value 'function Get-ShortDeviceScripts { @{ ''fixture.ps1'' = ''one hook call'' } }'
+        $fixture = Join-Path $root 'scripts/fixture.ps1'
+        Set-Content -LiteralPath $fixture -Value '. "$PSScriptRoot/lib/Kestrel.ps1"', 'throw "entered device logic"'
+        $output = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Run-TestScript.ps1') $fixture 2>&1) -join "`n"
+        $output | Should -BeExactly ($refusal -f 'scripts/fixture.ps1')
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../lib/Watchdog.ps1') -Destination (Join-Path $root 'scripts/lib/Watchdog.ps1') -Force
         # The first steps that every device script takes towards a device.
         Add-Content -LiteralPath (Join-Path $root 'scripts/lib/Kestrel.ps1') -Value 'function Use-KestrelToolchain { throw ''read the toolchain'' }', 'function Get-Adb { throw ''reached adb'' }'
 
