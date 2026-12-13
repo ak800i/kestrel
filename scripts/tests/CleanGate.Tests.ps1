@@ -7,6 +7,11 @@ Describe 'The hosted clean gate' {
         { Get-CleanGate 'run --live' } | Should -Throw '*Unknown clean gate*'
     }
 
+    It 'runs the reviewed DataTools instrumentation at its own commit, not the original suite payload' {
+        Get-CleanGate '9a-datatools-reviewed' | Should -BeExactly 'c329da9c35615c14be4ea42bfafbe592bb551d58'
+        Get-CleanGate '9a-datatools-reviewed' | Should -Not -BeExactly (Get-CleanGate '9a-datatools')
+    }
+
     It 'rehearses and runs the corrected payload without moving either historical pin' {
         $fixed = Get-CleanGate '9a-clock-rehearse'
         $fixed | Should -Match '^[a-f0-9]{40}$'

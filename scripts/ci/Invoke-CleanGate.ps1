@@ -113,7 +113,7 @@ try {
     $apk = Join-Path $root 'app/build/outputs/apk/debug/app-debug.apk'
     $stamp = & unzip -p $apk assets/build/commit.txt
     if ($LASTEXITCODE -or $stamp -cne "$pin 0") { throw "APK built from another commit or a dirty worktree: $stamp." }
-    if ($Gate -ceq '9a-datatools') {
+    if ($Gate -in '9a-datatools', '9a-datatools-reviewed') {
         Invoke-GateScript 'connected-test.ps1' @('-Serial', $serial, ':core:datatools:connectedDebugAndroidTest', '-Pandroid.testInstrumentationRunnerArguments.class=dev.kestrel.datatools.DataToolsTest')
         $tests = Get-Content -LiteralPath (Join-Path $root 'core/datatools/src/androidTest/kotlin/dev/kestrel/datatools/DataToolsTest.kt') -Raw
         $cases = @([regex]::Matches($tests, '(?m)^\s*@Test\s+fun\s+(\w+)\(') | ForEach-Object { $_.Groups[1].Value })

@@ -1,5 +1,5 @@
 function Get-CleanGate([string]$Gate) {
-    $clockFix = '3b953689804836eea26fa216d6e6de3386e7e483'
+    $clockFix = '1e0adec2d5824059e29ee14876d30653e6f7e669'
     $pins = @{
         '9a-reproduce' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
         '9a-rehearse' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
@@ -8,6 +8,7 @@ function Get-CleanGate([string]$Gate) {
         '9a-progress' = 'b920a4d3e0e8336249120e49c2afe4a5fc62e44e'
         '9a-suite' = 'b920a4d3e0e8336249120e49c2afe4a5fc62e44e'
         '9a-datatools' = '99c37683db13998a1d5946b315d03dac3d49bafa'
+        '9a-datatools-reviewed' = 'c329da9c35615c14be4ea42bfafbe592bb551d58'
         '9a-clock-rehearse' = $clockFix
         '9a-clock-run' = $clockFix
         '9a-clock-layout' = $clockFix
