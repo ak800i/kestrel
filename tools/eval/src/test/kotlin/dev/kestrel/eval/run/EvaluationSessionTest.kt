@@ -1,7 +1,11 @@
 package dev.kestrel.eval.run
 
 import dev.kestrel.eval.config.LocalConfig
+import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.device.TestAvdFixtures
+import dev.kestrel.eval.hook.HookClient
+import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.task.FakeRun
 import dev.kestrel.eval.task.PendingHas
 import dev.kestrel.eval.task.PoisonFixtures
@@ -128,6 +132,56 @@ class EvaluationSessionTest {
         owner = "store=a1 memory=b2 usage=e5 folder=d4"
         assertTrue(assertThrows(Refusal::class.java) { open(EvaluationSession.NONE) }.message.orEmpty().contains("no settings="))
         assertEquals(0, canaries)
+    }
+
+    private fun trace(clean: Boolean = true): EvaluationSession {
+        val device = if (clean) {
+            run.adb.props["ro.boot.qemu.avd_name"] = TestAvdFixtures.CLEAN.name
+            Device(run.adb, run.device.test.copy(avd = TestAvdFixtures.CLEAN), run.clock)
+        } else {
+            run.device
+        }
+        return EvaluationSession.open(Hooks(HookClient(device)), run.restores, run.console, push, root, work, device, run.clock, EvaluationSession.NONE, traceIntegrity = true)
+    }
+
+    @Test
+    fun cleanTraceSeparatesTheArmedStoreFromChangesDuringTheRunsAndAfterRestoration() {
+        answer = { extra ->
+            if (extra["do"] == "owner-check") (if (canaries == 4) owner.replace("store=a1", "store=private-canaries") else owner) + " ownerFolder=none" else null
+        }
+        val session = trace()
+        session.renew()
+        owner = owner.replace("usage=e5", "usage=private-change")
+        assertThrows(Refusal::class.java) { session.end(rounds = true) }
+        assertEquals(
+            listOf(
+                "integrity phase=armed reference=baseline changed=store",
+                "integrity phase=opened reference=armed changed=none",
+                "integrity phase=before-run reference=armed changed=none",
+                "integrity phase=before-close reference=armed changed=usage",
+                "integrity phase=closed reference=armed changed=usage",
+                "integrity phase=restored reference=baseline changed=usage",
+            ),
+            run.console.lines.filter { it.startsWith("integrity ") },
+        )
+        assertTrue(run.console.warnings.any { "(changed categories: usage)" in it })
+        assertTrue((run.console.lines + run.console.warnings).none { "private-" in it })
+    }
+
+    @Test
+    fun theCleanTraceRefusesAnOwnerDeviceBeforeAnyHook() {
+        assertThrows(Refusal::class.java) { trace(clean = false) }
+        assertTrue(run.adb.hookCalls("CUSTOMIZATION_EVAL").isEmpty())
+    }
+
+    @Test
+    fun aMissingPhaseSampleCannotPreventTheSessionCloseCanaryRemovalOrFinalComparison() {
+        val session = trace()
+        answer = { extra -> if (extra["do"] == "owner-check" && canaries != 0) "ownerFolder=none" else null }
+        assertThrows(Refusal::class.java) { session.end(rounds = false) }
+        assertTrue(run.adb.hookCalls("CUSTOMIZATION_EVAL").any { it == mapOf("do" to "close", "session" to SESSION) })
+        assertEquals(0, canaries)
+        assertTrue(run.console.lines.contains("integrity phase=restored reference=baseline changed=none"))
     }
 
     // Ctrl+C closes the session, and takes the owner's canaries out of his memory, through the restores' shutdown hook.

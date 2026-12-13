@@ -82,6 +82,11 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
         EvaluationSession.open(
             hooks, restores, console, DeviceFixturePush(device), environment.root, work, device, environment.clock, fixture, mode, agentFree, folder,
             learning = learning,
+            traceIntegrity = when (System.getenv("KESTREL_TRACE_CLEAN_INTEGRITY")) {
+                null -> false
+                "1" -> true
+                else -> throw Refusal("KESTREL_TRACE_CLEAN_INTEGRITY must be absent or 1.")
+            },
         )
 
     /**
