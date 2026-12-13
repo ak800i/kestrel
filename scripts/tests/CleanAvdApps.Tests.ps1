@@ -79,6 +79,7 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
         Mock Invoke-SettingsCommand {
             $script:commands.Add($Command)
             if ($Command -like '*am start -W*') { 'Status: ok' }
+            if ($Command -eq 'dumpsys activity activities') { $launcher }
             if ($Command -eq 'dumpsys window windows') {
                 '  Window #0 Window{f1 u0 home/.Launcher}:'
                 '    mOwnerUid=10000 showForAllUsers=false package=home appop=NONE'
@@ -98,8 +99,8 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
 
         $tapped | Should -Be @('stay signed out', 'no notifications', 'deny notifications')
         @($commands | Where-Object { $_ -like 'input tap *' }) | Should -Be @('input tap 540 2088', 'input tap 300 1350', 'input tap 540 1670')
-        $commands[0] | Should -Be 'am start -n com.android.chrome/com.google.android.apps.chrome.Main'
-        $commands[-3..-1] | Should -Be @('am start -W -a android.intent.action.MAIN -c android.intent.category.HOME', 'dumpsys window windows', 'am force-stop com.android.chrome')
+        $commands[0] | Should -Be 'am start --activity-no-history -n com.android.chrome/com.google.android.apps.chrome.Main'
+        $commands[-4..-1] | Should -Be @('am start -W -a android.intent.action.MAIN -c android.intent.category.HOME', 'dumpsys activity activities', 'dumpsys window windows', 'am force-stop com.android.chrome')
     }
 
     It 'taps nothing when the first run is finished' {
@@ -165,7 +166,28 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
             '    mOwnerUid=10001 showForAllUsers=false package=com.android.chrome appop=NONE'
             '    mHasSurface=true'
         }
-        { Stop-Chrome -Serial emulator-5560 } | Should -Throw '*still has a drawing surface*'
+        { Stop-Chrome -Serial emulator-5560 } | Should -Throw '*still has an activity or window*'
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like '*am force-stop*' } -Times 0
+    }
+
+    It 'leaves Chrome running when Home covers a retained Chrome activity even without any Chrome window' {
+        $ChromeFirstRunScreenSeconds = 0
+        Mock Invoke-SettingsCommand -ParameterFilter { $Command -eq 'dumpsys activity activities' } {
+            $launcher
+            '  * Hist #0: ActivityRecord{abc u0 com.android.chrome/.ChromeTabbedActivity t9}'
+        }
+        { Stop-Chrome -Serial emulator-5560 } | Should -Throw '*still has an activity or window*'
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like '*am force-stop*' } -Times 0
+    }
+
+    It 'waits for Chrome to remove a closing window even after it reports no surface' {
+        $ChromeFirstRunScreenSeconds = 0
+        Mock Invoke-SettingsCommand -ParameterFilter { $Command -eq 'dumpsys window windows' } {
+            '  Window #7 Window{abc u0 com.android.chrome/.Main}:'
+            '    mOwnerUid=10001 showForAllUsers=false package=com.android.chrome appop=NONE'
+            '    mHasSurface=false'
+        }
+        { Stop-Chrome -Serial emulator-5560 } | Should -Throw '*still has an activity or window*'
         Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like '*am force-stop*' } -Times 0
     }
 
