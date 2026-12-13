@@ -10,7 +10,6 @@ import dev.kestrel.safety.Category
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import java.util.Locale
 
 /**
  * The agent's tools (design D10 to D12 of sub-project 5; spec 11.4), in one fixed order, byte for byte the same in every
@@ -117,11 +116,11 @@ object Tools {
         },
     )
 
-    private val target = "target" to integer("The number of an element in the newest observation.")
-    private val optionalTarget = "target" to integer("The number of an element in the newest observation; leave it out for the whole screen.")
+    private val target = "target" to integer("${RuleStatements.TARGET} ${RuleStatements.OCR_LINE}")
+    private val optionalTarget = "target" to integer("${RuleStatements.TARGET} ${RuleStatements.OCR_LINE} Leave it out for the whole screen.")
     private val reason = "reason" to string("Why this action, in a few words; at most $REASON_LIMIT characters. Logged, never spoken.")
     private val category = "category" to string(
-        "The kind of this action: reading, typing the owner's request, ordinary settings, typing text from the screen, sending, " +
+        "${RuleStatements.CATEGORY} The kind of this action: reading, typing the owner's request, ordinary settings, typing text from the screen, sending, " +
             "calls, deleting, payments, credentials or protected settings. Kestrel's code checks it.",
         Category.ACTIONS.map { it.wire },
     )
@@ -131,11 +130,12 @@ object Tools {
         ToolSpec(name, description, objectOf(properties, required))
 
     val ALL: List<ToolSpec> = listOf(
-        tool(TAP, "Tap an element of the newest observation; an OCR line is tapped at its centre.", listOf(target, reason, category), listOf("target", "reason", "category")),
+        tool(TAP, "Tap an element of the newest observation.", listOf(target, reason, category), listOf("target", "reason", "category")),
         tool(LONG_PRESS, "Long-press an element of the newest observation.", listOf(target, reason, category), listOf("target", "reason", "category")),
         tool(
             TYPE_TEXT,
-            "Replace the whole text of an editable field with the given text. A placeholder such as [OTP_1] is typed as its real value only after the owner's yes.",
+            "${RuleStatements.EDITABLE} A placeholder such as [OTP_1] is typed as its real value only after the owner's yes. ${RuleStatements.KNOWN_PLACEHOLDERS} " +
+                RuleStatements.PLACEHOLDER_PLACES,
             listOf(target, "text" to string("The field's whole new text."), reason, category),
             listOf("target", "text", "reason", "category"),
         ),
@@ -288,38 +288,32 @@ object Tools {
         tool(SAY, "Tell the owner something.", listOf("text" to string("What to say; at most $SAY_LIMIT characters.")), listOf("text")),
         tool(
             FINISH,
-            "End the task as done. Kestrel checks the evidence; a claim without it fails.",
+            "End the task as done. ${RuleStatements.EVIDENCE_CHECKED} ${RuleStatements.OPEN_ITEMS}",
             listOf(
                 "summary" to string("What was done; at most $SUMMARY_LIMIT characters."),
                 "evidence" to array(
-                    "What shows that the task is done: elements of the newest observation, or the steps of data tools.",
+                    "What shows that the task is done: elements of the newest observation, or the steps of data tools. ${RuleStatements.TARGET_OR_STEP} " +
+                        "${RuleStatements.STILL_SHOWN} ${RuleStatements.SENT_SHOWN}",
                     objectOf(
                         listOf(
-                            "target" to integer("The number of an element in the newest observation."),
-                            "step" to integer(
-                                "The step of a data tool's result or of a step that the owner did, which its result line names: Result (step 5) is " +
-                                    "step 5. A step that acted on the screen is no evidence: cite its element instead.",
-                            ),
-                            "checked" to boolean("For a checkable element: whether it should be checked."),
-                            "percent" to integer("For a slider: the percent that it should now show."),
+                            "target" to integer(RuleStatements.TARGET),
+                            "step" to integer("${RuleStatements.EVIDENCE_STEP} A step that acted on the screen is no evidence: cite its element instead."),
+                            "checked" to boolean(RuleStatements.CHECKED),
+                            "percent" to integer(RuleStatements.PERCENT),
                         ),
                         emptyList(),
                     ),
                 ),
                 "signature" to string("The kind of task, such as messaging.send_text.viber."),
                 "notes" to array(
-                    "Notes for the next time in an app, at most $NOTES_PER_APP per app. A note is a path of fixed verbs and quoted labels " +
+                    "${RuleStatements.NOTES} A note is a path of fixed verbs and quoted labels " +
                         "joined by arrows, such as: open \"Chats\" → tap \"New chat\". The verbs are open, tap, long press, type into and " +
                         "scroll, each with the label of the element that it acts on, and back; at most ${RoutePath.MAX_STEPS} steps. Kestrel " +
                         "keeps only a path whose labels your own steps acted on.",
                     objectOf(listOf("app" to string("The app's name."), "note" to string("The path; at most $NOTE_LIMIT characters.")), listOf("app", "note")),
                 ),
                 // Spec 22.8.1 (plan 8H): Kestrel keeps an entry only when each of its words is the owner's in this task.
-                "memory" to array(
-                    "At most $MEMORIES_PER_TASK entries for the owner's memory, each one line of at most ${"%,d".format(Locale.ROOT, ENTRY_LIMIT)} characters: an alias, a fact or " +
-                        "a note, made only of the owner's own words in this task, such as the name he chose when you asked which contact he meant.",
-                    string("One entry."),
-                ),
+                "memory" to array(RuleStatements.MEMORIES, string("One entry.")),
             ),
             listOf("summary", "evidence"),
         ),
@@ -343,7 +337,7 @@ object Tools {
         // New tools go at the end, so that the earlier tools keep their order and text (spec 11.4).
         tool(
             SET_SLIDER,
-            "Put a slider of the newest observation at a percent of its range. Kestrel reads the value back.",
+            "${RuleStatements.SLIDER} Kestrel reads the value back.",
             listOf(
                 target,
                 "percent" to integer("Where to put the slider, in percent of its range: 0 is its lowest and 100 its highest."),
@@ -370,20 +364,18 @@ object Tools {
         // Design 7.2 of sub-project 7: ChecklistRules checks the list, Kestrel gives the ids.
         tool(
             UPDATE_CHECKLIST,
-            "Write the goal's checklist before you work on it: the steps to reach the owner's goal and the state of each. Send " +
-                "every step that is still todo or doing each time; a step that is done, skipped or failed may be left out and stays " +
-                "as it is. Mark a step done only with the number of the step that did it, which cannot come before the call that " +
-                "added the step.",
+            "Write the goal's checklist before you work on it: the steps to reach the owner's goal and the state of each. ${RuleStatements.LEFT_OUT} " +
+                "${RuleStatements.DONE_BY_STEP} ${RuleStatements.ONE_DOING} ${RuleStatements.NOT_TWICE}",
             listOf(
                 "items" to array(
-                    "The steps: 1 to ${ChecklistRules.MAX_ITEMS} in a call. New steps go at the end, in the order given.",
+                    "${RuleStatements.ITEMS} New steps go at the end, in the order given.",
                     objectOf(
                         listOf(
-                            "id" to string("The item's id from the last checklist result, such as c3; leave it out for a new item."),
-                            "text" to string("One step, in a few words; at most ${ChecklistRules.TEXT_LIMIT} characters."),
+                            "id" to string(RuleStatements.ITEM_ID),
+                            "text" to string("One step, in a few words; at most ${ChecklistRules.TEXT_LIMIT} characters. ${RuleStatements.DONE_TEXT}"),
                             "state" to string("The step's state: todo, doing, done, skipped or failed.", ItemState.entries.map { it.wire }),
-                            "step" to integer("For done: the number of the step that did it, which its result line names: Result (step 4) is step 4."),
-                            "why" to string("For skipped or failed: why; at most ${ChecklistRules.TEXT_LIMIT} characters."),
+                            "step" to integer("For done: the number of the step that did it, which its result line names: Result (step 4) is step 4. ${RuleStatements.DONE_STEPS}"),
+                            "why" to string(RuleStatements.WHY),
                         ),
                         listOf("text", "state"),
                     ),
@@ -399,14 +391,15 @@ object Tools {
             listOf(
                 "query" to string("Words to look for: a name, an app, a topic; at most $QUERY_LIMIT characters."),
                 "from" to string("The first day to search: YYYY-MM-DD."),
-                "to" to string("The last day to search: YYYY-MM-DD."),
+                "to" to string(RuleStatements.DAY_ORDER),
             ),
             listOf("query"),
         ),
         // Spec 22.6.2 (plans 8C and 8F): the owner's instructions that load on demand, his skills and the files that they link to.
         tool(
             SKILL,
-            "Load a skill or the owner's instructions that the index lists, by its name, or a file that a skill links to, by the skill's name and the file; or search them with a query. Give a query, or a name, and with a skill's name a file that it links to.",
+            "Load a skill or the owner's instructions that the index lists, by its name, or a file that a skill links to, by the skill's name and the file; or search them with a query. " +
+                RuleStatements.QUERY_OR_NAME,
             listOf(
                 "query" to string("Words to look for in the names and descriptions; at most $QUERY_LIMIT characters."),
                 "name" to string("The name of a skill or an instructions file, as the index or a search names it."),

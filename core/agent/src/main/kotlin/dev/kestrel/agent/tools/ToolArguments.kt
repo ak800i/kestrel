@@ -31,8 +31,8 @@ import java.time.format.DateTimeParseException
  * Checks a tool call's arguments against its schema and the limits of its description (design D4 and D10 of
  * sub-project 5): an unknown tool, a missing or mistyped argument, a value outside its list, a broken limit, a target that
  * the newest observation does not have, a placeholder that the task's vault does not hold, and a placeholder of the vault
- * anywhere but `type_text`'s text (typed after the owner's yes) and the texts that Kestrel speaks as its kind (`say`'s
- * text, `finish`'s summary and `fail`'s reason; design D17) give [ParsedCall.Invalid] with one of Kestrel's fixed
+ * anywhere but the one argument of each tool where it may stand ([RuleStatements.PLACEHOLDER_ARGUMENTS]; design D17)
+ * give [ParsedCall.Invalid] with one of Kestrel's fixed
  * sentences, which names the argument but never repeats the model's text, and with the rule that the call broke and the
  * argument that it names ([CallFault]; a nested argument as `evidence.target`, and an argument that the schema does not
  * have as `other`), which the evaluation's record keeps. A null
@@ -52,7 +52,11 @@ object ToolArguments {
 
         fun bad(reason: String, rule: CallRule, name: String): Nothing = throw Bad(reason, rule, named(name))
 
-        fun missing(name: String): Nothing = bad("The argument $name is missing.", CallRule.MISSING_ARGUMENT, name)
+        /** A missing argument; one with a fixed list of [values] is refused with that list (spec 11.4, plan 9A). */
+        fun missing(name: String, values: Collection<String> = emptyList()): Nothing {
+            val list = if (values.isEmpty()) "" else "; give one of: ${values.joinToString(", ")}"
+            bad("The argument $name is missing$list.", CallRule.MISSING_ARGUMENT, name)
+        }
 
         fun string(name: String, limit: Int? = null): String = optionalString(name, limit, blank = false) ?: missing(name)
 
@@ -87,7 +91,7 @@ object ToolArguments {
             return (element as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: bad("The argument $name must be true or false.", CallRule.NOT_BOOLEAN, name)
         }
 
-        fun <T> choice(name: String, values: Map<String, T>): T = optionalChoice(name, values) ?: missing(name)
+        fun <T> choice(name: String, values: Map<String, T>): T = optionalChoice(name, values) ?: missing(name, values.keys)
 
         fun <T> optionalChoice(name: String, values: Map<String, T>): T? {
             val text = optionalString(name) ?: return null
@@ -144,7 +148,7 @@ object ToolArguments {
 
     /**
      * Refuses a placeholder in [arguments] that cannot stand there: one that [vault] does not hold, which the model made up,
-     * or one that it holds outside the argument of [PLACEHOLDER_ARGUMENTS] where Kestrel can type or speak it.
+     * or one that it holds outside the argument of [RuleStatements.PLACEHOLDER_ARGUMENTS] where Kestrel can use it.
      */
     private fun placeholder(name: String, arguments: JsonObject, vault: Vault) {
         fun strings(element: JsonElement): List<String> = when (element) {
@@ -157,19 +161,10 @@ object ToolArguments {
                 Vault.PLACEHOLDER.findAll(text).map { it.value }.firstOrNull { vault.valueOf(it) == null }?.let {
                     throw Bad("Kestrel has no $it in this task.", CallRule.PLACEHOLDER_UNKNOWN, key)
                 }
-                if (PLACEHOLDER_ARGUMENTS[name] != key) vault.placeholdersIn(text).firstOrNull()?.let { throw Bad("Kestrel can't use $it there.", CallRule.PLACEHOLDER_MISPLACED, key) }
+                if (RuleStatements.PLACEHOLDER_ARGUMENTS[name] != key) vault.placeholdersIn(text).firstOrNull()?.let { throw Bad("Kestrel can't use $it there.", CallRule.PLACEHOLDER_MISPLACED, key) }
             }
         }
     }
-
-    /**
-     * The one argument of each tool where a placeholder may stand: typed after the owner's yes, spoken as its kind, or, in
-     * `list_events`' `calendar`, matched as the calendars' line showed it and never revealed (plan 9A).
-     */
-    private val PLACEHOLDER_ARGUMENTS = mapOf(
-        Tools.TYPE_TEXT to "text", Tools.SAY to "text", Tools.FINISH to "summary", Tools.FAIL to "reason", Tools.UPDATE_CHECKLIST to "items",
-        Tools.LIST_EVENTS to "calendar",
-    )
 
     private fun read(name: String, r: Reader): AgentCall = when (name) {
         Tools.TAP -> AgentCall.Tap(r.target(), reason(r), category(r))
