@@ -11,6 +11,7 @@ import dev.kestrel.providers.chat.RequestStyle
 import dev.kestrel.providers.chat.ToolChoice
 import dev.kestrel.providers.chat.ToolSpec
 import dev.kestrel.providers.http.RequestMeta
+import dev.kestrel.providers.profiles.ModelRole
 
 /** A tool call's result text, before the step's observation or data lines are added to it (design D3 and D6). */
 data class ResultText(val callId: String, val name: String, val text: Redacted, val failed: Boolean = false) {
@@ -351,5 +352,8 @@ class Conversation(
         /** The budget of a local Ollama model with [window] tokens (null: unknown), or null for every other model. */
         fun budget(localOllama: Boolean, window: Int?): Int? =
             if (localOllama) minOf(window ?: OLLAMA_BUDGET, OLLAMA_BUDGET) else null
+
+        /** The reasoning level of a request to [role]'s model: low for the versatile model, none for the lightweight one (D3). */
+        fun reasoning(role: ModelRole): ReasoningLevel? = if (role == ModelRole.VERSATILE) ReasoningLevel.LOW else null
     }
 }

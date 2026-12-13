@@ -9,7 +9,7 @@ BeforeAll {
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../provider-check.ps1'), [ref]$tokens, [ref]$errors)
-    $helpers = @('Get-LivePlan', 'ConvertFrom-LiveAnswer', 'Test-LivePassed', 'Test-ModelMissing', 'Format-LiveLine')
+    $helpers = @('Get-LivePlan', 'ConvertFrom-LiveAnswer', 'Test-LivePassed', 'Test-ModelMissing', 'Format-LiveLine', 'Get-LiveTimeout')
     $functions = $tree.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $helpers
@@ -76,5 +76,23 @@ Describe 'The helpers of the live cases of sub-project 4' {
         Test-LivePassed (ConvertFrom-LiveAnswer 'case=allowance outcome=skipped standin=on') -StandIn | Should -BeTrue
         Test-LivePassed (ConvertFrom-LiveAnswer 'case=allowance outcome=ok quotas=2 millis=410') -StandIn | Should -BeFalse
         Format-LiveLine -Case 'text' -Model 'GPT-6 Luna' -Answer $real -StandIn | Should -BeExactly 'text (GPT-6 Luna): failed matched=true priceKnown=true millis=900'
+    }
+
+    It 'runs the agent''s case only with its model, prints its pairs, fails when the request as built failed, and waits longer for it' {
+        { Get-LivePlan -Case 'agent' -Model '' } | Should -Throw '-Case agent needs -Model*'
+        @(Get-LivePlan -Case 'agent' -Model 'Claude Opus 5.5')[0].Models | Should -Be @('Claude Opus 5.5')
+        @(Get-LivePlan -Case '' -Model '').Case | Should -Not -Contain 'agent'
+
+        $refused = ConvertFrom-LiveAnswer 'case=agent outcome=ok asBuilt=bad-request asBuilt.type=invalid_request_error asBuilt.param=tool_choice toolChoiceAuto=ok credits=0.250 millis=9000'
+        Test-LivePassed $refused | Should -BeFalse
+        Format-LiveLine -Case 'agent' -Model 'Claude Opus 5.5' -Answer $refused |
+            Should -BeExactly 'agent (Claude Opus 5.5): failed asBuilt=bad-request asBuilt.type=invalid_request_error asBuilt.param=tool_choice toolChoiceAuto=ok credits=0.250 millis=9000'
+        Test-LivePassed (ConvertFrom-LiveAnswer 'case=agent outcome=ok asBuilt=ok toolChoiceAuto=bad-request credits=0.500 millis=9000') | Should -BeTrue
+        $standIn = ConvertFrom-LiveAnswer 'case=agent outcome=ok asBuilt=ok noAnthropicMarks=ok credits=0.000 millis=40 standin=on'
+        Test-LivePassed $standIn -StandIn | Should -BeTrue
+
+        Get-LiveTimeout -Case 'agent' -TimeoutSeconds 0 | Should -Be 900
+        Get-LiveTimeout -Case 'text' -TimeoutSeconds 0 | Should -Be 240
+        Get-LiveTimeout -Case 'agent' -TimeoutSeconds 60 | Should -Be 60
     }
 }

@@ -62,11 +62,9 @@ import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.Part
-import dev.kestrel.providers.chat.ReasoningLevel
 import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.http.ProviderException
-import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.safety.ActionKind
 import dev.kestrel.safety.Assessment
 import dev.kestrel.safety.Category
@@ -705,7 +703,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         while (true) {
             val role = escalation.role
             val current = escalation.current
-            val reasoning = if (role == ModelRole.VERSATILE) ReasoningLevel.LOW else null
+            val reasoning = Conversation.reasoning(role)
             val choice = choices.choice(current.id, reasoning)
             // A local Ollama model's history fits the window of the model that gets the request, also after a switch.
             conversation.budget = Conversation.budget(ports.model.model.localOllama, current.contextWindow)
