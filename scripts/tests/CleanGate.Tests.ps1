@@ -10,12 +10,14 @@ Describe 'The hosted clean gate' {
     It 'distinguishes a selected alarm label from a selected container and keeps only layout counts' {
         $tree = '<hierarchy><node package="com.google.android.deskclock" selected="true"><node package="com.google.android.deskclock" text="Alarm"/></node>' +
             '<node package="com.google.android.deskclock" text="8:50"/><node package="com.google.android.deskclock" text="AM"/>' +
-            '<node package="com.google.android.deskclock" content-desc="private fixture label"/></hierarchy>UI hierarchy dumped to: /dev/tty'
+            '<node package="com.google.android.deskclock" resource-id="com.google.android.deskclock:id/alarm_card" content-desc="Alarm private fixture label. Alarm is currently disabled"/></hierarchy>UI hierarchy dumped to: /dev/tty'
         $layout = Get-CleanClockLayout $tree
         $layout.SelectedAlarm | Should -Be 0
         $layout.SelectedAlarmContainer | Should -Be 1
         $layout.BareTimes | Should -Be 1
         $layout.MeridiemNodes | Should -Be 1
+        $layout.DisabledCards | Should -Be 1
+        $layout.ClockResourceIds | Should -Contain 'alarm_card'
         ($layout | ConvertTo-Json) | Should -Not -Match 'private fixture|8:50'
         { Get-CleanClockLayout '<hierarchy>' } | Should -Throw '*incomplete*'
     }

@@ -18,10 +18,14 @@ function Get-CleanClockLayout([string]$Dump) {
     if (-not $tree.Success) { throw 'Clock returned an incomplete UI hierarchy.' }
     $xml = [xml]$tree.Value
     $nodes = $xml.SelectNodes('//node[@package="com.google.android.deskclock"]')
-    $exact = @($nodes | Where-Object { $_.GetAttribute('text') -eq 'Alarm' -or $_.GetAttribute('content-desc') -eq 'Alarm' })
+    $exact = @($nodes | Where-Object { $_.GetAttribute('text') -match '^Alarms?$' -or $_.GetAttribute('content-desc') -match '^Alarms?$' })
     $texts = @($nodes | ForEach-Object { $_.GetAttribute('text').Trim() })
     [pscustomobject]@{
         ClockNodes = $nodes.Count
+        DisabledCards = @($nodes | Where-Object { $_.GetAttribute('content-desc') -match '\bAlarm is currently disabled\b' }).Count
+        ClockResourceIds = @($nodes | ForEach-Object {
+                if ($_.GetAttribute('resource-id') -cmatch '^com\.google\.android\.deskclock:id/([a-z0-9_]+)$') { $Matches[1] }
+            } | Sort-Object -Unique)
         PermissionNodes = $xml.SelectNodes('//node[contains(@package,"permissioncontroller")]').Count
         AlarmLabels = $exact.Count
         SelectedAlarm = @($exact | Where-Object { $_.GetAttribute('selected') -ceq 'true' }).Count
