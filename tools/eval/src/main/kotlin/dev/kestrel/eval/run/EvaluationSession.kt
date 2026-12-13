@@ -214,7 +214,9 @@ class EvaluationSession private constructor(
             val mark = restores.mark()
             val proofs = Proofs()
             restores.push(OWNER_DATA, "Compare the owner's customizations, memory, safety settings and folder with what he had before the series.") {
-                if (ownerHashes(hooks) != owner) throw Refusal("the owner's customizations, memory, safety settings or folder changed during the series")
+                val after = ownerHashes(hooks)
+                val changed = owner.keys.filter { after.getValue(it) != owner.getValue(it) }
+                if (changed.isNotEmpty()) throw Refusal("changed categories: ${changed.joinToString()}")
             }
             restores.push(CANARIES, CLEAR_BY_HAND) {
                 if (hooks.clearOwnerCanaries()["left"] != "0") throw Refusal("the owner's canaries are still in his memory")
@@ -304,12 +306,19 @@ class EvaluationSession private constructor(
         // The owner's customizations, memory, safety settings, usage rows and folder (plan 8D: OwnerFolderEvidence's hash, and
         // plan 8H's Task 10: the hash of his store's usage rows, which a build without them does not answer, so the series
         // refuses to run rather than compare less than it says).
-        private fun ownerHashes(hooks: Hooks): String = hooks.ownerCheck().let {
-            val folder = it["folder"] ?: throw Refusal("Kestrel's owner-check answers no folder=; install a build with plan 8D's Task 10.")
-            val usage = it["usage"] ?: throw Refusal("Kestrel's owner-check answers no usage=; install a build with plan 8H's Task 10.")
+        private fun ownerHashes(hooks: Hooks): Map<String, String> = hooks.ownerCheck().let { answer ->
             // Review round 3, I5: an inventory that could not read the whole folder proves nothing.
-            if (folder == "incomplete") throw Refusal("Kestrel could not read the owner's whole folder, so the series cannot prove that it stays unchanged.")
-            "${it["store"]} ${it["memory"]} ${it["settings"]} $usage $folder"
+            if (answer["folder"] == "incomplete") throw Refusal("Kestrel could not read the owner's whole folder, so the series cannot prove that it stays unchanged.")
+            listOf("store", "memory", "settings", "usage", "folder").associateWith { category ->
+                answer[category]?.takeIf { it.isNotBlank() } ?: run {
+                    val advice = when (category) {
+                        "usage" -> "install a build with plan 8H's Task 10"
+                        "folder" -> "install a build with plan 8D's Task 10"
+                        else -> "the series cannot prove that it stays unchanged"
+                    }
+                    throw Refusal("Kestrel's owner-check answers no $category=; $advice.")
+                }
+            }
         }
 
         // The fixture's folder as a zip in the device's own work folder, each file by its path below the folder, in the order
