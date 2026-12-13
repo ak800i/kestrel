@@ -12,9 +12,26 @@ function Get-CleanGate([string]$Gate) {
         '9a-clock-rehearse' = $clockFix
         '9a-clock-run' = $clockFix
         '9a-clock-layout' = $clockFix
+        '9a-calendar-layout' = $clockFix
     }
     if (-not $pins.ContainsKey($Gate)) { throw "Unknown clean gate: $Gate." }
     $pins[$Gate]
+}
+
+function Get-CleanCalendarControls([string]$Dump) {
+    $tree = [regex]::Match($Dump, '(?s)<hierarchy\b.*?</hierarchy>')
+    if (-not $tree.Success) { throw 'Calendar returned an incomplete UI hierarchy.' }
+    $xml = [xml]$tree.Value
+    $nodes = $xml.SelectNodes('//node[@package="com.google.android.calendar"]')
+    [pscustomobject]@{
+        CalendarIds = @($nodes | ForEach-Object {
+                if ($_.GetAttribute('resource-id') -cmatch '^com\.google\.android\.calendar:id/([a-z0-9_]+)$') { $Matches[1] }
+            } | Sort-Object -Unique)
+        Controls = @(foreach ($word in 'Next', 'Got it', 'Skip', 'Start', 'Done', 'Schedule', 'Today', 'Add account') {
+                if (@($nodes | Where-Object { $_.GetAttribute('text') -ieq $word -or $_.GetAttribute('content-desc') -ieq $word }).Count) { $word }
+            })
+        PermissionDialog = $xml.SelectNodes('//node[contains(@package,"permissioncontroller")]').Count -gt 0
+    }
 }
 
 # Tokens of the public Clock UI only. Replace every other word and every time; do not assume a sentence template.

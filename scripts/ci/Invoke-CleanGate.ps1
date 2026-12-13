@@ -108,6 +108,20 @@ try {
         Write-ClockSetupEvidence 'clock-factory.json'
         return
     }
+    if ($Gate -ceq '9a-calendar-layout') {
+        try {
+            foreach ($screen in 'launch', 'day') {
+                $intent = if ($screen -eq 'launch') { '-a android.intent.action.MAIN -c android.intent.category.LAUNCHER' }
+                    else { "-a android.intent.action.VIEW -d content://com.android.calendar/time/$([DateTimeOffset]::UtcNow.AddDays(1).ToUnixTimeMilliseconds())" }
+                $launch = Invoke-SettingsCommand -Serial $serial -Command "am start -W $intent -p com.google.android.calendar"
+                if (-not ($launch -match '^Status:\s*ok\s*$')) { throw 'Could not open Calendar.' }
+                $call = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty' -TimeoutSeconds 30
+                if (-not $call.Completed -or $call.ExitCode) { throw 'Could not read Calendar.' }
+                Get-CleanCalendarControls $call.Output | ConvertTo-Json | Set-Content (Join-Path $Evidence "calendar-$screen.json")
+            }
+        } finally { Invoke-SettingsCommand -Serial $serial -Command 'input keyevent KEYCODE_HOME' | Out-Null }
+        return
+    }
     $installCode = Invoke-WatchedRun -Script (Join-Path $scripts 'install.ps1') -Parameters @{ Serial = $serial } -Serial $serial
     if ($installCode -ne 0) { throw "The watched install failed with exit $installCode." }
     $apk = Join-Path $root 'app/build/outputs/apk/debug/app-debug.apk'

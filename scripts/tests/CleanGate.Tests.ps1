@@ -12,6 +12,13 @@ Describe 'The hosted clean gate' {
         Get-CleanGate '9a-datatools-reviewed' | Should -Not -BeExactly (Get-CleanGate '9a-datatools')
     }
 
+    It 'collects only static Calendar controls, never labels, dates, event titles or other apps' {
+        $layout = Get-CleanCalendarControls '<hierarchy><node package="com.google.android.calendar" resource-id="com.google.android.calendar:id/oobe_next" text="private one"/><node package="other" resource-id="other:id/private_two" content-desc="private three"/></hierarchy>'
+        $layout.CalendarIds | Should -Contain 'oobe_next'
+        ($layout | ConvertTo-Json) | Should -Not -Match 'private'
+        { Get-CleanCalendarControls 'incomplete' } | Should -Throw '*hierarchy*'
+    }
+
     It 'rehearses and runs the corrected payload without moving either historical pin' {
         $fixed = Get-CleanGate '9a-clock-rehearse'
         $fixed | Should -Match '^[a-f0-9]{40}$'
