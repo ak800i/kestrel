@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
+Assert-DeviceHost -Operation 'scripts/cold-boot.ps1'
 Use-KestrelToolchain
 if (-not $Gpu) { $Gpu = $KestrelEmulatorGpu }
 Invoke-KestrelColdBoot -Serial $Serial -Gpu $Gpu

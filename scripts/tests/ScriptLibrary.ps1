@@ -27,13 +27,21 @@ function New-TestScriptLauncher([string]$Path, [string]$Script) {
     }
 }
 
-# Makes the copy of the library in <Root>\scripts\lib read this computer's room for a Gradle run from files of <Root>
-# instead (Wait-GradleMemory, before every Gradle run of Invoke-RepositoryGradle), so that a test of a whole script never
-# waits for, or depends on, the emulators and the memory of the computer that runs it: the emulators that
-# fake-emulators.txt names (none without it), the available memory and the commit headroom in MB of fake-memory.txt's two
-# lines, and the memory and the commit in MB of the resident daemons that the run reuses from fake-gradle-room.txt's two
-# lines (none without it). The guard waits no time.
+# Makes the copy of the library in <Root>\scripts\lib count as a device host (Test-DeviceHost), on every host, for a test
+# that runs a device script against fakes of its devices, such as the fake adb. The host's own readings stay real, so
+# such a test fakes those that its script reads (Set-FakeHostRoom).
+function Set-FakeDeviceHost([string]$Root) {
+    Add-Content -LiteralPath (Join-Path $Root 'scripts\lib\Host.ps1') -Value 'function Test-DeviceHost { $true }'
+}
+
+# Makes the copy of the library in <Root>\scripts\lib a device host (Set-FakeDeviceHost) that reads this computer's room
+# for a Gradle run from files of <Root> instead (Wait-GradleMemory, before every Gradle run of Invoke-RepositoryGradle),
+# so that a test of a whole script never waits for, or depends on, the emulators and the memory of the computer that runs
+# it: the emulators that fake-emulators.txt names (none without it), the available memory and the commit headroom in MB
+# of fake-memory.txt's two lines, and the memory and the commit in MB of the resident daemons that the run reuses from
+# fake-gradle-room.txt's two lines (none without it). The guard waits no time.
 function Set-FakeHostRoom([string]$Root) {
+    Set-FakeDeviceHost -Root $Root
     Add-Content -LiteralPath (Join-Path $Root 'scripts\lib\EmulatorCapacity.ps1') -Value @(
         'function Get-RunningEmulatorAvds { $file = Join-Path $PSScriptRoot ''..\..\fake-emulators.txt''; if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file } }'
         'function Read-HostMemory { $lines = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot ''..\..\fake-memory.txt'')); [pscustomobject]@{ AvailableMB = [int]$lines[0]; CommitLimitMB = 73000; CommitHeadroomMB = [int]$lines[1] } }'

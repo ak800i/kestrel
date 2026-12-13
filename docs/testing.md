@@ -72,11 +72,19 @@ emulator would not validate the timing or safety of the device suites.
 
 The remaining Windows mechanisms are the watchdog's job objects, console-only owner
 output, WMI-detached emulator starts, CIM process/listener readings and measured
-Windows capacity counters. The Linux entry points for those lifecycle operations
-refuse explicitly; they do not bypass the watchdog, assume free capacity, or substitute
-an ordinary child process for a detached emulator. Windows named-mutex contention,
-release and abandonment are also exercised by the portable test harness on Linux,
-but that alone does not prove an entire device run safe.
+Windows capacity counters. So the scripts reach emulators and devices only from a device host, which one function
+decides: `Test-DeviceHost` in `scripts\lib\Host.ps1`, today Windows alone. On any other host every device script refuses
+at its entry with one message, `Assert-DeviceHost`, before it reads the toolchain or a device: each short device script
+(`Get-ShortDeviceScripts`) right before `Use-KestrelToolchain`, and each long one in the first line of its watched run
+(`Invoke-WatchedRun`). The native readings and starts behind them (`Read-HostMemory`, `Read-HostCapacity`,
+`Get-RunningEmulatorAvds`, `Start-WatchedRun` and `Start-DetachedProcess`) refuse in the same words, so no part of the
+lifecycle bypasses the watchdog, assumes free capacity, or substitutes an ordinary child process for a detached
+emulator. Two things stay usable there because they reach no device: `scripts\hook.ps1 ... -PrintCall`, which only
+prints the hook's call, and `scripts\gradle.ps1`, whose guard waits for room beside emulators only on a device host, and
+which still refuses every device task by itself. Windows named-mutex contention, release and abandonment are also
+exercised by the portable test harness on Linux, but that alone does not prove an entire device run safe. The tests of
+a whole device script run it from a copy of the library that counts as a device host (`Set-FakeDeviceHost` in
+`scripts\tests\ScriptLibrary.ps1`), against fakes of its devices and of the host's room.
 
 The device port is planned in [the cloud device suites plan](superpowers/plans/2026-12-12-cloud-device-suites.md): a
 dispatch-only workflow on a GitHub-hosted `ubuntu-24.04` runner, which has `/dev/kvm` once a udev rule opens it, with the

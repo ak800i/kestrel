@@ -742,7 +742,7 @@ $ProcessCreateFailures = @{ 2 = 'access denied'; 3 = 'insufficient privilege'; 8
 # start it, or when it ended before its process could be opened, as a program that fails at once can.
 function Start-DetachedProcess([string]$FilePath, [string[]]$ArgumentList = @(),
     [ValidateSet('Normal', 'Minimized', 'Hidden')][string]$WindowStyle = 'Normal') {
-    Assert-WindowsDeviceHost -Operation 'Starting a detached emulator'
+    Assert-DeviceHost -Operation 'Starting a detached emulator'
     $showWindow = @{ Hidden = 0; Normal = 1; Minimized = 2 }[$WindowStyle]
     $environment = [string[]]@([Environment]::GetEnvironmentVariables().GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
     # 0x10 is CREATE_NEW_CONSOLE.

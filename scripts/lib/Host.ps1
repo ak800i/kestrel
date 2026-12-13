@@ -43,8 +43,16 @@ function Get-KestrelToolchain {
     [pscustomobject]@{ AndroidHome = $sdk }
 }
 
-function Assert-WindowsDeviceHost([string]$Operation) {
-    if (-not (Test-KestrelWindows)) {
-        throw "${Operation}: Linux device execution is not supported until the capacity checks and watchdog lifecycle are ported and verified on a KVM runner. Use the Windows device scripts (docs/testing.md)."
+# Whether this host runs the scripts' devices: their emulators, the test devices on adb and the watchdog of their runs.
+# It is the one rule of the device boundary, which every device script's entry and every native device operation asks
+# (Assert-DeviceHost): Windows only, until the emulator lifecycle, the capacity checks and the watchdog are ported to
+# Linux and verified on a KVM runner, which then opens the boundary here (docs/testing.md, "Linux and cloud device runs").
+function Test-DeviceHost { Test-KestrelWindows }
+
+# Refuses $Operation, a device script ('scripts/<name>.ps1') or a native device operation, on a host that runs no device
+# (Test-DeviceHost), before it reads the toolchain, starts a process or reaches a device.
+function Assert-DeviceHost([string]$Operation) {
+    if (-not (Test-DeviceHost)) {
+        throw "$Operation runs only on a device host, and this host is not one: the scripts reach emulators and devices only from Windows, until their emulator lifecycle, capacity checks and watchdog are ported to Linux and verified on a KVM runner (docs/testing.md, `"Linux and cloud device runs`")."
     }
 }

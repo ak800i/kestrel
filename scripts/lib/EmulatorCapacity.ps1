@@ -94,7 +94,7 @@ function Wait-EmulatorStartLock([System.Threading.Mutex]$Mutex, [string]$AvdName
 # of Windows. The one reading of the memory for the room of an emulator (Read-HostCapacity) and of a Gradle run
 # (Wait-GradleMemory).
 function Read-HostMemory {
-    Assert-WindowsDeviceHost -Operation 'Reading emulator capacity'
+    Assert-DeviceHost -Operation 'Reading emulator capacity'
     $memory = Get-CimInstance Win32_PerfRawData_PerfOS_Memory
     [pscustomobject]@{
         AvailableMB = [int]([double]$memory.AvailableBytes / 1MB)
@@ -106,7 +106,7 @@ function Read-HostMemory {
 # Reads this computer's room: its memory (Read-HostMemory) and the busy share of all CPUs over $Seconds
 # (CpuBusyPercent), from the raw processor counters of _Total, which read the same in every language of Windows.
 function Read-HostCapacity([int]$Seconds = $EmulatorCapacitySampleSeconds) {
-    Assert-WindowsDeviceHost -Operation 'Reading emulator capacity'
+    Assert-DeviceHost -Operation 'Reading emulator capacity'
     $first = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
     Start-Sleep -Seconds $Seconds
     $last = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
@@ -160,14 +160,9 @@ function Get-EmulatorCapacityProblems($Reading, [int]$RamMB) {
 }
 
 # The AVDs of the emulators that run now, by their qemu processes' -avd option; one that started without it counts as
-# 'an emulator'.
+# 'an emulator'. It reads them only on a device host (Assert-DeviceHost).
 function Get-RunningEmulatorAvds {
-    if (-not (Test-KestrelWindows)) {
-        # A Linux build must still enter the capacity guard beside two emulators. Device execution and its
-        # capacity reading remain unsupported there, so that guard refuses rather than assuming room.
-        Get-Process | Where-Object { $_.ProcessName -like 'qemu-system*' } | ForEach-Object { $_.ProcessName }
-        return
-    }
+    Assert-DeviceHost -Operation 'Reading the running emulators'
     foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name LIKE 'qemu-system%'")) {
         $name = ConvertFrom-EmulatorOptionCommandLine "$($process.CommandLine)" 'avd'
         if ($name) { $name } else { 'an emulator' }
@@ -388,8 +383,10 @@ $GradleRunLockSliceSeconds = 30
 # daemon takes a build cannot be read without starting Gradle apart from its output. It waits for the lock at most
 # $GradleMemoryWaitMinutes, and the wait for the room shares that deadline (Wait-GradleMemory); it throws when the lock
 # stays taken until then. A full connected run, such as :app's of about 30 minutes, holds the lock about as long as that,
-# so a run queued behind one is refused, and its message says so.
+# so a run queued behind one is refused, and its message says so. On a host that runs no device (Test-DeviceHost), where
+# the scripts start no emulator, it runs $Run at once.
 function Invoke-GradleRunGuard([scriptblock]$Run) {
+    if (-not (Test-DeviceHost)) { return (& $Run) }
     $deadline = (Get-GradleWaitClock).AddMinutes($GradleMemoryWaitMinutes)
     $running = @(Get-RunningEmulatorAvds)
     if ($running.Count -lt 2) { return (& $Run) }

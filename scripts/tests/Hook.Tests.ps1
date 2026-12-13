@@ -481,7 +481,14 @@ Describe 'hook.ps1' {
 Describe 'hook.ps1 on a clean AVD' {
     BeforeAll {
         . "$PSScriptRoot\FakeProgram.ps1"
+        . "$PSScriptRoot\ScriptLibrary.ps1"
         . "$PSScriptRoot/../lib/Host.ps1"
+        # hook.ps1 reaches the fake device only on a device host, so it runs from a copy of the scripts that is one.
+        $root = Join-Path $TestDrive 'repository'
+        Copy-ScriptLibrary -Root $root -Library 'HookCall.ps1', 'DeviceGuard.ps1', 'Session.ps1'
+        Set-FakeDeviceHost -Root $root
+        $hook = Join-Path $root 'scripts\hook.ps1'
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\hook.ps1') -Destination $hook
         # hook.ps1 runs in its own pwsh, so the fake adb stands where Get-Adb looks: in the SDK of ANDROID_HOME.
         $sdk = Join-Path $TestDrive 'sdk'
         New-Item -ItemType Directory -Path (Join-Path $sdk 'platform-tools') | Out-Null
@@ -515,7 +522,6 @@ Describe 'hook.ps1 on a clean AVD' {
         @{ Name = 'a task with -Live'; Arguments = @('voice', '-Send', 'heard', '-Text', 'Kestrel, open the clock.', '-Tag', 'k', '-Live') }
         @{ Name = 'agent-live -On true'; Arguments = @('agent-live', '-On', 'true') }
     ) {
-        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'
 
         $output = (& pwsh -NoProfile -File $hookRunner $hook -Serial emulator-5560 @Arguments 2>&1) -join "`n"
@@ -530,7 +536,6 @@ Describe 'hook.ps1 on a clean AVD' {
         @{ Name = 'typing'; Arguments = @('type', '-Text', 'hello'); Method = 'TYPE' }
         @{ Name = 'customization-eval -Do owner-store-state'; Arguments = @('customization-eval', '-Do', 'owner-store-state'); Method = 'CUSTOMIZATION_EVAL' }
     ) {
-        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $state = [IO.File]::ReadAllText($device) | ConvertFrom-Json
         $state.accounts = 1
         [IO.File]::WriteAllText($device, (ConvertTo-Json -Depth 3 -InputObject $state))
@@ -550,7 +555,6 @@ Describe 'hook.ps1 on a clean AVD' {
         @{ Name = 'provider-standin'; Arguments = @('provider-standin'); Method = 'PROVIDER_STANDIN' }
         @{ Name = 'customization-eval -Do owner-check'; Arguments = @('customization-eval', '-Do', 'owner-check'); Method = 'CUSTOMIZATION_EVAL' }
     ) {
-        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $state = [IO.File]::ReadAllText($device) | ConvertFrom-Json
         $state.accounts = 1
         [IO.File]::WriteAllText($device, (ConvertTo-Json -Depth 3 -InputObject $state))

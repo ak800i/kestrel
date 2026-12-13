@@ -15,6 +15,7 @@ if ([bool]$Save -eq [bool]$Restore) { throw 'accessibility-settings.ps1 needs ex
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
+Assert-DeviceHost -Operation 'scripts/accessibility-settings.ps1'
 Use-KestrelToolchain
 # The accessibility settings are no owner's data, so this runs on every test AVD (docs\testing.md, the test AVDs).
 Assert-TestDevice -Serial $Serial -Needs clean

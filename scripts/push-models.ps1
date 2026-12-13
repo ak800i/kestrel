@@ -35,7 +35,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Serial,
     # Outside the repository, so that git clean keeps it and every clone shares it.
-    [string]$Cache = (Join-Path $env:LOCALAPPDATA 'Kestrel\models'),
+    [string]$Cache = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Kestrel\models'),
     # Also the optional Kokoro voice.
     [switch]$Kokoro,
     # Only for the owner's decision to start daily use on the Galaxy S23+.
@@ -46,6 +46,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Models.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
+Assert-DeviceHost -Operation 'scripts/push-models.ps1'
 Use-KestrelToolchain
 # The models hold nothing of the owner's, so they go onto every test AVD (docs\testing.md, the test AVDs).
 Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone -Needs clean
