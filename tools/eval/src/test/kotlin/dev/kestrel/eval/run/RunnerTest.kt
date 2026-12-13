@@ -57,10 +57,11 @@ class RunnerTest {
         restores: Restores = run.restores,
         conversations: ConversationGuard = ConversationGuard(run.hooks, run.clock),
         gate: SeriesGate = SeriesGate.OPEN,
+        observeRequests: (Int, RunLedger) -> Unit = { _, _ -> },
     ) = Runner(
         run.device, run.hooks, restores, run.clock, run.console, run.scope.config, run.scope.work, writer, RunOptions(live),
         { listening() }, conversations, { lease() }, run.accessibility, ErrorEvidence(run.device, run.scope.work, run.clock), Markers(Random(1)),
-        { "t${++tagNumber}" }, gate,
+        { "t${++tagNumber}" }, gate, observeRequests = observeRequests,
     )
 
     private fun task(
@@ -223,6 +224,15 @@ class RunnerTest {
         runner().run(task(), DryScripts("[]"), 1, "maple heron")
 
         assertTrue(run.adb.commands.toString(), run.adb.commands.none { it.startsWith("logcat") })
+    }
+
+    @Test
+    fun anIncompleteRequestSampleCannotPassTheRunOrSkipItsCleanup() {
+        run.adb.hook("AGENT_TASK") { done }
+        val runner = runner(observeRequests = { _, _ -> throw Refusal("incomplete sample") })
+        assertThrows(Refusal::class.java) { runner.run(task(), DryScripts("[]"), 1, "maple heron") }
+        assertTrue(run.adb.hookCalls("CONVERSATION_CONTROL").any { it["do"] == "delete-typed" })
+        assertTrue(run.console.lines.any { "result=fail " in it && "reason=stopped" in it })
     }
 
     // One rule for every stop (plan 7G): a run's restore stops only the goal of the hooks' own conversation. When the

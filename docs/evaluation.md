@@ -27,6 +27,8 @@ Every run uses an evaluation session of its own (design spec, section 22.9.1), w
 
 For a series-integrity investigation only, set `KESTREL_TRACE_CLEAN_INTEGRITY=1` for the evaluation process on the **clean twin**. Leave it unset for normal runs. The trace compares the armed canary state with the original five categories, then samples after opening the session, before each run and on both sides of session close. Those samples compare with the armed state; the final sample compares with the original baseline after clearing canaries. Lines contain only phase, reference and changed category names, never digests or values. A failed sample cannot skip cleanup or the final integrity refusal. The trace is refused on an owner AVD or phone.
 
+After a run that sent a command returns its verdict, `integrity-requests` records the increase in the app-wide request scan since the run began, the requests in its tagged conversations, and how many of those conversations an owner input reached. It reads the ledger between two scan counts, before cleanup deletes the conversations, followed by an `after-run` category check. `sample=moving` means a model call arrived during the read; only a stable pair can be compared. A difference is not proof of an owner command or a particular writer. An unreadable ledger is not zero: the run stops, and the normal restores and final comparison still run.
+
 ## Sub-project 8's live series
 
 Plan 8I runs sub-project 8's evaluation live on kestrel-api37 (design spec, sections 22.9 and 19.1), each series through the watchdog, which stops a stalled run with exit code 20 and an evidence file (a stalled series is never run again before its cause is found), and each inside `Use-KestrelForEval`:

@@ -76,6 +76,7 @@ class Runner(
     private val gate: SeriesGate = SeriesGate.OPEN,
     /** The fixture of the runs' evaluation session (main spec 22.9.2), whose checks a task adds to its own ([Task.checksFor]; plan 8I, Task 5). */
     private val fixture: String = EvaluationSession.NONE,
+    private val observeRequests: (Int, RunLedger) -> Unit = { _, _ -> },
 ) {
     private val calls = CallGuard(device, console, clock)
     private val scripts = ScriptInstaller(device, hooks, work)
@@ -175,7 +176,9 @@ class Runner(
         var since: Long? = null
         try {
             since = evidence.mark()
-            judged = attempt(task, poison, scripts, number, scope, state)
+            judged = attempt(task, poison, scripts, number, scope, state).also {
+                if (state.commands.any { command -> command.sent }) observeRequests(number, scope.ledger)
+            }
         } catch (e: Throwable) {
             error = e
         }
