@@ -29,7 +29,8 @@ function Get-CleanCalendarFront([string[]]$Activities) {
         if ($line -match '\btopResumedActivity=ActivityRecord\{\S+ u\d+ ([\w.]+)/([\w.$]+)') {
             if ($Matches[1] -ceq 'com.google.android.gms') {
                 if ($Matches[2] -cin '.auth.uiflows.addaccount.AccountIntroActivity', 'com.google.android.gms.auth.uiflows.addaccount.AccountIntroActivity') { return 'google-account' }
-                return 'google-services'
+                if ($Matches[2] -cin '.auth.uiflows.minutemaid.MinuteMaidActivity', 'com.google.android.gms.auth.uiflows.minutemaid.MinuteMaidActivity') { return 'google-account-web' }
+                return "google-services:$($Matches[2])"
             }
             if ($Matches[1] -ceq 'com.google.android.calendar') { return 'calendar' }
             if ($Matches[1] -ceq 'com.google.android.apps.nexuslauncher') { return 'home' }
@@ -37,6 +38,10 @@ function Get-CleanCalendarFront([string[]]$Activities) {
         }
     }
     'unknown'
+}
+
+function Test-CleanCalendarBack([string]$Front, [string[]]$Sent) {
+    $Front -cin 'google-account', 'google-account-web' -and $Sent -cnotcontains $Front
 }
 
 function Assert-CleanIntegrityControl([string[]]$Lines, [string[]]$Details, [string[]]$Trace, [int]$Code) {

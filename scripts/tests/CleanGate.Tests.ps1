@@ -35,6 +35,20 @@ Describe 'The hosted clean gate' {
         Get-CleanGate '9a-calendar-decline' | Should -BeExactly (Get-CleanGate '9a-calendar-calibration')
     }
 
+    It 'recognizes the second observed account screen, but never credits two backs on the same screen' {
+        $web = 'topResumedActivity=ActivityRecord{abc u0 com.google.android.gms/.auth.uiflows.minutemaid.MinuteMaidActivity t13}'
+        $front = Get-CleanCalendarFront @($web)
+        $front | Should -BeExactly 'google-account-web'
+        Test-CleanCalendarBack $front @() | Should -BeTrue
+        Test-CleanCalendarBack 'google-account' @($front) | Should -BeTrue
+        Test-CleanCalendarBack $front @($front) | Should -BeFalse
+        Test-CleanCalendarBack 'google-services' @() | Should -BeFalse
+        Test-CleanCalendarBack 'calendar' @() | Should -BeFalse
+        $other = Get-CleanCalendarFront @($web.Replace('.auth.uiflows.minutemaid.MinuteMaidActivity', '.UnknownActivity') + ' private text')
+        $other | Should -BeExactly 'google-services:.UnknownActivity'
+        Test-CleanCalendarBack $other @() | Should -BeFalse
+    }
+
     It 'rehearses and runs the corrected payload without moving either historical pin' {
         $fixed = Get-CleanGate '9a-clock-rehearse'
         $fixed | Should -Match '^[a-f0-9]{40}$'

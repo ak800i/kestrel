@@ -40,15 +40,22 @@ function Invoke-CalendarDeclineProbe {
         $deadline = (Get-Date).AddSeconds(20)
         do {
             $front = Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities')
-            if ($front -ceq 'google-account') { break }
+            if (Test-CleanCalendarBack $front @()) { break }
             Start-Sleep -Seconds 1
         } while ((Get-Date) -lt $deadline)
         "before=$front" | Set-Content $record
-        if ($front -cne 'google-account') { throw 'The recorded account introduction was not in front; no Back was sent.' }
-        # Back is not idempotent. Never replay it on the next activity after a lost adb answer.
+        if (-not (Test-CleanCalendarBack $front @())) { throw 'Neither recorded account screen was in front; no Back was sent.' }
+        # Back is not idempotent. Never replay it after a lost adb answer or twice on the same activity.
         $back = Format-TestDeviceCommand -Serial $serial -Command 'input keyevent KEYCODE_BACK && echo sent'
-        $sent = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'shell', $back -TimeoutSeconds 10
-        if (-not $sent.Completed -or $sent.ExitCode -ne 0 -or $sent.Output.Trim() -cne 'sent') { throw 'Could not confirm cancellation of the account introduction.' }
+        $seen = @()
+        while (Test-CleanCalendarBack $front $seen) {
+            $seen += $front
+            $sent = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'shell', $back -TimeoutSeconds 10
+            if (-not $sent.Completed -or $sent.ExitCode -ne 0 -or $sent.Output.Trim() -cne 'sent') { throw 'Could not confirm cancellation of the account screen.' }
+            Start-Sleep -Seconds 2
+            $front = Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities')
+            "afterBack=$front" | Add-Content $record
+        }
         foreach ($phase in 'returned', 'settled') {
             Start-Sleep -Seconds 3
             $front = Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities')
