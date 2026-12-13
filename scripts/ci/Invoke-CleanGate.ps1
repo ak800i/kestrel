@@ -45,8 +45,7 @@ function Invoke-CalendarDeclineProbe {
         } while ((Get-Date) -lt $deadline)
         "before=$front" | Set-Content $record
         if ($front -cne 'calendar' -and -not (Test-CleanCalendarBack $front @())) { throw 'Neither Calendar nor a recorded account screen was in front; no Back was sent.' }
-        # Back is not idempotent. Never replay it after a lost adb answer or twice on the same activity.
-        $back = Format-TestDeviceCommand -Serial $serial -Command 'input keyevent KEYCODE_BACK && echo sent'
+        # A navigation input is not idempotent. Never replay it after a lost answer or twice on the same activity.
         $seen = @()
         while (Test-CleanCalendarBack $front $seen) {
             $seen += $front
@@ -62,11 +61,20 @@ function Invoke-CalendarDeclineProbe {
                 Start-Sleep -Seconds 1
             } while ((Get-Date) -lt $deadline)
             if ($current -cne $front) { $front = $current; continue }
-            $sent = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'shell', $back -TimeoutSeconds 10
+            $inputCommand = 'input keyevent KEYCODE_BACK'
+            $action = 'Back'
+            if ($front -ceq 'google-account-web' -and $options.Options -ccontains 'Skip') {
+                $skip = Get-CleanCalendarSkip $call.Output $front
+                if (-not $skip) { throw 'Skip was labelled but not uniquely actionable on the sign-in page; no input was sent.' }
+                $inputCommand = "input tap $($skip.X) $($skip.Y)"
+                $action = 'Skip'
+            }
+            $guarded = Format-TestDeviceCommand -Serial $serial -Command "$inputCommand && echo sent"
+            $sent = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'shell', $guarded -TimeoutSeconds 10
             if (-not $sent.Completed -or $sent.ExitCode -ne 0 -or $sent.Output.Trim() -cne 'sent') { throw 'Could not confirm cancellation of the account screen.' }
             Start-Sleep -Seconds 2
             $front = Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities')
-            "afterBack=$front" | Add-Content $record
+            "after$action=$front" | Add-Content $record
         }
         foreach ($phase in 'returned', 'settled') {
             Start-Sleep -Seconds 3

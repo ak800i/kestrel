@@ -84,6 +84,24 @@ function Get-CleanCalendarExitOptions([string]$Dump, [ValidateSet('com.google.an
     }
 }
 
+function Get-CleanCalendarSkip([string]$Dump, [string]$Front) {
+    if ($Front -cne 'google-account-web') { return }
+    $tree = Read-CleanCalendarTree $Dump
+    $nodes = $tree.SelectNodes('//node[@package="com.google.android.gms"]')
+    if (-not @(Get-CleanControlWords $nodes @('Sign in', 'Email or phone')).Count) { return }
+    $labels = @($nodes | Where-Object { $_.GetAttribute('text') -ceq 'Skip' -or $_.GetAttribute('content-desc') -ceq 'Skip' })
+    if ($labels.Count -ne 1) { return }
+    $node = $labels[0]
+    $target = $node.SelectSingleNode('ancestor-or-self::node[@clickable="true"][1]')
+    if (-not $target -or $target.GetAttribute('package') -cne 'com.google.android.gms' -or $target.GetAttribute('enabled') -cne 'true' -or
+        $node.GetAttribute('enabled') -cne 'true' -or $node.GetAttribute('visible-to-user') -ceq 'false' -or
+        $target.SelectNodes('descendant-or-self::node[(@text!="" and @text!="Skip") or (@content-desc!="" and @content-desc!="Skip")]').Count) { return }
+    if ($node.GetAttribute('bounds') -cnotmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') { return }
+    $left, $top, $right, $bottom = [int]$Matches[1], [int]$Matches[2], [int]$Matches[3], [int]$Matches[4]
+    if ($right -le $left -or $bottom -le $top) { return }
+    [pscustomobject]@{ X = [int][math]::Floor(($left + $right) / 2); Y = [int][math]::Floor(($top + $bottom) / 2) }
+}
+
 function Get-CleanCalendarControls([string]$Dump) {
     $xml = Read-CleanCalendarTree $Dump
     $nodes = $xml.SelectNodes('//node[@package="com.google.android.calendar"]')

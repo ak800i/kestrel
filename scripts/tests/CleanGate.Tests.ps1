@@ -60,6 +60,20 @@ Describe 'The hosted clean gate' {
         { Get-CleanCalendarExitOptions '<incomplete>' 'com.google.android.gms' } | Should -Throw '*hierarchy*'
     }
 
+    It 'only selects one enabled exact Skip control on the measured account web prompt' {
+        $p = 'com.google.android.gms'
+        $skip = "<node package='$p' clickable='true' enabled='true' text='Skip' bounds='[20,40][80,60]'/>"
+        $next = "<node package='$p' text='Sign in'/>"
+        $tree = "<hierarchy>$next$skip</hierarchy>"
+        $tap = Get-CleanCalendarSkip $tree 'google-account-web'
+        "$($tap.X),$($tap.Y)" | Should -BeExactly '50,50'
+        foreach ($other in $tree.Replace('Skip', 'Next'), $tree.Replace($skip, "$skip$skip"), $tree.Replace("enabled='true'", "enabled='false'"),
+            $tree.Replace($next, ''), $tree.Replace($p, 'other'), $tree.Replace('80,60', '0,0')) {
+            Get-CleanCalendarSkip $other 'google-account-web' | Should -BeNullOrEmpty
+        }
+        Get-CleanCalendarSkip $tree 'google-services' | Should -BeNullOrEmpty
+    }
+
     It 'rehearses and runs the corrected payload without moving either historical pin' {
         $fixed = Get-CleanGate '9a-clock-rehearse'
         $fixed | Should -Match '^[a-f0-9]{40}$'
