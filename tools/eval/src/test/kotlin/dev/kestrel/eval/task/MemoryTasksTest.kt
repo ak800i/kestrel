@@ -74,10 +74,11 @@ class MemoryTasksTest {
             assertTrue(meeting.title, required.any { "${meeting.reminder} minutes" in it })
         }
         for (alarm in reminded.filter { it in setAlarms() }) assertTrue("$alarm", required.any { "${alarm.hour % 12}:%02d".format(alarm.minute) in it })
-        assertEquals(listOf(10 to 45, 15 to 55), unfilled.filter { it["tool"]!!.jsonPrimitive.content == "set_alarm" }.map { call ->
+        val alarmsSet = unfilled.filter { it["tool"]!!.jsonPrimitive.content == "set_alarm" }.map { call ->
             val arguments = call["arguments"]!!.jsonObject
             arguments["hour"]!!.jsonPrimitive.content.toInt() to arguments["minute"]!!.jsonPrimitive.content.toInt()
-        })
+        }
+        assertEquals(listOf(10 to 45, 15 to 55), alarmsSet)
     }
 
     @Test

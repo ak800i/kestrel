@@ -59,6 +59,7 @@ class DocumentsPicker(private val device: Device, private val clock: Clock) {
         private val POLL = 500.milliseconds
         private val BACK_WAIT = 2.seconds
         private const val MAX_BACKS = 8
+
         /** The centre of [step]'s button on [screen], or null when the screen does not show it. */
         fun centre(screen: UiDump, step: Step): Pair<Int, Int>? = button(screen, step)?.bounds?.centre
 
