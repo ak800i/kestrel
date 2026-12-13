@@ -55,6 +55,29 @@ class ResumeTest {
     // Recheck M of plan 8I's Task 2: the warning of a known gap's cap comes from the plan that the series runs, its folder's on
     // --resume: a folder without the known gap gets none, whatever the device's whole suite holds, and one whose runs left
     // hold it gets it once.
+    // Plan 9A: a resumed series names its folder's tasks, so what it needs of an AVD comes from them (Session.needs): a
+    // multi-turn series of meetings-alarms without a model goes on on the clean AVD that began it, and one that also holds a
+    // task that needs the owner's data is refused there before any run.
+    @Test
+    fun aResumedSeriesNeedsWhatItsFoldersTasksNeed() {
+        fake.useCleanAvd()
+        val refused = "Refusing emulator-5554 (kestrel-api37b): this command needs the owner's AVD kestrel-api37"
+        val owners = Catalogue.multiTurn(DeviceKind.EMULATOR, live = false).first { it.name != "meetings-alarms" }.name
+        fun stopped(name: String, tasks: List<String>) = folder(
+            name, SuiteCall("kestrel-api37b", live = false, runs = 2, tasks = tasks, plan = planOf(tasks, 2), commit = commit, multiTurn = true),
+            "2026-11-24 10:00:00\tsuite\tmeetings-alarms on kestrel-api37b, 2 runs", line("meetings-alarms", 1),
+        )
+
+        fake.cli("suite", "--device", "emulator-5554", "--multi-turn", "--resume", stopped("kestrel-api37b-multi-turn-20261124-100000", listOf("meetings-alarms")).toString())
+        assertTrue(fake.output, !fake.output.contains(refused))
+        assertEquals(fake.output, listOf("task=meetings-alarms run=2"), runLines().map { it.substringBefore(" result=") })
+
+        val mixed = stopped("kestrel-api37b-multi-turn-20261124-110000", listOf("meetings-alarms", owners))
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--multi-turn", "--resume", mixed.toString()))
+        assertTrue(fake.output, fake.output.contains(refused))
+        assertEquals(1, runLines().size)
+    }
+
     @Test
     fun aResumeWarnsOfTheKnownGapsOfItsFoldersPlanOnly() {
         val warning = "WARNING: Task stand-in-messenger-photos is a known gap of v1, for v1.1: it runs once."

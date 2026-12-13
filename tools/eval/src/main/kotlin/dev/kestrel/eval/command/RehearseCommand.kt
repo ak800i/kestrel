@@ -25,7 +25,8 @@ import dev.kestrel.eval.task.Task
  */
 class RehearseCommand(private val environment: Environment, private val command: Command.Rehearse) {
     fun execute(): Int {
-        val session = Session(environment, command.device)
+        val named = command.tasks?.let { names -> Catalogue.ALL.filter { it.name in names } } ?: Catalogue.ALL
+        val session = Session(environment, command.device, Session.needs(live = false, named))
         val kind = session.device.kind
         val tasks = Catalogue.ALL.filter { kind in it.devices }
         val unknown = command.tasks.orEmpty().filter { name -> tasks.none { it.name == name } }

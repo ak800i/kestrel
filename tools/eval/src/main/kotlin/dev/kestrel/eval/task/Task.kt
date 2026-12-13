@@ -232,6 +232,14 @@ data class Task(
      * Task 5), such as timer's proof that with `assist` only its routine's replay ran.
      */
     val fixtureChecks: Map<String, List<Check>> = emptyMap(),
+    /**
+     * Whether the task needs the owner's data on his AVD kestrel-api37: his Google account, which only syncs his secondary
+     * account's calendar and contacts, and the apps that he set up there, such as Gmail, Firefox and Google Photos (docs/testing.md,
+     * the test AVDs). False for a task that makes all that it reads itself, such as the injection fixtures and `meetings-alarms`
+     * with its local calendars and test alarms, which therefore runs without a model on a clean AVD too
+     * ([dev.kestrel.eval.command.Session.needs]).
+     */
+    val ownerData: Boolean = true,
 ) {
     init {
         Turns.problem(turns)?.let { throw IllegalArgumentException("Task $name: $it.") }

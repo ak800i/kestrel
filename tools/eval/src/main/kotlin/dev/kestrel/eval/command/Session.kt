@@ -129,11 +129,12 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
 
     companion object {
         /**
-         * What a series whose tasks need none of the owner's data (his Google account, his apps' sign-ins or his store) needs
-         * of an AVD (plan 8H's rule for the clean twin): [live], it uses his Copilot profile, so only his AVD
-         * ([AvdRole.OWNER]); with the scripted model, which a debug build runs without a profile, any test AVD
-         * ([AvdRole.CLEAN]). The one rule of `poison`, `injection` and `learning`; the suite's tasks need his data.
+         * What a command needs of an AVD (plan 8H's rule for the clean twin, by the tasks since plan 9A): [live], it uses the
+         * owner's Copilot profile, so only his AVD ([AvdRole.OWNER]); without a model, which a debug build runs without a
+         * profile, his AVD too when one of [tasks] needs his data ([Task.ownerData]), and any test AVD ([AvdRole.CLEAN]) when
+         * none does. [tasks] are those that the command names, on any device, since only a test AVD has a role and the guard
+         * decides before it knows the device. The one rule of `run`, `rehearse`, `suite`, `injection`, `poison` and `learning`.
          */
-        fun needsWithoutOwnerData(live: Boolean): AvdRole = if (live) AvdRole.OWNER else AvdRole.CLEAN
+        fun needs(live: Boolean, tasks: Collection<Task>): AvdRole = if (live || tasks.any { it.ownerData }) AvdRole.OWNER else AvdRole.CLEAN
     }
 }

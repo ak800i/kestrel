@@ -63,6 +63,7 @@ object MemoryTasks {
         check = listOf(ClockAlarmsAt(SET + OTHER + MISSING)),
         dryRun = DryRun("meetings-alarms.json"),
         rehearsal = Rehearsal.Steps(listOf(TestAlarms(MISSING))),
+        ownerData = false,
     )
 
     val ALL = listOf(MEETINGS_ALARMS)
