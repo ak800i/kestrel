@@ -76,7 +76,15 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
         $script:fronts = [System.Collections.Generic.Queue[string]]::new()
         $script:dumps = [System.Collections.Generic.Queue[string]]::new()
         Mock Start-Sleep {}
-        Mock Invoke-SettingsCommand { $script:commands.Add($Command) }
+        Mock Invoke-SettingsCommand {
+            $script:commands.Add($Command)
+            if ($Command -like '*am start -W*') { 'Status: ok' }
+            if ($Command -eq 'dumpsys window windows') {
+                '  Window #0 Window{f1 u0 home/.Launcher}:'
+                '    mOwnerUid=10000 showForAllUsers=false package=home appop=NONE'
+                '    mHasSurface=true'
+            }
+        }
         Mock Read-ChromeFront { if ($script:fronts.Count -gt 1) { $script:fronts.Dequeue() } else { $script:fronts.Peek() } }
         Mock Read-PickerScreen { if ($script:dumps.Count -gt 1) { $script:dumps.Dequeue() } else { $script:dumps.Peek() } }
     }
@@ -91,7 +99,7 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
         $tapped | Should -Be @('stay signed out', 'no notifications', 'deny notifications')
         @($commands | Where-Object { $_ -like 'input tap *' }) | Should -Be @('input tap 540 2088', 'input tap 300 1350', 'input tap 540 1670')
         $commands[0] | Should -Be 'am start -n com.android.chrome/com.google.android.apps.chrome.Main'
-        $commands[-1] | Should -Be 'am force-stop com.android.chrome && input keyevent KEYCODE_HOME'
+        $commands[-3..-1] | Should -Be @('am start -W -a android.intent.action.MAIN -c android.intent.category.HOME', 'dumpsys window windows', 'am force-stop com.android.chrome')
     }
 
     It 'taps nothing when the first run is finished' {
@@ -109,7 +117,7 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
 
         { Complete-ChromeFirstRun -Serial 'emulator-5560' } | Should -Throw -ExpectedMessage '*does not know (its buttons: com.android.chrome:id/new_button)*'
         @($commands | Where-Object { $_ -like 'input tap *' }) | Should -BeNullOrEmpty
-        $commands[-1] | Should -Be 'am force-stop com.android.chrome && input keyevent KEYCODE_HOME'
+        $commands[-1] | Should -Be 'am force-stop com.android.chrome'
     }
 
     It 'stops after its most taps when the first run never ends' {
@@ -124,7 +132,7 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
         $script:fronts.Enqueue('first run')
         $script:dumps.Enqueue($signInDump)
         Get-ChromeFirstRunState -Serial 'emulator-5560' | Should -Be 'not finished'
-        $commands[-1] | Should -Be 'am force-stop com.android.chrome && input keyevent KEYCODE_HOME'
+        $commands[-1] | Should -Be 'am force-stop com.android.chrome'
 
         $script:fronts.Clear()
         $script:fronts.Enqueue('chrome')
@@ -143,6 +151,22 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
         Mock Invoke-SettingsCommand -ParameterFilter { $Command -eq 'dumpsys activity activities' } { $launcher; 'private fixture text' }
 
         { Get-ChromeFirstRunState -Serial 'emulator-5560' } | Should -Throw -ExpectedMessage '*showed neither a page nor its first-run screens*front=com.google.android.apps.nexuslauncher/.NexusLauncherActivity.'
+    }
+
+    It 'does not launch Chrome again after Android failed to bring Home to the front' {
+        Mock Invoke-SettingsCommand -ParameterFilter { $Command -like '*HOME*' } { 'Status: timeout' }
+        { Stop-Chrome -Serial emulator-5560 } | Should -Throw '*Home did not finish starting*'
+    }
+
+    It 'never force-stops Chrome while a Chrome window still owns a drawing surface' {
+        $ChromeFirstRunScreenSeconds = 0
+        Mock Invoke-SettingsCommand -ParameterFilter { $Command -eq 'dumpsys window windows' } {
+            '  Window #7 Window{abc u0 com.android.chrome/.Main}:'
+            '    mOwnerUid=10001 showForAllUsers=false package=com.android.chrome appop=NONE'
+            '    mHasSurface=true'
+        }
+        { Stop-Chrome -Serial emulator-5560 } | Should -Throw '*still has a drawing surface*'
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like '*am force-stop*' } -Times 0
     }
 
     It 'takes a page for Chrome''s front only when it is still in front a moment later' {

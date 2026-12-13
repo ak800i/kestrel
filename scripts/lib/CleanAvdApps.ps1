@@ -104,9 +104,26 @@ function Start-ChromeMain([string]$Serial) {
     Wait-ChromeFront -Serial $Serial
 }
 
-# Stops Chrome on $Serial and brings the home screen to the front.
+# Bring Home to the front before stopping Chrome. Emulator 37.2.13 can crash if Chrome's GPU process
+# is killed during the closing animation; an acknowledged HOME key does not mean its surfaces are gone.
 function Stop-Chrome([string]$Serial) {
-    Invoke-SettingsCommand -Serial $Serial -Command "am force-stop $ChromePackage && input keyevent KEYCODE_HOME" | Out-Null
+    $launch = @(Invoke-SettingsCommand -Serial $Serial -Command 'am start -W -a android.intent.action.MAIN -c android.intent.category.HOME')
+    if (-not ($launch -match '^Status:\s*ok\s*$')) { throw "Home did not finish starting on $Serial; Chrome was not stopped." }
+    $deadline = (Get-Date).AddSeconds($ChromeFirstRunScreenSeconds)
+    do {
+        $dump = (Invoke-SettingsCommand -Serial $Serial -Command 'dumpsys window windows') -join "`n"
+        $windows = @($dump -split '(?m)^\s*Window #\d+ Window\{' | Select-Object -Skip 1)
+        if (-not $windows -or $dump -notmatch '\bmHasSurface=(true|false)\b' -or $dump -notmatch '\bmOwnerUid=\d+\b') {
+            throw "Could not read the windows on $Serial; Chrome was not stopped."
+        }
+        $owned = @($windows -match "\bpackage=$([regex]::Escape($ChromePackage))(?=\s|$)")
+        if (@($owned -notmatch '\bmHasSurface=false\b').Count -eq 0) {
+            Invoke-SettingsCommand -Serial $Serial -Command "am force-stop $ChromePackage" | Out-Null
+            return
+        }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    throw "Chrome still has a drawing surface on $Serial after Home started; it was not stopped."
 }
 
 # The step of the first run that $Serial shows in front, $Front as Wait-ChromeFront read it: the step whose button its
