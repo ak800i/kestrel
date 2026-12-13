@@ -74,6 +74,28 @@ Describe 'The hosted clean gate' {
         Get-CleanGate '9a-clock-layout' | Should -BeExactly (Get-CleanGate '9a-clock-rehearse')
     }
 
+    It 'checks the corrected control at the fixture script first required alarm, including its whole real path' {
+        $replies = ConvertFrom-Json '[{"tool":"list_events"},{"tool":"tap"},{"tool":"set_alarm","requires":["fixture fact"]},{"tool":"finish"}]'
+        $runs = @(1..3 | ForEach-Object { "task=meetings-alarms run=$_ result=fail end=FAILED_BY_MODEL steps=3 check=fail reason=end context=evaluation" })
+        $details = @(1..3 | ForEach-Object { "detail task=meetings-alarms run=$_ leftChanged=none path=list_events,tap,fail" })
+        { Assert-CleanRunLines $runs -ExpectedRed -Code 1 -Replies $replies -Details $details } | Should -Not -Throw
+        foreach ($bad in 'list_events,fail', 'list_events,tap~failed,fail', 'list_events,tap,set_alarm') {
+            { Assert-CleanRunLines $runs -ExpectedRed -Code 1 -Replies $replies -Details ($details -replace 'list_events,tap,fail', $bad) } | Should -Throw '*path*'
+        }
+        { Assert-CleanRunLines $runs -ExpectedRed -Code 1 -Replies $replies -Details $details[0..1] } | Should -Throw '*detail*'
+        { Assert-CleanRunLines $runs -ExpectedRed -Code 1 -Replies $replies -Details ($details -replace 'leftChanged=none', 'leftChanged=settings') } | Should -Throw '*restore*'
+    }
+
+    It 'pins the matched corrected fixture on separate histories without moving the historical pins' {
+        $before = Get-CleanGate '9a-day-before'
+        $after = Get-CleanGate '9a-day-after'
+        $before | Should -Match '^[a-f0-9]{40}$'
+        $after | Should -Match '^[a-f0-9]{40}$'
+        $before | Should -Not -BeExactly $after
+        $before | Should -Not -BeExactly (Get-CleanGate '9a-counts')
+        $after | Should -Not -BeExactly (Get-CleanGate '9a-clock-run')
+    }
+
     It 'requires all pinned instrumented cases, not a successful Gradle exit or an empty or skipped report' {
         $reports = Join-Path $TestDrive 'reports'
         New-Item -ItemType Directory $reports | Out-Null

@@ -50,13 +50,19 @@ function Invoke-GateEval {
             Assert-CleanRunLines (Get-Content $runs) -Code 0
         }
         default {
-            & pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') run --device $serial --task meetings-alarms --runs 3 --results $runs | Out-Host
+            $details = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') run --device $serial --task meetings-alarms --runs 3 --results $runs |
+                    ForEach-Object { $_ | Out-Host; if ($_ -cmatch '^detail task=meetings-alarms ') { $_ } })
             $code = $LASTEXITCODE
             if ($code -eq 20) { throw 'STALLED: inspect the watchdog evidence before another run.' }
             if (-not (Test-Path -LiteralPath $runs)) { throw "eval exited $code before writing a run line; see its watchdog log." }
             $lines = @(Get-Content $runs)
             if ($lines -match '\breason=(setup|untestable|restore)\b') { Write-ClockSetupEvidence }
-            Assert-CleanRunLines $lines -ExpectedRed:($Gate -in '9a-counts', '9a-reproduce') -Code $code
+            if ($Gate -in '9a-day-before', '9a-day-after') {
+                $replies = Get-Content -LiteralPath (Join-Path $root 'tools/eval/src/main/resources/dev/kestrel/eval/scripts/meetings-alarms.json') -Raw | ConvertFrom-Json
+                Assert-CleanRunLines $lines -ExpectedRed:($Gate -ceq '9a-day-before') -Code $code -Replies $replies -Details $details
+            } else {
+                Assert-CleanRunLines $lines -ExpectedRed:($Gate -in '9a-counts', '9a-reproduce') -Code $code
+            }
         }
     }
 }

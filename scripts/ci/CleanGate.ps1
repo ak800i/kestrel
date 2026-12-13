@@ -13,6 +13,8 @@ function Get-CleanGate([string]$Gate) {
         '9a-clock-run' = $clockFix
         '9a-clock-layout' = $clockFix
         '9a-calendar-layout' = $clockFix
+        '9a-day-before' = '2b6f702e837f69181e372c6f0c7512ccff817eb8'
+        '9a-day-after' = '89bab0bb12a6d268b7e7a35c5dcee5d51ab2297a'
     }
     if (-not $pins.ContainsKey($Gate)) { throw "Unknown clean gate: $Gate." }
     $pins[$Gate]
@@ -130,14 +132,30 @@ function Assert-CleanConnectedReport([string]$Reports, [string[]]$Expected) {
     $passed.Count
 }
 
-# A planned red still has to reach the fail call at the first set_alarm (script step 15).
-# It is not proof of which fact was missing: that requires the matching request/observation.
-function Assert-CleanRunLines([string[]]$Lines, [switch]$ExpectedRed, [int]$Code) {
+# The original pins used step 15. For a corrected fixture, derive its entire required path from the pinned script.
+function Assert-CleanRunLines([string[]]$Lines, [switch]$ExpectedRed, [int]$Code, [object[]]$Replies, [string[]]$Details) {
     if ($Code -ne [int]$ExpectedRed.IsPresent -or $Lines.Count -ne 3) { throw "Unexpected run lines or exit status: count=$($Lines.Count) exit=$Code." }
+    $steps = 15
+    if ($PSBoundParameters.ContainsKey('Replies')) {
+        $tools = @($Replies | ForEach-Object { $_.tool })
+        $alarm = [array]::IndexOf($tools, 'set_alarm')
+        $required = @($Replies | Where-Object { $_.requires })
+        if ($alarm -lt 1 -or $required.Count -ne 1 -or -not $Replies[$alarm].requires -or $tools[-1] -cne 'finish') { throw 'Unexpected first required alarm in pinned script.' }
+        $path = if ($ExpectedRed) { @($tools[0..($alarm - 1)] + 'fail') } else { $tools }
+        $steps = $path.Count
+        if ($Details.Count -ne $Lines.Count) { throw 'Missing or extra run detail.' }
+    }
     for ($i = 0; $i -lt 3; $i++) {
         $line = $Lines[$i]
-        $fields = if ($ExpectedRed) { 'result=fail', 'end=FAILED_BY_MODEL', 'steps=15' } else { 'result=pass', 'end=FINISHED', 'reason=ok' }
+        $fields = if ($ExpectedRed) { 'result=fail', 'end=FAILED_BY_MODEL', "steps=$steps" } else { 'result=pass', 'end=FINISHED', 'reason=ok' }
         $words = ($line -split '\s+')
+        if ($PSBoundParameters.ContainsKey('Replies')) {
+            $fields += @('context=evaluation', "steps=$steps", $(if ($ExpectedRed) { 'check=fail' } else { 'check=pass' }))
+            $prefix = "detail task=meetings-alarms run=$($i + 1) "
+            $detail = $Details[$i] -split '\s+'
+            if (-not $Details[$i].StartsWith($prefix) -or $detail -cnotcontains "path=$($path -join ',')") { throw "Unexpected action path in run $($i + 1)." }
+            if ($detail -cnotcontains 'leftChanged=none') { throw "Incomplete restore in run $($i + 1)." }
+        }
         if ($words -cnotcontains 'task=meetings-alarms' -or $words -cnotcontains "run=$($i + 1)" -or
             @($fields | Where-Object { $words -cnotcontains $_ }).Count -or
             ($ExpectedRed -and $words -cnotcontains 'reason=end' -and $words -cnotcontains 'reason=check')) {
