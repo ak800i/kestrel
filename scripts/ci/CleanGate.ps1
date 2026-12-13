@@ -1,5 +1,5 @@
 function Get-CleanGate([string]$Gate) {
-    $clockFix = 'f805eddfc29cfd03b0a3296d55e90da37a94bad8'
+    $clockFix = '3b953689804836eea26fa216d6e6de3386e7e483'
     $pins = @{
         '9a-reproduce' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
         '9a-rehearse' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
