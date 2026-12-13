@@ -67,11 +67,15 @@ Describe 'The hosted clean gate' {
         $tree = "<hierarchy>$next$skip</hierarchy>"
         $tap = Get-CleanCalendarSkip $tree 'google-account-web'
         "$($tap.X),$($tap.Y)" | Should -BeExactly '50,50'
-        foreach ($other in $tree.Replace('Skip', 'Next'), $tree.Replace($skip, "$skip$skip"), $tree.Replace("enabled='true'", "enabled='false'"),
-            $tree.Replace($next, ''), $tree.Replace($p, 'other'), $tree.Replace('80,60', '0,0')) {
-            Get-CleanCalendarSkip $other 'google-account-web' | Should -BeNullOrEmpty
-        }
-        Get-CleanCalendarSkip $tree 'google-services' | Should -BeNullOrEmpty
+        { Get-CleanCalendarSkip $tree.Replace('Skip', 'Next') 'google-account-web' } | Should -Throw '*skip=absent*'
+        { Get-CleanCalendarSkip $tree.Replace($skip, "$skip$skip") 'google-account-web' } | Should -Throw '*skip=ambiguous*'
+        { Get-CleanCalendarSkip $tree.Replace("enabled='true'", "enabled='false'") 'google-account-web' } | Should -Throw '*skip=disabled*'
+        { Get-CleanCalendarSkip $tree.Replace($next, '') 'google-account-web' } | Should -Throw '*skip=unverified-prompt*'
+        { Get-CleanCalendarSkip $tree.Replace($p, 'other') 'google-account-web' } | Should -Throw '*skip=unverified-prompt*'
+        { Get-CleanCalendarSkip $tree.Replace('80,60', '0,0') 'google-account-web' } | Should -Throw '*skip=bounds*'
+        { Get-CleanCalendarSkip $tree 'google-services' } | Should -Throw '*skip=wrong-front*'
+        $nested = "<node package='$p' clickable='true' enabled='true'>$($skip.Replace("clickable='true'", "clickable='false'"))$($skip.Replace("clickable='true'", "clickable='false'"))</node>"
+        (Get-CleanCalendarSkip $tree.Replace($skip, $nested) 'google-account-web').X | Should -Be 50
     }
 
     It 'rehearses and runs the corrected payload without moving either historical pin' {

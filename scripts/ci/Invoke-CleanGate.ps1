@@ -65,7 +65,6 @@ function Invoke-CalendarDeclineProbe {
             $action = 'Back'
             if ($front -ceq 'google-account-web' -and $options.Options -ccontains 'Skip') {
                 $skip = Get-CleanCalendarSkip $call.Output $front
-                if (-not $skip) { throw 'Skip was labelled but not uniquely actionable on the sign-in page; no input was sent.' }
                 $inputCommand = "input tap $($skip.X) $($skip.Y)"
                 $action = 'Skip'
             }

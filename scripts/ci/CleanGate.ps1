@@ -85,20 +85,28 @@ function Get-CleanCalendarExitOptions([string]$Dump, [ValidateSet('com.google.an
 }
 
 function Get-CleanCalendarSkip([string]$Dump, [string]$Front) {
-    if ($Front -cne 'google-account-web') { return }
+    if ($Front -cne 'google-account-web') { throw 'skip=wrong-front; no input sent.' }
     $tree = Read-CleanCalendarTree $Dump
     $nodes = $tree.SelectNodes('//node[@package="com.google.android.gms"]')
-    if (-not @(Get-CleanControlWords $nodes @('Sign in', 'Email or phone')).Count) { return }
+    if (-not @(Get-CleanControlWords $nodes @('Sign in', 'Email or phone')).Count) { throw 'skip=unverified-prompt; no input sent.' }
     $labels = @($nodes | Where-Object { $_.GetAttribute('text') -ceq 'Skip' -or $_.GetAttribute('content-desc') -ceq 'Skip' })
-    if ($labels.Count -ne 1) { return }
+    if (-not $labels.Count) { throw 'skip=absent; no input sent.' }
+    $target = $null
+    foreach ($label in $labels) {
+        $action = $label.SelectSingleNode('ancestor-or-self::node[@clickable="true"][1]')
+        if (-not $action -or $action.GetAttribute('package') -cne 'com.google.android.gms') { throw 'skip=no-action; no input sent.' }
+        if ($target -and -not [object]::ReferenceEquals($action, $target)) { throw 'skip=ambiguous; no input sent.' }
+        if ($action.GetAttribute('enabled') -cne 'true' -or $label.GetAttribute('enabled') -cne 'true' -or
+            $label.GetAttribute('visible-to-user') -ceq 'false') { throw 'skip=disabled; no input sent.' }
+        $target = $action
+    }
+    if ($target.SelectNodes('descendant-or-self::node[(@text!="" and @text!="Skip") or (@content-desc!="" and @content-desc!="Skip")]').Count) {
+        throw 'skip=mixed-control; no input sent.'
+    }
     $node = $labels[0]
-    $target = $node.SelectSingleNode('ancestor-or-self::node[@clickable="true"][1]')
-    if (-not $target -or $target.GetAttribute('package') -cne 'com.google.android.gms' -or $target.GetAttribute('enabled') -cne 'true' -or
-        $node.GetAttribute('enabled') -cne 'true' -or $node.GetAttribute('visible-to-user') -ceq 'false' -or
-        $target.SelectNodes('descendant-or-self::node[(@text!="" and @text!="Skip") or (@content-desc!="" and @content-desc!="Skip")]').Count) { return }
-    if ($node.GetAttribute('bounds') -cnotmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') { return }
+    if ($node.GetAttribute('bounds') -cnotmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') { throw 'skip=bounds; no input sent.' }
     $left, $top, $right, $bottom = [int]$Matches[1], [int]$Matches[2], [int]$Matches[3], [int]$Matches[4]
-    if ($right -le $left -or $bottom -le $top) { return }
+    if ($right -le $left -or $bottom -le $top) { throw 'skip=bounds; no input sent.' }
     [pscustomobject]@{ X = [int][math]::Floor(($left + $right) / 2); Y = [int][math]::Floor(($top + $bottom) / 2) }
 }
 
