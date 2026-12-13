@@ -200,20 +200,37 @@ Describe 'The native repository wrapper' {
 }
 
 Describe 'The device host' {
-    It 'is Windows, the one host to which the scripts'' emulator lifecycle, capacity checks and watchdog are ported' {
+    It 'accepts Windows and the opted-in hosted clean job with usable KVM, but not a generic Linux runner' {
         Mock Test-KestrelWindows { $true }
         Test-DeviceHost | Should -BeTrue
         { Assert-DeviceHost -Operation 'scripts/fixture.ps1' } | Should -Not -Throw
 
         Mock Test-KestrelWindows { $false }
-        Test-DeviceHost | Should -BeFalse
+        $names = 'GITHUB_ACTIONS', 'RUNNER_OS', 'RUNNER_ENVIRONMENT', 'KESTREL_CLEAN_KVM'
+        $old = @{}
+        foreach ($name in $names) { $old[$name] = [Environment]::GetEnvironmentVariable($name) }
+        try {
+            $env:GITHUB_ACTIONS = 'true'
+            $env:RUNNER_OS = 'Linux'
+            $env:RUNNER_ENVIRONMENT = 'github-hosted'
+            $env:KESTREL_CLEAN_KVM = 'verified'
+            Mock Test-Path { $true } -ParameterFilter { $LiteralPath -eq '/dev/kvm' }
+            Test-DeviceHost | Should -BeTrue
+            $env:RUNNER_ENVIRONMENT = 'self-hosted'
+            Test-DeviceHost | Should -BeFalse
+            $env:RUNNER_ENVIRONMENT = 'github-hosted'
+            Remove-Item Env:KESTREL_CLEAN_KVM
+            Test-DeviceHost | Should -BeFalse
+        } finally {
+            foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $old[$name]) }
+        }
     }
 }
 
 Describe 'A host that runs no device' {
     BeforeAll {
         . "$PSScriptRoot/ScriptLibrary.ps1"
-        $refusal = '{0} runs only on a device host, and this host is not one: the scripts reach emulators and devices only from Windows, until their emulator lifecycle, capacity checks and watchdog are ported to Linux and verified on a KVM runner (docs/testing.md, "Linux and cloud device runs").'
+        $refusal = '{0} runs only on a device host: use Windows or the hosted clean KVM gate (docs/testing.md, "Linux and cloud device runs").'
     }
 
     BeforeEach {
