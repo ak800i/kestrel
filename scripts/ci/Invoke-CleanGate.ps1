@@ -110,6 +110,8 @@ try {
         # A fresh install has neither a microphone grant nor a bound service. Use the same listening/restore
         # frame as the PC's series, only after confirming this is still the disposable, account-free twin.
         Assert-GateDevice
+        $modelsCode = Invoke-WatchedRun -Script (Join-Path $scripts 'push-models.ps1') -Parameters @{ Serial = $serial; Cache = (Join-Path $env:RUNNER_TEMP 'kestrel-models') } -Serial $serial
+        if ($modelsCode -ne 0) { throw "Model provisioning failed with exit $modelsCode; see its watchdog log." }
         Invoke-SettingsCommand -Serial $serial -Command 'pm grant dev.kestrel android.permission.RECORD_AUDIO' | Out-Null
         Use-KestrelForEval -Serial $serial -Block { Invoke-GateEval }
     }
