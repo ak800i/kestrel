@@ -115,7 +115,17 @@ function Stop-Chrome([string]$Serial) {
 # a first-run screen to show a button that it knows, and throws, with the ids of the screen's buttons, when it shows none,
 # or when neither Chrome nor its first run is in front.
 function Get-ChromeFirstRunStep([string]$Serial, [string]$Front) {
-    if ($Front -eq 'other') { throw "Chrome on $Serial showed neither a page nor its first-run screens within $ChromeFirstRunScreenSeconds s." }
+    if ($Front -eq 'other') {
+        $activities = @(Invoke-SettingsCommand -Serial $Serial -Command 'dumpsys activity activities')
+        $component = 'none'
+        foreach ($line in $activities) {
+            if ($line -match '\btopResumedActivity=ActivityRecord\{\S+ u\d+ ([\w.]+/[\w.$]+)\s') {
+                $component = $Matches[1]
+                break
+            }
+        }
+        throw "Chrome on $Serial showed neither a page nor its first-run screens within $ChromeFirstRunScreenSeconds s; front=$component."
+    }
     $deadline = (Get-Date).AddSeconds($ChromeFirstRunScreenSeconds)
     do {
         $dump = Read-PickerScreen -Serial $Serial

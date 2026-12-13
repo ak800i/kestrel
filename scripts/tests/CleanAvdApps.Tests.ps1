@@ -140,8 +140,9 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
     It 'fails the check when neither Chrome nor its first run comes to the front' {
         $script:fronts.Enqueue('other')
         $ChromeFirstRunScreenSeconds = 0
+        Mock Invoke-SettingsCommand -ParameterFilter { $Command -eq 'dumpsys activity activities' } { $launcher; 'private fixture text' }
 
-        { Get-ChromeFirstRunState -Serial 'emulator-5560' } | Should -Throw -ExpectedMessage '*showed neither a page nor its first-run screens*'
+        { Get-ChromeFirstRunState -Serial 'emulator-5560' } | Should -Throw -ExpectedMessage '*showed neither a page nor its first-run screens*front=com.google.android.apps.nexuslauncher/.NexusLauncherActivity.'
     }
 
     It 'takes a page for Chrome''s front only when it is still in front a moment later' {
