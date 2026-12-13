@@ -153,7 +153,7 @@ object Tools {
         ),
         tool(BACK, "Press Android's Back.", listOf(reason), listOf("reason")),
         tool(HOME, "Go to the home screen.", listOf(reason), listOf("reason")),
-        tool(OPEN_APP, "Open an installed app by its name.", listOf("name" to string("The app's name as the launcher shows it."), reason), listOf("name", "reason")),
+        tool(OPEN_APP, "Open an installed app by its name.", listOf("name" to string("The app's name as the launcher shows it, or its package name when two apps share a name."), reason), listOf("name", "reason")),
         tool(
             OPEN_URL,
             "Open an https link in a browser. Use this to open web pages; never type into a browser's address bar.",
@@ -204,7 +204,7 @@ object Tools {
             SHARE_MEDIA,
             "Open an app's share screen with media items that find_media returned. The send itself happens on the screen.",
             listOf(
-                "app" to string("telegram, whatsapp, viber, gmail or an installed app's name."),
+                "app" to string("telegram, whatsapp, viber, gmail, or an installed app's name, or its package name when two apps share a name."),
                 "items" to array("The item numbers, such as m1.", string("An item number.")),
             ),
             listOf("app", "items"),

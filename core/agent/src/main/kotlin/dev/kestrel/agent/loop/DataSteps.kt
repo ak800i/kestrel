@@ -13,9 +13,7 @@ import dev.kestrel.agent.tools.ActionMapper
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.SharePackages
 import dev.kestrel.agent.tools.Tools
-import dev.kestrel.commands.text.NamePick
 import dev.kestrel.commands.text.Normalizer
-import dev.kestrel.commands.text.Pick
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.HandOverKind
@@ -58,7 +56,11 @@ internal class DataSteps(private val run: TaskRun) {
         var sharePackage: String? = null
         var receivingLabel: String? = null
         if (call is AgentCall.ShareMedia) {
-            sharePackage = sharePackage(call) ?: return unknownApp(call)
+            sharePackage = when (val pick = shareApp(call.app)) {
+                is AppPick.One -> pick.app.packageName
+                is AppPick.Several -> return Done(call.tool, Outcome.Failed(AppNames.several(pick.candidates, ::quoted)))
+                AppPick.None -> return Done(call.tool, Outcome.Failed(AppNames.none(call.app, ::quoted)))
+            }
             if (run.settings.closed(sharePackage)) {
                 return Done(call.tool, Outcome.Refused("${quoted(run.label(sharePackage) ?: call.app)} is agent-free", SafetyRule.closedApp(sharePackage), sharePackage))
             }
@@ -155,18 +157,14 @@ internal class DataSteps(private val run: TaskRun) {
         }
     }
 
-    private suspend fun sharePackage(call: AgentCall.ShareMedia): String? {
-        val known = SharePackages.of(call.app)
-        if (known.isNotEmpty()) {
-            val installed = run.ports.apps.launcherApps().map { it.packageName }.toSet()
-            return known.firstOrNull { it in installed }
-        }
-        val pick = NamePick.pick(call.app, run.ports.apps.launcherApps(), { it.label }, { false })
-        return (pick as? Pick.One)?.item?.packageName
+    // The app that `share_media`'s [app] names: a known messenger's first installed package ([SharePackages]), else the one
+    // rule that names an installed app ([AppNames], spec 11.4).
+    private suspend fun shareApp(app: String): AppPick {
+        val apps = run.ports.apps.launcherApps()
+        val known = SharePackages.of(app)
+        if (known.isEmpty()) return AppNames.resolve(app, apps)
+        return known.firstNotNullOfOrNull { packageName -> apps.firstOrNull { it.packageName == packageName } }?.let { AppPick.One(it) } ?: AppPick.None
     }
-
-    private fun unknownApp(call: AgentCall.ShareMedia): Done =
-        Done(call.tool, Outcome.Failed("no single installed app named ${quoted(call.app)}"))
 
     // Memory's aliases come first (D12, D22): "mom = contact Mama" before `find_contact`, "home = …" before `navigate`.
     private fun resolved(call: AgentCall): AgentCall = when (call) {

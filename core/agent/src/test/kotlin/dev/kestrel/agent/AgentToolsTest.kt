@@ -1,10 +1,12 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.loop.AppNames
 import dev.kestrel.agent.loop.Launches
 import dev.kestrel.agent.loop.ScreenSteps
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
+import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
@@ -668,11 +670,11 @@ class AgentToolsTest {
         every.run("Show Kalemegdan on Google Maps")
 
         assertEquals(every.lastRequestText(), listOf(IntentSpec(IntentSpec.VIEW, "geo:0,0?q=Kalemegdan", maps, browsable = true)), every.screen.sent)
-        assertEquals("google maps", ScreenSteps.packageWords(maps))
-        assertEquals("google mapslite", ScreenSteps.packageWords("com.google.android.apps.mapslite"))
-        assertEquals("settings", ScreenSteps.packageWords("com.android.settings"))
-        assertEquals("telegram messenger", ScreenSteps.packageWords("org.telegram.messenger"))
-        assertEquals(null, ScreenSteps.packageWords("com.android.app"))
+        assertEquals("google maps", AppNames.packageWords(maps))
+        assertEquals("google mapslite", AppNames.packageWords("com.google.android.apps.mapslite"))
+        assertEquals("settings", AppNames.packageWords("com.android.settings"))
+        assertEquals("telegram messenger", AppNames.packageWords("org.telegram.messenger"))
+        assertEquals(null, AppNames.packageWords("com.android.app"))
 
         // A vendor's word alone is no name: only Google Maps opens the link, and the Google app, which does not, is "Google".
         val vendor = namedApp("Google")
@@ -752,6 +754,102 @@ class AgentToolsTest {
 
         assertTrue(harness.screen.actions.isEmpty())
         assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("several apps match"))
+    }
+
+    @Test
+    fun aDeepLinksSeveralAppsAreNamedWithTheirPackages() = runTest {
+        val lite = "com.google.android.apps.mapslite"
+        val both = namedApp("Maps")
+        both.screen.resolver = { spec -> spec.packageName }
+
+        both.run("Show Kalemegdan on Maps")
+
+        assertTrue(both.screen.actions.isEmpty())
+        assertTrue(both.lastRequestText(), both.lastRequestText().contains("several apps match: \"Maps\" ($maps), \"Maps\" ($lite); name one by its package"))
+
+        // The package that the failure names opens the link in that app.
+        val named = namedApp(lite)
+        named.screen.resolver = { spec -> spec.packageName }
+        named.run("Show Kalemegdan on Maps Go")
+        assertEquals(listOf(IntentSpec(IntentSpec.VIEW, "geo:0,0?q=Kalemegdan", lite, browsable = true)), named.screen.sent)
+    }
+
+    private val samsungCalendar = "com.samsung.android.calendar"
+    private val googleCalendar = "com.google.android.calendar"
+
+    private fun openApp(name: String) = call("open_app", null, null, null, "name" to name, "reason" to "open the app")
+
+    // Two launcher apps labelled "Calendar", as on a Samsung phone with Google Calendar too (plan 9A, C1).
+    private fun twoCalendars(name: String): Harness = Harness(
+        Screens.app("com.android.launcher3", "Home"),
+        listOf(openApp(name), stop),
+        launcher = FakeApps.DEFAULT + LauncherApp("Calendar", samsungCalendar, "12.5") + LauncherApp("Calendar", googleCalendar, "2026.47"),
+    )
+
+    @Test
+    fun twoAppsOfOneNameAreAQuestionThatTheirPackagesAnswer() = runTest {
+        val both = twoCalendars("Calendar")
+
+        both.run("Open my calendar")
+
+        assertTrue(both.screen.launched.isEmpty())
+        val several = "several apps match: \"Calendar\" ($samsungCalendar), \"Calendar\" ($googleCalendar); name one by its package"
+        assertTrue(both.lastRequestText(), both.lastRequestText().contains(several))
+
+        // Its package, or exactly its package's words, names Google's.
+        for (name in listOf(googleCalendar, "google calendar")) {
+            val one = twoCalendars(name)
+
+            one.run("Open Google Calendar")
+
+            assertEquals(name, listOf(CheckedLaunch.Opens.App(googleCalendar)), one.screen.launched)
+        }
+    }
+
+    @Test
+    fun aShareToTwoAppsOfOneNameFailsWithTheCandidates() = runTest {
+        val google = "com.google.android.apps.messaging"
+        val samsung = "com.samsung.android.messaging"
+        fun sharing(app: String) = Harness(
+            Screens.app("com.android.launcher3", "Home"),
+            listOf(
+                call("find_media", null, null, null, "day" to "yesterday", "kinds" to "photos"),
+                call("share_media", null, null, null, "app" to app, "items" to listOf("m1")),
+                stop,
+            ),
+            launcher = FakeApps.DEFAULT + LauncherApp("Messages", google, "2026.1") + LauncherApp("Messages", samsung, "16.1"),
+        ).apply {
+            data.answer("find_media", photos("m1"))
+            data.answer("share_media", DataResult.Ok(emptyList()))
+        }
+
+        val both = sharing("Messages")
+        both.run("Send yesterday's photo in Messages")
+
+        assertEquals(listOf("find_media"), both.data.calls)
+        assertTrue(both.lastRequestText(), both.lastRequestText().contains("several apps match: \"Messages\" ($google), \"Messages\" ($samsung); name one by its package"))
+
+        val one = sharing(samsung)
+        one.run("Send yesterday's photo in Samsung's Messages")
+        assertEquals(listOf(samsung), one.data.shares)
+    }
+
+    @Test
+    fun openAppRefusesAgentFreeAppsKestrelAndPlayServicesHoweverTheyAreNamed() = runTest {
+        val bank = "com.example.bank"
+        for (name in listOf("Kestrel", AgentFreeApps.KESTREL, "Google Play services", AgentFreeApps.PLAY_SERVICES, "Bank", bank)) {
+            val harness = Harness(
+                Screens.app("com.android.launcher3", "Home"),
+                listOf(openApp(name), stop),
+                settings = AgentSettings(safety = SafetySettings(testMode = false), agentFree = AgentFreeApps(added = setOf(bank)), datamarking = false),
+                launcher = FakeApps.DEFAULT + LauncherApp("Google Play services", AgentFreeApps.PLAY_SERVICES, "26.1") + LauncherApp("Bank", bank, "3.0"),
+            )
+
+            harness.run("Open it")
+
+            assertTrue(name, harness.screen.launched.isEmpty())
+            assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("is agent-free"))
+        }
     }
 
     @Test

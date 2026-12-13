@@ -258,6 +258,9 @@ class FakeData : DataPort {
     /** The handles that `delete_contact` got, in order. */
     val refs = mutableListOf<String>()
 
+    /** The package that each `share_media` got, in order. */
+    val shares = mutableListOf<String>()
+
     /** The calendar ids and the page that each `list_events` got, in order. */
     val eventReads = mutableListOf<Pair<Set<Long>?, Int>>()
 
@@ -281,7 +284,7 @@ class FakeData : DataPort {
 
     override suspend fun findContact(name: String) = next("find_contact").also { names += name }
     override suspend fun findMedia(from: LocalDate, until: LocalDate, kinds: MediaKinds) = next("find_media")
-    override suspend fun shareMedia(packageName: String, items: List<String>) = next("share_media")
+    override suspend fun shareMedia(packageName: String, items: List<String>) = next("share_media").also { shares += packageName }
     override suspend fun calendars(from: LocalDate, to: LocalDate): Calendars = calendarsFound.also { calls += "calendars" }
     override suspend fun listEvents(from: LocalDate, to: LocalDate, calendarIds: Set<Long>?, page: Int) = next("list_events").also { eventReads += calendarIds to page }
     override suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?) = next("create_event")

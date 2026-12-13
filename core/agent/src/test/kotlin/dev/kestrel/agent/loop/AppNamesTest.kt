@@ -1,0 +1,39 @@
+package dev.kestrel.agent.loop
+
+import dev.kestrel.agent.port.LauncherApp
+import dev.kestrel.commands.text.NamePick
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** The one rule that names an installed app (spec 11.4, plan 9A, C1). */
+class AppNamesTest {
+    private val calendar = LauncherApp("Calendar", "com.samsung.android.calendar", "12.5")
+    private val maps = LauncherApp("Maps", "com.google.android.apps.maps", "11.150")
+    private val apps = listOf(calendar, maps, LauncherApp("Settings", "com.android.settings", "17"))
+
+    @Test
+    fun aPackageThatIsNotInstalledIsNoMatchAndANearLabelStillGoesThroughTheMatcher() {
+        // Google Calendar is not installed: its package names no app, and never comes near Samsung's "Calendar".
+        assertEquals(AppPick.None, AppNames.resolve("com.google.android.calendar", apps))
+        // A name in the form of a package is no launcher name: the matcher would bring it near "Calendar".
+        assertEquals(AppPick.None, AppNames.resolve("google.calendar", apps))
+        assertEquals(AppPick.One(calendar), AppNames.resolve(" com.samsung.android.calendar ", apps))
+        // No app has the name exactly, so the launcher's matcher finds the near label.
+        assertEquals(AppPick.One(calendar), AppNames.resolve("Calender", apps))
+        // Among the apps that open a link, the matcher looks only there, and an installed package outside them is no match.
+        assertEquals(AppPick.None, AppNames.resolve("Calender", apps, among = setOf(maps.packageName)))
+        assertEquals(AppPick.None, AppNames.resolve(calendar.packageName, apps, among = setOf(maps.packageName)))
+        assertEquals(AppPick.One(calendar), AppNames.resolve("Calender", apps, among = setOf(calendar.packageName)))
+    }
+
+    @Test
+    fun theFailureOfSeveralAppsNamesAtMostTheMatchersChoicesWithTheirPackages() {
+        val calendars = (1..NamePick.MAX_CHOICES + 1).map { LauncherApp("Calendar", "com.example.calendar$it", "1.0") }
+
+        val pick = AppNames.resolve("Calendar", calendars)
+
+        assertEquals(AppPick.Several(calendars), pick)
+        val shown = (1..NamePick.MAX_CHOICES).joinToString(", ") { "<Calendar> (com.example.calendar$it)" }
+        assertEquals("several apps match: $shown; name one by its package", AppNames.several((pick as AppPick.Several).candidates) { "<$it>" })
+    }
+}
