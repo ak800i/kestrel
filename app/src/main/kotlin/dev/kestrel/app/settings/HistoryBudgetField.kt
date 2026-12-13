@@ -1,16 +1,23 @@
 package dev.kestrel.app.settings
 
-import dev.kestrel.agent.loop.Conversation
+import dev.kestrel.agent.loop.HistoryBudget
 import dev.kestrel.providers.profiles.HistoryBudgetChoice
 import java.util.Locale
 
-/** The context windows of a profile's two models as the agent reads them (`ModelInfos.of`); null for one not reported. */
-data class ModelWindows(val lightweight: Int?, val versatile: Int?)
+/**
+ * The context windows of a profile's two models as the agent reads them (`ModelInfos.of`), null for one not reported, and
+ * whether the profile's server is a local Ollama server, whose `num_ctx` holds a request and its reply.
+ */
+data class ModelWindows(val lightweight: Int?, val versatile: Int?, val localOllama: Boolean) {
+    /** Each model's cap of a request by the agent's one rule ([HistoryBudget.ceiling]); null where Kestrel cannot know it. */
+    internal val ceilings: Pair<Int?, Int?>
+        get() = HistoryBudget.ceiling(lightweight, localOllama) to HistoryBudget.ceiling(versatile, localOllama)
+}
 
 /**
  * The history budget on a profile's page (spec 10.6, design D54; plan 9A, Task 5B): Automatic, or the owner's number of
- * tokens from [MINIMUM] up to the larger reported window of the profile's two models less the reply, or up to
- * [NO_WINDOW_MAXIMUM] when neither reports one. The agent still caps the number per request by the model that gets it
+ * tokens from [MINIMUM] up to the larger of the two models' caps by the agent's rule ([ModelWindows.ceilings]), or up to
+ * [NO_WINDOW_MAXIMUM] when neither has one. The agent still caps the number per request by the model that gets it
  * (`HistoryBudget.of`), so a later change of models needs no change of the owner's number.
  */
 internal object HistoryBudgetField {
@@ -21,13 +28,23 @@ internal object HistoryBudgetField {
         "A chosen number applies in full only to a model that reports its window; for a model that reports none, Kestrel keeps to Automatic's budget."
     const val WINDOWS_TOO_SMALL = "These models' windows are too small for a chosen number, so Kestrel uses Automatic."
 
-    /** Each model's window, the cost line and, when a model reports no window, where a chosen number applies. */
-    fun lines(windows: ModelWindows): List<String> = listOfNotNull(
-        "Lightweight model's window: ${window(windows.lightweight)}.",
-        "Versatile model's window: ${window(windows.versatile)}.",
-        COST,
-        NO_WINDOW.takeIf { windows.lightweight == null || windows.versatile == null },
-    )
+    /**
+     * Each model's window, the cost line and where a chosen number applies in full: when a model has no cap, only to a model
+     * that reports its window; on a local Ollama server, up to each model's cap.
+     */
+    fun lines(windows: ModelWindows): List<String> {
+        val (lightweight, versatile) = windows.ceilings
+        return listOfNotNull(
+            "Lightweight model's window: ${window(windows.lightweight)}.",
+            "Versatile model's window: ${window(windows.versatile)}.",
+            COST,
+            NO_WINDOW.takeIf { lightweight == null || versatile == null },
+            if (windows.localOllama && lightweight != null && versatile != null) ollama(lightweight, versatile) else null,
+        )
+    }
+
+    private fun ollama(lightweight: Int, versatile: Int): String =
+        "On a local Ollama server, a chosen number applies in full only up to ${grouped(lightweight)} tokens for the lightweight model and ${grouped(versatile)} for the versatile model."
 
     /**
      * Saves Automatic, or the number in [text] (its commas and spaces are left out) when the page accepts it, through
@@ -59,10 +76,10 @@ internal object HistoryBudgetField {
         return Entry.Accepted(HistoryBudgetChoice.Tokens(number.toInt()))
     }
 
-    /** The largest number that the page accepts, or null when the models' windows leave no number from [MINIMUM] up. */
+    /** The largest number that the page accepts, or null when the models' caps leave no number from [MINIMUM] up. */
     private fun maximum(windows: ModelWindows): Int? {
-        val largest = listOfNotNull(windows.lightweight, windows.versatile).maxOrNull() ?: return NO_WINDOW_MAXIMUM
-        return (largest - Conversation.MAX_OUTPUT_TOKENS).takeIf { it >= MINIMUM }
+        val largest = windows.ceilings.toList().filterNotNull().maxOrNull() ?: return NO_WINDOW_MAXIMUM
+        return largest.takeIf { it >= MINIMUM }
     }
 
     private fun window(tokens: Int?): String = tokens?.let { "${grouped(it)} tokens" } ?: "unknown"

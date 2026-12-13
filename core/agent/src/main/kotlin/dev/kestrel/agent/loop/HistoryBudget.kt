@@ -40,8 +40,8 @@ class HistoryBudget internal constructor(val tokens: Int, val ceiling: Int?, pri
          */
         fun of(model: RoleModel, localOllama: Boolean, fixedTokens: Int, chosen: Int?): HistoryBudget? {
             val window = model.contextWindow
-            val usable = if (localOllama) (OLLAMA_SHARE * minOf(window ?: OLLAMA_WINDOW, OLLAMA_WINDOW)).toInt() else window
-            val ceiling = usable?.let { it - Conversation.MAX_OUTPUT_TOKENS }
+            val usable = usable(window, localOllama)
+            val ceiling = ceiling(window, localOllama)
             val automatic = when {
                 localOllama -> usable!!
                 window == null -> UNKNOWN_WINDOW_BASE
@@ -56,5 +56,17 @@ class HistoryBudget internal constructor(val tokens: Int, val ceiling: Int?, pri
             if (ceiling != null && floor > ceiling) return null
             return HistoryBudget(minOf(maxOf(base, floor), ceiling ?: Int.MAX_VALUE), ceiling, fixedTokens, chosen = chosen != null)
         }
+
+        /**
+         * The ceiling of a request to a model whose window is [window], null when not reported: the usable window less the
+         * reply, which no request passes; or null when Kestrel cannot know the window. The profile's page takes its maximum
+         * from it too (spec 10.6), so that it never accepts a number that the agent cuts for every model of the profile.
+         */
+        fun ceiling(window: Int?, localOllama: Boolean): Int? = usable(window, localOllama)?.let { it - Conversation.MAX_OUTPUT_TOKENS }
+
+        // The window that a request and its reply share: for a [localOllama] model, whose `num_ctx` holds both, 90 % of the
+        // window, at most [OLLAMA_WINDOW], which is also its window when unknown.
+        private fun usable(window: Int?, localOllama: Boolean): Int? =
+            if (localOllama) (OLLAMA_SHARE * minOf(window ?: OLLAMA_WINDOW, OLLAMA_WINDOW)).toInt() else window
     }
 }

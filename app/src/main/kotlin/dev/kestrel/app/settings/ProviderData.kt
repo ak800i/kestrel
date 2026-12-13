@@ -162,9 +162,9 @@ internal class StoredProviderData(private val graph: ProviderGraph, private val 
     override suspend fun setHistoryBudget(profileId: String, choice: HistoryBudgetChoice) = withContext(io) { graph.setHistoryBudget(profileId, choice) }
 
     override suspend fun windows(profileId: String): ModelWindows = withContext(io) {
-        val profile = graph.stored.value?.profiles?.firstOrNull { it.id == profileId } ?: return@withContext ModelWindows(null, null)
+        val profile = graph.stored.value?.profiles?.firstOrNull { it.id == profileId } ?: return@withContext ModelWindows(null, null, localOllama = false)
         val info = ModelInfos.of(profile, graph.catalog.provider(profile.providerId), graph.models(profileId).models)
-        ModelWindows(info.lightweight.contextWindow, info.versatile.contextWindow)
+        ModelWindows(info.lightweight.contextWindow, info.versatile.contextWindow, info.localOllama)
     }
 
     override suspend fun setSwitch(identity: String, on: Boolean) = withContext(io) { graph.setSwitch(identity, on) }

@@ -376,7 +376,7 @@ internal class FakeProviderData : ProviderData {
     }
 
     // The fake offers no model list, so neither model reports a window.
-    override suspend fun windows(profileId: String): ModelWindows = ModelWindows(null, null)
+    override suspend fun windows(profileId: String): ModelWindows = ModelWindows(null, null, localOllama = false)
 
     override suspend fun setSwitch(identity: String, on: Boolean) {
         switches += identity to on
