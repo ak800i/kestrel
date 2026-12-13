@@ -123,7 +123,11 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             Eval.STATE -> state(session(extras))
             Eval.CLOSE -> CustomizationHookAnswers.closed(sessions.close(session(extras)))
             Eval.LIST -> sessions.sessions().let { "sessions=${it.size} ids=${it.joinToString(",").ifEmpty { "none" }}" }
-            Eval.OWNER_CHECK -> ownerCheck()
+            Eval.OWNER_CHECK -> when (extras.getString(EXTRA_TEXT)) {
+                "usage-witness-arm" -> CustomizationHookAnswers.usageWitness(graph.customizationRows, arm = true)
+                "usage-witness-compare" -> CustomizationHookAnswers.usageWitness(graph.customizationRows, arm = false)
+                else -> ownerCheck()
+            }
             Eval.CANARIES -> canaries(extras.getString(EXTRA_TEXT))
             Eval.SCAN -> scan()
             Eval.EXPORT -> {

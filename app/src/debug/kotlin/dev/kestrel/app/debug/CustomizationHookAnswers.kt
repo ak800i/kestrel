@@ -21,6 +21,7 @@ import dev.kestrel.customization.format.ValuesRead
 import dev.kestrel.customization.gate.GateReading
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
+import dev.kestrel.customization.store.UsageRow
 import dev.kestrel.customization.transfer.ImportRead
 import dev.kestrel.privacy.settings.StoredSetting
 import kotlinx.serialization.json.Json
@@ -54,9 +55,13 @@ internal object CustomizationHookAnswers {
      * as `<id> <SHA-256 of its decrypted payload>`, or `<id> unreadable` for a row that fails its check; so a run that
      * changed a count, a stamp, a removal or a routine's state is seen, and nothing of a row's content leaves.
      */
-    suspend fun usage(rows: CustomizationRows): String = hash(
-        rows.read { tables -> tables.usages() }.sortedBy { it.id }.map { row -> "${row.id} ${row.payload?.let(::sha256) ?: UNREADABLE}" },
-    )
+    suspend fun usage(rows: CustomizationRows): String = usageHash(rows.read { it.usages() })
+
+    private fun usageHash(rows: List<UsageRow>): String = hash(rows.sortedBy { it.id }.map { row -> "${row.id} ${row.payload?.let(::sha256) ?: UNREADABLE}" })
+
+    private val witness = CleanUsageWitness(::usageHash)
+
+    suspend fun usageWitness(rows: CustomizationRows, arm: Boolean): String = rows.read { witness.sample(arm, it.usages()) }
 
     private fun sha256(bytes: ByteArray): String = hex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
 
