@@ -7,73 +7,87 @@ import java.time.LocalTime
 /** Only facts needed by the oracle leave a Clock hierarchy. In particular it never stores an alarm label. */
 internal data class ListedAlarm(val time: LocalTime, val enabled: Boolean, val factory: Boolean)
 
-internal class AlarmPage(screen: UiDump, clock: String) {
+internal class AlarmPage(screen: UiDump, private val clock: String) {
     private val nodes = screen.nodes
     private val own = nodes.indices.filter { nodes[it].packageName == clock }
 
-    val tab: String? = own.firstNotNullOfOrNull { index ->
-        nodes[index].let { node ->
-            sequenceOf(node.description, node.text).filterNotNull().firstOrNull { TAB.matches(it) && ancestors(index).any { i -> nodes[i].selected } }
-        }
-    }
+    private fun UiNode.hasId(id: String): Boolean = resourceId == "$clock:id/$id"
 
     private fun ancestors(index: Int): Sequence<Int> = generateSequence(index) { nodes[it].parent }
 
     private fun descendants(index: Int): List<UiNode> = own.filter { index in ancestors(it) }.map { nodes[it] }
 
-    fun rows(): List<ListedAlarm>? {
-        val rows = mutableListOf<ListedAlarm>()
-        val cards = mutableSetOf<Int>()
-        for (index in own) {
-            val text = nodes[index].text.orEmpty().trim()
-            val digits = TIME.matchEntire(text) ?: continue
-            val meridiem = digits.groupValues[3].ifEmpty { MERIDIEM.matchEntire(nodes.getOrNull(index + 1)?.text.orEmpty())?.groupValues?.get(1).orEmpty() }
-            val time = time(digits, meridiem) ?: return null
-            // Older Clock exposes the switch instead of describing the state on the card.
-            val card = ancestors(index).takeWhile { !nodes[it].scrollable }.firstOrNull { CARD.containsMatchIn(nodes[it].description.orEmpty()) } ?: return null
-            if (!cards.add(card)) return null
-            val contents = descendants(card)
-            val states = (contents.mapNotNull { it.checked } + listOfNotNull(state(nodes[card]))).distinct()
-            val enabled = states.singleOrNull() ?: return null
-            rows += ListedAlarm(time, enabled, !enabled && stock(time, nodes[card], contents))
+    val tab: String?
+        get() {
+            val menu = own.filter { nodes[it].hasId("tab_menu_alarm") }
+            if (menu.isNotEmpty()) {
+                val items = menu.singleOrNull()?.let(::descendants) ?: return null
+                if (items.none { it.selected }) return null
+                return items.firstNotNullOfOrNull { it.description?.takeIf(String::isNotBlank) ?: it.text?.takeIf(String::isNotBlank) }
+            }
+            return own.firstNotNullOfOrNull { index ->
+                sequenceOf(nodes[index].description, nodes[index].text).filterNotNull().firstOrNull { TAB.matches(it) && ancestors(index).any { i -> nodes[i].selected } }
+            }
         }
-        if (own.any { state(nodes[it]) != null && it !in cards }) return null
-        if (rows.isEmpty() && own.none { EMPTY.matches(nodes[it].text.orEmpty()) || EMPTY.matches(nodes[it].description.orEmpty()) }) return null
-        return rows
+
+    fun rows(): List<ListedAlarm>? {
+        val cards = own.filter { nodes[it].hasId("alarm_card") }.ifEmpty {
+            own.filter { CARD.containsMatchIn(words(nodes[it].description)) }
+        }
+        if (cards.isEmpty()) return if (own.any { EMPTY.matches(words(nodes[it].text)) || EMPTY.matches(words(nodes[it].description)) }) emptyList() else null
+        val cardSet = cards.toSet()
+        if (own.any { TIME.matches(words(nodes[it].text)) && ancestors(it).none(cardSet::contains) }) return null
+        return cards.map { row(it) ?: return null }
     }
 
-    private fun state(node: UiNode): Boolean? = STATE.find(node.description.orEmpty())?.groupValues?.get(1)?.equals("enabled", true)
-
-    private fun stock(time: LocalTime, card: UiNode, contents: List<UiNode>): Boolean {
-        val days = FACTORY[time] ?: return false
-        val description = card.description.orEmpty()
-        val schedule = description.substringAfter('.', "").substringBefore("Alarm is currently").trim().replace(TRAILING_TIME, "").trim()
-        // The label must be absent, not merely different from the run marker. A changed repeat schedule isn't stock either.
-        if (!EMPTY_LABEL.containsMatchIn(description)) return false
-        return days.matches(schedule) || contents.any { days.matches(it.text.orEmpty().trim()) }
+    private fun row(index: Int): ListedAlarm? {
+        val contents = descendants(index)
+        val description = words(nodes[index].description)
+        // A clipped card can still report its full accessibility summary even when its time or switch is off-screen.
+        val summary = SUMMARY.find(description)
+        val timeNodes = contents.filter { it.hasId("digital_clock") }.ifEmpty { contents }
+        val times = timeNodes.mapNotNull { node ->
+            val digits = TIME.matchEntire(words(node.text)) ?: return@mapNotNull null
+            val next = contents.getOrNull(contents.indexOf(node) + 1)
+            time(digits, MERIDIEM.matchEntire(words(next?.text))?.groupValues?.get(1).orEmpty())
+        } + listOfNotNull(summary?.let { time(it) })
+        val time = times.distinct().singleOrNull() ?: return null
+        val switches = contents.filter { it.hasId("onoff") }.ifEmpty { contents }
+        val enabled = (switches.mapNotNull { it.checked } + listOfNotNull(summary?.groupValues?.get(4)?.equals("enabled", true))).distinct().singleOrNull() ?: return null
+        val prefix = summary?.let { description.take(it.range.first).trim() }
+        val schedule = prefix?.takeIf { it.startsWith("Alarm", true) }?.drop("Alarm".length)?.trim()?.removePrefix(".")?.trim()
+        val days = FACTORY[time]
+        // In the stock cards the schedule immediately follows "Alarm", with no intervening label.
+        val repeat = contents.singleOrNull { it.hasId("days_of_week") }
+        val factory = !enabled && days != null && schedule != null && days.matches(schedule) &&
+            (repeat == null || listOf(repeat.description, repeat.text).any { days.matches(words(it)) })
+        return ListedAlarm(time, enabled, factory)
     }
 
-    private fun time(match: MatchResult, meridiem: String): LocalTime? {
+    private fun time(match: MatchResult, followingMeridiem: String = ""): LocalTime? {
         val hour = match.groupValues[1].toInt()
         val minute = match.groupValues[2].toInt()
+        val meridiem = match.groupValues[3].ifEmpty { followingMeridiem }
         if (minute !in 0..59) return null
         if (meridiem.isEmpty()) return if (hour in 0..23) LocalTime.of(hour, minute) else null
         if (hour !in 1..12) return null
         return LocalTime.of(hour % 12 + if (meridiem.equals("p", true)) 12 else 0, minute)
     }
 
+    private fun words(text: String?): String = text.orEmpty().replace(SPACE, " ").trim()
+
     companion object {
+        private val SPACE = Regex("""[\s\p{Z}\p{Cf}]+""")
+        private const val CLOCK_TIME = """(\d{1,2}):(\d{2})(?:\s*([ap])\.?m\.?)?"""
+        private val TIME = Regex(CLOCK_TIME, RegexOption.IGNORE_CASE)
+        private val SUMMARY = Regex("""\b$CLOCK_TIME\s+Alarm is currently (enabled|disabled)[.!]?$""", RegexOption.IGNORE_CASE)
+        private val MERIDIEM = Regex("""([ap])\.?m\.?""", RegexOption.IGNORE_CASE)
+        private val CARD = Regex("""^Alarm\b.*\d{1,2}:\d{2}""", RegexOption.IGNORE_CASE)
         private val TAB = Regex("Alarms?", RegexOption.IGNORE_CASE)
         private val EMPTY = Regex("No alarms(?: set)?[.!]?", RegexOption.IGNORE_CASE)
-        private val TIME = Regex("""(\d{1,2}):(\d{2})(?:[\s\u202F\u00A0]?([AaPp])\.?[Mm]\.?)?""")
-        private val MERIDIEM = Regex("""([AaPp])\.?[Mm]\.?""")
-        private val STATE = Regex("""\bAlarm is currently (enabled|disabled)[.!]?$""", RegexOption.IGNORE_CASE)
-        private val CARD = Regex("""^Alarm\b.*\d{1,2}:\d{2}""", RegexOption.IGNORE_CASE)
-        private val EMPTY_LABEL = Regex("""^Alarm\s*\.""")
-        private val TRAILING_TIME = Regex("""\s+\d{1,2}:\d{2}(?:[\s\u202f\u00a0]*[ap]\.?m\.?)?[.,]?$""", RegexOption.IGNORE_CASE)
         val FACTORY = mapOf(
-            LocalTime.of(8, 30) to Regex("""Weekdays|Mon(?:day)?\s*[–-]\s*Fri(?:day)?|Mon, Tue, Wed, Thu, Fri""", RegexOption.IGNORE_CASE),
-            LocalTime.of(9, 0) to Regex("""Weekends|Sat(?:urday)?\s*[/–-]\s*Sun(?:day)?|Sat, Sun""", RegexOption.IGNORE_CASE),
+            LocalTime.of(8, 30) to Regex("""Weekdays|Mon(?:day)?\s*(?:to|[\u2013-])\s*Fri(?:day)?|Mon, Tue, Wed, Thu, Fri""", RegexOption.IGNORE_CASE),
+            LocalTime.of(9, 0) to Regex("""Weekends|Sat(?:urday)?\s*[/\u2013-]\s*Sun(?:day)?|Sat, Sun|Sun Sat|Sunday, Saturday""", RegexOption.IGNORE_CASE),
         )
     }
 }

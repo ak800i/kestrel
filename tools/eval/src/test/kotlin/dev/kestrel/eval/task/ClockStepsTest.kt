@@ -647,6 +647,32 @@ class ClockStepsTest {
     }
 
     @Test
+    fun stockClockCardsHaveNoLabelSeparatorAndKeepTheirSemanticsWhenPartlyScrolledOffScreen() {
+        val clock = ClockApp.GOOGLE
+        fun node(id: String, attrs: String, children: String = "") = """<node package="$clock" resource-id="$clock:id/$id" $attrs>$children</node>"""
+        fun card(days: String, time: String, label: String = "", clipped: Boolean = false): String {
+            val description = "Alarm $label&#10;$days&#10;$time&#10;Alarm is currently disabled."
+            val children = if (clipped) {
+                ""
+            } else {
+                node("days_of_week", """content-desc="$days"""") + node("digital_clock", """text="$time"""") + node("onoff", """checkable="true" checked="false"""")
+            }
+            return node("alarm_card", """content-desc="$description"""", children)
+        }
+        fun page(label: String) = AlarmPage(
+            UiDump.parse(
+                "<hierarchy>" + node("tab_menu_alarm", """selected="true" content-desc="Wake-ups"""") +
+                    card("Monday to Friday", "8:30\u202fAM", label) + card("Sunday, Saturday", "9:00 AM", clipped = true) + "</hierarchy>",
+            ),
+            clock,
+        )
+        val stock = listOf(ListedAlarm(LocalTime.of(8, 30), false, true), ListedAlarm(LocalTime.of(9, 0), false, true))
+        assertEquals(stock, page("").rows())
+        assertEquals("Wake-ups", page("").tab)
+        assertEquals(stock.first().copy(factory = false), page("fixture.").rows()?.first())
+    }
+
+    @Test
     fun clockAlarmsAtReadsTheWholeAlarmListScrolledFromItsTopAlsoWhenATimeShowsOnTwoDumps() {
         // The list starts in the middle, as Clock may keep it; every swipe moves 3 of the 6 rows, so each time shows on two dumps.
         val (run, phone) = clockWith(sixteen) { top = 7 }
