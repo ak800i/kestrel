@@ -1,7 +1,7 @@
 function Get-CleanGate([string]$Gate) {
     $clockFix = '1e0adec2d5824059e29ee14876d30653e6f7e669'
     $calibration = 'aea0886b015b43f06d9e31b8f833f6ede8fd61e5'
-    $candidate = 'b4185b0be0aefe0832746d066564daa4f9005d0c'
+    $candidate = '837d5749a023615fa292078e42f880662c50b15d'
     $pins = @{
         '9a-reproduce' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
         '9a-rehearse' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
@@ -350,7 +350,7 @@ function Assert-FrozenMemoryCounts([string[]]$Lines) {
         foreach ($field in 'compactions','factsShrunk','factsReread','reopenedShrunk') {
             if ($line -cnotmatch "(?:^|\s)$field=\d+(?:\s|$)") { throw "Missing memory count: $field." }
         }
-        # The three measured Task 4 controls had no switches. Finish and restore do not waive this comparison.
+        # The matched Task 5 control had no switches. Finish and restore do not waive this comparison.
         if (($line -split '\s+') -cnotcontains 'switches=0') { throw 'Frozen model switches exceed the controlled before, or the switch count is missing.' }
     }
 }

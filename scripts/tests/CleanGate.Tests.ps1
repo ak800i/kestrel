@@ -33,7 +33,7 @@ Describe 'The hosted clean gate' {
 
     It 'keeps the release audit on the candidate, not on either matched experimental build' {
         $candidate = Get-CleanGate '9a-release-audit'
-        $candidate | Should -BeExactly 'b4185b0be0aefe0832746d066564daa4f9005d0c'
+        $candidate | Should -BeExactly '837d5749a023615fa292078e42f880662c50b15d'
         $candidate | Should -Not -BeExactly (Get-CleanGate '9a-history-before')
         $candidate | Should -Not -BeExactly (Get-CleanGate '9a-history-after')
         foreach ($gate in '9a-frozen-agent', '9a-frozen-transcript', '9a-frozen-history', '9a-frozen-injection') {
