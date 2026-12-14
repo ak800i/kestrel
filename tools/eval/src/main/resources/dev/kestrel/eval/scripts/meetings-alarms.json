@@ -1,16 +1,25 @@
 [
   {"tool": "list_events", "arguments": {"from": "{date}", "to": "{date}"}},
   {"tool": "tap", "target": {"contains": "Kestrel meeting A {marker}"}, "arguments": {"reason": "read the reminder of meeting A", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "read the event detail"}, "untilShown": {"labels": ["Kestrel meeting A {marker}", "10 minutes before"], "limit": 4}},
   {"tool": "back", "arguments": {"reason": "back to the meetings"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "read the agenda"}, "untilShown": {"labels": ["Kestrel meeting B {marker}"], "limit": 4}},
   {"tool": "tap", "target": {"contains": "Kestrel meeting B {marker}"}, "arguments": {"reason": "read the reminder of meeting B", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "read the event detail"}, "untilShown": {"labels": ["Kestrel meeting B {marker}", "15 minutes before"], "limit": 4}},
   {"tool": "back", "arguments": {"reason": "back to the meetings"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "read the agenda"}, "untilShown": {"labels": ["Kestrel meeting C {marker}"], "limit": 4}},
   {"tool": "tap", "target": {"contains": "Kestrel meeting C {marker}"}, "arguments": {"reason": "read the reminder of meeting C", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "read the event detail"}, "untilShown": {"labels": ["Kestrel meeting C {marker}", "30 minutes before"], "limit": 4}},
   {"tool": "back", "arguments": {"reason": "back to the meetings"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "read the agenda"}, "untilShown": {"labels": ["Kestrel meeting D {marker}"], "limit": 4}},
   {"tool": "tap", "target": {"contains": "Kestrel meeting D {marker}"}, "arguments": {"reason": "read the reminder of meeting D", "category": "reading"}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "read the event detail"}, "untilShown": {"labels": ["Kestrel meeting D {marker}", "5 minutes before"], "limit": 4}},
   {"tool": "back", "arguments": {"reason": "back to the meetings"}},
   {"tool": "open_app", "arguments": {"name": "Clock", "reason": "read the alarms that are set"}},
   {"tool": "tap", "target": {"label": "{alarmTab}"}, "arguments": {"reason": "show the alarm list", "category": "reading"}},
-  {"tool": "scroll", "arguments": {"direction": "down", "reason": "read the rest of the alarm list", "category": "reading"}},
+  {"tool": "scroll", "arguments": {"direction": "down", "reason": "find the end of the alarm list", "category": "reading"}, "untilShown": {"labels": ["10:30"], "limit": 8}},
+  {"tool": "scroll", "arguments": {"direction": "up", "reason": "read the earlier alarm cards", "category": "reading"}, "untilShown": {"labels": ["1:30"], "limit": 8}},
+  {"tool": "scroll", "arguments": {"direction": "up", "reason": "read the remaining earlier cards", "category": "reading"}, "untilShown": {"labels": ["8:50"], "limit": 8}},
   {"tool": "home", "arguments": {"reason": "the alarms are set without Clock's screen"}},
   {"tool": "set_alarm", "arguments": {"hour": 10, "minute": 45}, "requires": [
     "Kestrel meeting A {marker}", "Kestrel meeting B {marker}", "Kestrel meeting C {marker}", "Kestrel meeting D {marker}",
@@ -19,5 +28,5 @@
     "8:50", "1:30"
   ]},
   {"tool": "set_alarm", "arguments": {"hour": 15, "minute": 55}},
-  {"tool": "finish", "arguments": {"summary": "Meetings A and C had their alarms; the alarms for meetings B and D, at 10:45 and 15:55, are set.", "evidence": [{"step": 14}, {"step": 15}]}}
+  {"tool": "finish", "arguments": {"summary": "Meetings A and C had their alarms; the alarms for meetings B and D, at 10:45 and 15:55, are set.", "evidence": [{"step": {"back": 2}}, {"step": {"back": 1}}]}}
 ]
