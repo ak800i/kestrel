@@ -103,7 +103,7 @@ function Invoke-CalendarDeclineProbe([switch]$ReadOnly) {
 function Invoke-GateEval {
     $runs = Join-Path $Evidence 'runs.txt'
     switch ($Gate) {
-        { $_ -in '9a-rehearse', '9a-clock-rehearse', '9a-calendar-calibration', '9a-calendar-decline' } {
+        { $_ -in '9a-rehearse', '9a-clock-rehearse', '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline' } {
             if ($Gate -ceq '9a-calendar-decline') { Invoke-CalendarDeclineProbe }
             $rehearsal = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') rehearse --device $serial --tasks meetings-alarms | Tee-Object -FilePath (Join-Path $Evidence 'rehearsal.log'))
             $code = $LASTEXITCODE
@@ -241,7 +241,7 @@ try {
         $modelsCode = Invoke-WatchedRun -Script (Join-Path $scripts 'push-models.ps1') -Parameters @{ Serial = $serial; Cache = (Join-Path $env:RUNNER_TEMP 'kestrel-models') } -Serial $serial
         if ($modelsCode -ne 0) { throw "Model provisioning failed with exit $modelsCode; see its watchdog log." }
         Invoke-SettingsCommand -Serial $serial -Command 'pm grant dev.kestrel android.permission.RECORD_AUDIO' | Out-Null
-        if ($integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-decline') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
+        if ($integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
         Use-KestrelForEval -Serial $serial -Block {
             if ($Gate -ceq '9a-integrity-writer') {
                 Invoke-CleanUsageWitness {
