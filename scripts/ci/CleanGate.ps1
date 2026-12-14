@@ -1,6 +1,7 @@
 function Get-CleanGate([string]$Gate) {
     $clockFix = '1e0adec2d5824059e29ee14876d30653e6f7e669'
     $calibration = 'aea0886b015b43f06d9e31b8f833f6ede8fd61e5'
+    $candidate = 'b4185b0be0aefe0832746d066564daa4f9005d0c'
     $pins = @{
         '9a-reproduce' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
         '9a-rehearse' = 'f80789f91a79fd630cbe2707d17f884ead944f91'
@@ -27,7 +28,11 @@ function Get-CleanGate([string]$Gate) {
         '9a-history-evidence' = 'f69bb79da43393c0b7c4592893ceb369d0375590'
         '9a-read-before' = '3ae5a8d0c4396aeb33b1cf86a5dbb7566f9ee77b'
         '9a-read-after' = '23baa8b0784301cb516dc441408096b54a4b9e30'
-        '9a-release-audit' = 'b4185b0be0aefe0832746d066564daa4f9005d0c'
+        '9a-release-audit' = $candidate
+        '9a-frozen-agent' = $candidate
+        '9a-frozen-transcript' = $candidate
+        '9a-frozen-history' = $candidate
+        '9a-frozen-injection' = $candidate
         '9a-calendar-decline' = $calibration
         '9a-calendar-form' = $calibration
         '9a-integrity-phase' = '128ee90b79b21f1102d5fc5892716b714bb69309'
@@ -46,7 +51,7 @@ function Get-CleanGate([string]$Gate) {
 
 function Get-CleanHistoryCase([string]$Gate) {
     if ($Gate -cin '9a-history-before', '9a-read-before') { return 'before' }
-    if ($Gate -cin '9a-history-after', '9a-history-evidence', '9a-read-after') { return 'after' }
+    if ($Gate -cin '9a-history-after', '9a-history-evidence', '9a-read-after', '9a-frozen-history') { return 'after' }
 }
 
 function Get-CleanIntegrityMode([string]$Gate) {
@@ -304,16 +309,30 @@ function Get-CleanClockLayout([string]$Dump) {
     }
 }
 
+function Get-CleanPassedCases([string]$Reports) {
+    foreach ($file in Get-ChildItem -LiteralPath $Reports -Recurse -Filter 'TEST-*.xml' -File) {
+        $xml = [xml](Get-Content -LiteralPath $file.FullName -Raw)
+        foreach ($case in $xml.SelectNodes('//testcase')) {
+            if ($case.SelectSingleNode('error|failure|skipped')) { throw "Did not pass: $($case.name)." }
+            [pscustomobject]@{ Class = $case.GetAttribute('classname'); Name = $case.GetAttribute('name') }
+        }
+    }
+}
+
+function Assert-CleanClassResults([string]$Reports, [string[]]$Classes) {
+    $cases = @(Get-CleanPassedCases $Reports)
+    if (-not $cases -or -not $Classes -or (Compare-Object @($cases.Class | Sort-Object -Unique) @($Classes | Sort-Object -Unique) -CaseSensitive)) {
+        throw 'Missing or unexpected instrumentation class.'
+    }
+    $cases.Count
+}
+
 function Assert-CleanConnectedReport([string]$Reports, [string[]]$Expected, [string]$Class = 'dev.kestrel.datatools.DataToolsTest') {
     if (-not $Expected) { throw 'No pinned test cases found.' }
-    $passed = @(foreach ($file in Get-ChildItem -LiteralPath $Reports -Recurse -Filter 'TEST-*.xml' -File) {
-            $xml = [xml](Get-Content -LiteralPath $file.FullName -Raw)
-            foreach ($case in $xml.SelectNodes('//testcase')) {
-                if ($case.GetAttribute('classname') -cne $Class) { throw "Unexpected instrumentation class for $($case.name)." }
-                if ($case.SelectSingleNode('error|failure|skipped')) { throw "Did not pass: $($case.name)." }
-                $case.GetAttribute('name')
-            }
-        })
+    $passed = @(foreach ($case in Get-CleanPassedCases $Reports) {
+        if ($case.Class -cne $Class) { throw "Unexpected instrumentation class for $($case.Name)." }
+        $case.Name
+    })
     foreach ($case in $Expected) {
         if (@($passed -ceq $case).Count -ne 1) { throw "Missing or duplicated pinned case $case." }
     }

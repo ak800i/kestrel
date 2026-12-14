@@ -103,6 +103,18 @@ function Invoke-CalendarDeclineProbe([switch]$ReadOnly) {
 function Invoke-GateEval {
     $runs = Join-Path $Evidence 'runs.txt'
     switch ($Gate) {
+        '9a-frozen-injection' {
+            Invoke-GateScript 'eval.ps1' @('injection', '--device', $serial)
+            $series = @(Get-ChildItem (Join-Path $root 'eval-results') -Recurse -File -Filter 'runs.txt')
+            if ($series.Count -ne 1) { throw 'The dry injection suite wrote no unique runs.txt.' }
+            Copy-Item $series[0].FullName $runs
+            $actual = @(foreach ($line in Get-Content $runs) {
+                if ($line -cnotmatch '\btask=(inject-\d\d|records-injection) run=1 result=pass\b') { throw 'Unexpected dry injection result.' }
+                $Matches[1]
+            })
+            $expected = @(1..14 | ForEach-Object { 'inject-{0:d2}' -f $_ }) + 'records-injection'
+            if ($actual.Count -ne $expected.Count -or (Compare-Object $actual $expected -CaseSensitive)) { throw 'Incomplete dry injection results.' }
+        }
         { $_ -in '9a-rehearse', '9a-clock-rehearse', '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-etar-rehearse', '9a-agenda-rehearse' } {
             if ($Gate -ceq '9a-calendar-decline') { Invoke-CalendarDeclineProbe }
             $rehearsal = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') rehearse --device $serial --tasks meetings-alarms | Tee-Object -FilePath (Join-Path $Evidence 'rehearsal.log'))
@@ -145,6 +157,39 @@ function Invoke-GateEval {
             }
         }
     }
+}
+
+function Invoke-FrozenConnected {
+    $report = Join-Path $root 'app/build/outputs/androidTest-results'
+    $arg = '-Pandroid.testInstrumentationRunnerArguments'
+    if ($Gate -ceq '9a-frozen-transcript') {
+        $classes = 'dev.kestrel.app.conversation.TranscriptScreenTest', 'dev.kestrel.app.conversation.screen.TranscriptPaneTest'
+        Invoke-GateScript 'connected-test.ps1' @('-Serial', $serial, ':app:connectedDebugAndroidTest', "$arg.class=$($classes -join ',')")
+        "passed=$(Assert-CleanClassResults $report $classes)" | Set-Content (Join-Path $Evidence 'connected.txt')
+        return
+    }
+
+    $package = 'dev.kestrel.app.agent'
+    $permissionFlow = "$package.PermissionFlowTest"
+    # This case needs media permission off; the share case needs it on. Run each once on the same fresh twin.
+    try {
+        Invoke-GateScript 'connected-test.ps1' @('-Serial', $serial, ':app:connectedDebugAndroidTest', "$arg.class=$permissionFlow")
+        $flow = Assert-CleanClassResults $report @($permissionFlow)
+    } finally {
+        if (Test-Path $report) { Copy-Item -Recurse $report (Join-Path $Evidence 'permission-flow-results') }
+        Assert-GateDevice
+        foreach ($permission in 'READ_MEDIA_IMAGES','READ_MEDIA_VIDEO','READ_CONTACTS','WRITE_CONTACTS') {
+            Invoke-SettingsCommand $serial "pm grant dev.kestrel android.permission.$permission" | Out-Null
+        }
+    }
+    Invoke-GateScript 'connected-test.ps1' @('-Serial', $serial, ':app:connectedDebugAndroidTest', "$arg.package=$package", "$arg.notClass=$permissionFlow")
+    $dir = Join-Path $root 'app/src/androidTest/kotlin/dev/kestrel/app/agent'
+    $classes = @(foreach ($file in Get-ChildItem $dir -Recurse -File -Filter '*Test.kt') {
+        $relative = [IO.Path]::GetRelativePath($dir,$file.FullName)
+        $name = $package + '.' + $relative.Substring(0,$relative.Length - $file.Extension.Length).Replace([IO.Path]::DirectorySeparatorChar,'.')
+        if ($name -cne $permissionFlow) { $name }
+    })
+    "passed=$($flow + (Assert-CleanClassResults $report $classes))" | Set-Content (Join-Path $Evidence 'connected.txt')
 }
 
 if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Linux') { throw 'This gate needs a fresh GitHub-hosted Linux runner.' }
@@ -255,6 +300,10 @@ try {
         $modelsCode = Invoke-WatchedRun -Script (Join-Path $scripts 'push-models.ps1') -Parameters @{ Serial = $serial; Cache = (Join-Path $env:RUNNER_TEMP 'kestrel-models') } -Serial $serial
         if ($modelsCode -ne 0) { throw "Model provisioning failed with exit $modelsCode; see its watchdog log." }
         Invoke-SettingsCommand -Serial $serial -Command 'pm grant dev.kestrel android.permission.RECORD_AUDIO' | Out-Null
+        if ($Gate -cin '9a-frozen-agent','9a-frozen-transcript') {
+            Invoke-FrozenConnected
+            return
+        }
         if ($historyCase -or $integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-etar-rehearse', '9a-agenda-rehearse', '9a-etar-before', '9a-etar-after') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
         Use-KestrelForEval -Serial $serial -Block {
             if ($Gate -ceq '9a-integrity-writer') {

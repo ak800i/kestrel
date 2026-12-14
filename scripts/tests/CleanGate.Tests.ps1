@@ -36,6 +36,19 @@ Describe 'The hosted clean gate' {
         $candidate | Should -BeExactly 'b4185b0be0aefe0832746d066564daa4f9005d0c'
         $candidate | Should -Not -BeExactly (Get-CleanGate '9a-history-before')
         $candidate | Should -Not -BeExactly (Get-CleanGate '9a-history-after')
+        foreach ($gate in '9a-frozen-agent', '9a-frozen-transcript', '9a-frozen-history', '9a-frozen-injection') {
+            Get-CleanGate $gate | Should -BeExactly $candidate
+        }
+        Get-CleanHistoryCase '9a-frozen-history' | Should -BeExactly 'after'
+    }
+
+    It 'refuses a skipped or absent connected class even if instrumentation returned success' {
+        $xml = Join-Path $TestDrive 'TEST-example.xml'
+        '<testsuite><testcase classname="a.A" name="one"/><testcase classname="b.B" name="two"/></testsuite>' | Set-Content $xml
+        Assert-CleanClassResults $TestDrive @('a.A','b.B') | Should -Be 2
+        { Assert-CleanClassResults $TestDrive @('a.A','c.C') } | Should -Throw '*class*'
+        '<testsuite><testcase classname="a.A" name="one"><skipped/></testcase></testsuite>' | Set-Content $xml
+        { Assert-CleanClassResults $TestDrive @('a.A') } | Should -Throw '*not pass*'
     }
 
     It 'runs the reviewed DataTools instrumentation at its own commit, not the original suite payload' {
