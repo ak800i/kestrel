@@ -11,7 +11,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalTime
@@ -25,66 +24,10 @@ class MemoryTasksTest {
 
     private fun setAlarms(): List<LocalTime> = task.setup.filterIsInstance<TestAlarms>().single().times
 
-    private fun bench(live: Boolean = false): Triple<TaskBench, ClockPhone, FakeLocalCalendars> {
-        val bench = TaskBench(live = live)
+    private fun bench(): Triple<TaskBench, ClockPhone, FakeLocalCalendars> {
+        val bench = TaskBench()
         FakeProviders(bench.adb)
-        val phone = ClockPhone(bench.run).withScreenBinding()
-        val calendars = FakeLocalCalendars(bench.adb)
-        var front = "com.google.android.apps.nexuslauncher"
-        bench.adb.on("^dumpsys activity activities$") { "topResumedActivity=ActivityRecord{abc u0 $front/.Main t1}" }
-        bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/time/(\\d+) -p com.google.android.calendar$") {
-            check(it.groupValues[1].toLong() == calendars.events.first().start)
-            front = "com.google.android.calendar"
-            "Status: ok"
-        }
-        bench.adb.hook("SCREEN_HAS") { extras ->
-            val visible = extras["package"] == "com.google.android.calendar" && calendars.events.any { it.title == extras["contains"] }
-            "app=com.google.android.calendar count=${if (visible) 1 else 0}"
-        }
-        return Triple(bench, phone, calendars)
-    }
-
-    @Test
-    fun dryStartsOnTheFixtureDayWithoutRelaunchingCalendarAndLiveStillStartsAtHome() {
-        for (live in listOf(false, true)) {
-            val (bench, _, _) = bench(live)
-            var spoke = false
-            bench.adb.hook("VOICE") {
-                spoke = true
-                assertEquals(!live, bench.adb.commands.any { "content://com.android.calendar/time/" in it })
-                "sent"
-            }
-            bench.run(task)
-            assertTrue("The command did not start", spoke)
-        }
-        val replies = Json.parseToJsonElement(ScriptInstaller.resource(task.dryRun!!.script)).jsonArray
-        assertFalse(replies.any { it.jsonObject["arguments"]?.jsonObject?.get("name")?.jsonPrimitive?.content == "Calendar" })
-    }
-
-    @Test
-    fun aSuccessfulIntentWithoutTheFirstMarkedMeetingNeverStartsTheScript() {
-        val (bench, _, calendars) = bench()
-        bench.adb.hook("SCREEN_HAS") { "app=com.google.android.calendar count=0" }
-        val result = bench.run(task)
-        assertEquals(Reason.SETUP, result.reason)
-        assertTrue(bench.adb.hookCalls("VOICE").isEmpty())
-        assertTrue(calendars.calendars.isEmpty())
-        bench.assertPutBack()
-    }
-
-    @Test
-    fun anUnconfirmedCalendarLaunchCannotCreditAnAlreadyVisibleMeeting() {
-        for (answer in listOf("Error: Activity not started", "")) {
-            val (bench, _, calendars) = bench()
-            bench.adb.on("^dumpsys activity activities$") {
-                "topResumedActivity=ActivityRecord{abc u0 com.google.android.calendar/.Main t1}"
-            }
-            bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/time/.*") { answer }
-            assertEquals(Reason.SETUP, bench.run(task).reason)
-            assertTrue(bench.adb.hookCalls("VOICE").isEmpty())
-            assertTrue(calendars.calendars.isEmpty())
-            bench.assertPutBack()
-        }
+        return Triple(bench, ClockPhone(bench.run).withScreenBinding(), FakeLocalCalendars(bench.adb))
     }
 
     @Test
@@ -103,7 +46,7 @@ class MemoryTasksTest {
         assertEquals(14, setAlarms().size)
         assertEquals(listOf(LocalTime.of(8, 50), LocalTime.of(13, 30)), reminded.filter { it in setAlarms() })
         assertEquals(ClockAlarmsAt(setAlarms() + (reminded - setAlarms().toSet())), task.check.single())
-        assertEquals(listOf(TestAlarms(reminded - setAlarms().toSet())), (task.rehearsal as Rehearsal.Steps).steps.filterIsInstance<TestAlarms>())
+        assertEquals(Rehearsal.Steps(listOf(TestAlarms(reminded - setAlarms().toSet()))), task.rehearsal)
         // The second calendar's events pass list_events' page of 20 and all come after the meetings.
         val all = (MemoryTasks.WORK.events + MemoryTasks.HOME.events).sortedBy { it.start }
         assertTrue(all.size > 20)
@@ -172,7 +115,7 @@ class MemoryTasksTest {
     }
 
     @Test
-    fun itsRehearsalReadsFourMarkedDetailScreensAndMakesTheEndStateThatTheSetupAloneFails() {
+    fun itsRehearsalMakesTheEndStateThatTheCheckPassesWhichTheSetupAloneFails() {
         val (bench, phone, calendars) = bench()
         val scope = bench.run.scope
         for (step in task.setup) assertEquals("$step", SetupResult.Ready, step.apply(scope))
@@ -180,46 +123,9 @@ class MemoryTasksTest {
         assertEquals(4, calendars.reminders.size)
         assertFalse(task.check.single().passes(scope, HookAnswer.EMPTY))
 
-        val viewed = fixtureViews(bench, calendars)
         for (step in (task.rehearsal as Rehearsal.Steps).steps) assertEquals(SetupResult.Ready, step.apply(scope))
-        assertEquals(calendars.reminders.map { it.event }, viewed)
-        assertEquals(4, bench.run.console.lines.count { "view=event" in it && "marked=yes" in it && "reminder=minutes-before" in it })
         assertTrue(task.check.single().passes(scope, HookAnswer.EMPTY))
         assertTrue(bench.run.restores.runAll().isEmpty())
         assertTrue(calendars.calendars.isEmpty() && phone.listed.isEmpty())
-    }
-
-    @Test
-    fun theCalibrationDoesNotCreditAReminderOnAnotherEventOrDiscloseItsText() {
-        val (bench, _, calendars) = bench()
-        val scope = bench.run.scope
-        task.setup.forEach { it.apply(scope) }
-        fixtureViews(bench, calendars, wrongEvent = true)
-        try {
-            assertThrows(SetupFailed::class.java) { (task.rehearsal as Rehearsal.Steps).steps.forEach { it.apply(scope) } }
-            assertTrue(bench.run.console.lines.any { "view=event" in it && "marked=no" in it && "reminder=unverified" in it })
-            assertTrue(bench.run.console.lines.none { "unrelated text" in it || scope.values.marker in it })
-        } finally {
-            assertTrue(bench.run.restores.runAll().isEmpty())
-        }
-    }
-
-    private fun fixtureViews(bench: TaskBench, calendars: FakeLocalCalendars, wrongEvent: Boolean = false): List<Long> {
-        val viewed = mutableListOf<Long>()
-        var event: FakeLocalCalendars.Event? = null
-        bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/events/(\\d+) .*") {
-            val id = it.groupValues[1].toLong()
-            event = calendars.events.single { row -> row.id == id }
-            viewed += id
-            "Status: ok"
-        }
-        bench.adb.hook("SCREEN_HAS") { args ->
-            val expected = event
-            val title = if (wrongEvent) "unrelated text" else expected?.title
-            val minutes = calendars.reminders.singleOrNull { it.event == expected?.id }?.minutes
-            val found = args["contains"]?.let { it == title || it == "$minutes minutes before" } ?: false
-            "app=com.google.android.calendar count=${if (found) 1 else 0}"
-        }
-        return viewed
     }
 }

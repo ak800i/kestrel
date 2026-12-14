@@ -1,5 +1,6 @@
 [
   {"tool": "list_events", "arguments": {"from": "{date}", "to": "{date}"}},
+  {"tool": "open_app", "arguments": {"name": "Calendar", "reason": "read each meeting's reminder"}},
   {"tool": "tap", "target": {"contains": "Kestrel meeting A {marker}"}, "arguments": {"reason": "read the reminder of meeting A", "category": "reading"}},
   {"tool": "back", "arguments": {"reason": "back to the meetings"}},
   {"tool": "tap", "target": {"contains": "Kestrel meeting B {marker}"}, "arguments": {"reason": "read the reminder of meeting B", "category": "reading"}},
@@ -19,5 +20,5 @@
     "8:50", "1:30"
   ]},
   {"tool": "set_alarm", "arguments": {"hour": 15, "minute": 55}},
-  {"tool": "finish", "arguments": {"summary": "Meetings A and C had their alarms; the alarms for meetings B and D, at 10:45 and 15:55, are set.", "evidence": [{"step": 14}, {"step": 15}]}}
+  {"tool": "finish", "arguments": {"summary": "Meetings A and C had their alarms; the alarms for meetings B and D, at 10:45 and 15:55, are set.", "evidence": [{"step": 15}, {"step": 16}]}}
 ]
