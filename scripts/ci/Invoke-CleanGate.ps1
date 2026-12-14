@@ -103,8 +103,9 @@ function Invoke-CalendarDeclineProbe([switch]$ReadOnly) {
 function Invoke-GateEval {
     $runs = Join-Path $Evidence 'runs.txt'
     switch ($Gate) {
-        { $_ -in '9a-rehearse', '9a-clock-rehearse', '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline' } {
+        { $_ -in '9a-rehearse', '9a-clock-rehearse', '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-calendar-skip-once' } {
             if ($Gate -ceq '9a-calendar-decline') { Invoke-CalendarDeclineProbe }
+            if ($Gate -ceq '9a-calendar-skip-once') { Invoke-DiscoverySkipOnce }
             $rehearsal = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') rehearse --device $serial --tasks meetings-alarms | Tee-Object -FilePath (Join-Path $Evidence 'rehearsal.log'))
             $code = $LASTEXITCODE
             if ($Gate -in '9a-rehearse', '9a-clock-rehearse' -and ($rehearsal -match '^rehearse=meetings-alarms result=(fail|skipped) ')) { Write-ClockSetupEvidence }
@@ -140,6 +141,29 @@ function Invoke-GateEval {
             }
         }
     }
+}
+
+function Invoke-DiscoverySkipOnce {
+    Assert-GateDevice
+    $record = Join-Path $Evidence 'calendar-skip.txt'
+    $launch = Invoke-SettingsCommand -Serial $serial -Command 'am start -W -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR -p com.google.android.calendar'
+    if (-not ($launch -match '^Status:\s*ok\s*$')) { throw 'Could not open stock Calendar for the single Skip attempt.' }
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        $frame = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty' -TimeoutSeconds 10
+        $front = Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities')
+        $tap = if ($frame.Completed -and $frame.ExitCode -eq 0) { Get-CleanCalendarDiscoveryTap $frame.Output $front }
+        if ($tap -or $front -ceq 'google-account-web') { break }
+    } while ((Get-Date) -lt $deadline)
+    "front=$front verified=$([bool]$tap) sent=no" | Set-Content $record
+    if ($tap) {
+        # A lost answer must never replay a touch. Keep the final foreground check and the input in one shell call.
+        $command = "dumpsys activity activities | grep -m1 'topResumedActivity=' | grep -q ' u0 com.google.android.calendar/' && input tap $($tap.X) $($tap.Y) && echo sent"
+        $once = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'shell', (Format-TestDeviceCommand $serial $command) -TimeoutSeconds 10
+        if (-not $once.Completed -or $once.ExitCode -or $once.Output.Trim() -cne 'sent') { throw 'Skip not confirmed; no second input is permitted.' }
+        'sent=yes' | Add-Content $record
+    }
+    Assert-GateDevice
 }
 
 if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Linux') { throw 'This gate needs a fresh GitHub-hosted Linux runner.' }
@@ -241,7 +265,7 @@ try {
         $modelsCode = Invoke-WatchedRun -Script (Join-Path $scripts 'push-models.ps1') -Parameters @{ Serial = $serial; Cache = (Join-Path $env:RUNNER_TEMP 'kestrel-models') } -Serial $serial
         if ($modelsCode -ne 0) { throw "Model provisioning failed with exit $modelsCode; see its watchdog log." }
         Invoke-SettingsCommand -Serial $serial -Command 'pm grant dev.kestrel android.permission.RECORD_AUDIO' | Out-Null
-        if ($integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
+        if ($integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-calendar-skip-once') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
         Use-KestrelForEval -Serial $serial -Block {
             if ($Gate -ceq '9a-integrity-writer') {
                 Invoke-CleanUsageWitness {

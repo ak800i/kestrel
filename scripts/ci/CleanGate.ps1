@@ -18,6 +18,7 @@ function Get-CleanGate([string]$Gate) {
         '9a-day-after' = '89bab0bb12a6d268b7e7a35c5dcee5d51ab2297a'
         '9a-calendar-calibration' = $calibration
         '9a-calendar-launch' = 'a322f09e03ff4c95bf836b136a8a9c916da4562b'
+        '9a-calendar-skip-once' = 'a322f09e03ff4c95bf836b136a8a9c916da4562b'
         '9a-calendar-decline' = $calibration
         '9a-calendar-form' = $calibration
         '9a-integrity-phase' = '128ee90b79b21f1102d5fc5892716b714bb69309'
@@ -141,18 +142,33 @@ function Get-CleanCalendarSkip([string]$Dump, [string]$Front) {
     $tree = Read-CleanCalendarTree $Dump
     $nodes = $tree.SelectNodes('//node[@package="com.google.android.gms"]')
     if (-not @(Get-CleanControlWords $nodes @('Sign in', 'Email or phone')).Count) { throw 'skip=unverified-prompt; no input sent.' }
-    $labels = @($nodes | Where-Object { $_.GetAttribute('text') -ceq 'Skip' -or $_.GetAttribute('content-desc') -ceq 'Skip' })
+    Get-CleanExactSkip $nodes 'com.google.android.gms' 'Skip'
+}
+
+function Get-CleanCalendarDiscoveryTap([string]$Dump, [string]$Front) {
+    if ($Front -cne 'calendar') { return }
+    $tree = Read-CleanCalendarTree $Dump -AllowIncomplete
+    if (-not $tree -or $tree.SelectNodes('//node[@class="android.widget.EditText" or @password="true" or @editable="true"]').Count) { return }
+    $package = 'com.google.android.calendar'
+    $nodes = $tree.SelectNodes("//node[@package='$package']")
+    if (-not $tree.SelectSingleNode("//node[@package='$package' and (@text='Sign in with ease' or @content-desc='Sign in with ease')]") -or
+        -not $tree.SelectSingleNode("//node[@package='$package' and (@text='SKIP' or @content-desc='SKIP')]")) { return }
+    Get-CleanExactSkip $nodes $package 'SKIP'
+}
+
+function Get-CleanExactSkip($Nodes, [string]$Package, [string]$Word) {
+    $labels = @($Nodes | Where-Object { $_.GetAttribute('text') -ceq $Word -or $_.GetAttribute('content-desc') -ceq $Word })
     if (-not $labels.Count) { throw 'skip=absent; no input sent.' }
     $target = $null
     foreach ($label in $labels) {
         $action = $label.SelectSingleNode('ancestor-or-self::node[@clickable="true"][1]')
-        if (-not $action -or $action.GetAttribute('package') -cne 'com.google.android.gms') { throw 'skip=no-action; no input sent.' }
+        if (-not $action -or $action.GetAttribute('package') -cne $Package) { throw 'skip=no-action; no input sent.' }
         if ($target -and -not [object]::ReferenceEquals($action, $target)) { throw 'skip=ambiguous; no input sent.' }
         if ($action.GetAttribute('enabled') -cne 'true' -or $label.GetAttribute('enabled') -cne 'true' -or
             $label.GetAttribute('visible-to-user') -ceq 'false') { throw 'skip=disabled; no input sent.' }
         $target = $action
     }
-    if ($target.SelectNodes('descendant-or-self::node[(@text!="" and @text!="Skip") or (@content-desc!="" and @content-desc!="Skip")]').Count) {
+    if ($target.SelectNodes("descendant-or-self::node[(@text!='' and @text!='$Word') or (@content-desc!='' and @content-desc!='$Word') or @package!='$Package']").Count) {
         throw 'skip=mixed-control; no input sent.'
     }
     $node = $labels[0]

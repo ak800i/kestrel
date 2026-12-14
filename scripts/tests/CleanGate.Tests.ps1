@@ -3,6 +3,18 @@ BeforeAll {
 }
 
 Describe 'The hosted clean gate' {
+    It 'permits one label-only Skip exclusively on the field-free Calendar discovery introduction' {
+        $p = 'com.google.android.calendar'
+        $frame = "<hierarchy><node package='$p' text='Sign in with ease'/><node package='$p' text='SKIP' clickable='true' enabled='true' bounds='[5,5][15,15]'/><node package='$p' text='NEXT'/></hierarchy>"
+        (Get-CleanCalendarDiscoveryTap $frame 'calendar').X | Should -Be 10
+        foreach ($unsafe in $frame.Replace($p, 'com.google.android.gms'), $frame.Replace('SKIP', 'NEXT'),
+            $frame.Replace('Sign in with ease', 'Sign in'), $frame.Replace("text='NEXT'", "class='android.widget.EditText'"),
+            $frame.Replace("text='NEXT'", "password='true'")) {
+            Get-CleanCalendarDiscoveryTap $unsafe 'calendar' | Should -BeNullOrEmpty
+        }
+        Get-CleanCalendarDiscoveryTap $frame 'google-account-web' | Should -BeNullOrEmpty
+    }
+
     It 'refuses a public first-run screenshot on another front, an unreadable page or a page with fields' {
         $page = [pscustomobject]@{ EditFields = 0; PasswordFields = 0 }
         { Assert-CleanCalendarCapture 'google-account-web' $page } | Should -Not -Throw
