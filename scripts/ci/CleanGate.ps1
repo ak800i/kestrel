@@ -1,4 +1,5 @@
 function Get-CleanGate([string]$Gate) {
+    if (Get-CleanOrdinaryTask $Gate) { return '2cdbe4707bd8e5ae894ebd2a4b3c8da5fb35449a' }
     $clockFix = '1e0adec2d5824059e29ee14876d30653e6f7e669'
     $calibration = 'aea0886b015b43f06d9e31b8f833f6ede8fd61e5'
     $candidate = '837d5749a023615fa292078e42f880662c50b15d'
@@ -53,6 +54,41 @@ function Get-CleanGate([string]$Gate) {
 function Get-CleanHistoryCase([string]$Gate) {
     if ($Gate -cin '9a-history-before', '9a-read-before') { return 'before' }
     if ($Gate -cin '9a-history-after', '9a-history-evidence', '9a-read-after', '9a-frozen-history', '9a-switch-diagnosis') { return 'after' }
+}
+
+function Get-CleanOrdinaryTask([string]$Gate) {
+    if ($Gate -cmatch '^9a-probe-(brightness|two-settings|calendar-add|maps-place|photo-latest|font-size)$') { return $Matches[1] }
+}
+
+function Assert-CleanOrdinaryRuns([string]$Task, [string[]]$Lines, [switch]$Diagnostic) {
+    if ($Lines.Count -ne 3) { throw "Expected three actual trials of $Task." }
+    for ($i = 0; $i -lt 3; $i++) {
+        $words = $Lines[$i] -split '\s+'
+        $required = "task=$Task", "run=$($i + 1)", 'result=pass', 'end=FINISHED', 'check=pass', 'context=evaluation', 'reason=ok'
+        if (@($required | Where-Object { $words -cnotcontains $_ }).Count) { throw "Trial $($i + 1) of $Task did not pass its device check." }
+        if ($words -ccontains 'switches=0') { continue }
+        if (-not $Diagnostic -or $words -cnotcontains 'switches=1' -or
+            -not ($words -cmatch '^switch=(noProgress|invalidCalls|providerError)$') -or
+            -not ($words -cmatch '^streak=[a-z_]+(,[a-z_]+)*$') -or -not ($words -cmatch '^switchAt=[1-9]\d*$')) {
+            throw "Unexpected or unaccounted model switch in trial $($i + 1) of $Task."
+        }
+    }
+}
+
+function Get-CleanOrdinaryProbe([string[]]$Log) {
+    $trial = [Collections.Generic.List[string]]::new()
+    foreach ($line in $Log) {
+        if ($line -cnotmatch ': suite-probe (.*)$') { continue }
+        $record = $Matches[1]
+        if ($record -cmatch '^input appScreen=\d+$') { $trial.Clear() }
+        elseif ($trial.Count -eq 0) { continue }
+        elseif ($record -cnotmatch '^(result=\d+ appScreen=(\d+|absent)|observed=\d+ source=(app|noApp|covered) systemSlider=(true|false)|waitReply=\d+ nextTarget=(shown|notShown|notTargeted)|waitStart=(AnotherScreen|NothingChanged|ChangedElsewhere|TargetChanged)|step=\d+ tool=(open_app|open_settings|open_deep_link|create_event|tap|wait|set_slider|finish|fail|back) outcome=(null|AnotherScreen|TargetChanged|ChangedElsewhere|NothingChanged|Failed|Uncertain|CheckFailed|SliderAt|DataOk|DataEmpty|PermissionRefused|Answered|NoAnswer|Refused) progress=(true|false) streak=\d+)$') {
+            throw 'Unexpected switch-probe field; no device text will be exported.'
+        }
+        $trial.Add($record)
+    }
+    if ($trial.Count -lt 2 -or -not ($trial -cmatch '^result=\d+ appScreen=')) { throw 'No complete numbered screen trace for this trial.' }
+    $trial
 }
 
 function Get-CleanIntegrityMode([string]$Gate) {

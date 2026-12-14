@@ -31,6 +31,34 @@ Describe 'The hosted clean gate' {
         { Get-CleanGate 'run --live' } | Should -Throw '*Unknown clean gate*'
     }
 
+    It 'requires three distinct verified ordinary runs even in switch diagnostic mode' {
+        $rows = @(1..3 | ForEach-Object { "task=brightness run=$_ result=pass end=FINISHED check=pass switches=1 switch=noProgress streak=tap,wait,wait switchAt=4 context=evaluation reason=ok" })
+        { Assert-CleanOrdinaryRuns 'brightness' $rows -Diagnostic } | Should -Not -Throw
+        { Assert-CleanOrdinaryRuns 'brightness' $rows } | Should -Throw '*switch*'
+        { Assert-CleanOrdinaryRuns 'brightness' ($rows -replace 'run=2', 'run=1') -Diagnostic } | Should -Throw
+        { Assert-CleanOrdinaryRuns 'brightness' ($rows -replace 'result=pass', 'result=skipped') -Diagnostic } | Should -Throw
+        { Assert-CleanOrdinaryRuns 'brightness' ($rows -replace 'streak=tap,wait,wait', 'streak=') -Diagnostic } | Should -Throw
+    }
+
+    It 'pins all and only the six named ordinary probes to the same observation-only payload' {
+        $pins = @(foreach ($task in 'brightness','two-settings','calendar-add','maps-place','photo-latest','font-size') {
+            Get-CleanOrdinaryTask "9a-probe-$task" | Should -BeExactly $task
+            Get-CleanGate "9a-probe-$task"
+        })
+        @($pins | Select-Object -Unique).Count | Should -Be 1
+        $pins[0] | Should -Match '^[a-f0-9]{40}$'
+        $pins[0] | Should -Not -BeExactly (Get-CleanGate '9a-release-audit')
+        { Get-CleanGate '9a-probe-email-self' } | Should -Throw '*Unknown clean gate*'
+    }
+
+    It 'keeps only the latest diagnostic trial and distinguishes no fingerprint from no observation' {
+        $rows = 'input appScreen=1','result=1 appScreen=7','input appScreen=1','observed=2 source=noApp systemSlider=true',
+            'result=1 appScreen=0','step=1 tool=tap outcome=AnotherScreen progress=false streak=1','result=2 appScreen=absent'
+        $read = @(Get-CleanOrdinaryProbe @($rows | ForEach-Object { "I System.out: suite-probe $_" }))
+        ($read -join ';') | Should -BeExactly ($rows[2..6] -join ';')
+        { Get-CleanOrdinaryProbe @('I System.out: suite-probe input appScreen=1','I System.out: suite-probe result=1 appScreen=arbitrary') } | Should -Throw
+    }
+
     It 'keeps the release audit on the candidate, not on either matched experimental build' {
         $candidate = Get-CleanGate '9a-release-audit'
         $candidate | Should -BeExactly '837d5749a023615fa292078e42f880662c50b15d'

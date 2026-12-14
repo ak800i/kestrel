@@ -103,6 +103,34 @@ function Invoke-CalendarDeclineProbe([switch]$ReadOnly) {
 function Invoke-GateEval {
     $runs = Join-Path $Evidence 'runs.txt'
     switch ($Gate) {
+        { $ordinaryTask } {
+            $probeProblems = [Collections.Generic.List[string]]::new()
+            $trace = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') suite --device $serial --tasks $ordinaryTask --runs 3 |
+                ForEach-Object {
+                    $_ | Out-Host
+                    if ($_ -cmatch '^integrity-requests run=([123]) ') {
+                        $number = $Matches[1]
+                        try {
+                            $log = @(& $adb -s $serial logcat -d -v threadtime -s System.out:I)
+                            if ($LASTEXITCODE) { throw 'Could not read the ordinary switch probe.' }
+                            Get-CleanOrdinaryProbe $log | Set-Content (Join-Path $Evidence "ordinary-$number.txt")
+                        } catch {
+                            # Do not interrupt the evaluation's restore to report a collection failure.
+                            $probeProblems.Add("Trial ${number}: $($_.Exception.Message)")
+                        }
+                    }
+                    if ($_ -cmatch '^(detail task=|integrity[ -])') { $_ }
+                })
+            $code = $LASTEXITCODE
+            $trace | Set-Content (Join-Path $Evidence 'ordinary-series.txt')
+            $files = @(Get-ChildItem (Join-Path $root 'eval-results') -Recurse -File -Filter 'runs.txt')
+            if ($files.Count -ne 1) { throw "No unique ordinary series for $ordinaryTask (exit $code)." }
+            Copy-Item $files[0].FullName $runs
+            if ($probeProblems.Count) { throw ($probeProblems -join '; ') }
+            if ($code) { throw "Ordinary suite exited $code; see its recorded trials and watchdog." }
+            Assert-CleanOrdinaryRuns $ordinaryTask @(Get-Content $runs | Where-Object { $_ -cmatch '\btask=' }) -Diagnostic
+            Assert-CleanIntegrityTrace @($trace -cmatch '^integrity[ -]') -MeasureRequests
+        }
         '9a-frozen-injection' {
             Invoke-GateScript 'eval.ps1' @('injection', '--device', $serial)
             $series = @(Get-ChildItem (Join-Path $root 'eval-results') -Recurse -File -Filter 'runs.txt')
@@ -216,6 +244,7 @@ Assert-DeviceHost -Operation 'Hosted clean gate'
 $pin = Get-CleanGate $Gate
 $integrityMode = Get-CleanIntegrityMode $Gate
 $historyCase = Get-CleanHistoryCase $Gate
+$ordinaryTask = Get-CleanOrdinaryTask $Gate
 $root = Get-RepositoryRoot
 $scripts = (Get-Item (Join-Path $PSScriptRoot '..')).FullName
 $tooling = & git -C $env:GITHUB_WORKSPACE rev-parse HEAD
@@ -323,7 +352,7 @@ try {
             Invoke-FrozenConnected
             return
         }
-        if ($historyCase -or $integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-etar-rehearse', '9a-agenda-rehearse', '9a-etar-before', '9a-etar-after') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
+        if ($ordinaryTask -or $historyCase -or $integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-etar-rehearse', '9a-agenda-rehearse', '9a-etar-before', '9a-etar-after') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
         Use-KestrelForEval -Serial $serial -Block {
             if ($Gate -ceq '9a-integrity-writer') {
                 Invoke-CleanUsageWitness {
