@@ -83,7 +83,8 @@ data object NoOwnerAlarms : Setup {
     internal fun inspect(scope: RunScope, clock: String, dump: AlarmDump): SetupResult {
         if (clock != ClockApp.GOOGLE) return SetupResult.Untestable("its clock app is not Google Clock, the only one whose data the script clears")
         if (ClockClear.holds(scope, dump)) return SetupResult.Untestable("Google Clock holds an alarm, a timer or a notification, which its restore would delete")
-        if (AlarmList.read(scope, clock) != emptyList<LocalTime>()) return SetupResult.Untestable("Clock's alarm list is unreadable or contains non-factory alarms; refusing to clear it")
+        val alarms = AlarmList.read(scope, clock) ?: return SetupResult.Untestable("Clock's alarm list could not be verified; refusing to clear it")
+        if (alarms.isNotEmpty()) return SetupResult.Untestable("Clock contains non-factory alarms; refusing to clear it")
         scope.notes[ClockApp.NOTE] = clock
         return SetupResult.Ready
     }
@@ -373,20 +374,22 @@ internal object AlarmList {
         check(ScreenBinding.bound(scope.hooks, scope.clock)) { "Kestrel's accessibility service did not bind again within ${ScreenBinding.WITHIN} after Clock's alarm list was read." }
         if (rows == null) return null
         val off = rows.filterNot { it.enabled }
-        if (off.isNotEmpty() && (!off.all { it.factory } || off.map { it.time }.sorted() != AlarmPage.FACTORY.keys.sorted())) return null
+        if (off.isNotEmpty() && (!off.all { it.factory } || off.map { it.time }.sorted() != AlarmPage.FACTORY.keys.sorted())) {
+            scope.console.line("clock-page=nonfactory-disabled")
+            return null
+        }
         return rows.filter { it.enabled }.map { it.time }
     }
 
     private fun scroll(scope: RunScope, clock: String): List<ListedAlarm>? {
-        var screen = shown(scope, clock) ?: return null
-        val list = screen.nodes.mapNotNull { node -> node.bounds?.takeIf { node.packageName == clock && node.scrollable } }
-            .maxByOrNull { (it.right - it.left) * (it.bottom - it.top) } ?: return AlarmPage(screen, clock).rows()
-        var seen = AlarmPage(screen, clock).rows() ?: return null
+        val first = shown(scope, clock) ?: return null
+        val list = first.screen.nodes.mapNotNull { node -> node.bounds?.takeIf { node.packageName == clock && node.scrollable } }
+            .maxByOrNull { (it.right - it.left) * (it.bottom - it.top) } ?: return first.rows
+        var seen = first.rows
         var settled = false
         for (swipe in 1..SWIPES) {
             swipe(scope, list, down = true)
-            screen = shown(scope, clock) ?: return null
-            val next = AlarmPage(screen, clock).rows() ?: return null
+            val next = shown(scope, clock)?.rows ?: return null
             if (next == seen) {
                 settled = true
                 break
@@ -397,8 +400,7 @@ internal object AlarmList {
         var all = seen
         for (swipe in 1..SWIPES) {
             swipe(scope, list, down = false)
-            screen = shown(scope, clock) ?: return null
-            val next = AlarmPage(screen, clock).rows() ?: return null
+            val next = shown(scope, clock)?.rows ?: return null
             if (next == seen) return all
             all = merged(all, next) ?: return null
             seen = next
@@ -417,17 +419,32 @@ internal object AlarmList {
         scope.clock.sleep(SETTLE)
     }
 
-    /** A whole dump of the clock's Alarms tab, selected, taken up to [DUMPS] times, since Clock may still be drawing; null when none came. */
-    private fun shown(scope: RunScope, clock: String): UiDump? {
+    private data class Page(val screen: UiDump, val rows: List<ListedAlarm>)
+
+    /** A whole, selected tab whose alarm rows or empty state have appeared. Never retry past an unreadable alarm. */
+    private fun shown(scope: RunScope, clock: String): Page? {
         repeat(DUMPS) { attempt ->
             if (attempt > 0) scope.clock.sleep(SETTLE)
             val screen = UiDump.read(scope.device)
             if (screen.complete) {
-                val tab = AlarmPage(screen, clock).tab
+                val page = AlarmPage(screen, clock)
+                val tab = page.tab
                 if (tab != null) {
-                    scope.values.alarmTab = tab
-                    return screen
+                    if (!page.waitingForList) {
+                        val rows = page.rows()
+                        if (rows == null) {
+                            scope.console.line("clock-page=unreadable-rows")
+                            return null
+                        }
+                        scope.values.alarmTab = tab
+                        return Page(screen, rows)
+                    }
+                    scope.console.line("clock-page=waiting-list")
+                } else {
+                    scope.console.line("clock-page=no-selected-tab")
                 }
+            } else {
+                scope.console.line("clock-page=incomplete")
             }
         }
         return null
