@@ -97,7 +97,7 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
      */
     fun runner(options: RunOptions, writer: LineWriter, evaluation: EvaluationSession, results: Path, gate: SeriesGate = SeriesGate.OPEN): Runner =
         Runner(
-            device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, preflight::waitListening, conversations,
+            device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, { preflight.waitListening(); evaluation.waitSilent() }, conversations,
             evaluation::renew, accessibility, ErrorEvidence(device, results, environment.clock), gate = gate, fixture = evaluation.fixture, observeRequests = evaluation::observeRequests,
         )
 

@@ -281,6 +281,10 @@ class Hooks(
     /** voice-state: the Orchestrator's mode and the voice session, never text. */
     fun voiceState(): HookAnswer = read("voice-state")
 
+    /** The evaluation's silent clip: idempotent selection or release, or just its selected and actual input. */
+    fun evaluationClip(quiet: Boolean? = null): HookAnswer =
+        read("voice-clip", Extra.Flag("evaluation", true), quiet?.let { Extra.Flag(if (it) "quiet" else "clear", true) })
+
     /** voice -Send [event]: an event of Kestrel's Orchestrator other than a transcript, such as toggle. */
     fun voiceSend(event: String): HookAnswer = act("voice", Extra.Text("event", event))
 

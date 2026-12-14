@@ -79,6 +79,7 @@ class EvaluationSession private constructor(
     private val token: String,
     private val proofs: Proofs,
     private val trace: IntegrityTrace?,
+    private val voice: EvaluationVoice,
     val session: String,
     val fixture: String,
     val mode: String?,
@@ -148,10 +149,14 @@ class EvaluationSession private constructor(
             throw Refusal("The owner's canaries' lease ran out, so Kestrel took them out of his memory: the series proves nothing.")
         }
         trace?.beforeRun()
+        voice.beforeRun()
     }
+
+    fun waitSilent() = voice.waitSilent()
 
     /** Read before cleanup deletes the run's conversations. A request outside the ledger does not identify its caller. */
     fun observeRequests(number: Int, ledger: RunLedger) {
+        voice.afterRun(number)
         trace?.requests(number, ledger)
     }
 
@@ -177,7 +182,7 @@ class EvaluationSession private constructor(
         if (rounds && requests == 0) throw Refusal("The series' rounds sent no request that the owner's scan read, so it proves nothing.")
         return SessionRecord(
             fixture, mode, learning, requests, scan["ownerHits"]?.toIntOrNull() ?: 0, scan["ownerReliable"] == "yes", suggestions, drafts,
-            proofs.closed.get() ?: NOT_CLOSED,
+            proofs.closed.get() ?: NOT_CLOSED, voice.summary,
         )
     }
 
@@ -244,6 +249,9 @@ class EvaluationSession private constructor(
                         "the series runs only while the owner's folder is unchosen on kestrel-api37 (AGENTS.md), so nothing ran.",
                 )
             }
+            val mark = restores.mark()
+            val voice = EvaluationVoice(hooks, clock, console)
+            voice.acquire(restores)
             val stale = hooks.customizationList()["ids"].orEmpty().split(',').filter { it.isNotBlank() && it != "none" }
             stale.forEach { hooks.customizationClose(it) }
             if (stale.isNotEmpty()) console.warn("Closed ${stale.size} evaluation sessions that an earlier series left.")
@@ -263,7 +271,6 @@ class EvaluationSession private constructor(
             val owner = ownerHashes(hooks)
             val trace = if (traceIntegrity) IntegrityTrace(console, owner, hooks) else null
             val files = if (fixture == NONE) 0 else pack(root, work, fixture).let { (zip, count) -> push.push(fixture, zip); count }
-            val mark = restores.mark()
             val proofs = Proofs()
             restores.push(OWNER_DATA, "Compare the owner's customizations, memory, safety settings and folder with what he had before the series.") {
                 val categories = changed(owner, ownerHashes(hooks))
@@ -341,7 +348,7 @@ class EvaluationSession private constructor(
                 if (synced["state"] != "ready") throw Refusal("The session's folder is ${synced["state"]}, not ready.")
             }
             trace?.active("opened")
-            return EvaluationSession(hooks, restores, mark, token, proofs, trace, session, fixture, mode, learning)
+            return EvaluationSession(hooks, restores, mark, token, proofs, trace, voice, session, fixture, mode, learning)
         }
 
         /**
