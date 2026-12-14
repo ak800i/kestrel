@@ -343,6 +343,16 @@ class Listening internal constructor(
     @Volatile
     internal var microphones: () -> Microphone = microphones
 
+    private val microphoneRevision = AtomicLong()
+
+    /** Rebinds an already open (or opening) session to the selected factory without changing the mode or service. */
+    internal fun refreshMicrophone() {
+        microphoneRevision.incrementAndGet()
+        open(refresh = true)
+    }
+
+    internal val activeMicrophoneFactory: (() -> Microphone)? get() = listener?.factory
+
     /** Opens the voice sessions. The command device tests replace it with sessions that need no speech models. */
     @Volatile
     internal var sessions: VoiceSessions = sessions
@@ -386,6 +396,8 @@ class Listening internal constructor(
     // Why Kestrel turned itself off. The next "Off" on the bar shows it instead (section 14.6).
     private var offReason: String? = null
     private var session: Session? = null
+
+    @Volatile
     private var listener: Listener? = null
     private var microphoneOn = false
     private val lifecycle = Mutex()
@@ -989,13 +1001,15 @@ class Listening internal constructor(
         stopBecause(if (conditions.backgroundRestricted()) StopReason.BATTERY_RESTRICTED else StopReason.STOPPED_BY_ANDROID)
     }
 
-    private fun open() {
+    private fun open(refresh: Boolean = false) {
         scope.launch(thread) {
             lifecycle.withLock {
+                if (refresh && session != null && listener?.factory !== microphones) endEngines(detachSession())
                 if (serviceState != ServiceState.FOREGROUND || session != null) return@withLock
-                val events = Listener()
+                val revision = microphoneRevision.get()
+                val events = Listener(microphones)
                 val opened = try {
-                    sessions.open(microphones().also { events.microphone = it }, events)
+                    sessions.open(events.factory().also { events.microphone = it }, events)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: ModelsNotReadyException) {
@@ -1011,8 +1025,8 @@ class Listening internal constructor(
                     endEngines(null)
                     throw e
                 }
-                if (opened == null || serviceState != ServiceState.FOREGROUND) {
-                    // The open failed, or Kestrel was turned off while the session opened.
+                if (opened == null || serviceState != ServiceState.FOREGROUND || (revision != microphoneRevision.get() && events.factory !== microphones)) {
+                    // A refresh waiting on the lock will open its own session. Never start the obsolete input first.
                     events.active = false
                     endEngines(opened)
                     return@withLock
@@ -1074,7 +1088,7 @@ class Listening internal constructor(
         }
     }
 
-    private fun shutdown() {
+    private fun detachSession(): Session? {
         val closing = session
         // From now on, the closing session's events, such as a late transcript, are dropped. See Listener.
         listener?.active = false
@@ -1082,17 +1096,22 @@ class Listening internal constructor(
         // At once, not when the close below takes the lock: from now on Kestrel neither speaks nor asks with it.
         if (closing != null) phaseState.value = SessionPhase.CLOSING
         listener = null
-        // An assist that waited for a session is forgotten with the start that failed or was turned off, and its taps end.
-        commandTaps.closed()?.let(waitEnds::tryEmit)
         microphoneOn = false
-        serviceState = ServiceState.STOPPED
-        requested = false
-        running = null
         // A restart of the microphone that waits, and the minute after a restart, belong to the closing session.
         microphoneWait?.cancel()
         microphoneWait = null
         restartedLately?.cancel()
         restartedLately = null
+        return closing
+    }
+
+    private fun shutdown() {
+        val closing = detachSession()
+        // An assist that waited for a session is forgotten with the start that failed or was turned off, and its taps end.
+        commandTaps.closed()?.let(waitEnds::tryEmit)
+        serviceState = ServiceState.STOPPED
+        requested = false
+        running = null
         scope.launch(thread) {
             lifecycle.withLock {
                 try {
@@ -1666,7 +1685,7 @@ class Listening internal constructor(
      * an event that a session thread sends just as Kestrel turns off is dropped once the shutdown has run, and never acts
      * on the next state. The events keep the order in which they were sent.
      */
-    private inner class Listener : SessionListener {
+    private inner class Listener(val factory: () -> Microphone) : SessionListener {
         // Written on [thread]; read there by the Orchestrator's check and by microphoneFailed, and on a session thread by
         // transcriptionFailed.
         @Volatile
@@ -1681,7 +1700,9 @@ class Listening internal constructor(
                 if (event is Event.Spotted) {
                     spotted.incrementAndGet()
                     voiceCounts.spotted(event.keyword)
+                    (microphone as? MicrophoneSignals)?.keyword()
                 }
+                if (event == Event.Speaking) (microphone as? MicrophoneSignals)?.speechStarted()
                 if (event is Event.Heard) {
                     voiceCounts.heard(event)
                     timeline.speechEnded(event.endedAt)

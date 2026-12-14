@@ -62,7 +62,7 @@ object MemoryTasks {
         ),
         check = listOf(ClockAlarmsAt(SET + OTHER + MISSING)),
         dryRun = DryRun("meetings-alarms.json", setup = listOf(ShowFixtureDay(WORK.events.first()))),
-        rehearsal = Rehearsal.Steps(listOf(TestAlarms(MISSING))),
+        rehearsal = Rehearsal.Steps(listOf(ReadFixtureReminders(WORK), TestAlarms(MISSING))),
         ownerData = false,
     )
 

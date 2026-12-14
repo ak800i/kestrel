@@ -136,7 +136,7 @@ class AgentHookAnswersTest {
         assertEquals("context=owner", answered(emptyMap(), GuidancePin(CustomizationContext.Owner, emptyList())))
         assertEquals("context=none", answered(mapOf(RoundCustomizations.OPTION to session), null))
         assertFalse(answered(mapOf(RoundCustomizations.OPTION to session), GuidancePin(CustomizationContext.Evaluation(session), emptyList())).contains(session))
-        assertEquals("commit=unknown dirty=unknown contextAnswer=yes", AgentHookAnswers.build(BuildCommit.answer(null)))
+        assertEquals("commit=unknown dirty=unknown contextAnswer=yes sessionScript=yes", AgentHookAnswers.build(BuildCommit.answer(null)))
     }
 
     @Test

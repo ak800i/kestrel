@@ -28,12 +28,13 @@ class Preflight(
     private val installer: Installer,
     private val conversations: ConversationGuard,
 ) {
-    fun prepare(needsTestApp: Boolean) {
+    fun prepare(needsTestApp: Boolean, checkBuild: () -> Unit = {}) {
         if (!installed(KESTREL)) installer.install(device.serial, testApp = false)
-        if (needsTestApp) prepareTestApp()
         if (!ScreenBinding.bound(hooks, clock)) {
             throw Refusal("Kestrel's accessibility service is off on ${device.serial}: it was not bound within ${ScreenBinding.WITHIN.inWholeSeconds} s. Turn it on first.")
         }
+        checkBuild()
+        if (needsTestApp) prepareTestApp()
         conversationHooks()
         testModeOn()
         try {

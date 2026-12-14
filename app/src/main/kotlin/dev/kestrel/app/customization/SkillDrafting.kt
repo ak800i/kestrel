@@ -58,7 +58,7 @@ internal class SkillDrafting(
         learning = graph.suggestions,
         routines = graph.customizations.skills.routineWrites,
         choiceOf = { id -> graph.conversationStore.get(ConversationId(id))?.model },
-        models = { choice -> (graph.roundModels.choose(emptyMap(), choice) as? RoundModels.Choice.Model)?.port },
+        models = { choice -> (graph.roundModels.choose(emptyMap(), choice, graph.roundCustomizations.owner.scriptedModel) as? RoundModels.Choice.Model)?.port },
         quoting = { Quoting(graph.settings.get(SettingKeys.ADVANCED).marking) },
         nowMillis = System::currentTimeMillis,
     )

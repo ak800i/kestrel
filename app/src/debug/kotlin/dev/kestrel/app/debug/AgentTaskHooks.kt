@@ -154,17 +154,19 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         return "answered tag=$tag asking=$kind channel=card"
     }
 
-    // agent-script --es file <name> [--ez check true] | --ez clear true
+    // agent-script [--es session <id>] --es file <name> [--ez check true] | --ez clear true
     // With check, the script is read by the scripted model's rules and not installed (plan 7G).
     suspend fun script(extras: Bundle): String {
-        if (extras.getBoolean(EXTRA_CLEAR, false)) {
-            graph.roundModels.modelOverride = null
-            return "script=none"
+        val model = if (extras.getBoolean(EXTRA_CLEAR, false)) null else AgentScripts.load(EXTRA_FILE, extras.getString(EXTRA_FILE), AgentScripts.files(context.filesDir))
+        if (model != null && extras.getBoolean(EXTRA_CHECK, false)) return "script=valid replies=${model.left}"
+        val space = if (extras.containsKey(EXTRA_SESSION)) {
+            val id = CustomizationHookAnswers.session(extras.getString(EXTRA_SESSION))
+            EvaluationSessions.of(graph).open(id) ?: throw HookError("the evaluation session is not open")
+        } else {
+            graph.roundCustomizations.owner
         }
-        val model = AgentScripts.load(EXTRA_FILE, extras.getString(EXTRA_FILE), AgentScripts.files(context.filesDir))
-        if (extras.getBoolean(EXTRA_CHECK, false)) return "script=valid replies=${model.left}"
-        graph.roundModels.modelOverride = model
-        return "script=installed replies=${model.left}"
+        space.scriptedModel = model
+        return if (model == null) "script=none" else "script=installed replies=${model.left}"
     }
 
     // agent-state -Tag k
