@@ -136,9 +136,21 @@ exit 5
     # of its tests.
     function Start-TestRecord { [pscustomobject]@{ Since = (Get-Date).AddSeconds(-2); Jobs = @(Get-Job).Count } }
     function Assert-NothingLeft($Record) {
-        $left = @(Get-LeftProcess -Since $Record.Since)
-        foreach ($process in $left) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
-        foreach ($process in $left) { Wait-Process -Id $process.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
+        $left = @(foreach ($row in Get-LeftProcess -Since $Record.Since) {
+                try { $process = [Diagnostics.Process]::GetProcessById($row.ProcessId) } catch [ArgumentException] { continue }
+                try {
+                    if ($process.HasExited) { continue }
+                    # Win32_Process timestamps have microsecond precision. A reused PID is not the test's child.
+                    if ([math]::Abs(($process.StartTime.ToUniversalTime() - $row.CreationDate.ToUniversalTime()).Ticks) -ge 10) { continue }
+                    $null = $process.Handle
+                    if ($process.HasExited) { continue }
+                    $row
+                    $process.Kill()
+                    if (-not $process.WaitForExit(10000)) { throw "A confirmed test process ($($row.ProcessId)) did not exit." }
+                } catch [InvalidOperationException] {
+                    if (-not $process.HasExited) { throw }
+                } finally { $process.Dispose() }
+            })
         @(Get-Job).Count | Should -Be $Record.Jobs -Because 'a test must not leave a job behind'
         @($left | ForEach-Object { "$($_.Name) ($($_.ProcessId))" }) | Should -BeNullOrEmpty -Because 'a test must not leave a process behind'
     }
@@ -294,6 +306,31 @@ exit 0
 '@ -f $library)
 }
 
+
+Describe 'The watchdog test process boundary' {
+    It 'does not report a process which disappeared after the process-table snapshot' {
+        $record = Start-TestRecord
+        Mock Get-LeftProcess { [pscustomobject]@{ ProcessId = [int]::MaxValue; Name = 'departed'; CreationDate = $record.Since } }
+        Assert-NothingLeft $record
+    }
+
+    It 'still reports and stops a confirmed live test process' {
+        $record = Start-TestRecord
+        $child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 90' -PassThru
+        try {
+            $started = $child.StartTime.AddMinutes(-1)
+            Mock Get-LeftProcess { [pscustomobject]@{ ProcessId = $child.Id; Name = 'live-test-child'; CreationDate = $started } }
+            Assert-NothingLeft $record
+            $child.HasExited | Should -BeFalse
+            $started = $child.StartTime
+            { Assert-NothingLeft $record } | Should -Throw '*live-test-child*'
+            $child.HasExited | Should -BeTrue
+        } finally {
+            if (-not $child.HasExited) { $child.Kill(); $child.WaitForExit() }
+            $child.Dispose()
+        }
+    }
+}
 
 Describe 'Get-WatchInterval' {
     BeforeEach { $testRecord = Start-TestRecord }
