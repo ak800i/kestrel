@@ -163,6 +163,8 @@ One writer works in this worktree, and every device step builds the worktree as 
 
 The signed-out inspection `49250599118` shows a Google account-discovery introduction, not Calendar's own first run: its public `SKIP` is presented beside phone-assisted sign-in discovery, not as a choice to use Calendar signed out. Neither that control nor `NEXT` exposes a resource ID or clickable ancestor ID (`49246521037`). No form input was sent. This does not establish a supported signed-out route. The public day and event-detail calibration must also confirm each intent's successful launch before crediting its resulting screen; a rejected or unconfirmed launch cannot borrow a meeting from the old foreground.
 
+Confirmed launch calibration `49256252020` at `a322f09` accepted the public day intent and all four provider event-detail intents (`launched=yes` for each). Every resulting view was Google services, with no marked meeting and no verified reminder: 0 of 4 details, `reason=setup`. Calendar had read permission. Store, memory, settings, usage and folder all matched the baseline after restoration. The public detail-intent alternative therefore also stops at setup on this stock clean image. This does not establish what pressing its id-less Skip would do; no such press is permitted or was sent. Signed-out provisioning and the controlled memory comparison remain blocked; the fixture and its actual event-screen requirement are unchanged.
+
 **Spec:** 16.5 (the multi-turn tasks, `meetings-alarms` as amended), 5.3 (3 of 3 dry and live), 11.5 (`list_events`, `set_alarm`).
 
 **Interfaces:**
