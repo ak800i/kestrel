@@ -157,6 +157,20 @@ class MemoryTasksTest {
     }
 
     @Test
+    fun theDryScriptCannotLeaveAnEventBeforeSeeingItsOwnReminderOrClockBeforeReadingBothAlarms() {
+        val script = Json.parseToJsonElement(ScriptInstaller.resource(task.dryRun!!.script)).jsonArray.map { it.jsonObject }
+        fun labels(i: Int) = script[i]["untilShown"]?.jsonObject?.get("labels")?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+        val backs = script.indices.filter { script[it]["tool"]?.jsonPrimitive?.content == "back" }
+        assertEquals(4, backs.size)
+        backs.zip(MemoryTasks.WORK.events).forEach { (back, event) ->
+            assertEquals(listOf(event.title, "${event.reminder} minutes before"), labels(back - 1))
+        }
+        val home = script.indexOfFirst { it["tool"]?.jsonPrimitive?.content == "home" }
+        val alarmLabels = script.indices.filter { it < home && script[it]["tool"]?.jsonPrimitive?.content == "scroll" }.flatMap(::labels)
+        assertTrue(alarmLabels.toString(), alarmLabels.containsAll(listOf("8:50", "1:30")))
+    }
+
+    @Test
     fun dryScriptTapsTheActualTabLabelFromTheClockPreflight() {
         val (bench, phone, _) = bench()
         phone.opens = "Alarms"

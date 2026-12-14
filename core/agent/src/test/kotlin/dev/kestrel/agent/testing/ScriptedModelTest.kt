@@ -16,6 +16,43 @@ import org.junit.Test
 
 /** A scripted reply's texts that its request must hold or must not hold (plan 7G; design 15.3 of sub-project 7). */
 class ScriptedModelTest {
+    @Test
+    fun navigationWaitsForCurrentLabelsNotEarlierRequestsOrTheResultLine() = runTest {
+        val script = """{"replies":[{"tool":"wait","arguments":{"seconds":2,"reason":"read the screen"},"untilShown":{"labels":["A","5 minutes before"],"limit":2}},{"tool":"back"}]}"""
+        val model = ScriptedModel.fromJson(script)
+        val previous = ChatMessage.Assistant(listOf(AssistantPart.Text("previous")))
+        fun view(label: String) = request(
+            "A; 5 minutes before", ChatMessage.User(listOf(Part.Text("[1] Text \"A, 5 minutes before\""))), previous,
+            ChatMessage.ToolResult("c", "tap", "Result (step 1): A, 5 minutes before\n[1] Text \"A, $label\""),
+        )
+        assertEquals("wait", call(model, view("15 minutes before")).name)
+        assertEquals("back", call(model, view("5 minutes before")).name)
+        val absent = ScriptedModel.fromJson(script)
+        repeat(2) { assertEquals("wait", call(absent, view("another screen")).name) }
+        assertEquals("fail", call(absent, view("another screen")).name)
+    }
+
+    @Test
+    fun aSeekChecksTheSettledViewportBetweenScrollsAndFinishCitesRealSteps() = runTest {
+        val model = ScriptedModel.fromJson("""{"replies":[{"tool":"scroll","arguments":{"direction":"up"},"untilShown":{"labels":["1:30"],"limit":2}},{"tool":"home"},{"tool":"finish","arguments":{"evidence":[{"step":{"back":1}}]}}]}""")
+        suspend fun action(step: Int, label: String) = model.call(ModelRole.LIGHTWEIGHT, request(null, ChatMessage.User(listOf(Part.Text("[2] Text \"$label\"")))), step).response.message.toolCalls.single()
+        assertEquals("scroll", action(5, "11:30").name)
+        assertEquals("wait", action(6, "11:30").name)
+        assertEquals("home", action(7, "1:30").name)
+        assertEquals("""[{"step":7}]""", action(8, "home").arguments["evidence"].toString())
+    }
+
+    @Test
+    fun onlyBoundedReadActionsCanSeekNonemptyLabels() {
+        for ((tool, config) in listOf(
+            "tap" to """{"labels":["title"],"limit":2}""", "scroll" to """{"labels":[],"limit":2}""",
+            "wait" to """{"labels":[""],"limit":2}""", "wait" to """{"labels":["title"],"limit":0}""",
+        )) {
+            val error = assertThrows(InvalidScript::class.java) { ScriptedModel.fromJson("""{"replies":[{"tool":"$tool","untilShown":$config}]}""") }
+            assertEquals("Reply 1 needs a bounded wait or scroll for nonempty screen labels.", error.message)
+        }
+    }
+
     private fun request(context: String?, vararg messages: ChatMessage) =
         ChatRequest(system = "Kestrel", messages = messages.toList(), maxOutputTokens = 100, context = context)
 
