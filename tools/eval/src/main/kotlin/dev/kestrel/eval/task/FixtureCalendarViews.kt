@@ -21,9 +21,11 @@ internal object FixtureCalendarViews {
         open(scope, event, "events/${FixtureCalendars.reminderEventId(scope, event)}", " --el beginTime ${DeviceTime.at(scope, event.start)} --el endTime ${DeviceTime.at(scope, event.end)}")
 
     private fun open(scope: RunScope, event: FixtureEvent, path: String, extras: String = ""): View {
-        scope.restores.change("the fixture calendar view opened", "Press Home.") {
+        val launch = scope.restores.change("the fixture calendar view opened", "Press Home.") {
             scope.device.once("am start -W -a android.intent.action.VIEW -d content://com.android.calendar/$path$extras -p $PACKAGE")
         }
+        if (launch?.any { it.trim() == "Status: ok" } != true) throw SetupFailed("Calendar's public view intent did not report a successful launch.")
+        scope.console.line("calendar-intent=${if (path.startsWith("time/")) "day" else "event"} launched=yes")
         var view = View("unknown", false)
         scope.clock.waitUntil(15.seconds, 1.seconds) { deadline ->
             val bounded = scope.until(deadline)

@@ -161,6 +161,8 @@ One writer works in this worktree, and every device step builds the worktree as 
 
 **Controller's owner-device disposition, same date:** historical pins with the unscoped-script defect never run on kestrel-api37. Steps 2.0 and 2.1 are dispositioned: the owner-data checks were reported and the installation was at that pin. The S23+ run of 10 December is the live before-evidence for 2.4; the hosted Task 4 dry control supplies the controlled before. Replace 4.1, 5.2 and the owner half of 7.1 with the single frozen-build dry suite series of 11.3, compared with release 1.2.1's existing dry gate results, not a new historical install. The controller replays 7.2 using the frozen build's `:core:agent` testFixtures; 11.4 through 11.6 are unchanged. Freeze only after both the clean Calendar proof and the third-run unclaimed-act root cause and attribution pass their gates. No new test runs on the S23+.
 
+The signed-out inspection `49250599118` shows a Google account-discovery introduction, not Calendar's own first run: its public `SKIP` is presented beside phone-assisted sign-in discovery, not as a choice to use Calendar signed out. Neither that control nor `NEXT` exposes a resource ID or clickable ancestor ID (`49246521037`). No form input was sent. This does not establish a supported signed-out route. The public day and event-detail calibration must also confirm each intent's successful launch before crediting its resulting screen; a rejected or unconfirmed launch cannot borrow a meeting from the old foreground.
+
 **Spec:** 16.5 (the multi-turn tasks, `meetings-alarms` as amended), 5.3 (3 of 3 dry and live), 11.5 (`list_events`, `set_alarm`).
 
 **Interfaces:**

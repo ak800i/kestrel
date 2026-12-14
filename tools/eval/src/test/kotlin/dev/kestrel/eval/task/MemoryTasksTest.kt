@@ -73,6 +73,21 @@ class MemoryTasksTest {
     }
 
     @Test
+    fun anUnconfirmedCalendarLaunchCannotCreditAnAlreadyVisibleMeeting() {
+        for (answer in listOf("Error: Activity not started", "")) {
+            val (bench, _, calendars) = bench()
+            bench.adb.on("^dumpsys activity activities$") {
+                "topResumedActivity=ActivityRecord{abc u0 com.google.android.calendar/.Main t1}"
+            }
+            bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/time/.*") { answer }
+            assertEquals(Reason.SETUP, bench.run(task).reason)
+            assertTrue(bench.adb.hookCalls("VOICE").isEmpty())
+            assertTrue(calendars.calendars.isEmpty())
+            bench.assertPutBack()
+        }
+    }
+
+    @Test
     fun meetingsAlarmsIsAMultiTurnTaskOfTheTestAvdsWhoseAlarmsAreTwoOfTheFourRemindersAndALongList() {
         assertEquals(task, Catalogue.find("meetings-alarms"))
         assertEquals(TaskKind.CONVERSATION, task.kind)
