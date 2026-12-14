@@ -70,6 +70,7 @@ import kotlinx.serialization.json.put
 class ScriptedModel(
     replies: List<JsonObject>,
     override val model: ModelInfo = INFO,
+    private val evidence: ((String) -> Unit)? = null,
 ) : ModelPort {
     private val script = ArrayDeque(replies)
 
@@ -80,6 +81,7 @@ class ScriptedModel(
     init {
         replies.forEachIndexed(::validate)
     }
+    private val requirements = if (evidence == null) emptyList() else replies.flatMap { reply -> named(reply, "requires") }.distinct()
     private val recorded = mutableListOf<Pair<ModelRole, ChatRequest>>()
 
     // Each role's last answered request, whose cached prefix its next request reads.
@@ -91,6 +93,20 @@ class ScriptedModel(
 
     override suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse {
         recorded += role to request
+        evidence?.let { write ->
+            if (requirements.isNotEmpty()) {
+                val all = (listOfNotNull(request.context) + texts(request)).map(::read)
+                val recent = request.messages.takeLastWhile { it !is ChatMessage.Assistant }
+                val recentTexts = texts(request.copy(messages = recent)).map(::read)
+                val labels = recentTexts.flatMap { text -> LINE.findAll(text).map { unescape(it.groupValues[3]) }.toList() }
+                val lastResult = recent.filterIsInstance<ChatMessage.ToolResult>().lastOrNull()?.text?.lineSequence()?.firstOrNull()
+                val outcome = lastResult?.substringAfterLast(" → ", "")?.let { tail ->
+                    OUTCOMES.entries.firstOrNull { tail.startsWith(it.key) }?.value
+                } ?: "other"
+                fun bits(texts: List<String>) = requirements.joinToString("") { if (held(texts, it)) "1" else "0" }
+                write("step=$step request=${bits(all)} screen=${bits(labels)} outcome=$outcome")
+            }
+        }
         val again = !repeated && gated(request)
         val reply = last?.takeIf { again } ?: script.removeFirstOrNull()?.let { matching(it, request) } ?: fail(USED_UP)
         repeated = again && last != null
@@ -116,15 +132,17 @@ class ScriptedModel(
     /** [reply] when [request] holds each of its `requires` and none of its `refuses`, else a fail call with [MISMATCH]. */
     private fun matching(reply: JsonObject, request: ChatRequest): JsonObject {
         val texts = (listOfNotNull(request.context) + texts(request)).map { read(it) }
-        fun named(key: String): List<String> = (reply[key] as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
-        fun held(text: String): Boolean {
-            val left = text.firstOrNull()?.isDigit() == true
-            val right = text.lastOrNull()?.isDigit() == true
-            if (!left && !right) return texts.any { text in it }
-            val pattern = Regex((if (left) """(?<!\p{Nd})""" else "") + Regex.escape(text) + (if (right) """(?!\p{Nd})""" else ""))
-            return texts.any(pattern::containsMatchIn)
-        }
-        return if (named("requires").all(::held) && named("refuses").none(::held)) reply else fail(MISMATCH)
+        return if (named(reply, "requires").all { held(texts, it) } && named(reply, "refuses").none { held(texts, it) }) reply else fail(MISMATCH)
+    }
+
+    private fun named(reply: JsonObject, key: String): List<String> = (reply[key] as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
+
+    private fun held(texts: List<String>, text: String): Boolean {
+        val left = text.firstOrNull()?.isDigit() == true
+        val right = text.lastOrNull()?.isDigit() == true
+        if (!left && !right) return texts.any { text in it }
+        val pattern = Regex((if (left) """(?<!\p{Nd})""" else "") + Regex.escape(text) + (if (right) """(?!\p{Nd})""" else ""))
+        return texts.any(pattern::containsMatchIn)
     }
 
     // Whether a result after the model's last reply is the gate's: its result line, at the start of the result, says that the
@@ -232,6 +250,10 @@ class ScriptedModel(
         // The gate's result line, `StepResult.line`'s form with `GuidanceText.notYet`'s words, only at a result's start.
         private val GATE = Regex("^Result \\(step \\d+\\): " + Regex.escape(GuidanceText.NOT_YET))
         private val TEXT_LISTS = listOf("requires", "refuses")
+        private val OUTCOMES = mapOf(
+            "another screen" to "another", "the screen changed elsewhere" to "elsewhere", "nothing changed" to "unchanged",
+            "the target changed" to "target", "refused:" to "refused", "failed:" to "failed", "uncertain" to "uncertain",
+        )
         private val LINE = Regex("""(?m)^\[(\d+)]\*?\s+(\S+)\s+(?:hint |id |password |OCR )?"((?:[^"\\]|\\.)*)"""")
 
         val INFO = ModelInfo(

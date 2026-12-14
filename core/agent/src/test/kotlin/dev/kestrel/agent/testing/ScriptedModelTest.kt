@@ -9,6 +9,9 @@ import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.chat.Usage
 import dev.kestrel.providers.profiles.ModelRole
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -16,6 +19,18 @@ import org.junit.Test
 
 /** A scripted reply's texts that its request must hold or must not hold (plan 7G; design 15.3 of sub-project 7). */
 class ScriptedModelTest {
+    @Test
+    fun fixtureEvidenceSeparatesAnEarlierFactFromTheCurrentNumberedLabelsWithoutReportingEither() = runTest {
+        val samples = mutableListOf<String>()
+        val replies = Json.parseToJsonElement(
+            """[{"tool":"wait","requires":["earlier fact","5 minutes before","unseen"]}]""",
+        ).jsonArray
+        val model = ScriptedModel(replies.map { it.jsonObject }, evidence = samples::add)
+        val result = call(model, request("earlier fact", ChatMessage.ToolResult("c", "tap", "Result (step 1): tapped → another screen: private.\n[2] Text \"5 minutes before\"")))
+        assertEquals("fail", result.name)
+        assertEquals(listOf("step=1 request=110 screen=010 outcome=another"), samples)
+    }
+
     private fun request(context: String?, vararg messages: ChatMessage) =
         ChatRequest(system = "Kestrel", messages = messages.toList(), maxOutputTokens = 100, context = context)
 

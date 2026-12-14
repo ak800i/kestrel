@@ -45,7 +45,7 @@ internal object AgentScripts {
             throw HookError("the script is not a JSON array of replies")
         }
         return try {
-            ScriptedModel(replies)
+            ScriptedModel(replies, evidence = { android.util.Log.i("KestrelAct", "fixture-evidence $it") })
         } catch (e: InvalidScript) {
             throw HookError("the script is refused (InvalidScript): ${e.message}")
         }
