@@ -122,7 +122,7 @@ function Invoke-GateEval {
         }
         default {
             $observations = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') run --device $serial --task meetings-alarms --runs 3 --results $runs |
-                    ForEach-Object { $_ | Out-Host; if ($_ -cmatch '^(detail task=meetings-alarms |integrity phase=|integrity-requests run=)') { $_ } })
+                    ForEach-Object { $_ | Out-Host; if ($_ -cmatch '^(detail task=meetings-alarms |integrity phase=|integrity-requests run=|evaluation-(voice|microphone) )') { $_ } })
             $code = $LASTEXITCODE
             $details = @($observations -cmatch '^detail ')
             if ($code -eq 20) { throw 'STALLED: inspect the watchdog evidence before another run.' }
@@ -132,6 +132,11 @@ function Invoke-GateEval {
             if ($integrityMode) {
                 $trace = @($observations -cmatch '^integrity[ -]')
                 $trace | Set-Content (Join-Path $Evidence 'integrity.txt')
+                if ($Gate -ceq '9a-quiet-ledger') {
+                    $voice = @($observations -cmatch '^evaluation-(voice|microphone) ')
+                    $voice | Set-Content (Join-Path $Evidence 'silent-microphone.txt')
+                    Assert-CleanSilentEvidence $voice $trace
+                }
                 Assert-CleanIntegrityControl $lines $details $trace $code -MeasureRequests:($integrityMode -ceq 'requests')
             } elseif ($Gate -in '9a-day-before', '9a-day-after') {
                 $replies = Get-Content -LiteralPath (Join-Path $root 'tools/eval/src/main/resources/dev/kestrel/eval/scripts/meetings-alarms.json') -Raw | ConvertFrom-Json

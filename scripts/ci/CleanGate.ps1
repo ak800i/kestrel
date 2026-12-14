@@ -28,6 +28,7 @@ function Get-CleanGate([string]$Gate) {
         '9a-act-trace' = '09587f995d68badf1b1a452591025eec75d95abd'
         '9a-original-act-trace' = 'd22aa2b9b1553e0f41cf0c4eb912a5047d818100'
         '9a-recorded-act-trace' = 'd3872ef732bb719fd5c25e5f84150eea026c9e0d'
+        '9a-quiet-ledger' = 'f9ff3c7c42b33908c4d2465fa8a115e337c0e285'
         '9a-isolation-before' = 'b0959904ed5afd29cf6d36cb712834cd468e56b7'
         '9a-isolation-after' = '2e4fe1179c7359476dc352b835eea26117f65fd5'
     }
@@ -37,7 +38,22 @@ function Get-CleanGate([string]$Gate) {
 
 function Get-CleanIntegrityMode([string]$Gate) {
     if ($Gate -ceq '9a-integrity-phase') { return 'phases' }
+    if ($Gate -ceq '9a-quiet-ledger') { return 'requests' }
     if ($Gate -cin '9a-integrity-requests', '9a-integrity-scoped', '9a-integrity-writer', '9a-act-trace', '9a-original-act-trace', '9a-recorded-act-trace') { return 'requests' }
+}
+
+function Assert-CleanSilentEvidence([string[]]$Voice, [string[]]$Trace) {
+    if ($Voice.Count -ne 6 -or $Voice[0] -cne 'evaluation-microphone active=silent' -or
+        $Voice[-1] -cne 'evaluation-microphone restored=own') { throw 'Missing verified microphone selection or restoration.' }
+    foreach ($n in 1..4) {
+        $window = if ($n -lt 4) { "run=$n" } else { 'session' }
+        if ($Voice[$n] -cnotmatch "^evaluation-voice $window input=silent keyword=(yes|no) start=(yes|no)$") {
+            throw "Missing or unknown silent microphone evidence for $window."
+        }
+    }
+    $requests = @($Trace -cmatch '^integrity-requests ')
+    $expected = @(1..3 | ForEach-Object { "integrity-requests run=$_ scanned=3 tagged=3 ownerActed=0 sample=stable" })
+    if (($requests -join "`n") -cne ($expected -join "`n")) { throw 'The requests do not match the three original samples.' }
 }
 
 function Invoke-CleanUsageWitness([scriptblock]$Read, [scriptblock]$Series, [string]$Path) {

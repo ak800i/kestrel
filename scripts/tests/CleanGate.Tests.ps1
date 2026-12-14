@@ -298,6 +298,20 @@ Describe 'The hosted clean gate' {
         { Assert-CleanIntegrityControl $lines $details @($trace -cnotmatch '^integrity-requests run=2 ') 1 -MeasureRequests } | Should -Throw '*request*'
     }
 
+    It 'requires the selected and restored microphone, known silent detector observations and the original three matched requests per run' {
+        $voice = @('evaluation-microphone active=silent')
+        $trace = @()
+        foreach ($n in 1..3) {
+            $voice += "evaluation-voice run=$n input=silent keyword=no start=no"
+            $trace += "integrity-requests run=$n scanned=3 tagged=3 ownerActed=0 sample=stable"
+        }
+        $voice += 'evaluation-voice session input=silent keyword=no start=no', 'evaluation-microphone restored=own'
+        { Assert-CleanSilentEvidence ($voice -replace 'keyword=no', 'keyword=yes') $trace } | Should -Not -Throw
+        { Assert-CleanSilentEvidence $voice[0..4] $trace } | Should -Throw '*microphone*'
+        { Assert-CleanSilentEvidence ($voice -replace 'start=no', 'start=unknown') $trace } | Should -Throw '*microphone*'
+        { Assert-CleanSilentEvidence $voice ($trace -replace 'scanned=3 tagged=3', 'scanned=4 tagged=4') } | Should -Throw '*requests*'
+    }
+
     It 'requires all pinned instrumented cases, not a successful Gradle exit or an empty or skipped report' {
         $reports = Join-Path $TestDrive 'reports'
         New-Item -ItemType Directory $reports | Out-Null
