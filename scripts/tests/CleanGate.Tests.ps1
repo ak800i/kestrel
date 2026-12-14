@@ -234,6 +234,8 @@ Describe 'The hosted clean gate' {
     It 'selects pre-Task-8 matched builds without substituting the released data tool or running a historical act control' {
         Get-CleanHistoryCase '9a-history-before' | Should -BeExactly 'before'
         Get-CleanHistoryCase '9a-history-after' | Should -BeExactly 'after'
+        Get-CleanHistoryCase '9a-history-evidence' | Should -BeExactly 'after'
+        Get-CleanGate '9a-history-evidence' | Should -Not -BeExactly (Get-CleanGate '9a-history-after')
         Get-CleanHistoryCase '9a-original-act-trace' | Should -BeNullOrEmpty
         Get-CleanGate '9a-history-before' | Should -Not -BeExactly (Get-CleanGate '9a-etar-before')
         Get-CleanGate '9a-history-after' | Should -Not -BeExactly (Get-CleanGate '9a-etar-after')

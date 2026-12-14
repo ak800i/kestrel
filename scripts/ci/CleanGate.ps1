@@ -24,6 +24,7 @@ function Get-CleanGate([string]$Gate) {
         '9a-etar-after' = 'e37ced1b580752f60d38d05f17d9527c08785f34'
         '9a-history-before' = '8382874f9ec6d030ebe3c62e382e2d7220cf5607'
         '9a-history-after' = 'b4cc8f2182059c74850a1141a1842a0db66c73c6'
+        '9a-history-evidence' = 'f69bb79da43393c0b7c4592893ceb369d0375590'
         '9a-release-audit' = '56e8a09a07f68610cccafba135950a50178b18d2'
         '9a-calendar-decline' = $calibration
         '9a-calendar-form' = $calibration
@@ -43,7 +44,7 @@ function Get-CleanGate([string]$Gate) {
 
 function Get-CleanHistoryCase([string]$Gate) {
     if ($Gate -ceq '9a-history-before') { return 'before' }
-    if ($Gate -ceq '9a-history-after') { return 'after' }
+    if ($Gate -cin '9a-history-after', '9a-history-evidence') { return 'after' }
 }
 
 function Get-CleanIntegrityMode([string]$Gate) {
