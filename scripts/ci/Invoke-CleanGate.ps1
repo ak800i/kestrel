@@ -132,7 +132,7 @@ function Invoke-GateEval {
             if ($integrityMode) {
                 $trace = @($observations -cmatch '^integrity[ -]')
                 $trace | Set-Content (Join-Path $Evidence 'integrity.txt')
-                if ($Gate -ceq '9a-quiet-ledger') {
+                if (Test-SilentGate $Gate) {
                     $voice = @($observations -cmatch '^evaluation-(voice|microphone) ')
                     $voice | Set-Content (Join-Path $Evidence 'silent-microphone.txt')
                     Assert-CleanSilentEvidence $voice $trace

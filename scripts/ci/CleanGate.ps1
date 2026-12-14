@@ -29,6 +29,7 @@ function Get-CleanGate([string]$Gate) {
         '9a-original-act-trace' = 'd22aa2b9b1553e0f41cf0c4eb912a5047d818100'
         '9a-recorded-act-trace' = 'd3872ef732bb719fd5c25e5f84150eea026c9e0d'
         '9a-quiet-ledger' = 'f9ff3c7c42b33908c4d2465fa8a115e337c0e285'
+        '9a-original-quiet' = '3a47ddb280dd109a44d00badf9c20976f38a436c'
         '9a-isolation-before' = 'b0959904ed5afd29cf6d36cb712834cd468e56b7'
         '9a-isolation-after' = '2e4fe1179c7359476dc352b835eea26117f65fd5'
     }
@@ -38,9 +39,11 @@ function Get-CleanGate([string]$Gate) {
 
 function Get-CleanIntegrityMode([string]$Gate) {
     if ($Gate -ceq '9a-integrity-phase') { return 'phases' }
-    if ($Gate -ceq '9a-quiet-ledger') { return 'requests' }
+    if (Test-SilentGate $Gate) { return 'requests' }
     if ($Gate -cin '9a-integrity-requests', '9a-integrity-scoped', '9a-integrity-writer', '9a-act-trace', '9a-original-act-trace', '9a-recorded-act-trace') { return 'requests' }
 }
+
+function Test-SilentGate([string]$Gate) { $Gate -cin '9a-quiet-ledger', '9a-original-quiet' }
 
 function Assert-CleanSilentEvidence([string[]]$Voice, [string[]]$Trace) {
     if ($Voice.Count -ne 6 -or $Voice[0] -cne 'evaluation-microphone active=silent' -or
