@@ -31,6 +31,13 @@ Describe 'The hosted clean gate' {
         { Get-CleanGate 'run --live' } | Should -Throw '*Unknown clean gate*'
     }
 
+    It 'keeps the release audit on the candidate, not on either matched experimental build' {
+        $candidate = Get-CleanGate '9a-release-audit'
+        $candidate | Should -BeExactly '56e8a09a07f68610cccafba135950a50178b18d2'
+        $candidate | Should -Not -BeExactly (Get-CleanGate '9a-history-before')
+        $candidate | Should -Not -BeExactly (Get-CleanGate '9a-history-after')
+    }
+
     It 'runs the reviewed DataTools instrumentation at its own commit, not the original suite payload' {
         Get-CleanGate '9a-datatools-reviewed' | Should -BeExactly 'c329da9c35615c14be4ea42bfafbe592bb551d58'
         Get-CleanGate '9a-datatools-reviewed' | Should -Not -BeExactly (Get-CleanGate '9a-datatools')

@@ -9,7 +9,7 @@ on:
         description: Run the clean KVM gate instead of the build matrix
         type: choice
         default: none
-        options: [none, preflight, 9a-datatools, 9a-datatools-reviewed, 9a-clock-layout, 9a-isolation-before, 9a-isolation-after, 9a-agenda-rehearse, 9a-history-before, 9a-history-after]
+        options: [none, preflight, 9a-datatools, 9a-datatools-reviewed, 9a-clock-layout, 9a-isolation-before, 9a-isolation-after, 9a-agenda-rehearse, 9a-history-before, 9a-history-after, 9a-release-audit]
   push:
     branches: [main]
   pull_request:
@@ -19,22 +19,47 @@ permissions:
 
 jobs:
   clean-device:
-    if: github.event_name == 'workflow_dispatch' && inputs.clean_device != 'none' && inputs.clean_device != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.clean_device != 'none' && inputs.clean_device != '' && inputs.clean_device != '9a-release-audit'
     uses: ./.github/workflows/clean-device.yml
     with:
       gate: ${{ inputs.clean_device }}
 
   build:
-    if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
+    if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == '' || inputs.clean_device == '9a-release-audit'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - name: Resolve the release candidate separately from the control APKs
+        if: inputs.clean_device == '9a-release-audit'
+        id: candidate
+        shell: pwsh
+        run: |
+          . ./scripts/ci/CleanGate.ps1
+          "pin=$(Get-CleanGate '9a-release-audit')" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v7
+        if: inputs.clean_device == '9a-release-audit'
+        with:
+          ref: ${{ steps.candidate.outputs.pin }}
+          persist-credentials: false
       - uses: ./.github/actions/setup-scripts
       - uses: ./.github/actions/setup-android
       - name: Unit tests, Android lint, ktlint, the device tests' build and the privacy audit
         shell: pwsh
         run: ./scripts/gradle.ps1 :build-logic:convention:check :repositories:check check kestrelAudit
+      - name: Assemble and verify the actual candidate release, without signing or publishing it
+        if: inputs.clean_device == '9a-release-audit'
+        shell: pwsh
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.pin }}
+        run: |
+          if ((git rev-parse HEAD) -cne $env:CANDIDATE) { throw 'Wrong candidate checkout.' }
+          ./scripts/gradle.ps1 :app:assembleRelease
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $report = Get-Content app/build/reports/kestrel-audit/debug-classes-release.txt
+          if ($report[0] -cne 'No debug classes.') { throw 'Release debug-class audit missing or failed.' }
+          "candidate=$env:CANDIDATE"
+          $report
       - name: Stop build daemons
         if: always()
         shell: pwsh
