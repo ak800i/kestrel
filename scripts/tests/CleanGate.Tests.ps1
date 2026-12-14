@@ -3,6 +3,18 @@ BeforeAll {
 }
 
 Describe 'The hosted clean gate' {
+    It 'refuses a public first-run screenshot on another front, an unreadable page or a page with fields' {
+        $page = [pscustomobject]@{ EditFields = 0; PasswordFields = 0 }
+        { Assert-CleanCalendarCapture 'google-account-web' $page } | Should -Not -Throw
+        { Assert-CleanCalendarCapture 'other' $page } | Should -Throw '*public first-run*'
+        { Assert-CleanCalendarCapture 'google-account-web' $null } | Should -Throw '*public first-run*'
+        $page.EditFields = 1
+        { Assert-CleanCalendarCapture 'google-account-web' $page } | Should -Throw '*public first-run*'
+        $page.EditFields = 0
+        $page.PasswordFields = 1
+        { Assert-CleanCalendarCapture 'google-account-web' $page } | Should -Throw '*public first-run*'
+    }
+
     It 'refuses a live or arbitrary gate rather than turning it into an eval command' {
         { Get-CleanGate 'run --live' } | Should -Throw '*Unknown clean gate*'
     }
@@ -235,6 +247,7 @@ Describe 'The hosted clean gate' {
         Get-CleanIntegrityMode '9a-integrity-requests' | Should -BeExactly 'requests'
         Get-CleanIntegrityMode '9a-integrity-scoped' | Should -BeExactly 'requests'
         Get-CleanIntegrityMode '9a-act-trace' | Should -BeExactly 'requests'
+        Get-CleanIntegrityMode '9a-original-act-trace' | Should -BeExactly 'requests'
         Get-CleanIntegrityMode '9a-integrity-phase' | Should -BeExactly 'phases'
         Get-CleanIntegrityMode '9a-day-after' | Should -BeNullOrEmpty
         $pins = @('9a-integrity-requests', '9a-integrity-scoped', '9a-isolation-before', '9a-isolation-after' | ForEach-Object { Get-CleanGate $_ })

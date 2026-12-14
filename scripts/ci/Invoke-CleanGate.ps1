@@ -62,7 +62,17 @@ function Invoke-CalendarDeclineProbe([switch]$ReadOnly) {
             if ($choice.Page) { $choice.Page | ConvertTo-Json | Set-Content (Join-Path $Evidence "calendar-options-$front.json") }
             "choice=$($choice.Action) samples=$($choice.Samples) unreadable=$($choice.Unreadable)" | Add-Content $record
             if ($choice.Action -ceq 'transition') { $front = $choice.Front; continue }
-            if ($ReadOnly) { return }
+            if ($ReadOnly) {
+                Assert-GateDevice
+                Assert-CleanCalendarCapture $choice.Front $choice.Page
+                $frame = '/data/local/tmp/kestrel-calendar-first-run.png'
+                try {
+                    Invoke-SettingsCommand -Serial $serial -Command "screencap -p $frame" | Out-Null
+                    $pull = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'pull', $frame, (Join-Path $Evidence 'calendar-first-run.png') -TimeoutSeconds 15
+                    if (-not $pull.Completed -or $pull.ExitCode) { throw 'Could not collect the public first-run frame.' }
+                } finally { Invoke-SettingsCommand -Serial $serial -Command "rm -f $frame" | Out-Null }
+                return
+            }
             if ($choice.Action -cnotin 'Skip', 'Back') { throw "skip=$($choice.Action); no input sent." }
             $inputCommand = 'input keyevent KEYCODE_BACK'
             $action = $choice.Action

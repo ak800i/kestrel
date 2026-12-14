@@ -24,6 +24,7 @@ function Get-CleanGate([string]$Gate) {
         '9a-integrity-scoped' = '73e2942efb0ae780bc0ac11ecd4816a21a01a951'
         '9a-integrity-writer' = 'f40942f7394ac2722875e470dc269204c10a8bd2'
         '9a-act-trace' = '09587f995d68badf1b1a452591025eec75d95abd'
+        '9a-original-act-trace' = 'd22aa2b9b1553e0f41cf0c4eb912a5047d818100'
         '9a-isolation-before' = 'b0959904ed5afd29cf6d36cb712834cd468e56b7'
         '9a-isolation-after' = '2e4fe1179c7359476dc352b835eea26117f65fd5'
     }
@@ -33,7 +34,7 @@ function Get-CleanGate([string]$Gate) {
 
 function Get-CleanIntegrityMode([string]$Gate) {
     if ($Gate -ceq '9a-integrity-phase') { return 'phases' }
-    if ($Gate -cin '9a-integrity-requests', '9a-integrity-scoped', '9a-integrity-writer', '9a-act-trace') { return 'requests' }
+    if ($Gate -cin '9a-integrity-requests', '9a-integrity-scoped', '9a-integrity-writer', '9a-act-trace', '9a-original-act-trace') { return 'requests' }
 }
 
 function Invoke-CleanUsageWitness([scriptblock]$Read, [scriptblock]$Series, [string]$Path) {
@@ -65,6 +66,12 @@ function Get-CleanCalendarFront([string[]]$Activities) {
 
 function Test-CleanCalendarBack([string]$Front, [string[]]$Sent) {
     $Front -cin 'google-account', 'google-account-web' -and $Sent -cnotcontains $Front
+}
+
+function Assert-CleanCalendarCapture([string]$Front, $Page) {
+    if ($Front -cne 'google-account-web' -or $null -eq $Page -or $Page.EditFields -ne 0 -or $Page.PasswordFields -ne 0) {
+        throw 'Not a field-free public first-run page; no screenshot captured.'
+    }
 }
 
 function Assert-CleanIntegrityControl([string[]]$Lines, [string[]]$Details, [string[]]$Trace, [int]$Code, [switch]$MeasureRequests) {
