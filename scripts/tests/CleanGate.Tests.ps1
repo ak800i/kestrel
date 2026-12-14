@@ -234,6 +234,7 @@ Describe 'The hosted clean gate' {
     It 'requires identical request and restore evidence for both versions of the original workload' {
         Get-CleanIntegrityMode '9a-integrity-requests' | Should -BeExactly 'requests'
         Get-CleanIntegrityMode '9a-integrity-scoped' | Should -BeExactly 'requests'
+        Get-CleanIntegrityMode '9a-act-trace' | Should -BeExactly 'requests'
         Get-CleanIntegrityMode '9a-integrity-phase' | Should -BeExactly 'phases'
         Get-CleanIntegrityMode '9a-day-after' | Should -BeNullOrEmpty
         $pins = @('9a-integrity-requests', '9a-integrity-scoped', '9a-isolation-before', '9a-isolation-after' | ForEach-Object { Get-CleanGate $_ })

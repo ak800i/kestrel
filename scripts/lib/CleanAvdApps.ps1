@@ -32,6 +32,27 @@ $ChromeFirstRunMaxTaps = 8
 $ChromeFirstRunScreenSeconds = 20
 $ChromeSettleSeconds = 3
 
+# Only public first-run controls: never an editing field's value or a Calendar event.
+function Get-CalendarFirstRunEvidence([string]$Dump) {
+    $match = [regex]::Match($Dump, '(?s)<hierarchy\b.*?</hierarchy>')
+    if (-not $match.Success) { throw 'Calendar returned no complete first-run hierarchy.' }
+    [xml]$tree = $match.Value
+    $labels = @('Skip', 'Not now', 'Stay signed out', 'Use without an account', 'Continue without an account', 'Got it', 'Done', 'Next', 'Add account')
+    foreach ($node in $tree.SelectNodes('//node[@package="com.google.android.calendar" or @package="com.google.android.gms"]')) {
+        $label = @($labels | Where-Object { $node.GetAttribute('text') -ceq $_ -or $node.GetAttribute('content-desc') -ceq $_ })
+        if (-not $label.Count) { continue }
+        $action = $node.SelectSingleNode('ancestor-or-self::node[@clickable="true"][1]')
+        $id = $node.GetAttribute('resource-id')
+        $actionId = if ($action) { $action.GetAttribute('resource-id') } else { '' }
+        [pscustomobject]@{
+            Label = $label[0]
+            Id = if ($id -cmatch '^[A-Za-z][A-Za-z0-9_:./-]{0,160}$') { $id } else { 'none' }
+            ActionId = if ($actionId -cmatch '^[A-Za-z][A-Za-z0-9_:./-]{0,160}$') { $actionId } else { 'none' }
+            Enabled = $node.GetAttribute('enabled') -ceq 'true' -and $action -and $action.GetAttribute('enabled') -ceq 'true'
+        }
+    }
+}
+
 # The step of $ChromeFirstRunSteps whose button a 'uiautomator dump' shows, with the centre of that button as X and Y,
 # or nothing when the dump shows none of them.
 function Get-ChromeFirstRunTap([string]$Dump) {

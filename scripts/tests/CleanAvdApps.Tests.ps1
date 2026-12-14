@@ -29,6 +29,19 @@ BeforeAll {
 }
 
 Describe 'Get-ChromeFirstRunTap' {
+    It 'pairs Calendar first-run labels with their own and actionable ancestor ids without exporting other text' {
+        $dump = '<hierarchy><node package="com.google.android.gms" resource-id="com.google.android.gms:id/skip" clickable="true" enabled="true">' +
+            '<node package="com.google.android.gms" text="Skip" resource-id="com.google.android.gms:id/label" enabled="true"/></node>' +
+            '<node package="com.google.android.gms" text="fixture secret" resource-id="fixture-secret"/>' +
+            '<node package="other" text="Skip" resource-id="other:id/skip"/></hierarchy>'
+        $evidence = @(Get-CalendarFirstRunEvidence $dump)
+        $evidence.Count | Should -Be 1
+        $evidence[0].Label | Should -BeExactly 'Skip'
+        $evidence[0].Id | Should -BeExactly 'com.google.android.gms:id/label'
+        $evidence[0].ActionId | Should -BeExactly 'com.google.android.gms:id/skip'
+        ($evidence | ConvertTo-Json) | Should -Not -Match 'fixture|secret|other'
+    }
+
     It 'taps "Stay signed out" on the sign-in screen, and never the button that adds an account' {
         $tap = Get-ChromeFirstRunTap -Dump $signInDump
 

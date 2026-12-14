@@ -23,6 +23,7 @@ function Get-CleanGate([string]$Gate) {
         '9a-integrity-requests' = 'bff89ac91967c6fdeafcf6a5bb71cb9bb70d94ae'
         '9a-integrity-scoped' = '73e2942efb0ae780bc0ac11ecd4816a21a01a951'
         '9a-integrity-writer' = 'f40942f7394ac2722875e470dc269204c10a8bd2'
+        '9a-act-trace' = '09587f995d68badf1b1a452591025eec75d95abd'
         '9a-isolation-before' = 'b0959904ed5afd29cf6d36cb712834cd468e56b7'
         '9a-isolation-after' = '2e4fe1179c7359476dc352b835eea26117f65fd5'
     }
@@ -32,7 +33,7 @@ function Get-CleanGate([string]$Gate) {
 
 function Get-CleanIntegrityMode([string]$Gate) {
     if ($Gate -ceq '9a-integrity-phase') { return 'phases' }
-    if ($Gate -cin '9a-integrity-requests', '9a-integrity-scoped', '9a-integrity-writer') { return 'requests' }
+    if ($Gate -cin '9a-integrity-requests', '9a-integrity-scoped', '9a-integrity-writer', '9a-act-trace') { return 'requests' }
 }
 
 function Invoke-CleanUsageWitness([scriptblock]$Read, [scriptblock]$Series, [string]$Path) {

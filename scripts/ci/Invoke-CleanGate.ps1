@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../lib/Session.ps1"
 . "$PSScriptRoot/../lib/DeviceGuard.ps1"
 . "$PSScriptRoot/../lib/Repository.ps1"
+. "$PSScriptRoot/../lib/CleanAvdApps.ps1"
 
 function Invoke-GateScript([string]$Name, [string[]]$Arguments) {
     & pwsh -NoProfile -File (Join-Path $scripts $Name) @Arguments | Out-Host
@@ -52,6 +53,9 @@ function Invoke-CalendarDeclineProbe([switch]$ReadOnly) {
             $choice = Wait-CleanCalendarChoice $front {
                 $call = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty' -TimeoutSeconds 15
                 if (-not $call.Completed -or $call.ExitCode) { throw 'Could not read the public account choices.' }
+                if ($Gate -ceq '9a-calendar-form' -and $call.Output -cmatch '(?s)<hierarchy\b.*?</hierarchy>') {
+                    @(Get-CalendarFirstRunEvidence $call.Output) | ConvertTo-Json | Set-Content (Join-Path $Evidence 'calendar-control-ids.json')
+                }
                 $call.Output
             } { Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities') } (Get-Date).AddSeconds(30)
             if ($choice.Page) { $choice.Page | ConvertTo-Json | Set-Content (Join-Path $Evidence "calendar-options-$front.json") }
@@ -242,7 +246,7 @@ try {
         if ($started) {
             try {
                 Assert-GateDevice
-                & $adb -s $serial logcat -d -v threadtime -s AndroidRuntime:E TestRunner:I ActivityTaskManager:W | Set-Content (Join-Path $Evidence 'logcat.txt')
+                & $adb -s $serial logcat -d -v threadtime -s AndroidRuntime:E TestRunner:I ActivityTaskManager:W KestrelAct:I | Set-Content (Join-Path $Evidence 'logcat.txt')
                 if ($LASTEXITCODE) { throw 'The clean device logcat could not be collected.' }
             } finally {
                 if ((Find-EmulatorOnPort $avd.Port) -ceq $avd.Name) { Invoke-GateScript 'stop-emulator.ps1' @('-Serial', $serial) }
