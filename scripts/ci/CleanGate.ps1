@@ -25,7 +25,9 @@ function Get-CleanGate([string]$Gate) {
         '9a-history-before' = '8382874f9ec6d030ebe3c62e382e2d7220cf5607'
         '9a-history-after' = 'b4cc8f2182059c74850a1141a1842a0db66c73c6'
         '9a-history-evidence' = 'f69bb79da43393c0b7c4592893ceb369d0375590'
-        '9a-release-audit' = '56e8a09a07f68610cccafba135950a50178b18d2'
+        '9a-read-before' = '10d5487559ed650f1a2e47bcf5001b09608add8b'
+        '9a-read-after' = '5437071aa75f33386ffa101f27055c9057a783e5'
+        '9a-release-audit' = '00b9c8a110344e38bf022bb94b0e4dfb7971e7ba'
         '9a-calendar-decline' = $calibration
         '9a-calendar-form' = $calibration
         '9a-integrity-phase' = '128ee90b79b21f1102d5fc5892716b714bb69309'
@@ -43,8 +45,8 @@ function Get-CleanGate([string]$Gate) {
 }
 
 function Get-CleanHistoryCase([string]$Gate) {
-    if ($Gate -ceq '9a-history-before') { return 'before' }
-    if ($Gate -cin '9a-history-after', '9a-history-evidence') { return 'after' }
+    if ($Gate -cin '9a-history-before', '9a-read-before') { return 'before' }
+    if ($Gate -cin '9a-history-after', '9a-history-evidence', '9a-read-after') { return 'after' }
 }
 
 function Get-CleanIntegrityMode([string]$Gate) {
@@ -328,21 +330,37 @@ function Assert-CleanRunLines([string[]]$Lines, [switch]$ExpectedRed, [int]$Code
         $alarm = [array]::IndexOf($tools, 'set_alarm')
         $required = @($Replies | Where-Object { $_.requires })
         if ($alarm -lt 1 -or $required.Count -ne 1 -or -not $Replies[$alarm].requires -or $tools[-1] -cne 'finish') { throw 'Unexpected first required alarm in pinned script.' }
-        $path = if ($ExpectedRed) { @($tools[0..($alarm - 1)] + 'fail') } else { $tools }
-        $steps = $path.Count
+        $pattern = '\A'
+        for ($j = 0; $j -lt $tools.Count; $j++) {
+            if ($ExpectedRed -and $j -eq $alarm) { $pattern += ',fail'; break }
+            $seek = $Replies[$j].untilShown
+            if (-not $seek) { $pattern += ',' + [regex]::Escape($tools[$j]); continue }
+            $limit = [int]$seek.limit
+            if ($limit -lt 1 -or $limit -gt 8) { throw 'Invalid navigation bound in pinned script.' }
+            switch -CaseSensitive ($tools[$j]) {
+                'wait' { $pattern += "(?:,wait){0,$limit}" }
+                'scroll' { $pattern += "(?:,scroll,wait){0,$($limit - 1)}(?:,scroll(?:,wait)?)?" }
+                default { throw 'Only read-only navigation may repeat in the pinned script.' }
+            }
+        }
+        $pattern += '\z'
         if ($Details.Count -ne $Lines.Count) { throw 'Missing or extra run detail.' }
     }
     for ($i = 0; $i -lt 3; $i++) {
         $line = $Lines[$i]
-        $fields = if ($ExpectedRed) { 'result=fail', 'end=FAILED_BY_MODEL', "steps=$steps" } else { 'result=pass', 'end=FINISHED', 'reason=ok' }
+        $fields = if ($ExpectedRed) { 'result=fail', 'end=FAILED_BY_MODEL' } else { 'result=pass', 'end=FINISHED', 'reason=ok' }
         $words = ($line -split '\s+')
         if ($PSBoundParameters.ContainsKey('Replies')) {
-            $fields += @('context=evaluation', "steps=$steps", $(if ($ExpectedRed) { 'check=fail' } else { 'check=pass' }))
             $prefix = "detail task=meetings-alarms run=$($i + 1) "
             $detail = $Details[$i] -split '\s+'
-            if (-not $Details[$i].StartsWith($prefix) -or $detail -cnotcontains "path=$($path -join ',')") { throw "Unexpected action path in run $($i + 1)." }
+            $paths = @($detail -clike 'path=*')
+            if (-not $Details[$i].StartsWith($prefix) -or $paths.Count -ne 1 -or (',' + $paths[0].Substring(5)) -cnotmatch $pattern) { throw "Unexpected action path in run $($i + 1)." }
+            $actions = $paths[0].Substring(5) -split ','
+            if ($tools -ccontains 'scroll' -and $actions -cnotcontains 'scroll') { throw "The action path never scrolled the long list in run $($i + 1)." }
+            $steps = $actions.Count
+            $fields += @('context=evaluation', "steps=$steps", $(if ($ExpectedRed) { 'check=fail' } else { 'check=pass' }))
             if ($detail -cnotcontains 'leftChanged=none') { throw "Incomplete restore in run $($i + 1)." }
-        }
+        } elseif ($ExpectedRed) { $fields += "steps=$steps" }
         if ($words -cnotcontains 'task=meetings-alarms' -or $words -cnotcontains "run=$($i + 1)" -or
             @($fields | Where-Object { $words -cnotcontains $_ }).Count -or
             ($ExpectedRed -and $words -cnotcontains 'reason=end' -and $words -cnotcontains 'reason=check')) {

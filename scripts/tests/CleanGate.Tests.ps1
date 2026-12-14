@@ -33,7 +33,7 @@ Describe 'The hosted clean gate' {
 
     It 'keeps the release audit on the candidate, not on either matched experimental build' {
         $candidate = Get-CleanGate '9a-release-audit'
-        $candidate | Should -BeExactly '56e8a09a07f68610cccafba135950a50178b18d2'
+        $candidate | Should -BeExactly '00b9c8a110344e38bf022bb94b0e4dfb7971e7ba'
         $candidate | Should -Not -BeExactly (Get-CleanGate '9a-history-before')
         $candidate | Should -Not -BeExactly (Get-CleanGate '9a-history-after')
     }
@@ -235,10 +235,24 @@ Describe 'The hosted clean gate' {
         Get-CleanHistoryCase '9a-history-before' | Should -BeExactly 'before'
         Get-CleanHistoryCase '9a-history-after' | Should -BeExactly 'after'
         Get-CleanHistoryCase '9a-history-evidence' | Should -BeExactly 'after'
+        Get-CleanHistoryCase '9a-read-before' | Should -BeExactly 'before'
+        Get-CleanHistoryCase '9a-read-after' | Should -BeExactly 'after'
         Get-CleanGate '9a-history-evidence' | Should -Not -BeExactly (Get-CleanGate '9a-history-after')
         Get-CleanHistoryCase '9a-original-act-trace' | Should -BeNullOrEmpty
         Get-CleanGate '9a-history-before' | Should -Not -BeExactly (Get-CleanGate '9a-etar-before')
         Get-CleanGate '9a-history-after' | Should -Not -BeExactly (Get-CleanGate '9a-etar-after')
+    }
+
+    It 'counts real readiness actions only at their declared slots and never accepts a readiness failure as the history control' {
+        $script = ConvertFrom-Json '[{"tool":"tap"},{"tool":"wait","untilShown":{"limit":2}},{"tool":"back"},{"tool":"scroll","untilShown":{"limit":2}},{"tool":"home"},{"tool":"set_alarm","requires":["fact"]},{"tool":"finish"}]'
+        $runs = @(1..3 | ForEach-Object { "task=meetings-alarms run=$_ result=fail end=FAILED_BY_MODEL steps=9 check=fail reason=end context=evaluation" })
+        $path = 'tap,wait,wait,back,scroll,wait,scroll,home,fail'
+        $details = @(1..3 | ForEach-Object { "detail task=meetings-alarms run=$_ leftChanged=none path=$path" })
+        { Assert-CleanRunLines $runs -ExpectedRed -Code 1 -Replies $script -Details $details } | Should -Not -Throw
+        foreach ($bad in 'tap,wait,wait,wait,back,scroll,wait,home,fail', 'tap,wait,wait,back,scroll,scroll,wait,home,fail', 'tap,wait,wait,back,scroll,wait,scroll,wait,fail') {
+            { Assert-CleanRunLines $runs -ExpectedRed -Code 1 -Replies $script -Details ($details -replace $path,$bad) } | Should -Throw '*path*'
+        }
+        { Assert-CleanRunLines ($runs -replace 'steps=9','steps=4') -ExpectedRed -Code 1 -Replies $script -Details ($details -replace $path,'tap,back,home,fail') } | Should -Throw '*path*'
     }
 
     It 'pins the matched corrected fixture on separate histories without moving the historical pins' {
