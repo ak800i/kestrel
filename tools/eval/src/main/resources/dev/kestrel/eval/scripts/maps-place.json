@@ -1,8 +1,6 @@
 [
   {"tool": "open_deep_link", "arguments": {"uri": "geo:0,0?q=Ada%20Ciganlija", "app": "Google Maps", "reason": "show the place on Google Maps"}},
-  {"tool": "wait", "arguments": {"seconds": 5, "reason": "let Maps search for the place"}},
-  {"tool": "wait", "arguments": {"seconds": 5, "reason": "let Maps show the place"}},
-  {"tool": "wait", "arguments": {"seconds": 5, "reason": "let Maps show the place"}},
-  {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the page settle"}},
+  {"tool": "wait", "arguments": {"seconds": 5, "reason": "let Maps show the place"}, "untilShown": {"labels": ["Ada Ciganlija"], "limit": 4}},
+
   {"tool": "finish", "arguments": {"summary": "Google Maps shows Ada Ciganlija.", "evidence": [{"target": {"contains": "Ada Ciganlija"}}]}}
 ]
