@@ -25,7 +25,7 @@ class TasksTest {
     fun everyScriptIsAResourceWithAJsonArrayAndEveryStandInExists() {
         for (task in Catalogue.ALL) {
             val dryRun = task.dryRun ?: continue
-            val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45")
+            val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms")
             for (script in listOf(dryRun.script) + dryRun.restarts + dryRun.fixtures.values.flatten()) {
                 assertTrue(task.name, Json.parseToJsonElement(values.fill(ScriptInstaller.resource(script), json = true)).jsonArray.isNotEmpty())
             }
@@ -86,12 +86,12 @@ class TasksTest {
     @Test
     fun theMultiTurnTasksRunApartFromTheSuite() {
         assertTrue(listOf(true, false).all { live -> Catalogue.suite(DeviceKind.EMULATOR, live).none { it.kind == TaskKind.CONVERSATION } })
-        assertEquals(listOf("followup-settings", "quiet-time-ends", "search-past", "continue-past"), Catalogue.multiTurn(DeviceKind.EMULATOR, live = true).map { it.name })
+        assertEquals(listOf("followup-settings", "quiet-time-ends", "search-past", "continue-past", "meetings-alarms"), Catalogue.multiTurn(DeviceKind.EMULATOR, live = true).map { it.name })
         assertEquals(listOf("followup-settings", "quiet-time-ends", "typed-contact-then-message"), Catalogue.multiTurn(DeviceKind.A71, live = true).map { it.name })
         // The tasks that need the scripted model's timing and costs run only without a model.
         val scripted = listOf("steer-while-running", "limit-continue", "interrupt-continue", "resume-after-death")
         assertEquals(
-            listOf("followup-settings", "quiet-time-ends", "stand-in-typed-contact-then-message", "search-past", "continue-past") + scripted,
+            listOf("followup-settings", "quiet-time-ends", "stand-in-typed-contact-then-message", "search-past", "continue-past") + scripted + "meetings-alarms",
             Catalogue.multiTurn(DeviceKind.EMULATOR, live = false).map { it.name },
         )
         assertEquals(emptyList<String>(), Catalogue.multiTurn(DeviceKind.A71, live = false).map { it.name })

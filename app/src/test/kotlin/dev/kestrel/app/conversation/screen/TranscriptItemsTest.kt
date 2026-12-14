@@ -30,6 +30,7 @@ import dev.kestrel.conversation.transcript.EventKind
 import dev.kestrel.conversation.transcript.EventSummary
 import dev.kestrel.conversation.transcript.KestrelLineKind
 import dev.kestrel.conversation.transcript.OwnerLineKind
+import dev.kestrel.conversation.transcript.TranscriptCodec
 import dev.kestrel.conversation.transcript.TranscriptEvent
 import dev.kestrel.conversation.transcript.TranscriptTexts
 import dev.kestrel.conversation.transcript.TurnSummary
@@ -41,7 +42,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 import java.time.ZoneId
+import java.util.zip.Deflater
 
 /** The transcript's items (spec 22.2 and 22.9.4; plan 8B), from the summaries and details as the store gives them. */
 class TranscriptItemsTest {
@@ -112,6 +115,20 @@ class TranscriptItemsTest {
     private fun readable(event: TurnEvent, cut: Int = 0) = EventDetails.Readable(TranscriptEvent.Run(event), cut)
 
     private fun List<TranscriptItem>.rows() = filterIsInstance<TranscriptItem.Row>()
+
+    // The timing lines of each request's expanded row, in a run whose requests' details are [requests], each with one tap.
+    private fun timings(vararg requests: TurnEvent.RequestSent): List<List<String>> {
+        val events = mutableListOf(request(), started())
+        val details = mutableMapOf<Long, EventDetails>()
+        for (each in requests) {
+            val asked = sent(each.request, each.step)
+            details[asked.seq] = readable(each)
+            events += listOf(asked, response(each.request, listOf("tap")), result(each.request, each.step, "tap"))
+        }
+        val rows = requests.map { "$run/r${it.request}/0" }
+        val blocks = TranscriptItems.of(source(events, expanded = rows.toSet(), details = details)).items.filterIsInstance<TranscriptItem.Block>().associateBy { it.key }
+        return rows.map { blocks.getValue("$it/timing").copy!!.lines() }
+    }
 
     // Spec 22.2.1 items 2 and 4 (plan 8C): the input's row says how many of the owner's files the run used and lists them
     // when it is open; guidance that arrived is a row at its place, which lists its files when it is open.
@@ -403,6 +420,72 @@ class TranscriptItemsTest {
         assertTrue(timing.contains(TranscriptWords.leftOut(2)))
         assertEquals("This request carried the first screen and steps 1–2 as their one-line summaries.", TranscriptWords.shrunk(listOf(0, 1, 2)))
         assertTrue(page.items.any { it is TranscriptItem.Decision && it.text == TranscriptWords.decision(DecisionKind.CONFIRM, DecisionAnswer.YES) })
+    }
+
+    // Plan 9A, Task 6, behaviour 2: the request after a compaction names, once, the steps that it carried shrunk or left
+    // out, in the ranges of the shrunk steps' sentence, and the budget that the compaction kept to; the next request, which
+    // needed no compaction, carries the same steps and does not name it again.
+    @Test
+    fun theRequestAfterACompactionSaysOnceWhichStepsKestrelShortened() {
+        assertEquals("Kestrel shortened steps 1–24 to stay within 64,000 tokens.", TranscriptWords.compacted((1..24).toList(), 64_000))
+        assertEquals("Kestrel shortened the first screen and steps 1–4, 7–8 to stay within 400,000 tokens.", TranscriptWords.compacted(listOf(0, 4, 1, 2, 3, 7, 8), 400_000))
+        assertEquals("Kestrel shortened step 3 to stay within 64,000 tokens.", TranscriptWords.compacted(listOf(3), 64_000))
+        val after = TurnEvent.RequestSent(
+            run, 1, 9, ModelRole.LIGHTWEIGHT, "gpt-6-luna", shrunk = listOf(0, 1, 2, 3, 4), leftOut = 2, name = "GPT-6 Luna",
+            leftOutSteps = listOf(7, 8), budget = 64_000, compactedAt = 64_000,
+        )
+        val next = after.copy(request = 2, step = 10, compactedAt = null)
+        val sentence = TranscriptWords.compacted(listOf(0, 1, 2, 3, 4, 7, 8), 64_000)
+
+        val (first, second) = timings(after, next)
+
+        assertEquals(listOf(sentence, TranscriptWords.shrunk(after.shrunk), TranscriptWords.leftOut(2)), first.takeLast(3))
+        assertEquals(1, (first + second).count { it == sentence })
+        assertEquals(listOf(TranscriptWords.budget(64_000, chosen = false), TranscriptWords.shrunk(after.shrunk), TranscriptWords.leftOut(2)), second.takeLast(3))
+    }
+
+    // Plan 9A, Task 6, behaviour 3: a request that 1.2.1 stored, without the budget and the compaction, reads back through the
+    // store's codec with null and false, and its row names neither the budget nor a compaction.
+    @Test
+    fun aRequestStoredBy121ReadsWithoutABudgetOrACompactionAndNamesNeither() {
+        val stored = """{"v":1,"cut":0,"event":{"type":"run","event":{"type":"request-sent","run":"$run","request":1,"step":3,""" +
+            """"role":"lightweight","model":"gpt-6-luna","shrunk":[0,1,2],"leftOut":2,"name":"GPT-6 Luna"}}}"""
+
+        val decoded = checkNotNull(TranscriptCodec.details(deflated(stored))) { "The stored form of 1.2.1 no longer reads" }
+        val read = (decoded.event as TranscriptEvent.Run).event as TurnEvent.RequestSent
+
+        assertEquals(listOf(null, false, null, emptyList<Int>()), listOf(read.budget, read.budgetChosen, read.compactedAt, read.leftOutSteps))
+        val lines = timings(read).single()
+        assertEquals(listOf(TranscriptWords.shrunk(listOf(0, 1, 2)), TranscriptWords.leftOut(2)), lines.takeLast(2))
+        assertTrue("$lines", lines.none { it.startsWith("History budget") || it.startsWith("Kestrel shortened") })
+    }
+
+    // Plan 9A, Task 6, behaviour 4: an expanded request names the history budget in force, Automatic's and the owner's alike.
+    @Test
+    fun anExpandedRequestNamesTheHistoryBudgetInForceAutomaticOrChosen() {
+        assertEquals("History budget: 64,000 tokens (automatic)", TranscriptWords.budget(64_000, chosen = false))
+        assertEquals("History budget: 400,000 tokens (your choice)", TranscriptWords.budget(400_000, chosen = true))
+        val automatic = TurnEvent.RequestSent(run, 1, 1, ModelRole.LIGHTWEIGHT, "gpt-6-luna", name = "GPT-6 Luna", budget = 64_000)
+        val chosen = automatic.copy(request = 2, step = 2, budget = 400_000, budgetChosen = true)
+
+        val (first, second) = timings(automatic, chosen)
+
+        assertEquals(TranscriptWords.budget(64_000, chosen = false), first.last())
+        assertEquals(TranscriptWords.budget(400_000, chosen = true), second.last())
+    }
+
+    private fun deflated(text: String): ByteArray {
+        val deflater = Deflater()
+        try {
+            deflater.setInput(text.encodeToByteArray())
+            deflater.finish()
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(1_024)
+            while (!deflater.finished()) out.write(buffer, 0, deflater.deflate(buffer))
+            return out.toByteArray()
+        } finally {
+            deflater.end()
+        }
     }
 
     // Spec 22.2.3 and 22.2.4: details that the cache does not hold yet say "Loading…", details that the bound removed or cut

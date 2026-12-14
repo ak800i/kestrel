@@ -24,6 +24,7 @@ object SettingsTasks {
         rehearsal: Rehearsal,
         guards: List<Setup> = emptyList(),
         fixtures: Map<String, List<String>> = emptyMap(),
+        ownerData: Boolean = true,
     ) = Task(
         name = name,
         kind = TaskKind.SUITE,
@@ -35,6 +36,7 @@ object SettingsTasks {
         check = check,
         dryRun = DryRun("$name.json", fixtures = fixtures),
         rehearsal = rehearsal,
+        ownerData = ownerData,
     )
 
     val DARK_MODE = task(
@@ -45,6 +47,7 @@ object SettingsTasks {
     val BRIGHTNESS = task(
         "brightness", "set the brightness to 30 percent", listOf(ManualBrightness()), listOf(BrightnessNear(30, 5)), Rehearsal.Steps(listOf(DIM)),
         guards = listOf(AospBrightnessCurve),
+        ownerData = false,
     )
 
     val SCREEN_TIMEOUT = task(
@@ -81,6 +84,7 @@ object SettingsTasks {
         ),
         listOf(SettingsIs("system", "font_scale", Wanted.Above(1.0))),
         Rehearsal.Steps(listOf(FontScaleValue("1.15"))),
+        ownerData = false,
     )
 
     val WIFI_SETTINGS = task(
@@ -98,6 +102,7 @@ object SettingsTasks {
         listOf(NightMode(on = true), BrightnessNear(30, 5)),
         Rehearsal.Steps(listOf(NIGHT, DIM)),
         guards = listOf(AospBrightnessCurve),
+        ownerData = false,
     )
 
     val ALL = listOf(DARK_MODE, BRIGHTNESS, SCREEN_TIMEOUT, DND, BLUETOOTH_OFF, FONT_SIZE, WIFI_SETTINGS, BATTERY_LEVEL, TWO_SETTINGS)

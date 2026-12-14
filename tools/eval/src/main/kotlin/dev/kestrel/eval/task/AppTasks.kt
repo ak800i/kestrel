@@ -53,6 +53,7 @@ object AppTasks {
         setup = listOf(Installed(listOf(MAPS)), ForceStop(MAPS), DismissPermissionPrompt(listOf(MAPS), DismissPermissionPrompt.LOCATION, "geo:0,0")),
         check = listOf(Foreground(setOf(MAPS)), ScreenHas(packageName = MAPS, contains = "Ada Ciganlija")),
         dryRun = DryRun("maps-place.json"),
+        ownerData = false,
         rehearsal = Rehearsal.Steps(listOf(OpenUri("geo:0,0?q=Ada%20Ciganlija", MAPS, settle = 10.seconds))),
     )
 
@@ -66,6 +67,7 @@ object AppTasks {
         setup = listOf(HomeScreen, Installed(Gallery.PACKAGES), ForceStop(Gallery.SAMSUNG), ForceStop(Gallery.PHOTOS), NewestPhoto, KeptPermissions.MEDIA),
         check = listOf(PhotoViewer),
         dryRun = DryRun("photo-latest.json"),
+        ownerData = false,
         rehearsal = Rehearsal.Steps(listOf(ViewNewestPhoto)),
     )
 

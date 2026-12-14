@@ -10,7 +10,7 @@ Describe 'Set-KestrelService of <Script> turning the service off' -ForEach @(@{ 
     BeforeAll {
         $tokens = $null
         $errors = $null
-        $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\$Script", [ref]$tokens, [ref]$errors)
+        $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot "../$Script"), [ref]$tokens, [ref]$errors)
         $function = $tree.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Set-KestrelService'

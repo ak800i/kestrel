@@ -23,7 +23,7 @@ interface ModelPort {
  * What the agent knows of the profile: no key, no token. [choice] is how the conversation's model choice resolved for this
  * round (plan 8B): Auto, a pinned model, whose two roles hold the same model, or Auto because the pinned model can no
  * longer be used. [subscription] is a sign-in whose subscription pays for the requests, which counts tokens and no credits
- * (spec 10.6).
+ * (spec 10.6). [historyBudget] is the owner's history budget of the profile in tokens, or null for Automatic (D54, plan 9A).
  */
 data class ModelInfo(
     val providerName: String,
@@ -34,6 +34,7 @@ data class ModelInfo(
     val versatile: RoleModel,
     val choice: RunChoice = RunChoice.AUTO,
     val subscription: Boolean = false,
+    val historyBudget: Int? = null,
 ) {
     /** The unit in which the transcript shows the profile's cost (spec 10.6 and 22.2.1). */
     val cost: CostUnit

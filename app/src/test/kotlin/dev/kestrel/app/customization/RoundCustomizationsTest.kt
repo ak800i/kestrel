@@ -344,7 +344,7 @@ class RoundCustomizationsTest {
     fun aRoutinesRoundWritesTheRoutinesOfTheSavedGoalsContext() = runTest {
         val customizations = customizations()
         var routines: RoutineWrites? = null
-        val made = { given: RoutineWrites -> routines = given; ready(session, FakeRecentContacts(), FakeScreenshotConsent(), null, null) }
+        val made = { space: CustomizationSpace -> routines = space.routineWrites; ready(session, FakeRecentContacts(), FakeScreenshotConsent(), null, null) }
 
         assertEquals(RoundSetup.Refused(ConversationTexts.SESSION_ENDED, EndReason.KESTREL_ERROR), customizations.routine(session) { made(it) })
         assertNull(routines)

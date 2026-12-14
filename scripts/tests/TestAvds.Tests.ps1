@@ -125,7 +125,8 @@ Describe 'The locks of the test AVDs' {
         Enter-AvdLock -AvdName kestrel-api37 -Folder $folder -Owner 'a task' | Should -BeTrue
         Enter-AvdLock -AvdName kestrel-api37b -Folder $folder -Owner 'another task' | Should -BeTrue
 
-        Format-AvdLockNames kestrel-api37 | Should -BeExactly '.superpowers\sdd\emulator-kestrel-api37.lock or .superpowers\sdd\emulator.lock'
+        $expected = '.superpowers/sdd/emulator-kestrel-api37.lock or .superpowers/sdd/emulator.lock'
+        Format-AvdLockNames kestrel-api37 | Should -BeExactly $expected.Replace('/', [IO.Path]::DirectorySeparatorChar)
         { Get-AvdLockPaths -AvdName zoran -Folder $folder } | Should -Throw "zoran is not a test AVD of *test-avds.json."
     }
 }

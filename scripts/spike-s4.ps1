@@ -1,6 +1,6 @@
 # Spike S4 (design spec, section 19): how much of a web page does Kestrel read in Chrome, Firefox and Samsung Internet,
 # and can it type into the page's text fields? The script serves scripts\spike-s4\page.html from this computer with
-# the JDK's jwebserver, opens it on the device through adb reverse, and compares Kestrel's snapshot with the page.
+# the jwebserver of the build's JDK, opens it on the device through adb reverse, and compares Kestrel's snapshot with the page.
 # It needs Kestrel's debug build (scripts\install.ps1) and the browsers. It taps through first-run screens whose
 # buttons it knows, and otherwise asks you to finish them.
 # Before it turns Kestrel's accessibility service on, it turns Kestrel off, and Kestrel stays off afterwards.
@@ -19,9 +19,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\Repository.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Use-KestrelToolchain
+Use-KestrelJdk
 Assert-TestDevice -Serial $Serial
 $adb = Get-Adb
 $port = 8765

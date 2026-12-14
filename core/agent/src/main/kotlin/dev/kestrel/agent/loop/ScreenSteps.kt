@@ -12,9 +12,6 @@ import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.tools.ActionMapper
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.Browser
-import dev.kestrel.commands.text.LabelMatcher
-import dev.kestrel.commands.text.NamePick
-import dev.kestrel.commands.text.Pick
 import dev.kestrel.safety.ActionKind
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Category
@@ -345,11 +342,10 @@ internal class ScreenSteps(private val run: TaskRun) {
     }
 
     suspend fun openApp(call: AgentCall.OpenApp): Done {
-        val apps = run.ports.apps.launcherApps()
-        val app = when (val pick = NamePick.pick(call.name, apps, { it.label }, { false })) {
-            Pick.None -> return Done(call.tool, Outcome.Failed("no app named ${quoted(call.name)}"))
-            is Pick.Several -> return Done(call.tool, Outcome.Failed("several apps match: " + pick.items.take(NamePick.MAX_CHOICES).joinToString(", ") { quoted(it.label) }))
-            is Pick.One -> pick.item
+        val app = when (val pick = AppNames.resolve(call.name, run.ports.apps.launcherApps())) {
+            AppPick.None -> return Done(call.tool, Outcome.Failed(AppNames.none(call.name, ::quoted)))
+            is AppPick.Several -> return Done(call.tool, Outcome.Failed(AppNames.several(pick.candidates, ::quoted)))
+            is AppPick.One -> pick.app
         }
         val launch = when (val checked = run.launches.app(app.packageName)) {
             is Launches.Launch.Stop -> return Done(call.tool, checked.outcome)
@@ -394,55 +390,29 @@ internal class ScreenSteps(private val run: TaskRun) {
         data class Missing(val reason: String) : LinkApp
     }
 
-    // The app that `open_deep_link`'s `app` names (spec 11.4): an installed package, or a name of exactly one of the
-    // launcher apps that open the link ([appNamed]). One query finds the apps that open the link. The link then opens only
-    // in that app (the intent names its package); when two of its activities take the link, Android asks which one, among
-    // that app's activities only. The launch check judges that app as the link's target.
+    // The app that `open_deep_link`'s `app` names (spec 11.4): the one rule that names an installed app ([AppNames]), among
+    // the apps that open the link, which one query finds; an installed package that opens the link names that app also when
+    // the launcher does not show it. The link then opens only in that app (the intent names its package); when two of its
+    // activities take the link, Android asks which one, among that app's activities only. The launch check judges that app
+    // as the link's target.
     private suspend fun linkApp(name: String, link: String): LinkApp {
         val wanted = name.trim()
-        val apps = run.ports.apps.launcherApps()
         val handlers = run.ports.screen.handlers(IntentSpec(IntentSpec.VIEW, link, browsable = true))
-        apps.firstOrNull { it.packageName == wanted }?.let {
-            return if (it.packageName in handlers) LinkApp.Found(it.packageName) else LinkApp.Missing("${quoted(it.label)} doesn't open this link")
+        if (wanted in handlers) return LinkApp.Found(wanted)
+        val apps = run.ports.apps.launcherApps()
+        return when (val pick = AppNames.resolve(wanted, apps, among = handlers)) {
+            is AppPick.One -> LinkApp.Found(pick.app.packageName)
+            is AppPick.Several -> LinkApp.Missing(AppNames.several(pick.candidates, ::quoted))
+            AppPick.None -> LinkApp.Missing(notOpening(wanted, apps))
         }
-        if (PACKAGE_NAME.matches(wanted)) {
-            return if (wanted in handlers) LinkApp.Found(wanted) else LinkApp.Missing("no installed app ${quoted(wanted)} opens this link")
-        }
-        return appNamed(wanted, apps, handlers)
     }
 
-    // Which of the launcher [apps] the name [wanted] means for a link that [handlers] open (plan 6B-basefix B1'). A name that
-    // could mean two apps is a question for the model, never a guess:
-    // 1. the apps whose label or whose package words ([packageWords]) are exactly the name ([LabelMatcher.exact]), among all
-    //    apps, with the same weight, because an app's author chooses both: "Google Maps" finds Google Maps, whose label is
-    //    "Maps", and an app labelled "Google Maps" too. The one of them that opens the link is the app; two that open it
-    //    are a question; when none opens it, the name names no app that opens the link, also when a near miss would;
-    // 2. only when no app has the name exactly, the launcher's matcher over the labels of the apps that open the link.
-    //    Package words never match near.
-    private fun appNamed(wanted: String, apps: List<LauncherApp>, handlers: Set<String>): LinkApp {
-        fun only(found: List<LauncherApp>): LinkApp =
-            if (found.size == 1) {
-                LinkApp.Found(found.single().packageName)
-            } else {
-                LinkApp.Missing("several apps match: " + found.take(NamePick.MAX_CHOICES).joinToString(", ") { quoted(it.label) })
-            }
-        val exact = apps.filter { app ->
-            LabelMatcher.exact(wanted, app.label) || packageWords(app.packageName)?.let { LabelMatcher.exact(wanted, it) } == true
-        }
-        if (exact.isNotEmpty()) {
-            val opening = exact.filter { it.packageName in handlers }
-            return if (opening.isEmpty()) LinkApp.Missing("${quoted(wanted)} doesn't open this link") else only(opening)
-        }
-        when (val pick = NamePick.pick(wanted, apps.filter { it.packageName in handlers }, { it.label }, { false })) {
-            is Pick.One -> return LinkApp.Found(pick.item.packageName)
-            is Pick.Several -> return only(pick.items)
-            Pick.None -> Unit
-        }
-        return when (val pick = NamePick.pick(wanted, apps, { it.label }, { false })) {
-            Pick.None -> LinkApp.Missing("no app named ${quoted(wanted)}")
-            is Pick.One -> LinkApp.Missing("${quoted(pick.item.label)} doesn't open this link")
-            is Pick.Several -> LinkApp.Missing("none of the apps named ${quoted(wanted)} opens this link")
-        }
+    // Why [wanted] names no app that opens the link, by the same rule over all the launcher's [apps]: the app or the apps
+    // that it names don't open it, also when a near name that opens it exists, or it names no installed app.
+    private fun notOpening(wanted: String, apps: List<LauncherApp>): String = when (val pick = AppNames.resolve(wanted, apps)) {
+        is AppPick.One -> "${quoted(pick.app.label)} doesn't open this link"
+        is AppPick.Several -> "none of the apps named ${quoted(wanted)} opens this link"
+        AppPick.None -> if (AppNames.isPackageName(wanted)) "no installed app ${quoted(wanted)} opens this link" else AppNames.none(wanted, ::quoted)
     }
 
     // Firefox's web area can stay empty (r57's bug 2023734): wait for it, send the intent once more, then say so (D11).
@@ -521,14 +491,17 @@ internal class ScreenSteps(private val run: TaskRun) {
     }
 
     suspend fun wait(call: AgentCall.Wait): Done {
-        val before = run.fresh()
-        var now = before
-        for (poll in 1..call.seconds * 2) {
+        // The app may have drawn its content while the model was choosing to wait.
+        val before = run.snapshot
+        var now = run.fresh()
+        var outcome = Changes.outcome(before, now, null, run.settings::closed)
+        var pollsLeft = call.seconds * 2
+        while (outcome == Outcome.NothingChanged && pollsLeft-- > 0) {
             delay(POLL_MILLIS)
             now = run.fresh()
-            if (Changes.outcome(before, now, null, run.settings::closed) != Outcome.NothingChanged) break
+            outcome = Changes.outcome(before, now, null, run.settings::closed)
         }
-        return Done(call.tool, Changes.outcome(before, now, null, run.settings::closed), after = now)
+        return Done(call.tool, outcome, after = now)
     }
 
     private suspend fun paused(tool: String, entry: TableEntry?): Done =
@@ -568,16 +541,6 @@ internal class ScreenSteps(private val run: TaskRun) {
         const val POLL_MILLIS = 500L
         private const val CHANGE_POLL_MILLIS = 100L
         private const val WAIT_POLLS = 10
-        private val PACKAGE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
-
-        /**
-         * The words of [packageName] without its generic parts, as a second name of the app for `open_deep_link`'s `app`:
-         * "google maps" for com.google.android.apps.maps, "settings" for com.android.settings; null when nothing is left.
-         */
-        internal fun packageWords(packageName: String): String? =
-            packageName.split('.').filter { it.isNotEmpty() && it.lowercase() !in GENERIC_PACKAGE_PARTS }.joinToString(" ").ifEmpty { null }
-
-        private val GENERIC_PACKAGE_PARTS = setOf("com", "org", "net", "io", "android", "apps", "app")
         private const val WEB_VIEW = "android.webkit.WebView"
         private val WATCHED = setOf(Category.SENDING, Category.CALLS, Category.DELETING)
     }

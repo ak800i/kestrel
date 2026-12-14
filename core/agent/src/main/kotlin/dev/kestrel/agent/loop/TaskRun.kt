@@ -8,6 +8,7 @@ import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.Ledger
+import dev.kestrel.agent.MemoryCounts
 import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
@@ -62,11 +63,9 @@ import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.Part
-import dev.kestrel.providers.chat.ReasoningLevel
 import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.http.ProviderException
-import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.safety.ActionKind
 import dev.kestrel.safety.Assessment
 import dev.kestrel.safety.Category
@@ -201,7 +200,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** The run's events for the transcript (plan 8A), whose working time is the limits'. */
     val events = RunEvents(given.goal, given.clock, { limits.workMillis }, redactor) { kind, text -> log(kind, text) }
-    val progress = Progress()
+    lateinit var progress: Progress
+        private set
     val escalation = Escalation(ports.model.model)
     private val builder = ObservationBuilder(redactor, settings.agentFree, quoting)
     private val choices = ToolChoices()
@@ -418,6 +418,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         safety = safety.withRead(task.conversationQuoted)
         shared?.let { sent(it.text.text) }
         sent(message.text)
+        // Spec 11.7: the model's first observation counts as seen; the screens of a routine's replay before it reached no model.
+        progress = Progress(observation.fingerprint)
         conversation = Conversation(
             system = if (quoting.marked) SystemPrompt.MARKED else SystemPrompt.TEXT,
             tools = Tools.ALL,
@@ -426,13 +428,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             first = observation,
             taskId = task.id,
             signedThinking = model.lightweight.signedThinking || model.versatile.signedThinking,
-            budget = Conversation.budget(model.localOllama, model.lightweight.contextWindow),
         )
         pendingPrompt = observation.text
         events.started(RunKind.AGENT, RunCause.of(task.resume, routineFailed = routineNote != null), model)
         events.input(
             shared?.parts.orEmpty() + InputPart(InputPartKind.TASK, message.text) + InputPart(InputPartKind.FIRST_OBSERVATION, observation.text),
             standing?.references.orEmpty() + begun?.references.orEmpty(),
+            observation,
         )
     }
 
@@ -453,7 +455,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         replies++
         if (priced == null) {
             path.invalid(null, CallFault(CallRule.MALFORMED), frontApp())
-            handle(escalation.invalid(progress))
+            handle(escalation.invalid(progress, null, replies))
             return
         }
         account(priced)
@@ -465,7 +467,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 for (result in reply.results) events.otherResult(result, replies)
                 reply.reprompt?.let { events.messageSent(MessageKind.REPROMPT, replies, it.text) }
                 pendingPrompt = (reply.results.map { it.text.text } + listOfNotNull(reply.reprompt?.text)).joinToString("\n")
-                handle(escalation.invalid(progress))
+                handle(escalation.invalid(progress, reply.tool, replies))
             }
             is Reply.Act -> act(message, reply)
         }
@@ -492,7 +494,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     private suspend fun act(message: ChatMessage.Assistant, reply: Reply.Act) {
-        val signature = observation.signature
         val screen = observation.screen
         // The app in front of the screen that the model saw, in whose window a step without a target acts (plan 8H).
         val front = frontApp()
@@ -566,7 +567,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             ),
         )
         pendingPrompt = listOfNotNull(sentLine, next?.text, data?.text).joinToString("\n")
-        events.resultSent(done.status(), sentLine, next?.text ?: data?.text, done.screenshot, ports.clock.elapsedMillis() - started)
+        events.resultSent(done.status(), sentLine, data?.text, done.screenshot, ports.clock.elapsedMillis() - started, next)
         arrival?.let { arrived(it, step = replies) }
         // The owner reads the activity log, so its line has no marks; the PROMPT entry keeps what the model got.
         log(TaskLog.Kind.ACTION, "${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
@@ -578,17 +579,29 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // app acts in none, nor does a data step.
         if (done.executed && !failed && done.tool in Tools.ON_SCREEN) (target?.packageName ?: front)?.let(memory::actedIn)
         checklists.stepped(done.tool)
+        // A step that counts neither way still showed the run its screen, which is no news later (spec 11.7).
+        if (done.invalid || !done.counted) next?.let { progress.saw(it.fingerprint) }
         if (done.invalid) {
-            handle(escalation.invalid(progress))
+            handle(escalation.invalid(progress, done.tool, replies))
             return
         }
         if (done.executed) record(reply, target, screen, failed)
         // update_checklist neither makes progress nor counts as a step without progress (design 7.2 of sub-project 7).
         if (!done.counted) return
-        progress.record(done.tool, done.outcome, done.target?.key, signature, done.data?.text, added = done.progress == true)
+        progress.record(done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true)
         ledger(done, outcome)
         trace.ledger(ledger.lines)
-        handle(escalation.afterStep(progress))
+        val escalate = escalation.afterStep(progress, replies)
+        if (escalate == Escalate.SWITCHED) stuckSwitch()
+        handle(escalate)
+    }
+
+    // Spec 11.7: a switch for steps without progress tells the model why, in Kestrel's message after the last step, which
+    // every later request holds; a switch after invalid calls adds none, since their results say what was wrong.
+    private suspend fun stuckSwitch() {
+        conversation.addKestrelMessage(replies, Redacted.kestrel(Escalation.STUCK_SWITCH_NOTE))
+        pendingPrompt += "\n" + Escalation.STUCK_SWITCH_NOTE
+        events.messageSent(MessageKind.STUCK_SWITCH, replies, Escalation.STUCK_SWITCH_NOTE)
     }
 
     // Spec 22.5.3: the first call of a tool kind whose guidance the run has not shown does not run. Its result is the
@@ -671,7 +684,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val line = done.result?.let { StepResult.line(step, it) } ?: first.copy(outcome = outcome ?: Outcome.Answered).resultLine()
         // A routine's step goes to no model, so its body is the observation that Kestrel read after it.
-        events.resultSent(done.status(), line, next?.text ?: done.data?.text, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started)
+        events.resultSent(done.status(), line, done.data?.text, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started, observation = next)
         log(TaskLog.Kind.ACTION, "routine ${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, step, it, done.items) }
         if (done.executed && !done.failed) done.target?.packageName?.let { trace.acted(it) }
@@ -705,13 +718,15 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         while (true) {
             val role = escalation.role
             val current = escalation.current
-            val reasoning = if (role == ModelRole.VERSATILE) ReasoningLevel.LOW else null
+            val reasoning = Conversation.reasoning(role)
             val choice = choices.choice(current.id, reasoning)
-            // A local Ollama model's history fits the window of the model that gets the request, also after a switch.
-            conversation.budget = Conversation.budget(ports.model.model.localOllama, current.contextWindow)
-            val request = conversation.request(choice, reasoning, replies + 1) ?: throw Ended(EndReason.CONTEXT_TOO_SMALL, RunCourse.OUTSIDE)
+            // The history budget of the model that gets the request, also after a switch, from the owner's setting (D54).
+            val info = ports.model.model
+            val budget = HistoryBudget.of(current, info.localOllama, conversation.fixedTokens, info.historyBudget)
+                ?: throw Ended(EndReason.CONTEXT_TOO_SMALL, RunCourse.OUTSIDE)
+            val request = conversation.request(choice, reasoning, replies + 1, budget) ?: throw Ended(EndReason.CONTEXT_TOO_SMALL, RunCourse.OUTSIDE)
             log(TaskLog.Kind.PROMPT, "model=${current.id} role=$role new: $pendingPrompt")
-            events.requestSent(replies + 1, role, current, conversation.shrunkSteps, conversation.leftOutSteps)
+            events.requestSent(replies + 1, role, current, conversation.shrunkSteps, conversation.leftOutSteps, budget, conversation.compactedAt)
             // Plan 8H: what this request holds is present in the run from now on.
             guidance.sent()
             memory.sent()
@@ -725,7 +740,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     choices.fallBack(current.id, choice, error) -> continue
                     error is ProviderError.BadRequest && current.signedThinking && !conversation.growsOnly -> conversation.growOnly()
                     error == ProviderError.Malformed -> return null
-                    escalation.switchesFor(error, progress) -> continue
+                    escalation.switchesFor(error, progress, replies) -> continue
                     else -> throw Ended(EndReason.PROVIDER, RunCourse.OUTSIDE, error = error)
                 }
             }
@@ -820,6 +835,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // The screen after the pause is new, so an app that stopped before it is no news.
         frontCheck.takeAppStopped()
         val next = observe(fresh(), last = null, targetKey = null)
+        progress.saw(next.fingerprint)
         conversation.addObservation(replies, Redacted.kestrel(RESUMED), next)
         // Spec 22.5.3: an app that is first in front after the pause gets its guidance with the new screen, in a message
         // that every later request holds.
@@ -1135,6 +1151,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         checklist = checklists.checklist,
         path = path.notes,
         context = contextCounts(),
+        modelSwitch = escalation.transition,
+        memory = if (::conversation.isInitialized) conversation.memory else MemoryCounts(),
     ).also { ending = it to course }
 
     /** Writes [text] to the activity log; a failure of the log never ends the task. */

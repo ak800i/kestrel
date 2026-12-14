@@ -9,8 +9,8 @@ import dev.kestrel.agent.tools.AgentCall
  * a skill by its name, or a file that a skill's `SKILL.md` links to by the skill's name and the file, and searches the
  * index's texts. A load puts the owner's text into the step's result line, which the history never shrinks, so a loaded
  * text stays whole while its step is in the request; a text counts as loaded while a step that holds it is in the request
- * ([Conversation.holdsStep]), so a text that a local model's budget left out can be loaded again. A run holds at most
- * `GuidanceBudgets.loaded` tokens of loaded texts, the skill that the owner started with its `/` among them
+ * ([Conversation.holdsStep]), so a text that a compaction left out with its step (D54) can be loaded again. A run holds
+ * at most `GuidanceBudgets.loaded` tokens of loaded texts, the skill that the owner started with its `/` among them
  * ([RunGuidance.startedTokens]); a load that would pass them is measured without entering the run's vault and refused, so
  * that no earlier message changes. The first load of a text in a run is a data step with progress, and the goal's record
  * learns its name once ([RunTrace.loaded]); a refused load is neither. A search's matches are the step's data, as a data

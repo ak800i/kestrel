@@ -1,5 +1,8 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.ModelSwitch
+import dev.kestrel.agent.StepNote
+import dev.kestrel.agent.SwitchTrigger
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.ModelInfo
@@ -79,7 +82,11 @@ enum class Escalate { NOTHING, SWITCHED, ASK_STUCK, END_INVALID, END_STUCK }
 class Escalation(private val model: ModelInfo) {
     var role: ModelRole = ModelRole.LIGHTWEIGHT
         private set
-    private var invalid = 0
+
+    /** How many times the task switched to the versatile model, which the task's report counts (plan 9A, Task 4). */
+    var transition: ModelSwitch? = null
+        private set
+    private val invalid = mutableListOf<String>()
 
     val current: RoleModel get() = if (role == ModelRole.LIGHTWEIGHT) model.lightweight else model.versatile
 
@@ -87,30 +94,30 @@ class Escalation(private val model: ModelInfo) {
     private val onLastModel: Boolean get() = model.choice == RunChoice.PINNED || role == ModelRole.VERSATILE
 
     /** After an invalid tool call (D4), which [progress] does not count. */
-    fun invalid(progress: Progress): Escalate {
-        invalid++
+    fun invalid(progress: Progress, tool: String? = null, afterStep: Int = 0): Escalate {
+        invalid += tool ?: StepNote.NO_TOOL
         return when {
-            onLastModel -> if (invalid >= VERSATILE_INVALID) Escalate.END_INVALID else Escalate.NOTHING
-            invalid >= LIGHT_INVALID -> switch(progress)
+            onLastModel -> if (invalid.size >= VERSATILE_INVALID) Escalate.END_INVALID else Escalate.NOTHING
+            invalid.size >= LIGHT_INVALID -> switch(progress, ModelSwitch(SwitchTrigger.INVALID_CALLS, invalid.toList(), afterStep))
             else -> Escalate.NOTHING
         }
     }
 
     /** After a step that [progress] has counted. */
-    fun afterStep(progress: Progress): Escalate = when {
+    fun afterStep(progress: Progress, afterStep: Int = 0): Escalate = when {
         progress.withoutProgress < STUCK_STEPS -> Escalate.NOTHING
         onLastModel -> Escalate.ASK_STUCK
-        else -> switch(progress)
+        else -> switch(progress, ModelSwitch(SwitchTrigger.NO_PROGRESS, progress.stalledTools(), afterStep))
     }
 
     /**
      * Whether [error] on the lightweight model moves the task to the versatile model, which repeats the step (spec 14.2:
      * "two retries with backoff, then a switch"); `ProfileClient` has already retried. A pinned model never moves.
      */
-    fun switchesFor(error: ProviderError, progress: Progress): Boolean {
+    fun switchesFor(error: ProviderError, progress: Progress, afterStep: Int = 0): Boolean {
         val passing = error == ProviderError.Timeout || error is ProviderError.RateLimited || error is ProviderError.ServerError
         return passing && !onLastModel && model.versatile.unusable == null &&
-            model.versatile.id != model.lightweight.id && switch(progress) == Escalate.SWITCHED
+            model.versatile.id != model.lightweight.id && switch(progress, ModelSwitch(SwitchTrigger.PROVIDER_ERROR, emptyList(), afterStep)) == Escalate.SWITCHED
     }
 
     /** The owner said yes to "Should I keep trying?". */
@@ -118,18 +125,24 @@ class Escalation(private val model: ModelInfo) {
         progress.reset()
     }
 
-    private fun switch(progress: Progress): Escalate {
+    private fun switch(progress: Progress, cause: ModelSwitch): Escalate {
         progress.reset()
-        invalid = 0
+        invalid.clear()
         if (model.versatile.unusable != null) return Escalate.END_STUCK
         role = ModelRole.VERSATILE
+        transition = cause
         return Escalate.SWITCHED
     }
 
-    override fun toString(): String = "Escalation(role=$role, invalid=$invalid)"
+    override fun toString(): String = "Escalation(role=$role, invalid=${invalid.size}, switch=${transition?.trigger})"
 
     companion object {
         const val STUCK_STEPS = 3
+
+        /** Kestrel's own message after the last step at a switch for steps without progress (spec 11.7; plan 9A, Task 7). */
+        const val STUCK_SWITCH_NOTE =
+            "Kestrel: the last $STUCK_STEPS steps brought nothing new, so a more capable model goes on. Use what the earlier steps read, " +
+                "or a data tool, before you open a screen again."
         const val LIGHT_INVALID = 2
         const val VERSATILE_INVALID = 3
     }

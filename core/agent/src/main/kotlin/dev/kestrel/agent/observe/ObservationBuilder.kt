@@ -17,6 +17,7 @@ import dev.kestrel.screen.model.ScrollAxis
 import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
+import java.security.MessageDigest
 import kotlin.math.abs
 
 /**
@@ -218,6 +219,7 @@ class ObservationBuilder(
             if (changed) maskedBounds += copy.bounds
         }
 
+        val fingerprint = appFingerprint(snapshot, windows, lines)
         val title = front?.let { ScreenTitle.of(snapshot, it, input.appLabel) }?.let { redactor.redact(quoting.clean(it)) }
         // The launcher label comes from the app, so it is redacted like screen text (review 3 nit 3).
         val shownApp = input.appLabel?.let { redactor.redact(quoting.clean(it)) }
@@ -236,7 +238,7 @@ class ObservationBuilder(
         fun render(): Pair<String, Map<Line, Int>> {
             val numbers = lines.withIndex().associate { (position, line) -> line to position + 1 }
             val out = mutableListOf(header(numbers))
-            input.last?.let { out += "Last: $it" }
+            input.last?.let { out += Observation.LAST + it }
             for (line in lines) {
                 out += "[${numbers[line]}]" + (if (line.star) "*" else "") + " " + line.text() + " @" + line.region.label
                 if (line.leftOutAfter > 0) out += "(${line.leftOutAfter} lines left out)"
@@ -328,7 +330,42 @@ class ObservationBuilder(
             shownAppLabel = shownApp,
             quoting = quoting,
             betweenScreens = ScreenTree.betweenScreens(snapshot),
+            fingerprint = fingerprint,
         )
+    }
+
+    /**
+     * Only content owned by a shown application window counts (spec 11.7). Work before [build]'s prompt cap: an
+     * overlay can displace an app row from the prompt without changing that row. OCR comes from pixels, not nodes:
+     * its box must lie wholly in one window, with no higher window covering even part of it.
+     */
+    private fun appFingerprint(snapshot: ScreenSnapshot, windows: List<WindowSummary>, lines: List<Line>): String? {
+        val apps = windows.filter { it.kind == WindowKind.APPLICATION && !isSystemUi(it) }
+        if (apps.isEmpty()) return null
+        val rows = lines.groupBy { line ->
+            line.element?.windowId ?: snapshot.windows.firstOrNull { it.bounds.intersect(line.bounds) != null }
+                ?.takeIf { it.bounds.contains(line.bounds) }?.id
+        }
+        val content = buildString {
+            // Lengths keep app-controlled text from introducing field or window boundaries.
+            fun field(value: String) {
+                append(value.length).append(':').append(value)
+            }
+            for (window in apps) {
+                val owned = rows[window.id].orEmpty()
+                // A full-screen shade can leave the window in the list without exposing its tree.
+                if (owned.isEmpty() && snapshot.windowsAbove(window.id).any { it.contains(window.bounds) }) continue
+                field(window.packageName.orEmpty())
+                field(ScreenText.bare(ScreenTitle.of(snapshot, window, null) ?: window.title.orEmpty(), ScreenText.LABEL_LIMIT))
+                field(owned.size.toString())
+                for (line in owned) {
+                    field(line.body)
+                    field(Region.of(line.bounds, window.bounds).label)
+                }
+            }
+        }
+        if (content.isEmpty()) return null
+        return MessageDigest.getInstance("SHA-256").digest(content.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }
 
     /**
@@ -519,21 +556,22 @@ class ObservationBuilder(
         }
     }
 
-    private companion object {
+    companion object {
+        /** An observation's cap in tokens (spec 11.3), which the history budget's floor counts twice (D54). */
         const val TOKEN_CAP = 2500
-        const val NO_LABEL = "(no label)"
-        val MORE = mapOf("up" to "above", "down" to "below", "left" to "left", "right" to "right")
+        private const val NO_LABEL = "(no label)"
+        private val MORE = mapOf("up" to "above", "down" to "below", "left" to "left", "right" to "right")
 
-        fun actionable(element: ScreenElement): Boolean =
+        private fun actionable(element: ScreenElement): Boolean =
             element.clickable || element.longClickable || element.editable || element.checkable || element.scrollable || element.slider
 
         /** The label's sources in spec 9.2's order, with the tooltip last. */
-        fun ownLabel(element: ScreenElement): String? =
+        private fun ownLabel(element: ScreenElement): String? =
             listOf(element.text, element.contentDescription, element.supplementalDescription, element.hint, element.tooltip)
                 .firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
 
         /** A field's name and whether it is its hint: its own description, supplemental description, else its hint. */
-        fun fieldName(element: ScreenElement): Pair<String, Boolean>? {
+        private fun fieldName(element: ScreenElement): Pair<String, Boolean>? {
             listOf(element.contentDescription, element.supplementalDescription).firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
                 ?.let { return it to false }
             element.hint?.trim()?.takeIf { it.isNotEmpty() }?.let { return it to true }
@@ -541,15 +579,15 @@ class ObservationBuilder(
         }
 
         /** A field's value apart from its hint: a field that shows only its hint is empty (spec 9.2). */
-        fun fieldValue(element: ScreenElement): String? {
+        private fun fieldValue(element: ScreenElement): String? {
             if (element.password) return null
             val text = element.text ?: return ""
             val hint = element.hint?.trim()
             return if (hint != null && text.trim() == hint) "" else text
         }
 
-        fun area(bounds: IntRect): Long = bounds.width.toLong() * bounds.height
+        private fun area(bounds: IntRect): Long = bounds.width.toLong() * bounds.height
 
-        fun distance(a: IntRect, b: IntRect): Long = abs(a.centerX - b.centerX).toLong() + abs(a.centerY - b.centerY)
+        private fun distance(a: IntRect, b: IntRect): Long = abs(a.centerX - b.centerX).toLong() + abs(a.centerY - b.centerY)
     }
 }

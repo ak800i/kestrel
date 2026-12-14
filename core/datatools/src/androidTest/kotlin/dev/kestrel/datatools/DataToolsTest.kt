@@ -26,10 +26,12 @@ import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.port.AccessKind
+import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.IntentExtra
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.MediaKinds
+import dev.kestrel.datatools.calendar.AndroidCalendar
 import dev.kestrel.datatools.calendar.CalendarTool
 import dev.kestrel.datatools.clock.ClockIntents
 import dev.kestrel.datatools.contacts.AndroidContacts
@@ -191,28 +193,88 @@ class DataToolsTest {
         addTestEvent(calendar, "Kestrel test late", dayStart - 7_200_000, dayStart)
         addTestEvent(calendar, "Kestrel test trip", utcMidnight(DAY.minusDays(1)), utcMidnight(DAY.plusDays(2)), allDay = true)
         addTestEvent(addTestCalendar(HIDDEN_CALENDAR, visible = false), "Kestrel test hidden", start, start + 3_600_000)
-        val tool = CalendarTool(resolver, { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED })
+        val tool = CalendarTool(AndroidCalendar(resolver), ::held)
 
-        val lines = waitFor { (runBlocking { tool.list(DAY, DAY, zone) } as DataResult.Ok).lines.takeIf { it.size >= 2 } }
+        val lines = waitFor { (runBlocking { tool.list(DAY, DAY, zone, null, 1) } as DataResult.Ok).lines.takeIf { it.size >= 3 } }
 
-        assertEquals(listOf("event · 2001-02-02 to 2001-02-04 · all day", "event · 2001-02-03 12:00 to 13:00"), lines.map { it.fixed })
-        assertEquals(listOf("title" to "Kestrel test lunch", "location" to "Test Street 1", "calendar" to TEST_CALENDAR), lines[1].fields.map { it.name to it.value })
+        assertEquals(
+            listOf("1 calendar with events", "event · 2001-02-02 to 2001-02-04 · all day · no reminder", "event · 2001-02-03 12:00 to 13:00 · no reminder"),
+            lines.map { it.fixed },
+        )
+        assertEquals(listOf("calendar (2 events)" to TEST_CALENDAR, "account" to TEST_ACCOUNT), lines[0].fields.map { it.name to it.value })
+        assertEquals(
+            listOf("title" to "Kestrel test lunch", "location" to "Test Street 1", "calendar" to TEST_CALENDAR, "account" to TEST_ACCOUNT),
+            lines[2].fields.map { it.name to it.value },
+        )
     }
 
-    private fun addTestEvent(calendar: Long, title: String, begin: Long, end: Long, allDay: Boolean = false, location: String? = null) {
-        resolver.insert(
-            CalendarContract.Events.CONTENT_URI,
-            ContentValues().apply {
-                put(CalendarContract.Events.CALENDAR_ID, calendar)
-                put(CalendarContract.Events.TITLE, title)
-                location?.let { put(CalendarContract.Events.EVENT_LOCATION, it) }
-                put(CalendarContract.Events.DTSTART, begin)
-                put(CalendarContract.Events.DTEND, end)
-                put(CalendarContract.Events.ALL_DAY, if (allDay) 1 else 0)
-                // Android stores an all-day event at UTC midnights.
-                put(CalendarContract.Events.EVENT_TIMEZONE, if (allDay) "UTC" else ZoneId.systemDefault().id)
-            },
-        )
+    // Plan 9A: 26 events in two calendars come 20 a page, each with its reminders from one query of the page's events,
+    // and the ids of one calendar narrow the events and the count, while the first line still names both calendars.
+    @Test
+    fun listEventsGivesTheEventsInPagesWithTheirRemindersAndNarrowsThemToACalendar() {
+        val zone = ZoneId.systemDefault()
+        val calendar = addTestCalendar()
+        repeat(25) { index ->
+            val begin = DAY.atTime(8, 0).plusMinutes(15L * index).atZone(zone).toInstant().toEpochMilli()
+            val event = addTestEvent(calendar, "Kestrel test event", begin, begin + 600_000)
+            when {
+                index == 0 -> {
+                    addTestReminder(event, 30, CalendarContract.Reminders.METHOD_EMAIL)
+                    addTestReminder(event, 10, CalendarContract.Reminders.METHOD_ALERT)
+                }
+                index % 2 == 1 -> Unit
+                else -> addTestReminder(event, 15, CalendarContract.Reminders.METHOD_ALERT)
+            }
+        }
+        val second = addTestCalendar(SECOND_CALENDAR)
+        val evening = DAY.atTime(20, 0).atZone(zone).toInstant().toEpochMilli()
+        addTestEvent(second, "Kestrel test evening", evening, evening + 600_000)
+        val tool = CalendarTool(AndroidCalendar(resolver), ::held)
+        fun page(ids: Set<Long>?, number: Int) = runBlocking { tool.list(DAY, DAY, zone, ids?.let { picked -> CalendarFilter { picked } }, number) }
+
+        val first = waitFor { (page(null, 1) as DataResult.Ok).lines.takeIf { it.size == 22 } }
+
+        assertEquals("2 calendars with events", first[0].fixed)
+        assertEquals(listOf("calendar (1 event)", "account", "calendar (25 events)", "account"), first[0].fields.map { it.name })
+        assertEquals(20, first.count { it.fixed.startsWith("event · ") })
+        assertTrue(first[1].fixed, first[1].fixed.endsWith(" · reminders: 10 min before, alert; 30 min before, e-mail"))
+        assertTrue(first[2].fixed, first[2].fixed.endsWith(" · no reminder"))
+        assertTrue(first[3].fixed, first[3].fixed.endsWith(" · reminder: 15 min before, alert"))
+        assertEquals("Events 1–20 of 26; page 2 gives the rest.", first.last().fixed)
+        val rest = (page(null, 2) as DataResult.Ok).lines
+        assertEquals(listOf("2 calendars with events") + List(6) { "event" }, rest.map { it.fixed.substringBefore(" · ") })
+        assertEquals(DataResult.Failed("Page 3 is past the end: 26 events on 2 pages."), page(null, 3))
+
+        val narrowed = (page(setOf(calendar), 2) as DataResult.Ok).lines
+        assertEquals("2 calendars with events", narrowed[0].fixed)
+        assertEquals(5, narrowed.count { it.fixed.startsWith("event · ") })
+        val alone = (page(setOf(second), 1) as DataResult.Ok).lines
+        assertEquals(listOf("2 calendars with events", "event"), alone.map { it.fixed.substringBefore(" · ") })
+    }
+
+    /** Adds an event to the test calendar [calendar] and returns its ID. */
+    private fun addTestEvent(calendar: Long, title: String, begin: Long, end: Long, allDay: Boolean = false, location: String? = null): Long {
+        val values = ContentValues().apply {
+            put(CalendarContract.Events.CALENDAR_ID, calendar)
+            put(CalendarContract.Events.TITLE, title)
+            location?.let { put(CalendarContract.Events.EVENT_LOCATION, it) }
+            put(CalendarContract.Events.DTSTART, begin)
+            put(CalendarContract.Events.DTEND, end)
+            put(CalendarContract.Events.ALL_DAY, if (allDay) 1 else 0)
+            // Android stores an all-day event at UTC midnights.
+            put(CalendarContract.Events.EVENT_TIMEZONE, if (allDay) "UTC" else ZoneId.systemDefault().id)
+        }
+        return checkNotNull(resolver.insert(CalendarContract.Events.CONTENT_URI, values)).lastPathSegment!!.toLong()
+    }
+
+    // Deleting the test calendar deletes its events, and the provider deletes their reminders with them.
+    private fun addTestReminder(event: Long, minutes: Int, method: Int) {
+        val values = ContentValues().apply {
+            put(CalendarContract.Reminders.EVENT_ID, event)
+            put(CalendarContract.Reminders.MINUTES, minutes)
+            put(CalendarContract.Reminders.METHOD, method)
+        }
+        checkNotNull(resolver.insert(CalendarContract.Reminders.CONTENT_URI, values))
     }
 
     private fun utcMidnight(day: LocalDate): Long = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
@@ -404,6 +466,7 @@ class DataToolsTest {
         )
         const val TEST_CALENDAR = "Kestrel test calendar"
         const val HIDDEN_CALENDAR = "Kestrel hidden test calendar"
+        const val SECOND_CALENDAR = "Kestrel second test calendar"
 
         // A day long ago, on which no other photo of the emulator was taken, and a folder of this test's own.
         val DAY: LocalDate = LocalDate.of(2001, 2, 3)

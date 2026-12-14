@@ -20,6 +20,7 @@ import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeGuidance
+import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.agent.transcript.CallStatus
@@ -74,27 +75,40 @@ class GuidancePointsTest {
         assertEquals(1, Regex.escape(entered(telegram)).toRegex().findAll(harness.requestText(2)).count())
     }
 
-    // Spec 22.5.3 (plan 8C): the guidance that arrived in a step's result never shrinks with the step, so the model keeps
-    // it while the step is in the request.
+    // Spec 22.5.3 (plan 8C) and D54: the guidance that arrived in a step's result never shrinks with the step, so the
+    // model keeps it while the step is in the request. The budget is the floor's, which four long pages after step 1 pass,
+    // so that a compaction shrinks step 1.
     @Test
     fun guidanceInAStepsResultStaysWhenTheStepShrinks() = runTest {
+        val small = ScriptedModel.INFO.copy(
+            lightweight = ScriptedModel.INFO.lightweight.copy(contextWindow = FLOOR_WINDOW),
+            versatile = ScriptedModel.INFO.versatile.copy(contextWindow = FLOOR_WINDOW),
+        )
         val open = call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading")
-        val read = call("tap", "Hello", null, null, "reason" to "read it", "category" to "reading")
-        val later = call("tap", "Later", null, null, "reason" to "read on", "category" to "reading")
-        val harness = Harness(Screens.chats(), listOf(open, read, later, fail)).apply {
+        val labels = listOf("Hello", "Later", "Then", "Next", "Done")
+        val reads = labels.dropLast(1).map { call("tap", it, null, null, "reason" to "read on", "category" to "reading") }
+        val harness = Harness(Screens.chats(), listOf(open) + reads + fail, model = small).apply {
             guidance.files = listOf(telegram)
             screen.onTap("Ana Petrović", telegramChat)
-            screen.onTap("Hello", Screens.app("org.telegram.messenger", "Saved Messages", "Later"))
-            screen.onTap("Later", Screens.app("org.telegram.messenger", "Saved Messages", "Done"))
+            labels.zipWithNext { label, next -> screen.onTap(label, longPage(next)) }
         }
 
         harness.run("Read my chats")
 
-        val fourth = harness.requestText(3)
-        assertTrue(harness.requestText(1).contains("Result (step 1):"))
-        assertFalse(fourth.contains("Result (step 1):"))
-        assertEquals(1, Regex.escape(entered(telegram)).toRegex().findAll(fourth).count())
+        val sent = harness.goal.events.filterIsInstance<TurnEvent.RequestSent>()
+        val shrunk = sent.first { 1 in it.shrunk }.request - 1
+        val text = harness.requestText(shrunk)
+        assertTrue(text.contains("Result (step 1):"))
+        assertEquals(1, Regex.escape(entered(telegram)).toRegex().findAll(text).count())
     }
+
+    // A Saved Messages page whose first message is [next], then [LONG_PAGE] long ones.
+    private fun longPage(next: String) = Screens.app(
+        "org.telegram.messenger",
+        "Saved Messages",
+        next,
+        *(1..LONG_PAGE).map { "Message number $it, which is long enough to fill the page" }.toTypedArray(),
+    )
 
     // Spec 22.5.3: a contact found by find_contact gets its guidance in that step's result.
     @Test
@@ -299,7 +313,7 @@ class GuidancePointsTest {
     }
 
     // Spec 22.6.2 (review minor 2): a file that arrived at a later point is in the context only while a step that holds it
-    // is in the request, so that skill loads it again once a local model's budget left that step out.
+    // is in the request, so that skill loads it again once a compaction left that step out.
     @Test
     fun anArrivalIsInTheContextOnlyWhileItsStepIsInTheRequest() {
         val file = FakeGuidance.file("first", Applies.Scoped(listOf(GuidanceScope.App("a.one"))), "Keep it short.")
@@ -309,5 +323,12 @@ class GuidancePointsTest {
 
         assertTrue(guidance.inContext(RunGuidance.Named.Instructions(file)) { it == 3 })
         assertFalse(guidance.inContext(RunGuidance.Named.Instructions(file)) { false })
+    }
+
+    private companion object {
+        // A window whose quarter is below the floor (the fixed part, two full observations and the reply), so that the
+        // budget is the floor's.
+        const val FLOOR_WINDOW = 32_000
+        const val LONG_PAGE = 120
     }
 }

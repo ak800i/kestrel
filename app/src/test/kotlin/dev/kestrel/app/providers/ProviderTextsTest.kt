@@ -19,4 +19,16 @@ class ProviderTextsTest {
         assertEquals(ProviderTexts.NOT_ELIGIBLE, ProviderTexts.check(ProviderError.QuotaOrPolicy(403, "subscription_sharing_user_not_eligible"), "OpenAI", signIn = true))
         assertEquals(ProviderTexts.spoken(ProviderError.Timeout, "Copilot"), ProviderTexts.check(ProviderError.Timeout, "Copilot", signIn = true))
     }
+
+    @Test
+    fun aBareCopilot404DoesNotClaimThatTheAccountRefusedTheModel() {
+        assertEquals(
+            "Copilot could not find the requested endpoint or model. Refresh models or choose another model.",
+            ProviderTexts.check(ProviderError.BadRequest(404, null), "Copilot", signIn = true),
+        )
+        assertEquals(
+            "Copilot does not offer a usable route for the selected model. Refresh models or choose another model.",
+            ProviderTexts.check(ProviderError.ModelUnavailable, "Copilot", signIn = true),
+        )
+    }
 }

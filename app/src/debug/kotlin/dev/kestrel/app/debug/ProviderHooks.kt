@@ -9,10 +9,12 @@ import android.os.SystemClock
 import androidx.core.graphics.createBitmap
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.agent.ModelInfos
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.providers.catalog.CatalogLoader
 import dev.kestrel.providers.catalog.ToolMode
 import dev.kestrel.providers.chat.AssistantPart
+import dev.kestrel.providers.chat.ChatAdapter
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.ImageType
@@ -20,6 +22,7 @@ import dev.kestrel.providers.chat.ModelTarget
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.chat.ReasoningLevel
 import dev.kestrel.providers.chat.RequestHeaders
+import dev.kestrel.providers.chat.RequestStyle
 import dev.kestrel.providers.chat.ToolChoice
 import dev.kestrel.providers.chat.ToolSpec
 import dev.kestrel.providers.client.ModelEntries
@@ -39,6 +42,7 @@ import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileModel
 import dev.kestrel.providers.profiles.ProvidersSetting
+import dev.kestrel.providers.styles.Adapters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -51,6 +55,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.ByteArrayOutputStream
 import java.util.Locale
@@ -62,9 +67,11 @@ import java.util.Locale
  * the case has ended. `provider-standin` starts or ends a Copilot stand-in on the device; while it runs, `provider-live`
  * sends its cases there, with targets that it builds itself, and makes no request off the device. `provider-delete`
  * deletes every Copilot profile, as the owner's session did at its end on the A71; scripts\hook.ps1 refuses it on
- * kestrel-api37. The answers hold only outcomes, the style, token counts, credits, whether the price was known, counts of
- * profiles, the default profile's random ID, whether its credential is stored, and times measured on the device; never a
- * prompt, a reply, a code, a token or a key.
+ * kestrel-api37. The case `agent` (plan 9A, Task 2) sends the agent's first request of a fixed task and its variants
+ * ([AgentRequestCase]), and answers per variant ok or the failure's kind with the error's identifiers ([ErrorIdentifiers]).
+ * The answers hold only outcomes, the style, token counts, credits, whether the price was known, an error's identifiers,
+ * counts of profiles, the default profile's random ID, whether its credential is stored, and times measured on the device;
+ * never a prompt, a reply, an error's message, a token or a key.
  */
 internal class ProviderHooks(private val graph: AppGraph) {
     suspend fun run(command: String, extras: Bundle): String = when (command) {
@@ -128,7 +135,10 @@ internal class ProviderHooks(private val graph: AppGraph) {
         val case = extras.getString(EXTRA_CASE) ?: throw HookError("add --es case with one of ${CASES.joinToString()}")
         if (case !in CASES) throw HookError("add --es case with one of ${CASES.joinToString()}")
         val model = extras.getString(EXTRA_MODEL)
-        if (model == null && case != "allowance") throw HookError("add --es model <model name>")
+        if (model == null && case != "allowance" && case != "catalogue") throw HookError("add --es model <model name>")
+        if (case == "catalogue" && listOf(EXTRA_MODEL, EXTRA_HEADERS, EXTRA_MESSAGES_PATH).any(extras::containsKey)) {
+            throw HookError("the catalogue case takes no overrides")
+        }
         val headers = extras.getString(EXTRA_HEADERS)?.let(::headers).orEmpty()
         val messagesPath = extras.getString(EXTRA_MESSAGES_PATH)
         synchronized(lock) {
@@ -173,6 +183,14 @@ internal class ProviderHooks(private val graph: AppGraph) {
     private suspend fun runCase(case: String, name: String?, headers: Map<String, String>, messagesPath: String?): String {
         val server = synchronized(lock) { standIn }
         val catalog = graph.catalog
+        if (case == "catalogue") {
+            if (server != null) {
+                val source = CopilotModels(graph.providerHttp, server.base.toHttpUrl(), ApiKeyAuth("test-standin", KeyHeader.BEARER), emptyMap())
+                return "${CopilotCatalogueCase.run(source, standInModels())} standin=on"
+            }
+            val profile = copilotProfile()
+            return CopilotCatalogueCase.run(graph.providers.copilotModels(profile), graph.providers.models(profile.id).models)
+        }
         if (case == "allowance") {
             if (server != null) return "case=allowance outcome=skipped standin=on"
             val profile = copilotProfile()
@@ -185,8 +203,7 @@ internal class ProviderHooks(private val graph: AppGraph) {
         }
         val profile = if (server != null) standInProfile() else copilotProfile()
         val rows = if (server != null) standInModels() else graph.providers.models(profile.id).models
-        val wanted = CatalogLoader.normalise(name!!)
-        val listed = rows.firstOrNull { CatalogLoader.normalise(it.id) == wanted || CatalogLoader.normalise(it.name) == wanted }
+        val listed = CopilotCatalogueCase.selected(rows, name!!)
             ?: throw HookError("the subscription does not offer this model")
         val chosen = profile.copy(lightweight = ProfileModel(listed.id, jsonActions = case == "json"))
         var target = if (server != null) standInTarget(server, chosen, listed) else graph.providers.resolver.resolve(chosen, ModelRole.LIGHTWEIGHT)
@@ -194,16 +211,26 @@ internal class ProviderHooks(private val graph: AppGraph) {
             val inner = target.headers
             target = target.copy(headers = RequestHeaders { inner.headers(it) + headers })
         }
-        if (messagesPath != null) target = target.copy(options = target.options.copy(messagesPath = messagesPath))
+        if (messagesPath != null && target.style == RequestStyle.ANTHROPIC) target = target.copy(requestPath = messagesPath)
         if (case == "json") target = target.copy(model = target.model.copy(toolMode = ToolMode.JSON))
         val fixed = target
         // The stand-in's cases cost nothing; the owner's real cases count in the profile's spending.
         val spend: suspend (String, String, Double, Long) -> Unit = if (server != null) { _, _, _, _ -> } else graph.providers::addSpending
+        // The agent's case reads its error replies' identifiers on the way, over the providers' own HTTP rule.
+        val identifiers = if (case == AGENT) ErrorIdentifiers(graph.network.callFactory) else null
+        val adapters: (RequestStyle) -> ChatAdapter = identifiers?.let(::adaptersOver) ?: graph.providers::adapter
         val client = ProfileClient(
-            chosen, catalog, MutableStateFlow(ProvidersSetting(listOf(chosen))), { _, _ -> fixed }, graph.providers::adapter,
+            chosen, catalog, MutableStateFlow(ProvidersSetting(listOf(chosen))), { _, _ -> fixed }, adapters,
             graph.providers.localNetwork, spend, NoLimits,
         )
         val start = SystemClock.elapsedRealtime()
+        if (identifiers != null) {
+            val info = ModelInfos.of(chosen, catalog.provider(CatalogLoader.COPILOT), rows)
+            val built = AgentRequestCase.asBuilt(info, graph.agentCache) ?: throw HookError("the agent sent no request")
+            val variants = AgentRequestCase.variants(built, Part.Image(ImageType.PNG, picture()), listed.maxTokens)
+            val outcomes = AgentRequestCase.run(variants, identifiers) { client.complete(ModelRole.LIGHTWEIGHT, it) }
+            return AgentRequestCase.answer(outcomes, SystemClock.elapsedRealtime() - start, server != null)
+        }
         val (calls, matched) = when (case) {
             "text" -> ask(client, listOf(user("Reply with the word OK and nothing else."))).let { listOf(it) to text(it).contains("OK", ignoreCase = true) }
             "image" -> ask(client, listOf(ChatMessage.User(listOf(Part.Text("Which word is written in the picture? Reply with the word only."), Part.Image(ImageType.PNG, picture())))))
@@ -211,6 +238,12 @@ internal class ProviderHooks(private val graph: AppGraph) {
             else -> toolCase(client, case == "json")
         }
         return line(case, matched, calls, SystemClock.elapsedRealtime() - start, server != null)
+    }
+
+    /** The adapters of [dev.kestrel.app.providers.ProviderGraph.adapter]'s one rule, over the providers' HTTP rule with the calls of [calls]. */
+    private fun adaptersOver(calls: Call.Factory): (RequestStyle) -> ChatAdapter {
+        val http = graph.providerHttpOver(calls)
+        return { style -> Adapters.forStyle(style, http) }
     }
 
     /** A call of the test tool `get_number`, its result sent back, and a final answer that must hold the number. */
@@ -265,7 +298,7 @@ internal class ProviderHooks(private val graph: AppGraph) {
     /** A target at the stand-in, built as CopilotTargets builds one, over the real ProviderHttp (design D20). */
     private fun standInTarget(server: ProviderStandIn, profile: Profile, listed: DiscoveredModel): ModelTarget {
         val entry = ModelEntries.withOwnerChoices(ModelEntries.entryFor(graph.catalog.provider(CatalogLoader.COPILOT), listed.id, listOf(listed)), profile.lightweight)
-        val style = listed.style ?: CopilotModels.styleFor(listed.id, null, emptyList())
+        val style = requireNotNull(listed.style)
         return ModelTarget(
             providerId = CatalogLoader.COPILOT,
             style = style,
@@ -274,6 +307,7 @@ internal class ProviderHooks(private val graph: AppGraph) {
             auth = ApiKeyAuth("test-standin", KeyHeader.BEARER),
             headers = CopilotHeaders.forRequests(graph.catalog.overrides.copilot.runtimeHeaders),
             options = CopilotTargets.options(style, entry.compat),
+            requestPath = requireNotNull(listed.copilotPath),
         )
     }
 
@@ -292,7 +326,8 @@ internal class ProviderHooks(private val graph: AppGraph) {
 
     companion object {
         val COMMANDS = setOf("PROVIDER_LIVE", "PROVIDER_STANDIN", "PROVIDER_DELETE")
-        val CASES = listOf("text", "tool", "image", "json", "allowance")
+        private const val AGENT = "agent"
+        val CASES = listOf("text", "tool", "image", "json", AGENT, "allowance", "catalogue")
 
         /** The word of the test picture, which the image case's model must read. */
         const val PICTURE_WORD = "ORANGE"

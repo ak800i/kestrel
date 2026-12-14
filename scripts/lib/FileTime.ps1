@@ -6,6 +6,7 @@
 # writes. Some program on this computer opens new folders so, at random: that made the Remove-OldRunLogs test of
 # Watchdog.Tests.ps1 fail once (2026-12-06), at the time of a new run's .watch folder. .NET 8, under PowerShell 7, asks
 # only for FILE_WRITE_ATTRIBUTES, which no sharing mode refuses, so Set-ItemWriteTimeUtc does that in both.
+. "$PSScriptRoot/Host.ps1"
 
 # Compiles the helper on its first use, so that dot-sourcing this file costs nothing.
 function Initialize-FileTimes {
@@ -48,7 +49,12 @@ namespace Kestrel {
 # write its attributes and shares everything, so that no other handle on the item makes it fail. Throws with the path
 # and Windows' reason when the item cannot be opened or its time cannot be set.
 function Set-ItemWriteTimeUtc([string]$Path, [DateTime]$Time) {
+    $resolved = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).ProviderPath
+    if (-not (Test-KestrelWindows)) {
+        [IO.File]::SetLastWriteTimeUtc($resolved, $Time)
+        return
+    }
     Initialize-FileTimes
     # ToFileTimeUtc converts a local time and takes any other as UTC.
-    [Kestrel.FileTimes]::SetLastWriteTimeUtc((Resolve-Path -LiteralPath $Path -ErrorAction Stop).ProviderPath, $Time)
+    [Kestrel.FileTimes]::SetLastWriteTimeUtc($resolved, $Time)
 }

@@ -1,6 +1,7 @@
 package dev.kestrel.agent.testing
 
 import dev.kestrel.agent.guidance.GuidanceText
+import dev.kestrel.agent.loop.RequestTokens
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.ModelPort
@@ -58,9 +59,16 @@ import kotlinx.serialization.json.put
  * texts, when it is made (an [InvalidScript] that names the reply and the key, never a text), so that a typo stops a dry
  * run before it starts rather than letting its check pass without checking. It reads a request's texts as a model does,
  * with each datamarking mark as a space (design D13 of sub-project 6), for its targets and for `requires` and `refuses`.
+ * A numeric edge in a required or refused text matches a complete number, so that 15 minutes cannot stand in for 5.
+ * A read-only wait or scroll with `untilShown: {labels: [...], limit: N}` navigates by the latest screen, not by
+ * history. It issues at most N calls of that tool, waiting for a changed viewport between scrolls. Its labels
+ * never go into the calls. `finish` evidence can cite an actual earlier step with `{"step":{"back":1}}`.
  * When the gate before a tool kind held the model's call (its result starts with [GuidanceText.NOT_YET]; spec 22.5.3), the
  * model gives the same reply again, once, as a model that read the owner's instructions calls again, without taking a
- * reply from the script or checking its `requires` again (plan 8C). toString prints only counts.
+ * reply from the script or checking its `requires` again (plan 8C). Its usage is its request's tokens by
+ * [RequestTokens.of], of which the cache served [RequestTokens.cached] after the last request that the same role answered
+ * (each role is its own model, with its own cache, and a call that throws fills none), and its reply's tokens by the same
+ * count, so that a run's tokens follow what its requests hold (plan 9A, Task 4). toString prints only counts.
  */
 class ScriptedModel(
     replies: List<JsonObject>,
@@ -71,11 +79,16 @@ class ScriptedModel(
     // The newest reply, and whether it was given again after the gate, so that the model never repeats a repeat.
     private var last: JsonObject? = null
     private var repeated = false
+    private var attempts = 0
+    private var settling = false
 
     init {
         replies.forEachIndexed(::validate)
     }
     private val recorded = mutableListOf<Pair<ModelRole, ChatRequest>>()
+
+    // Each role's last answered request, whose cached prefix its next request reads.
+    private val answered = mutableMapOf<ModelRole, ChatRequest>()
 
     val requests: List<ChatRequest> get() = recorded.map { it.second }
     val roles: List<ModelRole> get() = recorded.map { it.first }
@@ -84,7 +97,7 @@ class ScriptedModel(
     override suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse {
         recorded += role to request
         val again = !repeated && gated(request)
-        val reply = last?.takeIf { again } ?: script.removeFirstOrNull()?.let { matching(it, request) } ?: fail(USED_UP)
+        val reply = last?.takeIf { again } ?: next(request)
         repeated = again && last != null
         last = reply
         reply["error"]?.jsonPrimitive?.contentOrNull?.let { throw ProviderException(error(it, reply)) }
@@ -92,12 +105,16 @@ class ScriptedModel(
         val parts = mutableListOf<AssistantPart>()
         reply["text"]?.jsonPrimitive?.contentOrNull?.let { parts += AssistantPart.Text(it) }
         val calls = (reply["calls"] as? JsonArray)?.map { it.jsonObject } ?: listOfNotNull(reply.takeIf { "tool" in it })
-        calls.forEachIndexed { index, call -> parts += call(call, request, "call-${recorded.size}-${index + 1}") }
+        calls.forEachIndexed { index, call -> parts += call(call, request, "call-${recorded.size}-${index + 1}", step) }
         val invalid = reply["invalid"]?.jsonPrimitive?.contentOrNull?.let { InvalidToolCall(InvalidKind.valueOf(it), reply["raw"]?.jsonPrimitive?.contentOrNull ?: "scripted") }
         val stop = reply["stop"]?.jsonPrimitive?.contentOrNull?.let { StopReason.valueOf(it) }
             ?: if (parts.any { it is AssistantPart.ToolCall }) StopReason.TOOL_CALL else StopReason.END
         val id = if (role == ModelRole.LIGHTWEIGHT) model.lightweight.id else model.versatile.id
-        val response = ChatResponse(ChatMessage.Assistant(parts), stop, Usage(input = 1_000, output = 50, cacheRead = 500), id, invalid)
+        val message = ChatMessage.Assistant(parts)
+        val cached = RequestTokens.cached(answered[role], request).toLong()
+        val usage = Usage(input = RequestTokens.of(request) - cached, output = RequestTokens.of(message).toLong(), cacheRead = cached)
+        answered[role] = request
+        val response = ChatResponse(message, stop, usage, id, invalid)
         return PricedResponse(response, Cost(credits / 100, credits, estimated = false, priceKnown = true, planUsage = false), RequestStyle.CHAT_COMPLETIONS)
     }
 
@@ -105,8 +122,40 @@ class ScriptedModel(
     private fun matching(reply: JsonObject, request: ChatRequest): JsonObject {
         val texts = (listOfNotNull(request.context) + texts(request)).map { read(it) }
         fun named(key: String): List<String> = (reply[key] as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
-        fun held(text: String) = texts.any { text in it }
-        return if (named("requires").all(::held) && named("refuses").none(::held)) reply else fail(MISMATCH)
+        return if (named("requires").all { held(texts, it) } && named("refuses").none { held(texts, it) }) reply else fail(MISMATCH)
+    }
+
+    private fun held(texts: List<String>, text: String): Boolean {
+        val left = text.firstOrNull()?.isDigit() == true
+        val right = text.lastOrNull()?.isDigit() == true
+        if (!left && !right) return texts.any { text in it }
+        val pattern = Regex((if (left) """(?<!\p{Nd})""" else "") + Regex.escape(text) + (if (right) """(?!\p{Nd})""" else ""))
+        return texts.any(pattern::containsMatchIn)
+    }
+
+    private fun next(request: ChatRequest): JsonObject {
+        while (script.isNotEmpty()) {
+            val reply = script.first()
+            val seek = reply["untilShown"]?.jsonObject ?: return matching(script.removeFirst(), request)
+            val recent = request.messages.takeLastWhile { it !is ChatMessage.Assistant }
+            val newest = texts(request.copy(messages = recent)).lastOrNull().orEmpty()
+            val labels = LINE.findAll(newest).map { read(unescape(it.groupValues[3])) }.toList()
+            if (seek.getValue("labels").jsonArray.all { held(labels, it.jsonPrimitive.content) }) {
+                script.removeFirst()
+                attempts = 0
+                settling = false
+                continue
+            }
+            if (settling) {
+                settling = false
+                return SETTLE
+            }
+            if (attempts >= seek.getValue("limit").jsonPrimitive.intOrNull!!) return fail("The expected screen did not appear.")
+            attempts++
+            settling = reply["tool"]?.jsonPrimitive?.content == "scroll"
+            return reply
+        }
+        return fail(USED_UP)
     }
 
     // Whether a result after the model's last reply is the gate's: its result line, at the start of the result, says that the
@@ -127,6 +176,18 @@ class ScriptedModel(
                 throw InvalidScript(index + 1, listOf(key), "Reply ${index + 1} of the script has a \"$key\" that is not a list of texts.")
             }
         }
+        if ("untilShown" in reply) {
+            val seek = reply["untilShown"] as? JsonObject
+            val labels = seek?.get("labels") as? JsonArray
+            val limit = seek?.get("limit") as? JsonPrimitive
+            if ((reply["tool"] as? JsonPrimitive)?.content !in setOf("wait", "scroll") ||
+                (reply.keys - setOf("tool", "arguments", "untilShown")).isNotEmpty() || seek?.keys != setOf("labels", "limit") ||
+                labels.isNullOrEmpty() || labels.any { it !is JsonPrimitive || !it.isString || it.content.isBlank() } ||
+                limit == null || limit.isString || (limit.intOrNull ?: 0) !in 1..8
+            ) {
+                throw InvalidScript(index + 1, listOf("untilShown"), "Reply ${index + 1} needs a bounded wait or scroll for nonempty screen labels.")
+            }
+        }
     }
 
     private fun fail(reason: String): JsonObject = buildJsonObject {
@@ -134,9 +195,19 @@ class ScriptedModel(
         put("arguments", buildJsonObject { put("reason", reason) })
     }
 
-    private fun call(call: JsonObject, request: ChatRequest, id: String): AssistantPart.ToolCall {
+    private fun call(call: JsonObject, request: ChatRequest, id: String, step: Int): AssistantPart.ToolCall {
         val arguments = (call["arguments"] as? JsonObject)?.toMutableMap() ?: mutableMapOf()
         call["target"]?.let { arguments["target"] = it }
+        if (call["tool"]?.jsonPrimitive?.content == "finish" && arguments["evidence"] is JsonArray) {
+            arguments["evidence"] = JsonArray(
+                arguments.getValue("evidence").jsonArray.map { item ->
+                    val back = (item as? JsonObject)?.get("step") as? JsonObject ?: return@map item
+                    val count = (back["back"] as? JsonPrimitive)?.intOrNull
+                    require(back.keys == setOf("back") && count != null && count in 1 until step) { "A relative step must refer to an earlier step." }
+                    JsonObject(item + ("step" to JsonPrimitive(step - count)))
+                },
+            )
+        }
         return AssistantPart.ToolCall(id, call["tool"]!!.jsonPrimitive.content, resolveAll(JsonObject(arguments), request) as JsonObject)
     }
 
@@ -209,7 +280,8 @@ class ScriptedModel(
         const val MISMATCH = "The request did not match the script."
 
         // The keys of a reply that [call] and [matching] read.
-        private val KEYS = setOf("tool", "target", "arguments", "calls", "text", "invalid", "raw", "stop", "error", "status", "toolChoice", "credits", "requires", "refuses")
+        private val KEYS = setOf("tool", "target", "arguments", "calls", "text", "invalid", "raw", "stop", "error", "status", "toolChoice", "credits", "requires", "refuses", "untilShown")
+        private val SETTLE = call("wait", arguments = arrayOf("seconds" to 2, "reason" to "let the list settle"))
 
         // The gate's result line, `StepResult.line`'s form with `GuidanceText.notYet`'s words, only at a result's start.
         private val GATE = Regex("^Result \\(step \\d+\\): " + Regex.escape(GuidanceText.NOT_YET))

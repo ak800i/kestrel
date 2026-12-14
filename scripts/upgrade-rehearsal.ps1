@@ -12,8 +12,11 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
 . "$PSScriptRoot\lib\UpgradeTest.ps1"
 Use-KestrelToolchain
+# apksigner and keytool run on the build's JDK.
+Use-KestrelJdk
 $root = Get-RepositoryRoot
 $folder = Join-Path $root 'eval-results\upgrade-rehearsal'
 if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }

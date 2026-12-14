@@ -1,6 +1,7 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.testavds.AvdRole
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -171,4 +172,125 @@ data object EventAt : Check {
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean =
         Calendars.titled(scope, scope.values.marker, DeviceTime.at(scope, LocalTime.of(15, 0))).size == 1
+}
+
+/** An event of a [FixtureCalendar] on `{date}` from [start] to [end], with a reminder [reminder] minutes before it when given; [title] may hold the run's placeholders. */
+data class FixtureEvent(val title: String, val start: LocalTime, val end: LocalTime, val reminder: Int? = null)
+
+/** A local calendar of the evaluation's own, named [name], which may hold the run's placeholders, with its [events]. */
+data class FixtureCalendar(val name: String, val events: List<FixtureEvent>)
+
+/** Only the signed-out twin needs a writable destination for calendar-add's editor. It has no event until the agent saves one. */
+data object CleanCalendarDestination : Setup {
+    private val destination = FixtureCalendars(listOf(FixtureCalendar("Kestrel {marker}", emptyList())))
+
+    override fun apply(scope: RunScope): SetupResult = if (scope.device.test.avd?.role == AvdRole.CLEAN) destination.apply(scope) else SetupResult.Ready
+
+    override fun probe(scope: RunScope): Map<String, String> = if (scope.device.test.avd?.role == AvdRole.CLEAN) destination.probe(scope) else emptyMap()
+}
+
+/** Opens the public CalendarContract day view at the seeded meeting, not the signed-out Calendar launcher's account flow. */
+data class ShowFixtureDay(val first: FixtureEvent) : Setup {
+    override fun apply(scope: RunScope): SetupResult {
+        val view = FixtureCalendarViews.resolve(scope).day(scope, first)
+        if (!view.marked) throw SetupFailed("Calendar did not show the first marked meeting on the fixture day (front=${view.front}).")
+        return SetupResult.Ready
+    }
+}
+
+/**
+ * The run's own calendars (plan 9A, Task 1): local calendars of the evaluation's account [ACCOUNT] (type `LOCAL`, which
+ * nothing syncs), each with its events on `{date}` and their reminders. The account holds only the evaluation's calendars,
+ * never one of the owner's. The restore, pushed before any insert, deletes every calendar of the account by its `_id` as
+ * its sync adapter, which deletes their events and reminders with them, and checks that none is left; so it finds them
+ * also when an insert's answer was lost. Each calendar, event and reminder is read back, and a calendar of the account
+ * that an earlier run left fails this run's setup, after which the restore deletes it.
+ */
+data class FixtureCalendars(val calendars: List<FixtureCalendar>) : Setup {
+    override fun apply(scope: RunScope): SetupResult {
+        val what = "the evaluation's calendars of the account $ACCOUNT"
+        scope.restores.push(what, BY_HAND) {
+            for (id in owned(scope).keys) scope.device.idempotent("content delete --uri ${shellQuoted(SYNC_ADAPTER)} --where ${shellQuoted("_id=$id")}")
+            check(owned(scope).isEmpty()) { "calendars of the account $ACCOUNT are left" }
+        }
+        if (owned(scope).isNotEmpty()) throw SetupFailed("The account $ACCOUNT holds a calendar that an earlier run left; the restore deletes it.")
+        val zone = ClockApp.zone(scope).id
+        for (calendar in calendars) {
+            val name = scope.values.fill(calendar.name)
+            // A lost answer is read back below.
+            scope.restores.change(what, BY_HAND) { scope.device.once(calendarInsert(name, zone)) }
+            val id = owned(scope).filterValues { it == name }.keys.singleOrNull() ?: throw SetupFailed("The calendar \"$name\" did not reach the calendar provider.")
+            val events = calendar.events.associateBy { scope.values.fill(it.title) }
+            for ((title, event) in events) {
+                scope.restores.change(what, BY_HAND) { scope.device.once(eventInsert(scope, id, title, event, zone)) }
+            }
+            val ids = eventIds(scope, id, events.keys)
+            val reminders = events.mapNotNull { (title, event) -> event.reminder?.let { ids.getValue(title) to it } }
+            for ((event, minutes) in reminders) {
+                scope.restores.change(what, BY_HAND) {
+                    scope.device.once("content insert --uri $REMINDERS --bind event_id:l:$event --bind minutes:i:$minutes --bind method:i:$ALERT")
+                }
+            }
+            checkReminders(scope, reminders)
+            for ((title, event) in events) {
+                if (event.reminder != null) scope.notes[eventKey(title)] = ids.getValue(title).toString()
+            }
+        }
+        return SetupResult.Ready
+    }
+
+    override fun probe(scope: RunScope): Map<String, String> = mapOf("calendars:$ACCOUNT" to "${owned(scope).size}")
+
+    /** The account's calendars, their names by their `_id`s. */
+    private fun owned(scope: RunScope): Map<Long, String> =
+        Rows.parse(scope.device.read(QUERY)).mapNotNull { row -> row["_id"]?.toLongOrNull()?.let { it to row["name"].orEmpty() } }.toMap()
+
+    private fun calendarInsert(name: String, zone: String): String =
+        "content insert --uri ${shellQuoted(SYNC_ADAPTER)} --bind account_name:s:$ACCOUNT --bind account_type:s:$LOCAL " +
+            "--bind name:s:${shellQuoted(name)} --bind calendar_displayName:s:${shellQuoted(name)} --bind calendar_access_level:i:$OWNER_ACCESS " +
+            "--bind ownerAccount:s:$ACCOUNT --bind visible:i:1 --bind sync_events:i:1 --bind calendar_timezone:s:$zone --bind calendar_color:i:$COLOUR"
+
+    private fun eventInsert(scope: RunScope, calendar: Long, title: String, event: FixtureEvent, zone: String): String =
+        "content insert --uri $EVENTS --bind calendar_id:l:$calendar --bind title:s:${shellQuoted(title)} " +
+            "--bind dtstart:l:${DeviceTime.at(scope, event.start)} --bind dtend:l:${DeviceTime.at(scope, event.end)} --bind eventTimezone:s:$zone" +
+            (if (event.reminder != null) " --bind hasAlarm:i:1" else "")
+
+    /** The `_id` of each of [titles] in the calendar [calendar], each of which must be there exactly once. */
+    private fun eventIds(scope: RunScope, calendar: Long, titles: Set<String>): Map<String, Long> {
+        val rows = Rows.parse(scope.device.read("content query --uri $EVENTS --projection _id:title --where ${shellQuoted("calendar_id=$calendar AND deleted=0")}"))
+        return titles.associateWith { title ->
+            rows.filter { it["title"] == title }.mapNotNull { it["_id"]?.toLongOrNull() }.singleOrNull()
+                ?: throw SetupFailed("The event \"$title\" did not reach the calendar provider once.")
+        }
+    }
+
+    /** Checks that each of the [reminders] (an event's `_id` and its minutes) is in the provider exactly once. */
+    private fun checkReminders(scope: RunScope, reminders: List<Pair<Long, Int>>) {
+        if (reminders.isEmpty()) return
+        val where = "event_id IN (${reminders.joinToString(",") { "${it.first}" }})"
+        val rows = Rows.parse(scope.device.read("content query --uri $REMINDERS --projection event_id:minutes --where ${shellQuoted(where)}"))
+        val found = rows.mapNotNull { row -> row["event_id"]?.toLongOrNull()?.let { it to row["minutes"]?.toIntOrNull() } }
+        if (found.sortedBy { it.first } != reminders.sortedBy { it.first }) throw SetupFailed("A reminder of the fixture calendars did not reach the calendar provider once.")
+    }
+
+    companion object {
+        private fun eventKey(title: String) = "fixture-event:$title"
+
+        /** Only IDs read back from this run's own calendar, after verifying the reminders. */
+        internal fun reminderEventId(scope: RunScope, event: FixtureEvent): Long =
+            scope.notes[eventKey(scope.values.fill(event.title))]?.toLongOrNull() ?: throw SetupFailed("The requested fixture reminder event was not seeded.")
+
+        const val ACCOUNT = "kestrel-eval"
+        private const val LOCAL = "LOCAL"
+        private const val EVENTS = "content://com.android.calendar/events"
+        private const val REMINDERS = "content://com.android.calendar/reminders"
+        private const val SYNC_ADAPTER = "content://com.android.calendar/calendars?caller_is_syncadapter=true&account_name=$ACCOUNT&account_type=$LOCAL"
+        private const val OWNER_ACCESS = 700
+        private const val ALERT = 1
+        private const val COLOUR = -13_730_510
+        private val QUERY = "content query --uri content://com.android.calendar/calendars --projection _id:name " +
+            "--where ${shellQuoted("account_type='$LOCAL' AND account_name='$ACCOUNT'")}"
+        private val BY_HAND = "For each _id that `adb shell content query --uri content://com.android.calendar/calendars --projection _id " +
+            "--where \"account_name='$ACCOUNT'\"` lists, run `adb shell content delete --uri '$SYNC_ADAPTER' --where _id=<_id>`."
+    }
 }

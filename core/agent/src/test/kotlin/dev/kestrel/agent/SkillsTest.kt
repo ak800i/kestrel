@@ -321,20 +321,21 @@ class SkillsTest {
         assertEquals(before, harness.model.requests[3].messages.take(before.size))
     }
 
-    // Spec 22.6.2: while the step that holds a load is in the request, loading it again says so; once a local model's
-    // budget left the step out, the same load works again.
+    // Spec 22.6.2 and D54: while the step that holds a load is in the request, loading it again says so; once a
+    // compaction's last stage left the step out, the same load works again. The budget is the floor's, which the load and
+    // two screens of [LONG_LIST] lines pass, and the load gives up no shrunk form before its step goes whole.
     @Test
     fun aLoadIsAlreadyLoadedWhileItsStepIsInTheRequestAndLoadsAgainOnceItWasLeftOut() = runTest {
-        val local = ScriptedModel.INFO.copy(
-            localOllama = true,
-            lightweight = ScriptedModel.INFO.lightweight.copy(contextWindow = WINDOW),
-            versatile = ScriptedModel.INFO.versatile.copy(contextWindow = WINDOW),
+        val small = ScriptedModel.INFO.copy(
+            lightweight = ScriptedModel.INFO.lightweight.copy(contextWindow = FLOOR_WINDOW),
+            versatile = ScriptedModel.INFO.versatile.copy(contextWindow = FLOOR_WINDOW),
         )
         val big = FakeGuidance.skill("big", "Big.", body(5_000))
         val tap = call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading")
         val read = call("tap", "Hello", null, null, "reason" to "read it", "category" to "reading")
-        val harness = harness(listOf(skill("name" to "big"), skill("name" to "big"), tap, read, skill("name" to "big"), fail), big, model = local).apply {
-            screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hello"))
+        val harness = harness(listOf(skill("name" to "big"), skill("name" to "big"), tap, read, skill("name" to "big"), fail), big, model = small).apply {
+            val messages = (1..LONG_LIST).map { "Message number $it with a long text" }
+            screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hello", *messages.toTypedArray()))
             screen.onTap("Hello", Screens.chats(*(1..LONG_LIST).map { "Contact number $it with a long name" }.toTypedArray()))
         }
 
@@ -342,6 +343,12 @@ class SkillsTest {
 
         val results = harness.results()
         assertEquals("Result (step 2): Already loaded at step 1.", results[1].line)
+        // The first four requests hold every step; the fifth, after the second long screen, left the oldest out, and its event
+        // names that step and says that a compaction came before it (plan 9A, Task 6).
+        val sent = harness.goal.events.filterIsInstance<TurnEvent.RequestSent>().take(5)
+        assertEquals(listOf(0, 0, 0, 0, 1), sent.map { it.leftOut })
+        assertEquals(listOf(emptyList(), emptyList(), emptyList(), emptyList(), listOf(1)), sent.map { it.leftOutSteps })
+        assertEquals(listOf(false, false, false, false, true), sent.map { it.compactedAt != null })
         assertTrue(harness.requestText(4).contains("earlier steps left out.)"))
         assertEquals(CallStatus.DONE, results[4].status)
         assertTrue(results[4].line!!.startsWith("Result (step 5): loaded the owner's skill \"big\"."))
@@ -497,9 +504,9 @@ class SkillsTest {
     private fun goalReferences(harness: Harness): List<GuidanceReference> = harness.goal.events.filterIsInstance<TurnEvent.RunInput>().single().references
 
     private companion object {
-        // A local model's window whose budget holds the run until the screen of [LONG_LIST] contacts arrives, which makes
-        // its next request leave out the oldest step.
-        const val WINDOW = 17_400
+        // A window whose quarter is below the floor (the fixed part, two full observations and the reply), so that the
+        // budget is the floor's.
+        const val FLOOR_WINDOW = 32_000
         const val LONG_LIST = 120
         const val CARD = "4111 1111 1111 1111"
 

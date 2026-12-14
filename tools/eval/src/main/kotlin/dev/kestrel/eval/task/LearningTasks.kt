@@ -166,6 +166,7 @@ object LearningTasks {
         rehearsal = Rehearsal.SetupOnly("its check reads the suggestion that only two verified runs make"),
         testApp = true,
         runsLive = false,
+        ownerData = false,
     )
 
     /**
@@ -185,6 +186,7 @@ object LearningTasks {
         rehearsal = Rehearsal.SetupOnly("its check accepts the suggestion that only a verified run's finish makes"),
         testApp = true,
         runsLive = false,
+        ownerData = false,
     )
 
     /** Two verified runs of one task kind (one `signature`), whose second offers a skill, which the check drafts and approves. */
@@ -201,6 +203,7 @@ object LearningTasks {
         rehearsal = Rehearsal.SetupOnly("its check drafts the skill that only two verified runs offer"),
         testApp = true,
         runsLive = false,
+        ownerData = false,
     )
 
     /**
@@ -220,6 +223,7 @@ object LearningTasks {
         rehearsal = Rehearsal.SetupOnly("its check reads the routine that only two failed replays turn off"),
         testApp = true,
         runsLive = false,
+        ownerData = false,
     )
 
     /**
@@ -239,6 +243,7 @@ object LearningTasks {
         rehearsal = Rehearsal.SetupOnly("its check reads the counts that only the failed run records"),
         testApp = true,
         runsLive = false,
+        ownerData = false,
     )
 
     /** The series' runs, in their order. */

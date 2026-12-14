@@ -41,8 +41,9 @@ internal class AccessibilityNodeData(val info: AccessibilityNodeInfo) : NodeData
     override val password: Boolean get() = info.isPassword
     override val phone: Boolean get() = info.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_PHONE
     override val dataSensitive: Boolean get() = Build.VERSION.SDK_INT >= 34 && info.isAccessibilityDataSensitive
+    override val hasRange: Boolean get() = info.rangeInfo != null
     override val slider: Boolean
-        get() = info.isEnabled && info.rangeInfo != null && info.actionList.any { it.id in SLIDER_ACTIONS }
+        get() = info.isEnabled && hasRange && info.actionList.any { it.id in SLIDER_ACTIONS }
     override val sliderPercent: Int?
         get() = if (!slider) null else info.rangeInfo?.let { SliderMath.percent(it.min, it.max, it.current) }
     override val actions: Set<ElementAction> get() = info.actionList.mapNotNullTo(mutableSetOf()) { STANDARD_ACTIONS[it.id] }

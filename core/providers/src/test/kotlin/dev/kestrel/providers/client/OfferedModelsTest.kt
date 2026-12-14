@@ -3,8 +3,12 @@ package dev.kestrel.providers.client
 import dev.kestrel.providers.catalog.InputKind
 import dev.kestrel.providers.catalog.ToolMode
 import dev.kestrel.providers.discovery.DiscoveredModel
+import dev.kestrel.providers.http.ProviderError
+import dev.kestrel.providers.http.ProviderException
 import dev.kestrel.providers.signin.SignInFixtures.catalog
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,6 +23,15 @@ class OfferedModelsTest {
         val claudeRows = catalog.provider("amazon-bedrock-mantle")!!.models.map { it.id }
         assertTrue(claudeRows.isNotEmpty())
         assertEquals(claudeRows + "mistral.test-model", rows.map { it.id })
+    }
+
+    @Test
+    fun anEmptyCopilotCatalogueCannotOfferTheDraftOrTheSavedRoleAsAFallback() {
+        val error = assertThrows(ProviderException::class.java) { OfferedModels.defaults(catalog, "github-copilot", emptyList()) }
+        assertEquals(ProviderError.ModelUnavailable, error.error)
+        assertTrue(OfferedModels.unavailable("github-copilot", "claude-opus-5.5", emptyList()))
+        assertFalse(OfferedModels.unavailable("github-copilot", "claude-opus-5.5", null))
+        assertFalse(OfferedModels.unavailable("ollama", "custom", emptyList()))
     }
 
     @Test

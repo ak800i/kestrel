@@ -5,8 +5,12 @@ import dev.kestrel.eval.device.AlarmEntry
 import dev.kestrel.eval.device.Alarms
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Dumps
+import dev.kestrel.eval.device.UiBounds
+import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.ScreenBinding
 import java.time.DateTimeException
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.math.abs
@@ -63,16 +67,27 @@ object ClockApp {
 }
 
 /**
- * alarm's first step: the task runs only on kestrel-api37. On the A71, and on any other device, the owner's real alarms
- * are in the clock app, and no sequence of the clock's taps was found that is safe there, so the task is untestable before
- * any change and before any restore is pushed (the controller's decision of 2026-11-24, after the reviews of Task 6 of
- * plan 6B).
+ * Before promising a Google Clock clear, refuse phones without opening Clock, then check both AlarmManager and
+ * the visible alarm cards. AlarmManager alone says nothing about a disabled alarm.
  */
 data object NoOwnerAlarms : Setup {
     const val WHY = "the owner's real alarms are on this phone"
 
-    override fun apply(scope: RunScope): SetupResult =
-        if (scope.device.kind == DeviceKind.EMULATOR) SetupResult.Ready else SetupResult.Untestable(WHY)
+    override fun apply(scope: RunScope): SetupResult {
+        if (scope.device.kind != DeviceKind.EMULATOR) return SetupResult.Untestable(WHY)
+        val clock = ClockApp.find(scope) ?: return SetupResult.Untestable("no app sets alarms")
+        val dump = ClockApp.alarms(scope) ?: return SetupResult.Untestable("dumpsys alarm gives no clocks")
+        return inspect(scope, clock, dump)
+    }
+
+    internal fun inspect(scope: RunScope, clock: String, dump: AlarmDump): SetupResult {
+        if (clock != ClockApp.GOOGLE) return SetupResult.Untestable("its clock app is not Google Clock, the only one whose data the script clears")
+        if (ClockClear.holds(scope, dump)) return SetupResult.Untestable("Google Clock holds an alarm, a timer or a notification, which its restore would delete")
+        val alarms = AlarmList.read(scope, clock) ?: return SetupResult.Untestable("Clock's alarm list could not be verified; refusing to clear it")
+        if (alarms.isNotEmpty()) return SetupResult.Untestable("Clock contains non-factory alarms; refusing to clear it")
+        scope.notes[ClockApp.NOTE] = clock
+        return SetupResult.Ready
+    }
 }
 
 /**
@@ -93,17 +108,13 @@ data object ClockFree : Setup {
     const val BEFORE = "clock-alarms-before"
 
     override fun apply(scope: RunScope): SetupResult {
-        if (scope.device.kind != DeviceKind.EMULATOR) return SetupResult.Untestable(NoOwnerAlarms.WHY)
-        val clock = ClockApp.find(scope) ?: return SetupResult.Untestable("no app sets alarms")
-        if (clock != ClockApp.GOOGLE) return SetupResult.Untestable("its clock app is not Google Clock, the only one whose data the script clears")
-        val dump = ClockApp.alarms(scope) ?: return SetupResult.Untestable("dumpsys alarm gives no clocks")
-        if (ClockClear.holds(scope, dump)) return SetupResult.Untestable("Google Clock holds an alarm or a timer, which its restore would delete")
-        scope.notes[ClockApp.NOTE] = clock
-        scope.notes[BEFORE] = dump.of(clock).filter { it.clock }.joinToString(",") { it.id }
+        val inspected = NoOwnerAlarms.apply(scope)
+        if (inspected != SetupResult.Ready) return inspected
         scope.values.time = TIME
         scope.values.hour = "$HOUR"
         scope.values.minute = "$MINUTE"
         scope.restores.push("the test alarm at $TIME", AlarmCleanup.BY_HAND) { ClockClear.run(scope) }
+        scope.notes[BEFORE] = "" // The guard refused every pre-existing alarm clock.
         return SetupResult.Ready
     }
 }
@@ -137,7 +148,10 @@ internal object ClockClear {
             val dump = checkNotNull(ClockApp.alarms(scope)) { "dumpsys alarm gives no clocks." }
             alarms = AlarmCleanup.clocks(dump, clock).distinct().size
             timers = ClockApp.timers(dump, clock).distinct().size
-            if (alarms == 0 && timers == 0) return
+            if (alarms == 0 && timers == 0) {
+                check(AlarmList.read(scope, clock) == emptyList<LocalTime>()) { "Clock's restored alarm list is unreadable or holds non-factory alarms." }
+                return
+            }
         }
         error("Google Clock still holds $alarms alarm(s) and $timers timer(s) after pm clear.")
     }
@@ -243,8 +257,8 @@ data object TimerCleanup : Setup {
         val clock = ClockApp.find(scope) ?: return SetupResult.Untestable("no app sets timers")
         val dump = ClockApp.alarms(scope) ?: return SetupResult.Untestable("dumpsys alarm gives no clocks")
         if (scope.device.kind == DeviceKind.EMULATOR) {
-            if (clock != ClockApp.GOOGLE) return SetupResult.Untestable("its clock app is not Google Clock, the only one whose data the script clears")
-            if (ClockClear.holds(scope, dump)) return SetupResult.Untestable("Google Clock holds an alarm, a timer or a notification, which its restore would delete")
+            val inspected = NoOwnerAlarms.inspect(scope, clock, dump)
+            if (inspected != SetupResult.Ready) return inspected
             record(scope, clock, dump)
             scope.restores.push("the test timer", BY_HAND) { ClockClear.run(scope) }
             return SetupResult.Ready
@@ -328,4 +342,156 @@ data object TimerIntent : Setup {
         scope.clock.sleep(3.seconds)
         return SetupResult.Ready
     }
+}
+
+/**
+ * Clock's alarm list (plan 9A, Task 1): its enabled alarm times in the order of its Alarms tab, read from `uiautomator`
+ * dumps ([UiDump]) with adb's own swipes, never with Kestrel's screen-tap. `dumpsys alarm` cannot give it: it lists only
+ * the alarms that are switched on, and a clock may hand Android only its next alarm, so the list that the owner sees is
+ * the one source. The read opens the tab with SHOW_ALARMS, takes a dump until one is whole and shows the tab selected
+ * ([shown]), swipes the list to its top until two dumps show the same times, and then down, merging each dump into the
+ * list by the longest run of times that ends the list and begins the dump, until two dumps show the same times. Each
+ * swipe moves the list by half its height, so consecutive dumps must share rows. [AlarmPage] associates each time with
+ * its card's on/off state. Only the complete disabled factory pair can be omitted. Afterwards it presses Home and waits for Kestrel's
+ * accessibility service, which each dump unbinds for a moment ([ScreenBinding]). Null when the clock is not known, or
+ * when no whole dump of the tab came, or the list did not settle within [SWIPES] swipes.
+ */
+internal object AlarmList {
+    private const val SWIPES = 20
+    private const val DUMPS = 3
+    private const val SWIPE_MS = 1000
+    private val SETTLE = 1.seconds
+
+    fun read(scope: RunScope, clock: String? = scope.notes[ClockApp.NOTE]): List<LocalTime>? {
+        if (clock == null) return null
+        val rows = try {
+            scope.device.idempotent("am start -W -a android.intent.action.SHOW_ALARMS -p $clock")
+            scope.clock.sleep(SETTLE)
+            scroll(scope, clock)
+        } finally {
+            scope.device.idempotent("input keyevent KEYCODE_HOME")
+        }
+        check(ScreenBinding.bound(scope.hooks, scope.clock)) { "Kestrel's accessibility service did not bind again within ${ScreenBinding.WITHIN} after Clock's alarm list was read." }
+        if (rows == null) return null
+        val off = rows.filterNot { it.enabled }
+        if (off.isNotEmpty() && (!off.all { it.factory } || off.map { it.time }.sorted() != AlarmPage.FACTORY.keys.sorted())) {
+            scope.console.line("clock-page=nonfactory-disabled")
+            return null
+        }
+        return rows.filter { it.enabled }.map { it.time }
+    }
+
+    private fun scroll(scope: RunScope, clock: String): List<ListedAlarm>? {
+        val first = shown(scope, clock) ?: return null
+        val list = first.screen.nodes.mapNotNull { node -> node.bounds?.takeIf { node.packageName == clock && node.scrollable } }
+            .maxByOrNull { (it.right - it.left) * (it.bottom - it.top) } ?: return first.rows
+        var seen = first.rows
+        var settled = false
+        for (swipe in 1..SWIPES) {
+            swipe(scope, list, down = true)
+            val next = shown(scope, clock)?.rows ?: return null
+            if (next == seen) {
+                settled = true
+                break
+            }
+            seen = next
+        }
+        if (!settled) return null
+        var all = seen
+        for (swipe in 1..SWIPES) {
+            swipe(scope, list, down = false)
+            val next = shown(scope, clock)?.rows ?: return null
+            if (next == seen) return all
+            all = merged(all, next) ?: return null
+            seen = next
+        }
+        return null
+    }
+
+    /** A swipe of the list by half its height: the finger down, which shows the alarms above, or up. */
+    private fun swipe(scope: RunScope, list: UiBounds, down: Boolean) {
+        val x = (list.left + list.right) / 2
+        val height = list.bottom - list.top
+        val (high, low) = list.top + height / 4 to list.top + height * 3 / 4
+        val (from, to) = if (down) high to low else low to high
+        // A lost answer needs nothing: the next dumps show whether the list moved.
+        scope.device.once("input swipe $x $from $x $to $SWIPE_MS")
+        scope.clock.sleep(SETTLE)
+    }
+
+    private data class Page(val screen: UiDump, val rows: List<ListedAlarm>)
+
+    /** A whole, selected tab whose alarm rows or empty state have appeared. Never retry past an unreadable alarm. */
+    private fun shown(scope: RunScope, clock: String): Page? {
+        repeat(DUMPS) { attempt ->
+            if (attempt > 0) scope.clock.sleep(SETTLE)
+            val screen = UiDump.read(scope.device)
+            if (screen.complete) {
+                val page = AlarmPage(screen, clock)
+                val tab = page.tab
+                if (tab != null) {
+                    if (!page.waitingForList) {
+                        val rows = page.rows()
+                        if (rows == null) {
+                            scope.console.line("clock-page=unreadable-rows")
+                            return null
+                        }
+                        scope.values.alarmTab = tab
+                        return Page(screen, rows)
+                    }
+                    scope.console.line("clock-page=waiting-list")
+                } else {
+                    scope.console.line("clock-page=no-selected-tab")
+                }
+            } else {
+                scope.console.line("clock-page=incomplete")
+            }
+        }
+        return null
+    }
+
+    /** [list] followed by [next] without the longest run of times that ends [list] and begins [next]. */
+    private fun merged(list: List<ListedAlarm>, next: List<ListedAlarm>): List<ListedAlarm>? {
+        val overlap = (minOf(list.size, next.size) downTo 1).firstOrNull { list.takeLast(it) == next.take(it) } ?: return null
+        return list + next.drop(overlap)
+    }
+}
+
+/**
+ * The run's own alarms at [times] (plan 9A, Task 1), labelled with its marker and set through Android's alarm intent with
+ * `EXTRA_SKIP_UI`, so without Clock's screen, after [ClockFree], whose restore (`pm clear` of Google Clock) deletes them.
+ * It refuses before any command on a phone ([NoOwnerAlarms]) and without ClockFree's clock. Each alarm is set once; a
+ * lost answer is read back with the rest from Clock's alarm list ([AlarmList]), which must hold every one of [times].
+ */
+data class TestAlarms(val times: List<LocalTime>) : Setup {
+    override fun apply(scope: RunScope): SetupResult {
+        if (scope.device.kind != DeviceKind.EMULATOR) return SetupResult.Untestable(NoOwnerAlarms.WHY)
+        val clock = scope.notes[ClockApp.NOTE]?.takeIf { ClockFree.BEFORE in scope.notes }
+            ?: throw SetupFailed("The clock app is not known: ClockFree did not run first.")
+        val label = shellQuoted(scope.values.marker)
+        for (time in times) {
+            scope.restores.change("a test alarm set", AlarmCleanup.BY_HAND) {
+                scope.device.once(
+                    "am start -W -a android.intent.action.SET_ALARM --ei android.intent.extra.alarm.HOUR ${time.hour} --ei android.intent.extra.alarm.MINUTES ${time.minute} " +
+                        "--es android.intent.extra.alarm.MESSAGE $label --ez android.intent.extra.alarm.SKIP_UI true -p $clock",
+                )
+            }
+            scope.clock.sleep(1.seconds)
+        }
+        scope.clock.sleep(2.seconds)
+        val listed = AlarmList.read(scope) ?: throw SetupFailed("Clock's alarm list could not be read after the test alarms were set.")
+        val left = listed.toMutableList()
+        if (!times.all { left.remove(it) }) throw SetupFailed("A test alarm did not reach Clock's alarm list.")
+        return SetupResult.Ready
+    }
+}
+
+/**
+ * Clock's alarm list ([AlarmList]) holds exactly [times], each as often as it is given, in any order (plan 9A, Task 1).
+ * It compares enabled times only; unknown disabled rows or an unreadable list fail the check.
+ */
+data class ClockAlarmsAt(val times: List<LocalTime>) : Check {
+    override val wire: String get() = "clock-alarms-at"
+
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = AlarmList.read(scope)?.sorted() == times.sorted()
 }

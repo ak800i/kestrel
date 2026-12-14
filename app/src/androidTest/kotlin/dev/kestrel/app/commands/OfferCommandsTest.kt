@@ -39,7 +39,7 @@ import org.junit.runner.RunWith
 /**
  * The "Ask Kestrel?" offer on the device (design spec, section 22.7.4), through the same path as speech: each text goes
  * to Kestrel's Orchestrator as a transcript without the name, as a TV would say it, unless it starts with "Kestrel". The
- * agent's rounds run plan 5A's ScriptedModel (`graph.roundModels.modelOverride`), so that no test calls a provider, and
+ * agent's rounds run plan 5A's ScriptedModel (`graph.roundCustomizations.owner.scriptedModel`), so that no test calls a provider, and
  * the network log must get no entry while an offer stands. Like every command test, they run only through
  * scripts\command-test.ps1; a test that changes the agent-free list puts it back itself.
  */
@@ -63,7 +63,7 @@ class OfferCommandsTest {
 
     @After
     fun stop() {
-        graph.roundModels.modelOverride = null
+        graph.roundCustomizations.owner.scriptedModel = null
         CommandTests.stop()
         screen.shell("input keyevent KEYCODE_HOME")
     }
@@ -71,7 +71,7 @@ class OfferCommandsTest {
     @Test
     fun theOwnersPhraseShowsTheBarAndTheCardWithoutARequestAndKestrelYesStartsAGoalWithIt() {
         val model = ScriptedModel(listOf(call("fail", null, null, null, "reason" to "I stop here.")))
-        graph.roundModels.modelOverride = model
+        graph.roundCustomizations.owner.scriptedModel = model
         try {
             val before = graph.conversations.view.value.command
             offer()
@@ -86,7 +86,7 @@ class OfferCommandsTest {
             awaitNote(OfferNote.SHOWN)
             awaitNote(OfferNote.ACCEPTED)
         } finally {
-            graph.roundModels.modelOverride = null
+            graph.roundCustomizations.owner.scriptedModel = null
             ConversationTests.close()
         }
     }
@@ -94,7 +94,7 @@ class OfferCommandsTest {
     @Test
     fun askOnTheCardStartsTheGoalToo() {
         val model = ScriptedModel(listOf(call("fail", null, null, null, "reason" to "I stop here.")))
-        graph.roundModels.modelOverride = model
+        graph.roundCustomizations.owner.scriptedModel = model
         try {
             val before = graph.conversations.view.value.command
             offer()
@@ -105,7 +105,7 @@ class OfferCommandsTest {
             assertGoalWithThePhrase(before, model)
             awaitNote(OfferNote.ACCEPTED)
         } finally {
-            graph.roundModels.modelOverride = null
+            graph.roundCustomizations.owner.scriptedModel = null
             ConversationTests.close()
         }
     }
@@ -184,7 +184,7 @@ class OfferCommandsTest {
         assertNoOffer()
 
         val waits = List(5) { call("wait", null, null, null, "seconds" to 3, "reason" to "the page loads") }
-        graph.roundModels.modelOverride = ScriptedModel(waits + call("fail", null, null, null, "reason" to "I stop here."))
+        graph.roundCustomizations.owner.scriptedModel = ScriptedModel(waits + call("fail", null, null, null, "reason" to "I stop here."))
         try {
             screen.open("CommandsActivity", "Commands fixture")
             CommandTests.send("Kestrel, wait for the page")
@@ -194,7 +194,7 @@ class OfferCommandsTest {
             assertTrue("An instant command ran while the goal was open", CommandTests.noneEnded())
             assertNoOffer()
         } finally {
-            graph.roundModels.modelOverride = null
+            graph.roundCustomizations.owner.scriptedModel = null
             ConversationTests.close()
         }
     }
@@ -266,7 +266,7 @@ class OfferCommandsTest {
     @Test
     fun whileTheMediaFixturePlaysKestrelYesDoesNotAcceptAndAskDoes() {
         val model = ScriptedModel(listOf(call("fail", null, null, null, "reason" to "I stop here.")))
-        graph.roundModels.modelOverride = model
+        graph.roundCustomizations.owner.scriptedModel = model
         try {
             screen.open("MediaActivity", "Media fixture")
             check(VoiceTests.waitUntil(5_000) { graph.listening.state.value.otherAudio }) { "Kestrel did not hear the fixture's audio" }
@@ -284,7 +284,7 @@ class OfferCommandsTest {
 
             assertGoalWithThePhrase(before, model)
         } finally {
-            graph.roundModels.modelOverride = null
+            graph.roundCustomizations.owner.scriptedModel = null
             screen.shell("am force-stop ${ScreenServiceRule.FIXTURES}")
             ConversationTests.close()
         }

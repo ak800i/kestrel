@@ -96,6 +96,20 @@ data class ContextCounts(
 )
 
 /**
+ * What the working memory did in one run (plan 9A, decision 2's measure): the requests that a compaction changed
+ * ([compactions]); the facts, a data tool's lines or a `look_closer` step's observation, that a compaction shrank or left
+ * out ([factsShrunk]); how many of those the run then read again by the same data tool with the same arguments
+ * ([factsReread]); and the steps that brought an observation whose fingerprint belongs to an observation that a compaction
+ * had shrunk or left out ([screensReopenedAfterShrink]). Counts only.
+ */
+data class MemoryCounts(
+    val compactions: Int = 0,
+    val factsShrunk: Int = 0,
+    val factsReread: Int = 0,
+    val screensReopenedAfterShrink: Int = 0,
+)
+
+/**
  * One model's part of a run (spec 11.7; plan 8I's fix round, F1): the model that answered ([modelId], the profile's model
  * of the role that it answered in), and the AI Credits and tokens of every response that it gave in the run. A run that
  * escalated to the versatile model has one for each model, so that its cost is explained by the model that caused it.
@@ -167,6 +181,13 @@ data class TaskReport(
     val interruption: Interruption? = null,
     val path: List<StepNote> = emptyList(),
     val context: ContextCounts? = null,
+    /**
+     * How many times spec 11.7's escalation switched the run to the versatile model, also when both roles name one model
+     * and the switch only resets the counts (plan 9A, Task 4), which the measurements of the working memory compare.
+     */
+    val modelSwitch: ModelSwitch? = null,
+    /** What the run's working memory did (plan 9A, Task 7), which the measurements of decision 2 read. */
+    val memory: MemoryCounts = MemoryCounts(),
 ) {
     init {
         require((end == EndReason.INTERRUPTED) == (interruption != null)) { "An interruption has a cause, and only it has one." }
@@ -175,6 +196,7 @@ data class TaskReport(
 
     /** The run's AI Credits, over every model that answered it. */
     val credits: Double get() = usage.sumOf { it.credits }
+    val switches: Int get() = if (modelSwitch == null) 0 else 1
     val inputTokens: Long get() = usage.sumOf { it.inputTokens }
     val outputTokens: Long get() = usage.sumOf { it.outputTokens }
     val cacheRead: Long get() = usage.sumOf { it.cacheRead }
@@ -185,5 +207,5 @@ data class TaskReport(
             "sends=${sends.size}, recipients=${recipients.size}, steps=$steps, workMillis=$workMillis, credits=$credits, " +
             "tokens=${inputTokens + outputTokens}, cacheRead=$cacheRead, models=${usage.size}, confirmed=$confirmed, unconfirmed=$unconfirmed, " +
             "beforeTestMode=$beforeTestMode, shareItems=$shareItems, recording=${recording != null}, " +
-            "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size}, context=$context)"
+            "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size}, context=$context, switches=$switches, memory=$memory)"
 }

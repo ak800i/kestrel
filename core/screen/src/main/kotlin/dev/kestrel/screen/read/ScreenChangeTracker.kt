@@ -89,27 +89,30 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
      * [QuietBudget] (or a budget of this wait's own, outside a command) has run out, counted from the wait's start, and
      * then returns false. Only a wait that ends without quiet takes from the budget: the time that it waited beyond its
      * floor. A wait that ends because the screen went quiet costs nothing. A quiet screen counts only once [drainEvents]
-     * has found no further change. [since] must come from [now], because only this tracker's clock fits its times.
+     * has found no further change and [ready] confirms that the app has drawn its content. A loading frame is checked
+     * again within the same deadline, even when it sends no event. A read already in flight ends first.
+     * [since] must come from [now], because only this tracker's clock fits its times.
      */
-    suspend fun awaitQuiet(quietMillis: Long, since: Long = Long.MIN_VALUE): Boolean {
+    suspend fun awaitQuiet(quietMillis: Long, since: Long = Long.MIN_VALUE, ready: suspend () -> Boolean = { true }): Boolean {
         val budget = currentCoroutineContext()[QuietBudget] ?: QuietBudget()
         val started = clock()
         val floor = if (since == Long.MIN_VALUE) started else maxOf(started, since + quietMillis)
         val deadline = maxOf(floor, started + budget.remainingMillis)
         while (true) {
-            val now = clock()
-            val quietFor = now - maxOf(lastChangeAt, since)
+            val quietFor = clock() - maxOf(lastChangeAt, since)
+            var nextCheck = quietMillis - quietFor
             if (quietFor >= quietMillis) {
                 val seen = versions.value
                 drainEvents()
-                if (versions.value == seen) return true
-                continue
+                if (versions.value == seen && ready() && versions.value == seen) return true
+                nextCheck = if (versions.value == seen) SETTLE_CHECK_MILLIS else 0L
             }
+            val now = clock()
             if (now >= deadline) {
                 budget.spend(now - floor)
                 return false
             }
-            delay(minOf(quietMillis - quietFor, deadline - now))
+            delay(minOf(nextCheck, deadline - now))
         }
     }
 

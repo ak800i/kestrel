@@ -3,6 +3,7 @@ package dev.kestrel.eval.task
 import dev.kestrel.eval.device.AlarmEntry
 import dev.kestrel.eval.device.Alarms
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.hook.HookAnswer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -18,7 +20,9 @@ import java.time.ZonedDateTime
  * 2026-11-23 in Belgrade with [alarms], the app in front, its running timers and its notifications: a running timer's,
  * ongoing or ([localOnly]) as a cleared Google Clock posts it, and another as an upcoming alarm's. On the timers page,
  * Delete deletes the running timer. `pm clear` of the clock deletes its alarms, its timers and its notifications, unless
- * it is [stuck].
+ * it is [stuck]. Its Alarms tab ([listed], plan 9A) shows [ROWS] alarms at a time from [top] in `uiautomator dump`, in a
+ * scrollable list once it holds more, and a swipe moves the list by [ROWS] / 2; with [withScreenBinding], each dump
+ * unbinds Kestrel's accessibility service for one read of its state.
  */
 class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) {
     private class Element(val label: String, val className: String, val bounds: String, val delete: Boolean = false)
@@ -40,6 +44,34 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
 
     private var screen = "alarms"
 
+    /** How Clock writes a time in its list: "8:50\u202FAM" in one node, its AM or PM in a node of its own, or 24-hour. */
+    enum class Format { TWELVE, SPLIT, TWENTY_FOUR }
+
+    /** Each alarm of the Alarms tab, its time and its label, in the list's order: by time. */
+    val listed = mutableListOf<Pair<LocalTime, String>>()
+    private val disabled = mutableMapOf<Pair<LocalTime, String>, String>()
+    var installsDefaults = false
+    var cardState = true
+    var format = Format.TWELVE
+
+    /** The tab that SHOW_ALARMS opens: Clock's "Alarm", or another, as when Clock shows something else first. */
+    var opens = "Alarm"
+    private var tab = "Alarm"
+
+    /** The index in [listed] of the first alarm that the list shows. */
+    var top = 0
+
+    /** The number of the next dumps that uiautomator cuts off before the hierarchy's end. */
+    var incompleteDumps = 0
+    var pendingListDumps = 0
+
+    /** Whether the accessibility service binds again after a dump; with false, it stays unbound. */
+    var rebinds = true
+    private var unbound = false
+
+    /** The number of shell commands that came before the last dump, so that a test sees what came after it. */
+    var commandsBeforeLastDump = -1
+
     // Each alarm's name in `dumpsys alarm` (its hash), so that two alarms at the same time are two entries, as on a device.
     private var ids = 0x5a0
 
@@ -48,6 +80,7 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
     private val noon = at(23, 12, 0)
 
     init {
+        withScreenBinding()
         run.adb.props["persist.sys.timezone"] = "Europe/Belgrade"
         run.adb.on("^cmd package resolve-activity --brief -a android.intent.action.SET_ALARM$") {
             "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n$clock/com.android.deskclock.HandleApiCalls"
@@ -64,9 +97,31 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
             screen = "timers"
             ""
         }
+        run.adb.on(
+            "^am start -W -a android.intent.action.SET_ALARM --ei android.intent.extra.alarm.HOUR (\\d+) --ei android.intent.extra.alarm.MINUTES (\\d+)" +
+                "(?: --es android.intent.extra.alarm.MESSAGE ('[^']*'|\\S+))? --ez android.intent.extra.alarm.SKIP_UI true -p $clock$",
+        ) {
+            setAlarm(it.groupValues[1].toInt(), it.groupValues[2].toInt(), FakeProviders.unshell(it.groupValues[3]))
+            ""
+        }
+        run.adb.on("^am start -W -a android.intent.action.SHOW_ALARMS -p $clock$") {
+            screen = "alarms"
+            tab = opens
+            ""
+        }
+        run.adb.on("^input swipe (\\d+) (\\d+) (\\d+) (\\d+) \\d+$") {
+            val (_, from, _, to) = it.destructured
+            if (screen == "alarms" && tab in listOf("Alarm", "Alarms")) top = if (to.toInt() > from.toInt()) maxOf(0, top - ROWS / 2) else minOf(maxOf(0, listed.size - ROWS), top + ROWS / 2)
+            ""
+        }
+        run.adb.on("^uiautomator dump /dev/tty$") { dump() }
         run.adb.on("^pm clear $clock$") {
             if (!stuck) {
                 alarms.clear()
+                listed.clear()
+                disabled.clear()
+                top = 0
+                if (installsDefaults) factoryDefaults()
                 timers.clear()
             }
             ongoing = false
@@ -106,10 +161,83 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
     /** The number of alarm clocks in `dumpsys alarm`. */
     fun clocks(): Int = alarms.count { it.contains("Alarm clock:") }
 
-    /** An alarm that is switched on at [hour]:[minute] tomorrow. */
-    fun setAlarm(hour: Int, minute: Int) {
+    /** An alarm that is switched on at [hour]:[minute] tomorrow, labelled [label]. */
+    fun setAlarm(hour: Int, minute: Int, label: String = "") {
         alarmAt(hour, minute)
+        listed.add(LocalTime.of(hour, minute) to label)
+        listed.sortBy { it.first }
     }
+
+    fun off(time: LocalTime, label: String, days: String) {
+        listed.add(time to label)
+        listed.sortBy { it.first }
+        disabled[time to label] = days
+    }
+
+    fun factoryDefaults() {
+        off(LocalTime.of(8, 30), "", "Mon, Tue, Wed, Thu, Fri")
+        off(LocalTime.of(9, 0), "", "Sat, Sun")
+    }
+
+    /** Kestrel's accessibility service, which each dump unbinds for one read of its state (none when it does not [rebinds]). */
+    fun withScreenBinding(): ClockPhone {
+        run.adb.hook("STATE") {
+            val off = unbound
+            if (rebinds) unbound = false
+            "screen=${if (off) "off" else "on"} testMode=on numbers=0"
+        }
+        return this
+    }
+
+    private fun dump(): String {
+        unbound = true
+        commandsBeforeLastDump = run.adb.commands.size
+        if (pendingListDumps > 0) {
+            pendingListDumps--
+            return """<hierarchy><node package="$clock" resource-id="$clock:id/tab_menu_alarm" content-desc="Alarms" selected="true"/></hierarchy>"""
+        }
+        val nodes = mutableListOf(node("com.android.systemui", "12:00", "[0,0][200,80]"))
+        if (screen == "alarms") {
+            val shown = listed.drop(top).take(ROWS)
+            if (listed.isEmpty()) nodes += node(clock, "No alarms", "[0,300][1080,2100]")
+            if (listed.size > ROWS) nodes += "<node package=\"$clock\" class=\"androidx.recyclerview.widget.RecyclerView\" scrollable=\"true\" bounds=\"[0,300][1080,2100]\">"
+            shown.forEachIndexed { row, (time, label) ->
+                val y = 300 + row * 300
+                val days = disabled[time to label]
+                val state = if (cardState) " Alarm is currently ${if (days == null) "enabled" else "disabled"}" else ""
+                val description = "Alarm $label. ${days ?: "Tomorrow"} $time$state"
+                nodes += "<node package=\"$clock\" content-desc=\"$description\" bounds=\"[0,$y][1080,${y + 300}]\">"
+                nodes += timeNodes(time, y)
+                nodes += node(clock, label, "[40,${y + 180}][1040,${y + 260}]")
+                nodes += "</node>"
+            }
+            if (listed.size > ROWS) nodes += "</node>"
+            for ((index, name) in listOf(if (opens == "Alarms") opens else "Alarm", "Clock", "Timer", "Stopwatch").withIndex()) {
+                nodes += "<node package=\"$clock\" text=\"\" content-desc=\"$name\" selected=\"${name == tab}\" bounds=\"[${index * 270},2200][${index * 270 + 270},2400]\" />"
+            }
+        } else {
+            nodes += node("com.google.android.apps.nexuslauncher", "", "[0,0][1080,2400]")
+        }
+        val whole = "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">${nodes.joinToString("")}</hierarchy>"
+        if (incompleteDumps > 0) {
+            incompleteDumps--
+            return whole.substring(0, whole.length / 2)
+        }
+        return whole
+    }
+
+    private fun timeNodes(time: LocalTime, y: Int): List<String> {
+        val hour = if (time.hour % 12 == 0) 12 else time.hour % 12
+        val half = if (time.hour < 12) "AM" else "PM"
+        val bounds = "[40,$y][700,${y + 160}]"
+        return when (format) {
+            Format.TWELVE -> listOf(node(clock, "$hour:%02d\u202F$half".format(time.minute), bounds))
+            Format.SPLIT -> listOf(node(clock, "$hour:%02d".format(time.minute), bounds), node(clock, half, "[700,$y][800,${y + 160}]"))
+            Format.TWENTY_FOUR -> listOf(node(clock, "%02d:%02d".format(time.hour, time.minute), bounds))
+        }
+    }
+
+    private fun node(packageName: String, text: String, bounds: String) = "<node package=\"$packageName\" text=\"$text\" bounds=\"$bounds\" />"
 
     /** A timer's alarm of the clock app due [seconds] later. */
     fun timerIn(seconds: Long) {
@@ -157,6 +285,7 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
     }
 
     companion object {
+        const val ROWS = 6
         const val ELAPSED = 1_000_000L
         const val CLEAR = "pm clear ${ClockApp.GOOGLE}"
     }
@@ -229,7 +358,7 @@ class ClockStepsTest {
         assertEquals("45", run.scope.values.minute)
         assertEquals(ClockApp.GOOGLE, run.scope.notes[ClockApp.NOTE])
         assertEquals(1, run.restores.size)
-        assertTrue(run.adb.commands.toString(), run.adb.commands.none { it.startsWith("pm ") || it.startsWith("am ") || it.startsWith("input ") })
+        assertTrue(run.adb.commands.toString(), run.adb.commands.none { it.startsWith("pm ") || it.contains("SET_ALARM --") })
         assertTrue(run.adb.hookCalls("SCREEN_HAS").isEmpty() && run.adb.hookCalls("SCREEN_TAP").isEmpty())
 
         // An alarm clock of the clock's at any time, a running timer, a paused timer's ongoing notification, or another notification of the clock's.
@@ -446,5 +575,226 @@ class ClockStepsTest {
             assertTrue(run.adb.hookCalls("SCREEN_TAP").isEmpty())
             assertTrue(run.adb.commands.none { it.contains("SHOW_TIMERS") })
         }
+    }
+
+    // Plan 9A, Task 1: the run's alarms and Clock's alarm list, which the check reads from Clock's Alarms tab.
+    private val sixteen = listOf(5 to 0, 5 to 30, 6 to 0, 6 to 30, 7 to 0, 7 to 45, 8 to 50, 10 to 45, 13 to 30, 15 to 55, 19 to 15, 19 to 45, 20 to 30, 21 to 0, 21 to 45, 22 to 30)
+        .map { (hour, minute) -> LocalTime.of(hour, minute) }
+
+    private fun clockWith(times: List<LocalTime>, configure: ClockPhone.() -> Unit = {}): Pair<FakeRun, ClockPhone> {
+        val run = FakeRun()
+        val phone = ClockPhone(run).withScreenBinding()
+        assertEquals(SetupResult.Ready, ClockFree.apply(run.scope))
+        for (time in times) phone.setAlarm(time.hour, time.minute, "maple heron")
+        phone.configure()
+        return run to phone
+    }
+
+    @Test
+    fun pluralTabAndTheTwoDisabledFactoryRowsSurviveSetupCheckAndRestore() {
+        val run = FakeRun()
+        val phone = ClockPhone(run).apply {
+            opens = "Alarms"
+            installsDefaults = true
+            factoryDefaults()
+        }
+        val before = phone.listed.toList()
+        assertEquals(SetupResult.Ready, ClockFree.apply(run.scope))
+        assertEquals(SetupResult.Ready, TestAlarms(sixteen).apply(run.scope))
+        assertTrue(ClockAlarmsAt(sixteen).passes(run.scope, none))
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(before, phone.listed)
+    }
+
+    @Test
+    fun neitherTheGuardNorEitherClearRestoreAcceptsAnUnrecognisedDisabledAlarm() {
+        for (setup in listOf(NoOwnerAlarms, ClockFree, TimerCleanup)) {
+            for ((label, days) in listOf("fixture" to "Mon, Tue, Wed, Thu, Fri", "" to "Wed")) {
+                val run = FakeRun()
+                val phone = ClockPhone(run).apply {
+                    off(LocalTime.of(8, 30), label, days)
+                    off(LocalTime.of(9, 0), "", "Sat, Sun")
+                }
+                assertTrue("$setup", setup.apply(run.scope) is SetupResult.Untestable)
+                assertEquals(0, run.restores.size)
+                assertEquals(2, phone.listed.size)
+                assertFalse(ClockPhone.CLEAR in run.adb.commands)
+            }
+        }
+    }
+
+    @Test
+    fun aDisabledOrUnreadableRowCannotSubstituteForAnEnabledFixtureAlarm() {
+        val time = sixteen.first()
+        for (readable in listOf(true, false)) {
+            val (run, phone) = clockWith(emptyList())
+            phone.off(time, "fixture", "Tomorrow")
+            phone.cardState = readable
+            run.adb.on("^am start -W -a android.intent.action.SET_ALARM ") { "" }
+            assertThrows(SetupFailed::class.java) { TestAlarms(listOf(time)).apply(run.scope) }
+            assertFalse(ClockAlarmsAt(listOf(time)).passes(run.scope, none))
+        }
+    }
+
+    @Test
+    fun anOlderCardsSwitchGivesItsStateButACheckboxOutsideTheCardDoesNot() {
+        val clock = ClockApp.GOOGLE
+        val switch = """<node package="$clock" checkable="true" checked="true"/>"""
+        fun rows(inside: String, outside: String) = AlarmPage(
+            UiDump.parse(
+                """<hierarchy><node package="$clock"><node package="$clock" content-desc="Alarm fixture. Tomorrow 5:00 AM">""" +
+                    """<node package="$clock" text="5:00 AM"/>$inside</node>$outside</node></hierarchy>""",
+            ),
+            clock,
+        ).rows()
+        assertEquals(listOf(ListedAlarm(LocalTime.of(5, 0), true, false)), rows(switch, ""))
+        assertNull(rows("", switch))
+    }
+
+    @Test
+    fun stockClockCardsHaveNoLabelSeparatorAndKeepTheirSemanticsWhenPartlyScrolledOffScreen() {
+        val clock = ClockApp.GOOGLE
+        fun node(id: String, attrs: String, children: String = "") = """<node package="$clock" resource-id="$clock:id/$id" $attrs>$children</node>"""
+        fun card(days: String, time: String, label: String = "", clipped: Boolean = false): String {
+            val description = "Alarm $label&#10;$days&#10;$time&#10;Alarm is currently disabled."
+            val children = if (clipped) {
+                ""
+            } else {
+                node("days_of_week", """content-desc="$days"""") + node("digital_clock", """text="$time"""") + node("onoff", """checkable="true" checked="false"""")
+            }
+            return node("alarm_card", """content-desc="$description"""", children)
+        }
+        fun page(label: String) = AlarmPage(
+            UiDump.parse(
+                "<hierarchy>" + node("tab_menu_alarm", """selected="true" content-desc="Wake-ups"""") +
+                    card("Monday to Friday", "8:30\u202fAM", label) + card("Sunday, Saturday", "9:00 AM", clipped = true) + "</hierarchy>",
+            ),
+            clock,
+        )
+        val stock = listOf(ListedAlarm(LocalTime.of(8, 30), false, true), ListedAlarm(LocalTime.of(9, 0), false, true))
+        assertEquals(stock, page("").rows())
+        assertEquals("Wake-ups", page("").tab)
+        assertEquals(stock.first().copy(factory = false), page("fixture.").rows()?.first())
+    }
+
+    @Test
+    fun clockAlarmsAtReadsTheWholeAlarmListScrolledFromItsTopAlsoWhenATimeShowsOnTwoDumps() {
+        // The list starts in the middle, as Clock may keep it; every swipe moves 3 of the 6 rows, so each time shows on two dumps.
+        val (run, phone) = clockWith(sixteen) { top = 7 }
+
+        assertTrue(ClockAlarmsAt(sixteen).passes(run.scope, none))
+        assertTrue(ClockAlarmsAt(sixteen.shuffled(java.util.Random(7))).passes(run.scope, none))
+        assertTrue(run.adb.commands.any { it.startsWith("input swipe") })
+        assertTrue(run.adb.commands.drop(phone.commandsBeforeLastDump).contains("input keyevent KEYCODE_HOME"))
+    }
+
+    @Test
+    fun clockAlarmsAtFailsOnAMissingTimeOnAnExtraOneAndOnAnotherTab() {
+        val (missing, _) = clockWith(sixteen - LocalTime.of(15, 55))
+        assertFalse(ClockAlarmsAt(sixteen).passes(missing.scope, none))
+
+        // A second alarm at 8:50, as a set_alarm that the meeting's alarm already covered would leave.
+        val (extra, _) = clockWith(sixteen + LocalTime.of(8, 50))
+        assertFalse(ClockAlarmsAt(sixteen).passes(extra.scope, none))
+        assertTrue(ClockAlarmsAt(sixteen + LocalTime.of(8, 50)).passes(extra.scope, none))
+
+        val (timers, _) = clockWith(sixteen) { opens = "Timer" }
+        assertFalse(ClockAlarmsAt(sixteen).passes(timers.scope, none))
+        assertTrue(timers.adb.commands.none { it.startsWith("input swipe") })
+
+        // Without ClockFree, the clock is not known and nothing is read.
+        val unknown = FakeRun()
+        ClockPhone(unknown).withScreenBinding()
+        assertFalse(ClockAlarmsAt(sixteen).passes(unknown.scope, none))
+        assertTrue(unknown.adb.commands.none { it.startsWith("uiautomator") })
+    }
+
+    @Test
+    fun clockAlarmsAtReadsEachOfClocksTimeFormatsOnlyFromClockAndTakesACutDumpAgain() {
+        for (format in ClockPhone.Format.entries) {
+            val (run, _) = clockWith(sixteen) { this.format = format }
+            assertTrue("$format", ClockAlarmsAt(sixteen).passes(run.scope, none))
+        }
+
+        // A list of one screen is read from one dump, without a swipe; the status bar's 12:00 is no alarm of Clock's.
+        val short = sixteen.take(4)
+        val (one, _) = clockWith(short)
+        assertTrue(ClockAlarmsAt(short).passes(one.scope, none))
+        assertTrue(one.adb.commands.none { it.startsWith("input swipe") })
+
+        val (cut, _) = clockWith(sixteen) { incompleteDumps = 2 }
+        assertTrue(ClockAlarmsAt(sixteen).passes(cut.scope, none))
+        val (cutThrice, _) = clockWith(sixteen) { incompleteDumps = 3 }
+        assertFalse(ClockAlarmsAt(sixteen).passes(cutThrice.scope, none))
+    }
+
+    @Test
+    fun anEmptyStateWithAnUnaccountedClockTimeIsNotEmptyAndMustNotBeWaitedPast() {
+        val (run, _) = clockWith(emptyList())
+        val clock = ClockApp.GOOGLE
+        var reads = 0
+        run.adb.on("^uiautomator dump /dev/tty$") {
+            val orphan = if (++reads == 1) """<node package="$clock" text="7:30 AM"/>""" else ""
+            """<hierarchy><node package="$clock" content-desc="Alarms" selected="true"/><node package="$clock" text="No alarms"/>$orphan</hierarchy>"""
+        }
+        assertTrue(NoOwnerAlarms.apply(run.scope) is SetupResult.Untestable)
+        assertEquals(1, reads)
+        assertFalse(ClockPhone.CLEAR in run.adb.commands)
+    }
+
+    @Test
+    fun aSelectedTabWithoutAnyListContentIsNotYetACensusAndCannotAuthorizeAClear() {
+        val (ready, _) = clockWith(emptyList()) { factoryDefaults(); pendingListDumps = 1 }
+        assertEquals(SetupResult.Ready, NoOwnerAlarms.apply(ready.scope))
+        assertTrue(ready.console.lines.any { it == "clock-page=waiting-list" })
+        val (pending, _) = clockWith(emptyList()) { pendingListDumps = 3 }
+        assertTrue(NoOwnerAlarms.apply(pending.scope) is SetupResult.Untestable)
+        assertFalse(ClockPhone.CLEAR in pending.adb.commands)
+    }
+
+    @Test
+    fun theAlarmListWaitsForKestrelsAccessibilityServiceAfterItsDumpsAndFailsWithoutIt() {
+        val (run, phone) = clockWith(sixteen)
+        assertEquals(sixteen, AlarmList.read(run.scope))
+        assertTrue(run.adb.hookCalls("STATE").size >= 2)
+        assertTrue(run.adb.commands.drop(phone.commandsBeforeLastDump).contains("input keyevent KEYCODE_HOME"))
+
+        val (unbound, _) = clockWith(sixteen) { rebinds = false }
+        assertThrows(IllegalStateException::class.java) { AlarmList.read(unbound.scope) }
+        assertTrue(unbound.adb.commands.contains("input keyevent KEYCODE_HOME"))
+    }
+
+    @Test
+    fun theTestAlarmsAreSetWithoutClocksScreenLabelledWithTheMarkerReadBackAndClearedWithClock() {
+        val times = sixteen - listOf(LocalTime.of(10, 45), LocalTime.of(15, 55))
+        val (run, phone) = clockWith(emptyList())
+
+        assertEquals(SetupResult.Ready, TestAlarms(times).apply(run.scope))
+
+        assertEquals(times.map { it to "maple heron" }, phone.listed)
+        val sets = run.adb.commands.filter { it.startsWith("am start -W -a android.intent.action.SET_ALARM") }
+        assertEquals(14, sets.size)
+        assertTrue(sets.all { it.contains("--ez android.intent.extra.alarm.SKIP_UI true") && it.contains("--es android.intent.extra.alarm.MESSAGE 'maple heron'") })
+        assertTrue(run.restores.runAll().isEmpty())
+        assertTrue(phone.listed.isEmpty())
+    }
+
+    @Test
+    fun theTestAlarmsRefuseOnAPhoneAndWithoutClockFreeAndFailWhenAnAlarmDidNotReachClock() {
+        val phone = FakeRun(DeviceKind.A71)
+        ClockPhone(phone, ClockApp.SAMSUNG).withScreenBinding()
+        assertTrue(TestAlarms(sixteen).apply(phone.scope) is SetupResult.Untestable)
+        assertTrue(phone.adb.commands.isEmpty())
+
+        val unknown = FakeRun()
+        ClockPhone(unknown).withScreenBinding()
+        assertThrows(SetupFailed::class.java) { TestAlarms(sixteen).apply(unknown.scope) }
+        assertTrue(unknown.adb.commands.none { it.contains("SET_ALARM") })
+
+        val (dropped, clock) = clockWith(emptyList())
+        dropped.adb.on("^am start -W -a android.intent.action.SET_ALARM --ei android.intent.extra.alarm.HOUR 13 ") { "" }
+        assertThrows(SetupFailed::class.java) { TestAlarms(sixteen).apply(dropped.scope) }
+        assertTrue(dropped.restores.runAll().isEmpty())
+        assertTrue(clock.listed.isEmpty())
     }
 }

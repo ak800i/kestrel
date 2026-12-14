@@ -31,7 +31,7 @@ internal class ProviderStandIn : AutoCloseable {
                     "/models" -> json(MODELS)
                     "/responses" -> events(responses(answer(body)))
                     "/chat/completions" -> events(chatCompletions(answer(body)))
-                    "/messages" -> events(anthropic(answer(body)))
+                    "/v1/messages" -> events(anthropic(answer(body)))
                     else -> MockResponse.Builder().code(404).build()
                 }
             }

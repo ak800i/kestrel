@@ -9,7 +9,11 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Globalization;
+#if NET
+using System.Text.Json;
+#else
 using System.Web.Script.Serialization;
+#endif
 
 public class JsonObject : IEnumerable<KeyValuePair<string, object>> {
     private readonly List<string> names = new List<string>();
@@ -42,6 +46,39 @@ public class JsonObject : IEnumerable<KeyValuePair<string, object>> {
 }
 
 public static class FakeJson {
+#if NET
+    public static object Parse(string text) {
+        using (JsonDocument document = JsonDocument.Parse(text)) {
+            return ReadElement(document.RootElement);
+        }
+    }
+
+    public static string Write(object value) {
+        return JsonSerializer.Serialize(Written(value));
+    }
+
+    private static object ReadElement(JsonElement value) {
+        switch (value.ValueKind) {
+            case JsonValueKind.Object:
+                JsonObject map = new JsonObject();
+                foreach (JsonProperty property in value.EnumerateObject()) map[property.Name] = ReadElement(property.Value);
+                return map;
+            case JsonValueKind.Array:
+                List<object> items = new List<object>();
+                foreach (JsonElement item in value.EnumerateArray()) items.Add(ReadElement(item));
+                return items;
+            case JsonValueKind.String: return value.GetString();
+            case JsonValueKind.Number:
+                long integer;
+                if (value.TryGetInt64(out integer)) return integer;
+                return value.GetDouble();
+            case JsonValueKind.True: return true;
+            case JsonValueKind.False: return false;
+            case JsonValueKind.Null: return null;
+            default: throw new FormatException("Unsupported JSON value " + value.ValueKind);
+        }
+    }
+#else
     private static readonly JavaScriptSerializer Serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
 
     public static object Parse(string text) {
@@ -51,6 +88,7 @@ public static class FakeJson {
     public static string Write(object value) {
         return Serializer.Serialize(Written(value));
     }
+#endif
 
     // The value as PowerShell's [string] gives it: '' for null, True or False for a boolean.
     public static string Text(object value) {

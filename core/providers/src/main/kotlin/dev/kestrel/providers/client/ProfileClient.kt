@@ -1,12 +1,14 @@
 package dev.kestrel.providers.client
 
 import dev.kestrel.providers.catalog.Catalog
+import dev.kestrel.providers.catalog.CatalogLoader
 import dev.kestrel.providers.catalog.ToolMode
 import dev.kestrel.providers.chat.ChatAdapter
 import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.ChatResponse
 import dev.kestrel.providers.chat.ModelTarget
 import dev.kestrel.providers.chat.RequestStyle
+import dev.kestrel.providers.copilot.CopilotModels
 import dev.kestrel.providers.cost.Cost
 import dev.kestrel.providers.cost.CostMeter
 import dev.kestrel.providers.cost.PriceTable
@@ -26,6 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentHashMap
 
 /** A provider's answer with its cost and the style that carried it (design D14). toString prints no reply, only kinds and counts. */
 data class PricedResponse(val response: ChatResponse, val cost: Cost, val style: RequestStyle) {
@@ -73,6 +76,7 @@ class ProfileClient(
     private val roles: (Profile) -> Profile = { it },
 ) {
     private val prices = PriceTable(catalog)
+    private val unavailable = ConcurrentHashMap.newKeySet<String>()
 
     /** This client, with [rewrite] applied to the profile of each call before its target and its price (plan 8B). */
     fun withRoles(rewrite: (Profile) -> Profile): ProfileClient =
@@ -91,6 +95,7 @@ class ProfileClient(
         if (!setting.usable(current, catalog)) throw ProviderException(ProviderError.SignInSwitchedOff(profile.providerId))
         // Copilot's discovery is a network call, so the target has the limit of one attempt too (design D4).
         val target = withTimeoutOrNull(ATTEMPT_MILLIS) { targets(current, role) } ?: throw ProviderException(ProviderError.Timeout)
+        if (target.sentModelId in unavailable) throw ProviderException(ProviderError.ModelUnavailable)
         val host = target.baseUrl.host
         val adapter = adapters(target.style).let { if (target.model.toolMode == ToolMode.JSON) JsonActions(it) else it }
         val plan = catalog.choice(current.providerId, current.choiceId)?.settings?.chatgptPlan == true
@@ -107,6 +112,10 @@ class ProfileClient(
                 ProviderError.Timeout
             } catch (e: ProviderException) {
                 val error = e.error
+                if (target.providerId == CatalogLoader.COPILOT && CopilotModels.refusedModel(error)) {
+                    unavailable += target.sentModelId
+                    throw ProviderException(ProviderError.ModelUnavailable)
+                }
                 if (plan && error is ProviderError.QuotaOrPolicy && error.status == 429) limits.reached(profile.id)
                 error
             }

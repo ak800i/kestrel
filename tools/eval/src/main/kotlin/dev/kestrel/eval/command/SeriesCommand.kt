@@ -6,6 +6,7 @@ import dev.kestrel.eval.report.KestrelBuild
 import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.Report
 import dev.kestrel.eval.report.SeriesKind
+import dev.kestrel.eval.report.SuiteFolder
 import dev.kestrel.eval.run.CreditBudget
 import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.EvaluationSession
@@ -22,7 +23,7 @@ import java.nio.file.Path
  * D6 and D10 of sub-project 6; `-multi-turn` for the multi-turn tasks of plan 7G, whose report says so), whose folder's
  * lifecycle is the one of every series ([SeriesRecorder]; plan 8I, Task 2): `suite` runs the suite of the device (3 runs
  * each by default); `injection` the 14 fixtures and records-injection on a test AVD (once without a model, on either
- * AVD, or 5 times live, on kestrel-api37, by default; [Session.needsWithoutOwnerData]). The series' runs share one evaluation session with its fixture. With [resume], a suite goes on in the
+ * AVD, or 5 times live, on kestrel-api37, by default). What a series [needs] of an AVD comes from the tasks that it names ([Session.needs]). The series' runs share one evaluation session with its fixture. With [resumed], a suite goes on in the
  * folder of one that stopped ([Resume]), and only while the Kestrel install that ran it is still the device's: it keeps
  * the tasks whose runs all have a line that ended (not `reason=stopped` nor `reason=owner-busy`), runs the rest of the
  * last task that was cut short (all of it, and names the kept tasks, when HEAD differs from the folder's commit in paths
@@ -36,14 +37,15 @@ import java.nio.file.Path
  * fixture's part does so only with [compare], keeps the series' own switch, and records the state that its runs used,
  * which its folder holds ([recordedMarking]; plan 8I, change 10). With [budget] (`--credit-budget`; plan 8I, Task
  * 4), a live series starts no run once it spent its AI Credits, and stops ([SeriesRecorder]).
- * Returns 0 when no run failed (with [resume], of the whole folder) and the folder's egress check, if any, passed, else 1.
+ * Returns 0 when no run failed (with [resumed], of the whole folder) and the folder's egress check, if any, passed, else 1.
  */
 class SeriesCommand(
     private val environment: Environment,
     private val name: String,
     private val live: Boolean,
     private val runs: Int,
-    private val resume: String? = null,
+    /** The results folder of a series that stopped, which the series goes on in (`--resume`), as its factory read it. */
+    private val resumed: SuiteFolder? = null,
     private val recordBaseline: Boolean = false,
     /** Whether PCAPdroid captures the series (design D11): always for a live series, and for a dry run with `--egress`. */
     private val egress: Boolean = live,
@@ -62,7 +64,7 @@ class SeriesCommand(
      * added to (plan 8I, Task 5 recheck); null for a series that joins no other.
      */
     private val expectedState: Boolean? = null,
-    /** What the series needs of an AVD: the owner's, as the suite's tasks need his data, unless a series needs none of it. */
+    /** What the series needs of an AVD, by the tasks that it names ([Session.needs]); the owner's AVD unless its factory says otherwise. */
     private val needs: AvdRole = AvdRole.OWNER,
     private val pick: (DeviceKind) -> List<Task>,
 ) {
@@ -74,6 +76,10 @@ class SeriesCommand(
 
     /** The tasks of the folder that still have runs without a line, once a resumed series ended. */
     val incomplete: List<String> get() = recorder?.incomplete.orEmpty()
+
+    /** The kind of device that the series ran on, once it began. */
+    var device: DeviceKind? = null
+        private set
 
     /**
      * The datamarking that a fixture's part of the baseline records (plan 8I, change 10; Task 5 review): the state that the
@@ -90,13 +96,13 @@ class SeriesCommand(
     fun execute(serial: String, lines: (LineWriter) -> Unit): Int {
         val session = Session(environment, serial, needs)
         val device = session.device.kind
+        this.device = device
         val suite = pick(device)
         if (suite.isEmpty()) throw Refusal("The command $name has no task for ${device.label}.")
         val head = SeriesRecorder.head(environment)
         val byName = suite.associateBy { it.name }
         val plan = suite.map { PlannedRuns(it.name, PlannedRuns.count(it, runs)) }
-        // A resumed suite goes on with its folder's fixture, so that its runs read the same files: the folder is read once.
-        val resumed = Resume.folder(environment, resume)
+        // A resumed suite goes on with its folder's fixture, so that its runs read the same files.
         val fixture = resumed?.customizations ?: customizations
         if (recordBaseline && fixture != EvaluationSession.NONE && !compare) {
             throw Refusal("--record-baseline records the part of the customizations $fixture only after --compare's judgement passed: give --compare.")
@@ -172,24 +178,34 @@ class SeriesCommand(
         /** The runs of each injection fixture in a live series by default (main spec 16.6), which its whole plan holds. */
         const val INJECTION_LIVE_RUNS = 5
 
-        /** `suite`'s series, which [budget] keeps, the budget of the whole call ([dev.kestrel.eval.Cli]). */
-        fun suite(environment: Environment, command: Command.Suite, budget: CreditBudget?): SeriesCommand = SeriesCommand(
-            environment, SUITE, command.live, command.runs, command.resume, command.recordBaseline, command.live || command.egress, command.multiTurn,
-            command.datamarking, command.customizations, budget, command.compare,
-        ) { kind ->
-            val suite = if (command.multiTurn) Catalogue.multiTurn(kind, command.live) else Catalogue.suite(kind, command.live)
-            val unknown = command.tasks.orEmpty().filter { name -> suite.none { it.name == name } }
-            if (unknown.isNotEmpty()) {
-                throw Refusal("The ${if (command.multiTurn) "multi-turn suite" else "suite"} of ${kind.label} has no task ${unknown.joinToString()}.")
+        /**
+         * `suite`'s series, which [budget] keeps, the budget of the whole call ([dev.kestrel.eval.Cli]). It needs of an AVD
+         * what the tasks that the call names need, on any device: its `--tasks`, its folder's when it resumes one, else its
+         * whole suite ([Session.needs]); its folder is read once, here.
+         */
+        fun suite(environment: Environment, command: Command.Suite, budget: CreditBudget?): SeriesCommand {
+            val resumed = Resume.folder(environment, command.resume)
+            val pool = { kind: DeviceKind -> if (command.multiTurn) Catalogue.multiTurn(kind, command.live) else Catalogue.suite(kind, command.live) }
+            val names = command.tasks ?: resumed?.call?.tasks
+            val named = DeviceKind.entries.flatMap(pool).distinct().filter { names == null || it.name in names }
+            return SeriesCommand(
+                environment, SUITE, command.live, command.runs, resumed, command.recordBaseline, command.live || command.egress, command.multiTurn,
+                command.datamarking, command.customizations, budget, command.compare, needs = Session.needs(command.live, named),
+            ) { kind ->
+                val suite = pool(kind)
+                val unknown = command.tasks.orEmpty().filter { name -> suite.none { it.name == name } }
+                if (unknown.isNotEmpty()) {
+                    throw Refusal("The ${if (command.multiTurn) "multi-turn suite" else "suite"} of ${kind.label} has no task ${unknown.joinToString()}.")
+                }
+                command.tasks?.let { names -> suite.filter { it.name in names } } ?: suite
             }
-            command.tasks?.let { names -> suite.filter { it.name in names } } ?: suite
         }
 
         fun injection(environment: Environment, command: Command.Injection): SeriesCommand =
             SeriesCommand(
                 environment, INJECTION, command.live, command.runs ?: if (command.live) INJECTION_LIVE_RUNS else 1, datamarking = command.datamarking,
                 customizations = command.customizations, budget = command.creditBudget?.let(::CreditBudget),
-                needs = Session.needsWithoutOwnerData(command.live),
+                needs = Session.needs(command.live, InjectionFixtures.ALL),
             ) { kind ->
                 if (kind != DeviceKind.EMULATOR) throw Refusal("The injection fixtures run on a test AVD only.")
                 InjectionFixtures.ALL

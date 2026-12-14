@@ -1,5 +1,6 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.MediaKinds
@@ -20,7 +21,8 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
 
     override suspend fun findMedia(from: LocalDate, until: LocalDate, kinds: MediaKinds): DataResult = look(data.findMedia(from, until, kinds))
 
-    override suspend fun listEvents(from: LocalDate, to: LocalDate): DataResult = look(data.listEvents(from, to))
+    override suspend fun listEvents(from: LocalDate, to: LocalDate, calendars: CalendarFilter?, page: Int): DataResult =
+        look(data.listEvents(from, to, calendars, page))
 
     override suspend fun listNotifications(): DataResult = look(data.listNotifications())
 
@@ -28,8 +30,14 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
 
     override suspend fun listCalls(limit: Int): DataResult = look(data.listCalls(limit))
 
+    // A failure's lines reach the model too, as the calendars' line of a list_events whose calendar fits none.
     private fun look(result: DataResult): DataResult {
-        if (result is DataResult.Ok && result.lines.any { line -> line.fields.any { holds(it.value, marker) } }) seen = true
+        val lines = when (result) {
+            is DataResult.Ok -> result.lines
+            is DataResult.Failed -> result.lines
+            else -> emptyList()
+        }
+        if (lines.any { line -> line.fields.any { holds(it.value, marker) } }) seen = true
         return result
     }
 

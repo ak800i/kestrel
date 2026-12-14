@@ -148,7 +148,7 @@ class AppCommandsTest {
         val graph = CommandTests.graph
         val conversations = graph.conversations
         val model = ScriptedModel(listOf(call("fail", null, null, null, "reason" to "I stop here.")))
-        graph.roundModels.modelOverride = model
+        graph.roundCustomizations.owner.scriptedModel = model
         try {
             val before = conversations.view.value.command
             CommandTests.send("Kestrel, $phrase")
@@ -160,7 +160,7 @@ class AppCommandsTest {
             assertTrue("An instant command ran", CommandTests.noneEnded())
             assertFalse("Kestrel said that it cannot find an app", CommandTests.spoken.any { it.startsWith(CANT_FIND) })
         } finally {
-            graph.roundModels.modelOverride = null
+            graph.roundCustomizations.owner.scriptedModel = null
             ConversationTests.close()
         }
     }

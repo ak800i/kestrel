@@ -31,7 +31,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** The targets of a provider whose requests need more than the catalog, such as Copilot's (design D12). */
 fun interface ProviderTargets {
-    suspend fun target(profile: Profile, role: ModelRole, entry: ModelEntry): ModelTarget
+    suspend fun target(profile: Profile, entry: ModelEntry, listed: DiscoveredModel?): ModelTarget
 }
 
 /**
@@ -50,8 +50,9 @@ class TargetResolver(
     suspend fun resolve(profile: Profile, role: ModelRole): ModelTarget {
         val chosen = profile.model(role)
         val provider = catalog.provider(profile.providerId)
-        val entry = ModelEntries.withOwnerChoices(ModelEntries.entryFor(provider, chosen.id, models(profile.id)), chosen)
-        special[profile.providerId]?.let { return it.target(profile, role, entry) }
+        val discovered = models(profile.id)
+        val entry = ModelEntries.withOwnerChoices(ModelEntries.entryFor(provider, chosen.id, discovered), chosen)
+        special[profile.providerId]?.let { return it.target(profile, entry, discovered.firstOrNull { row -> row.id == chosen.id }) }
         return when {
             profile.localServer != null -> localServer(profile, entry)
             profile.providerId == MANTLE -> mantle(profile, entry)
@@ -203,6 +204,10 @@ data class ModelDefaults(val lightweight: String?, val versatile: String?) {
 object OfferedModels {
     private val LISTED_ONLY = setOf(SignInKind.GITHUB, SignInKind.GITHUB_TENANT, SignInKind.CHATGPT_PLAN, SignInKind.XAI)
 
+    /** A loaded but empty Copilot list offers nothing. A null list is still loading. */
+    fun unavailable(providerId: String, modelId: String, rows: List<ModelEntry>?): Boolean =
+        rows != null && (rows.isNotEmpty() || providerId == CatalogLoader.COPILOT) && rows.none { it.id == modelId }
+
     /**
      * The rows that a profile of [providerId] with [choiceId] offers: for the sign-ins whose list is the account's own
      * (Copilot, the ChatGPT plan and xAI's sign-in) only the listed rows, each with the catalog's price, capabilities and
@@ -222,7 +227,11 @@ object OfferedModels {
      * rows have them; else the first row for both.
      */
     fun defaults(catalog: Catalog, providerId: String, rows: List<ModelEntry>): ModelDefaults {
-        val first = rows.firstOrNull()?.id ?: return ModelDefaults(null, null)
+        if (rows.isEmpty()) {
+            if (providerId == CatalogLoader.COPILOT) throw ProviderException(ProviderError.ModelUnavailable)
+            return ModelDefaults(null, null)
+        }
+        val first = rows.first().id
         val provider = catalog.provider(providerId)
         val copilot = catalog.overrides.copilot
         val light = if (providerId == CatalogLoader.COPILOT) byName(copilot.lightweight, rows) else rows.firstOrNull { it.id == provider?.utilityModel }?.id

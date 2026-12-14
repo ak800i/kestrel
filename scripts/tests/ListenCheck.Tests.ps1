@@ -10,7 +10,7 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\Watchdog.ps1"
     $tokens = $null
     $errors = $null
-    $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\listen-check.ps1", [ref]$tokens, [ref]$errors)
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../listen-check.ps1'), [ref]$tokens, [ref]$errors)
     $helpers = @('Wait-Reboot', 'Invoke-RebootCheck', 'Format-EnginesLoaded')
     $functions = $tree.FindAll({
             param($node)
@@ -118,7 +118,7 @@ Describe 'The helpers of listen-check.ps1''s -Only and of its start and memory c
         . "$PSScriptRoot\..\lib\Session.ps1"
         $checkTokens = $null
         $checkErrors = $null
-        $checkTree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\listen-check.ps1", [ref]$checkTokens, [ref]$checkErrors)
+        $checkTree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../listen-check.ps1'), [ref]$checkTokens, [ref]$checkErrors)
         $checkHelpers = @('Get-ListenChecks', 'Get-StartTimes', 'Get-Median', 'ConvertFrom-MemoryAnswer', 'Format-StartLine', 'Format-MemoryLine',
             'Get-MeasuredProcessProblem')
         $found = $checkTree.FindAll({
@@ -241,7 +241,7 @@ Describe 'The crashes of listen-check.ps1''s checks, and the restores of the sta
     BeforeAll {
         $crashTokens = $null
         $crashErrors = $null
-        $crashTree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\listen-check.ps1", [ref]$crashTokens, [ref]$crashErrors)
+        $crashTree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../listen-check.ps1'), [ref]$crashTokens, [ref]$crashErrors)
         $crashHelpers = @('Wait-CrashAllowed', 'Restart-KestrelProcess', 'Register-ProcessRestores', 'Test-Wanted')
         $crashFound = $crashTree.FindAll({
                 param($node)

@@ -20,6 +20,8 @@ data class DiscoveredModel(
     val tools: Boolean? = null,
     val streaming: Boolean? = null,
     val style: RequestStyle? = null,
+    /** The exact supported endpoint of a Copilot row. Lists saved before this field need a new catalogue lookup. */
+    val copilotPath: String? = null,
 ) {
     override fun toString(): String =
         "DiscoveredModel(idLength=${id.length}, input=$input, reasoning=$reasoning, tools=$tools, style=$style)"

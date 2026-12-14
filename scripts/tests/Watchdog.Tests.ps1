@@ -7,6 +7,13 @@
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
 param()
 
+BeforeDiscovery {
+    . "$PSScriptRoot/WindowsNative.ps1"
+    $WindowsConsole = Get-WindowsNativeSkip -Reason Console
+    $WindowsJobObject = Get-WindowsNativeSkip -Reason JobObject
+    $WindowsWmi = Get-WindowsNativeSkip -Reason Wmi
+}
+
 BeforeAll {
     . "$PSScriptRoot\..\lib\Kestrel.ps1"
     . "$PSScriptRoot\..\lib\FileTime.ps1"
@@ -99,7 +106,22 @@ exit 5
     # drive, as the watched runs' cmd.exe (their log) and the waiting run's child do, or whose encoded command does, as
     # the PowerShell of a watched run (scripts\lib\WatchedRun.ps1) does.
     function Get-LeftProcess([datetime]$Since) {
-        foreach ($process in @(Get-CimInstance Win32_Process)) {
+        $processes = if (Test-KestrelWindows) {
+            @(Get-CimInstance Win32_Process)
+        } else {
+            foreach ($candidate in Get-Process) {
+                if ($candidate.Id -eq $PID -or $candidate.StartTime -lt $Since) { continue }
+                try {
+                    $line = [IO.File]::ReadAllText("/proc/$($candidate.Id)/cmdline").Replace([char]0, ' ')
+                } catch [IO.FileNotFoundException] {
+                    continue
+                } catch [IO.DirectoryNotFoundException] {
+                    continue
+                }
+                [pscustomobject]@{ ProcessId = $candidate.Id; Name = $candidate.ProcessName; CreationDate = $candidate.StartTime; CommandLine = $line }
+            }
+        }
+        foreach ($process in $processes) {
             if ($process.CreationDate -lt $Since -or $process.ProcessId -eq $PID) { continue }
             $line = "$($process.CommandLine)"
             if ($line -match '-EncodedCommand\s+(\S+)') {
@@ -114,9 +136,21 @@ exit 5
     # of its tests.
     function Start-TestRecord { [pscustomobject]@{ Since = (Get-Date).AddSeconds(-2); Jobs = @(Get-Job).Count } }
     function Assert-NothingLeft($Record) {
-        $left = @(Get-LeftProcess -Since $Record.Since)
-        foreach ($process in $left) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
-        foreach ($process in $left) { Wait-Process -Id $process.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
+        $left = @(foreach ($row in Get-LeftProcess -Since $Record.Since) {
+                try { $process = [Diagnostics.Process]::GetProcessById($row.ProcessId) } catch [ArgumentException] { continue }
+                try {
+                    if ($process.HasExited) { continue }
+                    # Win32_Process timestamps have microsecond precision. A reused PID is not the test's child.
+                    if ([math]::Abs(($process.StartTime.ToUniversalTime() - $row.CreationDate.ToUniversalTime()).Ticks) -ge 10) { continue }
+                    $null = $process.Handle
+                    if ($process.HasExited) { continue }
+                    $row
+                    $process.Kill()
+                    if (-not $process.WaitForExit(10000)) { throw "A confirmed test process ($($row.ProcessId)) did not exit." }
+                } catch [InvalidOperationException] {
+                    if (-not $process.HasExited) { throw }
+                } finally { $process.Dispose() }
+            })
         @(Get-Job).Count | Should -Be $Record.Jobs -Because 'a test must not leave a job behind'
         @($left | ForEach-Object { "$($_.Name) ($($_.ProcessId))" }) | Should -BeNullOrEmpty -Because 'a test must not leave a process behind'
     }
@@ -273,6 +307,31 @@ exit 0
 }
 
 
+Describe 'The watchdog test process boundary' {
+    It 'does not report a process which disappeared after the process-table snapshot' {
+        $record = Start-TestRecord
+        Mock Get-LeftProcess { [pscustomobject]@{ ProcessId = [int]::MaxValue; Name = 'departed'; CreationDate = $record.Since } }
+        Assert-NothingLeft $record
+    }
+
+    It 'still reports and stops a confirmed live test process' {
+        $record = Start-TestRecord
+        $child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 90' -PassThru
+        try {
+            $started = $child.StartTime.AddMinutes(-1)
+            Mock Get-LeftProcess { [pscustomobject]@{ ProcessId = $child.Id; Name = 'live-test-child'; CreationDate = $started } }
+            Assert-NothingLeft $record
+            $child.HasExited | Should -BeFalse
+            $started = $child.StartTime
+            { Assert-NothingLeft $record } | Should -Throw '*live-test-child*'
+            $child.HasExited | Should -BeTrue
+        } finally {
+            if (-not $child.HasExited) { $child.Kill(); $child.WaitForExit() }
+            $child.Dispose()
+        }
+    }
+}
+
 Describe 'Get-WatchInterval' {
     BeforeEach { $testRecord = Start-TestRecord }
     AfterEach { Assert-NothingLeft $testRecord }
@@ -402,7 +461,7 @@ Describe 'The notices' {
         $env:KESTREL_WATCH_LOG = $log
         $during = [System.Collections.Generic.List[object]]::new()
         Mock Get-ConsoleLine { foreach ($notice in Read-WatchNotices "$log.watch") { $during.Add($notice) }; [System.Threading.Tasks.Task]::FromResult('y') }
-        Mock Write-Host { }
+        Mock Write-OwnerConsole { }
 
         Read-OwnerAnswer 'Type 4711 when the phone shows it' | Should -Be 'y'
 
@@ -412,7 +471,7 @@ Describe 'The notices' {
         @(Read-WatchNotices "$log.watch").Count | Should -Be 0
     }
 
-    It 'show the owner''s text on the console only once the watchdog has shown the run''s earlier output, or after the time limit' {
+    It 'show the owner''s text on the Windows console only once the watchdog has shown the run''s earlier output, or after the time limit' @WindowsConsole {
         $log = Join-Path $TestDrive 'shown.log'
         New-Item -ItemType Directory -Path "$log.watch" -Force | Out-Null
         [IO.File]::WriteAllText($log, 'x' * 100)
@@ -463,7 +522,7 @@ Describe 'The probes' {
         Test-ThreadsSuspended (Get-ThreadStateCounts @()) | Should -BeFalse
     }
 
-    It 'read the TCP listeners and the table of processes with a time limit' {
+    It 'read Windows TCP listeners and processes with a time limit' @WindowsWmi {
         Mock Get-CimInstance { }
         $null = Read-WatchEmulator -Serial 'emulator-5554'
         $null = Get-WatchRunTree ([pscustomobject]@{ Process = [pscustomobject]@{ Id = 1 } })
@@ -477,7 +536,7 @@ Describe 'The watched run''s command' {
     BeforeEach { $testRecord = Start-TestRecord }
     AfterEach { Assert-NothingLeft $testRecord }
 
-    It 'gives the script its parameters as they were bound, and the process the script''s exit code' {
+    It 'gives the Windows job its parameters as they were bound, and the process the script''s exit code' @WindowsJobObject {
         $echo = New-RunScript @'
 param([string]$Text, [string[]]$List, [switch]$On, [switch]$Off, [int]$Number, [double]$Fraction, [string]$Empty, [string]$Out)
 [IO.File]::WriteAllText($Out, (ConvertTo-Json -Compress -InputObject @{ Text = $Text; List = $List; On = [bool]$On; Off = [bool]$Off; Number = $Number; Fraction = $Fraction; Empty = $Empty; Count = $PSBoundParameters.Count }))
@@ -585,7 +644,7 @@ Describe 'Stop-WatchedRun' {
         $stop.Ended | Should -Be @('adb.exe (4242)')
     }
 }
-Describe 'Watch-Run' {
+Describe 'Watch-Run (Windows job objects)' @WindowsJobObject {
     BeforeEach {
         $testRecord = Start-TestRecord
         $savedAlert = $env:KESTREL_ALERT_DIR

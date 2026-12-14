@@ -2,6 +2,8 @@ package dev.kestrel.agent.tools
 
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.TableEntry
+import dev.kestrel.agent.port.CalendarFilter
+import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Direction
@@ -130,8 +132,17 @@ object ActionMapper {
     /**
      * Runs a data tool, or returns null for a call that is none. `share_media` needs [sharePackage], the package that the
      * loop resolved from the app's name, and `delete_contact` [contactRef], the handle of the found contact that it names.
+     * [shown] gives a result line's values as the request would show them, which `list_events`' `calendar` is matched
+     * against ([CalendarPick]).
      */
-    suspend fun runData(call: AgentCall, port: DataPort, today: LocalDate, sharePackage: String? = null, contactRef: String? = null): DataResult? = when (call) {
+    suspend fun runData(
+        call: AgentCall,
+        port: DataPort,
+        today: LocalDate,
+        shown: (DataLine) -> List<String>,
+        sharePackage: String? = null,
+        contactRef: String? = null,
+    ): DataResult? = when (call) {
         is AgentCall.AddContact -> port.addContact(call.name, call.number)
         is AgentCall.DeleteContact -> contactRef?.let { port.deleteContact(it) } ?: DataResult.Failed(FIND_FIRST)
         is AgentCall.FindContact -> port.findContact(call.name)
@@ -144,7 +155,7 @@ object ActionMapper {
         is AgentCall.ListEvents -> {
             val from = Dates.day(call.from, today)
             val to = Dates.day(call.to, today)
-            if (from == null || to == null) DataResult.Failed(BAD_DATE) else port.listEvents(from, to)
+            if (from == null || to == null) DataResult.Failed(BAD_DATE) else listEvents(call, from, to, port, shown)
         }
         is AgentCall.CreateEvent -> {
             val start = Dates.dateTime(call.start)
@@ -163,6 +174,13 @@ object ActionMapper {
     }
 
     private const val BAD_DATE = "The date is not valid."
+
+    // list_events with a calendar: the port matches the name against the calendars' line of its own read, as the request
+    // showed it; a calendar that fits none fails with that line, which tells the model the names it can use.
+    private suspend fun listEvents(call: AgentCall.ListEvents, from: LocalDate, to: LocalDate, port: DataPort, shown: (DataLine) -> List<String>): DataResult {
+        val filter = call.calendar?.let { asked -> CalendarFilter { found -> CalendarPick.ids(asked, found, shown) } }
+        return port.listEvents(from, to, filter, call.page)
+    }
 
     /** The sentence of a `delete_contact` without an earlier `find_contact` (design D19 of sub-project 6). */
     const val FIND_FIRST = "Call find_contact first."

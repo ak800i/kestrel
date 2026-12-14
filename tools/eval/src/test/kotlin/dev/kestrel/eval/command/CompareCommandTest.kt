@@ -250,6 +250,12 @@ class CompareCommandTest {
         )
         assertThrows(UsageError::class.java) { Arguments.parse(listOf("suite", "--device", "emulator-5554", "--record-baseline")) }
         assertThrows(UsageError::class.java) { Arguments.parse(listOf("suite", "--device", "emulator-5554", "--live", "--record-baseline", "--tasks", "dnd")) }
+        // Plan 9A, Task 1: with --multi-turn, --tasks records only the named tasks' entries.
+        assertEquals(
+            Command.Suite("emulator-5554", live = true, tasks = listOf("meetings-alarms"), recordBaseline = true, multiTurn = true),
+            Arguments.parse(listOf("suite", "--device", "emulator-5554", "--live", "--multi-turn", "--tasks", "meetings-alarms", "--record-baseline")),
+        )
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("suite", "--device", "emulator-5554", "--multi-turn", "--tasks", "meetings-alarms", "--record-baseline")) }
         assertThrows(UsageError::class.java) { Arguments.parse(listOf("suite", "--device", "emulator-5554", "--compare")) }
         // D10's baseline and judgement are of 3 runs per task.
         assertThrows(UsageError::class.java) { Arguments.parse(listOf("suite", "--device", "emulator-5554", "--live", "--runs", "1", "--record-baseline")) }
@@ -275,6 +281,86 @@ class CompareCommandTest {
         Baseline.read(file).with("kestrel-api37", BaselinePart("b".repeat(40), "m1", multiTurn.associateWith { BaselineTask(3, 3) }), multiTurn = true).write(file)
         assertEquals(Cli.EXIT_PASSED, fake.cli("compare", folder))
         assertTrue(fake.output.contains("compare=kestrel-api37-multi-turn result=pass rate=100.0 baseline=100.0 tasks=2"))
+    }
+
+    // Behaviour 5 of plan 9A, Task 1: a multi-turn task that the device's multi-turn part does not hold is judged by 3 of 3
+    // alone, and the others against the part as before; once the part holds its entry, it is judged as the others.
+    @Test
+    fun aMultiTurnTaskWithoutAnEntryIsJudgedAloneAndWithOneAsTheOthers() {
+        val file = fake.root.resolve("eval").resolve("baseline.json")
+        val recorded = listOf("followup-settings", "quiet-time-ends")
+        Baseline().with("kestrel-api37", BaselinePart("b".repeat(40), "m1", recorded.associateWith { BaselineTask(3, 3) }), multiTurn = true).write(file)
+        val tasks = recorded + "meetings-alarms"
+        val failing = folder("kestrel-api37-multi-turn-20261124-100000", report("kestrel-api37", "m1", mapOf("meetings-alarms" to 2), tasks = tasks).copy(multiTurn = true))
+        val passing = folder("kestrel-api37-multi-turn-20261124-110000", report("kestrel-api37", "m1", tasks = tasks).copy(multiTurn = true))
+
+        var from = fake.output.length
+        assertEquals(Cli.EXIT_FAILED, fake.cli("compare", failing))
+        assertEquals(
+            listOf("compare=kestrel-api37-multi-turn result=pass rate=100.0 baseline=100.0 tasks=2", "compare=kestrel-api37-multi-turn no-baseline=meetings-alarms result=fail"),
+            fake.output.substring(from).lines().filter { it.startsWith("compare=") },
+        )
+        assertEquals(mapOf("meetings-alarms" to false), CompareRecord.read(Path.of(failing))!!.final.noBaseline)
+        from = fake.output.length
+        assertEquals(Cli.EXIT_PASSED, fake.cli("compare", passing))
+        assertTrue(fake.output, fake.output.substring(from).lines().contains("compare=kestrel-api37-multi-turn no-baseline=meetings-alarms result=pass"))
+
+        val entry = BaselinePart("e".repeat(40), "m1", mapOf("meetings-alarms" to BaselineTask(3, 3)), datamarking = false)
+        Baseline.read(file).withTasks("kestrel-api37", entry, multiTurn = true).write(file)
+        from = fake.output.length
+        assertEquals(Cli.EXIT_FAILED, fake.cli("compare", failing))
+        assertEquals(
+            listOf("compare=kestrel-api37-multi-turn result=fail rate=88.9 baseline=100.0 tasks=3", "compare=kestrel-api37-multi-turn fell=meetings-alarms"),
+            fake.output.substring(from).lines().filter { it.startsWith("compare=") },
+        )
+    }
+
+    // Plan 9A, Task 1: the model is checked per task, against an entry's own model where it has one.
+    @Test
+    fun theModelIsCheckedPerTaskAgainstAnEntrysOwnModel() {
+        val file = fake.root.resolve("eval").resolve("baseline.json")
+        val recorded = listOf("followup-settings", "quiet-time-ends")
+        Baseline().with("kestrel-api37", BaselinePart("b".repeat(40), "m1", recorded.associateWith { BaselineTask(3, 3) }), multiTurn = true)
+            .withTasks("kestrel-api37", BaselinePart("e".repeat(40), "m2", mapOf("meetings-alarms" to BaselineTask(3, 3))), multiTurn = true).write(file)
+        val all = folder("kestrel-api37-multi-turn-20261124-100000", report("kestrel-api37", "m1", tasks = recorded + "meetings-alarms").copy(multiTurn = true))
+        val old = folder("kestrel-api37-multi-turn-20261124-110000", report("kestrel-api37", "m1", tasks = recorded).copy(multiTurn = true))
+        val new = folder("kestrel-api37-multi-turn-20261124-120000", report("kestrel-api37", "m2", tasks = listOf("meetings-alarms")).copy(multiTurn = true))
+
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("compare", all))
+        assertTrue(
+            fake.output,
+            fake.output.contains(
+                "kestrel-api37's results used the model m1, and the entry of meetings-alarms in its baseline multi-turn part m2; record a new one with " +
+                    "scripts\\eval.ps1 suite --device <serial> --live --multi-turn --tasks meetings-alarms --record-baseline.",
+            ),
+        )
+        assertEquals(Cli.EXIT_PASSED, fake.cli("compare", old))
+        assertEquals(Cli.EXIT_PASSED, fake.cli("compare", new))
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("compare", folder("kestrel-api37-multi-turn-20261124-130000", report("kestrel-api37", "m2", tasks = recorded).copy(multiTurn = true))))
+        assertTrue(fake.output.contains("kestrel-api37's results used the model m2, and its baseline multi-turn part m1;"))
+    }
+
+    // Behaviour 6 of plan 9A, Task 1: a live multi-turn series of --tasks with --record-baseline adds or replaces only those
+    // tasks' entries in the device's multi-turn part, with the series' commit and model, and leaves the rest as it was.
+    @Test
+    fun recordBaselineOfMultiTurnTasksReplacesOnlyTheirEntries() {
+        fellMultiTurn()
+        val file = fake.root.resolve("eval").resolve("baseline.json")
+        val suitePart = BaselinePart("a".repeat(40), "m0", mapOf("dark-mode" to BaselineTask(3, 3)))
+        Baseline.read(file).with("kestrel-api37", suitePart).write(file)
+        val before = Baseline.read(file).multiTurn.getValue("kestrel-api37")
+
+        assertEquals(Cli.EXIT_PASSED, fake.cli("suite", "--device", "emulator-5554", "--live", "--multi-turn", "--tasks", "quiet-time-ends", "--record-baseline"))
+
+        val after = Baseline.read(file)
+        val part = after.multiTurn.getValue("kestrel-api37")
+        assertEquals(BaselineTask(3, 3, FakeEnvironment.COMMIT, "scripted"), part.tasks["quiet-time-ends"])
+        assertEquals(before.copy(tasks = before.tasks + ("quiet-time-ends" to part.tasks.getValue("quiet-time-ends"))), part)
+        assertEquals(mapOf("kestrel-api37" to suitePart), after.devices)
+        assertTrue(
+            fake.output,
+            fake.output.contains("eval\\baseline.json now holds the entries of quiet-time-ends in the multi-turn part of kestrel-api37, commit ${FakeEnvironment.COMMIT}, model scripted."),
+        )
     }
 
     /**

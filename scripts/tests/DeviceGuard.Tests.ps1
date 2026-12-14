@@ -83,8 +83,11 @@ Describe 'Get-GradleArgumentKinds' {
         @{ Name = 'a task that --exclude-task excludes'; Arguments = @('check', '--exclude-task', 'installDebug'); Kinds = @('Build', 'Option', 'ExcludedTask') }
         @{ Name = 'a task attached to -x'; Arguments = @('check', '-xconnectedCheck', '-x=installDebug'); Kinds = @('Build', 'Option', 'Option') }
         @{ Name = 'values of -p, -P and -D'; Arguments = @('-p', 'device-folder', '-P', 'name=value', '-D', 'device.name=x', 'check'); Kinds = @('Option', 'Value', 'Option', 'Value', 'Option', 'Value', 'Build') }
-        @{ Name = 'a long option after one dash'; Arguments = @('-console', 'plain', 'check'); Kinds = @('Option', 'Value', 'Build') }
-        @{ Name = 'a device task after an option''s value'; Arguments = @('--warning-mode', 'all', 'installDebug', '--console=plain', 'cDAT'); Kinds = @('Option', 'Value', 'Device', 'Option', 'Device') }
+        @{ Name = 'a long option after one dash'; Arguments = @('-console', 'plain', 'check'); Kinds = @('Console', 'Value', 'Build') }
+        @{ Name = 'a device task after an option''s value'; Arguments = @('--warning-mode', 'all', 'installDebug', '--console=plain', 'cDAT'); Kinds = @('Option', 'Value', 'Device', 'Console', 'Device') }
+        @{ Name = 'the console option, with its value attached or after it'; Arguments = @('--console=rich', '--console', 'plain', 'check'); Kinds = @('Console', 'Console', 'Value', 'Build') }
+        @{ Name = 'a console option after --, where it is no option of Gradle''s'; Arguments = @('--', 'check', '--console=plain'); Kinds = @('Option', 'Build', 'Option') }
+        @{ Name = 'options that only look like the console option'; Arguments = @('--console-unicode=verbose', '-Pconsole=plain', '-console=plain', 'check'); Kinds = @('Option', 'Option', 'Option', 'Build') }
         @{ Name = 'a device task after an option that takes no value'; Arguments = @('--rerun-tasks', 'installDebug', '-qs', 'uA'); Kinds = @('Option', 'Device', 'Option', 'Device') }
         @{ Name = 'a device task after an option that Gradle does not know'; Arguments = @('--unknown', 'installDebug'); Kinds = @('Option', 'Device') }
         @{ Name = 'a device task after -x when -x follows --, where it is no option of Gradle''s'; Arguments = @('--', 'check', '-x', 'installDebug'); Kinds = @('Option', 'Build', 'Option', 'Device') }
@@ -95,6 +98,27 @@ Describe 'Get-GradleArgumentKinds' {
         $parsed = @(Get-GradleArgumentKinds -Arguments $Arguments)
         $parsed.Argument | Should -BeExactly $Arguments
         $parsed.Kind | Should -BeExactly $Kinds
+    }
+}
+
+Describe 'Assert-NoGradleConsoleArgument' {
+    # CI's build job, 2026-12-12: the workflow gave gradle.ps1 --console=plain, which it passes itself, and Gradle refuses a
+    # second --console option, even an identical one, with its usage text.
+    It 'refuses the console option as Gradle reads it, <Name>, and names it' -ForEach @(
+        @{ Name = 'with its value attached'; Arguments = @('check', '--console=plain'); Refused = '--console=plain' }
+        @{ Name = 'with another mode'; Arguments = @('--console=rich', 'check'); Refused = '--console=rich' }
+        @{ Name = 'with its value after it'; Arguments = @('check', '--console', 'plain'); Refused = '--console' }
+        @{ Name = 'after one dash'; Arguments = @('-console', 'plain', 'check'); Refused = '-console' }
+    ) {
+        $thrown = { Assert-NoGradleConsoleArgument -Arguments $Arguments } | Should -Throw -PassThru
+        $thrown.Exception.Message | Should -BeExactly ("Refusing the Gradle argument '$Refused'. The scripts set Gradle's console mode themselves, and " +
+            'Gradle refuses a second --console option, even an identical one. Leave it out.')
+    }
+
+    It 'accepts every other argument, also those that only look like the console option' {
+        { Assert-NoGradleConsoleArgument -Arguments @('check', '--info', '--console-unicode=verbose', '-Dorg.gradle.console=plain', '-Pconsole=plain', '--', '--console=plain') } |
+            Should -Not -Throw
+        { Assert-NoGradleConsoleArgument -Arguments @() } | Should -Not -Throw
     }
 }
 
@@ -112,7 +136,7 @@ Describe 'Get-ConnectedTestArguments' {
 
         $arguments = @(':core:privacy:connectedDebugAndroidTest', ':app:connectedDebugAndroidTest', 'connectedCheck',
             '-Pandroid.testInstrumentationRunnerArguments.class=dev.kestrel.app.InstallTest,dev.kestrel.app.X#y', '-x', ':core:voice:connectedDebugAndroidTest',
-            '--exclude-task', 'lint', '--info', '--quiet', '-q', '--stacktrace', '--console=plain', '--offline', '--continue', '--rerun-tasks',
+            '--exclude-task', 'lint', '--info', '--quiet', '-q', '--stacktrace', '--offline', '--continue', '--rerun-tasks',
             '--no-configuration-cache')
         Get-ConnectedTestArguments -Arguments $arguments | Should -BeExactly ($arguments + $keep)
     }
@@ -153,6 +177,13 @@ Describe 'Get-ConnectedTestArguments' {
     It 'refuses Gradle''s --serial option' {
         { Get-ConnectedTestArguments -Arguments @(':app:connectedDebugAndroidTest', '--serial=emulator-5556') } |
             Should -Throw -ExpectedMessage "Refusing the Gradle argument '--serial=emulator-5556'. Choose the device with -Serial."
+    }
+
+    # The flags of this list once held --console=plain; the scripts' one way to Gradle has set it itself since then.
+    It 'refuses the console option, which the scripts set themselves: <_>' -ForEach @('--console=plain', '--console=rich') {
+        $thrown = { Get-ConnectedTestArguments -Arguments @(':app:connectedDebugAndroidTest', $_) } | Should -Throw -PassThru
+        $thrown.Exception.Message | Should -BeExactly ("Refusing the Gradle argument '$_'. The scripts set Gradle's console mode themselves, and " +
+            'Gradle refuses a second --console option, even an identical one. Leave it out.')
     }
 }
 

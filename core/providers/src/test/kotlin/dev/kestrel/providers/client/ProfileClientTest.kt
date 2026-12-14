@@ -113,6 +113,23 @@ class ProfileClientTest {
         assertEquals(1_500L, spent.single().third)
     }
 
+    @Test
+    fun onlyAModelSpecificCopilotRefusalMarksTheModelUnavailableForThisClient() = runTest {
+        val copilot = profile("github-copilot", "github-copilot", AuthMethod.DEVICE_CODE)
+        val target = target().copy(providerId = copilot.providerId)
+        val notFound = ProviderError.BadRequest(404, null)
+        val transport = adapter(
+            { throw ProviderException(notFound) },
+            { throw ProviderException(ProviderError.BadRequest(400, "model_not_supported")) },
+            { answer },
+        )
+        val client = client(copilot, transport, target = target)
+        assertEquals(notFound, errorOf { client.complete(ModelRole.LIGHTWEIGHT, request) })
+        repeat(2) { assertEquals(ProviderError.ModelUnavailable, errorOf { client.complete(ModelRole.LIGHTWEIGHT, request) }) }
+        assertEquals(2, calls.size)
+        assertEquals(answer, client(copilot, transport, target = target).complete(ModelRole.LIGHTWEIGHT, request).response)
+    }
+
     // Spec 22.2.6; plan 8B: a client whose roles hold another of the profile's models sends every request to that model
     // and prices it as that model, while the stored profile's roles stay as they are.
     @Test

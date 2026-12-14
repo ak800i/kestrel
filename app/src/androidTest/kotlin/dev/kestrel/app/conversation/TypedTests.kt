@@ -71,7 +71,7 @@ internal object TypedTests {
         endGoal()
         closeConversation()
         if (pastBefore == null) pastBefore = conversationIds()
-        graph.roundModels.modelOverride = model
+        graph.roundCustomizations.owner.scriptedModel = model
     }
 
     /** Ends what a test left open, puts back the model and the conversation's timers, and deletes the tests' conversations. */
@@ -80,7 +80,7 @@ internal object TypedTests {
             endGoal()
             closeConversation()
         } finally {
-            graph.roundModels.modelOverride = null
+            graph.roundCustomizations.owner.scriptedModel = null
             graph.conversationTimers = TimerSource.REAL
             heldTimers?.release()
             heldTimers = null

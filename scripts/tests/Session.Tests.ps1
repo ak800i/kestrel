@@ -566,6 +566,7 @@ Describe 'The owner''s settings and the test PIN' {
         BeforeAll {
             . "$PSScriptRoot\..\lib\Kestrel.ps1"
             . "$PSScriptRoot\..\lib\Oracle.ps1"
+            . "$PSScriptRoot/ScriptLibrary.ps1"
             # A phone that Assert-TestDevice accepted, without asking a device.
             $KestrelTestDevices['R58N'] = [pscustomobject]@{ Property = 'ro.product.model'; Pattern = 'SM-A715F*' }
             # A fake adb that fails and repeats its whole command, its arguments and its standard input, in its error and its
@@ -573,7 +574,7 @@ Describe 'The owner''s settings and the test PIN' {
             $fake = Join-Path $TestDrive 'failing-adb.ps1'
             Set-Content -LiteralPath $fake -Value '$text = [Console]::In.ReadToEnd(); [Console]::Error.WriteLine("error: closed while running: $($args -join '' '') $text"); [Console]::Out.WriteLine($text); exit 1'
             $fakeAdb = Join-Path $TestDrive 'failing-adb.cmd'
-            Set-Content -LiteralPath $fakeAdb -Value "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File ""$fake"" %*`r`nexit /b %ERRORLEVEL%"
+            New-TestScriptLauncher -Path $fakeAdb -Script $fake
             # The owner's configuration with the test PIN.
             $config = Join-Path $TestDrive 'pin-config.json'
             Set-Content -LiteralPath $config -Value '{"pin": "2468"}'
@@ -675,7 +676,7 @@ Describe 'The owner''s settings and the test PIN' {
                 '$head = -join @($bytes | Select-Object -First 3 | ForEach-Object { $_.ToString(''x2'') }); $text = (New-Object Text.UTF8Encoding $false).GetString($bytes); ' +
                 'Set-Content -LiteralPath $env:KESTREL_FAKE_ADB_LOG -Value (($args -join '' '') + "`n" + $head + "`n" + $text); "kestrel-pin-sent"; exit 0')
             $echoAdb = Join-Path $TestDrive 'echo-adb.cmd'
-            Set-Content -LiteralPath $echoAdb -Value "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File ""$(Join-Path $TestDrive 'echo-adb.ps1')"" %*`r`nexit /b %ERRORLEVEL%"
+            New-TestScriptLauncher -Path $echoAdb -Script (Join-Path $TestDrive 'echo-adb.ps1')
             $log = Join-Path $TestDrive 'echo-adb.log'
             $env:KESTREL_FAKE_ADB_LOG = $log
             Mock Get-Adb { $echoAdb }

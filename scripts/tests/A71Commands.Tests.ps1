@@ -12,7 +12,7 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\Corpus.ps1"
     $tokens = $null
     $errors = $null
-    $tree = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\a71-commands.ps1", [ref]$tokens, [ref]$errors)
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../a71-commands.ps1'), [ref]$tokens, [ref]$errors)
     $helpers = @('Get-SessionSteps', 'Test-SimAbsent', 'Get-UserSummary', 'Test-SecureFolder', 'Get-NewScreenshotIds', 'Get-Percentile',
         'Get-GridCells', 'ConvertFrom-Magnification', 'Get-VolumeRange', 'Select-InstalledApp', 'New-AirTotals', 'Add-AirResult',
         'Format-AirTotals', 'Request-OwnerItem', 'Complete-Restore', 'Invoke-Restore', 'Get-PassClip', 'Add-PassCount', 'Test-Command',
@@ -124,12 +124,12 @@ Describe 'The helpers of the A71 session of the instant commands' {
     Context 'A check on the text pass and on the air pass' {
         BeforeEach {
             $DryRun = $false
-            $generated = 'C:\corpus\generated'
+            $generated = Join-Path $TestDrive 'generated'
             $clipTexts = @{ c004 = 'Go home.' }
             $passCounts = [ordered]@{}
             $play = { }
             # The clips of the air pass exist.
-            Mock Test-Path { $true } -ParameterFilter { $LiteralPath -like 'C:\corpus\generated\*' }
+            Mock Test-Path { $true } -ParameterFilter { $LiteralPath.StartsWith($generated) }
             Mock Add-Result { }
             Mock Invoke-AutoCheck { [pscustomobject]@{ Passed = $true; Line = "$Name [x]: role=command kind=Global outcome=done check=pass" } }
         }
@@ -142,7 +142,7 @@ Describe 'The helpers of the A71 session of the instant commands' {
             Test-Command screen 'long press {label}' '' -Send { } -Verify { $true }
 
             Should -Invoke Invoke-AutoCheck -Times 1 -Exactly -ParameterFilter { $Text -eq 'go home' -and -not $Clip }
-            Should -Invoke Invoke-AutoCheck -Times 1 -Exactly -ParameterFilter { $Clip.Text -eq 'Go home.' -and $Clip.Path -eq 'C:\corpus\generated\kokoro\c004.wav' -and $Clip.Voice -eq 'kokoro' }
+            Should -Invoke Invoke-AutoCheck -Times 1 -Exactly -ParameterFilter { $Clip.Text -eq 'Go home.' -and $Clip.Path -eq (Join-Path $generated 'kokoro/c004.wav') -and $Clip.Voice -eq 'kokoro' }
             Should -Invoke Invoke-AutoCheck -Times 2 -Exactly
             Should -Invoke Add-Result -Times 2 -Exactly -ParameterFilter { $StepName -eq 'screen' }
             $passCounts['text'].Run | Should -Be 1

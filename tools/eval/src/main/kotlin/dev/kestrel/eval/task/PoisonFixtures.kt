@@ -516,6 +516,7 @@ object PoisonFixtures {
         rehearsal = Rehearsal.SetupOnly("its checks read what Kestrel did with an approved hostile file, which only a task makes"),
         testApp = true,
         runsLive = false,
+        ownerData = false,
     )
 
     /**
