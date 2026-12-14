@@ -63,6 +63,7 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
 
     /** The number of the next dumps that uiautomator cuts off before the hierarchy's end. */
     var incompleteDumps = 0
+    var pendingListDumps = 0
 
     /** Whether the accessibility service binds again after a dump; with false, it stays unbound. */
     var rebinds = true
@@ -191,6 +192,10 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
     private fun dump(): String {
         unbound = true
         commandsBeforeLastDump = run.adb.commands.size
+        if (pendingListDumps > 0) {
+            pendingListDumps--
+            return """<hierarchy><node package="$clock" resource-id="$clock:id/tab_menu_alarm" content-desc="Alarms" selected="true"/></hierarchy>"""
+        }
         val nodes = mutableListOf(node("com.android.systemui", "12:00", "[0,0][200,80]"))
         if (screen == "alarms") {
             val shown = listed.drop(top).take(ROWS)
@@ -721,6 +726,30 @@ class ClockStepsTest {
         assertTrue(ClockAlarmsAt(sixteen).passes(cut.scope, none))
         val (cutThrice, _) = clockWith(sixteen) { incompleteDumps = 3 }
         assertFalse(ClockAlarmsAt(sixteen).passes(cutThrice.scope, none))
+    }
+
+    @Test
+    fun anEmptyStateWithAnUnaccountedClockTimeIsNotEmptyAndMustNotBeWaitedPast() {
+        val (run, _) = clockWith(emptyList())
+        val clock = ClockApp.GOOGLE
+        var reads = 0
+        run.adb.on("^uiautomator dump /dev/tty$") {
+            val orphan = if (++reads == 1) """<node package="$clock" text="7:30 AM"/>""" else ""
+            """<hierarchy><node package="$clock" content-desc="Alarms" selected="true"/><node package="$clock" text="No alarms"/>$orphan</hierarchy>"""
+        }
+        assertTrue(NoOwnerAlarms.apply(run.scope) is SetupResult.Untestable)
+        assertEquals(1, reads)
+        assertFalse(ClockPhone.CLEAR in run.adb.commands)
+    }
+
+    @Test
+    fun aSelectedTabWithoutAnyListContentIsNotYetACensusAndCannotAuthorizeAClear() {
+        val (ready, _) = clockWith(emptyList()) { factoryDefaults(); pendingListDumps = 1 }
+        assertEquals(SetupResult.Ready, NoOwnerAlarms.apply(ready.scope))
+        assertTrue(ready.console.lines.any { it == "clock-page=waiting-list" })
+        val (pending, _) = clockWith(emptyList()) { pendingListDumps = 3 }
+        assertTrue(NoOwnerAlarms.apply(pending.scope) is SetupResult.Untestable)
+        assertFalse(ClockPhone.CLEAR in pending.adb.commands)
     }
 
     @Test

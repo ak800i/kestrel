@@ -30,13 +30,26 @@ internal class AlarmPage(screen: UiDump, private val clock: String) {
             }
         }
 
-    fun rows(): List<ListedAlarm>? {
-        val cards = own.filter { nodes[it].hasId("alarm_card") }.ifEmpty {
+    private val cards by lazy {
+        own.filter { nodes[it].hasId("alarm_card") }.ifEmpty {
             own.filter { CARD.containsMatchIn(words(nodes[it].description)) }
         }
-        if (cards.isEmpty()) return if (own.any { EMPTY.matches(words(nodes[it].text)) || EMPTY.matches(words(nodes[it].description)) }) emptyList() else null
-        val cardSet = cards.toSet()
-        if (own.any { TIME.matches(words(nodes[it].text)) && ancestors(it).none(cardSet::contains) }) return null
+    }
+
+    private val empty by lazy { own.any { EMPTY.matches(words(nodes[it].text)) || EMPTY.matches(words(nodes[it].description)) } }
+    private val orphanedTime by lazy {
+        own.any { i ->
+            val node = nodes[i]
+            (node.hasId("digital_clock") || node.hasId("onoff") || TIME.matches(words(node.text))) && ancestors(i).none(cards::contains)
+        }
+    }
+
+    /** A selected tab can be drawn before the data. A partial card or stray time is unreadable, not permission to wait past it. */
+    val waitingForList: Boolean get() = cards.isEmpty() && !orphanedTime && !empty
+
+    fun rows(): List<ListedAlarm>? {
+        if (orphanedTime) return null
+        if (cards.isEmpty()) return if (empty) emptyList() else null
         return cards.map { row(it) ?: return null }
     }
 
