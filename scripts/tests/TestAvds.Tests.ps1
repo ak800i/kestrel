@@ -22,6 +22,16 @@ Describe 'The registry of the test AVDs' {
         { Assert-KestrelEmulatorRevision $metadata } | Should -Not -Throw
     }
 
+    It 'registers one emulator archive with a SHA-256 for each host' {
+        foreach ($hostName in 'windows', 'linux') {
+            $archive = Get-KestrelEmulatorArchive -HostName $hostName
+            $archive.File | Should -BeExactly "emulator-$($hostName)_x64-$($TestAvdRegistry.emulator.build).zip"
+            $archive.Url | Should -BeExactly "https://dl.google.com/android/repository/$($archive.File)"
+            $archive.Sha256 | Should -Match '^[0-9a-f]{64}$'
+        }
+        { Get-KestrelEmulatorArchive -HostName 'darwin' } | Should -Throw '*darwin*'
+    }
+
     It 'uses the registered hardware for both an existing and a newly created AVD without resizing existing data' {
         . "$PSScriptRoot/ScriptLibrary.ps1"
         $root = Join-Path $TestDrive 'hardware'
@@ -155,5 +165,82 @@ Describe 'The locks of the test AVDs' {
         $expected = '.superpowers/sdd/emulator-kestrel-api37.lock or .superpowers/sdd/emulator.lock'
         Format-AvdLockNames kestrel-api37 | Should -BeExactly $expected.Replace('/', [IO.Path]::DirectorySeparatorChar)
         { Get-AvdLockPaths -AvdName zoran -Folder $folder } | Should -Throw "zoran is not a test AVD of *test-avds.json."
+    }
+}
+
+Describe 'The installation of the registered emulator' {
+    BeforeAll {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+        # An SDK whose emulator folder holds $Revision and a marker file.
+        function New-Sdk([string]$Name, [string]$Revision = '1.0.0') {
+            $sdk = Join-Path $TestDrive $Name
+            New-Item -ItemType Directory -Path (Join-Path $sdk 'emulator') | Out-Null
+            Set-Content -LiteralPath (Join-Path $sdk 'emulator/source.properties') -Value "Pkg.Revision=$Revision"
+            Set-Content -LiteralPath (Join-Path $sdk 'emulator/old.txt') -Value 'old'
+            $sdk
+        }
+
+        # An archive as Google publishes it, with a top-level emulator folder that holds $Revision.
+        function New-EmulatorArchive([string]$Name, [string]$Revision) {
+            $content = Join-Path $TestDrive "$Name-content"
+            New-Item -ItemType Directory -Path (Join-Path $content 'emulator') | Out-Null
+            Set-Content -LiteralPath (Join-Path $content 'emulator/source.properties') -Value "Pkg.Desc=Android Emulator`nPkg.Revision=$Revision"
+            Set-Content -LiteralPath (Join-Path $content 'emulator/new.txt') -Value 'new'
+            $zip = Join-Path $TestDrive "$Name.zip"
+            [IO.Compression.ZipFile]::CreateFromDirectory($content, $zip)
+            $zip
+        }
+
+        # The SDK's files and folders, relative to it, with / between names.
+        function Get-SdkState([string]$Sdk) {
+            $root = (Get-Item -LiteralPath $Sdk).FullName
+            @(Get-ChildItem -LiteralPath $root -Recurse -Force | ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') }) | Sort-Object
+        }
+
+        function Get-ArchiveSha256([string]$Zip) { (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash }
+    }
+
+    It 'refuses an archive whose SHA-256 differs before it extracts anything, and leaves the SDK unchanged' {
+        $sdk = New-Sdk 'mismatch'
+        $zip = New-EmulatorArchive 'mismatch' '37.3.10'
+        $before = Get-SdkState $sdk
+        { Install-KestrelEmulatorArchive -SdkRoot $sdk -Archive $zip -Sha256 ('0' * 64) -Revision '37.3.10' } |
+            Should -Throw '*SHA-256*'
+        Get-SdkState $sdk | Should -Be $before
+    }
+
+    It 'refuses an archive of another revision and leaves the SDK unchanged' {
+        $sdk = New-Sdk 'revision'
+        $zip = New-EmulatorArchive 'revision' '37.4.3'
+        $before = Get-SdkState $sdk
+        { Install-KestrelEmulatorArchive -SdkRoot $sdk -Archive $zip -Sha256 (Get-ArchiveSha256 $zip) -Revision '37.3.10' } |
+            Should -Throw '*37.4.3*37.3.10*'
+        Get-SdkState $sdk | Should -Be $before
+    }
+
+    It 'replaces the emulator folder and moves the previous one where asked' {
+        $sdk = New-Sdk 'replace'
+        $zip = New-EmulatorArchive 'replace' '37.3.10'
+        $previous = Join-Path $TestDrive 'replace-previous'
+        Install-KestrelEmulatorArchive -SdkRoot $sdk -Archive $zip -Sha256 (Get-ArchiveSha256 $zip) -Revision '37.3.10' -PreviousTo $previous
+        Get-SdkState $sdk | Should -Be @('emulator', 'emulator/new.txt', 'emulator/source.properties')
+        Get-EmulatorPackageRevision (Join-Path $sdk 'emulator/source.properties') | Should -BeExactly '37.3.10'
+        Get-Content -LiteralPath (Join-Path $previous 'old.txt') | Should -BeExactly 'old'
+    }
+
+    It 'installs into an SDK that has no emulator yet' {
+        $sdk = Join-Path $TestDrive 'empty'
+        New-Item -ItemType Directory -Path $sdk | Out-Null
+        $zip = New-EmulatorArchive 'empty' '37.3.10'
+        Install-KestrelEmulatorArchive -SdkRoot $sdk -Archive $zip -Sha256 (Get-ArchiveSha256 $zip) -Revision '37.3.10'
+        Get-SdkState $sdk | Should -Be @('emulator', 'emulator/new.txt', 'emulator/source.properties')
+    }
+
+    It 'downloads nothing when the SDK already has the registered revision' {
+        $sdk = New-Sdk 'current' $TestAvdRegistry.emulator.revision
+        $before = Get-SdkState $sdk
+        Install-KestrelEmulator -SdkRoot $sdk -RepositoryUrl 'https://unreachable.invalid/'
+        Get-SdkState $sdk | Should -Be $before
     }
 }

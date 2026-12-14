@@ -2,7 +2,8 @@
 # or its twin kestrel-api37b, which runs clean suites beside it (docs\testing.md, the test AVDs). It makes only the shared
 # test AVDs of scripts\lib\test-avds.json, each from the same system image, device profile and settings, and refuses any
 # other name, the disposable kestrel-release-test too, which scripts\upgrade-test.ps1 makes itself.
-# The scripts require the one emulator revision of the registry; they never replace an installed emulator.
+# It installs the registry's one emulator revision from its pinned archive when the SDK holds another or none
+# (Install-KestrelEmulator in scripts\lib\TestAvds.ps1, which refuses while an emulator runs); every emulator start checks it.
 # Other AVDs, such as zoran, are never changed. It writes the AVD's settings
 # (Get-KestrelAvdSettings in scripts\lib\Kestrel.ps1, such as its 6 CPUs) into its config.ini also when the AVD exists
 # already; a running AVD takes them at its next start. It signs nothing in: a new AVD has no Google account, and only the
@@ -37,15 +38,13 @@ $missing = @()
 if (-not (Test-Path (Get-KestrelAvdImageFolder))) { $missing += $KestrelAvdImage }
 $platform = 'platforms;' + ($KestrelAvdImage -split ';')[1]
 if (-not (Test-Path (Join-Path $env:ANDROID_HOME ($platform -replace ';', '/')))) { $missing += $platform }
-$emulatorProperties = Join-Path $env:ANDROID_HOME 'emulator\source.properties'
-if (Test-Path $emulatorProperties) { Assert-KestrelEmulatorRevision $emulatorProperties } else { $missing += 'emulator' }
 if ($missing) {
     & (Join-Path $tools (Get-HostProgramName sdkmanager '.bat')) --install @missing
     if ($LASTEXITCODE -ne 0) { throw 'sdkmanager failed' }
 } else {
-    Write-Host 'The system image, the platform and the emulator are already installed.'
+    Write-Host 'The system image and the platform are already installed.'
 }
-Assert-KestrelEmulatorRevision $emulatorProperties
+Install-KestrelEmulator -SdkRoot $env:ANDROID_HOME
 
 $avdHome = Get-AvdHome
 $avdDir = Join-Path $avdHome "$name.avd"

@@ -82,7 +82,7 @@ jobs:
           printf '\n/.superpowers/sdd/*.lock\n' >> "$payload/.git/info/exclude"
           # The installed host adapter is the only permitted tracked change. The APK embeds its original <pin> 0.
           diff -u "$adapter" "$payload/$adapter"
-      - name: Provision the registered emulator without replacing the runner's installed one
+      - name: Provision the registered emulator in a separate SDK without replacing the runner's installed one
         if: inputs.gate != 'preflight'
         shell: bash
         run: |
@@ -94,18 +94,9 @@ jobs:
             test -d "$ANDROID_HOME/$component"
             ln -s "$ANDROID_HOME/$component" "$sdk/$component"
           done
-          registry=scripts/lib/test-avds.json
-          build=$(jq -er '.emulator.build' "$registry")
-          rev=$(jq -er '.emulator.revision' "$registry")
-          if test -f "$ANDROID_HOME/emulator/source.properties" && grep -Fqx "Pkg.Revision=$rev" "$ANDROID_HOME/emulator/source.properties"; then
-            ln -s "$ANDROID_HOME/emulator" "$sdk/emulator"
-          else
-            curl --fail --location --show-error --silent "https://dl.google.com/android/repository/emulator-linux_x64-$build.zip" -o "$RUNNER_TEMP/emulator.zip"
-            sha256sum "$RUNNER_TEMP/emulator.zip" > "$RUNNER_TEMP/clean-evidence/archive.sha256"
-            printf '%s  %s\n' "$(jq -er '.emulator.linuxSha256' "$registry")" "$RUNNER_TEMP/emulator.zip" | sha256sum --check
-            unzip -q "$RUNNER_TEMP/emulator.zip" -d "$sdk"
-            rm "$RUNNER_TEMP/emulator.zip"
-          fi
+          build=$(jq -er '.emulator.build' scripts/lib/test-avds.json)
+          # The same installation as on the PC: the registered archive, its SHA-256 checked before extraction.
+          SDK="$sdk" pwsh -NoProfile -Command '. ./scripts/lib/TestAvds.ps1; Install-KestrelEmulator -SdkRoot $env:SDK' | tee "$RUNNER_TEMP/clean-evidence/emulator-install.txt"
           # The published x86_64 QEMU links libpulse even before boot, including with a headless AVD.
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libpulse0

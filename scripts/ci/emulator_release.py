@@ -52,6 +52,7 @@ if __name__ == "__main__":
     print(f"stableRevision={revision}")
     for host, (name, checksum) in sorted(archives.items()):
         print(f"{host} archive={name} publishedChecksum={checksum}")
-    name, checksum = archives["linux"]
-    with urlopen(repository + name, timeout=120) as response:
-        print(f"linuxSha256={verified_sha256(response, checksum)}")
+    # scripts/lib/test-avds.json pins each host's archive by its SHA-256.
+    for host, (name, checksum) in sorted(archives.items()):
+        with urlopen(repository + name, timeout=600) as response:
+            print(f"{host} sha256={verified_sha256(response, checksum)}")
