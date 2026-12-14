@@ -32,5 +32,9 @@ class ActEvidenceTest {
         assertTrue(evidence.line(event, input, input.id).endsWith("source=clip"))
         evidence.listening(input.id, transcript = false, hook = false, clip = false)
         assertTrue(evidence.line(event, input, input.id).endsWith("source=listening-control"))
+        evidence.listening(input.id, transcript = true, hook = false, clip = false, dispatch = "Heard", recorded = true)
+        assertTrue(evidence.line(event, input, input.id).contains("dispatch=Heard audio=yes"))
+        evidence.listening(input.id, transcript = true, hook = false, clip = false, dispatch = "CommandEnded", recorded = false)
+        assertTrue(evidence.line(event, input, input.id).contains("dispatch=CommandEnded audio=no"))
     }
 }

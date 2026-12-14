@@ -13,13 +13,14 @@ internal class ActEvidence {
         while (claimed.size > 256) claimed.remove(claimed.first())
     }
 
-    fun listening(number: Long, transcript: Boolean, hook: Boolean, clip: Boolean) {
-        sources[number] = when {
+    fun listening(number: Long, transcript: Boolean, hook: Boolean, clip: Boolean, dispatch: String = "unobserved", recorded: Boolean = false) {
+        val source = when {
             clip -> "clip"
             hook -> "hook-transcript"
             transcript -> "unclaimed-transcript"
             else -> "listening-control"
         }
+        sources[number] = "dispatch=$dispatch audio=${if (recorded) "yes" else "no"} source=$source"
         while (sources.size > 256) sources.remove(sources.keys.first())
     }
 
@@ -27,6 +28,6 @@ internal class ActEvidence {
         val claim = if (number in claimed) "released" else "unseen"
         return "unclaimed event=${event.javaClass.simpleName} channel=${input?.channel ?: "tap"} " +
             "intent=${input?.intent?.javaClass?.simpleName ?: "tap"} claim=$claim options=${if (input?.options?.isNotEmpty() == true) "yes" else "no"}" +
-            sources[number]?.let { " source=$it" }.orEmpty()
+            sources[number]?.let { " $it" }.orEmpty()
     }
 }

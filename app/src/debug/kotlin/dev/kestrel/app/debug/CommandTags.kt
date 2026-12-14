@@ -36,6 +36,7 @@ import java.util.IdentityHashMap
  */
 internal class CommandTags {
     private val actEvidence = ActEvidence()
+    private var listeningDispatch = "unobserved"
     var unclaimedEvidence: (String) -> Unit = {}
     enum class Role { PENDING, COMMAND, CONVERSE, TASK, ANSWER, CANCEL, NONE }
 
@@ -208,6 +209,7 @@ internal class CommandTags {
     /** Notes what the Orchestrator's [step] after [event], from the state [before], did for the tags and the commands. */
     @Synchronized
     fun onStep(event: Event, before: State, step: Step) {
+        listeningDispatch = event.javaClass.simpleName
         val running = if (before.work == Work.RUNNING_COMMAND) before.command else 0
         val started = step.effects.filterIsInstance<Effect.RunCommand>().lastOrNull()
         val heard = event as? Event.Heard
@@ -280,7 +282,7 @@ internal class CommandTags {
     @Synchronized
     fun input(heard: Event.Heard?, input: OwnerInput, clip: Boolean = false): OwnerInput {
         val left = heard?.let { hookConversing[it] }
-        actEvidence.listening(input.id, transcript = heard != null, hook = left != null, clip = clip)
+        actEvidence.listening(input.id, transcript = heard != null, hook = left != null, clip = clip, dispatch = listeningDispatch, recorded = (heard?.seconds ?: 0f) > 0f)
         if (clip) claimAct(input.id)
         if (left == null) return input
         claimAct(input.id)
