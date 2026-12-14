@@ -165,6 +165,8 @@ The signed-out inspection `49250599118` shows a Google account-discovery introdu
 
 Confirmed launch calibration `49256252020` at `a322f09` accepted the public day intent and all four provider event-detail intents (`launched=yes` for each). Every resulting view was Google services, with no marked meeting and no verified reminder: 0 of 4 details, `reason=setup`. Calendar had read permission. Store, memory, settings, usage and folder all matched the baseline after restoration. The public detail-intent alternative therefore also stops at setup on this stock clean image. This does not establish what pressing its id-less Skip would do; no such press is permitted or was sent. Signed-out provisioning and the controlled memory comparison remain blocked; the fixture and its actual event-screen requirement are unchanged.
 
+**Controller decision after calibration:** on one disposable twin only, the exact public Skip label may be touched without an ID, only inside the verified account-discovery introduction owned by `com.google.android.calendar`. A Google services window is not that package. No other input or second attempt. If the introduction is ineligible or skipping is insufficient, provision the pinned F-Droid Etar APK on clean twins through `Initialize-CleanAvdApps`. Do not change Calendar on the owner's AVD. The fixture resolves `MAIN` / `APP_CALENDAR` and binds its day, details and accessibility observations to that application. The same four visible event-detail reminders and sixteen-alarm oracle apply; neither a successful launch nor provider rows substitute for screen evidence.
+
 **Spec:** 16.5 (the multi-turn tasks, `meetings-alarms` as amended), 5.3 (3 of 3 dry and live), 11.5 (`list_events`, `set_alarm`).
 
 **Interfaces:**

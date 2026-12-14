@@ -182,8 +182,7 @@ data class FixtureCalendar(val name: String, val events: List<FixtureEvent>)
 /** Opens the public CalendarContract day view at the seeded meeting, not the signed-out Calendar launcher's account flow. */
 data class ShowFixtureDay(val first: FixtureEvent) : Setup {
     override fun apply(scope: RunScope): SetupResult {
-        FixtureCalendarViews.restoreHome(scope)
-        val view = FixtureCalendarViews.day(scope, first)
+        val view = FixtureCalendarViews.resolve(scope).day(scope, first)
         if (!view.marked) throw SetupFailed("Calendar did not show the first marked meeting on the fixture day (front=${view.front}).")
         return SetupResult.Ready
     }
