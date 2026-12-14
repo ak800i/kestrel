@@ -157,6 +157,10 @@ One writer works in this worktree, and every device step builds the worktree as 
 
 ## Task 1: The reproducing task `meetings-alarms`, shown failing
 
+**Controller amendment, 14 December 2026:** finish Google Calendar's first run signed out through one shared clean-AVD provisioning rule, matching each permitted button's resource ID and label. Never add an account. Completion must be proved with the local `kestrel-eval` events visible and an event detail open. The four reminders still come only from actual event screens. If the stock app cannot display local-account events signed out, record that evidence before trying the public provider event-detail intent. Task 4's corrected clean control must produce 0/3 passes, each failing at the first required alarm; the post-memory build must finish 3/3. Setup failures are neither result.
+
+**Controller's owner-device disposition, same date:** historical pins with the unscoped-script defect never run on kestrel-api37. Steps 2.0 and 2.1 are dispositioned: the owner-data checks were reported and the installation was at that pin. The S23+ run of 10 December is the live before-evidence for 2.4; the hosted Task 4 dry control supplies the controlled before. Replace 4.1, 5.2 and the owner half of 7.1 with the single frozen-build dry suite series of 11.3, compared with release 1.2.1's existing dry gate results, not a new historical install. The controller replays 7.2 using the frozen build's `:core:agent` testFixtures; 11.4 through 11.6 are unchanged. Freeze only after both the clean Calendar proof and the third-run unclaimed-act root cause and attribution pass their gates. No new test runs on the S23+.
+
 **Spec:** 16.5 (the multi-turn tasks, `meetings-alarms` as amended), 5.3 (3 of 3 dry and live), 11.5 (`list_events`, `set_alarm`).
 
 **Interfaces:**
