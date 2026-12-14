@@ -39,7 +39,7 @@ function Get-CalendarFirstRunEvidence([string]$Dump) {
     [xml]$tree = $match.Value
     $labels = @('Skip', 'Not now', 'Stay signed out', 'Use without an account', 'Continue without an account', 'Got it', 'Done', 'Next', 'Add account')
     foreach ($node in $tree.SelectNodes('//node[@package="com.google.android.calendar" or @package="com.google.android.gms"]')) {
-        $label = @($labels | Where-Object { $node.GetAttribute('text') -ceq $_ -or $node.GetAttribute('content-desc') -ceq $_ })
+        $label = @(@($node.GetAttribute('text'), $node.GetAttribute('content-desc')) | Where-Object { $labels -icontains $_ })
         if (-not $label.Count) { continue }
         $action = $node.SelectSingleNode('ancestor-or-self::node[@clickable="true"][1]')
         $id = $node.GetAttribute('resource-id')

@@ -54,7 +54,8 @@ function Invoke-CalendarDeclineProbe([switch]$ReadOnly) {
                 $call = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty' -TimeoutSeconds 15
                 if (-not $call.Completed -or $call.ExitCode) { throw 'Could not read the public account choices.' }
                 if ($Gate -ceq '9a-calendar-form' -and $call.Output -cmatch '(?s)<hierarchy\b.*?</hierarchy>') {
-                    @(Get-CalendarFirstRunEvidence $call.Output) | ConvertTo-Json | Set-Content (Join-Path $Evidence 'calendar-control-ids.json')
+                    $controls = @(Get-CalendarFirstRunEvidence $call.Output)
+                    ConvertTo-Json -InputObject $controls | Set-Content (Join-Path $Evidence 'calendar-control-ids.json')
                 }
                 $call.Output
             } { Get-CleanCalendarFront @(Invoke-SettingsCommand -Serial $serial -Command 'dumpsys activity activities') } (Get-Date).AddSeconds(30)
