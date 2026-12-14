@@ -59,6 +59,7 @@ import kotlinx.serialization.json.put
  * texts, when it is made (an [InvalidScript] that names the reply and the key, never a text), so that a typo stops a dry
  * run before it starts rather than letting its check pass without checking. It reads a request's texts as a model does,
  * with each datamarking mark as a space (design D13 of sub-project 6), for its targets and for `requires` and `refuses`.
+ * A numeric edge in a required or refused text matches a complete number, so that 15 minutes cannot stand in for 5.
  * When the gate before a tool kind held the model's call (its result starts with [GuidanceText.NOT_YET]; spec 22.5.3), the
  * model gives the same reply again, once, as a model that read the owner's instructions calls again, without taking a
  * reply from the script or checking its `requires` again (plan 8C). Its usage is its request's tokens by
@@ -116,7 +117,13 @@ class ScriptedModel(
     private fun matching(reply: JsonObject, request: ChatRequest): JsonObject {
         val texts = (listOfNotNull(request.context) + texts(request)).map { read(it) }
         fun named(key: String): List<String> = (reply[key] as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
-        fun held(text: String) = texts.any { text in it }
+        fun held(text: String): Boolean {
+            val left = text.firstOrNull()?.isDigit() == true
+            val right = text.lastOrNull()?.isDigit() == true
+            if (!left && !right) return texts.any { text in it }
+            val pattern = Regex((if (left) """(?<!\p{Nd})""" else "") + Regex.escape(text) + (if (right) """(?!\p{Nd})""" else ""))
+            return texts.any(pattern::containsMatchIn)
+        }
         return if (named("requires").all(::held) && named("refuses").none(::held)) reply else fail(MISMATCH)
     }
 

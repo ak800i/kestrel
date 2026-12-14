@@ -208,6 +208,20 @@ class MemoryTasksTest {
     }
 
     @Test
+    fun aCalendarWithWorkingDetailsButNoMarkedDayCannotPassRehearsal() {
+        val (bench, _, calendars) = bench()
+        val scope = bench.run.scope
+        try {
+            task.setup.forEach { it.apply(scope) }
+            fixtureViews(bench, calendars, dayVisible = false)
+            assertThrows(SetupFailed::class.java) { ReadFixtureReminders(MemoryTasks.WORK).apply(scope) }
+            assertTrue(bench.run.console.lines.any { "view=day" in it && "marked=no" in it })
+        } finally {
+            assertTrue(bench.run.restores.runAll().isEmpty())
+        }
+    }
+
+    @Test
     fun theCalibrationDoesNotCreditAReminderOnAnotherEventOrDiscloseItsText() {
         val (bench, _, calendars) = bench()
         val scope = bench.run.scope
@@ -222,7 +236,7 @@ class MemoryTasksTest {
         }
     }
 
-    private fun fixtureViews(bench: TaskBench, calendars: FakeLocalCalendars, wrongEvent: Boolean = false, handler: String = "com.google.android.calendar"): List<Long> {
+    private fun fixtureViews(bench: TaskBench, calendars: FakeLocalCalendars, wrongEvent: Boolean = false, handler: String = "com.google.android.calendar", dayVisible: Boolean = true): List<Long> {
         val viewed = mutableListOf<Long>()
         var event: FakeLocalCalendars.Event? = null
         bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/events/(\\d+) .*") {
@@ -233,7 +247,11 @@ class MemoryTasksTest {
         }
         bench.adb.hook("SCREEN_HAS") { args ->
             val expected = event
-            val title = if (wrongEvent) "unrelated text" else expected?.title
+            val title = when {
+                expected == null && dayVisible -> calendars.events.first().title
+                wrongEvent -> "unrelated text"
+                else -> expected?.title
+            }
             val minutes = calendars.reminders.singleOrNull { it.event == expected?.id }?.minutes
             val found = args["contains"]?.let { it == title || it == "$minutes minutes before" } ?: false
             "app=$handler count=${if (found && args["package"] == handler) 1 else 0}"
