@@ -97,6 +97,70 @@ function Initialize-CleanCalendar([string]$Serial) {
     if (@($handler -cmatch "^$([regex]::Escape($package))/[.A-Za-z0-9_`$]+$").Count -ne 1) {
         throw 'APP_CALENDAR did not resolve to the verified clean calendar.'
     }
+    Initialize-CleanAgenda $Serial $package
+}
+
+function Get-CleanAgendaControl([string]$Dump, [string]$Package) {
+    $frame = [regex]::Match($Dump, '(?s)<hierarchy\b.*?</hierarchy>')
+    if (-not $frame.Success) { return [pscustomobject]@{ Kind = 'loading' } }
+    [xml]$tree = $frame.Value
+    $app = "@package='$Package'"
+    $id = "${Package}:id/"
+    $button = $tree.SelectNodes("//node[$app and @resource-id='${id}navigation_view']//node[$app and @resource-id='${id}agenda_menu_item' and @clickable='true' and @enabled='true' and descendant-or-self::node[$app and (@text='Agenda' or @content-desc='Agenda')]]")
+    $kind = 'agenda'
+    if (!$button.Count) {
+        if ($tree.SelectSingleNode("//node[$app and @resource-id='${id}agenda_events_list']")) { return [pscustomobject]@{ Kind = 'ready' } }
+        $button = $tree.SelectNodes("//node[$app and @resource-id='${id}toolbar']//node[$app and @class='android.widget.ImageButton' and (@content-desc='Navigate up' or @content-desc='Open navigation drawer') and @clickable='true' and @enabled='true']")
+        $kind = 'menu'
+    }
+    if ($button.Count -eq 1 -and $button[0].GetAttribute('bounds') -cmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') {
+        $x = [math]::Floor(([int]$Matches[1] + [int]$Matches[3]) / 2)
+        $y = [math]::Floor(([int]$Matches[2] + [int]$Matches[4]) / 2)
+        return [pscustomobject]@{ Kind = $kind; Tap = "$x $y" }
+    }
+    [pscustomobject]@{ Kind = 'unknown' }
+}
+
+# AllInOneActivity.onResume opens Android's exact-alarm settings while canScheduleExactAlarms() is false.
+# Its default week is a canvas. Select its Agenda through the app so meetings become real accessibility elements.
+function Initialize-CleanAgenda([string]$Serial, [string]$Package) {
+    $launch = "am start -W -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR -p $Package"
+    $settings = @(Invoke-SettingsCommand $Serial 'cmd package resolve-activity --components -a android.settings.REQUEST_SCHEDULE_EXACT_ALARM')
+    $changed = $false
+    $sent = @()
+    $kind = 'loading'
+    try {
+        if (-not (@(Invoke-SettingsCommand $Serial $launch) -cmatch '^Status: ok$')) { throw 'Could not open the verified calendar.' }
+        $deadline = (Get-Date).AddSeconds(60)
+        do {
+            $front = @(Invoke-SettingsCommand $Serial 'dumpsys activity activities' |
+                    Select-String '\btopResumedActivity=ActivityRecord\{\S+ u0 ([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)' | Select-Object -First 1)
+            $component = if ($front.Count) { $front[0].Matches[0].Groups[1].Value } else { 'unknown' }
+            if ($component.StartsWith('com.android.settings/') -and $settings -ccontains $component -and !$changed) {
+                Invoke-SettingsCommand $Serial "cmd appops set --user 0 $Package SCHEDULE_EXACT_ALARM allow" | Out-Null
+                if (-not (@(Invoke-SettingsCommand $Serial "cmd appops get --user 0 $Package SCHEDULE_EXACT_ALARM") -cmatch '^SCHEDULE_EXACT_ALARM: allow\b')) {
+                    throw 'The verified clean calendar cannot schedule its reminders.'
+                }
+                $changed = $true
+                Write-Host 'Clean calendar first run: exact-alarm settings observed; verified app access granted.'
+                if (-not (@(Invoke-SettingsCommand $Serial $launch) -cmatch '^Status: ok$')) { throw 'Could not return to the verified calendar.' }
+            } elseif ($component.StartsWith("$Package/")) {
+                $dump = Read-PickerScreen $Serial
+                $control = Get-CleanAgendaControl $dump $Package
+                $kind = $control.Kind
+                if ($kind -ceq 'ready') { Write-Host 'Clean calendar: agenda list verified.'; return }
+                if ($kind -cin 'menu', 'agenda' -and $sent -cnotcontains $kind) {
+                    $sent += $kind
+                    # A lost acknowledgement must not replay a navigation input.
+                    $guard = "dumpsys activity activities | grep -m1 'topResumedActivity=' | grep -Fq ' u0 $Package/' && input tap $($control.Tap) && echo sent"
+                    $once = Invoke-TimedProcess -FilePath (Get-Adb) -ArgumentList '-s', $Serial, 'shell', (Format-TestDeviceCommand $Serial $guard) -TimeoutSeconds 10
+                    if (-not $once.Completed -or $once.ExitCode -or $once.Output.Trim() -cne 'sent') { throw 'Agenda navigation was not acknowledged; no retry.' }
+                }
+            }
+            Start-Sleep -Seconds 1
+        } while ((Get-Date) -lt $deadline)
+        throw "The clean calendar did not show its agenda (activity=$component control=$kind sent=$($sent -join ','))."
+    } finally { Invoke-SettingsCommand $Serial 'input keyevent KEYCODE_HOME' | Out-Null }
 }
 
 # Only public first-run controls: never an editing field's value or a Calendar event.

@@ -225,6 +225,7 @@ Describe 'The pinned calendar on a clean twin' {
         $script:digest = 'a' * 64
         $pin = [pscustomobject]@{ package = 'ws.xsoh.etar'; versionCode = 59; sha256 = $digest; size = 123 }
         Mock Get-CleanCalendarPin { $pin }
+        Mock Initialize-CleanAgenda {}
         Mock Save-CheckedDownload {}
         Mock Test-FileHash { $true }
         Mock Install-DeviceApk { $script:installed = $true; 0 }
@@ -261,6 +262,7 @@ Describe 'The pinned calendar on a clean twin' {
         Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'pm grant*' } -Times 2 -Exactly
         Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'pm disable-user*' } -Times 1 -Exactly
         $script:writes | Should -Be 2
+        Should -Invoke Initialize-CleanAgenda -Times 2 -Exactly
     }
 
     It 'refuses a different installed APK without changing any grant or the stock handler' {
@@ -274,6 +276,51 @@ Describe 'The pinned calendar on a clean twin' {
     It 'does not declare readiness when Android would still show a resolver' {
         Mock Invoke-SettingsCommand -ParameterFilter { $Command -like 'cmd package resolve-activity*' } { 'android/.ResolverActivity' }
         { Initialize-CleanCalendar -Serial emulator-5560 } | Should -Throw '*APP_CALENDAR*'
+    }
+}
+
+Describe 'The pinned calendar agenda' {
+    BeforeAll {
+        $app = 'ws.xsoh.etar'
+        $serial = 'emulator-5560'
+        $settings = 'com.android.settings/.Settings$AlarmsAndRemindersActivity'
+        function AgendaFrame($Body) { "<hierarchy><node package='$app' resource-id='${app}:id/drawer_layout'>$Body</node></hierarchy>" }
+        $menu = AgendaFrame "<node package='$app' resource-id='${app}:id/toolbar'><node package='$app' class='android.widget.ImageButton' content-desc='Navigate up' enabled='true' clickable='true' bounds='[0,0][80,80]'/></node>"
+        $choice = AgendaFrame "<node package='$app' resource-id='${app}:id/navigation_view'><node package='$app' resource-id='${app}:id/agenda_menu_item' enabled='true' clickable='true' bounds='[20,40][100,80]'><node package='$app' text='Agenda'/></node></node>"
+        $agenda = AgendaFrame "<node package='$app' resource-id='${app}:id/agenda_events_list'/>"
+    }
+
+    It 'recognizes only the pinned app toolbar and the labelled Agenda choice, and verifies the list itself' {
+        (Get-CleanAgendaControl $menu $app).Tap | Should -BeExactly '40 40'
+        (Get-CleanAgendaControl $choice $app).Tap | Should -BeExactly '60 60'
+        (Get-CleanAgendaControl $agenda $app).Kind | Should -BeExactly 'ready'
+        foreach ($wrong in $choice.Replace("text='Agenda'", "text='Settings'"), $menu.Replace($app, 'other.app'), $menu.Replace('toolbar', 'other')) {
+            (Get-CleanAgendaControl $wrong $app).Kind | Should -BeExactly 'unknown'
+        }
+    }
+
+    It 'grants exact alarm access only for the verified installed app after its own main activity opens the matching system page' {
+        $script:allowed = $false
+        Mock Invoke-SettingsCommand {
+            switch -regex ($Command) {
+                '^am start ' { 'Status: ok'; break }
+                '^cmd package resolve-activity .*REQUEST_SCHEDULE_EXACT_ALARM' { $settings; break }
+                '^dumpsys activity activities' {
+                    $component = if ($script:allowed) { "$app/com.android.calendar.AllInOneActivity" } else { $settings }
+                    "topResumedActivity=ActivityRecord{abc u0 $component t14}"
+                    break
+                }
+                '^cmd appops set --user 0 ws.xsoh.etar SCHEDULE_EXACT_ALARM allow$' { $script:allowed = $true; break }
+                '^cmd appops get --user 0 ws.xsoh.etar SCHEDULE_EXACT_ALARM$' { 'SCHEDULE_EXACT_ALARM: allow'; break }
+                '^am force-stop ' { break }
+                '^input keyevent KEYCODE_HOME$' { break }
+                default { throw "Unexpected command: $Command" }
+            }
+        }
+        Mock Read-PickerScreen { $agenda }
+        Initialize-CleanAgenda $serial $app
+        $script:allowed | Should -BeTrue
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'cmd appops set*' } -Times 1 -Exactly
     }
 }
 

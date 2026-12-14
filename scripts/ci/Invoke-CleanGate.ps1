@@ -103,7 +103,7 @@ function Invoke-CalendarDeclineProbe([switch]$ReadOnly) {
 function Invoke-GateEval {
     $runs = Join-Path $Evidence 'runs.txt'
     switch ($Gate) {
-        { $_ -in '9a-rehearse', '9a-clock-rehearse', '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-etar-rehearse' } {
+        { $_ -in '9a-rehearse', '9a-clock-rehearse', '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-etar-rehearse', '9a-agenda-rehearse' } {
             if ($Gate -ceq '9a-calendar-decline') { Invoke-CalendarDeclineProbe }
             $rehearsal = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') rehearse --device $serial --tasks meetings-alarms | Tee-Object -FilePath (Join-Path $Evidence 'rehearsal.log'))
             $code = $LASTEXITCODE
@@ -192,7 +192,7 @@ try {
     $problem = Get-EmulatorSetupProblem $setup $serial $avd.Name
     if ($problem) { throw $problem }
     $setup | ConvertTo-Json | Set-Content (Join-Path $Evidence 'guest.json')
-    if ($historyCase -or $Gate -clike '9a-etar-*') {
+    if ($historyCase -or $Gate -ceq '9a-agenda-rehearse' -or $Gate -clike '9a-etar-*') {
         $intent = '-a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR'
         $candidates = @(Invoke-SettingsCommand $serial "cmd package query-activities --components $intent")
         $resolved = @(Invoke-SettingsCommand $serial "cmd package resolve-activity --components $intent")
@@ -255,7 +255,7 @@ try {
         $modelsCode = Invoke-WatchedRun -Script (Join-Path $scripts 'push-models.ps1') -Parameters @{ Serial = $serial; Cache = (Join-Path $env:RUNNER_TEMP 'kestrel-models') } -Serial $serial
         if ($modelsCode -ne 0) { throw "Model provisioning failed with exit $modelsCode; see its watchdog log." }
         Invoke-SettingsCommand -Serial $serial -Command 'pm grant dev.kestrel android.permission.RECORD_AUDIO' | Out-Null
-        if ($historyCase -or $integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-etar-rehearse', '9a-etar-before', '9a-etar-after') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
+        if ($historyCase -or $integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-etar-rehearse', '9a-agenda-rehearse', '9a-etar-before', '9a-etar-after') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
         Use-KestrelForEval -Serial $serial -Block {
             if ($Gate -ceq '9a-integrity-writer') {
                 Invoke-CleanUsageWitness {

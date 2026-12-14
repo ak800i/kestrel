@@ -19,6 +19,7 @@ function Get-CleanGate([string]$Gate) {
         '9a-calendar-calibration' = $calibration
         '9a-calendar-launch' = 'a322f09e03ff4c95bf836b136a8a9c916da4562b'
         '9a-etar-rehearse' = 'e37ced1b580752f60d38d05f17d9527c08785f34'
+        '9a-agenda-rehearse' = 'bca3e7f01956f618e8c4e4042552abf89df16af7'
         '9a-etar-before' = 'c4ef02f22ca4167f684c0edee2921a215357c6a2'
         '9a-etar-after' = 'e37ced1b580752f60d38d05f17d9527c08785f34'
         '9a-history-before' = '8382874f9ec6d030ebe3c62e382e2d7220cf5607'
