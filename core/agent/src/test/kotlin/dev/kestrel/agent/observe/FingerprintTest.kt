@@ -1,9 +1,13 @@
 package dev.kestrel.agent.observe
 
+import dev.kestrel.agent.loop.Escalate
+import dev.kestrel.agent.loop.Escalation
 import dev.kestrel.agent.loop.Outcome
 import dev.kestrel.agent.loop.Progress
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.testing.ScreenBuilder
+import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.Vault
@@ -15,6 +19,7 @@ import dev.kestrel.screen.model.WindowKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -111,8 +116,50 @@ class FingerprintTest {
         assertNotEquals(first.text, tick.text)
         assertEquals(first.fingerprint, tick.fingerprint)
         assertNotEquals(first.fingerprint, read("7:01", "7:01").fingerprint)
-        val systemOnly = TestTree(SystemUiIds.PACKAGE).apply { add(100, description = "Brightness", slider = true) }
-        assertNull(observe(2, systemOnly.snapshot()).fingerprint)
+        val shadeOnly = TestTree().apply {
+            window(2, SystemUiIds.PACKAGE, IntRect(0, 0, 1080, 2400), kind = WindowKind.SYSTEM, active = true)
+            add(100, description = "Brightness", slider = true, window = 2)
+        }
+        assertNull(observe(2, shadeOnly.snapshot()).fingerprint)
+    }
+
+    @Test
+    fun aSystemUiActivityThatATapOpensIsANewScreenThoughItsShadeIsNot() {
+        // The path of the dry task brightness on kestrel-api37b (plan 9A, Task 7's amendment, note d): Settings' "Brightness
+        // level" opens SystemUI's brightness dialog, an activity, whose application window is then the only one in front,
+        // beside SystemUI's status and navigation bars. Two waits show it unchanged, and the slider moves.
+        fun bars(tree: TestTree) {
+            tree.window(7, SystemUiIds.PACKAGE, IntRect(0, 0, 1080, 120), kind = WindowKind.SYSTEM)
+            tree.window(8, SystemUiIds.PACKAGE, IntRect(0, 2280, 1080, 2400), kind = WindowKind.SYSTEM)
+        }
+        val launcher = TestTree("com.google.android.apps.nexuslauncher").apply { add(400, "Settings", clickable = true); bars(this) }
+        val display = TestTree("com.android.settings", "Display").apply {
+            add(400, "Brightness level", clickable = true)
+            add(600, "Dark theme", clickable = true)
+            bars(this)
+        }
+        val dialog = TestTree(SystemUiIds.PACKAGE).apply {
+            add(300, description = "Display brightness", slider = true, sliderPercent = 40)
+            bars(this)
+        }
+        val home = observe(1, launcher.snapshot())
+        val settings = observe(2, display.snapshot(), home)
+        val opened = observe(3, dialog.snapshot(), settings)
+        val waited = observe(4, dialog.snapshot(), opened)
+
+        assertNotNull(opened.fingerprint)
+        assertNotEquals(settings.fingerprint, opened.fingerprint)
+        assertEquals(opened.fingerprint, waited.fingerprint)
+        val progress = Progress(home.fingerprint)
+        val escalation = Escalation(ScriptedModel.INFO)
+        val made = listOf(
+            progress.record(Tools.OPEN_SETTINGS, Outcome.AnotherScreen(null), settings.fingerprint),
+            progress.record(Tools.TAP, Outcome.AnotherScreen(null), opened.fingerprint),
+            progress.record(Tools.WAIT, Outcome.NothingChanged, waited.fingerprint),
+            progress.record(Tools.WAIT, Outcome.NothingChanged, waited.fingerprint),
+        )
+        assertEquals(listOf(true, true, false, false), made)
+        assertEquals(Escalate.NOTHING, escalation.afterStep(progress, afterStep = 4))
     }
 
     @Test

@@ -335,12 +335,14 @@ class ObservationBuilder(
     }
 
     /**
-     * Only content owned by a shown application window counts (spec 11.7). Work before [build]'s prompt cap: an
+     * Only content owned by a shown application window counts (spec 11.7). A window's kind decides it, not its package:
+     * an activity of SystemUI's, such as its brightness dialog, is a screen like any app's, while its status bar and shade
+     * are system windows and never count. Work before [build]'s prompt cap: an
      * overlay can displace an app row from the prompt without changing that row. OCR comes from pixels, not nodes:
      * its box must lie wholly in one window, with no higher window covering even part of it.
      */
     private fun appFingerprint(snapshot: ScreenSnapshot, windows: List<WindowSummary>, lines: List<Line>): String? {
-        val apps = windows.filter { it.kind == WindowKind.APPLICATION && !isSystemUi(it) }
+        val apps = windows.filter { it.kind == WindowKind.APPLICATION }
         if (apps.isEmpty()) return null
         val rows = lines.groupBy { line ->
             line.element?.windowId ?: snapshot.windows.firstOrNull { it.bounds.intersect(line.bounds) != null }
