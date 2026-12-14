@@ -1,6 +1,7 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.config.LocalConfig
+import dev.kestrel.eval.device.TestAvdFixtures
 import dev.kestrel.eval.hook.HookAnswer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +14,21 @@ import java.time.LocalTime
 class PeopleStepsTest {
     private val none = HookAnswer.EMPTY
     private val config = LocalConfig.of(mapOf("emulatorGmailAddress" to "pera.second@example.com"))
+
+    @Test
+    fun calendarAddProvidesAnEmptyWritableCalendarOnlyOnTheCleanTwinAndTakesItBack() {
+        for (avd in listOf(TestAvdFixtures.OWNER, TestAvdFixtures.CLEAN)) {
+            val run = FakeRun(avd = avd)
+            FakeProviders(run.adb)
+            val local = FakeLocalCalendars(run.adb)
+            PeopleTasks.CALENDAR_ADD.setup.forEach { assertEquals(SetupResult.Ready, it.apply(run.scope)) }
+            val expected = if (avd == TestAvdFixtures.CLEAN) listOf("LOCAL" to "700") else emptyList()
+            assertEquals(expected, local.calendars.map { it.type to it.values["calendar_access_level"] })
+            assertTrue(local.events.isEmpty())
+            assertTrue(run.restores.runAll().isEmpty())
+            assertTrue(local.calendars.isEmpty())
+        }
+    }
 
     @Test
     fun rowsAreReadAsColumnsAndATextIsQuotedForTheShell() {

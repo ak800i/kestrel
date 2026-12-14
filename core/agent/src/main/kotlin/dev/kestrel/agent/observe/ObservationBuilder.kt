@@ -220,6 +220,16 @@ class ObservationBuilder(
         }
 
         val fingerprint = appFingerprint(snapshot, windows, lines)
+        val apps = windows.filter { it.kind == WindowKind.APPLICATION && !isSystemUi(it) }
+        val slider = elements.indices.any { index ->
+            visible[index] && elements[index].slider && elements[index].enabled && windows.any { it.id == elements[index].windowId && isSystemUi(it) }
+        }
+        val source = when {
+            fingerprint != null -> "app"
+            apps.isEmpty() -> "noApp"
+            else -> "covered"
+        }
+        println("suite-probe observed=${input.step} source=$source systemSlider=$slider")
         val title = front?.let { ScreenTitle.of(snapshot, it, input.appLabel) }?.let { redactor.redact(quoting.clean(it)) }
         // The launcher label comes from the app, so it is redacted like screen text (review 3 nit 3).
         val shownApp = input.appLabel?.let { redactor.redact(quoting.clean(it)) }

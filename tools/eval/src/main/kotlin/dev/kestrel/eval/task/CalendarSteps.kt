@@ -1,6 +1,7 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.testavds.AvdRole
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -178,6 +179,15 @@ data class FixtureEvent(val title: String, val start: LocalTime, val end: LocalT
 
 /** A local calendar of the evaluation's own, named [name], which may hold the run's placeholders, with its [events]. */
 data class FixtureCalendar(val name: String, val events: List<FixtureEvent>)
+
+/** Only the signed-out twin needs a writable destination for calendar-add's editor. It has no event until the agent saves one. */
+data object CleanCalendarDestination : Setup {
+    private val destination = FixtureCalendars(listOf(FixtureCalendar("Kestrel {marker}", emptyList())))
+
+    override fun apply(scope: RunScope): SetupResult = if (scope.device.test.avd?.role == AvdRole.CLEAN) destination.apply(scope) else SetupResult.Ready
+
+    override fun probe(scope: RunScope): Map<String, String> = if (scope.device.test.avd?.role == AvdRole.CLEAN) destination.probe(scope) else emptyMap()
+}
 
 /** Opens the public CalendarContract day view at the seeded meeting, not the signed-out Calendar launcher's account flow. */
 data class ShowFixtureDay(val first: FixtureEvent) : Setup {

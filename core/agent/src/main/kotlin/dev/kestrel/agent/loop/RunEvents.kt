@@ -260,6 +260,11 @@ internal class RunEvents(
     }
 
     private suspend fun emit(event: TurnEvent) {
+        when (event) {
+            is TurnEvent.RunInput -> println("suite-probe input appScreen=${event.appScreen}")
+            is TurnEvent.ResultSent -> println("suite-probe result=${event.step} appScreen=${event.appScreen ?: "absent"}")
+            else -> Unit
+        }
         try {
             goal.event(event)
         } catch (e: CancellationException) {

@@ -98,6 +98,23 @@ class ScriptedModel(
         recorded += role to request
         val again = !repeated && gated(request)
         val reply = last?.takeIf { again } ?: next(request)
+        if (reply["tool"]?.jsonPrimitive?.content == "wait") {
+            val nextAction = script.firstOrNull { it["tool"]?.jsonPrimitive?.content != "wait" }
+            val evidence = (nextAction?.get("arguments") as? JsonObject)?.get("evidence") as? JsonArray
+            val target = (nextAction?.get("target") ?: (evidence?.firstOrNull() as? JsonObject)?.get("target")) as? JsonObject
+            val current = request.copy(messages = request.messages.takeLastWhile { it !is ChatMessage.Assistant })
+            val ready = if (target == null) {
+                "notTargeted"
+            } else {
+                try {
+                    resolve(target, current)
+                    "shown"
+                } catch (_: IllegalStateException) {
+                    "notShown"
+                }
+            }
+            println("suite-probe waitReply=$step nextTarget=$ready")
+        }
         repeated = again && last != null
         last = reply
         reply["error"]?.jsonPrimitive?.contentOrNull?.let { throw ProviderException(error(it, reply)) }
