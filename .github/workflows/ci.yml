@@ -38,15 +38,23 @@ jobs:
           curl -fsSL "$repo/index-v2.json" -o index.json
           printf '%s  index.json\n' "$(jq -er '.index.sha256' entry.json)" | sha256sum --check
           jq -e '[.packages["ws.xsoh.etar"].versions[]] | max_by(.manifest.versionCode) | {versionCode:.manifest.versionCode,versionName:.manifest.versionName,file:.file}' index.json > etar.json
-          name=$(jq -er '.file.name|select(test("^/ws\\.xsoh\\.etar_[0-9]+\\.apk$"))' etar.json)
-          curl -fsSL "$repo$name" -o etar.apk
-          printf '%s  etar.apk\n' "$(jq -er '.file.sha256' etar.json)" | sha256sum --check
-          test "$(stat -c %s etar.apk)" = "$(jq -er '.file.size' etar.json)"
           cat etar.json
+          name=$(jq -er '.file.name|select(test("^/ws\\.xsoh\\.etar_[0-9]+\\.apk$"))' etar.json)
+          for mirror in https://f-droid.org/repo "$repo" https://mirror.cyberbits.eu/fdroid/repo https://mirror.kumi.systems/fdroid/repo; do
+            echo "Checking $mirror$name"
+            if curl -fsSL --max-time 60 "$mirror$name" -o etar.apk; then
+              printf '%s  etar.apk\n' "$(jq -er '.file.sha256' etar.json)" | sha256sum --check
+              test "$(stat -c %s etar.apk)" = "$(jq -er '.file.size' etar.json)"
+              jq --arg url "$mirror$name" '. + {url:$url}' etar.json > verified.json
+              break
+            fi
+          done
+          test -s verified.json
+          cat verified.json
       - uses: actions/upload-artifact@v7
         with:
           name: verified-etar
-          path: ${{ runner.temp }}/etar.json
+          path: ${{ runner.temp }}/verified.json
           if-no-files-found: error
   clean-device:
     if: github.event_name == 'workflow_dispatch' && inputs.clean_device != 'none' && inputs.clean_device != 'etar-pin' && inputs.clean_device != ''
