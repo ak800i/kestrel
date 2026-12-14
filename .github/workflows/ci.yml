@@ -37,7 +37,7 @@ jobs:
           unzip -p entry.jar entry.json > entry.json
           curl -fsSL "$repo/index-v2.json" -o index.json
           printf '%s  index.json\n' "$(jq -er '.index.sha256' entry.json)" | sha256sum --check
-          jq -e '.packages["ws.xsoh.etar"].versions | max_by(.manifest.versionCode) | {versionCode:.manifest.versionCode,versionName:.manifest.versionName,file:.file}' index.json > etar.json
+          jq -e '[.packages["ws.xsoh.etar"].versions[]] | max_by(.manifest.versionCode) | {versionCode:.manifest.versionCode,versionName:.manifest.versionName,file:.file}' index.json > etar.json
           name=$(jq -er '.file.name|select(test("^/ws\\.xsoh\\.etar_[0-9]+\\.apk$"))' etar.json)
           curl -fsSL "$repo$name" -o etar.apk
           printf '%s  etar.apk\n' "$(jq -er '.file.sha256' etar.json)" | sha256sum --check
