@@ -9,7 +9,7 @@ on:
         description: Run the clean KVM gate instead of the build matrix
         type: choice
         default: none
-        options: [none, preflight, 9a-datatools, 9a-datatools-reviewed, 9a-clock-layout, 9a-isolation-before, 9a-isolation-after, 9a-etar-rehearse, 9a-etar-before, 9a-etar-after]
+        options: [none, preflight, 9a-datatools, 9a-datatools-reviewed, 9a-clock-layout, 9a-isolation-before, 9a-isolation-after, 9a-etar-rehearse, 9a-history-before, 9a-history-after]
   push:
     branches: [main]
   pull_request:

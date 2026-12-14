@@ -132,9 +132,14 @@ function Invoke-GateEval {
                 $trace = @($observations -cmatch '^integrity[ -]')
                 $trace | Set-Content (Join-Path $Evidence 'integrity.txt')
                 Assert-CleanIntegrityControl $lines $details $trace $code -MeasureRequests:($integrityMode -ceq 'requests')
-            } elseif ($Gate -in '9a-day-before', '9a-day-after', '9a-etar-before', '9a-etar-after') {
+            } elseif ($historyCase -or $Gate -in '9a-day-before', '9a-day-after', '9a-etar-before', '9a-etar-after') {
+                if ($historyCase) {
+                    $trace = @($observations -cmatch '^integrity[ -]')
+                    $trace | Set-Content (Join-Path $Evidence 'integrity.txt')
+                    Assert-CleanIntegrityTrace $trace -MeasureRequests
+                }
                 $replies = Get-Content -LiteralPath (Join-Path $root 'tools/eval/src/main/resources/dev/kestrel/eval/scripts/meetings-alarms.json') -Raw | ConvertFrom-Json
-                Assert-CleanRunLines $lines -ExpectedRed:($Gate -in '9a-day-before', '9a-etar-before') -Code $code -Replies $replies -Details $details
+                Assert-CleanRunLines $lines -ExpectedRed:($historyCase -ceq 'before' -or $Gate -in '9a-day-before', '9a-etar-before') -Code $code -Replies $replies -Details $details
             } else {
                 Assert-CleanRunLines $lines -ExpectedRed:($Gate -in '9a-counts', '9a-reproduce') -Code $code
             }
@@ -146,6 +151,7 @@ if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Linux'
 Assert-DeviceHost -Operation 'Hosted clean gate'
 $pin = Get-CleanGate $Gate
 $integrityMode = Get-CleanIntegrityMode $Gate
+$historyCase = Get-CleanHistoryCase $Gate
 $root = Get-RepositoryRoot
 $scripts = (Get-Item (Join-Path $PSScriptRoot '..')).FullName
 $tooling = & git -C $env:GITHUB_WORKSPACE rev-parse HEAD
@@ -186,7 +192,7 @@ try {
     $problem = Get-EmulatorSetupProblem $setup $serial $avd.Name
     if ($problem) { throw $problem }
     $setup | ConvertTo-Json | Set-Content (Join-Path $Evidence 'guest.json')
-    if ($Gate -clike '9a-etar-*') {
+    if ($historyCase -or $Gate -clike '9a-etar-*') {
         $intent = '-a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR'
         $candidates = @(Invoke-SettingsCommand $serial "cmd package query-activities --components $intent")
         $resolved = @(Invoke-SettingsCommand $serial "cmd package resolve-activity --components $intent")
@@ -249,7 +255,7 @@ try {
         $modelsCode = Invoke-WatchedRun -Script (Join-Path $scripts 'push-models.ps1') -Parameters @{ Serial = $serial; Cache = (Join-Path $env:RUNNER_TEMP 'kestrel-models') } -Serial $serial
         if ($modelsCode -ne 0) { throw "Model provisioning failed with exit $modelsCode; see its watchdog log." }
         Invoke-SettingsCommand -Serial $serial -Command 'pm grant dev.kestrel android.permission.RECORD_AUDIO' | Out-Null
-        if ($integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-etar-rehearse', '9a-etar-before', '9a-etar-after') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
+        if ($historyCase -or $integrityMode -or $Gate -in '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-etar-rehearse', '9a-etar-before', '9a-etar-after') { $env:KESTREL_TRACE_CLEAN_INTEGRITY = '1' }
         Use-KestrelForEval -Serial $serial -Block {
             if ($Gate -ceq '9a-integrity-writer') {
                 Invoke-CleanUsageWitness {

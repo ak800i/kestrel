@@ -21,6 +21,8 @@ function Get-CleanGate([string]$Gate) {
         '9a-etar-rehearse' = 'e37ced1b580752f60d38d05f17d9527c08785f34'
         '9a-etar-before' = 'c4ef02f22ca4167f684c0edee2921a215357c6a2'
         '9a-etar-after' = 'e37ced1b580752f60d38d05f17d9527c08785f34'
+        '9a-history-before' = '8382874f9ec6d030ebe3c62e382e2d7220cf5607'
+        '9a-history-after' = 'b4cc8f2182059c74850a1141a1842a0db66c73c6'
         '9a-calendar-decline' = $calibration
         '9a-calendar-form' = $calibration
         '9a-integrity-phase' = '128ee90b79b21f1102d5fc5892716b714bb69309'
@@ -35,6 +37,11 @@ function Get-CleanGate([string]$Gate) {
     }
     if (-not $pins.ContainsKey($Gate)) { throw "Unknown clean gate: $Gate." }
     $pins[$Gate]
+}
+
+function Get-CleanHistoryCase([string]$Gate) {
+    if ($Gate -ceq '9a-history-before') { return 'before' }
+    if ($Gate -ceq '9a-history-after') { return 'after' }
 }
 
 function Get-CleanIntegrityMode([string]$Gate) {
@@ -92,6 +99,10 @@ function Assert-CleanIntegrityControl([string[]]$Lines, [string[]]$Details, [str
             throw "Original workload not observed and restored in run $($i + 1)."
         }
     }
+    Assert-CleanIntegrityTrace $Trace -MeasureRequests:$MeasureRequests
+}
+
+function Assert-CleanIntegrityTrace([string[]]$Trace, [switch]$MeasureRequests) {
     $expectedTrace = @('integrity phase=armed reference=baseline changed=store', 'integrity phase=opened reference=armed changed=none')
     foreach ($number in 1..3) {
         $expectedTrace += 'integrity phase=before-run reference=armed changed=none'

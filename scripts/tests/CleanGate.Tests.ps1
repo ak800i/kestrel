@@ -219,8 +219,17 @@ Describe 'The hosted clean gate' {
         foreach ($bad in 'list_events,fail', 'list_events,tap~failed,fail', 'list_events,tap,set_alarm') {
             { Assert-CleanRunLines $runs -ExpectedRed -Code 1 -Replies $replies -Details ($details -replace 'list_events,tap,fail', $bad) } | Should -Throw '*path*'
         }
+
         { Assert-CleanRunLines $runs -ExpectedRed -Code 1 -Replies $replies -Details $details[0..1] } | Should -Throw '*detail*'
         { Assert-CleanRunLines $runs -ExpectedRed -Code 1 -Replies $replies -Details ($details -replace 'leftChanged=none', 'leftChanged=settings') } | Should -Throw '*restore*'
+    }
+
+    It 'selects pre-Task-8 matched builds without substituting the released data tool or running a historical act control' {
+        Get-CleanHistoryCase '9a-history-before' | Should -BeExactly 'before'
+        Get-CleanHistoryCase '9a-history-after' | Should -BeExactly 'after'
+        Get-CleanHistoryCase '9a-original-act-trace' | Should -BeNullOrEmpty
+        Get-CleanGate '9a-history-before' | Should -Not -BeExactly (Get-CleanGate '9a-etar-before')
+        Get-CleanGate '9a-history-after' | Should -Not -BeExactly (Get-CleanGate '9a-etar-after')
     }
 
     It 'pins the matched corrected fixture on separate histories without moving the historical pins' {
