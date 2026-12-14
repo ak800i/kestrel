@@ -43,6 +43,24 @@ function Get-CleanCalendarPin {
     $pin
 }
 
+# pm disable-user updates memory first. A filesystem sync cannot flush PackageManager's still-queued write.
+# Settings emits commit_sys_config_file only after finishing the restrictions file; its duration includes queued IO.
+function Wait-CleanCalendarWrite([string]$Serial) {
+    $changed = @(Invoke-SettingsCommand $Serial 'date +%s%3N')
+    if ($changed.Count -ne 1 -or $changed[0] -cnotmatch '^\d{13}$') { throw 'Could not date the clean calendar handler change on the device.' }
+    $deadline = (Get-Date).AddSeconds(90)
+    do {
+        foreach ($line in @(Invoke-SettingsCommand $Serial 'logcat -b events -d -v epoch -s commit_sys_config_file:I')) {
+            if ($line -cmatch '^\s*(\d{10})\.(\d{3})\d*\s+.*\bcommit_sys_config_file\s*:\s*\[package-user-0,\s*(\d+)\]\s*$') {
+                $start = [long]($Matches[1] + $Matches[2]) - [long]$Matches[3]
+                if ($start -gt [long]$changed[0]) { return }
+            }
+        }
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $deadline)
+    throw 'PackageManager did not confirm a new user-0 restrictions write after the clean calendar handler changed.'
+}
+
 # Called only inside the named clean twin's guarded setup. Disable the competing stock front end, never CalendarProvider.
 function Initialize-CleanCalendar([string]$Serial) {
     $pin = Get-CleanCalendarPin
@@ -73,6 +91,7 @@ function Initialize-CleanCalendar([string]$Serial) {
     $stock = 'com.google.android.calendar'
     if (@(Invoke-SettingsCommand $Serial "pm list packages -e --user 0 $stock") -ccontains "package:$stock") {
         Invoke-SettingsCommand $Serial "pm disable-user --user 0 $stock" | Out-Null
+        Wait-CleanCalendarWrite $Serial
     }
     $handler = @(Invoke-SettingsCommand $Serial 'cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR')
     if (@($handler -cmatch "^$([regex]::Escape($package))/[.A-Za-z0-9_`$]+$").Count -ne 1) {

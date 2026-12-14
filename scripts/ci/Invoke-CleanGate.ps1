@@ -186,6 +186,14 @@ try {
     $problem = Get-EmulatorSetupProblem $setup $serial $avd.Name
     if ($problem) { throw $problem }
     $setup | ConvertTo-Json | Set-Content (Join-Path $Evidence 'guest.json')
+    if ($Gate -clike '9a-etar-*') {
+        $intent = '-a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR'
+        $candidates = @(Invoke-SettingsCommand $serial "cmd package query-activities --components $intent")
+        $resolved = @(Invoke-SettingsCommand $serial "cmd package resolve-activity --components $intent")
+        (@('candidates:') + $candidates + 'resolved:' + $resolved) | Set-Content (Join-Path $Evidence 'cold-calendar.txt')
+        $package = (Get-CleanCalendarPin).package
+        if (@($resolved -cmatch "^$([regex]::Escape($package))/").Count -ne 1) { throw 'The verified clean calendar did not remain the handler after cold boot.' }
+    }
     if ($Gate -ceq '9a-calendar-form') {
         Invoke-CalendarDeclineProbe -ReadOnly
         return

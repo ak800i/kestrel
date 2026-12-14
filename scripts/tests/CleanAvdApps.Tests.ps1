@@ -221,6 +221,7 @@ Describe 'The pinned calendar on a clean twin' {
         $script:installed = $false
         $script:enabled = $true
         $script:grants = @()
+        $script:writes = 0
         $script:digest = 'a' * 64
         $pin = [pscustomobject]@{ package = 'ws.xsoh.etar'; versionCode = 59; sha256 = $digest; size = 123 }
         Mock Get-CleanCalendarPin { $pin }
@@ -234,6 +235,14 @@ Describe 'The pinned calendar on a clean twin' {
                 '^pm path --user 0 ws.xsoh.etar$' { if ($script:installed) { 'package:/data/app/test/base.apk' }; break }
                 '^pm list packages -e --user 0 com.google.android.calendar$' { if ($script:enabled) { 'package:com.google.android.calendar' }; break }
                 '^pm disable-user --user 0 com.google.android.calendar$' { $script:enabled = $false; break }
+                '^date \+%s%3N$' { '1700000000100'; break }
+                '^logcat -b events -d -v epoch -s commit_sys_config_file:I$' {
+                    $script:writes++
+                    '1700000000.105  333  334 I commit_sys_config_file: [package-user-0,15]'
+                    '1700000000.200  333  334 I commit_sys_config_file: [package-user-10,2]'
+                    if ($script:writes -gt 1) { '1700000001.150  333  334 I commit_sys_config_file: [package-user-0,4]' }
+                    break
+                }
                 '^dumpsys package ws.xsoh.etar$' { foreach ($p in $script:grants) { "${p}: granted=true" }; break }
                 '^pm grant --user 0 ws.xsoh.etar (android.permission.(READ|WRITE)_CALENDAR)$' { $script:grants += $Matches[1]; break }
                 '^cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR$' {
@@ -251,6 +260,7 @@ Describe 'The pinned calendar on a clean twin' {
         Should -Invoke Install-DeviceApk -Times 1 -Exactly
         Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'pm grant*' } -Times 2 -Exactly
         Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'pm disable-user*' } -Times 1 -Exactly
+        $script:writes | Should -Be 2
     }
 
     It 'refuses a different installed APK without changing any grant or the stock handler' {
