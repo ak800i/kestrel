@@ -1,6 +1,8 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.loop.HistoryBudget.Stage
 import dev.kestrel.agent.observe.Observation
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
@@ -55,25 +57,29 @@ class Step(
 }
 
 /**
- * The conversation of one task (design D3 and D5; spec 11.2). Every request has the same [system] prompt and the same
- * [tools]; the per-task [context] goes into `ChatRequest.context`. The messages are the [task] message, the first
- * observation in a user message of its own, and then the steps. Only the two newest observations stay in full: the
- * second-newest is relabelled once as an earlier screen whose numbers are no longer valid, and every older step shrinks
- * once to its one-line summary, its screenshot with it. So the conversation has a stable region that never changes once
- * written (the task message and the shrunk steps) and a tail, and `cacheAfter` names the stable region's last message.
+ * The conversation of one task (design D3 and D5; spec 11.2 and D54). Every request has the same [system] prompt and the
+ * same [tools]; the per-task [context] goes into `ChatRequest.context`. The messages are the [task] message, the first
+ * observation in a user message of its own, and then the steps.
+ *
+ * The working memory (plan 9A, decision 1): every step stays in full while the request fits the [HistoryBudget] of the
+ * model that gets it, which the loop passes to each [request], so that a switch of models changes it (D7). Before the
+ * budget is reached, two changes only are made to a written message: when an observation stops being the newest, it is
+ * relabelled once as an earlier screen whose numbers are no longer valid, and a screenshot is a line from the next step on.
+ * So between two compactions the messages only grow, and `cacheAfter` names the last message before the newest
+ * observation's step. When a request would pass the budget, it is compacted once, in stages, oldest first within each, down
+ * to the stage's low-water mark: the earlier screens shrink to their summaries; then the facts (a data tool's lines and a
+ * `look_closer` step's observation); then the oldest steps are left out whole, with one line that counts them. The newest
+ * observation, the step before it and the newest two steps never shrink and are never left out; a result line, a reprompt
+ * and the text that `skill` loaded have no shrunk form and go only with their whole step. A shrunk step never grows back.
  *
  * Kestrel keeps every assistant message as it came, with its reasoning state, except that for a model with Claude's
- * signed thinking outside Copilot ([signedThinking]) the reasoning of the assistant messages in the stable region is
- * removed at the moment of the shrink (D32 item 9), and [growOnly] undoes the rewrites that no accepted request carried
- * and stops every later one. A step is only ever removed whole (D32 item 8): for a local Ollama model whose [budget]
- * (tokens, with room for the reply) would be passed, the oldest shrunk steps go and one line says how many (D32 item 10).
- * The loop sets [budget] before each request to the window of the model that gets it, so that a switch of models
- * changes it (D7).
- * An owner's message while the goal acts (design 7.3 of sub-project 7), and Kestrel's message with the owner's
- * instructions that arrived after his steering or with the screen after a pause (spec 22.5.3; plan 8C), are user
- * messages after the last step, which never change and are never left out, so they only append to what the caches hold.
- * Every text in here is [Redacted] or an [Observation], which the observation builder redacted, so nothing is redacted
- * twice (D17).
+ * signed thinking outside Copilot ([signedThinking]) a compaction removes the reasoning of the assistant messages up to the
+ * last step that it changed (D32 item 9), and [growOnly] undoes the rewrites that no accepted request carried and stops
+ * every later one. An owner's message while the goal acts (design 7.3 of sub-project 7), and Kestrel's message with the
+ * owner's instructions that arrived after his steering or with the screen after a pause (spec 22.5.3; plan 8C), are user
+ * messages after the last step, which never change, never shrink and are never left out, so they only append to what the
+ * caches hold. Every text in here is [Redacted] or an [Observation], which the observation builder redacted, so nothing is
+ * redacted twice (D17).
  */
 class Conversation(
     private val system: String,
@@ -83,14 +89,27 @@ class Conversation(
     first: Observation,
     private val taskId: String,
     private val signedThinking: Boolean = false,
-    internal var budget: Int? = null,
     private val cacheKey: String? = CACHE_KEY,
 ) {
-    private enum class State { FULL, EARLIER, SHRUNK }
+    private val taskMessage = user(task.text)
+
+    /** The tokens of the fixed part, the tools, the system prompt, the context and the task message, by [RequestTokens]. */
+    val fixedTokens: Int = RequestTokens.of(
+        ChatRequest(system = system, messages = listOf(taskMessage), tools = tools, maxOutputTokens = MAX_OUTPUT_TOKENS, context = context?.text),
+    )
+
+    /** The budget of the compaction that the newest request needed, or null when it needed none (plan 9A, Task 6 reports it). */
+    var compactedAt: Int? = null
+        private set
+
+    // What a compaction may do to an entry: a screen shrinks first, a fact last, a step only goes whole, a message stays.
+    private enum class Kind { SCREEN, FACT, STEP, MESSAGE }
+
+    private enum class State { FULL, EARLIER, SHRUNK, LEFT_OUT }
 
     private class Entry(
         val number: Int,
-        var reply: ChatMessage.Assistant?,
+        val original: ChatMessage.Assistant?,
         val results: List<ResultText>,
         val observedCall: String?,
         val note: Redacted?,
@@ -99,17 +118,21 @@ class Conversation(
         val summary: Redacted?,
         val screenshot: Part.Image?,
         val reprompt: Redacted?,
-        val guidance: Redacted? = null,
+        val guidance: Redacted?,
+        val kind: Kind,
     ) {
+        var reply = original
         var state = State.FULL
+
+        // Whether a request after its step's own carried the screenshot; from then on it is a line (spec 11.6).
+        var imageSent = false
     }
 
-    private class Saved(val entry: Entry, val state: State, val reply: ChatMessage.Assistant?)
+    private class Saved(val entry: Entry, val state: State, val reply: ChatMessage.Assistant?, val imageSent: Boolean)
 
     private val entries = mutableListOf(
-        Entry(0, null, emptyList(), null, null, first, null, Redacted.kestrel(first.firstScreen()), null, null),
+        Entry(0, null, emptyList(), null, null, first, null, Redacted.kestrel(first.firstScreen()), null, null, null, Kind.SCREEN),
     )
-    private var leftOut = 0
     private var growing = false
 
     // The entries as they were before the first rewrite that no provider has accepted yet: a new step's reply shows that
@@ -123,137 +146,196 @@ class Conversation(
     val growsOnly: Boolean get() = growing
 
     /**
-     * The steps whose observation, data lines or screenshot the next request carries as their one-line summary, in their
-     * order (0 is the run's first observation); the transcript's `RequestSent` names them (spec 22.2.1; plan 8A).
+     * The steps whose observation or data lines the next request carries as their one-line summary, in their order (0 is
+     * the run's first observation); the transcript's `RequestSent` names them (spec 22.2.1; plan 8A).
      */
     val shrunkSteps: List<Int> get() = entries.filter { it.state == State.SHRUNK }.map { it.number }.distinct()
 
-    /** How many earlier steps the requests leave out to fit a local model's budget (D32 item 10). */
-    val leftOutSteps: Int get() = leftOut
+    /** How many earlier steps the requests leave out, which a compaction's last stage left out whole (spec 11.2). */
+    val leftOutSteps: Int get() = entries.count { it.state == State.LEFT_OUT }
 
     fun add(step: Step) {
         unconfirmed = null
+        val kind = when {
+            step.data != null -> Kind.FACT
+            step.observation == null -> Kind.STEP
+            step.results.first { it.callId == step.observedCall }.name == Tools.LOOK_CLOSER -> Kind.FACT
+            else -> Kind.SCREEN
+        }
         entries += Entry(
             step.number, step.reply, step.results, step.observedCall, null, step.observation, step.data, step.summary,
-            step.screenshot, step.reprompt, step.guidance,
+            step.screenshot, step.reprompt, step.guidance, kind,
         )
+        if (growing) return
+        // A screenshot goes with its step only: from the next step on, the observation keeps what the model needs from it.
+        val sent = entries.dropLast(1).filter { it.screenshot != null && !it.imageSent }
+        if (sent.isNotEmpty()) {
+            rewriting()
+            sent.forEach { it.imageSent = true }
+        }
         if (step.observation != null) settle()
     }
 
     /** A new observation without a reply, after the task was paused and resumed (design D2), in a user message. */
     fun addObservation(number: Int, note: Redacted, observation: Observation) {
         val summary = Redacted.kestrel(observation.firstScreen().replaceFirst(FIRST_SCREEN, AFTER_PAUSE))
-        entries += Entry(number, null, emptyList(), null, note, observation, null, summary, null, null)
-        settle()
+        entries += Entry(number, null, emptyList(), null, note, observation, null, summary, null, null, null, Kind.SCREEN)
+        if (!growing) settle()
     }
 
     /**
      * The owner's [message] while the goal acts, after step [number] (design 7.3 of sub-project 7), in a user message of
-     * its own. It has no observation, so it never shrinks, and the budget of a local model never leaves it out.
+     * its own. It never shrinks and a compaction never leaves it out.
      */
     fun addOwnerMessage(number: Int, message: Redacted) = addMessage(number, message)
 
     /**
      * Kestrel's [message] of the owner's instructions after step [number], which arrived after the owner's steering or with
      * the screen after a pause (spec 22.5.3; plan 8C), in a user message of its own. As an owner's message, it never
-     * shrinks and the budget of a local model never leaves it out, so the model has the instructions for the rest of the
-     * run.
+     * shrinks and a compaction never leaves it out, so the model has the instructions for the rest of the run.
      */
     fun addGuidance(number: Int, message: Redacted) = addMessage(number, message)
 
     /**
-     * Whether the requests still hold the reply and results of step [number] (spec 22.6.2; plan 8C): false once a local
-     * model's budget left it out. A text in its results that never shrinks, such as a text that `skill` loaded or the
-     * owner's instructions that arrived after it, is in the request while its step is held.
+     * Whether the requests still hold the reply and results of step [number] (spec 22.6.2; plan 8C): false once a
+     * compaction left it out. A text in its results that never shrinks, such as a text that `skill` loaded or the owner's
+     * instructions that arrived after it, is in the request while its step is held.
      */
-    fun holdsStep(number: Int): Boolean = entries.any { it.number == number && it.reply != null }
+    fun holdsStep(number: Int): Boolean = entries.any { it.number == number && it.original != null && it.state != State.LEFT_OUT }
 
     // A user message after step [number] that never shrinks and is never left out.
     private fun addMessage(number: Int, message: Redacted) {
-        entries += Entry(number, null, emptyList(), null, message, null, null, null, null, null)
+        entries += Entry(number, null, emptyList(), null, message, null, null, null, null, null, null, Kind.MESSAGE)
     }
 
     /**
-     * Nothing is rewritten from now on, because a provider refused the history after a shrink (D32 item 9): the shrinks,
-     * removed reasoning and relabelled observations that no accepted request has carried yet are undone, so that the
-     * retry is the last accepted request with the new steps appended, and from then on no step shrinks or loses its
-     * reasoning, and no observation is relabelled, since newer Claude models also refuse signed thinking after a change
+     * Nothing is rewritten from now on, because a provider refused the history after a rewrite (D32 item 9): the
+     * compactions, removed reasoning, relabelled observations and screenshot lines that no accepted request has carried
+     * yet are undone, so that the retry is the last accepted request with the new steps appended, and from then on nothing
+     * shrinks, loses its reasoning or is relabelled, since newer Claude models also refuse signed thinking after a change
      * of an earlier tool result. `ToolArguments` still checks every number against the newest observation.
      */
     fun growOnly() {
-        growing = true
-        unconfirmed?.forEach { saved ->
-            saved.entry.state = saved.state
-            saved.entry.reply = saved.reply
+        unconfirmed?.let { saved ->
+            val before = saved.associateBy { it.entry }
+            for (entry in entries) {
+                val was = before[entry]
+                entry.state = was?.state ?: State.FULL
+                entry.reply = was?.reply ?: entry.original
+                entry.imageSent = was?.imageSent ?: false
+            }
         }
+        growing = true
         unconfirmed = null
     }
 
     /**
-     * The request for model reply number [step] (1 for the task's first), or null when even the fixed part and the two
-     * newest observations do not fit the model's [budget] (D32 item 10).
+     * The request for model reply number [step] (1 for the task's first) within [budget], compacted when it would pass it;
+     * or null when nothing more can go: when even the fixed part, the protected steps and the messages pass the budget, or,
+     * once the conversation only grows, when the request passes the window less the reply (spec 11.2).
      */
-    fun request(toolChoice: ToolChoice, reasoning: ReasoningLevel?, step: Int): ChatRequest? {
-        while (true) {
-            val limit = budget
-            val (messages, cacheAfter) = messages()
-            val request = ChatRequest(
-                system = system,
-                messages = messages,
-                tools = tools,
-                toolChoice = toolChoice,
-                reasoning = reasoning,
-                maxOutputTokens = MAX_OUTPUT_TOKENS,
-                cacheKey = cacheKey,
-                meta = RequestMeta(taskId = taskId, agentStep = step > 1),
-                context = context?.text,
-                cacheAfter = cacheAfter,
-            )
-            if (limit == null || RequestTokens.of(request) + MAX_OUTPUT_TOKENS <= limit * BUDGET_SHARE) return request
-            if (!leaveOutOldest()) return null
-        }
+    fun request(toolChoice: ToolChoice, reasoning: ReasoningLevel?, step: Int, budget: HistoryBudget): ChatRequest? {
+        val compaction = if (growing) Compaction.NONE else compact(budget)
+        compactedAt = budget.tokens.takeIf { compaction == Compaction.DONE }
+        if (compaction == Compaction.TOO_LARGE) return null
+        val (messages, cacheAfter) = messages()
+        val request = ChatRequest(
+            system = system,
+            messages = messages,
+            tools = tools,
+            toolChoice = toolChoice,
+            reasoning = reasoning,
+            maxOutputTokens = MAX_OUTPUT_TOKENS,
+            cacheKey = cacheKey,
+            meta = RequestMeta(taskId = taskId, agentStep = step > 1),
+            context = context?.text,
+            cacheAfter = cacheAfter,
+        )
+        val ceiling = budget.ceiling
+        return if (growing && ceiling != null && RequestTokens.of(request) > ceiling) null else request
     }
 
-    // After a new observation: the second-newest is relabelled once, and every step before it shrinks once.
+    // Before a rewrite: the entries as the last accepted request had them, unless they are recorded already.
+    private fun rewriting() {
+        if (unconfirmed == null) unconfirmed = entries.map { Saved(it, it.state, it.reply, it.imageSent) }
+    }
+
+    // After a new observation: every earlier observation that is still in full is relabelled, once.
     private fun settle() {
-        val observed = entries.indices.filter { entries[it].observation != null }
-        if (observed.size < 2) return
-        if (growing) return
-        if (unconfirmed == null) unconfirmed = entries.map { Saved(it, it.state, it.reply) }
-        val second = observed[observed.size - 2]
-        if (entries[second].state == State.FULL) entries[second].state = State.EARLIER
-        var shrunk = false
-        for (index in 0 until second) {
+        val earlier = entries.dropLast(1).filter { it.observation != null && it.state == State.FULL }
+        if (earlier.isEmpty()) return
+        rewriting()
+        earlier.forEach { it.state = State.EARLIER }
+    }
+
+    // What a request's compaction did: nothing, since the request fits; compacted it to fit; or found that nothing more can go.
+    private enum class Compaction { NONE, DONE, TOO_LARGE }
+
+    // Compacts the history when the request would pass [budget].
+    private fun compact(budget: HistoryBudget): Compaction {
+        var total = tokens()
+        if (total <= budget.tokens) return Compaction.NONE
+        val kept = protectedEntries()
+        var last = -1
+        fun change(index: Int, state: State) {
+            rewriting()
             val entry = entries[index]
-            if (entry.state != State.SHRUNK && (entry.observation != null || entry.data != null || entry.screenshot != null)) {
-                entry.state = State.SHRUNK
-                shrunk = true
+            total -= tokensOf(entry) + leftOutTokens()
+            entry.state = state
+            total += tokensOf(entry) + leftOutTokens()
+            last = maxOf(last, index)
+        }
+        fun shrink(kind: Kind, mark: Int) {
+            for ((index, entry) in entries.withIndex()) {
+                if (total <= mark) return
+                if (entry.kind == kind && index !in kept && entry.state != State.SHRUNK && entry.state != State.LEFT_OUT) change(index, State.SHRUNK)
             }
         }
-        if (shrunk && signedThinking) {
-            for (index in 0 until second) entries[index].reply = entries[index].reply?.let(::withoutSignedThinking)
+        shrink(Kind.SCREEN, budget.lowWater(Stage.SCREENS))
+        if (total > budget.lowWater(Stage.SCREENS)) shrink(Kind.FACT, budget.lowWater(Stage.FACTS))
+        if (total > budget.lowWater(Stage.FACTS)) {
+            // The first observation stays as the run's start; the oldest steps after it go whole.
+            for (index in 1 until entries.size) {
+                if (total <= budget.lowWater(Stage.STEPS)) break
+                val entry = entries[index]
+                if (entry.kind != Kind.MESSAGE && index !in kept && entry.state != State.LEFT_OUT) change(index, State.LEFT_OUT)
+            }
         }
+        if (signedThinking) for (index in 0..last) entries[index].reply = entries[index].reply?.let(::withoutSignedThinking)
+        return if (tokens() <= budget.tokens) Compaction.DONE else Compaction.TOO_LARGE
     }
 
-    // The first entry of the tail: the one with the second-newest observation, or the newest when there is only one.
-    private fun boundary(): Int {
-        val observed = entries.indices.filter { entries[it].observation != null }
-        return if (observed.size >= 2) observed[observed.size - 2] else observed.last()
+    // The entries that never shrink and are never left out: the newest observation's, the step before it and the newest two
+    // steps. Owner messages and guidance messages are never touched by their kind.
+    private fun protectedEntries(): Set<Int> {
+        val steps = entries.indices.filter { entries[it].kind != Kind.MESSAGE }
+        val newest = entries.indexOfLast { it.observation != null }
+        return setOfNotNull(newest, steps.lastOrNull { it < newest }) + steps.takeLast(2)
     }
+
+    // The request's tokens as RequestTokens counts them: the fixed part, each entry's messages and the left-out line.
+    private fun tokens(): Int = fixedTokens + entries.sumOf(::tokensOf) + leftOutTokens()
+
+    private fun tokensOf(entry: Entry): Int = messagesOf(entry).sumOf(RequestTokens::of)
+
+    private fun leftOutTokens(): Int = leftOutLine()?.let(RequestTokens::of) ?: 0
+
+    private fun leftOutLine(): ChatMessage? = leftOutSteps.takeIf { it > 0 }?.let { user("($it earlier steps left out.)") }
 
     private fun messages(): Pair<List<ChatMessage>, Int> {
-        val messages = mutableListOf<ChatMessage>(ChatMessage.User(listOf(Part.Text(task.text))))
-        val tail = boundary()
+        val messages = mutableListOf<ChatMessage>(taskMessage)
+        val newest = entries.indexOfLast { it.observation != null }
         var cacheAfter = 0
         for ((index, entry) in entries.withIndex()) {
-            if (index == tail) cacheAfter = messages.size - 1
+            if (index == newest) cacheAfter = messages.size - 1
             messages += messagesOf(entry)
-            if (index == 0 && leftOut > 0) messages += user("(" + leftOut + " earlier steps left out.)")
+            if (index == 0) leftOutLine()?.let { messages += it }
         }
         return messages to cacheAfter
     }
 
     private fun messagesOf(entry: Entry): List<ChatMessage> {
+        if (entry.state == State.LEFT_OUT) return emptyList()
         val messages = mutableListOf<ChatMessage>()
         val reply = entry.reply
         if (reply == null) {
@@ -270,41 +352,29 @@ class Conversation(
             messages += reply
             for ((index, result) in entry.results.withIndex()) {
                 val guidance = entry.guidance?.takeIf { index == 0 }?.text
-                val text = if (result.callId == entry.observedCall) observedText(entry, result, guidance) else listOfNotNull(result.text.text, guidance).joinToString("\n")
-                messages += ChatMessage.ToolResult(result.callId, result.name, text, result.failed)
+                val brought = if (result.callId == entry.observedCall) brought(entry) else null
+                messages += ChatMessage.ToolResult(result.callId, result.name, listOfNotNull(result.text.text, guidance, brought).joinToString("\n"), result.failed)
             }
         }
         entry.screenshot?.let { image ->
-            messages += if (entry.state == State.SHRUNK) user("(The screenshot of step ${entry.number} was here.)") else ChatMessage.User(listOf(image))
+            messages += if (entry.imageSent) user("(The screenshot of step ${entry.number} was here.)") else ChatMessage.User(listOf(image))
         }
         entry.reprompt?.let { messages += user(it.text) }
         return messages
     }
 
-    // The observed call's result: its line, the step's [guidance] and what it brought, or, shrunk, its summary and the
-    // guidance, which never shrinks.
-    private fun observedText(entry: Entry, result: ResultText, guidance: String?): String {
-        val body = when {
-            entry.state == State.SHRUNK -> return listOfNotNull(entry.summary!!.text, guidance).joinToString("\n")
-            entry.observation != null && entry.state == State.EARLIER -> entry.observation.earlier()
-            entry.observation != null -> entry.observation.text
-            else -> entry.data!!.text
-        }
-        return listOfNotNull(result.text.text, guidance, body).joinToString("\n")
-    }
-
-    // Removes the oldest step of the stable region after the first observation, whole (D32 items 8 and 10); an owner's
-    // message and Kestrel's message with the owner's instructions stay (design 7.3 of sub-project 7; plan 8C).
-    private fun leaveOutOldest(): Boolean {
-        val oldest = (1 until boundary()).firstOrNull { entries[it].reply != null || entries[it].observation != null } ?: return false
-        entries.removeAt(oldest)
-        leftOut++
-        return true
+    // What the observed call brought, below its result line and the step's guidance, which never shrink: the observation,
+    // relabelled once it is no longer the newest, or the data lines; shrunk, the step's summary.
+    private fun brought(entry: Entry): String = when {
+        entry.state == State.SHRUNK -> entry.summary!!.text
+        entry.observation != null && entry.state == State.EARLIER -> entry.observation.earlier()
+        entry.observation != null -> entry.observation.text
+        else -> entry.data!!.text
     }
 
     private fun user(text: String) = ChatMessage.User(listOf(Part.Text(text)))
 
-    override fun toString(): String = "Conversation(steps=${entries.size - 1}, leftOut=$leftOut, growsOnly=$growing)"
+    override fun toString(): String = "Conversation(steps=${entries.size - 1}, leftOut=$leftOutSteps, growsOnly=$growing)"
 
     companion object {
         /** Both roles' limit; the limit includes reasoning on most styles, and unused tokens cost nothing (D3). */
@@ -312,13 +382,6 @@ class Conversation(
 
         /** `prompt_cache_key` for OpenAI's own API: one key for every task, so that tasks share the cached prefix (D5). */
         const val CACHE_KEY = "kestrel-agent"
-
-        /**
-         * A local Ollama model's budget: its window, at most 32,768 tokens. The prompt and the reply's [MAX_OUTPUT_TOKENS]
-         * stay below 90 % of it (D32 item 10), because Ollama's `num_ctx` holds both and the reply cannot shift the prompt.
-         */
-        const val OLLAMA_BUDGET = 32_768
-        private const val BUDGET_SHARE = 0.9
         private const val FIRST_SCREEN = "First screen"
         private const val AFTER_PAUSE = "Screen after the pause"
 
@@ -327,10 +390,6 @@ class Conversation(
 
         private fun withoutSignedThinking(reply: ChatMessage.Assistant): ChatMessage.Assistant =
             ChatMessage.Assistant(reply.parts.filterNot { it is AssistantPart.Reasoning && it.state.style in SIGNED_STYLES })
-
-        /** The budget of a local Ollama model with [window] tokens (null: unknown), or null for every other model. */
-        fun budget(localOllama: Boolean, window: Int?): Int? =
-            if (localOllama) minOf(window ?: OLLAMA_BUDGET, OLLAMA_BUDGET) else null
 
         /** The reasoning level of a request to [role]'s model: low for the versatile model, none for the lightweight one (D3). */
         fun reasoning(role: ModelRole): ReasoningLevel? = if (role == ModelRole.VERSATILE) ReasoningLevel.LOW else null

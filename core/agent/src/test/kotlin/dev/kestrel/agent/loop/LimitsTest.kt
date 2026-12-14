@@ -6,15 +6,20 @@ import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.Screens
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.GoalLimits
+import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.Gate
+import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.testing.FakeClock
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.transcript.RunChoice
+import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.providers.chat.ChatRequest
+import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.chat.ReasoningLevel
 import dev.kestrel.providers.chat.ToolChoice
 import dev.kestrel.providers.http.ProviderError
@@ -223,6 +228,53 @@ class LimitsTest {
 
         assertEquals(EndReason.CONTEXT_TOO_SMALL, report.end)
         assertEquals(listOf(ModelRole.LIGHTWEIGHT, ModelRole.LIGHTWEIGHT), harness.model.roles)
+    }
+
+    // Plan 9A, Task 5, behaviour 9: the budget is the one of the model that gets the request. Twenty steps between two long
+    // pages stay in full within the lightweight model's large budget; the switch after two invalid calls gives the next
+    // request to a versatile model whose window holds only its floor, so that request compacts at once and fits it.
+    @Test
+    fun aSwitchOfModelsAppliesTheBudgetOfTheModelThatGetsTheRequest() = runTest {
+        val text = buildJsonObject { put("text", "I will tap it.") }
+        val stop = call("fail", null, null, null, "reason" to "Stop.")
+        val probe = longPagesHarness(listOf(stop), ScriptedModel.INFO).also { it.run(keepGoing(GoalLimits())) }.model.requests.single()
+        val fixed = RequestTokens.of(probe) - RequestTokens.of(probe.messages[1])
+        val window = fixed + 2 * ObservationBuilder.TOKEN_CAP + 2 * Conversation.MAX_OUTPUT_TOKENS
+        val info = ScriptedModel.INFO.copy(
+            lightweight = ScriptedModel.INFO.lightweight.copy(contextWindow = 400_000),
+            versatile = ScriptedModel.INFO.versatile.copy(contextWindow = window),
+        )
+        val versatileBudget = HistoryBudget.of(info.versatile, localOllama = false, fixedTokens = fixed)!!
+        assertEquals(fixed + 2 * ObservationBuilder.TOKEN_CAP + Conversation.MAX_OUTPUT_TOKENS, versatileBudget.tokens)
+        val harness = longPagesHarness(goingOn(20) + listOf(text, text, stop), info)
+
+        harness.run(keepGoing(GoalLimits()))
+
+        assertEquals(List(22) { ModelRole.LIGHTWEIGHT } + ModelRole.VERSATILE, harness.model.roles)
+        val requests = harness.model.requests
+        val lastLight = RequestTokens.of(requests[21])
+        assertTrue("$lastLight", lastLight > versatileBudget.tokens)
+        assertFalse(firstScreenText(requests[21]).startsWith("First screen:"))
+        val versatile = requests[22]
+        assertTrue("${RequestTokens.of(versatile)}", RequestTokens.of(versatile) <= versatileBudget.tokens)
+        assertTrue(firstScreenText(versatile).startsWith("First screen:"))
+    }
+
+    private fun firstScreenText(request: ChatRequest): String = ((request.messages[1] as ChatMessage.User).parts.first() as Part.Text).text
+
+    // Two pages of sixteen long rows each, whose observations outweigh each step's call and result line.
+    private fun longPagesHarness(replies: List<JsonObject>, info: ModelInfo): Harness {
+        fun page(name: String, button: String) = ScreenBuilder.screen("com.example.app") {
+            text("Page $name", 100, viewId = "toolbar_title")
+            for (row in 0 until 16) text("Row $row of page $name: " + "the notes of the long meeting ".repeat(3), 220 + row * ScreenBuilder.ROW)
+            button(button, 2200)
+        }
+        val a = page("A", "Go to B")
+        val b = page("B", "Go to A")
+        return Harness(a, replies, model = info).apply {
+            screen.onTap("Go to B", b)
+            screen.onTap("Go to A", a)
+        }
     }
 
     @Test

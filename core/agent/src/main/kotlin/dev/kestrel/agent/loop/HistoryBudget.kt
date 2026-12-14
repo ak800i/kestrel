@@ -1,0 +1,53 @@
+package dev.kestrel.agent.loop
+
+import dev.kestrel.agent.observe.ObservationBuilder
+import dev.kestrel.agent.port.RoleModel
+
+/**
+ * The history budget of one request (spec 11.2 and D54; plan 9A, decision 1): the [tokens] that the request may hold, by
+ * [RequestTokens]' count, for the model that gets it. Past it, the conversation compacts the history in stages, each down
+ * to its own low-water mark in the room that the fixed part leaves ([lowWater]). The [ceiling] is the model's window less
+ * the reply, which a request that only grows must not pass (D32 item 9), or null when the window is unknown.
+ */
+class HistoryBudget internal constructor(val tokens: Int, val ceiling: Int?, private val fixed: Int) {
+    /** A compaction's stages, in their order: the earlier screens shrink, then the facts, then the oldest steps go whole. */
+    enum class Stage { SCREENS, FACTS, STEPS }
+
+    /** The request's tokens at which [stage] stops: the fixed part and half the room, or three quarters for the facts. */
+    fun lowWater(stage: Stage): Int {
+        val room = tokens - fixed
+        return fixed + if (stage == Stage.FACTS) room * 3 / 4 else room / 2
+    }
+
+    override fun toString(): String = "HistoryBudget(tokens=$tokens, ceiling=${ceiling ?: "none"}, fixed=$fixed)"
+
+    companion object {
+        private const val SHARE = 4
+        private const val MAX_BASE = 64_000
+        private const val UNKNOWN_WINDOW_BASE = 32_000
+        private const val OLLAMA_WINDOW = 32_768
+        private const val OLLAMA_SHARE = 0.9
+
+        /**
+         * The budget of a request to [model] whose fixed part (the tools, the system prompt, the context and the task
+         * message) has [fixedTokens], or null when even the floor passes the ceiling, so that the model cannot hold the task.
+         * The base is a quarter of the window, at most [MAX_BASE], or [UNKNOWN_WINDOW_BASE] for an unknown window; for a
+         * [localOllama] model, whose `num_ctx` holds the request and the reply, the usable window is 90 % of the window, at
+         * most [OLLAMA_WINDOW], which is also its window when unknown. The floor is the fixed part, two full observations and
+         * the reply; the ceiling is the usable window less the reply.
+         */
+        fun of(model: RoleModel, localOllama: Boolean, fixedTokens: Int): HistoryBudget? {
+            val window = model.contextWindow
+            val usable = if (localOllama) (OLLAMA_SHARE * minOf(window ?: OLLAMA_WINDOW, OLLAMA_WINDOW)).toInt() else window
+            val ceiling = usable?.let { it - Conversation.MAX_OUTPUT_TOKENS }
+            val base = when {
+                localOllama -> usable!!
+                window == null -> UNKNOWN_WINDOW_BASE
+                else -> minOf(window / SHARE, MAX_BASE)
+            }
+            val floor = fixedTokens + 2 * ObservationBuilder.TOKEN_CAP + Conversation.MAX_OUTPUT_TOKENS
+            if (ceiling != null && floor > ceiling) return null
+            return HistoryBudget(minOf(maxOf(base, floor), ceiling ?: Int.MAX_VALUE), ceiling, fixedTokens)
+        }
+    }
+}
