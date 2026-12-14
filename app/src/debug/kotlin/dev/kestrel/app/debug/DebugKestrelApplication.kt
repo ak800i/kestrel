@@ -31,6 +31,7 @@ class DebugKestrelApplication : KestrelApplication() {
         // Plan 8D: the grants of a device test whose process died go back now (review round 4, C1).
         TestLease.recover(graph, filesDir, contentResolver)
         HookConversations.watch(noBackupFilesDir, VoiceHooks.tags) { steps -> graph.conversationSteps = steps }
+        VoiceHooks.tags.unclaimedEvidence = { android.util.Log.i("KestrelAct", it) }
         ButtonClaims.start(noBackupFilesDir, VoiceHooks.tags, SystemClock::elapsedRealtime, ButtonClaims.bootCount(contentResolver)) { acts ->
             graph.buttonActs = acts
         }

@@ -35,6 +35,8 @@ import java.util.IdentityHashMap
  * kinds, options and hashes, never words.
  */
 internal class CommandTags {
+    private val actEvidence = ActEvidence()
+    var unclaimedEvidence: (String) -> Unit = {}
     enum class Role { PENDING, COMMAND, CONVERSE, TASK, ANSWER, CANCEL, NONE }
 
     /**
@@ -142,6 +144,7 @@ internal class CommandTags {
 
     private fun claimAct(id: Long) {
         claimed += id
+        actEvidence.claimed(id)
     }
 
     /**
@@ -307,6 +310,9 @@ internal class CommandTags {
         // switch's question (plan 7G). The mark goes from every conversation that he reached.
         val given = (event as? ConversationEvent.Input)?.input
         val acts = ownersActs(event, step)
+        for (act in acts) {
+            unclaimedEvidence(actEvidence.line(event, inputsOf(event, step).firstOrNull { it.id == act }, act))
+        }
         request = step.state.local?.let { local ->
             val owners = request?.takeIf { it.command == local.command }?.owners ?: owners(local.input)
             Request(local.command, owners || acts.isNotEmpty())
