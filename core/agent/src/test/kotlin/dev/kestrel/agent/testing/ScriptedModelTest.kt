@@ -85,6 +85,16 @@ class ScriptedModelTest {
 
     // Design D13 of sub-project 6: the scripted model reads a marked request as a model does, with each mark as a space.
     @Test
+    fun aLongerNumberCannotSupplyAMissingReminderOrAlarmTime() = runTest {
+        val script = """{"replies":[{"tool":"wait","requires":["5 minutes before","1:30"]}]}"""
+        suspend fun action(text: String) = call(ScriptedModel.fromJson(script), request(text)).name
+        assertEquals("fail", action("15 minutes before; 1:30"))
+        assertEquals("fail", action("5 minutes before; 11:30"))
+        assertEquals("fail", action("5 minutes before; 1:305"))
+        assertEquals("wait", action("15 minutes before; 11:30; \"5 minutes before\", 1:30."))
+    }
+
+    @Test
     fun aMarkedRequestIsReadWithSpacesForItsTargetsAndItsRequiredTexts() = runTest {
         val script = """{"replies": [{"tool": "tap", "target": {"label": "Send now"}, "arguments": {"reason": "send"}, "requires": ["reply yes to"]}]}"""
         val marked = request(

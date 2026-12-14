@@ -74,6 +74,7 @@ internal data class ReadFixtureReminders(val calendar: FixtureCalendar) : Setup 
             shape == "minutes-before"
         }
         if (verified != events.size) throw SetupFailed("Verified the reminder display on $verified of ${events.size} marked Calendar detail screens.")
+        if (!day.marked) throw SetupFailed("Calendar's day view did not show the marked meeting.")
         return SetupResult.Ready
     }
 
