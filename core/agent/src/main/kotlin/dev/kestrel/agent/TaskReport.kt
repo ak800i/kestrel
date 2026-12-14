@@ -185,7 +185,7 @@ data class TaskReport(
      * How many times spec 11.7's escalation switched the run to the versatile model, also when both roles name one model
      * and the switch only resets the counts (plan 9A, Task 4), which the measurements of the working memory compare.
      */
-    val switches: Int = 0,
+    val modelSwitch: ModelSwitch? = null,
     /** What the run's working memory did (plan 9A, Task 7), which the measurements of decision 2 read. */
     val memory: MemoryCounts = MemoryCounts(),
 ) {
@@ -196,6 +196,7 @@ data class TaskReport(
 
     /** The run's AI Credits, over every model that answered it. */
     val credits: Double get() = usage.sumOf { it.credits }
+    val switches: Int get() = if (modelSwitch == null) 0 else 1
     val inputTokens: Long get() = usage.sumOf { it.inputTokens }
     val outputTokens: Long get() = usage.sumOf { it.outputTokens }
     val cacheRead: Long get() = usage.sumOf { it.cacheRead }

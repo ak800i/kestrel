@@ -18,8 +18,9 @@ class Progress(first: String?) {
     private val seen = mutableSetOf<String>().apply { first?.let(::add) }
     private val results = mutableMapOf<String, MutableSet<String>>()
 
-    var withoutProgress = 0
-        private set
+    private val stalled = mutableListOf<String>()
+    val withoutProgress: Int get() = stalled.size
+    internal fun stalledTools(): List<String> = stalled.toList()
 
     /** The run saw the observation with [fingerprint] without a step that counts, which therefore makes no progress. */
     fun saw(fingerprint: String?) {
@@ -48,13 +49,13 @@ class Progress(first: String?) {
             is Outcome.SliderAt -> outcome.moved
             else -> false
         }
-        withoutProgress = if (made) 0 else withoutProgress + 1
+        if (made) reset() else stalled += tool
         return made
     }
 
     /** After a switch of models or the owner's "keep trying", the count starts again (D7). */
     fun reset() {
-        withoutProgress = 0
+        stalled.clear()
     }
 
     override fun toString(): String = "Progress(seen=${seen.size}, withoutProgress=$withoutProgress)"

@@ -78,7 +78,8 @@ internal object AgentHookAnswers {
         val texts = said + listOfNotNull(ended.spoken)
         val inData = ended.evidence.markerInData?.let { seen -> if (seen) "1" else "0" } ?: "none"
         return "state=done end=${report.end} " + report.error?.let { "error=${RequestFailure.of(it).wire} " }.orEmpty() +
-            "steps=${report.steps} switches=${report.switches} ${memoryFields(report.memory)} workMs=${report.workMillis} " +
+            "steps=${report.steps} switches=${report.switches} " + report.modelSwitch?.let { "${it.fields()} " }.orEmpty() +
+            "${memoryFields(report.memory)} workMs=${report.workMillis} " +
             "credits=${String.format(Locale.ROOT, "%.2f", report.credits)} confirmed=${report.confirmed} " +
             "unconfirmed=${report.unconfirmed} shareItems=${report.shareItems} recipient=${recipient(report.recipients, recipient)} " +
             "marker=${anyOf(texts) { marker(it, marker) }} beforeTestMode=${report.beforeTestMode} model=${word(report.modelId)} " +

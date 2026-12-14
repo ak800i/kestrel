@@ -198,6 +198,7 @@ data class RunLine(
         fun field(name: String, default: String) = answer?.get(name) ?: default
         return "task=$task run=$run result=${result.wire} end=${field("end", "none")} ${answer?.get(ERROR)?.let { "$ERROR=$it " }.orEmpty()}" +
             "check=${check.wire} steps=${field("steps", "0")} ${answer?.get(SWITCHES)?.let { "$SWITCHES=$it " }.orEmpty()}" +
+            SWITCH_FIELDS.mapNotNull { name -> answer?.get(name)?.let { "$name=$it " } }.joinToString("") +
             "${memory?.let { "${it.wire()} " }.orEmpty()}" +
             "workMs=${field("workMs", "0")} credits=$spentCredits model=${field("model", "none")} in=${field("in", "0")} " +
             "out=${field("out", "0")} cacheRead=${field("cacheRead", "0")} cacheWrite=${field("cacheWrite", "0")} " +
@@ -214,6 +215,7 @@ data class RunLine(
 
         /** The run's model switches, as agent-task answers them (plan 9A, Task 4). */
         const val SWITCHES = "switches"
+        internal val SWITCH_FIELDS = listOf("switch", "streak", "switchAt")
 
         private const val FAILED = "failed"
         private const val OWN_TASK = "ownTask"

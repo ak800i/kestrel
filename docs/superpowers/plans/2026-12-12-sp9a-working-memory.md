@@ -525,6 +525,8 @@ No device step: the page's behaviour is a JVM test of `:app`, and the budget in 
 
 ## Task 12: The results, the documents and the final fix round
 
+**11.2 finding, Task 13 (controller, 14 December):** `b4185b0` is diagnostic only: two of three finished runs switched, against none at Task 5. The controller's 11.3 at that pin is not a gate. Record a switch at its actual decision, with only the trigger, contributing tool kinds and completed reply number, in the transcript and run line. `invalidCalls` and `noProgress` keep their independent counters; `providerError` is the existing retry-to-versatile path, with no tool streak. Diagnose on the hosted clean twin before changing behavior. Do not waive a wait, weaken C5 or count an unchanged rerun. Refreeze only after the repaired commit passes all of 11.2, including three FINISHED, no extra switches and no STUCK; then rerun the owner gates at that commit.
+
 **Steps:**
 1. Spec 19.1 gains "**The working memory (plan 9A).**": the dry tokens per request before and after (Task 4, Task 11), the live credits per step before and after, `meetings-alarms` before (0 of 3 dry, the live run's end) and after (3 of 3 dry and live), C3's cause and fix, and decision 2's measure (whether any run's compaction shrank a fact that it read again), counts and kinds only.
 2. `docs/testing.md` names `meetings-alarms` with the multi-turn tasks, its fixture calendars and alarms, and that it runs on both test AVDs dry and on kestrel-api37 live; `README.md`'s `eval.ps1` paragraph names it where it lists the multi-turn tasks.

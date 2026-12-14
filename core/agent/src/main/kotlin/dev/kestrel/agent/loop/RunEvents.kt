@@ -1,6 +1,7 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.ModelSwitch
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.guidance.GuidanceReference
@@ -197,12 +198,12 @@ internal class RunEvents(
     suspend fun handedToAgent() = close(end = null)
 
     /** The task ended with [report]: the open run ends, and its open call and its open request with it. */
-    suspend fun ended(report: TaskReport) = close(report.end)
+    suspend fun ended(report: TaskReport) = close(report.end, report.modelSwitch)
 
     // The run's closing events are queued without waiting for the store (GoalPort.lastEvents), so that "stop" or a touch
     // ends the goal as fast as before; nothing of the run acts after them. Their order: the open question's answer, the
     // open call's result and its reply's other calls, the open request's failure, and the run's end.
-    private suspend fun close(end: EndReason?) {
+    private suspend fun close(end: EndReason?, modelSwitch: ModelSwitch? = null) {
         val open = run ?: return
         val closing = buildList {
             call?.let { current ->
@@ -221,6 +222,7 @@ internal class RunEvents(
                     open.id, end, handedToAgent = end == null, open.requests, open.steps,
                     workMillis = work() - open.workAt, elapsedMillis = clock.elapsedMillis() - open.startedAt, open.credits, open.usage,
                     models = open.models.toList(),
+                    modelSwitch = modelSwitch,
                 ),
             )
         }

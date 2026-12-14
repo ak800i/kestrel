@@ -117,7 +117,7 @@ internal object TranscriptItems {
             ends.sumOf { it.summary?.steps ?: 0 },
             ends.sumOf { it.summary?.millis ?: 0L },
             costs(ends, units(runs)),
-        )
+        ) + ends.mapNotNull { it.summary?.modelSwitch }.joinToString("") { "\n${it.fields()}" }
     }
 
     /** Each run's cost unit, by its start. */

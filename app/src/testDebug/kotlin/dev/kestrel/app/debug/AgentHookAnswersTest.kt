@@ -5,9 +5,11 @@ import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.MemoryCounts
+import dev.kestrel.agent.ModelSwitch
 import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.StepVerdict
+import dev.kestrel.agent.SwitchTrigger
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
@@ -88,10 +90,11 @@ class AgentHookAnswersTest {
     // when the run switched none.
     @Test
     fun aResultCountsTheRunsModelSwitchesRightAfterItsSteps() {
-        val stuck = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.STUCK, steps = 6, switches = 1), null), null, null)
+        val switched = ModelSwitch(SwitchTrigger.NO_PROGRESS, listOf("tap", "wait", "back"), 3)
+        val stuck = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.STUCK, steps = 6, modelSwitch = switched), null), null, null)
         val finished = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.FINISHED, steps = 2), null), null, null)
 
-        assertTrue(stuck, stuck.startsWith("state=done end=STUCK steps=6 switches=1 compactions="))
+        assertTrue(stuck, stuck.startsWith("state=done end=STUCK steps=6 switches=1 switch=noProgress streak=tap,wait,back switchAt=3 compactions="))
         assertTrue(finished, finished.startsWith("state=done end=FINISHED steps=2 switches=0 compactions="))
     }
 

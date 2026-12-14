@@ -40,12 +40,18 @@ object Outcomes {
         // Plan 9A, Task 4: the run's model switches, only when every command counted them; a command of an older build, or
         // one that a restart lost, counted none.
         val switches = commands.map { it.answer?.get(RunLine.SWITCHES)?.toIntOrNull() }.let { all -> if (null in all) null else all.filterNotNull().sum() }
+        val transitions = answers.filter { it[RunLine.SWITCHES] == "1" }
+        val causes = if (switches != null && switches > 0 && switches == transitions.size && transitions.all { answer -> RunLine.SWITCH_FIELDS.all { answer[it] != null } }) {
+            RunLine.SWITCH_FIELDS.joinToString("") { name -> " $name=${transitions.joinToString("|") { it[name]!! }}" }
+        } else {
+            ""
+        }
         // Plan 9A, Task 7: what the commands' working memories did, summed, only when every command counted it.
         val memory = commands.map { MemoryCounts.of(it.answer) }.let { all -> if (null in all) null else all.filterNotNull().reduce(MemoryCounts::plus) }
         // Spec 22.9.1 (plan 8I, change 7): the context that the run's commands ran in, by its one rule.
         val context = PinContext.ofCommand(commands.map { PinContext.of(it.answer) })
         return HookAnswer(
-            "state=done end=$end$error credits=$credits model=$model $sums" + switches?.let { " ${RunLine.SWITCHES}=$it" }.orEmpty() +
+            "state=done end=$end$error credits=$credits model=$model $sums" + switches?.let { " ${RunLine.SWITCHES}=$it" }.orEmpty() + causes +
                 memory?.let { " ${it.wire()}" }.orEmpty() +
                 spends?.let { " ${ModelSpend.fields(it)}" }.orEmpty() +
                 counts?.let { " ${it.wire()}" }.orEmpty() +

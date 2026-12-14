@@ -395,6 +395,8 @@ class LimitsTest {
 
         assertEquals(List(6) { ModelRole.LIGHTWEIGHT } + ModelRole.VERSATILE, harness.model.roles)
         assertEquals(1, report.switches)
+        val end = harness.goal.events.filterIsInstance<TurnEvent.RunEnded>().single()
+        assertEquals("switch=noProgress streak=back,tap,back switchAt=6", end.modelSwitch?.fields())
     }
 
     // Behaviour 8: the run's first screen counts as seen, so a run that only goes back to it after one meeting makes no
@@ -452,6 +454,8 @@ class LimitsTest {
         assertEquals(listOf(ModelRole.LIGHTWEIGHT, ModelRole.LIGHTWEIGHT, ModelRole.VERSATILE), harness.model.roles)
         assertFalse(userTexts(harness.model.requests.last()).contains(Escalation.STUCK_SWITCH_NOTE))
         assertTrue(harness.goal.events.filterIsInstance<TurnEvent.MessageSent>().none { it.kind == MessageKind.STUCK_SWITCH })
+        val end = harness.goal.events.filterIsInstance<TurnEvent.RunEnded>().single()
+        assertEquals("switch=invalidCalls streak=none,none switchAt=2", end.modelSwitch?.fields())
     }
 
     // Behaviour 4: twelve scrolls that each move the list are twelve steps of progress, also the six back up over rows that

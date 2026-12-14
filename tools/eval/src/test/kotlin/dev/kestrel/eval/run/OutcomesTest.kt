@@ -133,6 +133,15 @@ class OutcomesTest {
         assertNull(older?.get("switches"))
         val lost = SentCommand("t1", null).apply { this.lost = true }
         assertNull(Outcomes.merge(listOf(lost, command("t2", finished)))?.get("switches"))
+        val both = Outcomes.merge(
+            listOf(
+                command("t1", "$paused switch=invalidCalls streak=none,tap switchAt=2", expected = "PAUSED_AT_LIMIT"),
+                command("t2", finished.replace("switches=0", "switches=1 switch=noProgress streak=tap,wait,back switchAt=3")),
+            ),
+        )
+        assertEquals("invalidCalls|noProgress", both?.get("switch"))
+        assertEquals("none,tap|tap,wait,back", both?.get("streak"))
+        assertEquals("2|3", both?.get("switchAt"))
     }
 
     // Plan 9A, Task 7: a run of several commands has the sums of its commands' memory counts, since each command's run had

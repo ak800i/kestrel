@@ -1,6 +1,7 @@
 package dev.kestrel.agent.transcript
 
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.ModelSwitch
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.guidance.GuidanceReference
@@ -244,6 +245,7 @@ sealed interface TurnEvent {
         val credits: Double,
         val usage: TokenUsage,
         val models: List<String> = emptyList(),
+        val modelSwitch: ModelSwitch? = null,
     ) : TurnEvent {
         override fun toString(): String =
             "RunEnded(run=$run, end=$end, handedToAgent=$handedToAgent, requests=$requests, steps=$steps, models=${models.size})"

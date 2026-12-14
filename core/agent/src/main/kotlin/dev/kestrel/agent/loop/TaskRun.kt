@@ -455,7 +455,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         replies++
         if (priced == null) {
             path.invalid(null, CallFault(CallRule.MALFORMED), frontApp())
-            handle(escalation.invalid(progress))
+            handle(escalation.invalid(progress, null, replies))
             return
         }
         account(priced)
@@ -467,7 +467,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 for (result in reply.results) events.otherResult(result, replies)
                 reply.reprompt?.let { events.messageSent(MessageKind.REPROMPT, replies, it.text) }
                 pendingPrompt = (reply.results.map { it.text.text } + listOfNotNull(reply.reprompt?.text)).joinToString("\n")
-                handle(escalation.invalid(progress))
+                handle(escalation.invalid(progress, reply.tool, replies))
             }
             is Reply.Act -> act(message, reply)
         }
@@ -582,7 +582,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // A step that counts neither way still showed the run its screen, which is no news later (spec 11.7).
         if (done.invalid || !done.counted) next?.let { progress.saw(it.fingerprint) }
         if (done.invalid) {
-            handle(escalation.invalid(progress))
+            handle(escalation.invalid(progress, done.tool, replies))
             return
         }
         if (done.executed) record(reply, target, screen, failed)
@@ -591,7 +591,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         progress.record(done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true)
         ledger(done, outcome)
         trace.ledger(ledger.lines)
-        val escalate = escalation.afterStep(progress)
+        val escalate = escalation.afterStep(progress, replies)
         if (escalate == Escalate.SWITCHED) stuckSwitch()
         handle(escalate)
     }
@@ -740,7 +740,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     choices.fallBack(current.id, choice, error) -> continue
                     error is ProviderError.BadRequest && current.signedThinking && !conversation.growsOnly -> conversation.growOnly()
                     error == ProviderError.Malformed -> return null
-                    escalation.switchesFor(error, progress) -> continue
+                    escalation.switchesFor(error, progress, replies) -> continue
                     else -> throw Ended(EndReason.PROVIDER, RunCourse.OUTSIDE, error = error)
                 }
             }
@@ -1151,7 +1151,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         checklist = checklists.checklist,
         path = path.notes,
         context = contextCounts(),
-        switches = escalation.switches,
+        modelSwitch = escalation.transition,
         memory = if (::conversation.isInitialized) conversation.memory else MemoryCounts(),
     ).also { ending = it to course }
 
