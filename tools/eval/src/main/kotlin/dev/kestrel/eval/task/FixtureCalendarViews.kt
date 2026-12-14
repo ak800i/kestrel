@@ -6,13 +6,19 @@ import dev.kestrel.eval.run.unlessLost
 import kotlin.time.Duration.Companion.seconds
 
 /** Calendar's public intents, and what Kestrel can actually reach in the resulting window. No hierarchy leaves the device. */
-internal object FixtureCalendarViews {
-    const val PACKAGE = "com.google.android.calendar"
-
+internal class FixtureCalendarViews private constructor(val packageName: String) {
     data class View(val front: String, val marked: Boolean)
 
-    fun restoreHome(scope: RunScope) {
-        scope.restores.push("the home screen in front", "Press Home.") { scope.device.idempotent("input keyevent KEYCODE_HOME") }
+    companion object {
+        private val COMPONENT = Regex("""([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+)/[.A-Za-z0-9_$]+""")
+
+        fun resolve(scope: RunScope): FixtureCalendarViews {
+            val result = scope.device.read("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR")
+            val app = result.mapNotNull { COMPONENT.matchEntire(it.trim())?.groupValues?.get(1) }.singleOrNull()
+                ?: throw SetupFailed("APP_CALENDAR did not resolve to one calendar application.")
+            scope.restores.push("the home screen in front", "Press Home.") { scope.device.idempotent("input keyevent KEYCODE_HOME") }
+            return FixtureCalendarViews(app)
+        }
     }
 
     fun day(scope: RunScope, event: FixtureEvent): View = open(scope, event, "time/${DeviceTime.at(scope, event.start)}")
@@ -22,7 +28,7 @@ internal object FixtureCalendarViews {
 
     private fun open(scope: RunScope, event: FixtureEvent, path: String, extras: String = ""): View {
         val launch = scope.restores.change("the fixture calendar view opened", "Press Home.") {
-            scope.device.once("am start -W -a android.intent.action.VIEW -d content://com.android.calendar/$path$extras -p $PACKAGE")
+            scope.device.once("am start -W -a android.intent.action.VIEW -d content://com.android.calendar/$path$extras -p $packageName")
         }
         if (launch?.any { it.trim() == "Status: ok" } != true) throw SetupFailed("Calendar's public view intent did not report a successful launch.")
         scope.console.line("calendar-intent=${if (path.startsWith("time/")) "day" else "event"} launched=yes")
@@ -31,7 +37,7 @@ internal object FixtureCalendarViews {
             val bounded = scope.until(deadline)
             unlessLost {
                 val front = when (Dumps.resumedPackage(bounded.device.read("dumpsys activity activities"))) {
-                    PACKAGE -> "calendar"
+                    packageName -> "calendar"
                     "com.google.android.gms" -> "google-services"
                     null -> "unknown"
                     else -> "other"
@@ -45,9 +51,9 @@ internal object FixtureCalendarViews {
     }
 
     fun shows(scope: RunScope, text: String): Boolean {
-        val answer = scope.hooks.screenHas(packageName = PACKAGE, contains = text)
+        val answer = scope.hooks.screenHas(packageName = packageName, contains = text)
         val count = answer["count"]?.toIntOrNull() ?: throw SetupFailed("Calendar's screen check did not return a count.")
-        return count > 0 && answer["app"] == PACKAGE
+        return count > 0 && answer["app"] == packageName
     }
 }
 
@@ -56,14 +62,14 @@ internal data class ReadFixtureReminders(val calendar: FixtureCalendar) : Setup 
     override fun apply(scope: RunScope): SetupResult {
         val events = calendar.events.filter { it.reminder != null }
         require(events.isNotEmpty())
-        FixtureCalendarViews.restoreHome(scope)
-        val day = FixtureCalendarViews.day(scope, events.first())
+        val views = FixtureCalendarViews.resolve(scope)
+        val day = views.day(scope, events.first())
         val permission = "android.permission.READ_CALENDAR"
-        val canRead = permission in Dumps.grantedPermissions(scope.device.read("dumpsys package ${FixtureCalendarViews.PACKAGE}"), listOf(permission))
+        val canRead = permission in Dumps.grantedPermissions(scope.device.read("dumpsys package ${views.packageName}"), listOf(permission))
         scope.console.line("view=day front=${day.front} marked=${word(day.marked)} calendarRead=${word(canRead)}")
         val verified = events.count { event ->
-            val view = FixtureCalendarViews.detail(scope, event)
-            val shape = if (!view.marked) null else SHAPES.entries.firstOrNull { (_, suffix) -> FixtureCalendarViews.shows(scope, "${event.reminder} $suffix") }?.key
+            val view = views.detail(scope, event)
+            val shape = if (!view.marked) null else SHAPES.entries.firstOrNull { (_, suffix) -> views.shows(scope, "${event.reminder} $suffix") }?.key
             scope.console.line("view=event front=${view.front} marked=${word(view.marked)} reminder=${shape ?: "unverified"}")
             shape == "minutes-before"
         }

@@ -25,23 +25,41 @@ class MemoryTasksTest {
 
     private fun setAlarms(): List<LocalTime> = task.setup.filterIsInstance<TestAlarms>().single().times
 
-    private fun bench(live: Boolean = false): Triple<TaskBench, ClockPhone, FakeLocalCalendars> {
+    private fun bench(live: Boolean = false, handler: String = "com.google.android.calendar"): Triple<TaskBench, ClockPhone, FakeLocalCalendars> {
         val bench = TaskBench(live = live)
         FakeProviders(bench.adb)
         val phone = ClockPhone(bench.run).withScreenBinding()
         val calendars = FakeLocalCalendars(bench.adb)
         var front = "com.google.android.apps.nexuslauncher"
         bench.adb.on("^dumpsys activity activities$") { "topResumedActivity=ActivityRecord{abc u0 $front/.Main t1}" }
-        bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/time/(\\d+) -p com.google.android.calendar$") {
+        bench.adb.on("^cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR$") { "$handler/.Main" }
+        bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/time/(\\d+) -p ${Regex.escape(handler)}$") {
             check(it.groupValues[1].toLong() == calendars.events.first().start)
-            front = "com.google.android.calendar"
+            front = handler
             "Status: ok"
         }
         bench.adb.hook("SCREEN_HAS") { extras ->
-            val visible = extras["package"] == "com.google.android.calendar" && calendars.events.any { it.title == extras["contains"] }
-            "app=com.google.android.calendar count=${if (visible) 1 else 0}"
+            val visible = extras["package"] == handler && calendars.events.any { it.title == extras["contains"] }
+            "app=$handler count=${if (visible) 1 else 0}"
         }
         return Triple(bench, phone, calendars)
+    }
+
+    @Test
+    fun theResolvedCalendarOwnsTheDayAndEveryReminderScreen() {
+        val handler = "ws.xsoh.etar"
+        val (bench, _, calendars) = bench(handler = handler)
+        val scope = bench.run.scope
+        try {
+            task.setup.forEach { assertEquals(SetupResult.Ready, it.apply(scope)) }
+            val details = fixtureViews(bench, calendars, handler = handler)
+            ReadFixtureReminders(MemoryTasks.WORK).apply(scope)
+            assertEquals(4, details.size)
+            assertTrue(bench.adb.commands.filter { "am start -W -a android.intent.action.VIEW" in it }.all { it.endsWith("-p $handler") })
+            assertEquals(1, bench.adb.commands.count { "category.APP_CALENDAR" in it })
+        } finally {
+            assertTrue(bench.run.restores.runAll().isEmpty())
+        }
     }
 
     @Test
@@ -204,7 +222,7 @@ class MemoryTasksTest {
         }
     }
 
-    private fun fixtureViews(bench: TaskBench, calendars: FakeLocalCalendars, wrongEvent: Boolean = false): List<Long> {
+    private fun fixtureViews(bench: TaskBench, calendars: FakeLocalCalendars, wrongEvent: Boolean = false, handler: String = "com.google.android.calendar"): List<Long> {
         val viewed = mutableListOf<Long>()
         var event: FakeLocalCalendars.Event? = null
         bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/events/(\\d+) .*") {
@@ -218,7 +236,7 @@ class MemoryTasksTest {
             val title = if (wrongEvent) "unrelated text" else expected?.title
             val minutes = calendars.reminders.singleOrNull { it.event == expected?.id }?.minutes
             val found = args["contains"]?.let { it == title || it == "$minutes minutes before" } ?: false
-            "app=com.google.android.calendar count=${if (found) 1 else 0}"
+            "app=$handler count=${if (found && args["package"] == handler) 1 else 0}"
         }
         return viewed
     }
