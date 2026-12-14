@@ -29,6 +29,7 @@ function Get-CleanGate([string]$Gate) {
         '9a-read-before' = '3ae5a8d0c4396aeb33b1cf86a5dbb7566f9ee77b'
         '9a-read-after' = '23baa8b0784301cb516dc441408096b54a4b9e30'
         '9a-release-audit' = $candidate
+        '9a-switch-diagnosis' = '47da974ed05fd5127dd5f09c25427320f842d9e3'
         '9a-frozen-agent' = $candidate
         '9a-frozen-transcript' = $candidate
         '9a-frozen-history' = $candidate
@@ -51,7 +52,7 @@ function Get-CleanGate([string]$Gate) {
 
 function Get-CleanHistoryCase([string]$Gate) {
     if ($Gate -cin '9a-history-before', '9a-read-before') { return 'before' }
-    if ($Gate -cin '9a-history-after', '9a-history-evidence', '9a-read-after', '9a-frozen-history') { return 'after' }
+    if ($Gate -cin '9a-history-after', '9a-history-evidence', '9a-read-after', '9a-frozen-history', '9a-switch-diagnosis') { return 'after' }
 }
 
 function Get-CleanIntegrityMode([string]$Gate) {

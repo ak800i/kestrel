@@ -128,7 +128,16 @@ function Invoke-GateEval {
         }
         default {
             $observations = @(& pwsh -NoProfile -File (Join-Path $scripts 'eval.ps1') run --device $serial --task meetings-alarms --runs 3 --results $runs |
-                    ForEach-Object { $_ | Out-Host; if ($_ -cmatch '^(detail task=meetings-alarms |integrity phase=|integrity-requests run=)') { $_ } })
+                    ForEach-Object {
+                        $_ | Out-Host
+                        if ($Gate -ceq '9a-switch-diagnosis' -and $_ -cmatch '^integrity-requests run=([123]) ') {
+                            $capture = Join-Path $Evidence "switch-probe-$($Matches[1]).txt"
+                            & $adb -s $serial logcat -d -v threadtime -s System.out:I KestrelAct:I |
+                                Where-Object { $_ -cmatch ': switch-probe (step=|frame=|settle=|waitStart=)' } | Set-Content $capture
+                            if ($LASTEXITCODE) { throw 'Could not read the switch diagnostic categories.' }
+                        }
+                        if ($_ -cmatch '^(detail task=meetings-alarms |integrity phase=|integrity-requests run=)') { $_ }
+                    })
             $code = $LASTEXITCODE
             $details = @($observations -cmatch '^detail ')
             if ($code -eq 20) { throw 'STALLED: inspect the watchdog evidence before another run.' }

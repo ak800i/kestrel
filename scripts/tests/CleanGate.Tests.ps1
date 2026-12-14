@@ -40,6 +40,8 @@ Describe 'The hosted clean gate' {
             Get-CleanGate $gate | Should -BeExactly $candidate
         }
         Get-CleanHistoryCase '9a-frozen-history' | Should -BeExactly 'after'
+        Get-CleanHistoryCase '9a-switch-diagnosis' | Should -BeExactly 'after'
+        Get-CleanGate '9a-switch-diagnosis' | Should -Not -BeExactly $candidate
     }
 
     It 'refuses a skipped or absent connected class even if instrumentation returned success' {
