@@ -125,10 +125,16 @@ function Get-CleanAgendaControl([string]$Dump, [string]$Package) {
 # Its default week is a canvas. Select its Agenda through the app so meetings become real accessibility elements.
 function Initialize-CleanAgenda([string]$Serial, [string]$Package) {
     $launch = "am start -W -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR -p $Package"
-    $settings = @(Invoke-SettingsCommand $Serial 'cmd package resolve-activity --components -a android.settings.REQUEST_SCHEDULE_EXACT_ALARM')
-    $changed = $false
+    $read = "cmd appops get --user 0 $Package SCHEDULE_EXACT_ALARM"
+    if (-not (@(Invoke-SettingsCommand $Serial $read) -cmatch '^SCHEDULE_EXACT_ALARM: allow\b')) {
+        Invoke-SettingsCommand $Serial "cmd appops set --user 0 $Package SCHEDULE_EXACT_ALARM allow" | Out-Null
+        if (-not (@(Invoke-SettingsCommand $Serial $read) -cmatch '^SCHEDULE_EXACT_ALARM: allow\b')) {
+            throw 'The verified clean calendar does not have exact-alarm access; its agenda was not opened.'
+        }
+    }
     $sent = @()
     $kind = 'loading'
+    $dump = ''
     try {
         if (-not (@(Invoke-SettingsCommand $Serial $launch) -cmatch '^Status: ok$')) { throw 'Could not open the verified calendar.' }
         $deadline = (Get-Date).AddSeconds(60)
@@ -136,15 +142,7 @@ function Initialize-CleanAgenda([string]$Serial, [string]$Package) {
             $front = @(Invoke-SettingsCommand $Serial 'dumpsys activity activities' |
                     Select-String '\btopResumedActivity=ActivityRecord\{\S+ u0 ([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)' | Select-Object -First 1)
             $component = if ($front.Count) { $front[0].Matches[0].Groups[1].Value } else { 'unknown' }
-            if ($component.StartsWith('com.android.settings/') -and $settings -ccontains $component -and !$changed) {
-                Invoke-SettingsCommand $Serial "cmd appops set --user 0 $Package SCHEDULE_EXACT_ALARM allow" | Out-Null
-                if (-not (@(Invoke-SettingsCommand $Serial "cmd appops get --user 0 $Package SCHEDULE_EXACT_ALARM") -cmatch '^SCHEDULE_EXACT_ALARM: allow\b')) {
-                    throw 'The verified clean calendar cannot schedule its reminders.'
-                }
-                $changed = $true
-                Write-Host 'Clean calendar first run: exact-alarm settings observed; verified app access granted.'
-                if (-not (@(Invoke-SettingsCommand $Serial $launch) -cmatch '^Status: ok$')) { throw 'Could not return to the verified calendar.' }
-            } elseif ($component.StartsWith("$Package/")) {
+            if ($component.StartsWith("$Package/")) {
                 $dump = Read-PickerScreen $Serial
                 $control = Get-CleanAgendaControl $dump $Package
                 $kind = $control.Kind
@@ -159,7 +157,8 @@ function Initialize-CleanAgenda([string]$Serial, [string]$Package) {
             }
             Start-Sleep -Seconds 1
         } while ((Get-Date) -lt $deadline)
-        throw "The clean calendar did not show its agenda (activity=$component control=$kind sent=$($sent -join ','))."
+        $ids = @(Get-UiClickableIds "$dump" | Where-Object { $_ -cmatch "^$([regex]::Escape($Package)):id/[a-z_0-9]+$" })
+        throw "The clean calendar did not show its agenda (activity=$component control=$kind sent=$($sent -join ',') staticIds=$($ids -join ','))."
     } finally { Invoke-SettingsCommand $Serial 'input keyevent KEYCODE_HOME' | Out-Null }
 }
 
