@@ -9,7 +9,7 @@ on:
         description: Run the clean KVM gate instead of the build matrix
         type: choice
         default: none
-        options: [none, preflight, 9a-reproduce, 9a-rehearse, 9a-counts, 9a-memory, 9a-progress, 9a-suite, 9a-datatools, 9a-datatools-reviewed, 9a-clock-rehearse, 9a-clock-run, 9a-clock-layout, 9a-calendar-layout, 9a-day-before, 9a-day-after, 9a-calendar-calibration, 9a-calendar-launch, 9a-calendar-skip-once, 9a-integrity-phase, 9a-integrity-requests, 9a-calendar-decline, 9a-calendar-form, 9a-isolation-before, 9a-isolation-after, 9a-integrity-scoped, 9a-integrity-writer, 9a-act-trace, 9a-original-act-trace, 9a-recorded-act-trace]
+        options: [none, etar-pin, preflight, 9a-reproduce, 9a-rehearse, 9a-counts, 9a-memory, 9a-progress, 9a-suite, 9a-datatools, 9a-datatools-reviewed, 9a-clock-rehearse, 9a-clock-run, 9a-clock-layout, 9a-calendar-layout, 9a-day-before, 9a-day-after, 9a-calendar-calibration, 9a-calendar-launch, 9a-integrity-phase, 9a-integrity-requests, 9a-calendar-decline, 9a-calendar-form, 9a-isolation-before, 9a-isolation-after, 9a-integrity-scoped, 9a-integrity-writer, 9a-act-trace, 9a-original-act-trace, 9a-recorded-act-trace, 9a-quiet-ledger]
   push:
     branches: [main]
   pull_request:
@@ -18,8 +18,40 @@ permissions:
   contents: read
 
 jobs:
+  etar-pin:
+    if: github.event_name == 'workflow_dispatch' && inputs.clean_device == 'etar-pin'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-jdk
+        with:
+          shell: pwsh
+      - name: Verify the signed F-Droid v2 index and its Etar APK
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          repo=https://ftp.fau.de/fdroid/repo
+          curl -fsSL "$repo/entry.jar" -o entry.jar
+          "$JAVA_HOME/bin/jarsigner" -verify -verbose entry.jar | tee signed.txt
+          grep -Eq '^ *s[m k?]* +[0-9]+ .* entry\.json$' signed.txt
+          "$JAVA_HOME/bin/keytool" -printcert -jarfile entry.jar | tr -d ':' | grep -i 'SHA256 43238D512C1E5EB2D6569F4A3AFBF5523418B82E0A3ED1552770ABB9A9C9CCAB'
+          unzip -p entry.jar entry.json > entry.json
+          curl -fsSL "$repo/index-v2.json" -o index.json
+          printf '%s  index.json\n' "$(jq -er '.index.sha256' entry.json)" | sha256sum --check
+          jq -e '.packages["ws.xsoh.etar"].versions | max_by(.manifest.versionCode) | {versionCode:.manifest.versionCode,versionName:.manifest.versionName,file:.file}' index.json > etar.json
+          name=$(jq -er '.file.name|select(test("^/ws\\.xsoh\\.etar_[0-9]+\\.apk$"))' etar.json)
+          curl -fsSL "$repo$name" -o etar.apk
+          printf '%s  etar.apk\n' "$(jq -er '.file.sha256' etar.json)" | sha256sum --check
+          test "$(stat -c %s etar.apk)" = "$(jq -er '.file.size' etar.json)"
+          cat etar.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-etar
+          path: ${{ runner.temp }}/etar.json
+          if-no-files-found: error
   clean-device:
-    if: github.event_name == 'workflow_dispatch' && inputs.clean_device != 'none' && inputs.clean_device != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.clean_device != 'none' && inputs.clean_device != 'etar-pin' && inputs.clean_device != ''
     uses: ./.github/workflows/clean-device.yml
     with:
       gate: ${{ inputs.clean_device }}
