@@ -216,6 +216,57 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
     }
 }
 
+Describe 'The pinned calendar on a clean twin' {
+    BeforeEach {
+        $script:installed = $false
+        $script:enabled = $true
+        $script:grants = @()
+        $script:digest = 'a' * 64
+        $pin = [pscustomobject]@{ package = 'ws.xsoh.etar'; versionCode = 59; sha256 = $digest; size = 123 }
+        Mock Get-CleanCalendarPin { $pin }
+        Mock Save-CheckedDownload {}
+        Mock Test-FileHash { $true }
+        Mock Install-DeviceApk { $script:installed = $true; 0 }
+        Mock Get-DeviceFileHash { $script:digest }
+        Mock Invoke-SettingsCommand {
+            switch -regex ($Command) {
+                '^pm list packages --user 0 ws.xsoh.etar$' { if ($script:installed) { 'package:ws.xsoh.etar' }; break }
+                '^pm path --user 0 ws.xsoh.etar$' { if ($script:installed) { 'package:/data/app/test/base.apk' }; break }
+                '^pm list packages -e --user 0 com.google.android.calendar$' { if ($script:enabled) { 'package:com.google.android.calendar' }; break }
+                '^pm disable-user --user 0 com.google.android.calendar$' { $script:enabled = $false; break }
+                '^dumpsys package ws.xsoh.etar$' { foreach ($p in $script:grants) { "${p}: granted=true" }; break }
+                '^pm grant --user 0 ws.xsoh.etar (android.permission.(READ|WRITE)_CALENDAR)$' { $script:grants += $Matches[1]; break }
+                '^cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR$' {
+                    if ($script:installed -and -not $script:enabled) { 'ws.xsoh.etar/com.android.calendar.AllInOneActivity' } else { 'android/.ResolverActivity' }
+                    break
+                }
+                default { throw "Unexpected test command: $Command" }
+            }
+        }
+    }
+
+    It 'installs and verifies the exact APK, grants calendar access and resolves the local calendar without reinstalling on a second setup' {
+        Initialize-CleanCalendar -Serial emulator-5560
+        Initialize-CleanCalendar -Serial emulator-5560
+        Should -Invoke Install-DeviceApk -Times 1 -Exactly
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'pm grant*' } -Times 2 -Exactly
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'pm disable-user*' } -Times 1 -Exactly
+    }
+
+    It 'refuses a different installed APK without changing any grant or the stock handler' {
+        $script:installed = $true
+        $script:digest = 'b' * 64
+        { Initialize-CleanCalendar -Serial emulator-5560 } | Should -Throw '*installed*SHA-256*'
+        Should -Invoke Install-DeviceApk -Times 0
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -match '^pm (grant|disable-user)' } -Times 0
+    }
+
+    It 'does not declare readiness when Android would still show a resolver' {
+        Mock Invoke-SettingsCommand -ParameterFilter { $Command -like 'cmd package resolve-activity*' } { 'android/.ResolverActivity' }
+        { Initialize-CleanCalendar -Serial emulator-5560 } | Should -Throw '*APP_CALENDAR*'
+    }
+}
+
 Describe 'Initialize-CleanAvdApps' {
     BeforeEach {
         $script:steps = [System.Collections.Generic.List[string]]::new()
@@ -229,6 +280,7 @@ Describe 'Initialize-CleanAvdApps' {
         Mock Get-CleanAvdRefusal { $script:steps.Add('clean after') }
         Mock Get-ChromeFirstRunState { $script:steps.Add('check'); $script:states.Dequeue() }
         Mock Complete-ChromeFirstRun { $script:steps.Add('finish'); $script:taps }
+        Mock Initialize-CleanCalendar { $script:steps.Add('calendar') }
         $script:taps = @('stay signed out')
         Mock Write-Host {}
         # The AVD's lock in a folder of the test's own.
@@ -244,7 +296,7 @@ Describe 'Initialize-CleanAvdApps' {
 
         Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder
 
-        $steps | Should -Be @('lock kestrel-api37b by create-avd.ps1', 'start', 'device', 'clean before', 'finish', 'check', 'clean after', 'stop', 'unlock kestrel-api37b')
+        $steps | Should -Be @('lock kestrel-api37b by create-avd.ps1', 'start', 'device', 'clean before', 'finish', 'check', 'calendar', 'clean after', 'stop', 'unlock kestrel-api37b')
         Should -Invoke Write-Host -ParameterFilter { $Object -like '*was not finished; it was finished signed out (stay signed out).' }
     }
 
@@ -255,7 +307,7 @@ Describe 'Initialize-CleanAvdApps' {
 
         Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder
 
-        $steps | Should -Be @('lock kestrel-api37b by create-avd.ps1', 'device', 'clean before', 'finish', 'check', 'clean after', 'unlock kestrel-api37b')
+        $steps | Should -Be @('lock kestrel-api37b by create-avd.ps1', 'device', 'clean before', 'finish', 'check', 'calendar', 'clean after', 'unlock kestrel-api37b')
         Should -Invoke Write-Host -ParameterFilter { $Object -like '*was finished already.' }
     }
 

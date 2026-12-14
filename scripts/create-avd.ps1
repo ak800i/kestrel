@@ -9,7 +9,8 @@
 # owner adds his to kestrel-api37.
 # For a clean AVD it then sets up its apps as on kestrel-api37 apart from the owner's account, and checks them
 # (Initialize-CleanAvdApps in scripts\lib\CleanAvdApps.ps1): it reports whether Chrome's first run is finished and, when
-# it is not, finishes it signed out, with the AVD's clean check before and after. Each step does only what is missing, so
+# it is not, finishes it signed out. The same setup verifies and selects the pinned F-Droid calendar, leaving the
+# provider in place, with the AVD's clean check before and after. Each step does only what is missing, so
 # the script can run again on an AVD that exists. It starts the AVD for that when it does not run, and closes it again
 # with scripts\stop-emulator.ps1's close afterwards. It does this inside the AVD's lock (AGENTS.md), which it takes itself
 # and gives back, and refuses while another task holds it; -LockHeld says that the caller holds it, which it checks.

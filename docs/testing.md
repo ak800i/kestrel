@@ -99,6 +99,8 @@ The emulator 37.2.13 (build 16740729) crashes when Chrome's GPU process is kille
 
 ## The test AVDs
 
+The clean twin uses Etar for `APP_CALENDAR`. Shared PC/host provisioning in `create-avd.ps1` verifies the F-Droid APK against `scripts/lib/clean-calendar.json`, installs and syncs it if missing, checks the installed APK, grants only Etar's two calendar permissions and disables the stock Calendar front end for user 0. The Android calendar provider stays enabled. A checksum, permission or handler mismatch is a setup failure. This does not run on the owner's AVD or phone: live evaluation keeps the owner's Calendar. Only opening the seeded meetings and reading their reminders on event screens proves the calendar fixture.
+
 Two test AVDs let device work run side by side (the owner's decision of 2026-12-06). The scripts and `:tools:eval` know them from one registry, `scripts\lib\test-avds.json` (read by `scripts\lib\TestAvds.ps1` and by `TestAvds` in `tools\eval`):
 
 | AVD | Role | Console port and serial | Lock in `.superpowers\sdd` |

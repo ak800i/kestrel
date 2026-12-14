@@ -141,15 +141,6 @@ jobs:
         if: always()
         shell: pwsh
         run: ./scripts/gradle.ps1 --stop
-      - name: Read the F-Droid Etar release candidate for the controller's fallback
-        if: always() && inputs.gate == '9a-calendar-skip-once'
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP"
-          curl --fail --silent --show-error --location --max-time 180 https://ftp.fau.de/fdroid/repo/index-v1.jar -o fdroid-index.jar
-          jarsigner -verify fdroid-index.jar | grep -F 'jar verified.'
-          keytool -printcert -jarfile fdroid-index.jar | tr -d ':' | grep -i 'SHA256 43238D512C1E5EB2D6569F4A3AFBF5523418B82E0A3ED1552770ABB9A9C9CCAB'
-          unzip -p fdroid-index.jar index-v1.json | jq -e '.packages["ws.xsoh.etar"] | max_by(.versionCode) | {versionCode,versionName,apkName,hash,hashType}' > clean-evidence/etar-candidate.json
       - name: Upload clean-run evidence
         if: always()
         uses: actions/upload-artifact@v7

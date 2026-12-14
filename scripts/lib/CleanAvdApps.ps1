@@ -31,6 +31,54 @@ $ChromeFirstRunSteps = @(
 $ChromeFirstRunMaxTaps = 8
 $ChromeFirstRunScreenSeconds = 20
 $ChromeSettleSeconds = 3
+. "$PSScriptRoot/Models.ps1"
+
+function Get-CleanCalendarPin {
+    $pin = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'clean-calendar.json') -Raw | ConvertFrom-Json
+    Assert-SizeAndHash -What 'The clean calendar APK' -Size $pin.size -Sha256 $pin.sha256
+    if ($pin.package -cnotmatch '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$' -or $pin.versionCode -notmatch '^[1-9][0-9]*$') {
+        throw 'Invalid package or version code in the clean calendar pin.'
+    }
+    Assert-HttpsSource -What 'The clean calendar APK' -Url $pin.url
+    $pin
+}
+
+# Called only inside the named clean twin's guarded setup. Disable the competing stock front end, never CalendarProvider.
+function Initialize-CleanCalendar([string]$Serial) {
+    $pin = Get-CleanCalendarPin
+    $package = $pin.package
+    $installed = @(Invoke-SettingsCommand $Serial "pm list packages --user 0 $package")
+    if ($installed -cnotcontains "package:$package") {
+        $name = "${package}_$($pin.versionCode).apk"
+        $file = Join-Path (Get-RepositoryRoot) "build/clean-apps/$name"
+        if (-not (Test-FileHash -Path $file -Size $pin.size -Sha256 $pin.sha256)) {
+            Save-CheckedDownload -Url $pin.url -Target $file -Size $pin.size -Sha256 $pin.sha256
+        }
+        if ((Install-DeviceApk -Serial $Serial -Path $file) -ne 0) { throw 'The verified clean calendar APK was not installed and synced.' }
+    }
+    $paths = @(Invoke-SettingsCommand $Serial "pm path --user 0 $package")
+    if ($paths.Count -ne 1 -or $paths[0] -cnotmatch '^package:(/data/app/[A-Za-z0-9_./=+~-]+/base\.apk)$') {
+        throw 'Could not verify the installed clean calendar APK path.'
+    }
+    if ((Get-DeviceFileHash -Serial $Serial -Path $Matches[1]) -cne $pin.sha256) { throw 'The installed clean calendar APK has a different SHA-256.' }
+
+    $permissions = 'android.permission.READ_CALENDAR', 'android.permission.WRITE_CALENDAR'
+    $granted = @(Get-GrantedPermissions @(Invoke-SettingsCommand $Serial "dumpsys package $package") $permissions)
+    foreach ($permission in $permissions) {
+        if ($granted -cnotcontains $permission) { Invoke-SettingsCommand $Serial "pm grant --user 0 $package $permission" | Out-Null }
+    }
+    if (@(Get-GrantedPermissions @(Invoke-SettingsCommand $Serial "dumpsys package $package") $permissions).Count -ne $permissions.Count) {
+        throw 'The clean calendar does not have both of its calendar permissions.'
+    }
+    $stock = 'com.google.android.calendar'
+    if (@(Invoke-SettingsCommand $Serial "pm list packages -e --user 0 $stock") -ccontains "package:$stock") {
+        Invoke-SettingsCommand $Serial "pm disable-user --user 0 $stock" | Out-Null
+    }
+    $handler = @(Invoke-SettingsCommand $Serial 'cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR')
+    if (@($handler -cmatch "^$([regex]::Escape($package))/[.A-Za-z0-9_`$]+$").Count -ne 1) {
+        throw 'APP_CALENDAR did not resolve to the verified clean calendar.'
+    }
+}
 
 # Only public first-run controls: never an editing field's value or a Calendar event.
 function Get-CalendarFirstRunEvidence([string]$Dump) {
@@ -258,6 +306,7 @@ function Initialize-CleanAvdApps([string]$AvdName, [string]$LockFolder, [switch]
             if ((Get-ChromeFirstRunState -Serial $serial) -cne 'finished') {
                 throw "Chrome's first run on $AvdName is still not finished after the steps: $(if ($tapped) { $tapped -join ', ' } else { 'none' })."
             }
+            Initialize-CleanCalendar -Serial $serial
             $refusal = Get-CleanAvdRefusal -Serial $serial -When 'after its apps were set up'
             if ($refusal) { throw $refusal }
         } catch {
