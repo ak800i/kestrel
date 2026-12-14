@@ -491,14 +491,17 @@ internal class ScreenSteps(private val run: TaskRun) {
     }
 
     suspend fun wait(call: AgentCall.Wait): Done {
-        val before = run.fresh()
-        var now = before
-        for (poll in 1..call.seconds * 2) {
+        // The app may have drawn its content while the model was choosing to wait.
+        val before = run.snapshot
+        var now = run.fresh()
+        var outcome = Changes.outcome(before, now, null, run.settings::closed)
+        var pollsLeft = call.seconds * 2
+        while (outcome == Outcome.NothingChanged && pollsLeft-- > 0) {
             delay(POLL_MILLIS)
             now = run.fresh()
-            if (Changes.outcome(before, now, null, run.settings::closed) != Outcome.NothingChanged) break
+            outcome = Changes.outcome(before, now, null, run.settings::closed)
         }
-        return Done(call.tool, Changes.outcome(before, now, null, run.settings::closed), after = now)
+        return Done(call.tool, outcome, after = now)
     }
 
     private suspend fun paused(tool: String, entry: TableEntry?): Done =

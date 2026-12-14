@@ -599,7 +599,7 @@ class ScreenActions internal constructor(
         windowId: Int?,
         refusedNode: AccessibilityNodeInfo,
     ): ActionResult {
-        tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = tracker.now())
+        snapshots.awaitAfterAction()
         snapshots.invalidate()
         val fresh = snapshots.current()
         if (!Presses.unchanged(before, fresh.snapshot, windowId)) return ActionResult.UNCERTAIN
@@ -703,7 +703,7 @@ class ScreenActions internal constructor(
         // The settle wait belongs to the action, so that no event of it counts as the owner's (design D19 of sub-project 5).
         own.begin()
         try {
-            tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = tracker.now())
+            snapshots.awaitAfterAction()
         } finally {
             own.end()
         }

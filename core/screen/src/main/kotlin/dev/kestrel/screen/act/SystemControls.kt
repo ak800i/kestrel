@@ -152,7 +152,7 @@ class SystemControls(
     }
 
     private suspend fun settled(method: ActionMethod): ActionResult {
-        tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = tracker.now())
+        snapshots.awaitAfterAction()
         return ActionResult.Done(method)
     }
 

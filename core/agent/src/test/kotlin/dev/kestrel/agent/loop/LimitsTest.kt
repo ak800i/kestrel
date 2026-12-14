@@ -385,6 +385,29 @@ class LimitsTest {
     private fun userTexts(request: ChatRequest): List<String?> =
         request.messages.map { message -> (message as? ChatMessage.User)?.parts?.filterIsInstance<Part.Text>()?.joinToString("|") { it.text } }
 
+    @Test
+    fun aDetailDrawnBeforeWaitStartsBreaksTheWaitBackTapStreak() = runTest {
+        val loading = ScreenBuilder.screen(Screens.CALENDAR) { text("Loading", 300) }
+        val wait = call("wait", null, null, null, "seconds" to 2, "reason" to "read the detail")
+        val harness = Harness(Screens.day(), listOf(open("Meeting A"), wait, back(), open("Meeting B"), stop()))
+        harness.screen.onTap("Meeting A", loading)
+        harness.screen.onTap("Meeting B", loading)
+        Screens.meetings(harness.screen)
+        // The first tap returned the loading frame. Its detail was already drawn when the model asked to wait.
+        harness.screen.onSnapshot = {
+            if (harness.screen.current === loading && harness.model.requests.size == 2) {
+                harness.screen.current = Screens.meeting("Meeting A")
+            }
+        }
+
+        val report = harness.run("Read both meetings")
+
+        assertEquals(EndReason.FAILED_BY_MODEL, report.end)
+        assertTrue(harness.requestText(1), "Loading" in harness.requestText(1))
+        assertTrue(harness.requestText(2), "10:00 to 10:45" in harness.requestText(2))
+        assertEquals(report.modelSwitch?.fields(), 0, report.switches)
+    }
+
     // Plan 9A, Task 7, behaviour 3: once both meetings were seen, a back, a reopening and a back are three steps without
     // progress, and the task switches models; the old rule took every other screen for progress.
     @Test

@@ -4,6 +4,7 @@ import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.TextBounds
+import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
 
 /** Builds a [ScreenSnapshot] from the windows on the screen (design spec, section 9.2). */
@@ -14,9 +15,9 @@ class SnapshotBuilder(
 ) {
     /**
      * A snapshot, together with the node behind each element, so that actions can use the live nodes, each window's
-     * [anchors], and what its [textBoxes] cost.
+     * [anchors], what its [textBoxes] cost, and whether the active app is still [loading].
      */
-    class Result(val snapshot: ScreenSnapshot, val nodes: Map<String, NodeData>, val anchors: Map<Int, List<Anchor>>, val textBoxes: TextBoxCost)
+    class Result(val snapshot: ScreenSnapshot, val nodes: Map<String, NodeData>, val anchors: Map<Int, List<Anchor>>, val textBoxes: TextBoxCost, val loading: Boolean)
 
     /** How many text boxes a snapshot asked the apps for, and how long that took in all. */
     class TextBoxCost(val requests: Int, val millis: Long) {
@@ -33,10 +34,22 @@ class SnapshotBuilder(
      */
     class Anchor(val node: NodeData, val bounds: IntRect)
 
+    private class WindowRead(val window: WindowData) {
+        private val activeApp = window.active && window.kind == WindowKind.APPLICATION
+        val anchors = mutableListOf<Anchor>()
+        var loading = false
+
+        fun visible(node: NodeData, depth: Int, bounds: IntRect) {
+            if (depth == 1 && anchors.size < MAX_ANCHORS) anchors += Anchor(node, bounds)
+            if (activeApp && node.className == "android.widget.ProgressBar" && !node.hasRange) loading = true
+        }
+    }
+
     fun build(windows: List<WindowData>): Result {
         val drafts = mutableListOf<Draft>()
         val summaries = mutableListOf<WindowSummary>()
         val anchors = mutableMapOf<Int, List<Anchor>>()
+        var loading = false
         for (window in windows.filterNot { it.isOverlay }.sortedByDescending { it.layer }) {
             val root = window.root
             summaries += WindowSummary(
@@ -50,16 +63,17 @@ class SnapshotBuilder(
                 focused = window.focused,
             )
             if (root != null) {
-                val windowAnchors = mutableListOf<Anchor>()
-                visit(root, window, depth = 0, parent = null, out = drafts, anchors = windowAnchors)
-                anchors[window.id] = windowAnchors
+                val read = WindowRead(window)
+                visit(root, read, depth = 0, parent = null, out = drafts)
+                anchors[window.id] = read.anchors
+                if (read.loading) loading = true
             }
         }
         val keys = Keys()
         val read = drafts.map { it.toElement(keys.next(it)) }
         val (elements, cost) = withTextBounds(read, drafts)
         val nodes = elements.indices.associate { elements[it].key to drafts[it].node }
-        return Result(ScreenSnapshot(clock(), summaries, elements), nodes, anchors, cost)
+        return Result(ScreenSnapshot(clock(), summaries, elements), nodes, anchors, cost, loading)
     }
 
     /**
@@ -100,24 +114,23 @@ class SnapshotBuilder(
      */
     private fun visit(
         node: NodeData,
-        window: WindowData,
+        read: WindowRead,
         depth: Int,
         parent: Int?,
         out: MutableList<Draft>,
-        anchors: MutableList<Anchor>,
     ): List<String> {
         if (!node.visible || depth > MAX_DEPTH || out.size >= MAX_ELEMENTS) return emptyList()
         val text = if (node.password) null else Labels.clean(node.text)
         val name = Labels.clean(node.contentDescription) ?: Labels.clean(node.supplementalDescription) ?: Labels.clean(node.hint)
         // A text field is named by its description, supplemental description or hint, never by what was typed into it.
         val ownLabel = if (node.editable) name else text ?: name
-        val bounds = node.bounds.intersect(window.bounds)
-        if (depth == 1 && bounds != null && anchors.size < MAX_ANCHORS) anchors += Anchor(node, bounds)
+        val bounds = node.bounds.intersect(read.window.bounds)
+        if (bounds != null) read.visible(node, depth, bounds)
         // A slider counts as actionable, so that it gets a number, also without a name of its own.
         val actionable = node.clickable || node.longClickable || node.editable || node.checkable || node.slider
         val described = ownLabel != null || Labels.clean(node.stateDescription) != null
         val index = if (bounds != null && (actionable || node.scrollable || described)) {
-            out += Draft(node, window.id, parent, bounds, text, ownLabel)
+            out += Draft(node, read.window.id, parent, bounds, text, ownLabel)
             out.lastIndex
         } else {
             null
@@ -126,7 +139,7 @@ class SnapshotBuilder(
         ownLabel?.let(pieces::add)
         for (i in 0 until node.childCount) {
             val child = node.child(i) ?: continue
-            for (piece in visit(child, window, depth + 1, index ?: parent, out, anchors)) {
+            for (piece in visit(child, read, depth + 1, index ?: parent, out)) {
                 if (pieces.size < MAX_LABEL_PIECES) pieces += piece
             }
         }
