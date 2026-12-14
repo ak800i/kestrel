@@ -9,7 +9,7 @@ on:
         description: Run the clean KVM gate instead of the build matrix
         type: choice
         default: none
-        options: [none, preflight, 9a-reproduce, 9a-rehearse, 9a-counts, 9a-memory, 9a-progress, 9a-suite, 9a-datatools, 9a-datatools-reviewed, 9a-clock-rehearse, 9a-clock-run, 9a-clock-layout, 9a-calendar-layout, 9a-day-before, 9a-day-after, 9a-calendar-calibration, 9a-calendar-launch, 9a-integrity-phase, 9a-integrity-requests, 9a-calendar-decline, 9a-calendar-form, 9a-isolation-before, 9a-isolation-after, 9a-integrity-scoped, 9a-integrity-writer, 9a-act-trace, 9a-original-act-trace]
+        options: [none, preflight, 9a-reproduce, 9a-rehearse, 9a-counts, 9a-memory, 9a-progress, 9a-suite, 9a-datatools, 9a-datatools-reviewed, 9a-clock-rehearse, 9a-clock-run, 9a-clock-layout, 9a-calendar-layout, 9a-day-before, 9a-day-after, 9a-calendar-calibration, 9a-calendar-launch, 9a-integrity-phase, 9a-integrity-requests, 9a-calendar-decline, 9a-calendar-form, 9a-isolation-before, 9a-isolation-after, 9a-integrity-scoped, 9a-integrity-writer, 9a-act-trace, 9a-original-act-trace, 9a-recorded-act-trace]
   push:
     branches: [main]
   pull_request:
