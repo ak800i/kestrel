@@ -56,6 +56,127 @@ class EvaluationSessionTest {
 
     private fun openWithFolder() = EvaluationSession.open(run.hooks, run.restores, run.console, push, root, work, run.device, run.clock, EvaluationSession.NONE, folder = true)
 
+    @Test
+    fun theSessionWaitsForTheActualSilentInputAndRestoresTheActualOwnInputAfterItsGuards() {
+        var target = "own"
+        var active = "own"
+        var polls = 0
+        val atOpen = mutableListOf<String>()
+        val atClose = mutableListOf<String>()
+        run.adb.hook("VOICE_CLIP") { extra ->
+            when {
+                extra["quiet"] == "true" -> { target = "silent"; polls = 0 }
+                extra["clear"] == "true" -> { target = "own"; polls = 0 }
+                ++polls >= 3 -> active = target
+            }
+            "selected=$target active=$active mode=listening session=ready"
+        }
+        opening = { atOpen += active }
+        answer = { extra -> if (extra["do"] == "close" && extra["session"] == SESSION) atClose += active; null }
+        open(EvaluationSession.NONE).end(false)
+        assertEquals(listOf("silent"), atOpen)
+        assertEquals(atOpen, atClose)
+        assertEquals("own", active)
+        assertTrue("The own input was not read back", polls >= 3)
+    }
+
+    @Test
+    fun aFactoryChangeThatNeverReachesTheRunningSessionRefusesAndStillClearsIt() {
+        var clears = 0
+        run.adb.hook("VOICE_CLIP") { extra ->
+            if (extra["clear"] == "true") clears++
+            "selected=${if (clears == 0) "silent" else "own"} active=own mode=listening session=ready"
+        }
+        assertThrows(Refusal::class.java) { open(EvaluationSession.NONE) }
+        run.restores.runAll()
+        assertEquals(1, clears)
+        assertFalse(run.adb.hookCalls("CUSTOMIZATION_EVAL").any { it["do"] == "open" })
+    }
+
+    @Test
+    fun anAbortedOpenOrFailedCloseStillReleasesTheSilentInput() {
+        approved = 0
+        assertThrows(Refusal::class.java) { open("assist") }
+        run.restores.runAll()
+        val session = open(EvaluationSession.NONE)
+        answer = { extra -> if (extra["do"] == "close") "closed=partial" else null }
+        assertThrows(Refusal::class.java) { session.end(false) }
+        assertEquals(2, run.adb.hookCalls("VOICE_CLIP").count { it["clear"] == "true" })
+    }
+
+    @Test
+    fun releasingTheFactoryDoesNotRequireTurningAnIntentionallyClosedMicrophoneBackOn() {
+        var source = "own"
+        var off = false
+        run.adb.hook("VOICE_CLIP") { extra ->
+            if (extra["quiet"] == "true") source = "silent"
+            if (extra["clear"] == "true") source = "own"
+            if (off) "selected=$source active=none mode=off session=closed" else "selected=$source active=$source mode=listening session=ready"
+        }
+        val session = open(EvaluationSession.NONE)
+        off = true
+        session.end(false)
+        assertEquals("own", source)
+        assertTrue(run.adb.hookCalls("VOICE").isEmpty())
+    }
+
+    @Test
+    fun theSessionRecordKeepsOnlyTheVoiceCategoriesEvenWithoutARunLedger() {
+        var frames = 4
+        var starts = 0
+        var source = "own"
+        run.adb.hook("VOICE_CLIP") { extra ->
+            if (extra["quiet"] == "true") {
+                source = "silent"
+                frames++
+                starts++
+            }
+            if (extra["clear"] == "true") source = "own"
+            "selected=$source active=$source mode=listening session=ready epoch=a frames=$frames hits=0 starts=$starts private=not-for-output"
+        }
+        val session = open(EvaluationSession.NONE)
+        frames++
+        SessionRecords(work).append(session.end(false))
+        val json = Files.readString(work.resolve(SessionRecords.FILE))
+        assertTrue("No saved keyword category", "\"keyword\": \"no\"" in json)
+        assertTrue("No saved speech-start category", "\"start\": \"yes\"" in json)
+        assertFalse("Raw microphone evidence was saved", listOf("private", "epoch", "frames").any { it in json })
+    }
+
+    @Test
+    fun silentInputFindingsDistinguishActivitySilenceAndMissingEvidenceWithoutChangingTheLedger() {
+        var input = "own"
+        var sample = "epoch=a frames=12 hits=0 starts=0"
+        run.adb.hook("VOICE_CLIP") { extra ->
+            if (extra["quiet"] == "true") input = "silent"
+            if (extra["clear"] == "true") input = "own"
+            "selected=$input active=$input mode=listening session=ready $sample private=not-for-output"
+        }
+        val session = open(EvaluationSession.NONE)
+        val ledger = RunLedger().apply { begun = true }
+        val samples = listOf(
+            "epoch=a frames=20 hits=1 starts=0",
+            "epoch=a frames=35 hits=1 starts=1",
+            "epoch=a frames=72 hits=1 starts=1",
+            "epoch=b frames=3 hits=0 starts=0",
+            "epoch=b frames=3 hits=0 starts=0",
+            "epoch=b frames=9 hits=invalid starts=0",
+        )
+        for ((i, next) in samples.withIndex()) {
+            session.renew()
+            sample = next
+            session.observeRequests(i + 1, ledger)
+        }
+        session.end(false)
+        assertEquals(
+            listOf("yes start=no", "no start=yes", "no start=no", "unknown start=unknown", "unknown start=unknown", "unknown start=no")
+                .mapIndexed { i, fields -> "evaluation-voice run=${i + 1} input=silent keyword=$fields" },
+            run.console.lines.filter { it.startsWith("evaluation-voice run=") },
+        )
+        assertTrue((run.console.lines + run.console.warnings).none { "not-for-output" in it })
+        assertTrue(run.adb.hookCalls("CONVERSATION_CONTROL").isEmpty())
+    }
+
     init {
         val folder = Files.createDirectories(root.resolve("eval/customizations/assist/instructions"))
         Files.writeString(folder.resolve("kestrel-instructions.md"), "Answer briefly.\n")
