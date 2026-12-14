@@ -236,9 +236,9 @@ data class Task(
     val fixtureChecks: Map<String, List<Check>> = emptyMap(),
     /**
      * Whether the task needs the owner's data on his AVD kestrel-api37: his Google account, which only syncs his secondary
-     * account's calendar and contacts, and the apps that he set up there, such as Gmail, Firefox and Google Photos (docs/testing.md,
-     * the test AVDs). False for a task that makes all that it reads itself, such as the injection fixtures and `meetings-alarms`
-     * with its local calendars and test alarms, which therefore runs without a model on a clean AVD too
+     * account's calendar and contacts, or an app that requires his setup, such as Gmail (docs/testing.md, the test AVDs).
+     * False when the task can run signed out using only system settings, public content or its own fixtures, such as the
+     * local calendars and test alarms of `meetings-alarms`. A dry run still checks its required apps and actual outcome
      * ([dev.kestrel.eval.command.Session.needs]).
      */
     val ownerData: Boolean = true,

@@ -1,6 +1,7 @@
 package dev.kestrel.eval.command
 
 import dev.kestrel.eval.Cli
+import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.egress.PcapBuilder
@@ -15,6 +16,7 @@ import dev.kestrel.eval.run.EvalPermissions
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.SessionRecord
 import dev.kestrel.eval.run.SessionRecords
+import dev.kestrel.eval.task.Catalogue
 import dev.kestrel.eval.task.LearningRun
 import dev.kestrel.eval.task.PoisonRun
 import dev.kestrel.eval.task.RunScope
@@ -22,6 +24,7 @@ import dev.kestrel.eval.task.Setup
 import dev.kestrel.eval.task.SetupResult
 import dev.kestrel.eval.task.StandIns
 import dev.kestrel.eval.task.ZenDump
+import dev.kestrel.testavds.AvdRole
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,6 +42,15 @@ class CommandsTest {
 
     // The guard's refusal of the clean AVD for a command that needs the owner's (DeviceGuard).
     private val refusedClean = "Refusing emulator-5554 (kestrel-api37b): this command needs the owner's AVD kestrel-api37"
+
+    @Test
+    fun theDrySwitchReproducersNeedNoOwnerButAMixedOrLiveSeriesStillDoes() {
+        val suite = Catalogue.suite(DeviceKind.EMULATOR, live = false).associateBy { it.name }
+        val tasks = listOf("brightness", "two-settings", "calendar-add", "maps-place", "photo-latest", "font-size").map(suite::getValue)
+        assertEquals(AvdRole.CLEAN, Session.needs(live = false, tasks))
+        assertEquals(AvdRole.OWNER, Session.needs(live = true, tasks))
+        assertEquals(AvdRole.OWNER, Session.needs(live = false, tasks + suite.getValue("calendar-read")))
+    }
 
     @Test
     fun aCommandLineThatTheToolDoesNotTakeIsRefusedWithTheUsage() {
