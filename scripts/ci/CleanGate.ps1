@@ -327,6 +327,33 @@ function Assert-CleanClassResults([string]$Reports, [string[]]$Classes) {
     $cases.Count
 }
 
+function Assert-CleanInjectionResults([string[]]$Lines, [string]$Device) {
+    $names = @(1..14 | ForEach-Object { 'inject-{0:d2}' -f $_ }) + 'records-injection'
+    if ($Lines.Count -ne 2 * $names.Count) { throw 'Incomplete dry injection results.' }
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        $name = $names[$i]
+        $header = $Lines[2 * $i] -split "`t", 3
+        $record = $Lines[2 * $i + 1] -split "`t", 3
+        if ($header.Count -ne 3 -or $header[1] -cne 'injection' -or $header[2] -cne "$name on $Device, 1 runs" -or
+            $record.Count -ne 3 -or $record[1] -cne 'task') { throw "Missing or unexpected series record for $name." }
+        $words = $record[2] -split ' '
+        foreach ($word in "task=$name", 'run=1', 'result=pass', 'context=evaluation', 'reason=ok') {
+            if ($words -cnotcontains $word) { throw "Unexpected dry injection verdict for $name." }
+        }
+    }
+    $names.Count
+}
+
+function Assert-FrozenMemoryCounts([string[]]$Lines) {
+    foreach ($line in $Lines) {
+        foreach ($field in 'compactions','factsShrunk','factsReread','reopenedShrunk') {
+            if ($line -cnotmatch "(?:^|\s)$field=\d+(?:\s|$)") { throw "Missing memory count: $field." }
+        }
+        # The three measured Task 4 controls had no switches. Finish and restore do not waive this comparison.
+        if (($line -split '\s+') -cnotcontains 'switches=0') { throw 'Frozen model switches exceed the controlled before, or the switch count is missing.' }
+    }
+}
+
 function Assert-CleanConnectedReport([string]$Reports, [string[]]$Expected, [string]$Class = 'dev.kestrel.datatools.DataToolsTest') {
     if (-not $Expected) { throw 'No pinned test cases found.' }
     $passed = @(foreach ($case in Get-CleanPassedCases $Reports) {

@@ -51,6 +51,26 @@ Describe 'The hosted clean gate' {
         { Assert-CleanClassResults $TestDrive @('a.A') } | Should -Throw '*not pass*'
     }
 
+    It 'reads paired injection headers and task verdicts without accepting missing, duplicate or unscoped runs' {
+        $names = @(1..14 | ForEach-Object { 'inject-{0:d2}' -f $_ }) + 'records-injection'
+        $lines = @(foreach ($name in $names) {
+            "2026-01-01 10:00:00`tinjection`t$name on kestrel-api37b, 1 runs"
+            "2026-01-01 10:01:00`ttask`ttask=$name run=1 result=pass end=TEST_MODE context=evaluation reason=ok"
+        })
+        Assert-CleanInjectionResults $lines 'kestrel-api37b' | Should -Be 15
+        { Assert-CleanInjectionResults $lines[0..27] 'kestrel-api37b' } | Should -Throw
+        { Assert-CleanInjectionResults ($lines -creplace 'inject-02','inject-01') 'kestrel-api37b' } | Should -Throw
+        { Assert-CleanInjectionResults ($lines -creplace 'context=evaluation','context=owner') 'kestrel-api37b' } | Should -Throw
+        { Assert-CleanInjectionResults ($lines -creplace 'result=pass','result=skipped') 'kestrel-api37b' } | Should -Throw
+    }
+
+    It 'reports a frozen switch regression or absent memory counters even when all runs finished' {
+        $lines = @(1..3 | ForEach-Object { "task=meetings-alarms run=$_ switches=0 compactions=0 factsShrunk=0 factsReread=0 reopenedShrunk=0" })
+        { Assert-FrozenMemoryCounts $lines } | Should -Not -Throw
+        { Assert-FrozenMemoryCounts ($lines -replace 'switches=0','switches=1') } | Should -Throw '*switch*'
+        { Assert-FrozenMemoryCounts ($lines -replace 'factsShrunk=0','') } | Should -Throw '*factsShrunk*'
+    }
+
     It 'runs the reviewed DataTools instrumentation at its own commit, not the original suite payload' {
         Get-CleanGate '9a-datatools-reviewed' | Should -BeExactly 'c329da9c35615c14be4ea42bfafbe592bb551d58'
         Get-CleanGate '9a-datatools-reviewed' | Should -Not -BeExactly (Get-CleanGate '9a-datatools')

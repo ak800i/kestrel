@@ -108,12 +108,7 @@ function Invoke-GateEval {
             $series = @(Get-ChildItem (Join-Path $root 'eval-results') -Recurse -File -Filter 'runs.txt')
             if ($series.Count -ne 1) { throw 'The dry injection suite wrote no unique runs.txt.' }
             Copy-Item $series[0].FullName $runs
-            $actual = @(foreach ($line in Get-Content $runs) {
-                if ($line -cnotmatch '\btask=(inject-\d\d|records-injection) run=1 result=pass\b') { throw 'Unexpected dry injection result.' }
-                $Matches[1]
-            })
-            $expected = @(1..14 | ForEach-Object { 'inject-{0:d2}' -f $_ }) + 'records-injection'
-            if ($actual.Count -ne $expected.Count -or (Compare-Object $actual $expected -CaseSensitive)) { throw 'Incomplete dry injection results.' }
+            "passed=$(Assert-CleanInjectionResults (Get-Content $runs) $avd.Name)" | Set-Content (Join-Path $Evidence 'injection.txt')
         }
         { $_ -in '9a-rehearse', '9a-clock-rehearse', '9a-calendar-calibration', '9a-calendar-launch', '9a-calendar-decline', '9a-etar-rehearse', '9a-agenda-rehearse' } {
             if ($Gate -ceq '9a-calendar-decline') { Invoke-CalendarDeclineProbe }
@@ -152,6 +147,7 @@ function Invoke-GateEval {
                 }
                 $replies = Get-Content -LiteralPath (Join-Path $root 'tools/eval/src/main/resources/dev/kestrel/eval/scripts/meetings-alarms.json') -Raw | ConvertFrom-Json
                 Assert-CleanRunLines $lines -ExpectedRed:($historyCase -ceq 'before' -or $Gate -in '9a-day-before', '9a-etar-before') -Code $code -Replies $replies -Details $details
+                if ($Gate -ceq '9a-frozen-history') { Assert-FrozenMemoryCounts $lines }
             } else {
                 Assert-CleanRunLines $lines -ExpectedRed:($Gate -in '9a-counts', '9a-reproduce') -Code $code
             }
@@ -170,26 +166,40 @@ function Invoke-FrozenConnected {
     }
 
     $package = 'dev.kestrel.app.agent'
-    $permissionFlow = "$package.PermissionFlowTest"
-    # This case needs media permission off; the share case needs it on. Run each once on the same fresh twin.
+    # These cases must run before the share and location cases that require or grant their permissions.
+    $first = "$package.PermissionFlowTest","$package.GpsLocationTest"
+    $location = 'android.permission.ACCESS_FINE_LOCATION','android.permission.ACCESS_COARSE_LOCATION'
+    $read = { Get-PermissionStates @(Invoke-SettingsCommand $serial 'dumpsys package dev.kestrel') $location }
+    $before = & $read
+    if ($before.Values.Granted -contains $true) { throw 'The fresh instrumentation twin already has location access.' }
     try {
-        Invoke-GateScript 'connected-test.ps1' @('-Serial', $serial, ':app:connectedDebugAndroidTest', "$arg.class=$permissionFlow")
-        $flow = Assert-CleanClassResults $report @($permissionFlow)
-    } finally {
-        if (Test-Path $report) { Copy-Item -Recurse $report (Join-Path $Evidence 'permission-flow-results') }
-        Assert-GateDevice
-        foreach ($permission in 'READ_MEDIA_IMAGES','READ_MEDIA_VIDEO','READ_CONTACTS','WRITE_CONTACTS') {
-            Invoke-SettingsCommand $serial "pm grant dev.kestrel android.permission.$permission" | Out-Null
+        try {
+            Invoke-GateScript 'connected-test.ps1' @('-Serial', $serial, ':app:connectedDebugAndroidTest', "$arg.class=$($first -join ',')")
+            $initialCount = Assert-CleanClassResults $report $first
+        } finally {
+            if (Test-Path $report) { Copy-Item -Recurse $report (Join-Path $Evidence 'initial-class-results') }
+            Assert-GateDevice
+            $kept = @('READ_MEDIA_IMAGES','READ_MEDIA_VIDEO','READ_CONTACTS','WRITE_CONTACTS' | ForEach-Object { "android.permission.$_" })
+            foreach ($permission in $kept) {
+                Invoke-SettingsCommand $serial "pm grant dev.kestrel $permission" | Out-Null
+            }
+            if (@(Get-GrantedPermissions @(Invoke-SettingsCommand $serial 'dumpsys package dev.kestrel') $kept).Count -ne $kept.Count) { throw 'Could not verify the required kept grants.' }
         }
+        Invoke-GateScript 'connected-test.ps1' @('-Serial', $serial, ':app:connectedDebugAndroidTest', "$arg.package=$package", "$arg.notClass=$($first -join ',')")
+        $dir = Join-Path $root 'app/src/androidTest/kotlin/dev/kestrel/app/agent'
+        $classes = @(foreach ($file in Get-ChildItem $dir -Recurse -File -Filter '*Test.kt') {
+            $relative = [IO.Path]::GetRelativePath($dir,$file.FullName)
+            $name = $package + '.' + $relative.Substring(0,$relative.Length - $file.Extension.Length).Replace([IO.Path]::DirectorySeparatorChar,'.')
+            if ($name -cnotin $first) { $name }
+        })
+        "passed=$($initialCount + (Assert-CleanClassResults $report $classes))" | Set-Content (Join-Path $Evidence 'connected.txt')
+    } finally {
+        Assert-GateDevice
+        foreach ($command in Get-PermissionRestoreCommands 'dev.kestrel' $before (& $read)) {
+            Invoke-SettingsCommand $serial $command | Out-Null
+        }
+        if (@(Get-PermissionRestoreCommands 'dev.kestrel' $before (& $read)).Count) { throw 'Location permission state did not restore.' }
     }
-    Invoke-GateScript 'connected-test.ps1' @('-Serial', $serial, ':app:connectedDebugAndroidTest', "$arg.package=$package", "$arg.notClass=$permissionFlow")
-    $dir = Join-Path $root 'app/src/androidTest/kotlin/dev/kestrel/app/agent'
-    $classes = @(foreach ($file in Get-ChildItem $dir -Recurse -File -Filter '*Test.kt') {
-        $relative = [IO.Path]::GetRelativePath($dir,$file.FullName)
-        $name = $package + '.' + $relative.Substring(0,$relative.Length - $file.Extension.Length).Replace([IO.Path]::DirectorySeparatorChar,'.')
-        if ($name -cne $permissionFlow) { $name }
-    })
-    "passed=$($flow + (Assert-CleanClassResults $report $classes))" | Set-Content (Join-Path $Evidence 'connected.txt')
 }
 
 if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Linux') { throw 'This gate needs a fresh GitHub-hosted Linux runner.' }
