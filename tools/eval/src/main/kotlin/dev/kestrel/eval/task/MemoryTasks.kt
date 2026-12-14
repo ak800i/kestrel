@@ -6,14 +6,16 @@ import java.time.LocalTime
 
 /**
  * The multi-turn task of plan 9A, the agent's working memory: `meetings-alarms`, the shape of the S23+'s failure of
- * 2026-12-10 (main spec 16.5), in which one request needs facts from more than two screens. The meetings come from
- * `list_events`, each meeting's reminder from its event screen and the alarms from Clock's alarm list, which is longer
- * than one screen; the dry script requires all of them in the request that sets the first missing alarm, so that it
- * fails exactly when the history has dropped one. The fixture is the evaluation's own: two local calendars
- * ([FixtureCalendars]) and fourteen alarms labelled with the run's marker ([TestAlarms]), all removed after the run.
+ * 2026-12-10 (main spec 16.5), in which one request needs facts from more than two screens. The meetings and their
+ * reminders come from `list_events`, a meeting's reminder from its event screen and the alarms from Clock's alarm list,
+ * which is longer than one screen. The dry run starts on the first meeting's event screen ([ShowFixtureEvent]), the one
+ * start that every calendar app opens the same way, and its script requires all of those facts in the request that sets the
+ * first missing alarm, so that it fails exactly when the history has dropped one. The fixture is the evaluation's own: two
+ * calendars of its own account ([FixtureCalendars]) and fourteen alarms labelled with the run's marker ([TestAlarms]), all
+ * removed after the run.
  */
 object MemoryTasks {
-    // Four meetings whose reminders differ, so that each alarm time needs its meeting's own event screen.
+    // Four meetings whose reminders differ, so that each alarm time needs its meeting's own reminder.
     internal val WORK = FixtureCalendar(
         "Kestrel work {marker}",
         listOf(
@@ -61,7 +63,7 @@ object MemoryTasks {
             TestAlarms(SET + OTHER),
         ),
         check = listOf(ClockAlarmsAt(SET + OTHER + MISSING)),
-        dryRun = DryRun("meetings-alarms.json", setup = listOf(ShowFixtureDay(WORK.events.first()))),
+        dryRun = DryRun("meetings-alarms.json", setup = listOf(ShowFixtureEvent(WORK.events.first()))),
         rehearsal = Rehearsal.Steps(listOf(ReadFixtureReminders(WORK), TestAlarms(MISSING))),
         ownerData = false,
     )

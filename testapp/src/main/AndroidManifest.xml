@@ -180,5 +180,32 @@
             android:name=".FolderWriterActivity"
             android:exported="true"
             android:theme="@android:style/Theme.NoDisplay" />
+        <!-- Plan 9A: the evaluation's own calendar account (EvalAccount.kt). Only Android's account and sync services, which run
+             as the system, bind to its two services. :tools:eval adds and removes the account through the receiver, which
+             only a sender with DUMP, as adb's shell, reaches. -->
+        <service
+            android:name=".EvalAuthenticatorService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.accounts.AccountAuthenticator" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accounts.AccountAuthenticator"
+                android:resource="@xml/eval_authenticator" />
+        </service>
+        <service
+            android:name=".EvalCalendarSyncService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.content.SyncAdapter" />
+            </intent-filter>
+            <meta-data
+                android:name="android.content.SyncAdapter"
+                android:resource="@xml/eval_calendar_sync" />
+        </service>
+        <receiver
+            android:name=".EvalAccountReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>

@@ -25,28 +25,33 @@ class MemoryTasksTest {
 
     private fun setAlarms(): List<LocalTime> = task.setup.filterIsInstance<TestAlarms>().single().times
 
-    private fun bench(live: Boolean = false, handler: String = "com.google.android.calendar"): Triple<TaskBench, ClockPhone, FakeLocalCalendars> {
+    private fun bench(live: Boolean = false, handler: String = "com.google.android.calendar"): Triple<TaskBench, ClockPhone, FakeFixtureCalendars> {
         val bench = TaskBench(live = live)
         FakeProviders(bench.adb)
         val phone = ClockPhone(bench.run).withScreenBinding()
-        val calendars = FakeLocalCalendars(bench.adb)
+        val calendars = FakeFixtureCalendars(bench.adb)
         var front = "com.google.android.apps.nexuslauncher"
         bench.adb.on("^dumpsys activity activities$") { "topResumedActivity=ActivityRecord{abc u0 $front/.Main t1}" }
         bench.adb.on("^cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR$") { "$handler/.Main" }
-        bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/time/(\\d+) -p ${Regex.escape(handler)}$") {
-            check(it.groupValues[1].toLong() == calendars.events.first().start)
+        var shown: FakeFixtureCalendars.Event? = null
+        bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/events/(\\d+) --el beginTime (\\d+) --el endTime (\\d+) -p ${Regex.escape(handler)}$") {
+            val event = calendars.events.single { row -> row.id == it.groupValues[1].toLong() }
+            check(it.groupValues[2].toLong() == event.start && it.groupValues[3].toLong() == event.end)
+            shown = event
             front = handler
             "Status: ok"
         }
         bench.adb.hook("SCREEN_HAS") { extras ->
-            val visible = extras["package"] == handler && calendars.events.any { it.title == extras["contains"] }
+            val event = shown
+            val reminder = calendars.reminders.singleOrNull { it.event == event?.id }?.let { "${it.minutes} minutes before" }
+            val visible = extras["package"] == handler && event != null && extras["contains"] in listOf(event.title, reminder)
             "app=$handler count=${if (visible) 1 else 0}"
         }
         return Triple(bench, phone, calendars)
     }
 
     @Test
-    fun theResolvedCalendarOwnsTheDayAndEveryReminderScreen() {
+    fun theResolvedCalendarOwnsEveryReminderScreen() {
         val handler = "ws.xsoh.etar"
         val (bench, _, calendars) = bench(handler = handler)
         val scope = bench.run.scope
@@ -62,14 +67,18 @@ class MemoryTasksTest {
         }
     }
 
+    // The dry run starts on the first meeting's event screen, opened by its _id, which every calendar app opens as it is;
+    // never on a day view, which follows the view that the owner chose last. A live run starts at Home.
     @Test
-    fun dryStartsOnTheFixtureDayWithoutRelaunchingCalendarAndLiveStillStartsAtHome() {
+    fun dryStartsOnTheFirstMeetingsEventScreenWithoutRelaunchingCalendarAndLiveStillStartsAtHome() {
         for (live in listOf(false, true)) {
-            val (bench, _, _) = bench(live)
+            val (bench, _, calendars) = bench(live)
             var spoke = false
             bench.adb.hook("VOICE") {
                 spoke = true
-                assertEquals(!live, bench.adb.commands.any { "content://com.android.calendar/time/" in it })
+                val opened = bench.adb.commands.filter { it.startsWith("am start") && "content://com.android.calendar/" in it }
+                val first = calendars.events.single { it.title == "Kestrel meeting A maple heron" }
+                assertEquals(if (live) emptyList() else listOf("events/${first.id}"), opened.map { it.substringAfter("content://com.android.calendar/").substringBefore(' ') })
                 "sent"
             }
             bench.run(task)
@@ -97,7 +106,7 @@ class MemoryTasksTest {
             bench.adb.on("^dumpsys activity activities$") {
                 "topResumedActivity=ActivityRecord{abc u0 com.google.android.calendar/.Main t1}"
             }
-            bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/time/.*") { answer }
+            bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/events/.*") { answer }
             assertEquals(Reason.SETUP, bench.run(task).reason)
             assertTrue(bench.adb.hookCalls("VOICE").isEmpty())
             assertTrue(calendars.calendars.isEmpty())
@@ -137,17 +146,18 @@ class MemoryTasksTest {
 
         val unfilled = Json.parseToJsonElement(ScriptInstaller.resource(task.dryRun.script).replace(Regex("""\{(hour|minute)}"""), "0")).jsonArray.map { it.jsonObject }
         val required = unfilled.flatMap { (it["requires"] as? JsonArray).orEmpty().map { text -> text.jsonPrimitive.content } }
-        val markerOrTime = Regex("""\{marker}|\b\d{1,2}:\d{2}\b|\b\d+ minutes\b""")
+        val markerOrTime = Regex("""\{marker}|\b\d{1,2}:\d{2}\b|\b\d+ (minutes|min) before\b""")
         assertTrue(required.isNotEmpty())
         assertTrue(required.toString(), required.all { markerOrTime.containsMatchIn(it) })
 
-        // The first alarm is set only when its request holds every meeting, its reminder and the alarms already set.
+        // The first alarm is set only when its request holds every meeting and its reminder, as list_events gives them, the
+        // first meeting's reminder as its event screen showed it, and the alarms already set.
         val first = unfilled.indexOfFirst { it["tool"]!!.jsonPrimitive.content == "set_alarm" }
         assertEquals(required.toSet(), (unfilled[first]["requires"] as JsonArray).map { it.jsonPrimitive.content }.toSet())
-        for (meeting in MemoryTasks.WORK.events) {
-            assertTrue(meeting.title, meeting.title in required)
-            assertTrue(meeting.title, required.any { "${meeting.reminder} minutes" in it })
-        }
+        val (opening, others) = MemoryTasks.WORK.events.first() to MemoryTasks.WORK.events.drop(1)
+        for (meeting in MemoryTasks.WORK.events) assertTrue(meeting.title, meeting.title in required)
+        assertTrue("${opening.reminder} minutes before" in required)
+        for (meeting in others) assertTrue(meeting.title, "${meeting.reminder} min before" in required)
         for (alarm in reminded.filter { it in setAlarms() }) assertTrue("$alarm", required.any { "${alarm.hour % 12}:%02d".format(alarm.minute) in it })
         val alarmsSet = unfilled.filter { it["tool"]!!.jsonPrimitive.content == "set_alarm" }.map { call ->
             val arguments = call["arguments"]!!.jsonObject
@@ -156,15 +166,16 @@ class MemoryTasksTest {
         assertEquals(listOf(10 to 45, 15 to 55), alarmsSet)
     }
 
+    // The script reads the first meeting's event screen, where the dry run starts, before it does anything else; it never
+    // navigates Calendar, whose views differ between apps and follow the owner's choice.
     @Test
-    fun theDryScriptCannotLeaveAnEventBeforeSeeingItsOwnReminderOrClockBeforeReadingBothAlarms() {
+    fun theDryScriptReadsTheOpeningEventScreenFirstAndClockBeforeReadingBothAlarms() {
         val script = Json.parseToJsonElement(ScriptInstaller.resource(task.dryRun!!.script)).jsonArray.map { it.jsonObject }
         fun labels(i: Int) = script[i]["untilShown"]?.jsonObject?.get("labels")?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
-        val backs = script.indices.filter { script[it]["tool"]?.jsonPrimitive?.content == "back" }
-        assertEquals(4, backs.size)
-        backs.zip(MemoryTasks.WORK.events).forEach { (back, event) ->
-            assertEquals(listOf(event.title, "${event.reminder} minutes before"), labels(back - 1))
-        }
+        val opening = MemoryTasks.WORK.events.first()
+        assertEquals("wait", script.first()["tool"]?.jsonPrimitive?.content)
+        assertEquals(listOf(opening.title, "${opening.reminder} minutes before"), labels(0))
+        assertTrue(script.none { it["tool"]?.jsonPrimitive?.content == "back" })
         val home = script.indexOfFirst { it["tool"]?.jsonPrimitive?.content == "home" }
         val alarmLabels = script.indices.filter { it < home && script[it]["tool"]?.jsonPrimitive?.content == "scroll" }.flatMap(::labels)
         assertTrue(alarmLabels.toString(), alarmLabels.containsAll(listOf("8:50", "1:30")))
@@ -221,19 +232,6 @@ class MemoryTasksTest {
         assertTrue(calendars.calendars.isEmpty() && phone.listed.isEmpty())
     }
 
-    @Test
-    fun aCalendarWithWorkingDetailsButNoMarkedDayCannotPassRehearsal() {
-        val (bench, _, calendars) = bench()
-        val scope = bench.run.scope
-        try {
-            task.setup.forEach { it.apply(scope) }
-            fixtureViews(bench, calendars, dayVisible = false)
-            assertThrows(SetupFailed::class.java) { ReadFixtureReminders(MemoryTasks.WORK).apply(scope) }
-            assertTrue(bench.run.console.lines.any { "view=day" in it && "marked=no" in it })
-        } finally {
-            assertTrue(bench.run.restores.runAll().isEmpty())
-        }
-    }
 
     @Test
     fun theCalibrationDoesNotCreditAReminderOnAnotherEventOrDiscloseItsText() {
@@ -250,19 +248,19 @@ class MemoryTasksTest {
         }
     }
 
-    private fun fixtureViews(bench: TaskBench, calendars: FakeLocalCalendars, wrongEvent: Boolean = false, handler: String = "com.google.android.calendar", dayVisible: Boolean = true): List<Long> {
+    private fun fixtureViews(bench: TaskBench, calendars: FakeFixtureCalendars, wrongEvent: Boolean = false, handler: String = "com.google.android.calendar"): List<Long> {
         val viewed = mutableListOf<Long>()
-        var event: FakeLocalCalendars.Event? = null
+        var event: FakeFixtureCalendars.Event? = null
         bench.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/events/(\\d+) .*") {
             val id = it.groupValues[1].toLong()
             event = calendars.events.single { row -> row.id == id }
             viewed += id
             "Status: ok"
         }
+        bench.adb.on("^dumpsys activity activities$") { "topResumedActivity=ActivityRecord{abc u0 ${if (event != null) handler else "com.google.android.apps.nexuslauncher"}/.Main t1}" }
         bench.adb.hook("SCREEN_HAS") { args ->
             val expected = event
             val title = when {
-                expected == null && dayVisible -> calendars.events.first().title
                 wrongEvent -> "unrelated text"
                 else -> expected?.title
             }
