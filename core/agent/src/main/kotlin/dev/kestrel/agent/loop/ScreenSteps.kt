@@ -492,6 +492,8 @@ internal class ScreenSteps(private val run: TaskRun) {
 
     suspend fun wait(call: AgentCall.Wait): Done {
         val before = run.fresh()
+        val atStart = Changes.outcome(run.snapshot, before, null, run.settings::closed)
+        println("switch-probe waitStart=${atStart.javaClass.simpleName}")
         var now = before
         for (poll in 1..call.seconds * 2) {
             delay(POLL_MILLIS)

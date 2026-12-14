@@ -43,7 +43,19 @@ internal class AppScreenPort private constructor(
     override suspend fun snapshot(): ScreenSnapshot? {
         val screen = session() ?: return null
         afterCard(screen)
-        return screen.snapshots.current().snapshot
+        return screen.snapshots.current().snapshot.also { snapshot ->
+            val elements = snapshot.elements.filter { it.packageName == "ws.xsoh.etar" }
+            val agenda = elements.any { it.label?.contains("Kestrel meeting ") == true }
+            val reminder = elements.any { it.label?.contains("minutes before", ignoreCase = true) == true }
+            val progress = elements.any { it.className?.endsWith("ProgressBar") == true }
+            val frame = when {
+                reminder -> "reminder"
+                agenda -> "marked"
+                elements.isNotEmpty() -> "unmarked"
+                else -> "outside"
+            }
+            android.util.Log.i("KestrelAct", "switch-probe frame=$frame indicator=$progress")
+        }
     }
 
     override suspend fun act(action: ScreenAction): ActionOutcome {

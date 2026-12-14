@@ -703,7 +703,10 @@ class ScreenActions internal constructor(
         // The settle wait belongs to the action, so that no event of it counts as the owner's (design D19 of sub-project 5).
         own.begin()
         try {
-            tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = tracker.now())
+            val started = tracker.now()
+            val version = tracker.version.value
+            val quiet = tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = started)
+            android.util.Log.i("KestrelAct", "switch-probe settle=$quiet method=$method elapsed=${tracker.now() - started} changes=${tracker.version.value - version}")
         } finally {
             own.end()
         }

@@ -588,7 +588,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (done.executed) record(reply, target, screen, failed)
         // update_checklist neither makes progress nor counts as a step without progress (design 7.2 of sub-project 7).
         if (!done.counted) return
-        progress.record(done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true)
+        val made = progress.record(done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true)
+        println("switch-probe step=$replies tool=${done.tool} outcome=${done.outcome?.javaClass?.simpleName} progress=$made streak=${progress.withoutProgress}")
         ledger(done, outcome)
         trace.ledger(ledger.lines)
         val escalate = escalation.afterStep(progress, replies)
