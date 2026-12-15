@@ -232,7 +232,6 @@ class MemoryTasksTest {
         assertTrue(calendars.calendars.isEmpty() && phone.listed.isEmpty())
     }
 
-
     @Test
     fun theCalibrationDoesNotCreditAReminderOnAnotherEventOrDiscloseItsText() {
         val (bench, _, calendars) = bench()

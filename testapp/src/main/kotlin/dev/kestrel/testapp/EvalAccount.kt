@@ -76,12 +76,22 @@ class EvalAccountReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val name = intent.getStringExtra(EXTRA_NAME)
         val accounts = AccountManager.get(context)
-        val outcome = if (name.isNullOrBlank()) FAILED else {
+        val outcome = if (name.isNullOrBlank()) {
+            FAILED
+        } else {
             val account = EvalAccount.account(name)
             val present = account in accounts.getAccountsByType(EvalAccount.TYPE)
             when (intent.getStringExtra(EXTRA_ACTION)) {
-                "add" -> if (present) "exists" else if (accounts.addAccountExplicitly(account, null, null)) "added" else FAILED
-                "remove" -> if (!present) "absent" else if (accounts.removeAccountExplicitly(account)) "removed" else FAILED
+                "add" -> when {
+                    present -> "exists"
+                    accounts.addAccountExplicitly(account, null, null) -> "added"
+                    else -> FAILED
+                }
+                "remove" -> when {
+                    !present -> "absent"
+                    accounts.removeAccountExplicitly(account) -> "removed"
+                    else -> FAILED
+                }
                 "state" -> if (present) "present" else "absent"
                 else -> FAILED
             }
