@@ -427,21 +427,21 @@ class TranscriptItemsTest {
     // needed no compaction, carries the same steps and does not name it again.
     @Test
     fun theRequestAfterACompactionSaysOnceWhichStepsKestrelShortened() {
-        assertEquals("Kestrel shortened steps 1–24 to stay within 64,000 tokens.", TranscriptWords.compacted((1..24).toList(), 64_000))
+        assertEquals("Kestrel shortened steps 1–24 to stay within 272,000 tokens.", TranscriptWords.compacted((1..24).toList(), 272_000))
         assertEquals("Kestrel shortened the first screen and steps 1–4, 7–8 to stay within 400,000 tokens.", TranscriptWords.compacted(listOf(0, 4, 1, 2, 3, 7, 8), 400_000))
-        assertEquals("Kestrel shortened step 3 to stay within 64,000 tokens.", TranscriptWords.compacted(listOf(3), 64_000))
+        assertEquals("Kestrel shortened step 3 to stay within 272,000 tokens.", TranscriptWords.compacted(listOf(3), 272_000))
         val after = TurnEvent.RequestSent(
             run, 1, 9, ModelRole.LIGHTWEIGHT, "gpt-6-luna", shrunk = listOf(0, 1, 2, 3, 4), leftOut = 2, name = "GPT-6 Luna",
-            leftOutSteps = listOf(7, 8), budget = 64_000, compactedAt = 64_000,
+            leftOutSteps = listOf(7, 8), budget = 272_000, compactedAt = 272_000,
         )
         val next = after.copy(request = 2, step = 10, compactedAt = null)
-        val sentence = TranscriptWords.compacted(listOf(0, 1, 2, 3, 4, 7, 8), 64_000)
+        val sentence = TranscriptWords.compacted(listOf(0, 1, 2, 3, 4, 7, 8), 272_000)
 
         val (first, second) = timings(after, next)
 
         assertEquals(listOf(sentence, TranscriptWords.shrunk(after.shrunk), TranscriptWords.leftOut(2)), first.takeLast(3))
         assertEquals(1, (first + second).count { it == sentence })
-        assertEquals(listOf(TranscriptWords.budget(64_000, chosen = false), TranscriptWords.shrunk(after.shrunk), TranscriptWords.leftOut(2)), second.takeLast(3))
+        assertEquals(listOf(TranscriptWords.budget(272_000, chosen = false), TranscriptWords.shrunk(after.shrunk), TranscriptWords.leftOut(2)), second.takeLast(3))
     }
 
     // Plan 9A, Task 6, behaviour 3: a request that 1.2.1 stored, without the budget and the compaction, reads back through the
@@ -463,15 +463,15 @@ class TranscriptItemsTest {
     // Plan 9A, Task 6, behaviour 4: an expanded request names the history budget in force, Automatic's and the owner's alike.
     @Test
     fun anExpandedRequestNamesTheHistoryBudgetInForceAutomaticOrChosen() {
-        assertEquals("History budget: 64,000 tokens (automatic)", TranscriptWords.budget(64_000, chosen = false))
-        assertEquals("History budget: 400,000 tokens (your choice)", TranscriptWords.budget(400_000, chosen = true))
-        val automatic = TurnEvent.RequestSent(run, 1, 1, ModelRole.LIGHTWEIGHT, "gpt-6-luna", name = "GPT-6 Luna", budget = 64_000)
-        val chosen = automatic.copy(request = 2, step = 2, budget = 400_000, budgetChosen = true)
+        assertEquals("History budget: 272,000 tokens (automatic)", TranscriptWords.budget(272_000, chosen = false))
+        assertEquals("History budget: 100,000 tokens (your choice)", TranscriptWords.budget(100_000, chosen = true))
+        val automatic = TurnEvent.RequestSent(run, 1, 1, ModelRole.LIGHTWEIGHT, "gpt-6-luna", name = "GPT-6 Luna", budget = 272_000)
+        val chosen = automatic.copy(request = 2, step = 2, budget = 100_000, budgetChosen = true)
 
         val (first, second) = timings(automatic, chosen)
 
-        assertEquals(TranscriptWords.budget(64_000, chosen = false), first.last())
-        assertEquals(TranscriptWords.budget(400_000, chosen = true), second.last())
+        assertEquals(TranscriptWords.budget(272_000, chosen = false), first.last())
+        assertEquals(TranscriptWords.budget(100_000, chosen = true), second.last())
     }
 
     private fun deflated(text: String): ByteArray {

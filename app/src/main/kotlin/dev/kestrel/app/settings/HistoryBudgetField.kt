@@ -16,21 +16,28 @@ data class ModelWindows(val lightweight: ModelWindow, val versatile: ModelWindow
     internal val ceilings: Pair<Int?, Int?>
         get() = ceiling(lightweight) to ceiling(versatile)
 
+    /** The larger of the two models' Automatic budgets ([HistoryBudget.automatic]), above which no chosen number lowers either. */
+    internal val largestAutomatic: Int
+        get() = maxOf(automatic(lightweight), automatic(versatile))
+
     private fun ceiling(model: ModelWindow): Int? = HistoryBudget.ceiling(model.window, model.promptLimit, localOllama)
+
+    private fun automatic(model: ModelWindow): Int = HistoryBudget.automatic(model.window, model.promptLimit, localOllama)
 }
 
 /**
  * The history budget on a profile's page (spec 10.6, design D54; plan 9A, Task 5B): Automatic, or the owner's number of
- * tokens from [MINIMUM] up to the larger of the two models' caps by the agent's rule ([ModelWindows.ceilings]), or up to
- * [NO_WINDOW_MAXIMUM] when neither has one. The agent still caps the number per request by the model that gets it
- * (`HistoryBudget.of`), so a later change of models needs no change of the owner's number.
+ * tokens from [MINIMUM] up to the larger of the two models' Automatic budgets ([ModelWindows.largestAutomatic]), because
+ * Automatic is already as much as a model accepts and a chosen number can only be lower. The agent still caps the number
+ * per request by the model that gets it (`HistoryBudget.of`), so a later change of models needs no change of the owner's
+ * number.
  */
 internal object HistoryBudgetField {
     const val MINIMUM = 16_000
-    const val NO_WINDOW_MAXIMUM = 1_000_000
-    const val COST = "A larger history lets Kestrel remember more of a long task, but every step costs more."
-    const val NO_WINDOW =
-        "A chosen number applies in full only to a model that reports its window; for a model that reports none, Kestrel keeps to Automatic's budget."
+    const val COST =
+        "Automatic keeps as much of a long task as the model accepts. A chosen number can only be lower: each step costs less, but Kestrel remembers less of a long task."
+    val NO_WINDOW =
+        "A model that reports no window keeps to Automatic's ${grouped(HistoryBudget.UNKNOWN_WINDOW_BASE)} tokens, so a larger number applies only to a model that reports its window."
     const val WINDOWS_TOO_SMALL = "These models' windows are too small for a chosen number, so Kestrel uses Automatic."
 
     /**
@@ -82,11 +89,8 @@ internal object HistoryBudgetField {
         return Entry.Accepted(HistoryBudgetChoice.Tokens(number.toInt()))
     }
 
-    /** The largest number that the page accepts, or null when the models' caps leave no number from [MINIMUM] up. */
-    private fun maximum(windows: ModelWindows): Int? {
-        val largest = windows.ceilings.toList().filterNotNull().maxOrNull() ?: return NO_WINDOW_MAXIMUM
-        return largest.takeIf { it >= MINIMUM }
-    }
+    /** The largest number that the page accepts, or null when the models' Automatic budgets leave no number from [MINIMUM] up. */
+    private fun maximum(windows: ModelWindows): Int? = windows.largestAutomatic.takeIf { it >= MINIMUM }
 
     // A model's window, and the most that a request may hold when its provider reports that apart from the window.
     private fun window(model: ModelWindow): String {

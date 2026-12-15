@@ -80,10 +80,8 @@ class GuidancePointsTest {
     // so that a compaction shrinks step 1.
     @Test
     fun guidanceInAStepsResultStaysWhenTheStepShrinks() = runTest {
-        val small = ScriptedModel.INFO.copy(
-            lightweight = ScriptedModel.INFO.lightweight.copy(contextWindow = FLOOR_WINDOW),
-            versatile = ScriptedModel.INFO.versatile.copy(contextWindow = FLOOR_WINDOW),
-        )
+        val probe = Harness(Screens.chats(), listOf(fail)).apply { guidance.files = listOf(telegram) }
+        val small = floorModel(probe.also { it.run("Read my chats") }.model.requests.first())
         val open = call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading")
         val labels = listOf("Hello", "Later", "Then", "Next", "Done")
         val reads = labels.dropLast(1).map { call("tap", it, null, null, "reason" to "read on", "category" to "reading") }
@@ -326,9 +324,6 @@ class GuidancePointsTest {
     }
 
     private companion object {
-        // A window whose quarter is below the floor (the fixed part, two full observations and the reply), so that the
-        // budget is the floor's.
-        const val FLOOR_WINDOW = 32_000
         const val LONG_PAGE = 120
     }
 }

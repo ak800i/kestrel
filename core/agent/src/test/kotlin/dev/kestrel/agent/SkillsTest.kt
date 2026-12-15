@@ -326,11 +326,8 @@ class SkillsTest {
     // two screens of [LONG_LIST] lines pass, and the load gives up no shrunk form before its step goes whole.
     @Test
     fun aLoadIsAlreadyLoadedWhileItsStepIsInTheRequestAndLoadsAgainOnceItWasLeftOut() = runTest {
-        val small = ScriptedModel.INFO.copy(
-            lightweight = ScriptedModel.INFO.lightweight.copy(contextWindow = FLOOR_WINDOW),
-            versatile = ScriptedModel.INFO.versatile.copy(contextWindow = FLOOR_WINDOW),
-        )
         val big = FakeGuidance.skill("big", "Big.", body(5_000))
+        val small = floorModel(harness(listOf(fail), big).also { it.run("Do the big thing") }.model.requests.first())
         val tap = call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading")
         val read = call("tap", "Hello", null, null, "reason" to "read it", "category" to "reading")
         val harness = harness(listOf(skill("name" to "big"), skill("name" to "big"), tap, read, skill("name" to "big"), fail), big, model = small).apply {
@@ -504,9 +501,6 @@ class SkillsTest {
     private fun goalReferences(harness: Harness): List<GuidanceReference> = harness.goal.events.filterIsInstance<TurnEvent.RunInput>().single().references
 
     private companion object {
-        // A window whose quarter is below the floor (the fixed part, two full observations and the reply), so that the
-        // budget is the floor's.
-        const val FLOOR_WINDOW = 32_000
         const val LONG_LIST = 120
         const val CARD = "4111 1111 1111 1111"
 

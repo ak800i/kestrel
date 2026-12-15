@@ -1,8 +1,5 @@
 package dev.kestrel.agent
 
-import dev.kestrel.agent.loop.Conversation
-import dev.kestrel.agent.loop.RequestTokens
-import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.ConfirmEnd
@@ -130,13 +127,7 @@ class WorkingMemoryScenarioTest {
     @Test
     fun aSmallBudgetShrinksTheEarlierScreensTwiceAndKeepsTheFacts() = runTest {
         val probe = harness(BUSY_DAY, listOf(finish())).also { it.run(TASK) }.model.requests.first()
-        val fixed = RequestTokens.of(probe) - RequestTokens.of(probe.messages[1])
-        // The floor (the fixed part, two full observations and the reply) and the reply: a quarter of it is below the floor.
-        val window = fixed + 2 * ObservationBuilder.TOKEN_CAP + 2 * Conversation.MAX_OUTPUT_TOKENS
-        val small = ScriptedModel.INFO.copy(
-            lightweight = ScriptedModel.INFO.lightweight.copy(contextWindow = window),
-            versatile = ScriptedModel.INFO.versatile.copy(contextWindow = window),
-        )
+        val small = floorModel(probe)
         val reopenB = tap(B)
         val reopenD = tap(D)
         val firstAlarm = setAlarm(10, 45, BUSY_DAY.meetings.map { it.time } + ROOM_PLAN)
