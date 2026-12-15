@@ -57,9 +57,13 @@ class BenchmarkOpen(
         }
     }
 
-    /** Stops the capture, puts the device back and checks its guard; with [endTrial] it also ends the trial's session. */
+    /**
+     * Gives Kestrel back the device's clock as its network time (decision 8), stops the capture, puts the device back and
+     * checks its guard; with [endTrial] it also ends the trial's session.
+     */
     fun close(endTrial: Boolean) {
-        val failures = restores.runAll(restorer())
+        val cleared = hooks.benchmarkClock(clear = true)["clock"]
+        val failures = restores.runAll(restorer()) + listOfNotNull("the network time is $cleared, not the device's clock".takeIf { cleared != DEVICE_CLOCK })
         if (endTrial) {
             folder.session()?.let { session ->
                 val warnings = mutableListOf<String>()
@@ -186,6 +190,9 @@ class BenchmarkOpen(
     companion object {
         const val KESTREL = "dev.kestrel"
         const val BOUND_OPEN = "open"
+
+        /** `benchmark-clock`'s answer once the network time is the device's clock again (decision 8). */
+        const val DEVICE_CLOCK = "device"
 
         /** The device checks of the trial's opens, one line each, for its manifest's provenance (decision 21). */
         const val DEVICE_CHECKS = "device-checks.txt"

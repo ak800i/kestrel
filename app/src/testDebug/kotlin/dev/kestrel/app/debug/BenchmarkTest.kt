@@ -37,6 +37,30 @@ class BenchmarkTest {
         assertEquals("this device is no emulator", BenchmarkDevice.refusal("kestrel-aw", "qcom"))
     }
 
+    // Plan 9B, Task 4: the benchmark clock is kestrel-aw's only, set from the PC's time and carried by the elapsed real time.
+    @Test
+    fun theBenchmarkClockIsRefusedOffKestrelAwSetsClearsAndIgnoresAJumpOfTheDevicesDate() {
+        var elapsed = 5_000L
+        var device = 1_697_384_040_000L
+        var refusal: String? = "this device is not the benchmark AVD kestrel-aw"
+        val clock = BenchmarkClock({ elapsed }, { device }, { refusal })
+        assertThrows(HookError::class.java) { clock.hook(utc = 1_800_000_000_000L, clear = false) }
+        assertTrue(clock.isDeviceClock)
+
+        refusal = null
+        assertEquals("clock=device", clock.hook(utc = null, clear = false))
+        assertEquals("clock=set skewMs=${device - 1_800_000_000_000L}", clock.hook(utc = 1_800_000_000_000L, clear = false))
+        assertFalse(clock.isDeviceClock)
+        elapsed += 60_000
+        device = 1_697_000_000_000L
+        assertEquals(1_800_000_060_000L, clock.nowMillis())
+
+        assertEquals("clock=device", clock.hook(utc = null, clear = true))
+        assertTrue(clock.isDeviceClock)
+        assertEquals(device, clock.nowMillis())
+        assertThrows(HookError::class.java) { clock.hook(utc = 1L, clear = true) }
+    }
+
     @Test
     fun anAttestationIsKeptOnlyWhenItIsOfThisBootFreshAndPassed() {
         fun refused(block: () -> Unit) = assertThrows(HookError::class.java) { block() }

@@ -160,6 +160,7 @@ import dev.kestrel.privacy.network.BlockedRequestException
 import dev.kestrel.privacy.network.LogPathTag
 import dev.kestrel.privacy.network.NetworkGateway
 import dev.kestrel.privacy.network.NetworkLogWriter
+import dev.kestrel.privacy.network.NetworkClock
 import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.privacy.network.TaskTag
 import dev.kestrel.privacy.settings.SettingKey
@@ -362,7 +363,13 @@ class AppGraph(context: Context) {
     // Built on first use: building the HTTP client on the main thread made Kestrel miss Android's start-up deadline
     // on a busy emulator just after it booted. Its log writes each request's entry at the request's start and completes
     // it at its end, in [scope] (design D14 of sub-project 6).
-    val network: NetworkGateway by lazy { NetworkGateway(networkPolicy, NetworkLogWriter(logs, scope)) }
+    val network: NetworkGateway by lazy { NetworkGateway(networkPolicy, networkClock, log = NetworkLogWriter(logs, scope)) }
+
+    /**
+     * The app's one network time (plan 9B, decision 8): the time against which the gateway checks certificates and the
+     * providers judge credentials. It is the device's clock; only a debug build's benchmark clock on kestrel-aw replaces it.
+     */
+    val networkClock = NetworkClock()
 
     /**
      * The providers' requests (design spec, sections 7.4 and 13.1): each one goes through the network gateway, carries its
@@ -379,6 +386,7 @@ class AppGraph(context: Context) {
                 if (builder.build().header("User-Agent") == null) builder.header("User-Agent", "Kestrel/$version")
             },
             classify = { error -> if (error is BlockedRequestException) ProviderError.NotAllowed else null },
+            clock = networkClock::nowMillis,
         )
     }
 
@@ -470,7 +478,9 @@ class AppGraph(context: Context) {
      */
     // Named in full, because the design gives this plan only the marker's place in AppGraph.kt.
     internal val providers: dev.kestrel.app.providers.ProviderGraph by lazy {
-        dev.kestrel.app.providers.ProviderGraph(appContext, scope, settings, { catalog }, { providerHttp }, credentialVault, appliedProviders, networkPolicy, reportFailure)
+        dev.kestrel.app.providers.ProviderGraph(
+            appContext, scope, settings, { catalog }, { providerHttp }, credentialVault, appliedProviders, networkPolicy, reportFailure, clock = networkClock::nowMillis,
+        )
     }
 
     // Plan 4C: provider graph

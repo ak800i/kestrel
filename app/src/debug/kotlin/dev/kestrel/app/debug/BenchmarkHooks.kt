@@ -31,6 +31,8 @@ import java.io.File
  * - `benchmark-quiesce --es session <id> --es attempt <id>`: `quiet=yes|no run=<running|ended> queued=<n> pendingActions=<n>
  *   openQuestion=<kind|none> uptimeMs=<ms>` (R3-2).
  * - `benchmark-actions --es session <id> [--el since <uptime>]`: the session's action record by kinds and times.
+ * - `benchmark-clock [--el utc <ms> | --ez clear true]`: sets the network time to the PC's UTC time, unsets it, or reads it
+ *   (decision 8, [BenchmarkClock]); `clock=set skewMs=<device minus network time>` or `clock=device`. It needs no session.
  * - `benchmark-transcript --es session <id> --es tag <k> --es into <name>`: writes the tagged command's run as JSON lines into
  *   `files/benchmark-transcripts/<name>.jsonl` and answers `transcript=<path> lines=<n>`.
  */
@@ -44,6 +46,10 @@ internal class BenchmarkHooks(private val graph: AppGraph, private val context: 
                 if (extras.containsKey(EXTRA_UPTIME)) extras.getLong(EXTRA_UPTIME) else null,
                 extras.getString(EXTRA_RESULT),
             )
+        }
+        if (command == "BENCHMARK_CLOCK") {
+            graph.networkClock.use(BenchmarkClock.current)
+            return BenchmarkClock.current.hook(if (extras.containsKey(EXTRA_UTC)) extras.getLong(EXTRA_UTC) else null, extras.getBoolean(EXTRA_CLEAR, false))
         }
         BenchmarkDevice.refusal()?.let { throw HookError("the benchmark hooks run only on kestrel-aw: $it") }
         val sessions = BenchmarkSessions.install(graph)
@@ -118,7 +124,7 @@ internal class BenchmarkHooks(private val graph: AppGraph, private val context: 
         extras.getString(EXTRA_ATTEMPT)?.takeIf { BenchmarkAttestation.ATTEMPT.matches(it) } ?: throw HookError("add --es attempt with the attempt's id")
 
     companion object {
-        val COMMANDS = setOf("BENCHMARK_ATTEST", "BENCHMARK_ATTEMPT", "BENCHMARK_FENCE", "BENCHMARK_QUIESCE", "BENCHMARK_ACTIONS", "BENCHMARK_TRANSCRIPT")
+        val COMMANDS = setOf("BENCHMARK_CLOCK", "BENCHMARK_ATTEST", "BENCHMARK_ATTEMPT", "BENCHMARK_FENCE", "BENCHMARK_QUIESCE", "BENCHMARK_ACTIONS", "BENCHMARK_TRANSCRIPT")
         private const val EXTRA_SESSION = "session"
         private const val EXTRA_BOUND = "bound"
         private const val EXTRA_BOOT_ID = "bootId"
@@ -128,6 +134,8 @@ internal class BenchmarkHooks(private val graph: AppGraph, private val context: 
         private const val EXTRA_SINCE = "since"
         private const val EXTRA_TAG = "tag"
         private const val EXTRA_INTO = "into"
+        private const val EXTRA_UTC = "utc"
+        private const val EXTRA_CLEAR = "clear"
         private const val FOLDER = "benchmark-transcripts"
         private val NAME = Regex("[A-Za-z0-9_-]{1,64}")
         private val JSON = Json { encodeDefaults = true }

@@ -44,6 +44,10 @@ class BenchmarkWorld {
         adb.hook("AGENT_LIVE") { extras -> extras["on"]?.let { order.add("live:$it"); live = if (it == "true") "on" else "off" }; "live=$live" }
         adb.hook("NETWORK_ALLOWLIST") { "hosts=api.githubcopilot.com modelHosts=*.hf.co" }
         adb.hook("BENCHMARK_ATTEST") { "attested session=${it["session"]} bound=${it["bound"]}" }
+        adb.hook("BENCHMARK_CLOCK") { extras ->
+            order.add("clock:" + (extras["utc"] ?: if (extras["clear"] == "true") "clear" else "read"))
+            if (extras["utc"] != null) "clock=set skewMs=0" else "clock=device"
+        }
         adb.hook("CUSTOMIZATION_EVAL") { extras ->
             when (extras["do"]) {
                 "open" -> {

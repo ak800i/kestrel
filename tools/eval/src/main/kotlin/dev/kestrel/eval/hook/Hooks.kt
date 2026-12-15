@@ -85,6 +85,13 @@ class Hooks(
     fun benchmarkTranscript(tag: String, into: String): HookAnswer =
         read("benchmark-transcript", sessionOrFail(), Extra.Text("tag", tag), Extra.Text("into", into))
 
+    /**
+     * benchmark-clock (plan 9B, decision 8): with [utc], sets Kestrel's network time on kestrel-aw to the PC's UTC time at
+     * the call, `clock=set skewMs=<device minus network time>`; with [clear], unsets it, `clock=device`; it sets the same
+     * clock however often it is sent, so a lost answer is asked again.
+     */
+    fun benchmarkClock(utc: Long? = null, clear: Boolean = false): HookAnswer =
+        read("benchmark-clock", utc?.let { Extra.LongNumber("utc", it) }, Extra.Flag("clear", true).takeIf { clear })
     /** benchmark-attempt (plan 9B, R2-1): `accepted tag=<t>` or `not-accepted commands-since=<n>`, from the session's own record. */
     fun benchmarkAttempt(session: String, attempt: String): HookAnswer = read("benchmark-attempt", Extra.Text("session", session), Extra.Text("attempt", attempt))
 

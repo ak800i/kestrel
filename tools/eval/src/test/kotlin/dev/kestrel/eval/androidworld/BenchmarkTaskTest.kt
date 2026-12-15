@@ -1,5 +1,6 @@
 package dev.kestrel.eval.androidworld
 
+import dev.kestrel.eval.device.FakeAdb
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -29,7 +30,7 @@ class BenchmarkTaskTest {
 
     private fun task(hooks: dev.kestrel.eval.hook.Hooks = world.hooks.inSession("b1")) = BenchmarkTask(
         world.device, hooks, world.clock, BenchmarkAvdGuard(world.adb, world.hooks), BenchmarkServices(world.device, world.hooks, world.clock),
-        { attested.add(it) }, lock, world.trial.resolve("transcripts"), {}, { reports.add(it) },
+        { attested.add(it) }, lock, world.trial.resolve("transcripts"), {}, { reports.add(it) }, { PC_TIME },
     )
 
     private fun run() = task().run("Add a contact named Ana.", "a-1", LIMITS, 60, null)
@@ -63,6 +64,22 @@ class BenchmarkTaskTest {
         assertEquals("{\"seq\":1}\n{\"seq\":2}\n", Files.readString(world.trial.resolve("transcripts").resolve("a-1.jsonl")))
     }
 
+    // Plan 9B, Task 4: the network time is the PC's, set before every task, because a restart of Kestrel's process unsets it.
+    @Test
+    fun theNetworkTimeIsSetToThePcsTimeBeforeTheGoalIsTypedAndATaskWithoutItIsRefused() {
+        world.adb.hook("CONVERSATION_TYPE") {
+            world.order.add("typed")
+            "typed accepted=${it["attempt"]} read=words tag=${it["tag"]}"
+        }
+
+        run()
+        assertEquals(listOf("clock:$PC_TIME", "typed"), world.order)
+
+        world.adb.hook("BENCHMARK_CLOCK") { "clock=device" }
+        assertThrows(dev.kestrel.eval.device.Refusal::class.java) { run() }
+        assertEquals(1, world.adb.hookCalls("CONVERSATION_TYPE").size)
+    }
+
     @Test
     fun aGoalThatKestrelRefusesBeforeItsCommitReportsRefusedAndOneWhoseAnswerIsLostReportsUnknown() {
         world.adb.hook("CONVERSATION_TYPE") { "refused=duplicate-attempt" }
@@ -78,6 +95,19 @@ class BenchmarkTaskTest {
         assertEquals(BenchmarkTask.FAULT_UNKNOWN, unknown.fault)
     }
 
+    @Test
+    fun aTranscriptThatKestrelWritesAfterTheResultIsPulledOnceItIsThere() {
+        var calls = 0
+        world.adb.hookWith("BENCHMARK_TRANSCRIPT") {
+            calls++
+            if (calls < 3) FakeAdb.FAILED to "the transcript of the tag is not there" else FakeAdb.ANSWERED to "transcript=files/benchmark-transcripts/${it["into"]}.jsonl lines=2"
+        }
+
+        run()
+
+        assertEquals(3, calls)
+        assertTrue(Files.exists(world.trial.resolve("transcripts").resolve("a-1.jsonl")))
+    }
     @Test
     fun theWaitsLimitStopsTheRunAndRecordsATimeoutAfterTheStart() {
         results = MutableList(10_000) { RUNNING }
@@ -146,6 +176,7 @@ class BenchmarkTaskTest {
 
     private companion object {
         const val LIMITS = "replies=30,minutes=60,credits=none"
+        const val PC_TIME = 1_797_400_000_000L
         const val RUNNING = "state=running"
         const val QUIET = "phase=running asking=none work=idle handOver=none confirming=none question=none"
         val DONE = "state=done end=FINISHED steps=7 workMs=42000 credits=1.50 confirmed=0 unconfirmed=0 shareItems=0 recipient=none marker=0 beforeTestMode=0 " +

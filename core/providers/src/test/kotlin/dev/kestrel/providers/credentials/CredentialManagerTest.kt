@@ -156,6 +156,21 @@ class CredentialManagerTest {
         assertEquals(1, refresher.calls.get())
     }
 
+    // Plan 9B, Task 4: the manager judges a token by the network time that it is given, not by the device's clock, which
+    // here lies three years earlier, as on kestrel-aw under AndroidWorld's date.
+    @Test
+    fun aTokenIsRefreshedWhenTheNetworkTimePassesItsExpiryWhileTheDevicesClockLiesYearsEarlier() = runBlocking {
+        now = System.currentTimeMillis() + 3 * 365 * 86_400_000L
+        vault.stored["test-credential"] = token(expiresIn = 30 * 60_000L)
+        val refresher = TestRefresher(::rotated)
+        val auth = manager(refresher).auth(profile(), KeyHeader.BEARER)
+
+        assertEquals(mapOf("Authorization" to "Bearer test-access-1"), auth.headers(request))
+        now += 31 * 60_000L
+        assertEquals(mapOf("Authorization" to "Bearer test-access-2"), auth.headers(request))
+        assertEquals(1, refresher.calls.get())
+    }
+
     @Test
     fun theEarlyRefreshWaitsForEarliestRefreshAtButAnExpiredTokenRefreshesAtOnce() = runBlocking {
         vault.stored["test-credential"] = token(expiresIn = 30_000, earliest = now + 45_000)

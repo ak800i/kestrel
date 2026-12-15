@@ -3,6 +3,8 @@ package dev.kestrel.eval.androidworld
 import dev.kestrel.eval.device.Clock
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceUnusable
+import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.device.waitUntil
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.hook.HookError
 import dev.kestrel.eval.hook.HookLost
@@ -18,8 +20,9 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * One AndroidWorld task in a trial's benchmark session (plan 9B, Task 3; decisions 3, 7, 9 and 24): the services set again
- * when AndroidWorld's forwarder took Kestrel's away, the guard of kestrel-aw and the forwarder's hash, the attestation of
+ * One AndroidWorld task in a trial's benchmark session (plan 9B, Tasks 3 and 4; decisions 3, 7, 8, 9 and 24): the
+ * services set again when AndroidWorld's forwarder took Kestrel's away, the guard of kestrel-aw and the forwarder's hash,
+ * Kestrel's network time set to the PC's UTC time, the attestation of
  * the attempt, a new conversation, and the goal typed with the attempt's ID and its explicit limits. The bridge reports
  * Kestrel's acknowledgment through [report] as soon as it has it (`accepted`, `refused`, `unknown`) and keeps no state
  * that recovery depends on. Then it waits, answering each question at once with `timeout` and recording its kind, reads
@@ -38,12 +41,14 @@ class BenchmarkTask(
     private val transcripts: Path,
     private val progress: (String) -> Unit,
     private val report: (String) -> Unit,
+    private val pcTime: () -> Long = System::currentTimeMillis,
 ) {
     /** Runs [goal] as [attempt] with [limits] (`replies=<n>,minutes=<m>,credits=<c>`); the line, also after a fault. */
     fun run(goal: String, attempt: String, limits: String, minutes: Int, model: String?): TaskLine {
         val restored = if (services.ensure()) 1 else 0
         val before = guard.before()
         val forwarder = services.checkForwarder(forwarderLock)
+        networkTime()
         attest(attempt)
         ConversationGuard(hooks, clock).close()
         val tag = tagOf(attempt)
@@ -82,6 +87,17 @@ class BenchmarkTask(
         guard.after(before)
         services.checkForwarder(forwarderLock)
         return line
+    }
+
+    // Decision 8: Kestrel's network time is the PC's UTC time, so that AndroidWorld's date leaves its checks of certificates
+    // and credentials as they are; a restart of Kestrel's process unsets it, so it is set before every task.
+    private fun networkTime() {
+        val set = try {
+            hooks.benchmarkClock(utc = pcTime())
+        } catch (e: HookError) {
+            throw Refusal("Kestrel did not set its network time: ${e.message}")
+        }
+        if (set["clock"] != "set") throw Refusal("Kestrel did not set its network time: $set")
     }
 
     // Reads the run's result every [EVERY], answering every question with timeout; past [within] the run is stopped.
@@ -129,13 +145,25 @@ class BenchmarkTask(
     }
 
     // The transcript of [tag] into the trial's transcripts, its provenance; one that cannot be pulled is reported, and
-    // changes nothing of the line, which the run's result gives.
+    // changes nothing of the line, which the run's result gives. Kestrel writes a run's transcript after it answers the
+    // run's result, so the pull waits up to [TRANSCRIPT_WAIT] for it.
     private fun pullTranscript(tag: String, attempt: String) {
         try {
-            val written = hooks.benchmarkTranscript(tag, attempt)["transcript"] ?: throw HookError("benchmark-transcript named no file")
-            val text = device.execOut(listOf("run-as", KESTREL, "cat", written))
+            var written: String? = null
+            var missing: HookError? = null
+            clock.waitUntil(TRANSCRIPT_WAIT, TRANSCRIPT_EVERY) {
+                try {
+                    written = hooks.benchmarkTranscript(tag, attempt)["transcript"]
+                    true
+                } catch (e: HookError) {
+                    missing = e
+                    false
+                }
+            }
+            val file = written ?: throw missing ?: HookError("benchmark-transcript named no file")
+            val text = device.execOut(listOf("run-as", KESTREL, "cat", file))
             Files.writeString(Files.createDirectories(transcripts).resolve("$attempt.jsonl"), text)
-            device.idempotent("run-as $KESTREL rm -f $written")
+            device.idempotent("run-as $KESTREL rm -f $file")
         } catch (e: HookError) {
             progress("The transcript of $attempt was not pulled: ${e.message}")
         } catch (e: HookLost) {
@@ -163,6 +191,8 @@ class BenchmarkTask(
         private val EVERY: Duration = 5.seconds
         private val PROGRESS: Duration = 60.seconds
         private val STOP_WAIT: Duration = 60.seconds
+        private val TRANSCRIPT_WAIT: Duration = 30.seconds
+        private val TRANSCRIPT_EVERY: Duration = 2.seconds
         private val REFUSED_RULE = Regex("""refused/([a-z0-9-]+)""")
 
         /** The command's tag for [attempt]: a hook's tag is at most 32 characters, an attempt's ID up to 64. */
