@@ -68,6 +68,9 @@ class AgentScenariosTest {
         val report = harness.run("Send Ana a Viber message that I'm 10 minutes late")
 
         assertEquals(EndReason.FINISHED, report.end)
+        // Plan 9B, decision 25: a finish that the host's check accepted is a claim of completion.
+        assertEquals(Claim.COMPLETE, report.claim)
+        assertEquals(0, report.switches)
         val question = harness.owner.confirmations.single().question
         assertTrue(question, question.contains("Ana Petrović") && question.contains("I'm 10 minutes late") && question.contains("Viber"))
         assertEquals(listOf("Sent to Ana Petrović on Viber."), report.sends)

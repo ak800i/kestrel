@@ -63,7 +63,7 @@ class RoundPlan(
  * command's own words ([commandWords]; plan 8H, "Changes to the design" 14).
  */
 object GoalRequests {
-    fun request(plan: RoundPlan, taskId: String, knownNames: Set<String>, budget: Int, quoting: Quoting): TaskRequest {
+    fun request(plan: RoundPlan, taskId: String, knownNames: Set<String>, budget: Int, quoting: Quoting, limits: GoalLimits = plan.limits): TaskRequest {
         val note = plan.continuedAtWall?.let { ConversationTexts.continuedNote(it, plan.zone, plan.testMode) }
         val quoted = QuotedTexts()
         val block = ContextBlock.build(plan.earlier, budget, plan.zone, quoting.collecting(quoted), note)
@@ -79,7 +79,7 @@ object GoalRequests {
                 ownerHistory = words,
                 carried = carried,
                 goalAllowance = categories(plan.record.allowance),
-                limits = plan.limits,
+                limits = limits,
                 conversationQuoted = blockQuoted,
                 skill = plan.record.skill,
                 commandWords = commandWords(plan.record),
@@ -94,7 +94,7 @@ object GoalRequests {
             goalAllowance = categories(plan.record.allowance),
             checklist = plan.record.checklist,
             resume = ResumeNote(resume, plan.record.ledger, steered(plan.record, plan.waiting), plan.record.loaded),
-            limits = plan.limits,
+            limits = limits,
             conversationQuoted = blockQuoted,
             skill = plan.record.skill,
             commandWords = commandWords(plan.record),

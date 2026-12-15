@@ -1,0 +1,153 @@
+package dev.kestrel.app.debug
+
+import dev.kestrel.agent.goal.CreditLimit
+import dev.kestrel.agent.goal.GoalLimits
+import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.app.customization.ScreenshotScope
+import dev.kestrel.app.customization.TestModeOverride
+import dev.kestrel.app.debug.TestHooks.HookError
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.util.Base64
+
+/** Plan 9B, Task 2: the benchmark sessions' rules of a debug build, as pure functions and values. */
+class BenchmarkTest {
+    private var bootId: String? = "boot-1"
+    private var uptime = 1_000_000L
+    private val attestation = BenchmarkAttestation({ bootId }, { uptime })
+
+    @Test
+    fun theBenchmarkDeviceIsTheRegistrysBenchmarkAvdAndAnEmulator() {
+        val registry = Json.parseToJsonElement(File("../scripts/lib/test-avds.json").readText()).jsonObject
+        val benchmark = registry["avds"]!!.jsonArray.map { it.jsonObject }.single { it["role"]!!.jsonPrimitive.content == "benchmark" }
+        assertEquals(benchmark["name"]!!.jsonPrimitive.content, BenchmarkDevice.AVD)
+
+        assertNull(BenchmarkDevice.refusal("kestrel-aw", "ranchu"))
+        assertEquals("this device is not the benchmark AVD kestrel-aw", BenchmarkDevice.refusal("kestrel-api37", "ranchu"))
+        assertEquals("this device is not the benchmark AVD kestrel-aw", BenchmarkDevice.refusal(null, "ranchu"))
+        assertEquals("this device is no emulator", BenchmarkDevice.refusal("kestrel-aw", "qcom"))
+    }
+
+    @Test
+    fun anAttestationIsKeptOnlyWhenItIsOfThisBootFreshAndPassed() {
+        fun refused(block: () -> Unit) = assertThrows(HookError::class.java) { block() }
+        refused { attestation.attest(SESSION, "a1", "boot-1", uptime, "fail") }
+        refused { attestation.attest(SESSION, "a1", "boot-2", uptime, "pass") }
+        refused { attestation.attest(SESSION, "a1", "boot-1", uptime - 120_001, "pass") }
+        refused { attestation.attest(SESSION, "a1", "boot-1", uptime + 120_001, "pass") }
+        refused { attestation.attest(SESSION, "a1", "boot-1", null, "pass") }
+        refused { attestation.attest(SESSION, "open", "boot-1", uptime, "pass") }
+        refused { attestation.attest("new", "a1", "boot-1", uptime, "pass") }
+        bootId = null
+        refused { attestation.attest(SESSION, "a1", null, uptime, "pass") }
+    }
+
+    @Test
+    fun anAttestationIsUsedOnceForItsOwnSessionAndOperationWhileFresh() {
+        attestation.attest(SESSION, "a1", "boot-1", uptime - 5_000, "pass")
+        assertFalse(attestation.consume(OTHER, "a1"))
+        assertFalse(attestation.consume(SESSION, "a2"))
+        assertTrue(attestation.consume(SESSION, "a1"))
+        assertFalse(attestation.consume(SESSION, "a1"))
+        assertTrue(attestation.consumedBy(SESSION, "a1"))
+        assertFalse(attestation.consumedBy(SESSION, "a2"))
+
+        attestation.attest("new", "open", "boot-1", uptime, "pass")
+        uptime += 121_000
+        assertFalse(attestation.consume("new", "open"))
+
+        attestation.attest(SESSION, "reopen", "boot-1", uptime, "pass")
+        bootId = "boot-2"
+        assertFalse(attestation.consume(SESSION, "reopen"))
+        assertFalse(attestation.consumedBy(SESSION, "reopen"))
+    }
+
+    @Test
+    fun aRestartOfTheProcessForgetsEveryAttestation() {
+        attestation.attest(SESSION, "a1", "boot-1", uptime, "pass")
+        val restarted = BenchmarkAttestation({ bootId }, { uptime })
+
+        assertFalse(restarted.consume(SESSION, "a1"))
+        assertFalse(restarted.consumedBy(SESSION, "a1"))
+    }
+
+    @Test
+    fun anAttemptIsAcceptedOnceNeverAfterItsFenceAndTheRecordSurvivesARestart() {
+        val accepted = BenchmarkRecord().accept("a1", "t1", 5)
+        assertEquals("accepted tag=t1", accepted.state("a1"))
+        assertEquals("not-accepted commands-since=0", accepted.state("a9"))
+        assertEquals(BenchmarkRecord.DUPLICATE, accepted.refusal("a1"))
+        val fenced = accepted.fence("a2")
+        assertEquals(BenchmarkRecord.FENCED, fenced.refusal("a2"))
+        assertEquals(fenced, fenced.fence("a2"))
+
+        val json = Json { encodeDefaults = true }
+        val stored = json.decodeFromString(BenchmarkRecord.serializer(), json.encodeToString(BenchmarkRecord.serializer(), fenced))
+        assertEquals(fenced, stored)
+        assertEquals(BenchmarkRecord.DUPLICATE, stored.refusal("a1"))
+        assertEquals(BenchmarkRecord.FENCED, stored.refusal("a2"))
+    }
+
+    @Test
+    fun theActionRecordKeepsKindsAndTimesOnlyAndItsNewest() {
+        var record = BenchmarkRecord()
+        repeat(BenchmarkRecord.MAX_ACTIONS + 1) { record = record.acted(BenchmarkRecord.Action("a1", "tap", it.toLong(), BenchmarkRecord.PERFORMED)) }
+        record = record.acted(BenchmarkRecord.Action("a2", "tap", 9_999_999, BenchmarkRecord.DROPPED))
+
+        assertEquals(BenchmarkRecord.MAX_ACTIONS, record.actions.size)
+        assertEquals("actions=1 a2:tap:9999999:dropped=fenced", record.actionsText(since = 9_000_000))
+    }
+
+    @Test
+    fun aCommandsLimitsAreExactlyItsOwnWithinOneTo500Replies() {
+        assertEquals(GoalLimits(3, 60, CreditLimit.None), BenchmarkSessions.limitsOf("replies=3,minutes=60,credits=none"))
+        assertEquals(GoalLimits(500, 60, CreditLimit.Credits(25)), BenchmarkSessions.limitsOf("replies=500,minutes=60,credits=25"))
+        assertNull(BenchmarkSessions.limitsOf("replies=0,minutes=60,credits=none"))
+        assertNull(BenchmarkSessions.limitsOf("replies=501,minutes=60,credits=none"))
+        assertNull(BenchmarkSessions.limitsOf("replies=3,minutes=60"))
+        assertNull(BenchmarkSessions.limitsOf("replies=3,minutes=60,credits=lots"))
+    }
+
+    @Test
+    fun theAnswerIsTheLastSayElseTheSummaryAndSurvivesBase64() {
+        assertEquals(BenchmarkAnswer.Answer(BenchmarkAnswer.From.SAY, "Ćevapi, 3"), BenchmarkAnswer.of(listOf("first", "Ćevapi, 3"), "done"))
+        assertEquals(BenchmarkAnswer.Answer(BenchmarkAnswer.From.SUMMARY, "done"), BenchmarkAnswer.of(emptyList(), "done"))
+        assertEquals(BenchmarkAnswer.Answer(BenchmarkAnswer.From.NONE, ""), BenchmarkAnswer.of(emptyList(), null))
+        val line = BenchmarkAnswer.line(BenchmarkAnswer.of(listOf("Ćevapi, 3"), null))
+        assertEquals("answerFrom=say", line.substringBefore(' '))
+        assertEquals("Ćevapi, 3", String(Base64.getDecoder().decode(line.substringAfter("answer=")), Charsets.UTF_8))
+        assertEquals("answerFrom=none answer=", BenchmarkAnswer.line(BenchmarkAnswer.of(emptyList(), null)))
+    }
+
+    @Test
+    fun aSessionsBenchmarkOverridesAreRefusedWithoutBenchmarkAndAnsweredForTheManifest() {
+        assertThrows(HookError::class.java) { CustomizationHookAnswers.overrides("full-auto", null, screenshots = "all") }
+        assertThrows(HookError::class.java) { CustomizationHookAnswers.overrides("full-auto", null, testMode = "off") }
+        assertThrows(HookError::class.java) { CustomizationHookAnswers.overrides("full-auto", null, dataTools = "off") }
+        assertThrows(HookError::class.java) { CustomizationHookAnswers.overrides("full-auto", null, benchmark = true, screenshots = "some") }
+        val overrides = CustomizationHookAnswers.overrides("full-auto", null, benchmark = true, screenshots = "all", testMode = "off", dataTools = "off")
+
+        assertEquals(RoundOverrides("full-auto", emptyList(), true, ScreenshotScope.ALL_APPS, TestModeOverride.OFF, false), overrides)
+        assertEquals("overrides=mode:full-auto,screenshots:all,testMode:off,dataTools:off,benchmark:yes", CustomizationHookAnswers.overridesText(overrides))
+    }
+
+    @Test
+    fun quiescenceIsQuietOnlyWhenTheRunEndedAndNothingIsQueuedActingOrAsking() {
+        assertEquals("quiet=yes run=ended queued=0 pendingActions=0 openQuestion=none uptimeMs=7", BenchmarkQuiet(true, true, 0, 0, null, 7).line())
+        assertEquals("quiet=no run=running queued=1 pendingActions=2 openQuestion=confirm uptimeMs=7", BenchmarkQuiet(false, false, 1, 2, "confirm", 7).line())
+    }
+
+    private companion object {
+        const val SESSION = "0123456789abcdef0123456789abcdef"
+        const val OTHER = "fedcba9876543210fedcba9876543210"
+    }
+}

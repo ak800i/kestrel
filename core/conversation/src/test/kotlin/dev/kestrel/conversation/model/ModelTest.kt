@@ -3,6 +3,7 @@ package dev.kestrel.conversation.model
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
+import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.port.ModelChoice
@@ -101,10 +102,12 @@ class ModelTest {
 
     @Test
     fun aStoredValueOutsideThePageIsReadWithinItsBounds() {
-        val stored = ConversationSettings(retentionDays = 1_000, limits = GoalLimits(replies = 2, workMinutes = 600, credits = 1))
+        val stored = ConversationSettings(retentionDays = 1_000, limits = GoalLimits(replies = 2, workMinutes = 600, credits = CreditLimit.Credits(1)))
 
         assertEquals(365, stored.keptDays)
-        assertEquals(GoalLimits(replies = 50, workMinutes = 240, credits = 10), stored.roundLimits)
+        assertEquals(GoalLimits(replies = 50, workMinutes = 240, credits = CreditLimit.Credits(10)), stored.roundLimits)
+        // Plan 9B, decision 23: "No limit" is read as it is, never as a bound.
+        assertEquals(CreditLimit.None, ConversationSettings(limits = GoalLimits(credits = CreditLimit.None)).roundLimits.credits)
         assertEquals(GoalLimits(), ConversationSettings().roundLimits)
         assertEquals(30, ConversationSettings().keptDays)
     }

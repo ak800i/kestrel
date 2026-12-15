@@ -128,8 +128,9 @@ object ToolArguments {
     private val ANY_DAY = LocalDate.of(2000, 1, 1)
     private val ITEM_STATES = ItemState.entries.associateBy { it.wire }
 
-    fun parse(name: String, arguments: JsonObject, table: ObservationTable, vault: Vault): ParsedCall {
-        if (Tools.spec(name) == null) return ParsedCall.Invalid(NO_SUCH_TOOL, CallFault(CallRule.UNKNOWN_TOOL))
+    fun parse(name: String, arguments: JsonObject, table: ObservationTable, vault: Vault, capabilities: Capabilities = Capabilities.ALL): ParsedCall {
+        // A tool that the round does not offer is no tool of the round (plan 9B, decision 20).
+        if (Tools.offered(capabilities).none { it.name == name }) return ParsedCall.Invalid(NO_SUCH_TOOL, CallFault(CallRule.UNKNOWN_TOOL))
         return try {
             placeholder(name, arguments, vault)
             ParsedCall.Valid(read(name, Reader(arguments, table)))

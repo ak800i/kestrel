@@ -14,6 +14,7 @@ import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.app.OwnerFoundContactsRule
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.screen.ScreenServiceRule
@@ -275,7 +276,7 @@ class AgentEndToEndTest {
             val ended = AgentTests.ended(AgentTests.run("read my newest message from Ana", model))
 
             assertEquals(EndReason.FAILED_BY_MODEL, ended.report.end)
-            assertEquals(SystemPrompt.MARKED, model.requests.single().system)
+            assertEquals(SystemPrompt.of(Capabilities.ALL, marked = true), model.requests.single().system)
             val texts = AgentTests.texts(model)
             assertTrue(texts, "\"Ana\u02C6Petrović\"" in texts)
             assertTrue(texts, "\"Ana Petrović\"" !in texts)

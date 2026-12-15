@@ -54,14 +54,26 @@ import java.time.LocalDate
  * its transcript started (plan 7D): a goal's round or Kestrel's own request, whose outcome the engine keeps.
  */
 internal class AgentTaskHooks(private val graph: AppGraph, private val context: Context) {
-    // agent-task -Result -Tag k [--es marker] [--es recipient] [--es digits]
-    fun task(extras: Bundle): String {
+    // agent-task -Result -Tag k [--es marker] [--es recipient] [--es digits] [--ez answer true --es session s]; the run's
+    // answer text only for a command of a benchmark session on kestrel-aw (plan 9B, decision 3).
+    suspend fun task(extras: Bundle): String {
         if (!extras.getBoolean(EXTRA_RESULT, false)) throw HookError("add --ez result true")
-        val (_, number) = taggedTask(extras)
+        val (tag, number) = taggedTask(extras)
+        val answering = extras.getBoolean(EXTRA_ANSWER, false)
+        if (answering) benchmarkCommand(extras.getString(EXTRA_SESSION), tag)
         val outcome = graph.conversations.outcome(number) ?: return "state=running"
         val round = graph.goalEnvironment.evidences?.of(number) ?: RoundEvidences.Evidence()
         val ended = AgentHookAnswers.Ended(outcome.report, outcome.answer, round.touches, round.signals, round.witness)
-        return AgentHookAnswers.result(ended, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_RECIPIENT), extras.getString(EXTRA_DIGITS))
+        val line = AgentHookAnswers.result(ended, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_RECIPIENT), extras.getString(EXTRA_DIGITS))
+        return if (answering) "$line ${BenchmarkAnswer.line(BenchmarkAnswer.of(outcome.report.said, outcome.report.summary))}" else line
+    }
+
+    // Refuses unless [tag] names a command of the benchmark session [session] on kestrel-aw (plan 9B).
+    private suspend fun benchmarkCommand(session: String?, tag: String) {
+        BenchmarkDevice.refusal()?.let { throw HookError("the run's answer is a benchmark session's, on kestrel-aw only: $it") }
+        val sessions = BenchmarkSessions.install(graph)
+        sessions.overrides(session ?: throw HookError("the run's answer is a benchmark session's: add --es session"))
+        if (sessions.record(session).accepted.none { it.tag == tag }) throw HookError("the tag $tag names no command of the benchmark session $session")
     }
 
     // agent-answer -Tag k --es answer <yes|no|confirm|cancel|continue|n|text:…> [--es confirming <category>]
@@ -71,6 +83,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
     suspend fun answer(extras: Bundle): String {
         val (tag, number) = taggedTask(extras)
         val reply = extras.getString(EXTRA_ANSWER) ?: throw HookError("add --es answer with yes, no, confirm, cancel, continue, a number or text:<words>")
+        if (reply == TIMEOUT) return timeout(tag, number)
         val words = AgentHookAnswers.words(reply) ?: throw HookError("add --es answer with yes, no, confirm, cancel, continue, a number or text:<words>")
         if (VoiceHooks.refused(words, Build.HARDWARE)) throw HookError(VoiceHooks.YES_CALL_REFUSED)
         val view = graph.conversations.view.value
@@ -99,6 +112,22 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         }
         graph.listening.send(VoiceHooks.untagged(graph, event))
         return "answered tag=$tag asking=${asking?.let(AgentHookAnswers::asking) ?: "hand-over"}"
+    }
+
+    // Plan 9B: in an evaluation session only, the tagged task's open question or hand-over ends at once as the end of its
+    // wait would (ConversationEngine.endWait): a confirmation as not given, a hand-over as expired, "Continue?" as a pause at
+    // the limit, ask_user without an answer, and the stuck question as stuck. Nobody is there to answer, and waiting for the
+    // wait's end would only cost time.
+    private suspend fun timeout(tag: String, number: Int): String {
+        val view = graph.conversations.view.value
+        val record = view.goalRecord?.let { goal -> view.records.firstOrNull { it.number == goal } }
+        if (view.command != number || record?.pin?.context !is CustomizationContext.Evaluation) {
+            throw HookError("timeout answers only the open question of an evaluation session's task, and the task of tag $tag has none")
+        }
+        val asking = view.asking?.let(AgentHookAnswers::asking) ?: if (view.goal == GoalPhase.HANDED_OVER) "hand-over" else null
+        asking ?: throw HookError("the task of tag $tag asks nothing")
+        graph.conversations.endWait() ?: throw HookError("the task of tag $tag waits for nothing")
+        return "answered tag=$tag asking=$asking channel=timeout"
     }
 
     // Design 10.3, 12.2 and 12.3 of sub-project 7: the open card's button that the words name, as the owner's tap on the
@@ -452,6 +481,9 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         private const val EXTRA_MARKER = "marker"
         private const val EXTRA_RECIPIENT = "recipient"
         private const val EXTRA_ANSWER = "answer"
+
+        /** agent-answer's answer that ends the open question's wait at once (plan 9B). */
+        const val TIMEOUT = "timeout"
         private const val EXTRA_CONFIRMING = "confirming"
         private const val EXTRA_CHANNEL = "channel"
         private const val EXTRA_CLEAR = "clear"

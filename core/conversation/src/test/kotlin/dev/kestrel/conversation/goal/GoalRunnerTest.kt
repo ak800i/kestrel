@@ -9,6 +9,7 @@ import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.UseRecordings
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
+import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.goal.HistoryQuery
 import dev.kestrel.agent.goal.ItemState
@@ -38,6 +39,7 @@ import dev.kestrel.agent.testing.FakeLog
 import dev.kestrel.agent.testing.FakeOwner
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.conversation.ConversationTexts
@@ -263,7 +265,7 @@ class GoalRunnerTest {
             ports.history,
             ports.guidance,
         ),
-        settings, taskId, knownNames, touches, asksAfterReport, pin?.context ?: context, pin, release,
+        settings, taskId, knownNames, touches, asksAfterReport, pin?.context ?: context, pin, testModeLifted, limits, release,
     )
 
     // Spec 22.5.2 (plan 8C): a command's first round pins, and the pin goes to its record before the run.
@@ -377,6 +379,32 @@ class GoalRunnerTest {
         assertEquals(1, environment.released)
     }
 
+    // Plan 9B, decisions 6 and 23: a round that its environment readied with test mode lifted runs with it off, whatever the
+    // conversation's test mode, and a round that its environment readied with the command's own limits runs with them.
+    @Test
+    fun aRoundRunsWithTheTestModeAndTheLimitsThatItsEnvironmentReadied() = runTest {
+        val environment = environment(listSms, finish(1)).apply {
+            testModeLifted = true
+            limits = GoalLimits(replies = 1, credits = CreditLimit.None)
+        }
+        val owner = FakeOwner().apply { answers += Answer.No }
+
+        runner(environment).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record("Read my latest SMS"), testMode = true), owner)
+        advanceUntilIdle()
+
+        assertFalse(environment.model.requests.first().context.orEmpty().contains("Test mode is on"))
+        assertTrue(owner.asked.single().first.startsWith("I've used 1 model replies on this."))
+        assertEquals(EndReason.STOPPED_AT_LIMIT, listener.ends.single().report.end)
+
+        val owners = environment(listSms, finish(1))
+        val other = FakeOwner()
+        runner(owners).run(this, RunningGoal(2, 2, emptyMap(), emptyList(), listener), plan(record("Read my latest SMS"), testMode = true), other)
+        advanceUntilIdle()
+        assertTrue(owners.model.requests.first().context.orEmpty().contains("Test mode is on"))
+        assertTrue(other.asked.isEmpty())
+        assertEquals(EndReason.FINISHED, listener.ends.last().report.end)
+    }
+
     // Plan 8B: each round prepares with the conversation's model choice; a pinned model that the environment could not use
     // ran as Auto, and the round tells the conversation which choice fell back; a pin that it could use tells nothing.
     @Test
@@ -414,7 +442,7 @@ class GoalRunnerTest {
 
         assertEquals(EndReason.FINISHED, listener.ends.single().report.end)
         val first = environment.model.requests.first()
-        assertEquals(SystemPrompt.MARKED, first.system)
+        assertEquals(SystemPrompt.of(Capabilities.ALL, marked = true), first.system)
         val context = first.context.orEmpty()
         assertTrue(context, context.contains("  The owner said: \"Who wrote last?\""))
         assertTrue(context, context.contains("  Kestrel answered: \"Mila\u02C6Petrović\u02C6wrote.\""))

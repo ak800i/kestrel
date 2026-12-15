@@ -179,6 +179,9 @@ class ConversationEngine(
          */
         class EndQuietTimeIf(val open: (ConversationId) -> Boolean, val done: CompletableDeferred<Boolean>) : Message
 
+        /** Ends the open question's or the hand-over's wait at once; [done] gets the timer that it ended, or null (plan 9B). */
+        class EndWait(val done: CompletableDeferred<Timer?>) : Message
+
         /**
          * The "stop" [input], only when a goal is open or Kestrel's own request runs and [open] holds for the open
          * conversation's id, null while none is open, at this step of the loop; [done] gets whether it was given (plan 7G).
@@ -444,6 +447,17 @@ class ConversationEngine(
     fun screenshot(run: String, call: String): Part.Image? = runs.image(run, call)
 
     /**
+     * The hook `agent-answer --es answer timeout` (plan 9B): ends the open question's or the hand-over's wait at once, as its
+     * timer's end would (a question as silence, a hand-over as expired), and answers which timer it ended, or null when
+     * neither waits. Any thread.
+     */
+    suspend fun endWait(): Timer? {
+        val done = CompletableDeferred<Timer?>()
+        inbox.send(Message.EndWait(done))
+        return done.await()
+    }
+
+    /**
      * The hook `conversation-control do=expire-typed` (plan 7G): ends the quiet time as [endQuietTime] does, but only when
      * [open] holds for the open conversation's id. The loop checks it between the machine's steps, where every step's
      * watcher has already run, so no input of the owner's can come between the check and the end. Returns whether [open]
@@ -566,6 +580,7 @@ class ConversationEngine(
                 is Message.Reopened -> reopened(message)
                 is Message.DeletePast -> deletion(message)
                 is Message.EndQuietTimeIf -> endQuietTimeIf(message)
+                is Message.EndWait -> endWait(message)
                 is Message.StopIf -> stopIf(message)
                 is Message.Turn -> {
                     turn(message)
@@ -821,6 +836,12 @@ class ConversationEngine(
         }
     }
 
+    private fun endWait(message: Message.EndWait) {
+        val timer = WAITS.firstOrNull { it in deadlines }
+        if (timer != null) endTimer(timer, deadlines.getValue(timer))
+        message.done.complete(timer)
+    }
+
     private fun endQuietTimeIf(message: Message.EndQuietTimeIf) {
         val id = state.id
         if (id == null || !message.open(id)) {
@@ -965,6 +986,7 @@ class ConversationEngine(
                 is Message.HistoryDeletionEnded -> deletionEnded(message)
                 is Message.DeletePast -> message.done.complete(PastDeletion.FAILED)
                 is Message.EndQuietTimeIf -> message.done.complete(false)
+                is Message.EndWait -> message.done.complete(null)
                 is Message.StopIf -> message.done.complete(false)
                 is Message.Turn -> message.done?.complete(Unit)
                 else -> Unit
@@ -1403,6 +1425,9 @@ class ConversationEngine(
     companion object {
         /** How many commands' outcomes the hooks can read (design 14.4). */
         const val MAX_OUTCOMES = 16
+
+        // The waits that [endWait] ends, the open question's first.
+        private val WAITS = listOf(Timer.QUESTION, Timer.HAND_OVER)
 
         // The phases in which a goal works and the bar shows its step.
         private val WORKING = setOf(GoalPhase.ACTING, GoalPhase.ASKING, GoalPhase.HANDED_OVER)

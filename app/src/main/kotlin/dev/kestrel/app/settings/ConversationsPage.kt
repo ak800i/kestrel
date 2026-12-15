@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.app.R
 import dev.kestrel.app.conversation.screen.GuardWindow
 import dev.kestrel.conversation.engine.AllPastDeletion
@@ -57,8 +58,11 @@ internal val REPLY_CHOICES = listOf(50, 100, 200, 500, 1_000, 2_000)
 /** A round's working minutes that the page offers, within `ConversationSettings.WORK_MINUTES`. */
 internal val MINUTE_CHOICES = listOf(5, 15, 30, 60, 120, 240)
 
-/** A round's AI Credits that the page offers, within `ConversationSettings.CREDITS`. */
-internal val CREDIT_CHOICES = listOf(10, 100, 250, 500, 1_000, 2_500, 5_000)
+/**
+ * A round's AI Credits that the page offers, within `ConversationSettings.CREDITS`, and "No limit" (plan 9B, decision 23),
+ * which the round never reaches.
+ */
+internal val CREDIT_CHOICES: List<CreditLimit> = listOf(10, 100, 250, 500, 1_000, 2_500, 5_000).map(CreditLimit::Credits) + CreditLimit.None
 
 /**
  * The page "Conversations" (design 13 of sub-project 7): the quiet time between commands, the follow-up window, whether
@@ -144,7 +148,12 @@ internal fun ConversationsPage(data: SettingsData, onBack: () -> Unit) {
             ConversationsTags.CREDITS,
             CREDIT_CHOICES,
             limits?.credits,
-            { stringResource(R.string.conversations_credits, grouped(it)) },
+            { credits ->
+                when (credits) {
+                    is CreditLimit.Credits -> stringResource(R.string.conversations_credits, grouped(credits.credits))
+                    CreditLimit.None -> stringResource(R.string.conversations_credits_none)
+                }
+            },
         ) { credits -> change { it.copy(limits = it.limits.copy(credits = credits)) } }
     }
     Button(onClick = { asking = true }, Modifier.padding(top = 24.dp), enabled = !deleting) { Text(stringResource(R.string.conversations_delete_all)) }
@@ -194,14 +203,14 @@ internal fun ConversationsPage(data: SettingsData, onBack: () -> Unit) {
  * null).
  */
 @Composable
-private fun Choices(
+private fun <T : Any> Choices(
     @StringRes title: Int,
     @StringRes detail: Int?,
     tag: String,
-    choices: List<Int>,
-    chosen: Int?,
-    label: @Composable (Int) -> String,
-    onChoose: (Int) -> Unit,
+    choices: List<T>,
+    chosen: T?,
+    label: @Composable (T) -> String,
+    onChoose: (T) -> Unit,
 ) {
     Text(stringResource(title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
     detail?.let { Text(stringResource(it), style = MaterialTheme.typography.bodyMedium) }

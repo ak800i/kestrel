@@ -24,6 +24,7 @@ import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.safety.AgentFreeApps
@@ -155,7 +156,7 @@ class AgentTest {
         val report = harness.run("Send Ana a message that I'm late")
 
         assertEquals(EndReason.FINISHED, report.end)
-        assertEquals(SystemPrompt.MARKED, harness.model.requests.first().system)
+        assertEquals(SystemPrompt.of(Capabilities.ALL, marked = true), harness.model.requests.first().system)
         val first = harness.requestText(0)
         assertTrue(first, "Screen: \"Ana\u02C6Petrović\"" in first)
         assertTrue(first, "hint \"Type\u02C6a\u02C6message…\"" in first)

@@ -1,10 +1,12 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.Claim
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Harness
 import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.Screens
 import dev.kestrel.agent.TaskRequest
+import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
@@ -20,6 +22,8 @@ import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.screen.model.ScreenSnapshot
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -27,6 +31,7 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -118,7 +123,7 @@ class LimitsTest {
     @Test
     fun eachLimitIsReachedInItsOrderAndARoundGivesTheSameAgain() {
         var spent = 0.0
-        val limits = Limits(FakeClock(), countsCredits = true, round = GoalLimits(replies = 10, workMinutes = 5, credits = 10)) { spent }
+        val limits = Limits(FakeClock(), countsCredits = true, round = GoalLimits(replies = 10, workMinutes = 5, credits = CreditLimit.Credits(10))) { spent }
         spent += 9.5
         assertNull(limits.reached(9))
         spent += 3.2
@@ -131,7 +136,36 @@ class LimitsTest {
         assertEquals(Limit.REPLIES, limits.reached(20))
         spent += 10.0
         assertEquals(Limit.CREDITS, limits.reached(19))
-        assertNull(Limits(FakeClock(), countsCredits = false, round = GoalLimits(credits = 10)) { 50.0 }.reached(0))
+        assertNull(Limits(FakeClock(), countsCredits = false, round = GoalLimits(credits = CreditLimit.Credits(10))) { 50.0 }.reached(0))
+    }
+
+    // Plan 9B, decision 23: "No limit" is a limit of its own, never a large number.
+    @Test
+    fun noCreditLimitIsNeverReachedAndItsQuestionNeverNamesCredits() = runTest {
+        val limits = Limits(FakeClock(), countsCredits = true, round = GoalLimits(replies = 10, credits = CreditLimit.None)) { 1.0e12 }
+        assertNull(limits.reached(9))
+        limits.nextRound(10)
+        assertNull(limits.reached(19))
+        assertEquals(Limit.REPLIES, limits.reached(20))
+
+        val harness = harness(goingOn(3, credits = 6.0))
+        harness.owner.answers += Answer.No
+        val report = harness.run(keepGoing(GoalLimits(replies = 3, credits = CreditLimit.None)))
+
+        assertEquals(EndReason.STOPPED_AT_LIMIT, report.end)
+        assertTrue(harness.owner.asked.single().first.startsWith("I've used 3 model replies on this. "))
+        assertFalse(harness.owner.asked.single().first.contains("Credits"))
+    }
+
+    @Test
+    fun aStoredNumberOfCreditsReadsAsThatNumberAndNoLimitAsNone() {
+        val json = Json
+        assertEquals(GoalLimits(credits = CreditLimit.Credits(1_000)), json.decodeFromString(GoalLimits.serializer(), """{"replies":500,"workMinutes":60,"credits":1000}"""))
+        assertEquals(GoalLimits(), json.decodeFromString(GoalLimits.serializer(), """{"replies":500,"workMinutes":60}"""))
+        val none = GoalLimits(credits = CreditLimit.None)
+        assertEquals("""{"replies":500,"workMinutes":60,"credits":"none"}""", Json { encodeDefaults = true }.encodeToString(GoalLimits.serializer(), none))
+        assertEquals(none, json.decodeFromString(GoalLimits.serializer(), """{"replies":500,"workMinutes":60,"credits":"none"}"""))
+        assertThrows(SerializationException::class.java) { json.decodeFromString(GoalLimits.serializer(), """{"credits":"lots"}""") }
     }
 
     @Test
@@ -139,7 +173,7 @@ class LimitsTest {
         val harness = harness(goingOn(3, credits = 6.0))
         harness.owner.answers += Answer.No
 
-        val report = harness.run(keepGoing(GoalLimits(credits = 10)))
+        val report = harness.run(keepGoing(GoalLimits(credits = CreditLimit.Credits(10))))
 
         assertEquals(EndReason.STOPPED_AT_LIMIT, report.end)
         assertTrue(harness.owner.asked.single().first.startsWith("This has used 12 AI Credits. "))
@@ -153,7 +187,7 @@ class LimitsTest {
         harness.owner.gates += listOf(Gate.GO, Gate.GO, Gate.GO, Gate.GO, Gate.GO, Gate.RESUMED)
         harness.owner.answers += Answer.Yes
 
-        harness.run(keepGoing(GoalLimits(credits = 10)))
+        harness.run(keepGoing(GoalLimits(credits = CreditLimit.Credits(10))))
 
         assertTrue(harness.owner.asked.single().first.startsWith("This has used 12 AI Credits. "))
         assertEquals(3, harness.model.requests.size)
@@ -173,6 +207,21 @@ class LimitsTest {
         assertEquals(ToolChoice.AUTO, versatile.toolChoice)
         assertNull(harness.model.requests[0].reasoning)
         assertEquals(ToolChoice.REQUIRED, harness.model.requests[0].toolChoice)
+    }
+
+    // Plan 9B, decision 25: a run reports its switches to the versatile model and its final claim apart from its end.
+    @Test
+    fun theReportCountsTheSwitchesAndNamesTheFinalClaim() = runTest {
+        val text = buildJsonObject { put("text", "I will tap it.") }
+        val switched = Harness(Screens.chats(), listOf(text, text, call("fail", null, null, null, "reason" to "Stop."))).run("Open Ana's chat")
+        assertEquals(1, switched.switches)
+        assertEquals(EndReason.FAILED_BY_MODEL, switched.end)
+        assertEquals(Claim.IMPOSSIBLE, switched.claim)
+
+        val limited = harness(goingOn(3)).apply { owner.answers += Answer.No }.run(keepGoing(GoalLimits(replies = 2)))
+        assertEquals(0, limited.switches)
+        assertEquals(EndReason.STOPPED_AT_LIMIT, limited.end)
+        assertEquals(Claim.NONE, limited.claim)
     }
 
     // Plan 8I's fix round (F1): the report names each model that answered the run, with its own credits and tokens, in the

@@ -23,6 +23,7 @@ import dev.kestrel.app.commands.AndroidDialer
 import dev.kestrel.app.conversation.TouchWatch
 import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.RoundCustomizations
+import dev.kestrel.app.customization.TestModeOverride
 import dev.kestrel.conversation.goal.GoalEnvironment
 import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
@@ -103,6 +104,13 @@ internal class AppGoalEnvironment(
     @Volatile
     internal var standIn: GoalEnvironment? = null
 
+    /**
+     * Debug builds only: how a benchmark session's rounds run (plan 9B), which the debug hooks install: whether a round
+     * lifts test mode, the command's own limits and the gate of its screen actions. Null in a release build.
+     */
+    @Volatile
+    internal var benchmark: BenchmarkRounds? = null
+
     // The provider of the newest round, which names it in an error's sentence.
     @Volatile
     private var provider = ""
@@ -133,7 +141,16 @@ internal class AppGoalEnvironment(
             is RoundModels.Choice.Refused -> return RoundCustomizations.Preparation.Refused(RoundSetup.Refused(choice.sentence, choice.end))
             is RoundModels.Choice.Model -> choice.port
         }
-        val agentSettings = space.overrides().applied(agentSettings())
+        val overrides = space.overrides()
+        val agentSettings = overrides.applied(agentSettings())
+        // Plan 9B: a benchmark session's round, which only a debug build's hooks open, by their rules (BenchmarkRounds).
+        val bench = benchmark?.takeIf { overrides.benchmark }
+        if (bench?.refused(start.options, space.context) == true) {
+            return RoundCustomizations.Preparation.Refused(RoundSetup.Refused(AgentTexts.ACTION_DROPPED, EndReason.CANCELLED))
+        }
+        val testModeLifted = overrides.testMode == TestModeOverride.OFF && bench?.liftsTestMode(start.options, space.context) == true
+        val limits = bench?.limits(start.options)
+        val gate = bench?.actions(start.options, space.context)
         val taskId = newId(start.command)
         val log = LogTaskLog(taskId, appendLog, report)
         backstop.forget()
@@ -164,7 +181,7 @@ internal class AppGoalEnvironment(
         return RoundCustomizations.Preparation.Pending(release) { pin, guidance ->
             witness.pinned(pin)
             val ports = AgentPorts(
-                AppScreenPort.create(session, context.packageManager, showBadges, hideBadges, backstop::acted),
+                AppScreenPort.create(session, context.packageManager, showBadges, hideBadges, backstop::acted, gate),
                 eyes(),
                 data,
                 GoalOwner(start.owner, watcher, witness),
@@ -178,7 +195,10 @@ internal class AppGoalEnvironment(
                 start.history,
                 guidance,
             )
-            RoundSetup.Ready(ports, agentSettings, taskId, names, touches, asksAfterReport = !debuggable, context = space.context, pin = pin, release = release)
+            RoundSetup.Ready(
+                ports, agentSettings, taskId, names, touches, asksAfterReport = !debuggable, context = space.context, pin = pin,
+                testModeLifted = testModeLifted, limits = limits, release = release,
+            )
         }
     }
 
@@ -193,7 +213,7 @@ internal class AppGoalEnvironment(
         val taskId = newId(start.command)
         val log = LogTaskLog(taskId, appendLog, report)
         val data = AndroidDataPort(context, agentSettings.agentFree::isAgentFree)
-        val screen = AppScreenPort.create(session, context.packageManager, showBadges, hideBadges) {}
+        val screen = AppScreenPort.create(session, context.packageManager, showBadges, hideBadges, acted = {})
         val ports = AgentPorts(
             screen, NoEyes, data, start.owner, model, apps, NoRecentContacts, NoScreenshotConsent, log, AndroidAgentClock, start.goal, start.history,
             RoutinesOnly(routines),
@@ -211,6 +231,7 @@ internal class AppGoalEnvironment(
 
     private suspend fun agentSettings(): AgentSettings {
         val changes = settings.get(SettingKeys.AGENT_FREE_APPS)
+        val advanced = settings.get(SettingKeys.ADVANCED)
         val telephony = context.getSystemService(TelephonyManager::class.java)
         val phoneApp = context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
         return AgentSettings(
@@ -219,7 +240,8 @@ internal class AppGoalEnvironment(
             emergency = EmergencyNumbers { digits -> AndroidDialer.emergency(telephony, digits) },
             phonePackages = EmergencyGuard.PHONE_PACKAGES + listOfNotNull(phoneApp),
             selfChatAliases = selfChatAliases,
-            datamarking = settings.get(SettingKeys.ADVANCED).marking,
+            datamarking = advanced.marking,
+            dataTools = advanced.dataTools,
         )
     }
 

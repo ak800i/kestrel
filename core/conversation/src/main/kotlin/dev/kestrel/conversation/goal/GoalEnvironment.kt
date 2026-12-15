@@ -4,6 +4,7 @@ import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
+import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.goal.HistoryPort
 import dev.kestrel.agent.guidance.CustomizationContext
@@ -85,7 +86,10 @@ sealed interface RoundSetup {
      * that the allowance may read ([knownNames]), the owner's [touches] while the watcher runs, whether a finished goal
      * may ask after its report, by voice its first suggestion ([asksAfterReport]: never in a debuggable build, plan 8E),
      * the customization [context] that the round runs in, whose memory its ports hold, the [pin] that the round reads, as
-     * its start's [RoundGuidance] says, which is of that context, and [release], which stops the watcher.
+     * its start's [RoundGuidance] says, which is of that context, [testModeLifted], whether the round runs with test mode's
+     * recipient rule lifted, which only a debug build's benchmark session on a verified kestrel-aw asks (plan 9B,
+     * decision 6), [limits], the command's own limits in place of the conversation's, which only such a session gives
+     * (decision 23), and [release], which stops the watcher.
      */
     class Ready(
         val ports: AgentPorts,
@@ -96,13 +100,16 @@ sealed interface RoundSetup {
         val asksAfterReport: Boolean,
         val context: CustomizationContext,
         val pin: GuidancePin?,
+        val testModeLifted: Boolean = false,
+        val limits: GoalLimits? = null,
         val release: suspend () -> Unit,
     ) : RoundSetup {
         init {
             require(pin == null || pin.context == context) { "A round's pin is of the round's context" }
         }
 
-        override fun toString(): String = "Ready(knownNames=${knownNames.size}, asksAfterReport=$asksAfterReport, context=${context::class.simpleName}, pin=$pin)"
+        override fun toString(): String =
+            "Ready(knownNames=${knownNames.size}, asksAfterReport=$asksAfterReport, context=${context::class.simpleName}, pin=$pin, testModeLifted=$testModeLifted, limits=$limits)"
     }
 
     /** The round cannot start: [sentence] is what Kestrel says, and [end] the goal's end, as `NO_PROFILE` or `MODEL_UNUSABLE`. */

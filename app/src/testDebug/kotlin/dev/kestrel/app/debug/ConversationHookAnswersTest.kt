@@ -1,5 +1,6 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.transcript.BeforeTestMode
 import dev.kestrel.agent.transcript.DecisionAnswer
@@ -71,10 +72,10 @@ class ConversationHookAnswersTest {
     fun theLimitsAreThePagesSmallestOrTheGivenOnesWithinThePagesBounds() {
         val settings = ConversationSettings()
 
-        assertEquals(GoalLimits(50, 5, 10), ConversationHookAnswers.limits(settings, null)!!.limits)
-        assertEquals(GoalLimits(100, 10, 20), ConversationHookAnswers.limits(settings, "100/10/20")!!.limits)
-        assertEquals(GoalLimits(50, 5, 10), ConversationHookAnswers.limits(settings, "1/1/1")!!.limits)
-        assertEquals(GoalLimits(2_000, 240, 5_000), ConversationHookAnswers.limits(settings, "9999/999/99999")!!.limits)
+        assertEquals(GoalLimits(50, 5, CreditLimit.Credits(10)), ConversationHookAnswers.limits(settings, null)!!.limits)
+        assertEquals(GoalLimits(100, 10, CreditLimit.Credits(20)), ConversationHookAnswers.limits(settings, "100/10/20")!!.limits)
+        assertEquals(GoalLimits(50, 5, CreditLimit.Credits(10)), ConversationHookAnswers.limits(settings, "1/1/1")!!.limits)
+        assertEquals(GoalLimits(2_000, 240, CreditLimit.Credits(5_000)), ConversationHookAnswers.limits(settings, "9999/999/99999")!!.limits)
         assertNull(ConversationHookAnswers.limits(settings, "1/2"))
         assertNull(ConversationHookAnswers.limits(settings, "a/b/c"))
         // A check puts the limits back with the text that the hook answered as was=.

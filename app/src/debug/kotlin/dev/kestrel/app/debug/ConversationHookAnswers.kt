@@ -1,5 +1,6 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.conversation.engine.ChecklistSummary
 import dev.kestrel.conversation.engine.ConversationView
@@ -45,7 +46,9 @@ internal object ConversationHookAnswers {
     }
 
     // conversation-type's options, which a tag carries to the typed input, by their extras, as a refusal names them.
-    private val TAGGED_OPTIONS = linkedMapOf("model" to "--es model", "live" to "--ez live", "marker" to "--es marker", "session" to "--es session")
+    private val TAGGED_OPTIONS = linkedMapOf(
+        "model" to "--es model", "live" to "--ez live", "marker" to "--es marker", "session" to "--es session", "attempt" to "--es attempt", "limits" to "--es limits",
+    )
 
     /** agent-state's `checklist=`: the goal's done and total items, as "3/7", or none without a checklist. */
     fun checklist(summary: ChecklistSummary?): String = summary?.let { "${it.done}/${it.total}" } ?: "none"
@@ -55,21 +58,33 @@ internal object ConversationHookAnswers {
      * each within the page's bounds (plan 7D's decision 2); null for a text of another form.
      */
     fun limits(settings: ConversationSettings, text: String?): ConversationSettings? {
-        val wanted = if (text == null) {
-            listOf(ConversationSettings.REPLIES.first, ConversationSettings.WORK_MINUTES.first, ConversationSettings.CREDITS.first)
-        } else {
-            text.split('/').map { it.trim().toIntOrNull() ?: return null }.takeIf { it.size == 3 } ?: return null
-        }
+        val parts = text?.split('/')?.map { it.trim() }?.takeIf { it.size == 3 }
+        if (text != null && parts == null) return null
+        val replies = parts?.let { it[0].toIntOrNull() ?: return null } ?: ConversationSettings.REPLIES.first
+        val minutes = parts?.let { it[1].toIntOrNull() ?: return null } ?: ConversationSettings.WORK_MINUTES.first
+        val credits = parts?.let { creditLimit(it[2]) ?: return null } ?: CreditLimit.Credits(ConversationSettings.CREDITS.first)
         val limits = GoalLimits(
-            wanted[0].coerceIn(ConversationSettings.REPLIES),
-            wanted[1].coerceIn(ConversationSettings.WORK_MINUTES),
-            wanted[2].coerceIn(ConversationSettings.CREDITS),
+            replies.coerceIn(ConversationSettings.REPLIES),
+            minutes.coerceIn(ConversationSettings.WORK_MINUTES),
+            ConversationSettings.within(credits),
         )
         return settings.copy(limits = limits)
     }
 
+    /** A round's AI Credits as the hooks write them: a whole number, or `none` for "No limit" (plan 9B, decision 23); null otherwise. */
+    fun creditLimit(text: String): CreditLimit? = when (text) {
+        CreditLimit.NONE_WORD -> CreditLimit.None
+        else -> text.toIntOrNull()?.takeIf { it > 0 }?.let(CreditLimit::Credits)
+    }
+
+    /** A round's AI Credits as the hooks write them: the number, or `none`. */
+    fun creditText(credits: CreditLimit): String = when (credits) {
+        is CreditLimit.Credits -> "${credits.credits}"
+        CreditLimit.None -> CreditLimit.NONE_WORD
+    }
+
     /** A round's limits as conversation-control answers them, and as it reads them back: "<replies>/<minutes>/<credits>". */
-    fun limitsText(limits: GoalLimits): String = "${limits.replies}/${limits.workMinutes}/${limits.credits}"
+    fun limitsText(limits: GoalLimits): String = "${limits.replies}/${limits.workMinutes}/${creditText(limits.credits)}"
 
     /** What the restore at the process's start found, as "goal-held"; pending before it has run. */
     fun restored(restored: RestoreResult?): String = restored?.name?.lowercase()?.replace('_', '-') ?: "pending"

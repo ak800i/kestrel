@@ -28,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.app.R
@@ -450,7 +451,7 @@ class SettingsAppTest {
             .performScrollTo().performClick()
 
         compose.waitForIdle()
-        assertEquals(GoalLimits(replies = 1_000, workMinutes = 120, credits = 2_500), data.conversations.value.limits)
+        assertEquals(GoalLimits(replies = 1_000, workMinutes = 120, credits = CreditLimit.Credits(2_500)), data.conversations.value.limits)
     }
 
     @Test

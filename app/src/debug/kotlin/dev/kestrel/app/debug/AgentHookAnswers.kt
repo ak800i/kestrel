@@ -86,7 +86,7 @@ internal object AgentHookAnswers {
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
             (ended.evidence.mode?.let { " mode=$it" } ?: "") +
-            " fronts=${StepNote.fronts(report.path)} path=${StepNote.wire(report.path)}"
+            " switches=${report.switches} claim=${report.claim.wire} fronts=${StepNote.fronts(report.path)} path=${StepNote.wire(report.path)}"
     }
 
     // 1 when one of [texts] gives 1, else 0; each text is compared alone, so that no match spans two of them.

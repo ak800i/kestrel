@@ -25,7 +25,9 @@ internal class DialogueSteps(private val run: TaskRun) {
     }
 
     suspend fun say(call: AgentCall.Say): Done {
-        run.talk.say(run.spoken(call.text))
+        val text = run.spoken(call.text)
+        run.talk.say(text)
+        run.said += text
         return Done(call.tool, result = "said.", summary = "Step ${run.replies}: said something to the owner.", last = "said", progress = false)
     }
 

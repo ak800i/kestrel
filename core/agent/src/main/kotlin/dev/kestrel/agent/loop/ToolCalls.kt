@@ -5,6 +5,7 @@ import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.agent.tools.ParsedCall
 import dev.kestrel.agent.tools.ToolArguments
 import dev.kestrel.agent.tools.Tools
@@ -55,10 +56,13 @@ object ToolCalls {
     const val FILTERED = "The provider's filter stopped the reply."
     private const val OTHER_UNUSABLE = "Not run: another call of this reply could not be used."
 
-    /** [quoting] is the run's: with datamarking the call's arguments lose their marks first (design D13 of sub-project 6). */
-    fun read(response: ChatResponse, table: ObservationTable, vault: Vault, quoting: Quoting): Reply {
+    /**
+     * [quoting] is the run's: with datamarking the call's arguments lose their marks first (design D13 of sub-project 6).
+     * [capabilities] are the round's: a call of a tool that it does not offer is invalid (plan 9B, decision 20).
+     */
+    fun read(response: ChatResponse, table: ObservationTable, vault: Vault, quoting: Quoting, capabilities: Capabilities = Capabilities.ALL): Reply {
         val calls = response.message.toolCalls
-        val known = calls.firstOrNull()?.name?.takeIf { Tools.spec(it) != null }
+        val known = calls.firstOrNull()?.name?.takeIf { name -> Tools.offered(capabilities).any { it.name == name } }
         when (response.stop) {
             StopReason.MAX_TOKENS -> return invalid(response, CUT, known, CallFault(CallRule.CUT))
             StopReason.FILTERED -> return invalid(response, FILTERED, known, CallFault(CallRule.FILTERED))
@@ -75,7 +79,7 @@ object ToolCalls {
         // The model sometimes copies marked text, so with datamarking every mark is a space before anything reads the
         // arguments, and Kestrel never types, speaks, compares or stores one (design D13 of sub-project 6).
         val arguments = quoting.unmarkedArguments(first.arguments)
-        return when (val parsed = ToolArguments.parse(first.name, arguments, table, vault)) {
+        return when (val parsed = ToolArguments.parse(first.name, arguments, table, vault, capabilities)) {
             is ParsedCall.Valid -> Reply.Act(first.id, first.name, parsed.call, notRun, arguments)
             is ParsedCall.Invalid ->
                 Reply.Invalid(listOf(ResultText(first.id, first.name, Redacted.kestrel(parsed.reason), failed = true)) + notRun, null, known, parsed.fault)

@@ -52,7 +52,7 @@ class ToolsTest {
         val example = notes.substringAfter("such as: ").substringBefore(". ")
 
         assertNotNull(example, RoutePath.parse(example))
-        assertTrue(SystemPrompt.TEXT.contains(example))
+        assertTrue(SystemPrompt.of(Capabilities.ALL, marked = false).contains(example))
     }
 
     @Test
@@ -67,6 +67,27 @@ class ToolsTest {
         val golden = javaClass.getResourceAsStream("/golden/tools.jsonl")!!.bufferedReader().use { it.readText() }.trimEnd('\n')
 
         assertEquals(golden, json)
+    }
+
+    // Plan 9B, decision 20 and R2-7: with "Use data tools" off the round offers every other tool in its order, described
+    // without a data tool, as its golden file fixes them; with it on, the tools are as today.
+    @Test
+    fun theScreenOnlyToolsLeaveOutTheDataAndIntentToolsAndMatchTheirGoldenFile() {
+        val screenOnly = Tools.offered(Capabilities(dataTools = false))
+        val json = screenOnly.joinToString("\n") { tool ->
+            buildJsonObject {
+                put("name", tool.name)
+                put("description", tool.description)
+                put("parameters", tool.parameters)
+            }.toString()
+        }
+        val golden = javaClass.getResourceAsStream("/golden/tools-screen-only.jsonl")!!.bufferedReader().use { it.readText() }.trimEnd('\n')
+
+        assertEquals(golden, json)
+        assertEquals(Tools.ALL.map { it.name }.filter { it !in Tools.DATA_AND_INTENT }, screenOnly.map { it.name })
+        assertFalse(json.contains("data tool"))
+        assertTrue(Tools.OPEN_APP in screenOnly.map { it.name })
+        assertEquals(Tools.ALL, Tools.offered(Capabilities.ALL))
     }
 
     // Spec 22.5.5 and 11.4: memory takes remember's place, forget's goes, and every later tool keeps its order.

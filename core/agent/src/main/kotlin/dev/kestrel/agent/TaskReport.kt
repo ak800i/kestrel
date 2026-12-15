@@ -136,7 +136,9 @@ data class ModelUsage(
  * its memory entries' first, then its routes', then its skill offer (plans 8E and 8H). [context] counts what entered the
  * run's sent requests (spec 22.9.4; plan 8I): present means measured, so only the run's own `TaskRun` gives it, and a
  * report built anywhere else (a refusal, a local end, a cancelled or failed round, a held goal's end) holds none rather
- * than zeros that nothing measured. [modelId] is the model that the run started with, the profile's lightweight model,
+ * than zeros that nothing measured. [switches] counts the run's switches to the versatile model, [claim] is its final claim
+ * ([Claim]; plan 9B, decision 25), and [said] holds the texts of its `say` calls as the owner heard them, which only a
+ * debug build's benchmark session hands on (`BenchmarkAnswer`). [modelId] is the model that the run started with, the profile's lightweight model,
  * and [usage] each model that answered the run, in the order of their first answers, with its own credits and tokens
  * (spec 11.7; plan 8I's fix round, F1): the run's [credits] and tokens are their sums, so that every reader of the report,
  * the debug hook and the evaluation's budget alike, reads one record. toString prints only kinds and counts (D25).
@@ -167,6 +169,9 @@ data class TaskReport(
     val interruption: Interruption? = null,
     val path: List<StepNote> = emptyList(),
     val context: ContextCounts? = null,
+    val switches: Int = 0,
+    val claim: Claim = Claim.NONE,
+    val said: List<String> = emptyList(),
 ) {
     init {
         require((end == EndReason.INTERRUPTED) == (interruption != null)) { "An interruption has a cause, and only it has one." }
@@ -185,5 +190,17 @@ data class TaskReport(
             "sends=${sends.size}, recipients=${recipients.size}, steps=$steps, workMillis=$workMillis, credits=$credits, " +
             "tokens=${inputTokens + outputTokens}, cacheRead=$cacheRead, models=${usage.size}, confirmed=$confirmed, unconfirmed=$unconfirmed, " +
             "beforeTestMode=$beforeTestMode, shareItems=$shareItems, recording=${recording != null}, " +
-            "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size}, context=$context)"
+            "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size}, context=$context, " +
+            "switches=$switches, claim=$claim, said=${said.size})"
+}
+
+/**
+ * A run's final claim (plan 9B, decision 25), kept apart from its end: [COMPLETE] for a `finish` that the host's check
+ * accepted, or that it could not verify ([EndReason.UNVERIFIED]); [IMPOSSIBLE] for `fail`, the model's report that the
+ * task cannot be done; [NONE] for every other end, such as a limit or a provider's error.
+ */
+enum class Claim(val wire: String) {
+    COMPLETE("complete"),
+    IMPOSSIBLE("impossible"),
+    NONE("none"),
 }

@@ -31,7 +31,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * intent through `openIntent` after `IntentSpecs.toIntent`; Android lets Kestrel's accessibility service start both
  * from the background. After every action, also a failed one, [acted] tells the call backstop (D13). While the
  * confirmation card shows, the port waits until it has gone before it reads or acts (D8). The numbers of look_closer go
- * through [showBadges] and [hideBadges], which plan 5C sets.
+ * through [showBadges] and [hideBadges], which plan 5C sets. A debug build's benchmark session gives the port its [gate],
+ * which checks each action right before it is dispatched and drops one that it refuses unperformed (plan 9B, R3-2).
  */
 internal class AppScreenPort private constructor(
     private val session: () -> ScreenSession?,
@@ -39,6 +40,7 @@ internal class AppScreenPort private constructor(
     private val showBadges: suspend (ScreenSession, List<Badge>) -> Unit,
     private val hideBadges: suspend (ScreenSession) -> Unit,
     private val acted: () -> Unit,
+    private val gate: ActionGate?,
 ) : ScreenPort {
     override suspend fun snapshot(): ScreenSnapshot? {
         val screen = session() ?: return null
@@ -49,9 +51,11 @@ internal class AppScreenPort private constructor(
     override suspend fun act(action: ScreenAction): ActionOutcome {
         val screen = session() ?: return ActionOutcome(done = false, reason = AgentTexts.NO_SERVICE)
         afterCard(screen)
+        if (gate != null && !gate.allows(action)) return ActionOutcome(done = false, reason = AgentTexts.ACTION_DROPPED)
         val result = try {
             perform(screen, action)
         } finally {
+            gate?.ended(action)
             acted()
         }
         return outcome(result)
@@ -127,7 +131,8 @@ internal class AppScreenPort private constructor(
             showBadges: suspend (ScreenSession, List<Badge>) -> Unit,
             hideBadges: suspend (ScreenSession) -> Unit,
             acted: () -> Unit,
-        ): ScreenPort = QuietBudgetPort(AppScreenPort(session, packageManager, showBadges, hideBadges, acted))
+            gate: ActionGate? = null,
+        ): ScreenPort = QuietBudgetPort(AppScreenPort(session, packageManager, showBadges, hideBadges, acted, gate))
 
         fun policy(press: Press): PressPolicy = when (press) {
             Press.ONCE -> PressPolicy.ONCE

@@ -230,14 +230,16 @@ class GoalRunner(
         }
     }
 
-    // One run of the agent with the round's ports, its request and the conversation's test mode (design 12.4), while the
-    // touch watcher tells the goal's listener of the owner's touches.
+    // One run of the agent with the round's ports, its request and the conversation's test mode (design 12.4), unless the
+    // environment readied the round with it lifted (plan 9B, decision 6), and the conversation's limits, unless it readied
+    // the round with the command's own (decision 23), while the touch watcher tells the goal's listener of the owner's
+    // touches.
     private suspend fun act(goal: RunningGoal, plan: RoundPlan, ready: RoundSetup.Ready, reported: (TaskReport) -> Unit) {
         goal.knownNames = ready.knownNames
         if (plan.resume == null) goal.listener.allowed(TaskAllowance.from(plan.text, ready.knownNames).categories)
-        val settings = ready.settings.copy(safety = ready.settings.safety.copy(testMode = plan.testMode))
+        val settings = ready.settings.copy(safety = ready.settings.safety.copy(testMode = plan.testMode && !ready.testModeLifted))
         // The records block is marked as the round's run marks its own data, with or without datamarking (plan 6C).
-        val request = GoalRequests.request(plan, ready.taskId, ready.knownNames, ContextBlock.budget(ready.ports.model.model), settings.quoting)
+        val request = GoalRequests.request(plan, ready.taskId, ready.knownNames, ContextBlock.budget(ready.ports.model.model), settings.quoting, ready.limits ?: plan.limits)
         coroutineScope {
             val touches = launch { ready.touches.collect { goal.listener.touched() } }
             try {

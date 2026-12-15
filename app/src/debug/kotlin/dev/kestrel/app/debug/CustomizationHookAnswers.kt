@@ -8,6 +8,8 @@ import dev.kestrel.agent.guidance.SuggestionKind
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.app.customization.ScreenshotScope
+import dev.kestrel.app.customization.TestModeOverride
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.customization.conversion.ConversionCounts
 import dev.kestrel.customization.conversion.ConversionDomain
@@ -35,12 +37,41 @@ internal object CustomizationHookAnswers {
         else -> name.takeIf(FIXTURE::matches) ?: throw HookError("add --es fixture none or a fixture's name of letters, digits and -")
     }
 
-    /** A session's safety overrides from `--es mode` and `--es agentFree` (a list of packages split by commas). */
-    fun overrides(mode: String?, agentFree: String?): RoundOverrides {
+    /**
+     * A session's safety overrides from `--es mode`, `--es agentFree` (a list of packages split by commas) and, for a
+     * benchmark session (plan 9B; [benchmark] from `--ez benchmark true`), `--es screenshots all`, `--es testMode off` and
+     * `--es dataTools off|on`, which no other session may take.
+     */
+    fun overrides(mode: String?, agentFree: String?, benchmark: Boolean = false, screenshots: String? = null, testMode: String? = null, dataTools: String? = null): RoundOverrides {
         val packages = agentFree.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
         if (mode != null && mode !in RoundOverrides.MODES) throw HookError("add --es mode with one of ${RoundOverrides.MODES.keys.joinToString()}")
-        return RoundOverrides(mode, packages)
+        if (!benchmark && (screenshots != null || testMode != null || dataTools != null)) {
+            throw HookError("screenshots, testMode and dataTools are a benchmark session's: add --ez benchmark true")
+        }
+        val scope = when (screenshots) {
+            null -> ScreenshotScope.ASKED
+            "all" -> ScreenshotScope.ALL_APPS
+            else -> throw HookError("add --es screenshots all, or no screenshots")
+        }
+        val test = when (testMode) {
+            null -> TestModeOverride.KEEP
+            "off" -> TestModeOverride.OFF
+            else -> throw HookError("add --es testMode off, or no testMode")
+        }
+        val data = when (dataTools) {
+            null -> null
+            "on" -> true
+            "off" -> false
+            else -> throw HookError("add --es dataTools off or on")
+        }
+        return RoundOverrides(mode, packages, benchmark, scope, test, data)
     }
+
+    /** A benchmark session's overrides as `do=open`, `do=reopen` and `do=state` answer them, for the trial's manifest (plan 9B, R2-8). */
+    fun overridesText(overrides: RoundOverrides): String =
+        "overrides=mode:${overrides.mode ?: "owner"},screenshots:${if (overrides.screenshots == ScreenshotScope.ALL_APPS) "all" else "asked"}," +
+            "testMode:${if (overrides.testMode == TestModeOverride.OFF) "off" else "keep"},dataTools:${when (overrides.dataTools) { null -> "owner"; true -> "on"; false -> "off" }}," +
+            "benchmark:${if (overrides.benchmark) "yes" else "no"}"
 
     /** The first 12 hexadecimal characters of SHA-256 over [parts], each followed by a line feed. */
     fun hash(parts: List<String>): String {

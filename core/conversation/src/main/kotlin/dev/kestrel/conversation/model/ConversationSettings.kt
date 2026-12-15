@@ -1,5 +1,6 @@
 package dev.kestrel.conversation.model
 
+import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.agent.goal.GoalLimits
 import kotlinx.serialization.Serializable
 
@@ -27,9 +28,9 @@ data class ConversationSettings(
     /** How many days past conversations are kept. */
     val keptDays: Int get() = retentionDays.coerceIn(RETENTION_CHOICES.first(), RETENTION_CHOICES.last())
 
-    /** One round's limits. */
+    /** One round's limits; "No limit" of AI Credits stays [CreditLimit.None] (plan 9B, decision 23). */
     val roundLimits: GoalLimits
-        get() = GoalLimits(limits.replies.coerceIn(REPLIES), limits.workMinutes.coerceIn(WORK_MINUTES), limits.credits.coerceIn(CREDITS))
+        get() = GoalLimits(limits.replies.coerceIn(REPLIES), limits.workMinutes.coerceIn(WORK_MINUTES), within(limits.credits))
 
     companion object {
         val QUIET_CHOICES = listOf(30, 60, 120, 300, 600, 1_800)
@@ -38,5 +39,11 @@ data class ConversationSettings(
         val REPLIES = 50..2_000
         val WORK_MINUTES = 5..240
         val CREDITS = 10..5_000
+
+        /** [credits] within [CREDITS], or [CreditLimit.None] as it is. */
+        fun within(credits: CreditLimit): CreditLimit = when (credits) {
+            is CreditLimit.Credits -> CreditLimit.Credits(credits.credits.coerceIn(CREDITS))
+            CreditLimit.None -> CreditLimit.None
+        }
     }
 }

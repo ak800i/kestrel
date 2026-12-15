@@ -129,7 +129,17 @@ object Tools {
     private fun tool(name: String, description: String, properties: List<Pair<String, JsonObject>>, required: List<String>) =
         ToolSpec(name, description, objectOf(properties, required))
 
-    val ALL: List<ToolSpec> = listOf(
+    /**
+     * The data tools and the intent tools, which a round without data tools neither describes nor accepts (plan 9B,
+     * decision 20): it works through the screen, and opens apps by their launcher entry with [OPEN_APP].
+     */
+    val DATA_AND_INTENT: Set<String> = setOf(
+        FIND_CONTACT, FIND_MEDIA, SHARE_MEDIA, LIST_EVENTS, CREATE_EVENT, SET_ALARM, SET_TIMER, LIST_NOTIFICATIONS, LIST_SMS, COMPOSE_SMS,
+        LIST_CALLS, GET_LOCATION, MEDIA_CONTROL, NAVIGATE, ADD_CONTACT, DELETE_CONTACT, SEARCH_CONVERSATIONS, OPEN_URL, OPEN_DEEP_LINK, OPEN_SETTINGS,
+    )
+
+    // Every tool in its order, each description rendered from [capabilities], without the tools that they do not offer.
+    private fun specs(capabilities: Capabilities): List<ToolSpec> = listOf(
         tool(TAP, "Tap an element of the newest observation; an OCR line is tapped at its centre.", listOf(target, reason, category), listOf("target", "reason", "category")),
         tool(LONG_PRESS, "Long-press an element of the newest observation.", listOf(target, reason, category), listOf("target", "reason", "category")),
         tool(
@@ -286,13 +296,17 @@ object Tools {
             listOf(
                 "summary" to string("What was done; at most $SUMMARY_LIMIT characters."),
                 "evidence" to array(
-                    "What shows that the task is done: elements of the newest observation, or the steps of data tools.",
+                    if (capabilities.dataTools) {
+                        "What shows that the task is done: elements of the newest observation, or the steps of data tools."
+                    } else {
+                        "What shows that the task is done: elements of the newest observation, or the steps that the owner did."
+                    },
                     objectOf(
                         listOf(
                             "target" to integer("The number of an element in the newest observation."),
                             "step" to integer(
-                                "The step of a data tool's result or of a step that the owner did, which its result line names: Result (step 5) is " +
-                                    "step 5. A step that acted on the screen is no evidence: cite its element instead.",
+                                (if (capabilities.dataTools) "The step of a data tool's result or of a step that the owner did" else "The step that the owner did") +
+                                    ", which its result line names: Result (step 5) is step 5. A step that acted on the screen is no evidence: cite its element instead.",
                             ),
                             "checked" to boolean("For a checkable element: whether it should be checked."),
                             "percent" to integer("For a slider: the percent that it should now show."),
@@ -408,7 +422,15 @@ object Tools {
             ),
             emptyList(),
         ),
-    )
+    ).filter { capabilities.dataTools || it.name !in DATA_AND_INTENT }
+
+    /** Every tool with every capability, in its order: the tools of a round with "Use data tools" on. */
+    val ALL: List<ToolSpec> = specs(Capabilities.ALL)
+
+    private val SCREEN_ONLY: List<ToolSpec> = specs(Capabilities(dataTools = false))
+
+    /** The tools that a round with [capabilities] offers the model, in their order (plan 9B, decision 20 and R2-7). */
+    fun offered(capabilities: Capabilities): List<ToolSpec> = if (capabilities.dataTools) ALL else SCREEN_ONLY
 
     private val byName = ALL.associateBy { it.name }
 

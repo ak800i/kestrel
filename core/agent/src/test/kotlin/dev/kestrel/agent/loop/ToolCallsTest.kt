@@ -6,6 +6,7 @@ import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.agent.tools.Evidence
 import dev.kestrel.agent.tools.NoteDraft
 import dev.kestrel.agent.tools.ParsedCall
@@ -102,6 +103,25 @@ class ToolCallsTest {
         assertEquals("That tool does not exist. Reply with exactly one tool call.", reply.reprompt!!.text)
         assertFalse(reply.reprompt!!.text.contains("delete_everything"))
         InvalidKind.entries.forEach { assertFalse(ToolCalls.sentence(it).isBlank()) }
+    }
+
+    // Plan 9B, decision 20: with "Use data tools" off, a data tool or an intent tool is no tool of the round.
+    @Test
+    fun aCallOfAToolThatTheRoundDoesNotOfferIsAnInvalidCall() {
+        val screenOnly = Capabilities(dataTools = false)
+        val sms = buildJsonObject {
+            put("number", "+1 202 555 0160")
+            put("text", "Late")
+        }
+
+        val refused = ToolCalls.read(response(call("a", Tools.COMPOSE_SMS, sms)), table, vault, Quoting.OFF, screenOnly)
+        val url = ToolCalls.read(response(call("b", Tools.OPEN_URL, buildJsonObject { put("url", "https://example.com"); put("reason", "x") })), table, vault, Quoting.OFF, screenOnly)
+
+        refused as Reply.Invalid
+        assertEquals(CallFault(CallRule.UNKNOWN_TOOL), refused.fault)
+        assertTrue(url is Reply.Invalid)
+        assertTrue(ToolCalls.read(response(call("c", Tools.TAP, tap(1))), table, vault, Quoting.OFF, screenOnly) is Reply.Act)
+        assertTrue(ToolCalls.read(response(call("d", Tools.COMPOSE_SMS, sms)), table, vault, Quoting.OFF, Capabilities.ALL) is Reply.Act)
     }
 
     @Test

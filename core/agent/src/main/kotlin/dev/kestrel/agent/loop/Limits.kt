@@ -1,5 +1,6 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.ModelInfo
@@ -16,15 +17,16 @@ enum class Limit { REPLIES, TIME, CREDITS }
  * included; at most [GoalLimits.workMinutes] of Kestrel's own working time, where the time spent waiting for the owner and
  * a paused task do not count; and for a profile whose spending counts credits, at most [GoalLimits.credits] AI Credits,
  * which [spent] reads from the run's one record of each model's usage (plan 8I's fix round), so that the credits are kept
- * once. At the first limit that a round reaches the loop asks "Continue?", and [nextRound] then allows the same again,
- * counted from the current totals.
+ * once; a round whose credits are [CreditLimit.None] never reaches a credit limit (plan 9B, decision 23). At the first
+ * limit that a round reaches the loop asks "Continue?", and [nextRound] then allows the same again, counted from the
+ * current totals.
  */
 class Limits(private val clock: AgentClock, private val countsCredits: Boolean, private val round: GoalLimits, private val spent: () -> Double) {
     private val started = clock.elapsedMillis()
     private var waited = 0L
     private var replyLimit = round.replies
     private var workLimit = round.workMinutes * MINUTE_MILLIS
-    private var creditLimit = round.credits.toDouble()
+    private var creditLimit: Double? = round.credits.allowed()
 
     /** The run's AI Credits so far, over every model that answered it. */
     val credits: Double get() = spent()
@@ -45,7 +47,7 @@ class Limits(private val clock: AgentClock, private val countsCredits: Boolean, 
     fun reached(replies: Int): Limit? = when {
         replies >= replyLimit -> Limit.REPLIES
         workMillis >= workLimit -> Limit.TIME
-        countsCredits && credits >= creditLimit -> Limit.CREDITS
+        countsCredits && creditLimit?.let { credits >= it } == true -> Limit.CREDITS
         else -> null
     }
 
@@ -53,10 +55,16 @@ class Limits(private val clock: AgentClock, private val countsCredits: Boolean, 
     fun nextRound(replies: Int) {
         replyLimit = replies + round.replies
         workLimit = workMillis + round.workMinutes * MINUTE_MILLIS
-        creditLimit = credits + round.credits
+        creditLimit = round.credits.allowed()?.let { credits + it }
     }
 
     override fun toString(): String = "Limits(workMillis=$workMillis, credits=$credits, round=$round)"
+
+    // The credits that one round of this limit allows, or null for no limit.
+    private fun CreditLimit.allowed(): Double? = when (this) {
+        is CreditLimit.Credits -> credits.toDouble()
+        CreditLimit.None -> null
+    }
 
     companion object {
         const val MINUTE_MILLIS = 60_000L

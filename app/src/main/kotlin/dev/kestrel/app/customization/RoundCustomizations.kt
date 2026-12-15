@@ -28,26 +28,43 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What an evaluation session changes of the owner's safety settings, for its own rounds only (spec 22.9.3; plan 8C):
- * the safety mode, by its fixed word in [MODES], and the apps that it adds to the agent-free apps. The owner's rounds
- * use [NONE]. A session stores it in its own settings (Task 12), so its words are fixed.
+ * the safety mode, by its fixed word in [MODES], and the apps that it adds to the agent-free apps. A benchmark session
+ * ([benchmark], plan 9B, which only a verified kestrel-aw opens) may also take screenshots of every app that the code
+ * allows at all ([screenshots]), lift test mode's recipient rule for its own rounds ([testMode]; decision 6, which a round
+ * applies only with the device's fresh attestation) and turn the data tools off ([dataTools]; decision 20); no other
+ * session may. The owner's rounds use [NONE]. A session stores it in its own settings (Task 12), so its words are fixed.
  */
 @Serializable
-internal data class RoundOverrides(val mode: String? = null, val agentFreeAdded: List<String> = emptyList()) {
+internal data class RoundOverrides(
+    val mode: String? = null,
+    val agentFreeAdded: List<String> = emptyList(),
+    val benchmark: Boolean = false,
+    val screenshots: ScreenshotScope = ScreenshotScope.ASKED,
+    val testMode: TestModeOverride = TestModeOverride.KEEP,
+    val dataTools: Boolean? = null,
+) {
     init {
         require(mode == null || mode in MODES) { "A mode is one of ${MODES.keys}" }
+        require(benchmark || (screenshots == ScreenshotScope.ASKED && testMode == TestModeOverride.KEEP && dataTools == null)) {
+            "Only a benchmark session changes screenshots, test mode or the data tools"
+        }
     }
 
+    /** [settings] with this session's mode, agent-free apps and data tools; test mode stays as [settings] say (decision 6). */
     fun applied(settings: AgentSettings): AgentSettings = settings.copy(
         safety = mode?.let { settings.safety.copy(mode = MODES.getValue(it)) } ?: settings.safety,
         agentFree = AgentFreeApps(settings.agentFree.added + agentFreeAdded, settings.agentFree.removed - agentFreeAdded.toSet()),
+        dataTools = dataTools ?: settings.dataTools,
     )
 
-    override fun toString(): String = "RoundOverrides(mode=$mode, agentFreeAdded=${agentFreeAdded.size})"
+    override fun toString(): String =
+        "RoundOverrides(mode=$mode, agentFreeAdded=${agentFreeAdded.size}, benchmark=$benchmark, screenshots=$screenshots, testMode=$testMode, dataTools=$dataTools)"
 
     companion object {
         val NONE = RoundOverrides()
@@ -56,6 +73,26 @@ internal data class RoundOverrides(val mode: String? = null, val agentFreeAdded:
         /** [mode]'s fixed word in [MODES]. */
         fun word(mode: Mode): String = MODES.entries.first { it.value == mode }.key
     }
+}
+
+/** Which apps a session's screenshots may show without asking (plan 9B, decision 2): those that the owner approved, or every app. */
+@Serializable
+internal enum class ScreenshotScope {
+    @SerialName("asked")
+    ASKED,
+
+    @SerialName("all")
+    ALL_APPS,
+}
+
+/** Whether a session keeps the owner's test mode, or lifts its recipient rule on a verified kestrel-aw (plan 9B, decision 6). */
+@Serializable
+internal enum class TestModeOverride {
+    @SerialName("keep")
+    KEEP,
+
+    @SerialName("off")
+    OFF,
 }
 
 /**
