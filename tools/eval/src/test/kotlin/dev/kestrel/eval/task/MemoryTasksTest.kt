@@ -139,7 +139,7 @@ class MemoryTasksTest {
 
     @Test
     fun itsScriptParsesAndRequiresTheFactsOfEveryScreenEachByTheMarkerOrATime() {
-        val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms")
+        val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms", calendarSave = "Save")
         val replies = Json.parseToJsonElement(values.fill(ScriptInstaller.resource(task.dryRun!!.script), json = true)).jsonArray.map { it.jsonObject }
         assertEquals(null, task.dryRun.standIn)
         assertEquals("finish", replies.last()["tool"]!!.jsonPrimitive.content)

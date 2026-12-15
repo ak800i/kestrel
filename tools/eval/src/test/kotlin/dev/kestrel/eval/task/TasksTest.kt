@@ -27,7 +27,7 @@ class TasksTest {
     fun everyScriptIsAResourceWithAJsonArrayAndEveryStandInExists() {
         for (task in Catalogue.ALL) {
             val dryRun = task.dryRun ?: continue
-            val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms")
+            val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms", calendarSave = "Save")
             for (script in listOf(dryRun.script) + dryRun.restarts + dryRun.fixtures.values.flatten()) {
                 assertTrue(task.name, Json.parseToJsonElement(values.fill(ScriptInstaller.resource(script), json = true)).jsonArray.isNotEmpty())
             }
@@ -63,7 +63,7 @@ class TasksTest {
     // as long as the switch's count is a stuck model on any screen that has settled.
     @Test
     fun noScriptWaitsBlindlyForAsManyStepsAsSwitchModels() {
-        val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms")
+        val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms", calendarSave = "Save")
         val scripts = Catalogue.ALL.mapNotNull { it.dryRun }.flatMap { listOf(it.script) + it.restarts + it.fixtures.values.flatten() }.toSet()
         val blind = scripts.filter { script ->
             val replies = Json.parseToJsonElement(values.fill(ScriptInstaller.resource(script), json = true)).jsonArray.map { it.jsonObject }

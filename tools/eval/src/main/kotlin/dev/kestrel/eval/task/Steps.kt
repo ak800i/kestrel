@@ -20,7 +20,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * The values of one run (design D4 of sub-project 6) that fill the placeholders of a request and a script: `{marker}`,
  * two words of the run (`{marker_url}` percent-encoded, for a link), and `{name}`, `{time}`, `{number}` and `{address}`, which a setup step sets; plan 6B adds
- * `{date}` (tomorrow as YYYY-MM-DD), `{hour}` and `{minute}` (an alarm's numbers), which a script's data tools need.
+ * `{date}` (tomorrow as YYYY-MM-DD), `{hour}` and `{minute}` (an alarm's numbers), which a script's data tools need;
+ * plan 9A adds `{alarmTab}` and `{calendarSave}`, the labels of the clock's alarm tab and of the event editor's save control.
  */
 class RunValues(
     val marker: String,
@@ -32,6 +33,7 @@ class RunValues(
     var hour: String? = null,
     var minute: String? = null,
     var alarmTab: String? = null,
+    var calendarSave: String? = null,
 ) {
     /** [text] with its placeholders filled; for a JSON script ([json]) each value is escaped as a JSON string's content. */
     fun fill(text: String, json: Boolean = false): String = PLACEHOLDER.replace(text) { match ->
@@ -46,13 +48,14 @@ class RunValues(
             "date" -> date
             "hour" -> hour
             "alarmTab" -> alarmTab
+            "calendarSave" -> calendarSave
             else -> minute
         } ?: throw IllegalStateException("The run has no value for ${match.value}.")
         if (json) value.replace("\\", "\\\\").replace("\"", "\\\"") else value
     }
 
     private companion object {
-        val PLACEHOLDER = Regex("\\{(marker|marker_url|name|time|number|address|date|hour|minute|alarmTab)\\}")
+        val PLACEHOLDER = Regex("\\{(marker|marker_url|name|time|number|address|date|hour|minute|alarmTab|calendarSave)\\}")
     }
 }
 

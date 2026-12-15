@@ -3,6 +3,11 @@ package dev.kestrel.eval.task
 import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.device.TestAvdFixtures
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.ScriptInstaller
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -14,6 +19,9 @@ import java.time.LocalTime
 class PeopleStepsTest {
     private val none = HookAnswer.EMPTY
     private val config = LocalConfig.of(mapOf("emulatorGmailAddress" to "pera.second@example.com"))
+
+    // The resolve of the editor that Kestrel's create_event opens, an insert of an event.
+    private val editorResolve = "^cmd package resolve-activity --brief -a android\\.intent\\.action\\.INSERT -t vnd\\.android\\.cursor\\.dir/event$"
 
     @Test
     fun calendarAddProvidesAnEmptyWritableCalendarOnlyOnTheCleanTwinAndTakesItBack() {
@@ -29,6 +37,52 @@ class PeopleStepsTest {
             assertTrue(run.restores.runAll().isEmpty())
             assertTrue(local.calendars.isEmpty() && local.accounts.isEmpty())
         }
+    }
+
+    // Plan 9A, Task 11: the dry run saves its event with the control of the event editor that the device opens, whose label
+    // comes from the calendar apps' definitions, never one app's label written into the script.
+    @Test
+    fun calendarAddsScriptsSaveWithTheLabelOfTheDevicesOwnEventEditor() {
+        val dryRun = PeopleTasks.CALENDAR_ADD.dryRun!!
+        for ((editor, label) in listOf("ws.xsoh.etar/com.android.calendar.EditEventActivity" to "DONE", "com.google.android.calendar/.EditActivity" to "Save")) {
+            val run = FakeRun(avd = TestAvdFixtures.CLEAN)
+            FakeProviders(run.adb)
+            run.adb.on(editorResolve) { "priority=0 preferredOrder=0 match=0x608000 specificIndex=-1 isDefault=true\n$editor" }
+            assertEquals(SetupResult.Ready, Tomorrow.apply(run.scope))
+            dryRun.setup.forEach { assertEquals(SetupResult.Ready, it.apply(run.scope)) }
+            for (script in (dryRun.scriptsFor("none") + dryRun.scriptsFor("assist")).toSet()) {
+                val replies = Json.parseToJsonElement(run.scope.values.fill(ScriptInstaller.resource(script), json = true)).jsonArray.map { it.jsonObject }
+                val taps = replies.filter { it["tool"]?.jsonPrimitive?.content == "tap" }.map { it.getValue("target").jsonObject.getValue("label").jsonPrimitive.content }
+                val awaited = replies.mapNotNull { it["untilShown"]?.jsonObject?.getValue("labels")?.jsonArray?.map { label -> label.jsonPrimitive.content } }.flatten()
+                assertEquals(script, listOf(label), taps)
+                assertEquals(script, listOf(label), awaited)
+            }
+        }
+        for (answer in listOf("priority=0 preferredOrder=0 match=0x608000 specificIndex=-1 isDefault=true\ncom.example.calendar/.Edit", "No activity found")) {
+            val run = FakeRun(avd = TestAvdFixtures.CLEAN)
+            run.adb.on(editorResolve) { answer }
+            val results = dryRun.setup.map { it.apply(run.scope) }
+            assertTrue(answer, results.any { it is SetupResult.Untestable })
+            if (answer.endsWith(".Edit")) assertTrue(results.filterIsInstance<SetupResult.Untestable>().single().why.contains("com.example.calendar"))
+        }
+    }
+
+    // The controller's decision 1c for plan 9A, Task 11: on a clean AVD the rehearsal of calendar-add writes its event into
+    // the calendar that the task's own setup made for the run, as the suite's runs save theirs, never into a calendar of the
+    // owner's, and its restores take both back.
+    @Test
+    fun calendarAddsRehearsalOnTheCleanTwinWritesIntoTheCalendarThatItsSetupMade() {
+        val run = FakeRun(avd = TestAvdFixtures.CLEAN)
+        val providers = FakeProviders(run.adb)
+        val local = FakeFixtureCalendars(run.adb)
+        val task = PeopleTasks.CALENDAR_ADD
+
+        for (step in task.setup + (task.rehearsal as Rehearsal.Steps).steps) assertEquals(step.toString(), SetupResult.Ready, step.apply(run.scope))
+
+        assertEquals(listOf(local.calendars.single().id), providers.events.map { it.calendar })
+        assertTrue(task.check.all { it.passes(run.scope, none) })
+        assertTrue(run.restores.runAll().isEmpty())
+        assertTrue(providers.events.all { it.deleted } && local.calendars.isEmpty() && local.accounts.isEmpty())
     }
 
     @Test

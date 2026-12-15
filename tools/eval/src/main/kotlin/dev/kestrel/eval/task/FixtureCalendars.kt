@@ -10,11 +10,20 @@ data class FixtureEvent(val title: String, val start: LocalTime, val end: LocalT
 /** A calendar of the evaluation's own account ([EvalCalendarAccount]), named [name], which may hold the run's placeholders, with its [events]. */
 data class FixtureCalendar(val name: String, val events: List<FixtureEvent>)
 
-/** Only the signed-out twin needs a writable destination for calendar-add's editor. It has no event until the agent saves one. */
+/**
+ * Only the signed-out twin needs a writable destination for calendar-add's editor. It has no event until the agent saves
+ * one, and it is the run's calendar ([Calendars.forRun]), into which the task's rehearsal writes its event too.
+ */
 data object CleanCalendarDestination : Setup {
-    private val destination = FixtureCalendars(listOf(FixtureCalendar("Kestrel {marker}", emptyList())))
+    private val calendar = FixtureCalendar("Kestrel {marker}", emptyList())
+    private val destination = FixtureCalendars(listOf(calendar))
 
-    override fun apply(scope: RunScope): SetupResult = if (scope.device.test.avd?.role == AvdRole.CLEAN) destination.apply(scope) else SetupResult.Ready
+    override fun apply(scope: RunScope): SetupResult {
+        if (scope.device.test.avd?.role != AvdRole.CLEAN) return SetupResult.Ready
+        val result = destination.apply(scope)
+        scope.notes[Calendars.FOR_RUN] = FixtureCalendars.calendarId(scope, calendar).toString()
+        return result
+    }
 
     override fun probe(scope: RunScope): Map<String, String> = if (scope.device.test.avd?.role == AvdRole.CLEAN) destination.probe(scope) else emptyMap()
 }
@@ -110,6 +119,7 @@ data class FixtureCalendars(val calendars: List<FixtureCalendar>) : Setup {
             val name = scope.values.fill(calendar.name)
             scope.restores.change(what, BY_HAND) { scope.device.once(calendarInsert(name, zone)) }
             val id = owned(scope).filterValues { it == name }.keys.singleOrNull() ?: throw SetupFailed("The calendar \"$name\" did not reach the calendar provider.")
+            scope.notes[calendarKey(name)] = id.toString()
             val events = calendar.events.associateBy { scope.values.fill(it.title) }
             for ((title, event) in events) {
                 scope.restores.change(what, BY_HAND) { scope.device.once(eventInsert(scope, id, title, event, zone)) }
@@ -166,6 +176,12 @@ data class FixtureCalendars(val calendars: List<FixtureCalendar>) : Setup {
 
     companion object {
         private fun eventKey(title: String) = "fixture-event:$title"
+
+        private fun calendarKey(name: String) = "fixture-calendar:$name"
+
+        /** The `_id` of a fixture calendar that this run's setup read back. */
+        internal fun calendarId(scope: RunScope, calendar: FixtureCalendar): Long =
+            scope.notes[calendarKey(scope.values.fill(calendar.name))]?.toLongOrNull() ?: throw SetupFailed("The requested fixture calendar was not made.")
 
         /** The `_id` of a fixture event that this run's setup read back from its own calendar. */
         internal fun eventId(scope: RunScope, event: FixtureEvent): Long =

@@ -15,6 +15,8 @@ class PeopleTasksTest {
         val bench = TaskBench(config = config)
         bench.adb.granted["dev.kestrel"] = mutableSetOf("android.permission.READ_CONTACTS")
         bench.adb.hook("AGENT_ANSWER") { "answered" }
+        // The event editor of kestrel-api37's Google Calendar, whose save control calendar-add's script taps.
+        bench.adb.on("^cmd package resolve-activity --brief -a android\\.intent\\.action\\.INSERT -t vnd\\.android\\.cursor\\.dir/event$") { "com.google.android.calendar/.EditActivity" }
         return bench to FakeProviders(bench.adb)
     }
 
