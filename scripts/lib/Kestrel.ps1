@@ -6,6 +6,10 @@
 . "$PSScriptRoot\TestAvds.ps1"
 . "$PSScriptRoot\EmulatorCapacity.ps1"
 . "$PSScriptRoot/Host.ps1"
+if ($MyInvocation.ScriptName) {
+    $entry = [IO.Path]::GetFileName($MyInvocation.ScriptName)
+    if ((Get-ShortDeviceScripts).ContainsKey($entry)) { Assert-DeviceHost -Operation "scripts/$entry" }
+}
 
 # Points this process at the Android SDK (Get-KestrelToolchain in scripts\lib\Host.ps1). It leaves JAVA_HOME alone: a
 # script that runs a tool of a JDK, or one of the SDK's tools that run on Java, calls Use-KestrelJdk
@@ -742,7 +746,19 @@ $ProcessCreateFailures = @{ 2 = 'access denied'; 3 = 'insufficient privilege'; 8
 # start it, or when it ended before its process could be opened, as a program that fails at once can.
 function Start-DetachedProcess([string]$FilePath, [string[]]$ArgumentList = @(),
     [ValidateSet('Normal', 'Minimized', 'Hidden')][string]$WindowStyle = 'Normal') {
-    Assert-WindowsDeviceHost -Operation 'Starting a detached emulator'
+    Assert-DeviceHost -Operation 'Starting a detached emulator'
+    if (-not (Test-KestrelWindows)) {
+        $info = New-LinuxLaunchInfo (@('detach', $FilePath) + $ArgumentList)
+        $info.RedirectStandardOutput = $true
+        $relay = [Diagnostics.Process]::Start($info)
+        $reply = $relay.StandardOutput.ReadLineAsync()
+        if (-not $reply.Wait(10000) -or $reply.Result -notmatch '^started (\d+)$') {
+            throw "Could not start the detached program $FilePath (no successful exec acknowledgement)."
+        }
+        # The detached monitor, not a process beneath the calling shell, owns the actual program.
+        # This direct child's exit status is the program's, including a failure during boot.
+        return $relay
+    }
     $showWindow = @{ Hidden = 0; Normal = 1; Minimized = 2 }[$WindowStyle]
     $environment = [string[]]@([Environment]::GetEnvironmentVariables().GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
     # 0x10 is CREATE_NEW_CONSOLE.
@@ -780,8 +796,9 @@ function Start-EmulatorProcess([string[]]$ArgumentList, $StartLock) {
     if (-not ($StartLock -and $StartLock.Held -and $StartLock.AvdName -ceq $avd)) {
         throw "Start-EmulatorProcess starts $avd only under the lock of the emulator starts for $avd (Use-EmulatorStartLock), which checks this computer's room first."
     }
+    Assert-KestrelEmulatorRevision (Join-Path $env:ANDROID_HOME 'emulator/source.properties')
     $options = @($ArgumentList) + @('-crash-report-mode', $EmulatorCrashReportMode, '-no-metrics')
-    Start-DetachedProcess -FilePath (Join-Path $env:ANDROID_HOME 'emulator\emulator.exe') -ArgumentList $options -WindowStyle Minimized
+    Start-DetachedProcess -FilePath (Join-Path $env:ANDROID_HOME "emulator/$(Get-HostProgramName 'emulator')") -ArgumentList $options -WindowStyle Minimized
 }
 
 # Runs a program, such as adb, and waits at most $TimeoutSeconds for it to end, because an adb call to a frozen emulator
@@ -827,9 +844,17 @@ function Invoke-TimedProcess([string]$FilePath, [string[]]$ArgumentList = @(), [
 # Returns the qemu process that runs the emulator with the AVD $AvdName, or nothing. While an emulator starts or closes,
 # adb does not list it, but its process runs.
 function Get-EmulatorProcess([string]$AvdName) {
+    if (-not (Test-KestrelWindows)) {
+        Get-LinuxEmulatorProcess | Where-Object { $_.AvdName -ceq $AvdName }
+        return
+    }
     Get-CimInstance Win32_Process -Filter "Name LIKE 'qemu-system%'" |
         Where-Object { $_.CommandLine -match "-avd\s+$([regex]::Escape($AvdName))(\s|$)" }
 }
+
+function Get-LinuxEmulatorProcess { Invoke-LinuxProcessQuery 'emulators' }
+
+function Get-LinuxProcessRoom([int]$Id) { Invoke-LinuxProcessQuery 'room' @("$Id") }
 
 # Whether the emulator's setting "Enable clipboard sharing" (Extended controls > Settings) is on, from its stored $Value:
 # the emulator treats a missing value as on (winsys-qt.cpp reads it with the default true), and only 'false' as off.
@@ -892,7 +917,7 @@ function Get-EmulatorWindowWarning([string]$AvdName, [string]$WindowType, [bool]
 #     failed, because their waits ran out, and the runs of TouchCommandsTest slowed down from 132 s to 222 s within 25
 #     minutes.
 $EmulatorGpuModes = @('swiftshader', 'host')
-$KestrelEmulatorGpu = 'swiftshader'
+$KestrelEmulatorGpu = $TestAvdRegistry.launch.gpu
 
 # The emulator's crash reporter stays off (-crash-report-mode disabled) in every emulator that a script starts
 # (Start-EmulatorProcess). With it on, also as 'never', which keeps the reports on this computer and which the scripts
@@ -902,18 +927,18 @@ $KestrelEmulatorGpu = 'swiftshader'
 # 2026, so qemu stays suspended without an end: the emulator freezes, with no adb and no console, until someone ends it.
 # With the reporter off, a crash ends the emulator within seconds, and Windows records it in its Application log
 # (Application Error, event 1000) with a dump in %LOCALAPPDATA%\CrashDumps (docs\testing.md, the emulator).
-$EmulatorCrashReportMode = 'disabled'
+$EmulatorCrashReportMode = $TestAvdRegistry.launch.crashReportMode
 
 # The CPUs of kestrel-api37 and kestrel-api37b (hw.cpu.ncore in their config.ini, which scripts\create-avd.ps1 writes): the
 # most that the emulator gives an x86_64 AVD. With 6 instead of 4 the instant commands' tests all passed and took 1 to 3 %
 # less time (emu-config-report.md). The gates refuse a test AVD that runs with another number, with another GPU mode than
 # $KestrelEmulatorGpu, or with its crash reporter on (Get-EmulatorSetupProblem in scripts\lib\DeviceGuard.ps1).
-$KestrelEmulatorCpus = 6
+$KestrelEmulatorCpus = $TestAvdRegistry.hardware.cpus
 
 # The system image and the device profile of kestrel-api37, from which scripts\create-avd.ps1 makes kestrel-api37 and its
 # twin kestrel-api37b, and scripts\upgrade-test.ps1 its disposable AVD (New-KestrelImageAvd).
-$KestrelAvdImage = 'system-images;android-37.0;google_apis_playstore;x86_64'
-$KestrelAvdDevice = 'pixel_8'
+$KestrelAvdImage = $TestAvdRegistry.image
+$KestrelAvdDevice = $TestAvdRegistry.profile
 
 # The folder of the SDK that holds kestrel-api37's system image once sdkmanager has installed it: the package's path,
 # whose parts the package's name separates with semicolons.
@@ -923,7 +948,7 @@ function Get-KestrelAvdImageFolder { Join-Path $env:ANDROID_HOME ($KestrelAvdIma
 # 'avdmanager create avd', and returns what avdmanager printed. Throws when avdmanager fails. The answer 'no' declines
 # avdmanager's question whether to make a custom hardware profile.
 function New-KestrelImageAvd([string]$Name, [string[]]$Extra = @()) {
-    $avdManager = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin\avdmanager.bat'
+    $avdManager = Join-Path $env:ANDROID_HOME "cmdline-tools/latest/bin/$(Get-HostProgramName avdmanager '.bat')"
     $output = 'no' | & $avdManager create avd --name $Name --package $KestrelAvdImage --device $KestrelAvdDevice @Extra
     if ($LASTEXITCODE -ne 0) { throw "avdmanager could not create the AVD $Name." }
     $output
@@ -935,8 +960,8 @@ function New-KestrelImageAvd([string]$Name, [string[]]$Extra = @()) {
 # only for a new one: kestrel-api37's data partition holds the owner's Google account and Kestrel's profile, and a new
 # size would make the emulator resize it at its next start.
 function Get-KestrelAvdSettings([switch]$New) {
-    $settings = [ordered]@{ 'hw.ramSize' = '4096'; 'hw.keyboard' = 'yes'; 'hw.cpu.ncore' = "$KestrelEmulatorCpus" }
-    if ($New) { $settings['disk.dataPartition.size'] = '16G' }
+    $settings = [ordered]@{ 'hw.ramSize' = "$($TestAvdRegistry.hardware.ramMB)"; 'hw.keyboard' = $TestAvdRegistry.hardware.keyboard; 'hw.cpu.ncore' = "$KestrelEmulatorCpus" }
+    if ($New) { $settings['disk.dataPartition.size'] = $TestAvdRegistry.hardware.dataPartition }
     $settings
 }
 
@@ -993,7 +1018,7 @@ $EmulatorBootMinutes = 5
 # for good: its console answered, but Android's adbd never connected again, also after a restart of the adb server.
 # Android starts from its disk in a cold boot, which the sync of every close (Stop-KestrelEmulator) has written, so the
 # apps, their data and the settings are as they were; only what ran in Android's memory starts anew.
-$TestAvdColdStartOptions = @('-no-snapshot-load', '-no-snapshot-save')
+$TestAvdColdStartOptions = $TestAvdRegistry.launch.coldStartOptions
 
 # Starts the shared test AVD $AvdName (Get-SharedTestAvd) if it is not running, with its window when $Window, from a
 # cold boot ($TestAvdColdStartOptions), and with the GPU mode $Gpu, waits until Android has booted and returns its adb
@@ -1175,10 +1200,16 @@ function Stop-KestrelEmulator([string]$Serial) {
     }
     $kill = Invoke-TimedProcess -FilePath $adb -ArgumentList '-s', $Serial, 'emu', 'kill' -TimeoutSeconds 30
     if (-not $kill.Completed) { return "'adb emu kill' did not return within 30 s, so the emulator may have frozen" }
+    if ($kill.ExitCode -ne 0) { return "'adb emu kill' failed for ${name}: adb exited $($kill.ExitCode)" }
+    # adb can exit zero after printing a negative reply from the console.
+    if ($kill.Output -match '(?m)^KO(?:[:\s]|$)') { return "'adb emu kill' failed for ${name}: the console refused the close" }
     $deadline = (Get-Date).AddSeconds($EmulatorCloseSeconds)
     while ((Get-EmulatorProcess $name) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
     $left = @(Get-EmulatorProcess $name)
-    if ($left) { return "$name did not close within $EmulatorCloseSeconds s of 'adb emu kill' (its qemu process has the ID $($left[0].ProcessId))" }
+    if ($left) {
+        $ack = if ($kill.Output -match '(?im)^OK:\s*killing emulator\b') { 'acknowledged' } else { 'not acknowledged' }
+        return "$name did not close within $EmulatorCloseSeconds s of 'adb emu kill' (console close $ack; its qemu process has the ID $($left[0].ProcessId))"
+    }
     # adb drops the serial only a moment after the qemu process has ended (about 0.5 s on 8 December 2026). A start on
     # the AVD's fixed port in that moment found the serial listed and its console silent, and refused the port as taken
     # by an emulator that does not answer (Start-TestAvdProcess), so the close ends only when adb lists it no more.

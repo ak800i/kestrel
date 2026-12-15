@@ -117,7 +117,7 @@ Describe 'The JDK of the scripts' {
     # Before 2026-12-12 these scripts ran their Java tools on whatever JDK JAVA_HOME named, on the owner's PC Java 22.
     It 'runs every Java tool of every script on it' {
         # A Java tool: a tool of a JDK, JAVA_HOME itself, or one of the Android SDK's tools that run on JAVA_HOME's JDK.
-        $javaTool = '\bbin[\\/](java|keytool|jwebserver)\b|\b(sdkmanager|avdmanager|apksigner)\.bat\b|\$env:JAVA_HOME\b'
+        $javaTool = '\bbin[\\/](java|keytool|jwebserver)\b|\b(sdkmanager|avdmanager|apksigner)(?:\.bat)?\b|\$env:JAVA_HOME\b'
         # Each script and each function of the library, with its code without comments and the commands that it calls.
         $parse = {
             param([string]$Path, [switch]$Library)
@@ -199,28 +199,113 @@ Describe 'The native repository wrapper' {
     }
 }
 
-Describe 'The Linux build and device boundary' {
-    BeforeEach {
+Describe 'The device host' {
+    It 'accepts Windows and the opted-in hosted clean job with usable KVM, but not a generic Linux runner' {
+        Mock Test-KestrelWindows { $true }
+        Test-DeviceHost | Should -BeTrue
+        { Assert-DeviceHost -Operation 'scripts/fixture.ps1' } | Should -Not -Throw
+
         Mock Test-KestrelWindows { $false }
+        $names = 'GITHUB_ACTIONS', 'RUNNER_OS', 'RUNNER_ENVIRONMENT', 'KESTREL_CLEAN_KVM'
+        $old = @{}
+        foreach ($name in $names) { $old[$name] = [Environment]::GetEnvironmentVariable($name) }
+        try {
+            $env:GITHUB_ACTIONS = 'true'
+            $env:RUNNER_OS = 'Linux'
+            $env:RUNNER_ENVIRONMENT = 'github-hosted'
+            $env:KESTREL_CLEAN_KVM = 'verified'
+            Mock Test-Path { $true } -ParameterFilter { $LiteralPath -eq '/dev/kvm' }
+            Test-DeviceHost | Should -BeTrue
+            $env:RUNNER_ENVIRONMENT = 'self-hosted'
+            Test-DeviceHost | Should -BeFalse
+            $env:RUNNER_ENVIRONMENT = 'github-hosted'
+            Remove-Item Env:KESTREL_CLEAN_KVM
+            Test-DeviceHost | Should -BeFalse
+        } finally {
+            foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $old[$name]) }
+        }
+    }
+}
+
+Describe 'A host that runs no device' {
+    BeforeAll {
+        . "$PSScriptRoot/ScriptLibrary.ps1"
+        $refusal = '{0} runs only on a device host: use Windows or the hosted clean KVM gate (docs/testing.md, "Linux and cloud device runs").'
     }
 
-    It 'detects running emulators without CIM, so a build cannot bypass the capacity guard' {
-        Mock Get-Process { @(
-            [pscustomobject]@{ ProcessName = 'qemu-system-x86_64' }
-            [pscustomobject]@{ ProcessName = 'pwsh' }
-            [pscustomobject]@{ ProcessName = 'qemu-system-x86_64-headless' }
-        ) }
-
-        @(Get-RunningEmulatorAvds) | Should -Be @('qemu-system-x86_64', 'qemu-system-x86_64-headless')
-        { Read-HostMemory } | Should -Throw '*Linux device execution is not supported*'
+    BeforeEach {
+        Mock Test-DeviceHost { $false }
     }
 
-    It 'refuses unported native lifecycle operations before starting processes or creating run logs' {
+    It 'refuses a device operation by its name, with the reason and where the device scripts run' {
+        { Assert-DeviceHost -Operation 'scripts/fixture.ps1' } | Should -Throw -ExpectedMessage ($refusal -f 'scripts/fixture.ps1')
+    }
+
+    It 'does not assume that there are no emulators when their count is unreadable' {
+        Mock Get-RunningEmulatorAvds { throw 'Cannot enumerate emulator processes.' }
+
+        { Invoke-GradleRunGuard -Run { throw 'started Gradle' } } | Should -Throw 'Cannot enumerate emulator processes.'
+    }
+
+    It 'runs a build without the Android toolchain or capacity readings when the process count is zero' {
+        Mock Get-RunningEmulatorAvds {}
+        Mock Use-KestrelToolchain { throw 'read the toolchain' }
+        Mock Wait-GradleMemory { throw 'read the room' }
+
+        Invoke-GradleRunGuard -Run { 'ran' } | Should -BeExactly 'ran'
+        Should -Invoke Get-RunningEmulatorAvds -Times 1 -Exactly
+    }
+
+    It 'refuses a long device script at the watchdog''s entry, before it reads the toolchain or starts the run' {
+        Mock Use-KestrelToolchain { throw 'read the toolchain' }
+        Mock Start-WatchedRun { throw 'started the run' }
+
+        { Invoke-WatchedRun -Script (Join-Path $TestDrive 'scripts/fixture.ps1') } | Should -Throw -ExpectedMessage ($refusal -f 'scripts/fixture.ps1')
+    }
+
+    It 'refuses the native lifecycle operations before starting processes or creating run logs' {
         $logs = Join-Path $TestDrive 'unsupported-logs'
 
-        { Start-DetachedProcess -FilePath 'emulator' } | Should -Throw '*Linux device execution is not supported*'
+        { Start-DetachedProcess -FilePath 'emulator' } | Should -Throw -ExpectedMessage ($refusal -f 'Starting a detached emulator')
         { Start-WatchedRun -Script 'fixture.ps1' -Parameters @{} -LogFolder $logs -Timing $null } |
-            Should -Throw '*Linux device execution is not supported*'
+            Should -Throw -ExpectedMessage ($refusal -f 'Starting a watched device run')
         $logs | Should -Not -Exist
+    }
+
+    It 'refuses each short device script at its entry, before it reads the toolchain or reaches a device' {
+        # The scripts need PowerShell 7.3, so each starts in pwsh, also when the tests run in Windows PowerShell 5.1, whose
+        # 'Stop' would stop at pwsh's error output.
+        $ErrorActionPreference = 'Continue'
+        $arguments = @{
+            'accessibility-settings.ps1' = @('-Serial', 'emulator-5560', '-Save', 'settings.json')
+            'cold-boot.ps1' = @('-Serial', 'emulator-5560')
+            'create-avd.ps1' = @('-Name', 'kestrel-api37b')
+            'hook.ps1' = @('-Serial', 'emulator-5560', 'state')
+            'install.ps1' = @('-Serial', 'emulator-5560')
+            'push-models.ps1' = @('-Serial', 'emulator-5560')
+            'start-emulator.ps1' = @('-Avd', 'kestrel-api37b')
+            'stop-emulator.ps1' = @('-Serial', 'emulator-5560')
+        }
+        @($arguments.Keys | Sort-Object) | Should -Be @((Get-ShortDeviceScripts).Keys | Sort-Object)
+        $root = Join-Path $TestDrive 'no device host'
+        Copy-ScriptLibrary -Root $root -Library @(Get-ChildItem -LiteralPath "$PSScriptRoot/../lib" -File | Where-Object { $_.Name -notin $KestrelLibraryFiles } | ForEach-Object Name)
+        Add-Content -LiteralPath (Join-Path $root 'scripts/lib/Host.ps1') -Value 'function Test-DeviceHost { $false }'
+        # A newly registered short entry gets the same refusal just by loading the scripts' library.
+        Add-Content -LiteralPath (Join-Path $root 'scripts/lib/Watchdog.ps1') -Value 'function Get-ShortDeviceScripts { @{ ''fixture.ps1'' = ''one hook call'' } }'
+        $fixture = Join-Path $root 'scripts/fixture.ps1'
+        Set-Content -LiteralPath $fixture -Value '. "$PSScriptRoot/lib/Kestrel.ps1"', 'throw "entered device logic"'
+        $output = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Run-TestScript.ps1') $fixture 2>&1) -join "`n"
+        $output | Should -BeExactly ($refusal -f 'scripts/fixture.ps1')
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../lib/Watchdog.ps1') -Destination (Join-Path $root 'scripts/lib/Watchdog.ps1') -Force
+        # The first steps that every device script takes towards a device.
+        Add-Content -LiteralPath (Join-Path $root 'scripts/lib/Kestrel.ps1') -Value 'function Use-KestrelToolchain { throw ''read the toolchain'' }', 'function Get-Adb { throw ''reached adb'' }'
+
+        foreach ($name in $arguments.Keys) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../$name") -Destination (Join-Path $root 'scripts')
+            $output = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Run-TestScript.ps1') (Join-Path $root "scripts/$name") @($arguments[$name]) 2>&1) -join "`n"
+
+            $LASTEXITCODE | Should -Be 1 -Because $name
+            $output | Should -BeExactly ($refusal -f "scripts/$name") -Because $name
+        }
     }
 }

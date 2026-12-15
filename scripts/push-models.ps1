@@ -35,7 +35,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Serial,
     # Outside the repository, so that git clean keeps it and every clone shares it.
-    [string]$Cache = (Join-Path $env:LOCALAPPDATA 'Kestrel\models'),
+    [string]$Cache = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Kestrel\models'),
     # Also the optional Kokoro voice.
     [switch]$Kokoro,
     # Only for the owner's decision to start daily use on the Galaxy S23+.
@@ -44,6 +44,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Models.ps1"
+. "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 Use-KestrelToolchain
@@ -51,7 +52,7 @@ Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone -Needs clean
 # On a clean AVD, the check that it holds no Google account and no Copilot profile (Assert-CleanAvd).
 Assert-CleanAvd -Serial $Serial
-$manifest = Select-ModelManifest -Manifest (Read-ModelManifest -Path (Join-Path $PSScriptRoot '..\models\manifest.json')) -IncludeOptional:$Kokoro
+$manifest = Select-ModelManifest -Manifest (Read-ModelManifest) -IncludeOptional:$Kokoro
 # Before the first download, which takes a while, so that a missing Kestrel shows at once.
 Assert-KestrelInstalled -Serial $Serial
 Save-ModelFiles -Manifest $manifest -Cache $Cache

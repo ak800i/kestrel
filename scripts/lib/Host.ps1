@@ -43,8 +43,17 @@ function Get-KestrelToolchain {
     [pscustomobject]@{ AndroidHome = $sdk }
 }
 
-function Assert-WindowsDeviceHost([string]$Operation) {
-    if (-not (Test-KestrelWindows)) {
-        throw "${Operation}: Linux device execution is not supported until the capacity checks and watchdog lifecycle are ported and verified on a KVM runner. Use the Windows device scripts (docs/testing.md)."
+# Whether this host runs the scripts' devices: their emulators, the test devices on adb and the watchdog of their runs.
+# The hosted job opts in only after checking KVM's API and the pinned emulator's own accelerator check.
+function Test-DeviceHost {
+    (Test-KestrelWindows) -or ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
+        $env:RUNNER_OS -ceq 'Linux' -and $env:KESTREL_CLEAN_KVM -ceq 'verified' -and (Test-Path -LiteralPath '/dev/kvm'))
+}
+
+# Refuses $Operation, a device script ('scripts/<name>.ps1') or a native device operation, on a host that runs no device
+# (Test-DeviceHost), before it reads the toolchain, starts a process or reaches a device.
+function Assert-DeviceHost([string]$Operation) {
+    if (-not (Test-DeviceHost)) {
+        throw "$Operation runs only on a device host: use Windows or the hosted clean KVM gate (docs/testing.md, `"Linux and cloud device runs`")."
     }
 }

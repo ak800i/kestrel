@@ -41,7 +41,7 @@ class AccessibilitySettingsTest {
         assertTrue(settings.restore(saved))
         assertEquals(saved, restored)
         val script = Paths.get("repo").resolve("scripts").resolve("accessibility-settings.ps1").toString()
-        assertEquals(listOf("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Serial", "emulator-5554", "-Save"), commands.first().dropLast(1))
+        assertEquals(listOf("pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Serial", "emulator-5554", "-Save"), commands.first().dropLast(1))
         assertEquals("-Restore", commands.last()[commands.last().size - 2])
         assertEquals(emptyList<String>(), console.warnings)
     }

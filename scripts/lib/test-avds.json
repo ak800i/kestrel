@@ -1,4 +1,16 @@
 {
+  "image": "system-images;android-37.0;google_apis_playstore;x86_64",
+  "profile": "pixel_8",
+  "emulator": {
+    "revision": "37.3.10",
+    "build": "16970787",
+    "archives": {
+      "windows": { "file": "emulator-windows_x64-16970787.zip", "sha256": "d069eab462ea1da4a18e21b0887c4f95ea240ffba26a1760db056a6f1b0c0338" },
+      "linux": { "file": "emulator-linux_x64-16970787.zip", "sha256": "a4405349d8a9c52136ab7861e5331dc40e85574bd91cb8889a298a2ff4c52e26" }
+    }
+  },
+  "hardware": { "cpus": 6, "ramMB": 4096, "keyboard": "yes", "dataPartition": "16G", "sdCard": "512M" },
+  "launch": { "gpu": "swiftshader", "crashReportMode": "disabled", "coldStartOptions": ["-no-snapshot-load", "-no-snapshot-save"] },
   "avds": [
     { "name": "kestrel-api37", "role": "owner", "port": null, "disposable": false, "locks": ["emulator-kestrel-api37.lock", "emulator.lock"] },
     { "name": "kestrel-api37b", "role": "clean", "port": 5560, "disposable": false, "locks": ["emulator-kestrel-api37b.lock"] },

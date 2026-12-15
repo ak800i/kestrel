@@ -12,6 +12,11 @@ param(
 )
 . "$PSScriptRoot\Kestrel.ps1"
 $code = Invoke-WatchedCommand -Command ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($EncodedCommand))) -WatchdogId $WatchdogId -JobName $JobName -GraceSeconds $GraceSeconds
+# Unlike a completed runspace, Environment.Exit or a killed worker must not release its descendants.
+if (-not (Test-KestrelWindows)) {
+    $folder = Get-WatchFolder
+    if ($folder) { [IO.File]::WriteAllText((Join-Path $folder 'released'), 'the runspace ended') }
+}
 # pwsh -File ends a stopped script with exit code 0, even after 'exit 1', unless the script gives the host its exit code.
 $Host.SetShouldExit($code)
 exit $code

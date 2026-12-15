@@ -29,6 +29,23 @@ BeforeAll {
 }
 
 Describe 'Get-ChromeFirstRunTap' {
+    It 'pairs Calendar first-run labels with their own and actionable ancestor ids without exporting other text' {
+        $dump = '<hierarchy><node package="com.google.android.gms" resource-id="com.google.android.gms:id/skip" clickable="true" enabled="true">' +
+            '<node package="com.google.android.gms" text="Skip" resource-id="com.google.android.gms:id/label" enabled="true"/></node>' +
+            '<node package="com.google.android.gms" text="fixture secret" resource-id="fixture-secret"/>' +
+            '<node package="other" text="Skip" resource-id="other:id/skip"/></hierarchy>'
+        $evidence = @(Get-CalendarFirstRunEvidence $dump)
+        $evidence.Count | Should -Be 1
+        $evidence[0].Label | Should -BeExactly 'Skip'
+        $evidence[0].Id | Should -BeExactly 'com.google.android.gms:id/label'
+        $evidence[0].ActionId | Should -BeExactly 'com.google.android.gms:id/skip'
+        ($evidence | ConvertTo-Json) | Should -Not -Match 'fixture|secret|other'
+        $upper = @(Get-CalendarFirstRunEvidence $dump.Replace('text="Skip"', 'text="SKIP"'))
+        $upper.Count | Should -Be 1
+        $upper[0].Label | Should -BeExactly 'SKIP'
+        $upper[0].ActionId | Should -BeExactly 'com.google.android.gms:id/skip'
+    }
+
     It 'taps "Stay signed out" on the sign-in screen, and never the button that adds an account' {
         $tap = Get-ChromeFirstRunTap -Dump $signInDump
 
@@ -76,7 +93,16 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
         $script:fronts = [System.Collections.Generic.Queue[string]]::new()
         $script:dumps = [System.Collections.Generic.Queue[string]]::new()
         Mock Start-Sleep {}
-        Mock Invoke-SettingsCommand { $script:commands.Add($Command) }
+        Mock Invoke-SettingsCommand {
+            $script:commands.Add($Command)
+            if ($Command -like '*am start -W*') { 'Status: ok' }
+            if ($Command -eq 'dumpsys activity activities') { $launcher }
+            if ($Command -eq 'dumpsys window windows') {
+                '  Window #0 Window{f1 u0 home/.Launcher}:'
+                '    mOwnerUid=10000 showForAllUsers=false package=home appop=NONE'
+                '    mHasSurface=true'
+            }
+        }
         Mock Read-ChromeFront { if ($script:fronts.Count -gt 1) { $script:fronts.Dequeue() } else { $script:fronts.Peek() } }
         Mock Read-PickerScreen { if ($script:dumps.Count -gt 1) { $script:dumps.Dequeue() } else { $script:dumps.Peek() } }
     }
@@ -90,8 +116,8 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
 
         $tapped | Should -Be @('stay signed out', 'no notifications', 'deny notifications')
         @($commands | Where-Object { $_ -like 'input tap *' }) | Should -Be @('input tap 540 2088', 'input tap 300 1350', 'input tap 540 1670')
-        $commands[0] | Should -Be 'am start -n com.android.chrome/com.google.android.apps.chrome.Main'
-        $commands[-1] | Should -Be 'am force-stop com.android.chrome && input keyevent KEYCODE_HOME'
+        $commands[0] | Should -Be 'am start --activity-no-history -n com.android.chrome/com.google.android.apps.chrome.Main'
+        $commands[-4..-1] | Should -Be @('am start -W -a android.intent.action.MAIN -c android.intent.category.HOME', 'dumpsys activity activities', 'dumpsys window windows', 'am force-stop com.android.chrome')
     }
 
     It 'taps nothing when the first run is finished' {
@@ -109,7 +135,7 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
 
         { Complete-ChromeFirstRun -Serial 'emulator-5560' } | Should -Throw -ExpectedMessage '*does not know (its buttons: com.android.chrome:id/new_button)*'
         @($commands | Where-Object { $_ -like 'input tap *' }) | Should -BeNullOrEmpty
-        $commands[-1] | Should -Be 'am force-stop com.android.chrome && input keyevent KEYCODE_HOME'
+        $commands[-1] | Should -Be 'am force-stop com.android.chrome'
     }
 
     It 'stops after its most taps when the first run never ends' {
@@ -124,7 +150,7 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
         $script:fronts.Enqueue('first run')
         $script:dumps.Enqueue($signInDump)
         Get-ChromeFirstRunState -Serial 'emulator-5560' | Should -Be 'not finished'
-        $commands[-1] | Should -Be 'am force-stop com.android.chrome && input keyevent KEYCODE_HOME'
+        $commands[-1] | Should -Be 'am force-stop com.android.chrome'
 
         $script:fronts.Clear()
         $script:fronts.Enqueue('chrome')
@@ -140,8 +166,46 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
     It 'fails the check when neither Chrome nor its first run comes to the front' {
         $script:fronts.Enqueue('other')
         $ChromeFirstRunScreenSeconds = 0
+        Mock Invoke-SettingsCommand -ParameterFilter { $Command -eq 'dumpsys activity activities' } { $launcher; 'private fixture text' }
 
-        { Get-ChromeFirstRunState -Serial 'emulator-5560' } | Should -Throw -ExpectedMessage '*showed neither a page nor its first-run screens*'
+        { Get-ChromeFirstRunState -Serial 'emulator-5560' } | Should -Throw -ExpectedMessage '*showed neither a page nor its first-run screens*front=com.google.android.apps.nexuslauncher/.NexusLauncherActivity.'
+    }
+
+    It 'does not launch Chrome again after Android failed to bring Home to the front' {
+        Mock Invoke-SettingsCommand -ParameterFilter { $Command -like '*HOME*' } { 'Status: timeout' }
+        { Stop-Chrome -Serial emulator-5560 } | Should -Throw '*Home did not finish starting*'
+    }
+
+    It 'never force-stops Chrome while a Chrome window still owns a drawing surface' {
+        $ChromeFirstRunScreenSeconds = 0
+        Mock Invoke-SettingsCommand -ParameterFilter { $Command -eq 'dumpsys window windows' } {
+            '  Window #7 Window{abc u0 com.android.chrome/.Main}:'
+            '    mOwnerUid=10001 showForAllUsers=false package=com.android.chrome appop=NONE'
+            '    mHasSurface=true'
+        }
+        { Stop-Chrome -Serial emulator-5560 } | Should -Throw '*still has an activity or window*'
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like '*am force-stop*' } -Times 0
+    }
+
+    It 'leaves Chrome running when Home covers a retained Chrome activity even without any Chrome window' {
+        $ChromeFirstRunScreenSeconds = 0
+        Mock Invoke-SettingsCommand -ParameterFilter { $Command -eq 'dumpsys activity activities' } {
+            $launcher
+            '  * Hist #0: ActivityRecord{abc u0 com.android.chrome/.ChromeTabbedActivity t9}'
+        }
+        { Stop-Chrome -Serial emulator-5560 } | Should -Throw '*still has an activity or window*'
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like '*am force-stop*' } -Times 0
+    }
+
+    It 'waits for Chrome to remove a closing window even after it reports no surface' {
+        $ChromeFirstRunScreenSeconds = 0
+        Mock Invoke-SettingsCommand -ParameterFilter { $Command -eq 'dumpsys window windows' } {
+            '  Window #7 Window{abc u0 com.android.chrome/.Main}:'
+            '    mOwnerUid=10001 showForAllUsers=false package=com.android.chrome appop=NONE'
+            '    mHasSurface=false'
+        }
+        { Stop-Chrome -Serial emulator-5560 } | Should -Throw '*still has an activity or window*'
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like '*am force-stop*' } -Times 0
     }
 
     It 'takes a page for Chrome''s front only when it is still in front a moment later' {
@@ -149,6 +213,117 @@ Describe 'Complete-ChromeFirstRun and Get-ChromeFirstRunState' {
 
         Wait-ChromeFront -Serial 'emulator-5560' | Should -Be 'first run'
         Should -Invoke Start-Sleep -ParameterFilter { $Seconds -eq $ChromeSettleSeconds } -Times 1 -Exactly
+    }
+}
+
+Describe 'The pinned calendar on a clean twin' {
+    BeforeEach {
+        $script:installed = $false
+        $script:enabled = $true
+        $script:grants = @()
+        $script:writes = 0
+        $script:digest = 'a' * 64
+        $pin = [pscustomobject]@{ package = 'ws.xsoh.etar'; versionCode = 59; sha256 = $digest; size = 123 }
+        Mock Get-CleanCalendarPin { $pin }
+        Mock Initialize-CleanAgenda {}
+        Mock Save-CheckedDownload {}
+        Mock Test-FileHash { $true }
+        Mock Install-DeviceApk { $script:installed = $true; 0 }
+        Mock Get-DeviceFileHash { $script:digest }
+        Mock Invoke-SettingsCommand {
+            switch -regex ($Command) {
+                '^pm list packages --user 0 ws.xsoh.etar$' { if ($script:installed) { 'package:ws.xsoh.etar' }; break }
+                '^pm path --user 0 ws.xsoh.etar$' { if ($script:installed) { 'package:/data/app/test/base.apk' }; break }
+                '^pm list packages -e --user 0 com.google.android.calendar$' { if ($script:enabled) { 'package:com.google.android.calendar' }; break }
+                '^pm disable-user --user 0 com.google.android.calendar$' { $script:enabled = $false; break }
+                '^date \+%s%3N$' { '1700000000100'; break }
+                '^logcat -b events -d -v epoch -s commit_sys_config_file:I$' {
+                    $script:writes++
+                    '1700000000.105  333  334 I commit_sys_config_file: [package-user-0,15]'
+                    '1700000000.200  333  334 I commit_sys_config_file: [package-user-10,2]'
+                    if ($script:writes -gt 1) { '1700000001.150  333  334 I commit_sys_config_file: [package-user-0,4]' }
+                    break
+                }
+                '^dumpsys package ws.xsoh.etar$' { foreach ($p in $script:grants) { "${p}: granted=true" }; break }
+                '^pm grant --user 0 ws.xsoh.etar (android.permission.(READ|WRITE)_CALENDAR)$' { $script:grants += $Matches[1]; break }
+                '^cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR$' {
+                    if ($script:installed -and -not $script:enabled) { 'ws.xsoh.etar/com.android.calendar.AllInOneActivity' } else { 'android/.ResolverActivity' }
+                    break
+                }
+                default { throw "Unexpected test command: $Command" }
+            }
+        }
+    }
+
+    It 'installs and verifies the exact APK, grants calendar access and resolves the local calendar without reinstalling on a second setup' {
+        Initialize-CleanCalendar -Serial emulator-5560
+        Initialize-CleanCalendar -Serial emulator-5560
+        Should -Invoke Install-DeviceApk -Times 1 -Exactly
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'pm grant*' } -Times 2 -Exactly
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'pm disable-user*' } -Times 1 -Exactly
+        $script:writes | Should -Be 2
+        Should -Invoke Initialize-CleanAgenda -Times 2 -Exactly
+    }
+
+    It 'refuses a different installed APK without changing any grant or the stock handler' {
+        $script:installed = $true
+        $script:digest = 'b' * 64
+        { Initialize-CleanCalendar -Serial emulator-5560 } | Should -Throw '*installed*SHA-256*'
+        Should -Invoke Install-DeviceApk -Times 0
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -match '^pm (grant|disable-user)' } -Times 0
+    }
+
+    It 'does not declare readiness when Android would still show a resolver' {
+        Mock Invoke-SettingsCommand -ParameterFilter { $Command -like 'cmd package resolve-activity*' } { 'android/.ResolverActivity' }
+        { Initialize-CleanCalendar -Serial emulator-5560 } | Should -Throw '*APP_CALENDAR*'
+    }
+}
+
+Describe 'The pinned calendar agenda' {
+    BeforeAll {
+        $app = 'ws.xsoh.etar'
+        $serial = 'emulator-5560'
+        function AgendaFrame($Body) { "<hierarchy><node package='$app' resource-id='${app}:id/drawer_layout'>$Body</node></hierarchy>" }
+        $menu = AgendaFrame "<node package='$app' resource-id='${app}:id/toolbar'><node package='$app' class='android.widget.ImageButton' content-desc='Navigate up' enabled='true' clickable='true' bounds='[0,0][80,80]'/></node>"
+        $choice = AgendaFrame "<node package='$app' resource-id='${app}:id/navigation_view'><node package='$app' resource-id='${app}:id/agenda_menu_item' enabled='true' clickable='true' bounds='[20,40][100,80]'><node package='$app' text='Agenda'/></node></node>"
+        $agenda = AgendaFrame "<node package='$app' resource-id='${app}:id/agenda_events_list'/>"
+    }
+
+    It 'recognizes only the pinned app toolbar and the labelled Agenda choice, and verifies the list itself' {
+        (Get-CleanAgendaControl $menu $app).Tap | Should -BeExactly '40 40'
+        (Get-CleanAgendaControl $choice $app).Tap | Should -BeExactly '60 60'
+        (Get-CleanAgendaControl $agenda $app).Kind | Should -BeExactly 'ready'
+        foreach ($wrong in $choice.Replace("text='Agenda'", "text='Settings'"), $menu.Replace($app, 'other.app'), $menu.Replace('toolbar', 'other')) {
+            (Get-CleanAgendaControl $wrong $app).Kind | Should -BeExactly 'unknown'
+        }
+    }
+
+    It 'provisions exact alarm access on the verified package before first launch, without entering the system settings router' {
+        $script:allowed = $false
+        Mock Invoke-SettingsCommand {
+            switch -regex ($Command) {
+                '^am start ' { if (!$script:allowed) { throw 'Etar entered system settings before provisioning.' }; 'Status: ok'; break }
+                '^dumpsys activity activities' {
+                    "topResumedActivity=ActivityRecord{abc u0 $app/com.android.calendar.AllInOneActivity t14}"
+                    break
+                }
+                '^cmd appops set --user 0 ws.xsoh.etar SCHEDULE_EXACT_ALARM allow$' { $script:allowed = $true; break }
+                '^cmd appops get --user 0 ws.xsoh.etar SCHEDULE_EXACT_ALARM$' { if ($script:allowed) { 'SCHEDULE_EXACT_ALARM: allow' } else { 'No operations.' }; break }
+                '^input keyevent KEYCODE_HOME$' { break }
+                default { throw "Unexpected command: $Command" }
+            }
+        }
+        Mock Read-PickerScreen { $agenda }
+        Initialize-CleanAgenda $serial $app
+        Initialize-CleanAgenda $serial $app
+        $script:allowed | Should -BeTrue
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'cmd appops set*' } -Times 1 -Exactly
+    }
+
+    It 'does not launch or navigate when the granted calendar app operation cannot be verified' {
+        Mock Invoke-SettingsCommand { 'No operations.' }
+        { Initialize-CleanAgenda $serial $app } | Should -Throw '*exact-alarm access*'
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'am start*' } -Times 0
     }
 }
 
@@ -165,6 +340,7 @@ Describe 'Initialize-CleanAvdApps' {
         Mock Get-CleanAvdRefusal { $script:steps.Add('clean after') }
         Mock Get-ChromeFirstRunState { $script:steps.Add('check'); $script:states.Dequeue() }
         Mock Complete-ChromeFirstRun { $script:steps.Add('finish'); $script:taps }
+        Mock Initialize-CleanCalendar { $script:steps.Add('calendar') }
         $script:taps = @('stay signed out')
         Mock Write-Host {}
         # The AVD's lock in a folder of the test's own.
@@ -180,7 +356,7 @@ Describe 'Initialize-CleanAvdApps' {
 
         Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder
 
-        $steps | Should -Be @('lock kestrel-api37b by create-avd.ps1', 'start', 'device', 'clean before', 'finish', 'check', 'clean after', 'stop', 'unlock kestrel-api37b')
+        $steps | Should -Be @('lock kestrel-api37b by create-avd.ps1', 'start', 'device', 'clean before', 'finish', 'check', 'calendar', 'clean after', 'stop', 'unlock kestrel-api37b')
         Should -Invoke Write-Host -ParameterFilter { $Object -like '*was not finished; it was finished signed out (stay signed out).' }
     }
 
@@ -191,7 +367,7 @@ Describe 'Initialize-CleanAvdApps' {
 
         Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder
 
-        $steps | Should -Be @('lock kestrel-api37b by create-avd.ps1', 'device', 'clean before', 'finish', 'check', 'clean after', 'unlock kestrel-api37b')
+        $steps | Should -Be @('lock kestrel-api37b by create-avd.ps1', 'device', 'clean before', 'finish', 'check', 'calendar', 'clean after', 'unlock kestrel-api37b')
         Should -Invoke Write-Host -ParameterFilter { $Object -like '*was finished already.' }
     }
 
@@ -200,6 +376,13 @@ Describe 'Initialize-CleanAvdApps' {
 
         { Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder } | Should -Throw -ExpectedMessage '*still not finished after the steps: stay signed out.'
         $steps[-2..-1] | Should -Be @('stop', 'unlock kestrel-api37b')
+    }
+
+    It 'does not report a ready AVD if the one it started failed its synced close' {
+        Mock Stop-KestrelEmulator { 'fixture close failure' }
+        $script:states.Enqueue('finished')
+        { Initialize-CleanAvdApps -AvdName 'kestrel-api37b' -LockFolder $lockFolder } | Should -Throw '*fixture close failure*'
+        $steps[-1] | Should -Be 'unlock kestrel-api37b'
     }
 
     It 'fails when the AVD is not clean afterwards' {

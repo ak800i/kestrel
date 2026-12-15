@@ -92,7 +92,7 @@ class PreflightTest {
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     private fun script(name: String, vararg arguments: String) =
-        listOf("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", repo.resolve("scripts").resolve(name).toString()) + arguments
+        listOf("pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", repo.resolve("scripts").resolve(name).toString()) + arguments
 
     @Test
     fun testModeIsTurnedOnWithARestore() {
