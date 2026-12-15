@@ -154,10 +154,11 @@ class TargetResolver(
 /** A profile's model as the catalog row that the adapters read (design D7 and D13). */
 object ModelEntries {
     /**
-     * The catalog's row of [modelId], with its price, capabilities and compat, and the style, the prompt limit and the lack
-     * of tool support that the provider's list reports (Copilot's per-model style); else the row that the list gives, with
+     * The catalog's row of [modelId], with its price, capabilities and compat, and the style, the limits and the lack of
+     * tool support that the provider's list reports (Copilot's per-model style); else the row that the list gives, with
      * the input kinds, reasoning, efforts, limits and tool support that it reports; else a row with only the ID, text input
-     * and the style's defaults.
+     * and the style's defaults. The limits that the list reports are what the provider's endpoint enforces, so they win
+     * over the catalog's; the catalog's limits apply only where the list reports none (plan 9A, decision 1).
      */
     fun entryFor(provider: ProviderEntry?, modelId: String, discovered: List<DiscoveredModel>): ModelEntry {
         val row = provider?.models?.firstOrNull { it.id == modelId }
@@ -165,7 +166,9 @@ object ModelEntries {
         return when {
             row != null -> row.copy(
                 style = found?.style ?: row.style,
-                promptLimit = found?.promptLimit,
+                contextWindow = found?.contextWindow ?: row.contextWindow,
+                maxTokens = found?.maxTokens ?: row.maxTokens,
+                promptLimit = found?.promptLimit ?: row.promptLimit,
                 toolMode = if (found?.tools == false) ToolMode.JSON else row.toolMode,
             )
             found != null -> fromDiscovered(found)
