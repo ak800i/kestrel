@@ -18,7 +18,14 @@ function Get-RepositoryWrapper {
 
 # The repository's root folder, as a full path.
 function Get-RepositoryRoot {
-    [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+    $tree = [IO.DirectoryInfo]::new([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..')))
+    if ($tree.Name -ceq 'clean-host' -and $tree.Parent.Name -ceq 'build') {
+        $root = $tree.Parent.Parent.FullName
+        $actual = & git -C $tree.FullName rev-parse --show-toplevel
+        if ($LASTEXITCODE -ne 0 -or [IO.Path]::GetFullPath($actual) -ne $root) { throw "The clean host bundle does not belong to the worktree $root." }
+        return $root
+    }
+    $tree.FullName
 }
 
 # Runs the repository's Gradle wrapper with $GradleConsoleArgument and the arguments, in the repository's root folder, so

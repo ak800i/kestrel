@@ -38,6 +38,17 @@ class MicrophoneThreadTest {
         return failure?.let { (it as IllegalStateException).message }
     }
 
+    // Waits until the thread of the last stop has ended, which the microphone says by no longer refusing a start. A
+    // signal from the stops' afterEnd does not say it: they run as the thread's last acts, and it lingers until it has
+    // run them all, so a start right after that signal can still be refused (the build of 2026-12-13 on CI).
+    private fun MicrophoneThread.awaitEnded(millis: Long) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis)
+        while (runCatching { checkCanStart() }.exceptionOrNull() is MicrophoneBusyException) {
+            assertTrue("The thread of the last stop still lingers after $millis ms", System.nanoTime() < deadline)
+            Thread.sleep(1)
+        }
+    }
+
     // Like AudioRecord.read in the call of 2026-11-26, which went on waiting after AudioRecord.stop(): it returns only
     // when the test releases it, with a frame or with [failure].
     private class StuckSource(private val failure: Exception? = null) : FrameSource {
@@ -109,6 +120,7 @@ class MicrophoneThreadTest {
         assertTrue(bothRan.await(5, TimeUnit.SECONDS))
         assertEquals(listOf("test microphone"), ranOn)
         // Once it has ended, a start runs a new thread, and nothing of the old one runs again.
+        microphone.awaitEnded(5_000)
         val next = CountDownLatch(1)
         microphone.start(source) { next.countDown() }
         assertTrue(next.await(5, TimeUnit.SECONDS))

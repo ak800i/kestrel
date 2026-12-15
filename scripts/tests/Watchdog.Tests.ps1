@@ -1127,7 +1127,8 @@ Describe 'The scripts of scripts\' {
             $statements = @($script.Tree.EndBlock.Statements)
             $at = -1
             for ($index = 0; $index -lt $statements.Count; $index++) {
-                if ($statements[$index].Extent.Text -match $entry) { $at = $index; break }
+                $pattern = if ($script.Name -eq 'eval.ps1') { $entry.Replace('-not', '\(Get-EvalDevice @\(\$EvalArguments\)\) -and -not') } else { $entry }
+                if ($statements[$index].Extent.Text -match $pattern) { $at = $index; break }
             }
             $at | Should -BeGreaterOrEqual 0 -Because "$($script.Name) must start with the watchdog's entry point"
             $Matches[1] | Should -Not -Be '@()' -Because "$($script.Name) must give the watchdog its device"

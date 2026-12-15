@@ -829,7 +829,6 @@ if ($PrintCall) {
 # The clean guard below reads Kestrel's answers with Session.ps1's helpers.
 . "$PSScriptRoot\lib\Session.ps1"
 # -PrintCall above reaches no device, so it runs on every host; the hook's call does not.
-Assert-DeviceHost -Operation 'scripts/hook.ps1'
 Use-KestrelToolchain
 # Each hook states what it needs: those that call a provider or change profiles or accounts run only on kestrel-api37
 # and the A71, the others on every test AVD (Get-HookNeeds).

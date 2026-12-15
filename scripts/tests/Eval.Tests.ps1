@@ -7,6 +7,7 @@
 param()
 
 BeforeAll {
+    . "$PSScriptRoot/../lib/Host.ps1"
     . "$PSScriptRoot\..\lib\FileTime.ps1"
     $tokens = $null
     $errors = $null
@@ -58,6 +59,25 @@ Describe 'scripts\eval.ps1' {
     It 'parses, and finds its helpers' {
         $errors | Should -BeNullOrEmpty
         @($functions).Count | Should -Be $helpers.Count
+    }
+
+    It 'reaches file-only commands without a device host but refuses the device-backed offers command before building' {
+        . "$PSScriptRoot/ScriptLibrary.ps1"
+        $root = Join-Path $TestDrive 'eval entry'
+        Copy-ScriptLibrary -Root $root -Library @('DeviceGuard.ps1', 'Repository.ps1', 'Session.ps1', 'FileTime.ps1')
+        $scripts = Join-Path $root 'scripts'
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../eval.ps1') -Destination $scripts
+        Add-Content -LiteralPath (Join-Path $scripts 'lib/Host.ps1') -Value 'function Test-DeviceHost { $false }'
+        Set-Content -LiteralPath (Join-Path $scripts 'gradle.ps1') -Value 'throw "reached the eval build"'
+        $runner = Join-Path $PSScriptRoot 'Run-TestScript.ps1'
+        $ErrorActionPreference = 'Continue'
+        foreach ($command in 'results', 'savings', 'list') {
+            $output = (& pwsh -NoProfile -File $runner (Join-Path $scripts 'eval.ps1') $command 2>&1) -join "`n"
+            $output | Should -Match 'reached the eval build'
+            $LASTEXITCODE | Should -Be 2
+        }
+        $output = (& pwsh -NoProfile -File $runner (Join-Path $scripts 'eval.ps1') offers --device emulator-5560 2>&1) -join "`n"
+        $output | Should -Match 'runs only on a device host'
     }
 
     It 'rebuilds when the installed copy or the stamp of its build is missing' {

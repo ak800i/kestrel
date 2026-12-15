@@ -23,9 +23,116 @@
 # makes it uses it.
 
 $TestAvdsFile = Join-Path $PSScriptRoot 'test-avds.json'
+$TestAvdRegistry = Get-Content -LiteralPath $TestAvdsFile -Raw | ConvertFrom-Json
 $TestAvdRoles = @('owner', 'clean')
 # The emulator's console ports are the even numbers from 5554 to 5682, and its adb port is the next one.
 $EmulatorPortRange = @(5554, 5682)
+
+$EmulatorRepositoryUrl = 'https://dl.google.com/android/repository/'
+
+# The revision that an emulator package's source.properties names.
+function Get-EmulatorPackageRevision([string]$Properties) {
+    $match = Select-String -LiteralPath $Properties -Pattern '^Pkg\.Revision\s*=\s*(\S+)\s*$'
+    if (@($match).Count -ne 1) { throw "Cannot determine the emulator revision from $Properties." }
+    $match.Matches[0].Groups[1].Value
+}
+
+function Assert-KestrelEmulatorRevision([string]$Properties) {
+    $revision = Get-EmulatorPackageRevision $Properties
+    if ($revision -cne $TestAvdRegistry.emulator.revision) {
+        throw "Installed emulator $revision differs from the required $($TestAvdRegistry.emulator.revision) in $TestAvdsFile. No AVD was changed. Install the registered one with scripts\create-avd.ps1 (Install-KestrelEmulator) while no emulator runs."
+    }
+}
+
+# The registry's emulator archive for the host $HostName (windows or linux; by default this computer's): File, Url, and
+# Sha256 in lowercase. Throws for a host without a registered archive.
+function Get-KestrelEmulatorArchive([string]$HostName) {
+    if (-not $HostName) {
+        $platform = [Runtime.InteropServices.RuntimeInformation]
+        $os = [Runtime.InteropServices.OSPlatform]
+        $HostName = if ($platform::IsOSPlatform($os::Windows)) { 'windows' } elseif ($platform::IsOSPlatform($os::Linux)) { 'linux' } else { 'another host' }
+    }
+    $entry = $TestAvdRegistry.emulator.archives.$HostName
+    if (-not $entry) { throw "$TestAvdsFile registers no emulator archive for $HostName." }
+    $file = "$($entry.file)"
+    if ($file -cne "emulator-$($HostName)_x64-$($TestAvdRegistry.emulator.build).zip" -or "$($entry.sha256)" -notmatch '^[0-9a-fA-F]{64}$') {
+        throw "$TestAvdsFile has no valid emulator archive for $HostName of build $($TestAvdRegistry.emulator.build)."
+    }
+    [pscustomobject]@{ File = $file; Url = $EmulatorRepositoryUrl + $file; Sha256 = "$($entry.sha256)".ToLowerInvariant() }
+}
+
+# Installs the emulator of the archive $Archive into the SDK $SdkRoot. It checks the archive's SHA-256 against $Sha256
+# before it extracts anything, extracts it into a folder beside the SDK's emulator folder, checks that the extracted
+# package is $Revision, and only then swaps the folders by renaming them, so that a refused or failed installation
+# leaves the SDK as it was. The previous emulator folder is moved to $PreviousTo (on the SDK's volume, a folder that
+# does not exist yet), or deleted without it.
+function Install-KestrelEmulatorArchive([string]$SdkRoot, [string]$Archive, [string]$Sha256, [string]$Revision, [string]$PreviousTo) {
+    $paths = $ExecutionContext.SessionState.Path
+    $SdkRoot = $paths.GetUnresolvedProviderPathFromPSPath($SdkRoot)
+    $Archive = $paths.GetUnresolvedProviderPathFromPSPath($Archive)
+    if ($PreviousTo) { $PreviousTo = $paths.GetUnresolvedProviderPathFromPSPath($PreviousTo) }
+    $actual = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash
+    if ($actual -ne $Sha256) { throw "The emulator archive $Archive has the SHA-256 $actual, not the registered $Sha256. The SDK was not changed." }
+    if ($PreviousTo -and (Test-Path -LiteralPath $PreviousTo)) { throw "$PreviousTo exists already; the previous emulator is not moved over it. The SDK was not changed." }
+    $target = Join-Path $SdkRoot 'emulator'
+    $staging = Join-Path $SdkRoot ".emulator-staging-$([guid]::NewGuid().ToString('N'))"
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        # On Linux, .NET restores the archive's Unix permissions, such as the programs' execute bits.
+        [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $staging)
+        $extracted = Join-Path $staging 'emulator'
+        $properties = Join-Path $extracted 'source.properties'
+        if (-not (Test-Path -LiteralPath $properties)) { throw "The emulator archive $Archive has no emulator/source.properties. The SDK was not changed." }
+        $found = Get-EmulatorPackageRevision $properties
+        if ($found -cne $Revision) { throw "The emulator archive $Archive holds the emulator $found, not the registered $Revision. The SDK was not changed." }
+        $previous = $null
+        if (Test-Path -LiteralPath $target) {
+            $previous = Join-Path $staging 'previous'
+            [IO.Directory]::Move($target, $previous)
+        }
+        try {
+            [IO.Directory]::Move($extracted, $target)
+        } catch {
+            if ($previous) { [IO.Directory]::Move($previous, $target) }
+            throw
+        }
+        if ($previous -and $PreviousTo) { [IO.Directory]::Move($previous, $PreviousTo) }
+    } finally {
+        if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+    }
+}
+
+# Makes the SDK $SdkRoot hold the registered emulator: when its emulator folder holds another revision or none, it
+# downloads this host's registered archive from $RepositoryUrl beside the folder and installs it with
+# Install-KestrelEmulatorArchive (the previous emulator goes to $PreviousTo, or is deleted). It refuses while a program of
+# the SDK's emulator folder runs. It changes nothing when the registered revision is installed.
+function Install-KestrelEmulator([string]$SdkRoot, [string]$PreviousTo, [string]$RepositoryUrl = $EmulatorRepositoryUrl) {
+    $revision = $TestAvdRegistry.emulator.revision
+    $target = Join-Path $SdkRoot 'emulator'
+    $properties = Join-Path $target 'source.properties'
+    if ((Test-Path -LiteralPath $properties) -and (Get-EmulatorPackageRevision $properties) -ceq $revision) {
+        Write-Host "The emulator $revision is installed in $SdkRoot."
+        return
+    }
+    if (Test-Path -LiteralPath $target) {
+        $folder = (Get-Item -LiteralPath $target).FullName + [IO.Path]::DirectorySeparatorChar
+        $running = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) })
+        if ($running) { throw "Programs of $target run ($(@($running | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', ')); close every emulator first. The SDK was not changed." }
+    }
+    $archive = Get-KestrelEmulatorArchive
+    $download = Join-Path $SdkRoot ".$($archive.File).download"
+    Write-Host "Installing the emulator $revision ($($archive.File)) into $SdkRoot."
+    $progress = $ProgressPreference
+    try {
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest -Uri ($RepositoryUrl + $archive.File) -OutFile $download -UseBasicParsing
+        Install-KestrelEmulatorArchive -SdkRoot $SdkRoot -Archive $download -Sha256 $archive.Sha256 -Revision $revision -PreviousTo $PreviousTo
+    } finally {
+        $ProgressPreference = $progress
+        if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download -Force }
+    }
+    Assert-KestrelEmulatorRevision $properties
+}
 
 # Checks the registry's entries ($Entries, as ConvertFrom-Json reads the file's 'avds') and returns them as objects with
 # Name, Role, Port ($null without a fixed port), Disposable and Locks (file names). Throws with the reason when an entry is
@@ -65,7 +172,7 @@ function ConvertFrom-TestAvdEntries($Entries) {
 # The test AVDs of the registry, read once per process.
 function Get-TestAvds {
     if (-not $script:TestAvdsRead) {
-        $script:TestAvdsRead = @(ConvertFrom-TestAvdEntries (Get-Content -LiteralPath $TestAvdsFile -Raw | ConvertFrom-Json).avds)
+        $script:TestAvdsRead = @(ConvertFrom-TestAvdEntries $TestAvdRegistry.avds)
     }
     $script:TestAvdsRead
 }

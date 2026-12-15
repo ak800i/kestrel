@@ -154,7 +154,7 @@ function Invoke-EvalScript([string]$Root, [string[]]$Arguments) {
             return 2
         }
         # The tool finds adb through ANDROID_HOME, which Use-KestrelToolchain sets, and runs on the build's JDK.
-        Use-KestrelToolchain
+        if (Get-EvalDevice $Arguments) { Use-KestrelToolchain }
         Use-KestrelJdk
     } catch {
         Write-Warning "scripts\eval.ps1 could not build :tools:eval or find the build's JDK, so it did not run: $($_.Exception.Message)"
@@ -184,10 +184,10 @@ function Invoke-EvalScript([string]$Root, [string[]]$Arguments) {
         }
     }
     $library = Join-Path $Root 'tools\eval\build\install\eval\lib\*'
-    Invoke-Java (Join-Path $env:JAVA_HOME 'bin\java.exe') (@('-classpath', $library, 'dev.kestrel.eval.MainKt') + $Arguments) $Root
+    Invoke-Java (Join-Path $env:JAVA_HOME "bin/$(Get-HostProgramName java)") (@("-Dkestrel.eval.scripts=$PSScriptRoot", '-classpath', $library, 'dev.kestrel.eval.MainKt') + $Arguments) $Root
 }
 
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
-if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial (Get-EvalDevice @($EvalArguments)) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
-$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ((Get-EvalDevice @($EvalArguments)) -and -not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial (Get-EvalDevice @($EvalArguments)) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
+$root = Get-RepositoryRoot
 exit (Invoke-EvalScript $root @($EvalArguments))

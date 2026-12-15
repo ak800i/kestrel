@@ -41,7 +41,6 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
-Assert-DeviceHost -Operation 'scripts/install.ps1'
 Use-KestrelToolchain
 # An install needs none of the owner's data, so it goes onto every test AVD; a clean AVD must be clean first.
 Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone -Needs clean

@@ -27,7 +27,6 @@
 param([string]$Avd, [switch]$Window, [string]$Gpu)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
-Assert-DeviceHost -Operation 'scripts/start-emulator.ps1'
 Use-KestrelToolchain
 if (-not $Gpu) { $Gpu = $KestrelEmulatorGpu }
 if (-not $Avd) { $Avd = (Get-OwnerAvd).Name }

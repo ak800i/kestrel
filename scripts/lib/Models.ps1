@@ -5,7 +5,7 @@
 # Reads models\manifest.json and checks what the scripts rely on: every path stays inside the models folder and is listed
 # once, every archive's id and every member is a plain name that stays inside the cache, and every file and archive has
 # an https source, a size and a SHA-256 hash, so that nothing unchecked reaches a device.
-function Read-ModelManifest([string]$Path) {
+function Read-ModelManifest([string]$Path = (Join-Path (Get-RepositoryRoot) 'models/manifest.json')) {
     $manifest = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($manifest.format -ne 1) { throw "${Path}: unknown format '$($manifest.format)'." }
     $archives = @{}

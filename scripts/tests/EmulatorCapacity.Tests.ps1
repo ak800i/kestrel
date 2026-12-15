@@ -31,6 +31,94 @@ Describe 'Get-EmulatorCapacityProblems' {
     }
 }
 
+Describe 'Linux host capacity' -Tag NativeCapacity {
+    BeforeEach {
+        Mock Test-KestrelWindows { $false }
+        $LinuxCapacityProcRoot = $TestDrive
+        $stat = Join-Path $TestDrive 'stat'
+        $meminfo = Join-Path $TestDrive 'meminfo'
+        Set-Content -LiteralPath $meminfo -Value 'MemFree: 1024 kB', 'MemAvailable: 8192 kB', 'CommitLimit: 30720 kB', 'Committed_AS: 11264 kB'
+    }
+
+    It 'reads available memory and commit, and measures aggregate busy CPU between two samples' {
+        Set-Content -LiteralPath $stat -Value 'cpu  100 12 30 200 55 6 7 3 81 4', 'cpu0  50 6 15 100 25 3 3 1 40 2'
+        Mock Start-Sleep {
+            Set-Content -LiteralPath $stat -Value 'cpu  110 17 70 220 65 11 12 8 90 8'
+        }
+
+        $room = Read-HostCapacity -Seconds 7
+
+        "$($room.AvailableMB) $($room.CommitLimitMB) $($room.CommitHeadroomMB) $($room.CpuBusyPercent)" | Should -Be '8 30 19 70'
+        Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq 7 }
+    }
+
+    It 'does not invent commit headroom when Linux is overcommitted or the counter is unavailable' {
+        Set-Content -LiteralPath $meminfo -Value 'MemAvailable: 8192 kB', 'CommitLimit: 10240 kB', 'Committed_AS: 15360 kB'
+        (Read-HostMemory).CommitHeadroomMB | Should -Be -5
+
+        Set-Content -LiteralPath $meminfo -Value 'MemAvailable: 8192 kB', 'CommitLimit: 10240 kB'
+        { Read-HostMemory } | Should -Throw '*Committed_AS*'
+    }
+
+    It 'refuses a CPU reading with no elapsed ticks instead of reporting idle CPUs' {
+        Set-Content -LiteralPath $stat -Value 'cpu  100 12 30 200 55 6 7 3 81 4'
+        { Read-HostCapacity -Seconds 0 } | Should -Throw '*no CPU time*'
+    }
+
+    It 'counts each qemu process, including two unidentifiable instances, without exposing other arguments' {
+        function Get-LinuxEmulatorProcess {
+            foreach ($name in 'kestrel-api37b', $null, "not an AVD`nnot a log line") {
+                [pscustomobject]@{ AvdName = $name; CommandLine = 'private fixture arguments' }
+            }
+        }
+
+        @(Get-RunningEmulatorAvds) | Should -Be @('kestrel-api37b', 'an emulator', 'an emulator')
+    }
+}
+
+if ($IsLinux) {
+    Describe 'Live Linux capacity readings (no emulator)' -Tag NativeCapacity {
+        It 'reads the kernel counters on this host without the Android SDK' {
+            Mock Get-KestrelToolchain { throw 'read the Android SDK' }
+            $room = Read-HostCapacity -Seconds 1
+            $room.AvailableMB | Should -BeGreaterThan 0
+            $room.CommitLimitMB | Should -BeGreaterThan 0
+            $room.CpuBusyPercent | Should -BeGreaterOrEqual 0
+            $room.CpuBusyPercent | Should -BeLessOrEqual 100
+        }
+
+        It 'accounts for an idle Java process using its real argv, not option-looking words inside one argument' {
+            $java = Join-Path $TestDrive 'java'
+            Copy-Item -LiteralPath (Get-Command python3 -CommandType Application | Select-Object -First 1).Source -Destination $java
+            $start = [Diagnostics.ProcessStartInfo]::new($java)
+            $start.UseShellExecute = $false
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            foreach ($word in '-c', 'import sys; print("ready", flush=True); sys.stdin.read()', '-Xmx2g', '-Dnote=contains -Xmx4g here', 'org.gradle.launcher.daemon.bootstrap.GradleDaemon') {
+                $start.ArgumentList.Add($word)
+            }
+            $fixture = [Diagnostics.Process]::Start($start)
+            try {
+                $ready = $fixture.StandardOutput.ReadLineAsync()
+                $ready.Wait(5000) | Should -BeTrue
+                $ready.Result | Should -BeExactly 'ready'
+                Mock Get-GradleDaemonStatus { " $($fixture.Id) IDLE 9.9.1" }
+                Mock Get-RepositoryGradleProperty { '-Xmx2g' }
+                $room = Read-ReusableGradleRoom
+                $room.Daemons | Should -Be 1
+                $room.MemoryMB | Should -BeGreaterThan 0
+                $room.CommitMB | Should -BeGreaterThan 0
+                Mock Get-RepositoryGradleProperty { '-Xmx4g' }
+                (Read-ReusableGradleRoom).Daemons | Should -Be 0
+            } finally {
+                $fixture.StandardInput.Close()
+                if (-not $fixture.WaitForExit(5000)) { $fixture.Kill(); $fixture.WaitForExit() }
+                $fixture.Dispose()
+            }
+        }
+    }
+}
+
 Describe 'Assert-EmulatorCapacity' {
     BeforeEach {
         Mock Get-AvdRamMB { 4096 }
@@ -74,10 +162,19 @@ Describe 'Start-EmulatorProcess' {
     BeforeEach {
         $savedAndroidHome = $env:ANDROID_HOME
         $env:ANDROID_HOME = $TestDrive
+        $folder = New-Item -ItemType Directory -Force -Path (Join-Path $TestDrive 'emulator')
+        Set-Content -LiteralPath (Join-Path $folder.FullName 'source.properties') -Value "Pkg.Revision=$($TestAvdRegistry.emulator.revision)"
         Mock Start-DetachedProcess { 'started' }
     }
 
     AfterEach { $env:ANDROID_HOME = $savedAndroidHome }
+
+    It 'refuses a different emulator in the SDK even when starting an already created AVD under its lock' {
+        Set-Content -LiteralPath (Join-Path $TestDrive 'emulator/source.properties') -Value 'Pkg.Revision=100.1.1'
+        $held = [pscustomobject]@{ AvdName = 'kestrel-api37b'; Held = $true }
+        { Start-EmulatorProcess -ArgumentList '-avd', 'kestrel-api37b' -StartLock $held } | Should -Throw '*100.1.1*required*'
+        Should -Invoke Start-DetachedProcess -Times 0 -Exactly
+    }
 
     It 'starts an emulator only under the held lock of the emulator starts for the AVD of its -avd' {
         $held = [pscustomobject]@{ AvdName = 'kestrel-api37b'; Held = $true }
@@ -385,7 +482,10 @@ Describe 'Read-ReusableGradleRoom' {
         $kotlinMain = 'org.jetbrains.kotlin.daemon.KotlinCompileDaemon --daemon-runFilesPath x'
         # A Java process of this computer, with its memory and commit in MB.
         function New-Java([int]$Id, [int]$Parent, [string]$CommandLine, [int]$MemoryMB, [int]$CommitMB) {
-            [pscustomobject]@{ ProcessId = $Id; ParentProcessId = $Parent; CommandLine = $CommandLine; WorkingSetSize = [double]$MemoryMB * 1MB; PrivatePageCount = [double]$CommitMB * 1MB }
+            ConvertFrom-WindowsJavaProcess ([pscustomobject]@{
+                ProcessId = $Id; ParentProcessId = $Parent; CommandLine = $CommandLine
+                WorkingSetSize = [double]$MemoryMB * 1MB; PrivatePageCount = [double]$CommitMB * 1MB
+            })
         }
     }
 
@@ -500,8 +600,6 @@ Describe 'Invoke-GradleRunGuard' {
     BeforeEach {
         $GradleMemoryWaitMinutes = 30
         $steps = [System.Collections.Generic.List[string]]::new()
-        # The guard of a device host, beside the fake emulators below, on every host.
-        Mock Test-DeviceHost { $true }
         Mock Get-RunningEmulatorAvds { @('kestrel-api37', 'kestrel-api37b') }
         Mock Wait-GradleMemory { $steps.Add("room free=$(Test-RunLockFree)"); $script:waited = $Deadline }
         Mock Write-RunProgress {}

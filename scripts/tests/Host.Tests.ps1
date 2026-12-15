@@ -117,7 +117,7 @@ Describe 'The JDK of the scripts' {
     # Before 2026-12-12 these scripts ran their Java tools on whatever JDK JAVA_HOME named, on the owner's PC Java 22.
     It 'runs every Java tool of every script on it' {
         # A Java tool: a tool of a JDK, JAVA_HOME itself, or one of the Android SDK's tools that run on JAVA_HOME's JDK.
-        $javaTool = '\bbin[\\/](java|keytool|jwebserver)\b|\b(sdkmanager|avdmanager|apksigner)\.bat\b|\$env:JAVA_HOME\b'
+        $javaTool = '\bbin[\\/](java|keytool|jwebserver)\b|\b(sdkmanager|avdmanager|apksigner)(?:\.bat)?\b|\$env:JAVA_HOME\b'
         # Each script and each function of the library, with its code without comments and the commands that it calls.
         $parse = {
             param([string]$Path, [switch]$Library)
@@ -200,20 +200,37 @@ Describe 'The native repository wrapper' {
 }
 
 Describe 'The device host' {
-    It 'is Windows, the one host to which the scripts'' emulator lifecycle, capacity checks and watchdog are ported' {
+    It 'accepts Windows and the opted-in hosted clean job with usable KVM, but not a generic Linux runner' {
         Mock Test-KestrelWindows { $true }
         Test-DeviceHost | Should -BeTrue
         { Assert-DeviceHost -Operation 'scripts/fixture.ps1' } | Should -Not -Throw
 
         Mock Test-KestrelWindows { $false }
-        Test-DeviceHost | Should -BeFalse
+        $names = 'GITHUB_ACTIONS', 'RUNNER_OS', 'RUNNER_ENVIRONMENT', 'KESTREL_CLEAN_KVM'
+        $old = @{}
+        foreach ($name in $names) { $old[$name] = [Environment]::GetEnvironmentVariable($name) }
+        try {
+            $env:GITHUB_ACTIONS = 'true'
+            $env:RUNNER_OS = 'Linux'
+            $env:RUNNER_ENVIRONMENT = 'github-hosted'
+            $env:KESTREL_CLEAN_KVM = 'verified'
+            Mock Test-Path { $true } -ParameterFilter { $LiteralPath -eq '/dev/kvm' }
+            Test-DeviceHost | Should -BeTrue
+            $env:RUNNER_ENVIRONMENT = 'self-hosted'
+            Test-DeviceHost | Should -BeFalse
+            $env:RUNNER_ENVIRONMENT = 'github-hosted'
+            Remove-Item Env:KESTREL_CLEAN_KVM
+            Test-DeviceHost | Should -BeFalse
+        } finally {
+            foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $old[$name]) }
+        }
     }
 }
 
 Describe 'A host that runs no device' {
     BeforeAll {
         . "$PSScriptRoot/ScriptLibrary.ps1"
-        $refusal = '{0} runs only on a device host, and this host is not one: the scripts reach emulators and devices only from Windows, until their emulator lifecycle, capacity checks and watchdog are ported to Linux and verified on a KVM runner (docs/testing.md, "Linux and cloud device runs").'
+        $refusal = '{0} runs only on a device host: use Windows or the hosted clean KVM gate (docs/testing.md, "Linux and cloud device runs").'
     }
 
     BeforeEach {
@@ -224,18 +241,19 @@ Describe 'A host that runs no device' {
         { Assert-DeviceHost -Operation 'scripts/fixture.ps1' } | Should -Throw -ExpectedMessage ($refusal -f 'scripts/fixture.ps1')
     }
 
-    It 'refuses to read the running emulators and this computer''s room, rather than guess them' {
-        Mock Get-Process { throw 'read the processes' }
+    It 'does not assume that there are no emulators when their count is unreadable' {
+        Mock Get-RunningEmulatorAvds { throw 'Cannot enumerate emulator processes.' }
 
-        { Get-RunningEmulatorAvds } | Should -Throw -ExpectedMessage ($refusal -f 'Reading the running emulators')
-        { Read-HostMemory } | Should -Throw -ExpectedMessage ($refusal -f 'Reading emulator capacity')
-        { Read-HostCapacity -Seconds 0 } | Should -Throw -ExpectedMessage ($refusal -f 'Reading emulator capacity')
+        { Invoke-GradleRunGuard -Run { throw 'started Gradle' } } | Should -Throw 'Cannot enumerate emulator processes.'
     }
 
-    It 'runs Gradle at once, because the scripts start no emulator there for the guard to make room beside' {
-        Mock Get-RunningEmulatorAvds { throw 'read the running emulators' }
+    It 'runs a build without the Android toolchain or capacity readings when the process count is zero' {
+        Mock Get-RunningEmulatorAvds {}
+        Mock Use-KestrelToolchain { throw 'read the toolchain' }
+        Mock Wait-GradleMemory { throw 'read the room' }
 
         Invoke-GradleRunGuard -Run { 'ran' } | Should -BeExactly 'ran'
+        Should -Invoke Get-RunningEmulatorAvds -Times 1 -Exactly
     }
 
     It 'refuses a long device script at the watchdog''s entry, before it reads the toolchain or starts the run' {
@@ -272,6 +290,13 @@ Describe 'A host that runs no device' {
         $root = Join-Path $TestDrive 'no device host'
         Copy-ScriptLibrary -Root $root -Library @(Get-ChildItem -LiteralPath "$PSScriptRoot/../lib" -File | Where-Object { $_.Name -notin $KestrelLibraryFiles } | ForEach-Object Name)
         Add-Content -LiteralPath (Join-Path $root 'scripts/lib/Host.ps1') -Value 'function Test-DeviceHost { $false }'
+        # A newly registered short entry gets the same refusal just by loading the scripts' library.
+        Add-Content -LiteralPath (Join-Path $root 'scripts/lib/Watchdog.ps1') -Value 'function Get-ShortDeviceScripts { @{ ''fixture.ps1'' = ''one hook call'' } }'
+        $fixture = Join-Path $root 'scripts/fixture.ps1'
+        Set-Content -LiteralPath $fixture -Value '. "$PSScriptRoot/lib/Kestrel.ps1"', 'throw "entered device logic"'
+        $output = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Run-TestScript.ps1') $fixture 2>&1) -join "`n"
+        $output | Should -BeExactly ($refusal -f 'scripts/fixture.ps1')
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../lib/Watchdog.ps1') -Destination (Join-Path $root 'scripts/lib/Watchdog.ps1') -Force
         # The first steps that every device script takes towards a device.
         Add-Content -LiteralPath (Join-Path $root 'scripts/lib/Kestrel.ps1') -Value 'function Use-KestrelToolchain { throw ''read the toolchain'' }', 'function Get-Adb { throw ''reached adb'' }'
 

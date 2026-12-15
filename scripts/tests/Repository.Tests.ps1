@@ -30,6 +30,20 @@ BeforeAll {
 }
 
 Describe 'Get-RepositoryRoot and Invoke-RepositoryGradle' {
+    It 'builds the enclosing worktree, not a tooling bundle under its build directory or the caller folder' {
+        $target = Join-Path $TestDrive 'historical checkout'
+        $bundle = Join-Path $target 'build/clean-host'
+        Copy-ScriptLibrary -Root $bundle -Library 'Repository.ps1', 'Models.ps1'
+        & git -C $target init --quiet
+        $LASTEXITCODE | Should -Be 0
+        . (Join-Path $bundle 'scripts/lib/Repository.ps1')
+        Get-RepositoryRoot | Should -BeExactly $target
+        $models = New-Item -ItemType Directory -Path (Join-Path $target 'models')
+        Set-Content -LiteralPath (Join-Path $models.FullName 'manifest.json') -Value '{"format":1,"models":[{"id":"historical","files":[]}]}'
+        . (Join-Path $bundle 'scripts/lib/Models.ps1')
+        (Read-ModelManifest).models[0].id | Should -BeExactly 'historical'
+    }
+
     It 'name the repository of the library, and run its Gradle wrapper in its folder, from another folder' {
         Push-Location -LiteralPath $elsewhere
         try {
