@@ -238,7 +238,7 @@ object Tools {
                 "hour" to integer("0 to 23."),
                 "minute" to integer("0 to 59."),
                 "label" to string("The alarm's label."),
-                "days" to array("The days on which it repeats; leave it out for once.", string("A day.", DAYS)),
+                "days" to array("The days on which it repeats. Leave it out for an alarm that rings once: today while its time is still ahead, else tomorrow.", string("A day.", DAYS)),
             ),
             listOf("hour", "minute"),
         ),

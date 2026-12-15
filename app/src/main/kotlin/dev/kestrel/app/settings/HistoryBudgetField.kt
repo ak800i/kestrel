@@ -4,14 +4,19 @@ import dev.kestrel.agent.loop.HistoryBudget
 import dev.kestrel.providers.profiles.HistoryBudgetChoice
 import java.util.Locale
 
+/** A model's context window and the most that a request may hold by the provider's list, each null when not reported. */
+data class ModelWindow(val window: Int?, val promptLimit: Int? = null)
+
 /**
- * The context windows of a profile's two models as the agent reads them (`ModelInfos.of`), null for one not reported, and
- * whether the profile's server is a local Ollama server, whose `num_ctx` holds a request and its reply.
+ * The windows of a profile's two models as the agent reads them (`ModelInfos.of`), and whether the profile's server is a
+ * local Ollama server, whose `num_ctx` holds a request and its reply.
  */
-data class ModelWindows(val lightweight: Int?, val versatile: Int?, val localOllama: Boolean) {
+data class ModelWindows(val lightweight: ModelWindow, val versatile: ModelWindow, val localOllama: Boolean) {
     /** Each model's cap of a request by the agent's one rule ([HistoryBudget.ceiling]); null where Kestrel cannot know it. */
     internal val ceilings: Pair<Int?, Int?>
-        get() = HistoryBudget.ceiling(lightweight, localOllama) to HistoryBudget.ceiling(versatile, localOllama)
+        get() = ceiling(lightweight) to ceiling(versatile)
+
+    private fun ceiling(model: ModelWindow): Int? = HistoryBudget.ceiling(model.window, model.promptLimit, localOllama)
 }
 
 /**
@@ -29,8 +34,9 @@ internal object HistoryBudgetField {
     const val WINDOWS_TOO_SMALL = "These models' windows are too small for a chosen number, so Kestrel uses Automatic."
 
     /**
-     * Each model's window, the cost line and where a chosen number applies in full: when a model has no cap, only to a model
-     * that reports its window; on a local Ollama server, up to each model's cap.
+     * Each model's window, with the most that a request may hold when its provider reports that, the cost line and where
+     * a chosen number applies in full: when a model has no cap, only to a model that reports its window; on a local Ollama
+     * server, up to each model's cap.
      */
     fun lines(windows: ModelWindows): List<String> {
         val (lightweight, versatile) = windows.ceilings
@@ -82,7 +88,11 @@ internal object HistoryBudgetField {
         return largest.takeIf { it >= MINIMUM }
     }
 
-    private fun window(tokens: Int?): String = tokens?.let { "${grouped(it)} tokens" } ?: "unknown"
+    // A model's window, and the most that a request may hold when its provider reports that apart from the window.
+    private fun window(model: ModelWindow): String {
+        val window = model.window?.let { "${grouped(it)} tokens" } ?: "unknown"
+        return model.promptLimit?.let { "$window; a request may hold up to ${grouped(it)} tokens" } ?: window
+    }
 
     private fun grouped(number: Int): String = String.format(Locale.ROOT, "%,d", number)
 }

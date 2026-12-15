@@ -35,6 +35,11 @@ object ClockApp {
     fun find(scope: RunScope): String? =
         scope.device.read("cmd package resolve-activity --brief -a android.intent.action.SET_ALARM").map { it.trim() }.lastOrNull { it.contains('/') }?.substringBefore('/')
 
+    /** The component of [clock]'s launcher activity, as `am start -n` takes it, or null when it has none. */
+    fun launcher(scope: RunScope, clock: String): String? =
+        scope.device.read("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $clock")
+            .map { it.trim() }.lastOrNull { it.startsWith("$clock/") }
+
     fun alarms(scope: RunScope): AlarmDump? = Alarms.parse(scope.device.read("dumpsys alarm"))
 
     /** The device's time zone (`persist.sys.timezone`), or UTC when it gives none that Java knows. */
@@ -348,13 +353,16 @@ data object TimerIntent : Setup {
  * Clock's alarm list (plan 9A, Task 1): its enabled alarm times in the order of its Alarms tab, read from `uiautomator`
  * dumps ([UiDump]) with adb's own swipes, never with Kestrel's screen-tap. `dumpsys alarm` cannot give it: it lists only
  * the alarms that are switched on, and a clock may hand Android only its next alarm, so the list that the owner sees is
- * the one source. The read opens the tab with SHOW_ALARMS, takes a dump until one is whole and shows the tab selected
- * ([shown]), swipes the list to its top until two dumps show the same times, and then down, merging each dump into the
- * list by the longest run of times that ends the list and begins the dump, until two dumps show the same times. Each
- * swipe moves the list by half its height, so consecutive dumps must share rows. [AlarmPage] associates each time with
- * its card's on/off state. Only the complete disabled factory pair can be omitted. Afterwards it presses Home and waits for Kestrel's
- * accessibility service, which each dump unbinds for a moment ([ScreenBinding]). Null when the clock is not known, or
- * when no whole dump of the tab came, or the list did not settle within [SWIPES] swipes.
+ * the one source. The read starts Clock's launcher activity in a fresh task and then its alarm list with SHOW_ALARMS
+ * ([fresh]), so that a dialog or a screen that a run left in Clock, such as the time picker of "Add alarm", never covers
+ * the list, takes a dump until one is whole and shows the tab selected ([shown]), swipes the list to its top until two dumps show the same times, and then
+ * down, merging each dump into the list by the longest run of times that ends the list and begins the dump, until two dumps
+ * show the same times. Each swipe moves the list by half its height, so consecutive dumps must share rows. [AlarmPage]
+ * associates each time with its card's on/off state and when it rings. Only the complete disabled factory pair can be
+ * omitted. Afterwards it starts Clock's task afresh again, so that the next one to open Clock, such as the agent in a run,
+ * finds the list as a fresh start shows it and not scrolled to its end, presses Home and waits for Kestrel's accessibility
+ * service, which each dump unbinds for a moment ([ScreenBinding]). Null when the clock is not known, or when no whole dump
+ * of the tab came, or the list did not settle within [SWIPES] swipes.
  */
 internal object AlarmList {
     private const val SWIPES = 20
@@ -362,12 +370,16 @@ internal object AlarmList {
     private const val SWIPE_MS = 1000
     private val SETTLE = 1.seconds
 
-    fun read(scope: RunScope, clock: String? = scope.notes[ClockApp.NOTE]): List<LocalTime>? {
+    /** The enabled alarm times, in the list's order. */
+    fun read(scope: RunScope, clock: String? = scope.notes[ClockApp.NOTE]): List<LocalTime>? = rows(scope, clock)?.map { it.time }
+
+    /** The enabled alarms, in the list's order, each with when it rings. */
+    fun rows(scope: RunScope, clock: String? = scope.notes[ClockApp.NOTE]): List<ListedAlarm>? {
         if (clock == null) return null
         val rows = try {
-            scope.device.idempotent("am start -W -a android.intent.action.SHOW_ALARMS -p $clock")
+            if (!fresh(scope, clock)) return null
             scope.clock.sleep(SETTLE)
-            scroll(scope, clock)
+            scroll(scope, clock).also { fresh(scope, clock) }
         } finally {
             scope.device.idempotent("input keyevent KEYCODE_HOME")
         }
@@ -378,7 +390,17 @@ internal object AlarmList {
             scope.console.line("clock-page=nonfactory-disabled")
             return null
         }
-        return rows.filter { it.enabled }.map { it.time }
+        return rows.filter { it.enabled }
+    }
+
+    /** Clock's alarm list in a fresh task: whatever Clock showed before goes, and the list starts as Clock opens it. */
+    private fun fresh(scope: RunScope, clock: String): Boolean {
+        // SHOW_ALARMS goes through a trampoline of its own task, so only a fresh start of Clock's launcher activity clears
+        // Clock's task, with its dialogs and its list's place (counted on kestrel-api37's Google Clock, 15 December 2026).
+        val main = ClockApp.launcher(scope, clock) ?: return false.also { scope.console.line("clock-page=no-launcher") }
+        scope.device.idempotent("am start -W --activity-clear-task -n $main")
+        scope.device.idempotent("am start -W -a android.intent.action.SHOW_ALARMS -p $clock")
+        return true
     }
 
     private fun scroll(scope: RunScope, clock: String): List<ListedAlarm>? {
@@ -460,38 +482,53 @@ internal object AlarmList {
 /**
  * The run's own alarms at [times] (plan 9A, Task 1), labelled with its marker and set through Android's alarm intent with
  * `EXTRA_SKIP_UI`, so without Clock's screen, after [ClockFree], whose restore (`pm clear` of Google Clock) deletes them.
- * It refuses before any command on a phone ([NoOwnerAlarms]) and without ClockFree's clock. Each alarm is set once; a
- * lost answer is read back with the rest from Clock's alarm list ([AlarmList]), which must hold every one of [times].
+ * Each one rings every week on tomorrow's day (`EXTRA_DAYS`, from the run's `{date}`, which [Tomorrow] sets), so that
+ * none rings during the run, whatever its time of day, and each one rings before tomorrow's meetings: a one-time alarm
+ * whose time is still ahead today would ring today and say "Today" on its card (live-fix). It refuses before any command
+ * on a phone ([NoOwnerAlarms]), without ClockFree's clock and without `{date}`. Each alarm is set once; a lost answer is
+ * read back with the rest from Clock's alarm list ([AlarmList]), which must hold every one of [times] as an alarm that
+ * rings tomorrow.
  */
 data class TestAlarms(val times: List<LocalTime>) : Setup {
     override fun apply(scope: RunScope): SetupResult {
         if (scope.device.kind != DeviceKind.EMULATOR) return SetupResult.Untestable(NoOwnerAlarms.WHY)
         val clock = scope.notes[ClockApp.NOTE]?.takeIf { ClockFree.BEFORE in scope.notes }
             ?: throw SetupFailed("The clock app is not known: ClockFree did not run first.")
+        val tomorrow = scope.values.day ?: throw SetupFailed("The run has no {date}: Tomorrow did not run first.")
         val label = shellQuoted(scope.values.marker)
+        // java.util.Calendar's numbering of the days, which EXTRA_DAYS takes: Sunday is 1, Saturday 7.
+        val day = tomorrow.value % 7 + 1
         for (time in times) {
             scope.restores.change("a test alarm set", AlarmCleanup.BY_HAND) {
                 scope.device.once(
                     "am start -W -a android.intent.action.SET_ALARM --ei android.intent.extra.alarm.HOUR ${time.hour} --ei android.intent.extra.alarm.MINUTES ${time.minute} " +
-                        "--es android.intent.extra.alarm.MESSAGE $label --ez android.intent.extra.alarm.SKIP_UI true -p $clock",
+                        "--es android.intent.extra.alarm.MESSAGE $label --eial android.intent.extra.alarm.DAYS $day --ez android.intent.extra.alarm.SKIP_UI true -p $clock",
                 )
             }
             scope.clock.sleep(1.seconds)
         }
         scope.clock.sleep(2.seconds)
-        val listed = AlarmList.read(scope) ?: throw SetupFailed("Clock's alarm list could not be read after the test alarms were set.")
-        val left = listed.toMutableList()
-        if (!times.all { left.remove(it) }) throw SetupFailed("A test alarm did not reach Clock's alarm list.")
+        val listed = AlarmList.rows(scope) ?: throw SetupFailed("Clock's alarm list could not be read after the test alarms were set.")
+        val left = listed.filter { it.rings?.ringsTomorrow(tomorrow) == true }.map { it.time }.toMutableList()
+        if (!times.all { left.remove(it) }) throw SetupFailed("A test alarm did not reach Clock's alarm list as one that rings tomorrow.")
         return SetupResult.Ready
     }
 }
 
 /**
- * Clock's alarm list ([AlarmList]) holds exactly [times], each as often as it is given, in any order (plan 9A, Task 1).
- * It compares enabled times only; unknown disabled rows or an unreadable list fail the check.
+ * Clock's alarm list ([AlarmList]) holds exactly [times], each as often as it is given, in any order (plan 9A, Task 1),
+ * and each alarm at one of [tomorrow] rings tomorrow, on the run's `{date}` ([Tomorrow]), as its card says (live-fix): an
+ * alarm that rings only today leaves tomorrow without it. It compares enabled alarms only; unknown disabled rows, a card
+ * that does not say when it rings or an unreadable list fail the check.
  */
-data class ClockAlarmsAt(val times: List<LocalTime>) : Check {
+data class ClockAlarmsAt(val times: List<LocalTime>, val tomorrow: List<LocalTime> = emptyList()) : Check {
     override val wire: String get() = "clock-alarms-at"
 
-    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = AlarmList.read(scope)?.sorted() == times.sorted()
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
+        val rows = AlarmList.rows(scope) ?: return false
+        if (rows.map { it.time }.sorted() != times.sorted()) return false
+        if (tomorrow.isEmpty()) return true
+        val day = scope.values.day ?: return false
+        return rows.filter { it.time in tomorrow }.all { it.rings?.ringsTomorrow(day) == true }
+    }
 }

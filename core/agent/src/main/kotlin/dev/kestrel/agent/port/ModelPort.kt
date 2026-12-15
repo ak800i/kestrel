@@ -54,14 +54,17 @@ data class ModelInfo(
 }
 
 /**
- * One role's model: [signedThinking] for the Claude models that keep their signed thinking outside Copilot (design D32
- * item 9), and [unusable] the sentence of design D32 items 36 and 37 when the profile check refuses the role.
+ * One role's model: [promptLimit] the most tokens that a request may hold by the provider's list, apart from the
+ * [contextWindow], or null when it reports none; [signedThinking] for the Claude models that keep their signed thinking
+ * outside Copilot (design D32 item 9), and [unusable] the sentence of design D32 items 36 and 37 when the profile check
+ * refuses the role.
  */
 data class RoleModel(
     val name: String,
     val id: String,
     val style: RequestStyle,
     val contextWindow: Int?,
+    val promptLimit: Int? = null,
     val takesImages: Boolean,
     val signedThinking: Boolean,
     val unusable: String? = null,

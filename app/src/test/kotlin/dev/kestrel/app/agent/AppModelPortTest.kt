@@ -74,6 +74,23 @@ class AppModelPortTest {
         assertEquals(400_000, ModelInfos.of(chosen, null, emptyList(), lightweight = "claude-haiku-5-5").historyBudget)
     }
 
+    // Plan 9A, decision 1: each role's model carries the prompt limit that the profile's list reports, for the agent's ceiling
+    // and the page's maximum; a model that the list reports without one has none.
+    @Test
+    fun theModelInfoCarriesTheListsPromptLimit() {
+        val copilot = profile("github-copilot", "gpt-6-luna", versatile = "claude-haiku-5.5")
+        val listed = listOf(
+            DiscoveredModel("gpt-6-luna", "GPT-6 Luna", contextWindow = 400_000, promptLimit = 272_000),
+            DiscoveredModel("claude-haiku-5.5", "Claude Haiku 5.5", contextWindow = 200_000),
+        )
+
+        val info = ModelInfos.of(copilot, null, listed)
+
+        assertEquals(400_000, info.lightweight.contextWindow)
+        assertEquals(272_000, info.lightweight.promptLimit)
+        assertNull(info.versatile.promptLimit)
+    }
+
     // Plan 8B: the debug hook's lightweight model has the owner's switches of a role only when that role is the model, so
     // that no other model takes the lightweight role's price or switches (review M1 of Task 4).
     @Test

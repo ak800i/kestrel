@@ -16,9 +16,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
 
-/** A catalogue row before picker filtering. Keeps no policy terms, URLs or unrecognised paths. */
+/**
+ * A catalogue row before picker filtering. Keeps no policy terms, URLs or unrecognised paths; of `capabilities.limits` it
+ * keeps the [limits] that are numbers, by their field's name in the list's order.
+ */
 class CopilotCatalogueRow internal constructor(
     val id: String,
     val name: String,
@@ -26,6 +30,7 @@ class CopilotCatalogueRow internal constructor(
     val policy: String,
     val routes: List<CopilotRoute>,
     val offered: DiscoveredModel?,
+    val limits: List<Pair<String, Long>>,
 )
 
 /**
@@ -33,7 +38,8 @@ class CopilotCatalogueRow internal constructor(
  * shown once, with its first available row, when `model_picker_enabled` is true, its policy is absent or enabled, its `object` is
  * `model` and its `capabilities.type` `chat` (or absent), it streams (Kestrel streams every Copilot request) and its ID
  * does not start with `accounts/`. Its tool support, image input, reasoning efforts and limits come from its
- * capabilities. Without a recognised path in `supported_endpoints` it cannot be called.
+ * capabilities. Without a recognised path in `supported_endpoints` it cannot be called. Of its limits, the window, the
+ * reply's maximum and the prompt limit (`max_prompt_tokens`, the most that a request may hold) are kept.
  */
 class CopilotModels(
     private val http: ProviderHttp,
@@ -102,13 +108,15 @@ class CopilotModels(
                     reasoningEfforts = efforts?.takeIf { it.isNotEmpty() },
                     contextWindow = limits?.number("max_context_window_tokens"),
                     maxTokens = limits?.number("max_output_tokens"),
+                    promptLimit = limits?.number("max_prompt_tokens"),
                     tools = supports?.flag("tool_calls") == true,
                     streaming = supports?.flag("streaming"),
                     style = it.style,
                     copilotPath = it.path,
                 )
             }
-            return CopilotCatalogueRow(id, name, picker, policy, routes, offered)
+            val numbers = limits.orEmpty().mapNotNull { (key, value) -> (value as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.let { key to it } }
+            return CopilotCatalogueRow(id, name, picker, policy, routes, offered, numbers)
         }
 
         fun model(entry: JsonObject): DiscoveredModel? = row(entry)?.offered

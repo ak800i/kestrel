@@ -47,10 +47,13 @@ class CopilotModelsTest {
         assertEquals(
             DiscoveredModel(
                 "gpt-6-luna", "GPT-6 Luna", setOf(InputKind.TEXT, InputKind.IMAGE), reasoning = true, reasoningEfforts = listOf("low", "medium", "high"),
-                contextWindow = 400_000, maxTokens = 128_000, tools = true, streaming = true, style = RequestStyle.RESPONSES, copilotPath = "/responses",
+                contextWindow = 400_000, maxTokens = 128_000, promptLimit = 272_000, tools = true, streaming = true, style = RequestStyle.RESPONSES,
+                copilotPath = "/responses",
             ),
             models[0],
         )
+        // A model whose limits name no prompt limit has none.
+        assertEquals(null, models[2].promptLimit)
         assertEquals(RequestStyle.RESPONSES, models[1].style)
         assertEquals(RequestStyle.ANTHROPIC, models[2].style)
         assertEquals(RequestStyle.CHAT_COMPLETIONS, models[3].style)

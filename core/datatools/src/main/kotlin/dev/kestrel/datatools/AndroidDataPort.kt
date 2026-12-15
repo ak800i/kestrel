@@ -91,7 +91,7 @@ class AndroidDataPort(
         DataResult.Opens(CalendarTool.insertIntent(title, start, end, location, zone()), "Kestrel opened the calendar's new event; tap Save to keep it.")
 
     override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>): DataResult =
-        DataResult.Opens(ClockIntents.alarm(hour, minute, label, days), "Kestrel asked the clock app to set an alarm for %02d:%02d.".format(hour, minute), front = false)
+        DataResult.Opens(ClockIntents.alarm(hour, minute, label, days), ClockIntents.alarmLine(hour, minute, days, LocalDateTime.now(zone())), front = false)
 
     override suspend fun setTimer(seconds: Int, label: String?): DataResult =
         DataResult.Opens(ClockIntents.timer(seconds, label), "Kestrel asked the clock app to set a timer of $seconds s.", front = false)

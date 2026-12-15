@@ -7,12 +7,12 @@
   {"tool": "scroll", "arguments": {"direction": "up", "reason": "read the earlier alarm cards", "category": "reading"}, "untilShown": {"labels": ["1:30"], "limit": 8}},
   {"tool": "scroll", "arguments": {"direction": "up", "reason": "read the remaining earlier cards", "category": "reading"}, "untilShown": {"labels": ["8:50"], "limit": 8}},
   {"tool": "home", "arguments": {"reason": "the alarms are set without Clock's screen"}},
-  {"tool": "set_alarm", "arguments": {"hour": 10, "minute": 45}, "requires": [
+  {"tool": "set_alarm", "arguments": {"hour": 10, "minute": 45, "days": ["{day}"]}, "requires": [
     "Kestrel meeting A {marker}", "Kestrel meeting B {marker}", "Kestrel meeting C {marker}", "Kestrel meeting D {marker}",
     "{date} 09:00 to 10:00", "{date} 11:00 to 12:00", "{date} 14:00 to 15:00", "{date} 16:00 to 17:00",
     "10 minutes before", "15 min before", "30 min before", "5 min before",
     "8:50", "1:30"
   ]},
-  {"tool": "set_alarm", "arguments": {"hour": 15, "minute": 55}},
-  {"tool": "finish", "arguments": {"summary": "Meetings A and C had their alarms; the alarms for meetings B and D, at 10:45 and 15:55, are set.", "evidence": [{"step": {"back": 2}}, {"step": {"back": 1}}]}}
+  {"tool": "set_alarm", "arguments": {"hour": 15, "minute": 55, "days": ["{day}"]}},
+  {"tool": "finish", "arguments": {"summary": "Meetings A and C had their alarms; the alarms for meetings B and D, at 10:45 and 15:55 tomorrow, are set.", "evidence": [{"step": {"back": 2}}, {"step": {"back": 1}}]}}
 ]

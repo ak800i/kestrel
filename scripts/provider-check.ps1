@@ -16,7 +16,8 @@
 # error's type, param and code as identifiers; it fails when the request as built failed. -Headers
 # ('name=value;name=value') and -MessagesPath are the debug overrides for a retry within the owner's session. -Model needs
 # -Case, and every generation case needs -Model. -Case catalogue reads /models once and reports only the three
-# C3 probes' safe catalogue metadata; it sends no prompt and takes no overrides. With
+# C3 probes' safe catalogue metadata (with each probe's window as Kestrel stored it, as the list gives it, and the
+# numbers of its capabilities.limits by field name); it sends no prompt and takes no overrides. With
 # provider-standin on, the cases go to the stand-in on the device and make no request off it; -RequireStandIn fails a
 # case whose answer does not say standin=on, so that a dry run never counts a real case as its own. -PassThru returns one
 # object for each case, for scripts\a71-providers.ps1. It exits with 1 when a case failed. It never prints a prompt, a

@@ -98,6 +98,8 @@ data class ModelEntry(
     val reasoning: Boolean = false,
     val contextWindow: Int? = null,
     val maxTokens: Int? = null,
+    /** The most tokens that a request may hold, which only the provider's list reports ([DiscoveredModel.promptLimit]). */
+    val promptLimit: Int? = null,
     /** Empty when Kestrel knows no price: PriceTable then uses the unknown price (design D14). */
     val prices: List<Price> = emptyList(),
     val compat: CompatFlags = CompatFlags(),
