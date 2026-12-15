@@ -15,13 +15,17 @@ import dev.kestrel.eval.run.RunLedger
 import dev.kestrel.eval.run.SentCommand
 import java.net.URLEncoder
 import java.nio.file.Path
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The values of one run (design D4 of sub-project 6) that fill the placeholders of a request and a script: `{marker}`,
  * two words of the run (`{marker_url}` percent-encoded, for a link), and `{name}`, `{time}`, `{number}` and `{address}`, which a setup step sets; plan 6B adds
  * `{date}` (tomorrow as YYYY-MM-DD), `{hour}` and `{minute}` (an alarm's numbers), which a script's data tools need;
- * plan 9A adds `{alarmTab}` and `{calendarSave}`, the labels of the clock's alarm tab and of the event editor's save control.
+ * plan 9A adds `{alarmTab}` and `{calendarSave}`, the labels of the clock's alarm tab and of the event editor's save control,
+ * and `{day}`, the day of the week of `{date}` as set_alarm's days name it (`tuesday`).
  */
 class RunValues(
     val marker: String,
@@ -35,6 +39,9 @@ class RunValues(
     var alarmTab: String? = null,
     var calendarSave: String? = null,
 ) {
+    /** The day of the week of `{date}`, or null without a date. */
+    val day: DayOfWeek? get() = date?.let { LocalDate.parse(it).dayOfWeek }
+
     /** [text] with its placeholders filled; for a JSON script ([json]) each value is escaped as a JSON string's content. */
     fun fill(text: String, json: Boolean = false): String = PLACEHOLDER.replace(text) { match ->
         val value = when (match.groupValues[1]) {
@@ -49,13 +56,14 @@ class RunValues(
             "hour" -> hour
             "alarmTab" -> alarmTab
             "calendarSave" -> calendarSave
+            "day" -> day?.name?.lowercase(Locale.ROOT)
             else -> minute
         } ?: throw IllegalStateException("The run has no value for ${match.value}.")
         if (json) value.replace("\\", "\\\\").replace("\"", "\\\"") else value
     }
 
     private companion object {
-        val PLACEHOLDER = Regex("\\{(marker|marker_url|name|time|number|address|date|hour|minute|alarmTab|calendarSave)\\}")
+        val PLACEHOLDER = Regex("\\{(marker|marker_url|name|time|number|address|date|hour|minute|alarmTab|calendarSave|day)\\}")
     }
 }
 

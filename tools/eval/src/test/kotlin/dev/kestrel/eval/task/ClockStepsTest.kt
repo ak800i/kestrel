@@ -11,6 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.DayOfWeek
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -22,7 +23,10 @@ import java.time.ZonedDateTime
  * Delete deletes the running timer. `pm clear` of the clock deletes its alarms, its timers and its notifications, unless
  * it is [stuck]. Its Alarms tab ([listed], plan 9A) shows [ROWS] alarms at a time from [top] in `uiautomator dump`, in a
  * scrollable list once it holds more, and a swipe moves the list by [ROWS] / 2; with [withScreenBinding], each dump
- * unbinds Kestrel's accessibility service for one read of its state.
+ * unbinds Kestrel's accessibility service for one read of its state. Each card says when its alarm rings, as Google Clock
+ * does: once ("Today" when its time is still ahead of the device's noon, else "Tomorrow") or every week on the days that
+ * SET_ALARM's DAYS gave. A [dialog] that a run left open, such as the time picker of "Add alarm", stays in front of the tab
+ * until Clock's task is started afresh (`--activity-clear-task`), which shows the list from [opensAt].
  */
 class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) {
     private class Element(val label: String, val className: String, val bounds: String, val delete: Boolean = false)
@@ -60,6 +64,15 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
 
     /** The index in [listed] of the first alarm that the list shows. */
     var top = 0
+
+    /** The index in [listed] of the first alarm that a fresh start of Clock's task shows. */
+    var opensAt = 0
+
+    /** Whether a dialog that a run left open, such as "Add alarm"'s time picker, covers the Alarms tab. */
+    var dialog = false
+
+    // When each listed alarm rings, as its card says, by its time and label.
+    private val schedules = mutableMapOf<Pair<LocalTime, String>, String>()
 
     /** The number of the next dumps that uiautomator cuts off before the hierarchy's end. */
     var incompleteDumps = 0
@@ -99,14 +112,20 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
         }
         run.adb.on(
             "^am start -W -a android.intent.action.SET_ALARM --ei android.intent.extra.alarm.HOUR (\\d+) --ei android.intent.extra.alarm.MINUTES (\\d+)" +
-                "(?: --es android.intent.extra.alarm.MESSAGE ('[^']*'|\\S+))? --ez android.intent.extra.alarm.SKIP_UI true -p $clock$",
+                "(?: --es android.intent.extra.alarm.MESSAGE ('[^']*'|\\S+))?(?: --eial android.intent.extra.alarm.DAYS ([\\d,]+))? " +
+                "--ez android.intent.extra.alarm.SKIP_UI true -p $clock$",
         ) {
-            setAlarm(it.groupValues[1].toInt(), it.groupValues[2].toInt(), FakeProviders.unshell(it.groupValues[3]))
+            val days = it.groupValues[4].takeIf(String::isNotEmpty)?.split(',')?.joinToString(", ") { day -> CALENDAR_DAYS.getValue(day.toInt()) }
+            setAlarm(it.groupValues[1].toInt(), it.groupValues[2].toInt(), FakeProviders.unshell(it.groupValues[3]), days)
             ""
         }
-        run.adb.on("^am start -W -a android.intent.action.SHOW_ALARMS -p $clock$") {
+        run.adb.on("^am start -W (--activity-clear-task )?-a android.intent.action.SHOW_ALARMS -p $clock$") {
             screen = "alarms"
             tab = opens
+            if (it.groupValues[1].isNotEmpty()) {
+                dialog = false
+                top = opensAt
+            }
             ""
         }
         run.adb.on("^input swipe (\\d+) (\\d+) (\\d+) (\\d+) \\d+$") {
@@ -120,6 +139,8 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
                 alarms.clear()
                 listed.clear()
                 disabled.clear()
+                schedules.clear()
+                dialog = false
                 top = 0
                 if (installsDefaults) factoryDefaults()
                 timers.clear()
@@ -161,11 +182,16 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
     /** The number of alarm clocks in `dumpsys alarm`. */
     fun clocks(): Int = alarms.count { it.contains("Alarm clock:") }
 
-    /** An alarm that is switched on at [hour]:[minute] tomorrow, labelled [label]. */
-    fun setAlarm(hour: Int, minute: Int, label: String = "") {
+    /**
+     * An alarm that is switched on at [hour]:[minute], labelled [label], that rings every week on [days] (as its card names
+     * them, such as "Tuesday"), or once: today when its time is still ahead of the device's noon, else tomorrow.
+     */
+    fun setAlarm(hour: Int, minute: Int, label: String = "", days: String? = null) {
+        val time = LocalTime.of(hour, minute)
         alarmAt(hour, minute)
-        listed.add(LocalTime.of(hour, minute) to label)
+        listed.add(time to label)
         listed.sortBy { it.first }
+        schedules[time to label] = days ?: if (time > LocalTime.NOON) "Today" else "Tomorrow"
     }
 
     fun off(time: LocalTime, label: String, days: String) {
@@ -197,7 +223,11 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
             return """<hierarchy><node package="$clock" resource-id="$clock:id/tab_menu_alarm" content-desc="Alarms" selected="true"/></hierarchy>"""
         }
         val nodes = mutableListOf(node("com.android.systemui", "12:00", "[0,0][200,80]"))
-        if (screen == "alarms") {
+        if (screen == "alarms" && dialog) {
+            nodes += node(clock, "Select time", "[60,500][1020,600]")
+            nodes += "<node package=\"$clock\" class=\"android.widget.EditText\" text=\"10\" bounds=\"[100,700][400,900]\" />"
+            nodes += node(clock, "OK", "[800,1600][1000,1700]")
+        } else if (screen == "alarms") {
             val shown = listed.drop(top).take(ROWS)
             if (listed.isEmpty()) nodes += node(clock, "No alarms", "[0,300][1080,2100]")
             if (listed.size > ROWS) nodes += "<node package=\"$clock\" class=\"androidx.recyclerview.widget.RecyclerView\" scrollable=\"true\" bounds=\"[0,300][1080,2100]\">"
@@ -205,7 +235,7 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
                 val y = 300 + row * 300
                 val days = disabled[time to label]
                 val state = if (cardState) " Alarm is currently ${if (days == null) "enabled" else "disabled"}" else ""
-                val description = "Alarm $label. ${days ?: "Tomorrow"} $time$state"
+                val description = "Alarm $label. ${days ?: schedules[time to label] ?: "Tomorrow"} $time$state"
                 nodes += "<node package=\"$clock\" content-desc=\"$description\" bounds=\"[0,$y][1080,${y + 300}]\">"
                 nodes += timeNodes(time, y)
                 nodes += node(clock, label, "[40,${y + 180}][1040,${y + 260}]")
@@ -288,6 +318,9 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
         const val ROWS = 6
         const val ELAPSED = 1_000_000L
         const val CLEAR = "pm clear ${ClockApp.GOOGLE}"
+
+        // java.util.Calendar's days, as SET_ALARM's DAYS gives them, by the names that Clock's cards show.
+        private val CALENDAR_DAYS = mapOf(1 to "Sunday", 2 to "Monday", 3 to "Tuesday", 4 to "Wednesday", 5 to "Thursday", 6 to "Friday", 7 to "Saturday")
     }
 }
 
@@ -585,7 +618,8 @@ class ClockStepsTest {
         val run = FakeRun()
         val phone = ClockPhone(run).withScreenBinding()
         assertEquals(SetupResult.Ready, ClockFree.apply(run.scope))
-        for (time in times) phone.setAlarm(time.hour, time.minute, "maple heron")
+        run.scope.values.date = TOMORROW
+        for (time in times) phone.setAlarm(time.hour, time.minute, "maple heron", TOMORROWS_DAY)
         phone.configure()
         return run to phone
     }
@@ -600,6 +634,7 @@ class ClockStepsTest {
         }
         val before = phone.listed.toList()
         assertEquals(SetupResult.Ready, ClockFree.apply(run.scope))
+        run.scope.values.date = TOMORROW
         assertEquals(SetupResult.Ready, TestAlarms(sixteen).apply(run.scope))
         assertTrue(ClockAlarmsAt(sixteen).passes(run.scope, none))
         assertTrue(run.restores.runAll().isEmpty())
@@ -647,7 +682,7 @@ class ClockStepsTest {
             ),
             clock,
         ).rows()
-        assertEquals(listOf(ListedAlarm(LocalTime.of(5, 0), true, false)), rows(switch, ""))
+        assertEquals(listOf(ListedAlarm(LocalTime.of(5, 0), true, false, rings = null)), rows(switch, ""))
         assertNull(rows("", switch))
     }
 
@@ -671,7 +706,10 @@ class ClockStepsTest {
             ),
             clock,
         )
-        val stock = listOf(ListedAlarm(LocalTime.of(8, 30), false, true), ListedAlarm(LocalTime.of(9, 0), false, true))
+        val stock = listOf(
+            ListedAlarm(LocalTime.of(8, 30), false, true, AlarmDays.Weekly(DayOfWeek.entries.take(5).toSet())),
+            ListedAlarm(LocalTime.of(9, 0), false, true, AlarmDays.Weekly(setOf(DayOfWeek.SUNDAY, DayOfWeek.SATURDAY))),
+        )
         assertEquals(stock, page("").rows())
         assertEquals("Wake-ups", page("").tab)
         assertEquals(stock.first().copy(factory = false), page("fixture.").rows()?.first())
@@ -679,8 +717,9 @@ class ClockStepsTest {
 
     @Test
     fun clockAlarmsAtReadsTheWholeAlarmListScrolledFromItsTopAlsoWhenATimeShowsOnTwoDumps() {
-        // The list starts in the middle, as Clock may keep it; every swipe moves 3 of the 6 rows, so each time shows on two dumps.
-        val (run, phone) = clockWith(sixteen) { top = 7 }
+        // The list starts in the middle, as a Clock that keeps its place even in a fresh task would show it; every swipe moves 3
+        // of the 6 rows, so each time shows on two dumps.
+        val (run, phone) = clockWith(sixteen) { opensAt = 7 }
 
         assertTrue(ClockAlarmsAt(sixteen).passes(run.scope, none))
         assertTrue(ClockAlarmsAt(sixteen.shuffled(java.util.Random(7))).passes(run.scope, none))
@@ -796,5 +835,101 @@ class ClockStepsTest {
         assertThrows(SetupFailed::class.java) { TestAlarms(sixteen).apply(dropped.scope) }
         assertTrue(dropped.restores.runAll().isEmpty())
         assertTrue(clock.listed.isEmpty())
+    }
+
+    // live-fix: a card says when its alarm rings, once today, once tomorrow or every week, in its accessibility summary, which
+    // a clipped card keeps too; the label before it, which may hold anything, never counts.
+    @Test
+    fun aCardSaysWhenItsAlarmRingsByItsSummaryAlsoWhenClipped() {
+        val clock = ClockApp.GOOGLE
+        fun rings(description: String) = AlarmPage(
+            UiDump.parse(
+                """<hierarchy><node package="$clock" content-desc="Alarms" selected="true"/>""" +
+                    """<node package="$clock" resource-id="$clock:id/alarm_card" content-desc="$description"/></hierarchy>""",
+            ),
+            clock,
+        ).rows()?.single()?.rings
+        val weekdays = AlarmDays.Weekly(DayOfWeek.entries.take(5).toSet())
+        assertEquals(AlarmDays.Today, rings("Alarm maple heron. Today 8:50 AM Alarm is currently enabled."))
+        assertEquals(AlarmDays.Tomorrow, rings("Alarm maple heron. Tomorrow 6:30 AM Alarm is currently enabled."))
+        assertEquals(AlarmDays.Weekly(setOf(DayOfWeek.WEDNESDAY)), rings("Alarm Kestrel meeting reminder. Wednesday 10:45 AM Alarm is currently enabled."))
+        assertEquals(weekdays, rings("Alarm Monday to Friday 8:30 AM Alarm is currently disabled."))
+        assertEquals(weekdays, rings("Alarm Mon, Tue, Wed, Thu, Fri 8:30 AM Alarm is currently disabled."))
+        assertEquals(weekdays, rings("Alarm Mon-Fri 8:30 AM Alarm is currently disabled."))
+        assertEquals(AlarmDays.Weekly(setOf(DayOfWeek.SUNDAY, DayOfWeek.SATURDAY)), rings("Alarm Sunday, Saturday 9:00 AM Alarm is currently disabled."))
+        assertEquals(AlarmDays.Weekly(DayOfWeek.entries.toSet()), rings("Alarm Every day 7:00 AM Alarm is currently enabled."))
+        // A label that names a day is no schedule: only the words after it are.
+        assertEquals(AlarmDays.Today, rings("Alarm Wednesday. Today 1:30 PM Alarm is currently enabled."))
+        // A schedule that the read does not know is unknown, never a day.
+        assertNull(rings("Alarm maple heron. Someday 1:30 PM Alarm is currently enabled."))
+
+        val tuesday = DayOfWeek.TUESDAY
+        assertFalse(AlarmDays.Today.ringsTomorrow(tuesday))
+        assertTrue(AlarmDays.Tomorrow.ringsTomorrow(tuesday))
+        assertTrue(weekdays.ringsTomorrow(tuesday))
+        assertFalse(AlarmDays.Weekly(setOf(DayOfWeek.WEDNESDAY)).ringsTomorrow(tuesday))
+    }
+
+    // live-fix: the fixture's alarms ring every week on tomorrow's weekday, so that none of them rings during a run, whatever
+    // its time of day, and each one at a meeting's reminder time rings before tomorrow's meeting; the setup reads that back.
+    @Test
+    fun theTestAlarmsRingEveryWeekOnTomorrowsDayAndTheSetupFailsWhenClockListsOneThatRingsOtherwise() {
+        val (run, phone) = clockWith(emptyList())
+        assertEquals(SetupResult.Ready, TestAlarms(sixteen).apply(run.scope))
+        val rows = AlarmList.rows(run.scope)!!
+        assertEquals(sixteen, rows.map { it.time })
+        assertTrue(rows.all { it.rings == AlarmDays.Weekly(setOf(DayOfWeek.TUESDAY)) })
+        assertTrue(run.restores.runAll().isEmpty())
+        assertTrue(phone.listed.isEmpty())
+
+        // A clock that ignores DAYS sets each alarm once, so that those still ahead of noon ring today.
+        val (once, clock) = clockWith(emptyList())
+        once.adb.on("^am start -W -a android.intent.action.SET_ALARM --ei android.intent.extra.alarm.HOUR (\\d+) --ei android.intent.extra.alarm.MINUTES (\\d+) ") {
+            clock.setAlarm(it.groupValues[1].toInt(), it.groupValues[2].toInt(), "maple heron")
+            ""
+        }
+        assertThrows(SetupFailed::class.java) { TestAlarms(sixteen).apply(once.scope) }
+        assertTrue(once.restores.runAll().isEmpty())
+
+        // Without the run's tomorrow ({date}, which Tomorrow sets), no alarm is set.
+        val (dateless, _) = clockWith(emptyList())
+        dateless.scope.values.date = null
+        assertThrows(SetupFailed::class.java) { TestAlarms(sixteen).apply(dateless.scope) }
+        assertTrue(dateless.adb.commands.none { it.startsWith("am start -W -a android.intent.action.SET_ALARM") })
+    }
+
+    // live-fix: an alarm at a reminder time counts only when it rings tomorrow, before tomorrow's meeting; one that rings
+    // once today, as set_alarm without days sets one still ahead today, leaves tomorrow's meeting without its alarm.
+    @Test
+    fun clockAlarmsAtFailsWhenAnAlarmThatMustRingTomorrowRingsOnlyToday() {
+        val reminders = listOf(LocalTime.of(10, 45), LocalTime.of(15, 55))
+        val (weekly, _) = clockWith(sixteen)
+        assertTrue(ClockAlarmsAt(sixteen, tomorrow = reminders).passes(weekly.scope, none))
+
+        val (once, phone) = clockWith(sixteen - reminders)
+        for (time in reminders) phone.setAlarm(time.hour, time.minute, "Kestrel meeting reminder")
+        assertTrue(ClockAlarmsAt(sixteen).passes(once.scope, none))
+        assertFalse(ClockAlarmsAt(sixteen, tomorrow = reminders).passes(once.scope, none))
+        // 10:45 is before the device's noon, so set once it rings tomorrow and counts; 15:55 rings today and does not.
+        assertTrue(ClockAlarmsAt(sixteen, tomorrow = reminders.take(1)).passes(once.scope, none))
+        assertFalse(ClockAlarmsAt(sixteen, tomorrow = reminders.drop(1)).passes(once.scope, none))
+    }
+
+    // live-fix: a run may leave Clock on a dialog, such as the time picker of "Add alarm"; the read starts Clock's task afresh,
+    // so that it reads the list behind it, and leaves Clock's list as a fresh start shows it, never scrolled to its end.
+    @Test
+    fun theAlarmListIsReadBehindADialogThatTheRunLeftOpenAndLeftAsAFreshStartShowsIt() {
+        val (run, phone) = clockWith(sixteen) { dialog = true }
+        assertEquals(sixteen, AlarmList.read(run.scope))
+        assertTrue(run.console.lines.none { it == "clock-page=no-selected-tab" })
+
+        assertTrue(run.adb.commands.any { it.startsWith("input swipe") })
+        assertEquals(0, phone.top)
+    }
+
+    private companion object {
+        // The run's tomorrow on ClockPhone's device (Monday 23 November 2026), as Tomorrow sets it, and its day on Clock's cards.
+        const val TOMORROW = "2026-11-24"
+        const val TOMORROWS_DAY = "Tuesday"
     }
 }

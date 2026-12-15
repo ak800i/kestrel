@@ -36,7 +36,8 @@ object MemoryTasks {
     )
 
     // The alarms at two meetings' reminder times (A and C), and twelve others at no reminder time, so that Clock's list
-    // is longer than one screen; the alarms of B and D are the ones that the task creates.
+    // is longer than one screen; the alarms of B and D are the ones that the task creates. Every one of them rings every week
+    // on tomorrow's day ([TestAlarms]), so that the alarms of A and C serve tomorrow's meetings whatever the time of the run.
     private val SET = listOf(LocalTime.of(8, 50), LocalTime.of(13, 30))
     private val MISSING = listOf(LocalTime.of(10, 45), LocalTime.of(15, 55))
     private val OTHER = listOf(
@@ -62,7 +63,8 @@ object MemoryTasks {
             ClockFree, HomeScreen, KeptPermissions(listOf(EvalAccess.READ_CALENDAR)), Tomorrow, FixtureCalendars(listOf(WORK, HOME)),
             TestAlarms(SET + OTHER),
         ),
-        check = listOf(ClockAlarmsAt(SET + OTHER + MISSING)),
+        // The alarms at the four reminder times must ring tomorrow: one set once while its time is still ahead today rings today.
+        check = listOf(ClockAlarmsAt(SET + OTHER + MISSING, tomorrow = SET + MISSING)),
         dryRun = DryRun("meetings-alarms.json", setup = listOf(ShowFixtureEvent(WORK.events.first()))),
         rehearsal = Rehearsal.Steps(listOf(ReadFixtureReminders(WORK), TestAlarms(MISSING))),
         ownerData = false,

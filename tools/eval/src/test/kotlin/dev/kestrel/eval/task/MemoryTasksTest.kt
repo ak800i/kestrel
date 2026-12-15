@@ -129,7 +129,10 @@ class MemoryTasksTest {
         // Fourteen alarms, two of them at reminder times; the check wants them and the two that are missing.
         assertEquals(14, setAlarms().size)
         assertEquals(listOf(LocalTime.of(8, 50), LocalTime.of(13, 30)), reminded.filter { it in setAlarms() })
-        assertEquals(ClockAlarmsAt(setAlarms() + (reminded - setAlarms().toSet())), task.check.single())
+        val check = task.check.single() as ClockAlarmsAt
+        assertEquals(setAlarms() + (reminded - setAlarms().toSet()), check.times)
+        // Each of the four reminder times needs an alarm that rings tomorrow, before its meeting.
+        assertEquals(reminded.toSet(), check.tomorrow.toSet())
         assertEquals(listOf(TestAlarms(reminded - setAlarms().toSet())), (task.rehearsal as Rehearsal.Steps).steps.filterIsInstance<TestAlarms>())
         // The second calendar's events pass list_events' page of 20 and all come after the meetings.
         val all = (MemoryTasks.WORK.events + MemoryTasks.HOME.events).sortedBy { it.start }
@@ -164,6 +167,9 @@ class MemoryTasksTest {
             arguments["hour"]!!.jsonPrimitive.content.toInt() to arguments["minute"]!!.jsonPrimitive.content.toInt()
         }
         assertEquals(listOf(10 to 45, 15 to 55), alarmsSet)
+        // Each alarm that the script sets rings on tomorrow's day, before tomorrow's meeting, whatever the time of the run.
+        val days = replies.filter { it["tool"]!!.jsonPrimitive.content == "set_alarm" }.map { it["arguments"]!!.jsonObject["days"]?.jsonArray?.map { day -> day.jsonPrimitive.content } }
+        assertEquals(listOf(listOf("tuesday"), listOf("tuesday")), days)
     }
 
     // The script reads the first meeting's event screen, where the dry run starts, before it does anything else; it never
@@ -193,14 +199,15 @@ class MemoryTasksTest {
     }
 
     @Test
-    fun meetingsAlarmsPassesWithTheTwoMissingAlarmsAndLeavesNoCalendarAndNoAlarm() {
+    fun meetingsAlarmsPassesWithTheTwoMissingAlarmsRingingTomorrowAndLeavesNoCalendarAndNoAlarm() {
         val (bench, phone, calendars) = bench()
+        var made: String? = "Tuesday"
         var works = true
         bench.adb.hook("VOICE") { extras ->
             assertTrue(extras["text"]!!.startsWith("Kestrel, for each Kestrel meeting tomorrow in the calendar Kestrel work maple heron, "))
             if (works) {
-                phone.setAlarm(10, 45)
-                phone.setAlarm(15, 55)
+                phone.setAlarm(10, 45, days = made)
+                phone.setAlarm(15, 55, days = made)
             }
             "sent"
         }
@@ -208,6 +215,9 @@ class MemoryTasksTest {
         assertEquals(Reason.OK, bench.run(task).reason)
         assertTrue(calendars.calendars.isEmpty() && calendars.events.isEmpty() && calendars.reminders.isEmpty())
         assertTrue(phone.listed.isEmpty())
+        // Set once before noon, the 15:55 alarm rings today, so tomorrow's last meeting has none.
+        made = null
+        assertEquals(Reason.CHECK, bench.run(task).reason)
         works = false
         assertEquals(Reason.CHECK, bench.run(task).reason)
         assertTrue(bench.adb.commands.contains("pm grant dev.kestrel android.permission.READ_CALENDAR"))

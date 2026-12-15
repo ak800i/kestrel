@@ -2,10 +2,67 @@ package dev.kestrel.eval.task
 
 import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.device.UiNode
+import java.time.DayOfWeek
 import java.time.LocalTime
+import java.time.format.TextStyle
+import java.util.Locale
 
-/** Only facts needed by the oracle leave a Clock hierarchy. In particular it never stores an alarm label. */
-internal data class ListedAlarm(val time: LocalTime, val enabled: Boolean, val factory: Boolean)
+/**
+ * Only facts needed by the oracle leave a Clock hierarchy. In particular it never stores an alarm label. [rings] is when
+ * the alarm rings as its card says it, or null when the card does not say it in a form that the read knows.
+ */
+internal data class ListedAlarm(val time: LocalTime, val enabled: Boolean, val factory: Boolean, val rings: AlarmDays?)
+
+/**
+ * When an alarm rings, as Clock's card says it (live-fix of plan 9A): once today, once tomorrow, or every week on [Weekly.days].
+ * A one-time alarm rings at the next time of its day, so one whose time is still ahead today rings today, not tomorrow.
+ */
+internal sealed interface AlarmDays {
+    data object Today : AlarmDays
+
+    data object Tomorrow : AlarmDays
+
+    data class Weekly(val days: Set<DayOfWeek>) : AlarmDays
+
+    /** Whether the alarm rings tomorrow, when tomorrow is [tomorrow]. */
+    fun ringsTomorrow(tomorrow: DayOfWeek): Boolean = when (this) {
+        Today -> false
+        Tomorrow -> true
+        is Weekly -> tomorrow in days
+    }
+
+    companion object {
+        private val WEEK = DayOfWeek.entries.toSet()
+        private val RANGE = Regex("""^(\p{L}+)\s*(?:to|[\u2013-])\s*(\p{L}+)$""", RegexOption.IGNORE_CASE)
+
+        /**
+         * The schedule of a card, as Google Clock writes it between the label and the time: "Today", "Tomorrow", "Every
+         * day", "Weekdays", "Weekends", a range ("Monday to Friday", "Mon-Fri") or a list of days ("Sunday, Saturday",
+         * "Mon, Tue, Wed"). Null for any other text.
+         */
+        fun parse(text: String): AlarmDays? {
+            val words = text.trim()
+            when (words.lowercase(Locale.ROOT)) {
+                "today" -> return Today
+                "tomorrow" -> return Tomorrow
+                "every day" -> return Weekly(WEEK)
+                "weekdays" -> return Weekly(WEEK - setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY))
+                "weekends" -> return Weekly(setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY))
+            }
+            RANGE.matchEntire(words)?.let { match ->
+                val from = day(match.groupValues[1]) ?: return null
+                val to = day(match.groupValues[2]) ?: return null
+                return Weekly(generateSequence(from) { it.plus(1) }.takeWhile { it != to }.toSet() + to)
+            }
+            val days = words.split(Regex("""[,\s]+""")).filter(String::isNotEmpty).map { day(it) ?: return null }
+            return if (days.isEmpty()) null else Weekly(days.toSet())
+        }
+
+        private fun day(word: String): DayOfWeek? = DayOfWeek.entries.firstOrNull { day ->
+            listOf(TextStyle.FULL, TextStyle.SHORT).any { word.equals(day.getDisplayName(it, Locale.ENGLISH), ignoreCase = true) }
+        }
+    }
+}
 
 internal class AlarmPage(screen: UiDump, private val clock: String) {
     private val nodes = screen.nodes
@@ -74,7 +131,9 @@ internal class AlarmPage(screen: UiDump, private val clock: String) {
         val repeat = contents.singleOrNull { it.hasId("days_of_week") }
         val factory = !enabled && days != null && schedule != null && days.matches(schedule) &&
             (repeat == null || listOf(repeat.description, repeat.text).any { days.matches(words(it)) })
-        return ListedAlarm(time, enabled, factory)
+        // A label ends with ". " before the schedule, so the schedule is what follows the last one; a label may name a day.
+        val rings = schedule?.let { AlarmDays.parse(it.substringAfterLast(". ")) }
+        return ListedAlarm(time, enabled, factory, rings)
     }
 
     private fun time(match: MatchResult, followingMeridiem: String = ""): LocalTime? {
