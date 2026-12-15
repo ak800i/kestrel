@@ -221,6 +221,10 @@ class Runner(
             return Judged(Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.CALL))
         }
         if (device.kind !in task.devices) return Judged(Verdict(RunResult.SKIPPED, CheckResult.SKIPPED, Reason.UNTESTABLE))
+        task.notRunnableOn(device.test)?.let { why ->
+            console.line("Task ${task.name}, run $number: not testable on ${device.test.label}: $why.")
+            return Judged(Verdict(RunResult.SKIPPED, CheckResult.SKIPPED, Reason.UNTESTABLE))
+        }
         // The task's setup decides first whether the device can run it, so that an untestable run gives Kestrel nothing,
         // not even a read of its conversation; the run's conversation is the setup's next step, and the scripted model of a
         // run without a model its last, whose failure fails the run as any step's does.

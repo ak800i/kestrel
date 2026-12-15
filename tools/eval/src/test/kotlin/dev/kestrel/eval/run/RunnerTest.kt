@@ -7,6 +7,7 @@ import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.DeviceLost
 import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.device.TestAvdFixtures
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.task.Answers
 import dev.kestrel.eval.task.AtLimit
@@ -288,6 +289,33 @@ class RunnerTest {
         assertEquals(listOf(mapOf("do" to "stop-typed")), run.adb.hookCalls("GOAL_CONTROL"))
         assertTrue(kestrel.answers.isEmpty())
         assertFalse(kestrel.open)
+    }
+
+    // The controller's decision 2 for plan 9A, Task 11: a task that needs the owner's data never runs on a clean AVD. A series
+    // there skips its runs with that reason before any setup, and runs the clean tasks that it names beside it.
+    @Test
+    fun aTaskThatNeedsTheOwnersDataIsSkippedOnACleanAvdBeforeItsSetup() {
+        val clean = FakeRun(avd = TestAvdFixtures.CLEAN)
+        var applied = false
+        val setup = object : Setup {
+            override fun apply(scope: RunScope): SetupResult {
+                applied = true
+                return SetupResult.Ready
+            }
+        }
+        val runner = Runner(
+            clean.device, clean.hooks, clean.restores, clean.clock, clean.console, clean.scope.config, clean.scope.work, LineWriter(clean.console, null),
+            RunOptions(false), {}, ConversationGuard(clean.hooks, clean.clock), {}, clean.accessibility, ErrorEvidence(clean.device, clean.scope.work, clean.clock),
+            Markers(Random(1)), { "t1" }, SeriesGate.OPEN,
+        )
+
+        val line = runner.run(task(setup = listOf(setup)).copy(ownerData = true), DryScripts("[]"), 1, "maple heron")
+
+        assertEquals(RunResult.SKIPPED, line.result)
+        assertEquals(Reason.UNTESTABLE, line.reason)
+        assertFalse(applied)
+        assertTrue(clean.console.lines.toString(), clean.console.lines.any { "kestrel-api37b" in it && "the owner's data" in it })
+        assertTrue(clean.adb.hookCalls("AGENT_SCRIPT").isEmpty())
     }
 
     // The task's setup decides whether the device can run it before the run's conversation is closed, so that a run that

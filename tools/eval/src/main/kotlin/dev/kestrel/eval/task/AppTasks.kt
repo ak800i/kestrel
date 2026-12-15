@@ -67,7 +67,7 @@ object AppTasks {
         setup = listOf(HomeScreen, Installed(Gallery.PACKAGES), ForceStop(Gallery.SAMSUNG), ForceStop(Gallery.PHOTOS), NewestPhoto, KeptPermissions.MEDIA),
         check = listOf(PhotoViewer),
         dryRun = DryRun("photo-latest.json"),
-        ownerData = false,
+        // Its gallery, Google Photos, shows the newest photo only once an account is signed in: the owner's data.
         rehearsal = Rehearsal.Steps(listOf(ViewNewestPhoto)),
     )
 

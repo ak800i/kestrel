@@ -57,7 +57,8 @@ class ResumeTest {
     // hold it gets it once.
     // Plan 9A: a resumed series names its folder's tasks, so what it needs of an AVD comes from them (Session.needs): a
     // multi-turn series of meetings-alarms without a model goes on on the clean AVD that began it, and one that also holds a
-    // task that needs the owner's data is refused there before any run.
+    // task that needs the owner's data goes on there too, with that task's runs skipped with their reason (the controller's
+    // decision 2 for Task 11).
     @Test
     fun aResumedSeriesNeedsWhatItsFoldersTasksNeed() {
         fake.useCleanAvd()
@@ -73,9 +74,14 @@ class ResumeTest {
         assertEquals(fake.output, listOf("task=meetings-alarms run=2"), runLines().map { it.substringBefore(" result=") })
 
         val mixed = stopped("kestrel-api37b-multi-turn-20261124-110000", listOf("meetings-alarms", owners))
-        assertEquals(Cli.EXIT_REFUSED, fake.cli("suite", "--device", "emulator-5554", "--multi-turn", "--resume", mixed.toString()))
-        assertTrue(fake.output, fake.output.contains(refused))
-        assertEquals(1, runLines().size)
+        fake.cli("suite", "--device", "emulator-5554", "--multi-turn", "--resume", mixed.toString())
+        assertTrue(fake.output, !fake.output.contains(refused))
+        assertEquals(
+            fake.output,
+            listOf("task=meetings-alarms run=2", "task=$owners run=1 result=skipped", "task=$owners run=2 result=skipped"),
+            runLines().drop(1).map { if (it.startsWith("task=meetings-alarms")) it.substringBefore(" result=") else it.substringBefore(" end=") },
+        )
+        assertTrue(fake.output, fake.output.contains("Task $owners, run 1: not testable on kestrel-api37b: it needs the owner's data"))
     }
 
     @Test

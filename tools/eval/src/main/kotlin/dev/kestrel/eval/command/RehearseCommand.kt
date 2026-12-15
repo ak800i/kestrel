@@ -54,6 +54,10 @@ class RehearseCommand(private val environment: Environment, private val command:
         val mark = session.restores.mark()
         val before = mutableMapOf<String, String>()
         val probed = mutableListOf<Setup>()
+        task.notRunnableOn(session.device.test)?.let { why ->
+            session.console.line("Rehearsal of ${task.name}: not testable on ${session.device.test.label}: $why.")
+            return "skipped" to "untestable"
+        }
         var outcome = "pass" to "ok"
         try {
             for (step in task.setup + (task.rehearsal as? Rehearsal.Steps)?.steps.orEmpty()) {

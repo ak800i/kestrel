@@ -43,13 +43,18 @@ class CommandsTest {
     // The guard's refusal of the clean AVD for a command that needs the owner's (DeviceGuard).
     private val refusedClean = "Refusing emulator-5554 (kestrel-api37b): this command needs the owner's AVD kestrel-api37"
 
+    // The controller's decision 2 for plan 9A, Task 11: photo-latest needs a signed-in photo library, the owner's data, so a
+    // dry series of the switch reproducers still takes a clean AVD, where it runs the others and skips photo-latest with
+    // that reason; a dry command whose every task needs the owner's data, and every live one, needs his AVD.
     @Test
-    fun theDrySwitchReproducersNeedNoOwnerButAMixedOrLiveSeriesStillDoes() {
+    fun aDryCommandNeedsTheOwnersAvdOnlyWhenEveryTaskThatItNamesNeedsHisData() {
         val suite = Catalogue.suite(DeviceKind.EMULATOR, live = false).associateBy { it.name }
         val tasks = listOf("brightness", "two-settings", "calendar-add", "maps-place", "photo-latest", "font-size").map(suite::getValue)
+        assertEquals(listOf("photo-latest"), tasks.filter { it.ownerData }.map { it.name })
         assertEquals(AvdRole.CLEAN, Session.needs(live = false, tasks))
+        assertEquals(AvdRole.CLEAN, Session.needs(live = false, tasks + suite.getValue("calendar-read")))
         assertEquals(AvdRole.OWNER, Session.needs(live = true, tasks))
-        assertEquals(AvdRole.OWNER, Session.needs(live = false, tasks + suite.getValue("calendar-read")))
+        assertEquals(AvdRole.OWNER, Session.needs(live = false, listOf(suite.getValue("photo-latest"), suite.getValue("calendar-read"))))
     }
 
     @Test
@@ -781,8 +786,8 @@ class CommandsTest {
         assertFalse(fake.output, fake.output.contains(refusedClean))
     }
 
-    // Plan 9A: live, a command uses the owner's Copilot profile, and a task that needs his data (his Google account and the
-    // apps that he set up) needs his AVD too, also as one of several, so the clean AVD refuses each before any run.
+    // Plan 9A: live, a command uses the owner's Copilot profile, so it needs his AVD; without a model, a command whose every
+    // task needs his data (his Google account and the apps that he set up) needs it too, so the clean AVD refuses each before any run.
     @Test
     fun aLiveCommandOrOneWithATaskThatNeedsTheOwnersDataRefusesTheCleanAvd() {
         fake.useCleanAvd()
@@ -791,15 +796,35 @@ class CommandsTest {
             listOf("run", "--device", "emulator-5554", "--task", "meetings-alarms", "--runs", "1", "--live"),
             listOf("run", "--device", "emulator-5554", "--task", "stand-in-hotspot", "--runs", "1"),
             listOf("run", "--device", "emulator-5554", "--task", "firefox-url", "--runs", "1"),
-            listOf("rehearse", "--device", "emulator-5554"),
-            listOf("rehearse", "--device", "emulator-5554", "--tasks", "meetings-alarms,stand-in-hotspot"),
-            listOf("suite", "--device", "emulator-5554", "--multi-turn"),
+            listOf("rehearse", "--device", "emulator-5554", "--tasks", "stand-in-hotspot"),
+            listOf("suite", "--device", "emulator-5554", "--tasks", "photo-latest"),
+            listOf("suite", "--device", "emulator-5554", "--multi-turn", "--tasks", "followup-settings"),
             listOf("suite", "--device", "emulator-5554", "--multi-turn", "--tasks", "meetings-alarms", "--live"),
         )) {
             assertEquals(args.toString(), Cli.EXIT_REFUSED, fake.cli(*args.toTypedArray()))
             assertTrue(fake.output, fake.output.contains(refusedClean))
         }
         assertTrue(runLines().isEmpty())
+    }
+
+    // The controller's decision 2 for plan 9A, Task 11: on a clean AVD, a dry command that names tasks that need the owner's
+    // data beside clean ones runs the clean ones and skips the others, each with a line and its reason, before any setup.
+    @Test
+    fun aDryCommandOnTheCleanAvdSkipsTheTasksThatNeedTheOwnersDataWithTheirReason() {
+        fake.useCleanAvd()
+
+        fake.cli("rehearse", "--device", "emulator-5554", "--tasks", "meetings-alarms,stand-in-hotspot")
+        assertFalse(fake.output, fake.output.contains(refusedClean))
+        assertTrue(fake.output, fake.output.lines().any { it.startsWith("rehearse=meetings-alarms ") })
+        assertTrue(fake.output, fake.output.lines().contains("rehearse=stand-in-hotspot result=skipped reason=untestable"))
+        assertTrue(fake.output, fake.output.contains("Rehearsal of stand-in-hotspot: not testable on kestrel-api37b: it needs the owner's data"))
+
+        fake.cli("suite", "--device", "emulator-5554", "--multi-turn", "--tasks", "meetings-alarms,followup-settings", "--runs", "1")
+        assertFalse(fake.output, fake.output.contains(refusedClean))
+        val lines = runLines().map { it.substringAfter("task=").substringBefore(' ') to it.substringAfter("result=").substringBefore(' ') }
+        assertEquals(listOf("followup-settings" to "skipped"), lines.filter { it.first == "followup-settings" })
+        assertTrue(lines.toString(), lines.any { it.first == "meetings-alarms" })
+        assertTrue(fake.output, fake.output.contains("Task followup-settings, run 1: not testable on kestrel-api37b: it needs the owner's data"))
     }
 
     // Plan 8H, Task 11: learning runs each of its tasks in an evaluation session of its own, opened with the learning switch,
