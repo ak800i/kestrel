@@ -1,5 +1,5 @@
-# The PowerShell side of plan 9B, Kestrel on Google's AndroidWorld: the benchmark AVD kestrel-aw's serial and the owner's
-# one step there, his Copilot sign-in (scripts\androidworld.ps1 -Command profile). Dot-source it after
+# The PowerShell side of plan 9B, Kestrel on Google's AndroidWorld: the benchmark AVD kestrel-aw's serial, the owner's
+# one step there, his Copilot sign-in (scripts\androidworld.ps1 -Command profile), and the live probes (-Command probe). Dot-source it after
 # scripts\lib\Kestrel.ps1, scripts\lib\Session.ps1 and scripts\lib\DeviceGuard.ps1.
 
 # kestrel-aw's serial, emulator-<its fixed console port> (scripts\lib\test-avds.json).
@@ -68,4 +68,56 @@ function Enter-BenchmarkLock([string]$Folder, [switch]$LockHeld) {
         throw "Another task holds the lock of $name ($(Format-AvdLockNames $name)); wait for it to end."
     }
     $true
+}
+
+# Plan 9B, decision 27, B2: the folder of a live probe, eval-results\androidworld-probe-<stamp> (git-ignored), with its
+# minimal manifest, which :tools:eval's open reads and holds the installed Kestrel to: the commit of this worktree and the
+# SHA-256 of the debug APK that scripts\install.ps1 built from it, configuration (a) in a benchmark session (full-auto,
+# screenshots of all apps, test mode off, the data tools on), the profile's own model, and the limits of decision 23.
+# Returns the folder.
+function New-BenchmarkProbeFolder([string]$Root, [string]$Stamp) {
+    $apk = Join-Path $Root 'app\build\outputs\apk\debug\app-debug.apk'
+    if (-not (Test-Path -LiteralPath $apk)) { throw "$apk does not exist; install this worktree's build with scripts\install.ps1 -Serial $(Get-BenchmarkSerial) first." }
+    $commit = (& git -C $Root rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw "git rev-parse HEAD failed in $Root." }
+    $folder = Join-Path $Root "eval-results\androidworld-probe-$Stamp"
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+    $manifest = [ordered]@{
+        kind = 'probe'
+        kestrel = [ordered]@{
+            commit = $commit
+            apkSha256 = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+            configuration = 'a'
+            model = $null
+            overrides = [ordered]@{ mode = 'full-auto'; screenshots = 'all'; testMode = 'off'; dataTools = 'on' }
+            limits = [ordered]@{ minutes = 60; credits = 'none' }
+        }
+    }
+    [IO.File]::WriteAllText((Join-Path $folder 'manifest.json'), ($manifest | ConvertTo-Json -Depth 5) + "`n")
+    $folder
+}
+
+# Runs scripts\eval.ps1 with the arguments and throws when it does not end with 0.
+function Invoke-BenchmarkEval([string[]]$Arguments) {
+    & (Join-Path $PSScriptRoot '..\eval.ps1') @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "scripts\eval.ps1 $($Arguments[0..1] -join ' ') ended with exit code $LASTEXITCODE." }
+}
+
+# Plan 9B, decision 27, B3: one live probe in a folder of its own (New-BenchmarkProbeFolder), inside its own capture:
+# androidworld open (which starts the capture and the probe's benchmark session), probe, with -FrozenDate under
+# AndroidWorld's clock, then close with the end of the session, however the probe ended, and the egress check of the
+# capture, whose other UIDs are recorded, not judged, before the benchmark's allowlist exists. Returns the folder.
+function Invoke-BenchmarkProbe([string]$Root, [string]$Serial, [switch]$FrozenDate) {
+    $folder = New-BenchmarkProbeFolder -Root $Root -Stamp (Get-Date -Format 'yyyyMMdd-HHmmss')
+    Write-Host "The probe's folder is $folder."
+    Invoke-BenchmarkEval @('androidworld', 'open', '--device', $Serial, '--trial', $folder)
+    try {
+        $probe = @('androidworld', 'probe', '--device', $Serial, '--trial', $folder)
+        if ($FrozenDate) { $probe += '--frozen-date' }
+        Invoke-BenchmarkEval $probe
+    } finally {
+        Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $folder, '--end-trial')
+    }
+    Invoke-BenchmarkEval @('androidworld', 'egress-check', '--device', $Serial, '--trial', $folder)
+    $folder
 }

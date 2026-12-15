@@ -16,8 +16,10 @@ if ([bool]$Save -eq [bool]$Restore) { throw 'accessibility-settings.ps1 needs ex
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 Use-KestrelToolchain
-# The accessibility settings are no owner's data, so this runs on every test AVD (docs\testing.md, the test AVDs).
-Assert-TestDevice -Serial $Serial -Needs clean
+# The accessibility settings are no owner's data, so this runs on every test AVD, and on the benchmark AVD kestrel-aw,
+# where :tools:eval's androidworld open saves them before it sets both services (plan 9B, decision 9) and close puts them
+# back (docs\testing.md, the test AVDs).
+Assert-TestDevice -Serial $Serial -Needs clean, benchmark
 if ($Save) {
     # Before a run, on a clean AVD, the check that it holds no Google account and no Copilot profile (Assert-CleanAvd). The
     # restore after the run checks nothing, so that it always puts the settings back.

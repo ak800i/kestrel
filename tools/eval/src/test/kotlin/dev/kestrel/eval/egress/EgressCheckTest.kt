@@ -77,7 +77,7 @@ class EgressCheckTest {
             }.bytes(),
         )
         val benchmark = listOf("10.0.2.2", "*.googleapis.com")
-        fun judge(packets: List<Packet>) = EgressCheck.judge(packets, kestrel, listOf("api.githubcopilot.com"), emptyList(), benchmark)
+        fun judge(packets: List<Packet>) = EgressCheck.judge(packets, kestrel, listOf("api.githubcopilot.com"), emptyList(), OtherUids.Allowed(benchmark))
 
         val allowed = judge(capture("play.googleapis.com", "142.250.1.1", "api.githubcopilot.com"))
         val other = judge(capture("tracker.example.net", "203.0.113.9", "api.githubcopilot.com"))
@@ -86,6 +86,13 @@ class EgressCheckTest {
         assertTrue(allowed.failures.toString(), allowed.passed)
         assertEquals(listOf("UID $google to tracker.example.net (203.0.113.9) port 443, which is not on the benchmark's allowlist"), other.failures)
         assertEquals(listOf("example.org is not on the allowlist"), kestrels.failures)
+
+        val recorded = EgressCheck.judge(capture("tracker.example.net", "203.0.113.9", "api.githubcopilot.com"), kestrel, listOf("api.githubcopilot.com"), emptyList(), OtherUids.Recorded)
+        assertTrue(recorded.failures.toString(), recorded.passed)
+        assertEquals(mapOf("UID $google tracker.example.net port 443" to 1, "UID 1000 10.0.2.2 port 8554" to 1), recorded.others)
+        assertTrue(recorded.text().contains("other UID $google tracker.example.net port 443 connections=1\n"))
+        val probe = EgressCheck.judge(capture("tracker.example.net", "203.0.113.9", "example.org"), kestrel, listOf("api.githubcopilot.com"), emptyList(), OtherUids.Recorded)
+        assertEquals(listOf("example.org is not on the allowlist"), probe.failures)
     }
 
     @Test

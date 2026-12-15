@@ -54,6 +54,37 @@ class Hooks(
      */
     fun benchmarkReopen(session: String): HookAnswer = act("customization-eval", Extra.Text("do", "reopen"), Extra.Text("session", session))
 
+    /**
+     * customization-eval do=open with `--ez benchmark true` (plan 9B, decisions 2, 6 and 20): a new benchmark session with
+     * the trial manifest's [overrides] (`mode`, `screenshots`, `testMode`, `dataTools`), which Kestrel opens only on a verified
+     * kestrel-aw and, with test mode off, only with the attestation of the open; `session=<id>` and its stored `overrides=`.
+     * It acts once.
+     */
+    fun benchmarkOpen(overrides: Map<String, String>): HookAnswer =
+        act(
+            "customization-eval", Extra.Text("do", "open"), Extra.Text("fixture", "none"), Extra.Flag("benchmark", true),
+            *overrides.map { (name, value) -> Extra.Text(name, value) }.toTypedArray(),
+        )
+
+    /**
+     * conversation-type of a benchmark session's command (plan 9B, R2-1 and decision 23): [text] typed into these hooks'
+     * session with [tag], the [attempt]'s id and the command's own [limits] (`replies=<n>,minutes=<m>,credits=<c|none>`),
+     * live. It answers `typed accepted=<attempt>` once Kestrel stored the acceptance, or `refused=<why>`. It acts once.
+     */
+    fun benchmarkType(text: String, tag: String, attempt: String, limits: String, model: String? = null): HookAnswer =
+        act(
+            "conversation-type", Extra.Text("text", text), Extra.Text("tag", tag), Extra.Flag("live", true), model?.let { Extra.Text("model", it) },
+            sessionExtra() ?: throw IllegalStateException("These hooks have no session."), Extra.Text("attempt", attempt), Extra.Text("limits", limits),
+        )
+
+    /** agent-task -Result of a benchmark session's command [tag] with the run's answer (plan 9B, decision 3): `answerFrom=` and `answer=<base64>`. */
+    fun benchmarkResult(tag: String): HookAnswer =
+        read("agent-task", Extra.Flag("result", true), Extra.Text("tag", tag), Extra.Flag("answer", true), sessionOrFail())
+
+    /** benchmark-transcript (plan 9B): writes the run of [tag] into Kestrel's `files/benchmark-transcripts/<into>.jsonl`; `transcript=<path> lines=<n>`. */
+    fun benchmarkTranscript(tag: String, into: String): HookAnswer =
+        read("benchmark-transcript", sessionOrFail(), Extra.Text("tag", tag), Extra.Text("into", into))
+
     /** benchmark-attempt (plan 9B, R2-1): `accepted tag=<t>` or `not-accepted commands-since=<n>`, from the session's own record. */
     fun benchmarkAttempt(session: String, attempt: String): HookAnswer = read("benchmark-attempt", Extra.Text("session", session), Extra.Text("attempt", attempt))
 

@@ -7,9 +7,11 @@
 #   profile  the owner's one step (Invoke-BenchmarkProfile in scripts\lib\AndroidWorld.ps1): it asks nothing when
 #            Kestrel's default profile there is a Copilot profile with its credential, and otherwise asks him once to sign
 #            in on the AVD's window.
-#   probe    one live probe, "Open the Clock app." (scripts\eval.ps1 androidworld probe), which refuses unless an egress
-#            capture runs and the probe's folder holds its minimal manifest (plan 9B, decision 27, B1 and B2); with
-#            -FrozenDate it first sets the device's clock as AndroidWorld does, and puts it back afterwards.
+#   probe    one live probe, "Open the Clock app." (Invoke-BenchmarkProbe): in a folder of its own,
+#            eval-results\androidworld-probe-<stamp>, with its minimal manifest (plan 9B, decision 27, B2), it opens a
+#            benchmark session and PCAPdroid's capture (scripts\eval.ps1 androidworld open, which refuses before
+#            scripts\eval.ps1 egress-setup set PCAPdroid up, B1), runs the probe, closes the session and judges the
+#            capture's Kestrel part (B3); with -FrozenDate the probe runs under AndroidWorld's clock, put back afterwards.
 # Example: scripts\androidworld.ps1 -Command profile
 #Requires -Version 7.3
 param(
@@ -41,12 +43,7 @@ try {
     try {
         switch ($Command) {
             'profile' { Invoke-BenchmarkProfile -Serial $serial | Out-Null }
-            'probe' {
-                $arguments = @('androidworld', 'probe', '--device', $serial)
-                if ($FrozenDate) { $arguments += '--frozen-date' }
-                & (Join-Path $PSScriptRoot 'eval.ps1') @arguments
-                if ($LASTEXITCODE -ne 0) { throw "scripts\eval.ps1 androidworld probe ended with exit code $LASTEXITCODE." }
-            }
+            'probe' { Invoke-BenchmarkProbe -Root (Get-RepositoryRoot) -Serial $serial -FrozenDate:$FrozenDate | Out-Null }
         }
     } catch {
         $failure = $_

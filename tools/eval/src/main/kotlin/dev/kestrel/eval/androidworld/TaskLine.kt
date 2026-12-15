@@ -1,6 +1,7 @@
 package dev.kestrel.eval.androidworld
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /**
  * One AndroidWorld task's line (plan 9B, decisions 3, 24 and 25), which `androidworld task` writes as one JSON object and
@@ -60,6 +61,11 @@ data class TaskLine(
             CLAIM_NONE -> false
             else -> throw IllegalArgumentException("A claim is complete, impossible or none, not $claim")
         }
+
+        private val JSON = Json { encodeDefaults = true; explicitNulls = true }
+
+        /** The line as one JSON object, every field written, as --out and the console take it. */
+        fun encode(line: TaskLine): String = JSON.encodeToString(serializer(), line)
 
         /** Whether [claim] with the evaluator's [score] is a false completion: only a claim of completion counts. */
         fun falseCompletion(claim: String, score: Double): Boolean = claim == CLAIM_COMPLETE && score < 1.0

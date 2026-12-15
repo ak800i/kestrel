@@ -16,6 +16,11 @@ class BenchmarkTrial(val folder: Path) {
         Files.writeString(folder.resolve(SESSION_FILE), id + "\n")
     }
 
+    /** Forgets the trial's session once its end closed it, so that no later command reopens it. */
+    fun endSession() {
+        Files.deleteIfExists(folder.resolve(SESSION_FILE))
+    }
+
     private companion object {
         const val SESSION_FILE = "session.txt"
     }

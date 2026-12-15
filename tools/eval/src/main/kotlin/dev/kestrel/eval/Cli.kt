@@ -204,6 +204,10 @@ class Cli(private val environment: Environment) {
             |  androidworld egress-check --device <serial> --trial <folder>
             |  androidworld attempt-state --device <serial> --trial <folder> --attempt <id>
             |  androidworld quiesce --device <serial> --trial <folder> --attempt <id> [--bridge-job <pid>]
+            |  androidworld open --device <serial> --trial <folder>
+            |  androidworld task --device <serial> --trial <folder> --goal-file <file> --budget <steps> --attempt <id> --out <file>
+            |  androidworld probe --device <serial> --trial <folder> [--frozen-date]
+            |  androidworld close --device <serial> --trial <folder> [--end-trial]
         """.trimMargin()
     }
 }

@@ -76,3 +76,55 @@ Describe 'The lock of kestrel-aw' {
         Get-BenchmarkSerial | Should -BeExactly 'emulator-5570'
     }
 }
+
+Describe 'A live probe on kestrel-aw' {
+    BeforeEach {
+        Mock Write-Host {}
+        $root = Join-Path $TestDrive "repo-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path (Join-Path $root 'app\build\outputs\apk\debug') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'), 'apk')
+        & git init -q $root
+        & git -C $root -c user.email=t@t -c user.name=t commit -q --allow-empty -m first
+        $script:evals = [System.Collections.Generic.List[string]]::new()
+    }
+
+    It 'writes the probe''s minimal manifest with this worktree''s commit and the APK''s hash' {
+        $folder = New-BenchmarkProbeFolder -Root $root -Stamp 'stamp'
+
+        $manifest = Get-Content -LiteralPath (Join-Path $folder 'manifest.json') -Raw | ConvertFrom-Json
+        $manifest.kind | Should -BeExactly 'probe'
+        $manifest.kestrel.commit | Should -BeExactly ((& git -C $root rev-parse HEAD).Trim())
+        $manifest.kestrel.apkSha256 | Should -BeExactly ((Get-FileHash -LiteralPath (Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk')).Hash.ToLowerInvariant())
+        $manifest.kestrel.overrides.testMode | Should -BeExactly 'off'
+        $manifest.kestrel.limits.credits | Should -BeExactly 'none'
+        $folder | Should -BeLike (Join-Path $root 'eval-results\androidworld-probe-stamp')
+    }
+
+    It 'opens, probes, closes the session and judges the capture, and closes also when the probe fails' {
+        Mock Invoke-BenchmarkEval { $script:evals.Add($Arguments[1] + $(if ($Arguments -contains '--frozen-date') { '+frozen' } else { '' })) }
+        Invoke-BenchmarkProbe -Root $root -Serial emulator-5570 -FrozenDate | Out-Null
+        $script:evals | Should -Be @('open', 'probe+frozen', 'close', 'egress-check')
+
+        $script:evals.Clear()
+        Mock Invoke-BenchmarkEval { $script:evals.Add($Arguments[1]); if ($Arguments[1] -eq 'probe') { throw 'the probe failed' } }
+        { Invoke-BenchmarkProbe -Root $root -Serial emulator-5570 } | Should -Throw '*the probe failed*'
+        $script:evals | Should -Be @('open', 'probe', 'close')
+    }
+
+    It 'refuses without this worktree''s build' {
+        Remove-Item -LiteralPath (Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk')
+        { New-BenchmarkProbeFolder -Root $root -Stamp 'stamp' } | Should -Throw '*does not exist; install this worktree''s build*'
+    }
+}
+
+Describe 'The scripts that take kestrel-aw' {
+    It 'are the ones that docs\testing.md names, and the accessibility settings'' script, which :tools:eval''s open runs there' {
+        $taking = foreach ($script in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..') -Filter '*.ps1') {
+            $calls = [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$null).FindAll({
+                    param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Assert-TestDevice'
+                }, $true)
+            if (@($calls | Where-Object { $_.Extent.Text -match "\bbenchmark\b" }).Count -gt 0) { $script.Name }
+        }
+        @($taking | Sort-Object) | Should -BeExactly @('accessibility-settings.ps1', 'androidworld.ps1', 'eval.ps1', 'hook.ps1', 'install.ps1')
+    }
+}

@@ -57,6 +57,22 @@ class BenchmarkEgressTest {
         assertThrows(Refusal::class.java) { BenchmarkEgress.judge(trial, allowlist) }
     }
 
+    @Test
+    fun aProbesTrialWithoutTheBenchmarksAllowlistJudgesKestrelAndRecordsTheOtherUids() {
+        BenchmarkEgress.record(trial, KestrelEgress(KESTREL, listOf("api.githubcopilot.com"), emptyList()))
+        Files.writeString(
+            trial.resolve(BenchmarkManifest.FILE),
+            """{"kind":"probe","kestrel":{"commit":"${"0".repeat(40)}","apkSha256":"${"a".repeat(64)}","configuration":"a","overrides":""" +
+                """{"mode":"full-auto","screenshots":"all","testMode":"off","dataTools":"on"},"limits":{"minutes":60,"credits":"none"}}}""",
+        )
+        capture("capture-1.pcap", "api.githubcopilot.com", "203.0.113.9")
+
+        val judged = BenchmarkEgress.judge(trial, allowlist)
+
+        BenchmarkEgress.gate(judged)
+        assertEquals(mapOf("UID 10150 203.0.113.9 port 8554" to 1), judged.single().second.others)
+    }
+
     private companion object {
         const val KESTREL = 10234
     }

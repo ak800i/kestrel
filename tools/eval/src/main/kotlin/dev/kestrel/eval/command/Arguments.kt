@@ -89,9 +89,10 @@ sealed interface Command {
 
     /**
      * `androidworld <action> --device <s>` (plan 9B): [action] is one of [ACTIONS]; `device-check` takes `--attest` with the
-     * operation that it attests and `--session` with its session, `new` by default; `egress-check` takes the trial's folder
-     * with `--trial`, `attempt-state` the trial and `--attempt`, and `quiesce` both and `--bridge-job`, the bridge's root
-     * process.
+     * operation that it attests and `--session` with its session, `new` by default; every other action takes the trial's
+     * folder with `--trial`: `attempt-state` and `quiesce` also `--attempt`, `quiesce` `--bridge-job`, the bridge's root
+     * process; `task` the goal's file (`--goal-file`), the task's budget in Kestrel's steps (`--budget`), its attempt and
+     * the file of its line (`--out`); `probe` `--frozen-date`; `close` `--end-trial`.
      */
     data class AndroidWorld(
         val action: String,
@@ -101,13 +102,22 @@ sealed interface Command {
         val trial: String? = null,
         val attempt: String? = null,
         val bridgeJob: Long? = null,
+        val goalFile: String? = null,
+        val budget: Int? = null,
+        val out: String? = null,
+        val frozenDate: Boolean = false,
+        val endTrial: Boolean = false,
     ) : Command {
         companion object {
             const val DEVICE_CHECK = "device-check"
             const val EGRESS_CHECK = "egress-check"
             const val ATTEMPT_STATE = "attempt-state"
             const val QUIESCE = "quiesce"
-            val ACTIONS = setOf(DEVICE_CHECK, EGRESS_CHECK, ATTEMPT_STATE, QUIESCE)
+            const val OPEN = "open"
+            const val TASK = "task"
+            const val PROBE = "probe"
+            const val CLOSE = "close"
+            val ACTIONS = setOf(DEVICE_CHECK, EGRESS_CHECK, ATTEMPT_STATE, QUIESCE, OPEN, TASK, PROBE, CLOSE)
 
             /** The options that each action takes besides `--device`, and of them the ones that it needs. */
             val OPTIONS = mapOf(
@@ -115,6 +125,10 @@ sealed interface Command {
                 EGRESS_CHECK to (setOf("--trial") to setOf("--trial")),
                 ATTEMPT_STATE to (setOf("--trial", "--attempt") to setOf("--trial", "--attempt")),
                 QUIESCE to (setOf("--trial", "--attempt", "--bridge-job") to setOf("--trial", "--attempt")),
+                OPEN to (setOf("--trial") to setOf("--trial")),
+                TASK to (setOf("--trial", "--goal-file", "--budget", "--attempt", "--out") to setOf("--trial", "--goal-file", "--budget", "--attempt", "--out")),
+                PROBE to (setOf("--trial", "--frozen-date") to setOf("--trial")),
+                CLOSE to (setOf("--trial", "--end-trial") to setOf("--trial")),
             )
         }
     }
@@ -146,7 +160,10 @@ sealed interface Command {
  * them as `--series <name>=<folder>[+<folder>…]`.
  */
 object Arguments {
-    private val FLAGS = setOf("--live", "--dry-run", "--compare", "--record-baseline", "--rerun", "--egress", "--multi-turn")
+    private val FLAGS = setOf("--live", "--dry-run", "--compare", "--record-baseline", "--rerun", "--egress", "--multi-turn", "--frozen-date", "--end-trial")
+
+    /** The most steps that a task's budget gives, a round's most replies (plan 9B, decision 23; Kestrel's BenchmarkSessions.MAX_REPLIES). */
+    private const val MAX_BUDGET = 500
 
     /** The commands whose first arguments are series of results folders. */
     private val SERIES = setOf("compare", "savings")
@@ -158,7 +175,7 @@ object Arguments {
     private val REPEATED = setOf("--series", "--into")
     private val VALUES = setOf(
         "--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations", "--credit-budget", "--since",
-        "--offers", "--accept-builds", "--from", "--attest", "--session", "--trial", "--attempt", "--bridge-job",
+        "--offers", "--accept-builds", "--from", "--attest", "--session", "--trial", "--attempt", "--bridge-job", "--goal-file", "--budget", "--out",
     ) + REPEATED
     private val ALLOWED = mapOf(
         "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations"),
@@ -176,7 +193,9 @@ object Arguments {
         "offers" to setOf("--device", "--since"),
         "results" to setOf("--series", "--offers", "--accept-builds", "--into", "--from"),
         "list" to setOf("--device"),
-        "androidworld" to setOf("--device", "--attest", "--session", "--trial", "--attempt", "--bridge-job"),
+        "androidworld" to setOf(
+            "--device", "--attest", "--session", "--trial", "--attempt", "--bridge-job", "--goal-file", "--budget", "--out", "--frozen-date", "--end-trial",
+        ),
     )
 
     fun parse(args: List<String>): Command {
@@ -272,7 +291,11 @@ object Arguments {
                 options.keys.firstOrNull { it != "--device" && it !in takes }?.let { throw UsageError("androidworld $action takes no $it.") }
                 needs.firstOrNull { it !in options }?.let { throw UsageError("androidworld $action needs $it.") }
                 val job = options["--bridge-job"]?.let { it.toLongOrNull() ?: throw UsageError("--bridge-job takes the bridge's process ID, not $it.") }
-                Command.AndroidWorld(action, device(), attest, options["--session"], options["--trial"], options["--attempt"], job)
+                val budget = options["--budget"]?.let { value -> value.toIntOrNull()?.takeIf { it in 1..MAX_BUDGET } ?: throw UsageError("--budget takes 1 to $MAX_BUDGET steps, not $value.") }
+                Command.AndroidWorld(
+                    action, device(), attest, options["--session"], options["--trial"], options["--attempt"], job, options["--goal-file"], budget, options["--out"],
+                    options["--frozen-date"] == "true", options["--end-trial"] == "true",
+                )
             }
             "offers" -> Command.Offers(device(), options["--since"]?.let(::instant))
             "results" -> results(options, lists["--series"].orEmpty(), lists["--into"].orEmpty())

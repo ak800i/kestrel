@@ -3,6 +3,7 @@ package dev.kestrel.eval.androidworld
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.egress.EgressCheck
 import dev.kestrel.eval.egress.EgressResult
+import dev.kestrel.eval.egress.OtherUids
 import dev.kestrel.eval.egress.PcapReader
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -26,7 +27,8 @@ data class BenchmarkAllowlist(val destinations: List<String>)
 /**
  * The trial's egress gate (plan 9B, decision 6): every capture in the trial's `egress` folder, judged with Kestrel's UID
  * and allowlist as `open` recorded them ([KESTREL_FILE]) and the benchmark's allowlist for every other UID. A trial
- * without a capture, without Kestrel's record or without the benchmark's allowlist (written in Task 6) is refused.
+ * without a capture or without Kestrel's record is refused, and so is one without the benchmark's allowlist (written in
+ * Task 6), except a probe's (decision 27, B3): there the other UIDs' destinations are recorded for review, not judged.
  */
 object BenchmarkEgress {
     const val FOLDER = "egress"
@@ -38,9 +40,12 @@ object BenchmarkEgress {
         val folder = trial.resolve(FOLDER)
         val kestrelFile = folder.resolve(KESTREL_FILE)
         if (!folder.isDirectory() || !Files.exists(kestrelFile)) throw Refusal("The trial's folder $trial holds no egress record of its open.")
-        if (!Files.exists(allowlist)) throw Refusal("The benchmark's egress allowlist $allowlist does not exist yet (plan 9B, Task 6 writes it).")
+        val others = when {
+            Files.exists(allowlist) -> OtherUids.Allowed(JSON.decodeFromString(BenchmarkAllowlist.serializer(), allowlist.readText()).destinations)
+            Files.exists(trial.resolve(BenchmarkManifest.FILE)) && BenchmarkManifest.read(trial).kind == BenchmarkManifest.PROBE -> OtherUids.Recorded
+            else -> throw Refusal("The benchmark's egress allowlist $allowlist does not exist yet (plan 9B, Task 6 writes it).")
+        }
         val kestrel = JSON.decodeFromString(KestrelEgress.serializer(), kestrelFile.readText())
-        val others = JSON.decodeFromString(BenchmarkAllowlist.serializer(), allowlist.readText()).destinations
         val captures = folder.listDirectoryEntries("*.pcap").sorted()
         if (captures.isEmpty()) throw Refusal("The trial's folder $trial holds no capture.")
         return captures.map { it.fileName.toString() to EgressCheck.judge(PcapReader.read(Files.readAllBytes(it)), kestrel.uid, kestrel.hosts, kestrel.modelHosts, others) }

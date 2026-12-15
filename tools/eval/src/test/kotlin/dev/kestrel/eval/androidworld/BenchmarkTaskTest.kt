@@ -1,0 +1,156 @@
+package dev.kestrel.eval.androidworld
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.file.Files
+import java.util.Base64
+import kotlin.time.Duration.Companion.minutes
+
+/** Plan 9B, Task 3, behaviours 1, 4 and 5: one AndroidWorld task in the trial's benchmark session. */
+class BenchmarkTaskTest {
+    private val world = BenchmarkWorld()
+    private val reports = mutableListOf<String>()
+    private val attested = mutableListOf<String>()
+    private var results = mutableListOf<String>()
+    private var states = mutableListOf<String>()
+    private val lock = world.root.resolve("app-data.lock.json")
+
+    init {
+        world.adb.hook("CONVERSATION_TYPE") { "typed accepted=${it["attempt"]} read=words tag=${it["tag"]}" }
+        world.adb.hook("AGENT_TASK") { results.removeFirstOrNull() ?: DONE }
+        world.adb.hook("AGENT_STATE") { states.removeFirstOrNull() ?: QUIET }
+        world.adb.hook("AGENT_ANSWER") { "answered tag=${it["tag"]} asking=x channel=timeout" }
+        world.adb.hook("BENCHMARK_TRANSCRIPT") { "transcript=files/benchmark-transcripts/${it["into"]}.jsonl lines=2" }
+        world.adb.on("""^run-as dev\.kestrel cat files/benchmark-transcripts/(\S+)\.jsonl$""") { "{\"seq\":1}\n{\"seq\":2}\n" }
+    }
+
+    private fun task(hooks: dev.kestrel.eval.hook.Hooks = world.hooks.inSession("b1")) = BenchmarkTask(
+        world.device, hooks, world.clock, BenchmarkAvdGuard(world.adb, world.hooks), BenchmarkServices(world.device, world.hooks, world.clock),
+        { attested.add(it) }, lock, world.trial.resolve("transcripts"), {}, { reports.add(it) },
+    )
+
+    private fun run() = task().run("Add a contact named Ana.", "a-1", LIMITS, 60, null)
+
+    @Test
+    fun aTaskStartsANewConversationAttestsTypesWithItsIdAndLimitsAnswersEachQuestionWithTimeoutAndWritesItsLine() {
+        results = mutableListOf(RUNNING, RUNNING, RUNNING)
+        states = mutableListOf(
+            "phase=confirming asking=confirm work=idle handOver=none confirming=contacts question=none",
+            "phase=asking asking=free work=idle handOver=none confirming=none question=free",
+        )
+
+        val line = run()
+
+        assertEquals(listOf("a-1"), attested)
+        assertEquals(listOf(BenchmarkTask.ACK_ACCEPTED), reports)
+        val typed = world.adb.hookCalls("CONVERSATION_TYPE").single()
+        assertEquals(mapOf("text" to "Add a contact named Ana.", "tag" to BenchmarkTask.tagOf("a-1"), "live" to "true", "session" to "b1", "attempt" to "a-1", "limits" to LIMITS), typed)
+        assertEquals(listOf("timeout", "timeout"), world.adb.hookCalls("AGENT_ANSWER").map { it["answer"] })
+        assertEquals(listOf("confirm", "free"), line.asked)
+        assertEquals("ended", line.phase)
+        assertEquals("FINISHED", line.termination)
+        assertEquals("complete", line.claim)
+        assertTrue(line.done)
+        assertEquals("Ana was added.", line.answer)
+        assertEquals("summary", line.answerFrom)
+        assertEquals(7, line.steps)
+        assertEquals(listOf("agent-free"), line.blocked)
+        assertEquals(LIMITS, line.limits)
+        assertNull(line.fault)
+        assertEquals("{\"seq\":1}\n{\"seq\":2}\n", Files.readString(world.trial.resolve("transcripts").resolve("a-1.jsonl")))
+    }
+
+    @Test
+    fun aGoalThatKestrelRefusesBeforeItsCommitReportsRefusedAndOneWhoseAnswerIsLostReportsUnknown() {
+        world.adb.hook("CONVERSATION_TYPE") { "refused=duplicate-attempt" }
+        val refused = run()
+        assertEquals(listOf(BenchmarkTask.ACK_REFUSED), reports)
+        assertEquals(BenchmarkTask.FAULT_NOT_DELIVERED, refused.fault)
+        assertEquals("delivering", refused.phase)
+
+        reports.clear()
+        world.adb.loseNext("CONVERSATION_TYPE")
+        val unknown = run()
+        assertEquals(listOf(BenchmarkTask.ACK_UNKNOWN), reports)
+        assertEquals(BenchmarkTask.FAULT_UNKNOWN, unknown.fault)
+    }
+
+    @Test
+    fun theWaitsLimitStopsTheRunAndRecordsATimeoutAfterTheStart() {
+        results = MutableList(10_000) { RUNNING }
+
+        val line = run()
+
+        assertEquals(BenchmarkTask.FAULT_TIMEOUT, line.fault)
+        assertEquals("started", line.phase)
+        assertTrue(world.adb.hookCalls("GOAL_CONTROL").any { it["do"] == "stop-typed" })
+        assertTrue(world.clock.elapsed() >= 75.minutes)
+    }
+
+    @Test
+    fun aDeviceLostAfterTheAcceptanceRecordsALostConnection() {
+        results = mutableListOf(RUNNING)
+        world.adb.hook("AGENT_STATE") {
+            world.adb.listed = false
+            QUIET
+        }
+
+        val line = run()
+
+        assertEquals(BenchmarkTask.FAULT_CONNECTION_LOST, line.fault)
+        assertEquals(listOf(BenchmarkTask.ACK_ACCEPTED), reports)
+    }
+
+    @Test
+    fun aSettingWithOnlyTheForwarderGetsKestrelsServiceBackAndTheLineSaysSo() {
+        world.adb.on("""^pm list packages com\.google\.androidenv\.accessibilityforwarder$""") { "package:${BenchmarkServices.FORWARDER_PACKAGE}" }
+        world.adb.on("""^pm path com\.google\.androidenv\.accessibilityforwarder$""") { "package:/data/app/fw/base.apk" }
+        world.adb.on("""^sha256sum '/data/app/fw/base\.apk'$""") { "${"b".repeat(64)}  /data/app/fw/base.apk" }
+        Files.writeString(lock, """{"forwarder":{"file":"fw.apk","sha256":"${"b".repeat(64)}","size":1}}""")
+        world.adb.settings["secure/enabled_accessibility_services"] = AccessibilityServices.FORWARDER
+
+        val restored = run()
+        assertEquals(1, restored.servicesRestored)
+        assertEquals("b".repeat(64), restored.forwarderSha256)
+        assertEquals("${AccessibilityServices.FORWARDER}:${AccessibilityServices.KESTREL}", world.adb.settings["secure/enabled_accessibility_services"])
+
+        val kept = run()
+        assertEquals(0, kept.servicesRestored)
+    }
+
+    @Test
+    fun aForwarderThatIsNotTheLocksAbortsTheTask() {
+        world.adb.on("""^pm list packages com\.google\.androidenv\.accessibilityforwarder$""") { "package:${BenchmarkServices.FORWARDER_PACKAGE}" }
+        world.adb.on("""^pm path com\.google\.androidenv\.accessibilityforwarder$""") { "package:/data/app/fw/base.apk" }
+        world.adb.on("""^sha256sum '/data/app/fw/base\.apk'$""") { "${"c".repeat(64)}  /data/app/fw/base.apk" }
+        Files.writeString(lock, """{"forwarder":{"file":"fw.apk","sha256":"${"b".repeat(64)}","size":1}}""")
+
+        val abort = assertThrows(BenchmarkAbort::class.java) { run() }
+        assertTrue(abort.message, abort.message!!.contains("is not the one that"))
+        assertTrue(world.adb.hookCalls("CONVERSATION_TYPE").isEmpty())
+    }
+
+    @Test
+    fun aChangedProfileAfterTheTaskAborts() {
+        world.adb.hook("AGENT_TASK") {
+            world.adb.hook("PROVIDER_STANDIN") { "standin=off profile=copilot copilot=1 id=profile-2 credential=present" }
+            DONE
+        }
+
+        val abort = assertThrows(BenchmarkAbort::class.java) { run() }
+        assertTrue(abort.message, abort.message!!.contains("the default profile changed (profile-1 before, profile-2 now)"))
+    }
+
+    private companion object {
+        const val LIMITS = "replies=30,minutes=60,credits=none"
+        const val RUNNING = "state=running"
+        const val QUIET = "phase=running asking=none work=idle handOver=none confirming=none question=none"
+        val DONE = "state=done end=FINISHED steps=7 workMs=42000 credits=1.50 confirmed=0 unconfirmed=0 shareItems=0 recipient=none marker=0 beforeTestMode=0 " +
+            "model=gpt-5 in=1 out=2 cacheRead=0 cacheWrite=0 models=gpt-5 usage=1.50/1/2/0/0 context=evaluation ownerTouches=0 signals=0 mode=full-auto " +
+            "switches=0 claim=complete fronts=com.android.contacts@2 path=1:open_app,2:tap~refused/agent-free answerFrom=summary answer=" +
+            Base64.getEncoder().encodeToString("Ana was added.".toByteArray())
+    }
+}
