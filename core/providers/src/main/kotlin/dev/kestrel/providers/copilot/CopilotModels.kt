@@ -16,9 +16,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
 
-/** A catalogue row before picker filtering. Keeps no policy terms, URLs or unrecognised paths. */
+/**
+ * A catalogue row before picker filtering. Keeps no policy terms, URLs or unrecognised paths; of `capabilities.limits` it
+ * keeps the [limits] that are numbers, by their field's name in the list's order.
+ */
 class CopilotCatalogueRow internal constructor(
     val id: String,
     val name: String,
@@ -26,6 +30,7 @@ class CopilotCatalogueRow internal constructor(
     val policy: String,
     val routes: List<CopilotRoute>,
     val offered: DiscoveredModel?,
+    val limits: List<Pair<String, Long>>,
 )
 
 /**
@@ -108,7 +113,8 @@ class CopilotModels(
                     copilotPath = it.path,
                 )
             }
-            return CopilotCatalogueRow(id, name, picker, policy, routes, offered)
+            val numbers = limits.orEmpty().mapNotNull { (key, value) -> (value as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.let { key to it } }
+            return CopilotCatalogueRow(id, name, picker, policy, routes, offered, numbers)
         }
 
         fun model(entry: JsonObject): DiscoveredModel? = row(entry)?.offered
