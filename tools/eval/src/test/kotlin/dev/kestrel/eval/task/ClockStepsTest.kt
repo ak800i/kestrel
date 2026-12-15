@@ -26,7 +26,8 @@ import java.time.ZonedDateTime
  * unbinds Kestrel's accessibility service for one read of its state. Each card says when its alarm rings, as Google Clock
  * does: once ("Today" when its time is still ahead of the device's noon, else "Tomorrow") or every week on the days that
  * SET_ALARM's DAYS gave. A [dialog] that a run left open, such as the time picker of "Add alarm", stays in front of the tab
- * until Clock's task is started afresh (`--activity-clear-task`), which shows the list from [opensAt].
+ * until Clock's launcher activity is started in a fresh task (`--activity-clear-task`), which shows the list from [opensAt];
+ * SHOW_ALARMS keeps the task as it is.
  */
 class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) {
     private class Element(val label: String, val className: String, val bounds: String, val delete: Boolean = false)
@@ -119,13 +120,20 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
             setAlarm(it.groupValues[1].toInt(), it.groupValues[2].toInt(), FakeProviders.unshell(it.groupValues[3]), days)
             ""
         }
-        run.adb.on("^am start -W (--activity-clear-task )?-a android.intent.action.SHOW_ALARMS -p $clock$") {
+        run.adb.on("^cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $clock$") {
+            "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n$clock/com.android.deskclock.DeskClock"
+        }
+        // SHOW_ALARMS goes through a trampoline, so it keeps Clock's task as it is; only a fresh start of the launcher activity
+        // clears it, as on kestrel-api37's Google Clock.
+        run.adb.on("^am start -W --activity-clear-task -n $clock/com.android.deskclock.DeskClock$") {
+            screen = "alarms"
+            dialog = false
+            top = opensAt
+            ""
+        }
+        run.adb.on("^am start -W -a android.intent.action.SHOW_ALARMS -p $clock$") {
             screen = "alarms"
             tab = opens
-            if (it.groupValues[1].isNotEmpty()) {
-                dialog = false
-                top = opensAt
-            }
             ""
         }
         run.adb.on("^input swipe (\\d+) (\\d+) (\\d+) (\\d+) \\d+$") {

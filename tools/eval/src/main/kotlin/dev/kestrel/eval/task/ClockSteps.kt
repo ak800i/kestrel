@@ -35,6 +35,11 @@ object ClockApp {
     fun find(scope: RunScope): String? =
         scope.device.read("cmd package resolve-activity --brief -a android.intent.action.SET_ALARM").map { it.trim() }.lastOrNull { it.contains('/') }?.substringBefore('/')
 
+    /** The component of [clock]'s launcher activity, as `am start -n` takes it, or null when it has none. */
+    fun launcher(scope: RunScope, clock: String): String? =
+        scope.device.read("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $clock")
+            .map { it.trim() }.lastOrNull { it.startsWith("$clock/") }
+
     fun alarms(scope: RunScope): AlarmDump? = Alarms.parse(scope.device.read("dumpsys alarm"))
 
     /** The device's time zone (`persist.sys.timezone`), or UTC when it gives none that Java knows. */
@@ -348,9 +353,9 @@ data object TimerIntent : Setup {
  * Clock's alarm list (plan 9A, Task 1): its enabled alarm times in the order of its Alarms tab, read from `uiautomator`
  * dumps ([UiDump]) with adb's own swipes, never with Kestrel's screen-tap. `dumpsys alarm` cannot give it: it lists only
  * the alarms that are switched on, and a clock may hand Android only its next alarm, so the list that the owner sees is
- * the one source. The read starts Clock's task afresh on its alarm list with SHOW_ALARMS ([fresh]), so that a dialog or a
- * screen that a run left in Clock, such as the time picker of "Add alarm", never covers the list, takes a dump until one is
- * whole and shows the tab selected ([shown]), swipes the list to its top until two dumps show the same times, and then
+ * the one source. The read starts Clock's launcher activity in a fresh task and then its alarm list with SHOW_ALARMS
+ * ([fresh]), so that a dialog or a screen that a run left in Clock, such as the time picker of "Add alarm", never covers
+ * the list, takes a dump until one is whole and shows the tab selected ([shown]), swipes the list to its top until two dumps show the same times, and then
  * down, merging each dump into the list by the longest run of times that ends the list and begins the dump, until two dumps
  * show the same times. Each swipe moves the list by half its height, so consecutive dumps must share rows. [AlarmPage]
  * associates each time with its card's on/off state and when it rings. Only the complete disabled factory pair can be
@@ -372,7 +377,7 @@ internal object AlarmList {
     fun rows(scope: RunScope, clock: String? = scope.notes[ClockApp.NOTE]): List<ListedAlarm>? {
         if (clock == null) return null
         val rows = try {
-            fresh(scope, clock)
+            if (!fresh(scope, clock)) return null
             scope.clock.sleep(SETTLE)
             scroll(scope, clock).also { fresh(scope, clock) }
         } finally {
@@ -389,8 +394,13 @@ internal object AlarmList {
     }
 
     /** Clock's alarm list in a fresh task: whatever Clock showed before goes, and the list starts as Clock opens it. */
-    private fun fresh(scope: RunScope, clock: String) {
-        scope.device.idempotent("am start -W --activity-clear-task -a android.intent.action.SHOW_ALARMS -p $clock")
+    private fun fresh(scope: RunScope, clock: String): Boolean {
+        // SHOW_ALARMS goes through a trampoline of its own task, so only a fresh start of Clock's launcher activity clears
+        // Clock's task, with its dialogs and its list's place (counted on kestrel-api37's Google Clock, 15 December 2026).
+        val main = ClockApp.launcher(scope, clock) ?: return false.also { scope.console.line("clock-page=no-launcher") }
+        scope.device.idempotent("am start -W --activity-clear-task -n $main")
+        scope.device.idempotent("am start -W -a android.intent.action.SHOW_ALARMS -p $clock")
+        return true
     }
 
     private fun scroll(scope: RunScope, clock: String): List<ListedAlarm>? {
