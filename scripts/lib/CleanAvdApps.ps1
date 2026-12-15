@@ -39,6 +39,10 @@ function Get-CleanCalendarPin {
     if ($pin.package -cnotmatch '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$' -or $pin.versionCode -notmatch '^[1-9][0-9]*$') {
         throw 'Invalid package or version code in the clean calendar pin.'
     }
+    $permissions = @($pin.permissions)
+    if (!$permissions.Count -or @($permissions | Where-Object { $_ -cnotmatch '^android\.permission\.[A-Z_]+$' }).Count) {
+        throw 'The clean calendar pin needs a list of the runtime permissions that its screens ask for.'
+    }
     Assert-HttpsSource -What 'The clean calendar APK' -Url $pin.url
     $pin
 }
@@ -80,14 +84,16 @@ function Initialize-CleanCalendar([string]$Serial) {
     }
     if ((Get-DeviceFileHash -Serial $Serial -Path $Matches[1]) -cne $pin.sha256) { throw 'The installed clean calendar APK has a different SHA-256.' }
 
-    $permissions = 'android.permission.READ_CALENDAR', 'android.permission.WRITE_CALENDAR'
+    # Every runtime permission that the calendar asks for on its screens, as its pin lists them: a permission dialog is a
+    # question that only a person answers, so no run may meet one.
+    $permissions = @($pin.permissions)
     $granted = @(Get-GrantedPermissions @(Invoke-SettingsCommand $Serial "dumpsys package $package") $permissions)
     foreach ($permission in $permissions) {
         if ($granted -cnotcontains $permission) { Invoke-SettingsCommand $Serial "pm grant --user 0 $package $permission" | Out-Null }
     }
-    if (@(Get-GrantedPermissions @(Invoke-SettingsCommand $Serial "dumpsys package $package") $permissions).Count -ne $permissions.Count) {
-        throw 'The clean calendar does not have both of its calendar permissions.'
-    }
+    $granted = @(Get-GrantedPermissions @(Invoke-SettingsCommand $Serial "dumpsys package $package") $permissions)
+    $missing = @($permissions | Where-Object { $granted -cnotcontains $_ })
+    if ($missing.Count) { throw "The clean calendar does not have its runtime permissions $($missing -join ', ')." }
     $stock = 'com.google.android.calendar'
     if (@(Invoke-SettingsCommand $Serial "pm list packages -e --user 0 $stock") -ccontains "package:$stock") {
         Invoke-SettingsCommand $Serial "pm disable-user --user 0 $stock" | Out-Null

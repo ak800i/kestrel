@@ -223,7 +223,8 @@ Describe 'The pinned calendar on a clean twin' {
         $script:grants = @()
         $script:writes = 0
         $script:digest = 'a' * 64
-        $pin = [pscustomobject]@{ package = 'ws.xsoh.etar'; versionCode = 59; sha256 = $digest; size = 123 }
+        $pin = [pscustomobject]@{ package = 'ws.xsoh.etar'; versionCode = 59; sha256 = $digest; size = 123; permissions = @('android.permission.READ_CALENDAR', 'android.permission.WRITE_CALENDAR', 'android.permission.READ_CONTACTS', 'android.permission.GET_ACCOUNTS') }
+        $script:refused = @()
         Mock Get-CleanCalendarPin { $pin }
         Mock Initialize-CleanAgenda {}
         Mock Save-CheckedDownload {}
@@ -245,7 +246,7 @@ Describe 'The pinned calendar on a clean twin' {
                     break
                 }
                 '^dumpsys package ws.xsoh.etar$' { foreach ($p in $script:grants) { "${p}: granted=true" }; break }
-                '^pm grant --user 0 ws.xsoh.etar (android.permission.(READ|WRITE)_CALENDAR)$' { $script:grants += $Matches[1]; break }
+                '^pm grant --user 0 ws.xsoh.etar (android\.permission\.[A-Z_]+)$' { if ($script:refused -cnotcontains $Matches[1]) { $script:grants += $Matches[1] }; break }
                 '^cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR$' {
                     if ($script:installed -and -not $script:enabled) { 'ws.xsoh.etar/com.android.calendar.AllInOneActivity' } else { 'android/.ResolverActivity' }
                     break
@@ -255,14 +256,30 @@ Describe 'The pinned calendar on a clean twin' {
         }
     }
 
-    It 'installs and verifies the exact APK, grants calendar access and resolves the local calendar without reinstalling on a second setup' {
+    It 'installs and verifies the exact APK, grants every runtime permission of its definition and resolves the local calendar without reinstalling on a second setup' {
         Initialize-CleanCalendar -Serial emulator-5560
         Initialize-CleanCalendar -Serial emulator-5560
         Should -Invoke Install-DeviceApk -Times 1 -Exactly
-        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'pm grant*' } -Times 2 -Exactly
+        $script:grants | Should -Be $pin.permissions
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'pm grant*' } -Times 4 -Exactly
         Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'pm disable-user*' } -Times 1 -Exactly
         $script:writes | Should -Be 2
         Should -Invoke Initialize-CleanAgenda -Times 2 -Exactly
+    }
+
+    It 'grants only the permissions that an existing twin still lacks' {
+        $script:installed = $true
+        $script:grants = @('android.permission.READ_CALENDAR', 'android.permission.WRITE_CALENDAR')
+        Initialize-CleanCalendar -Serial emulator-5560
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -like 'pm grant*' } -Times 2 -Exactly
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -eq 'pm grant --user 0 ws.xsoh.etar android.permission.READ_CONTACTS' } -Times 1 -Exactly
+        Should -Invoke Invoke-SettingsCommand -ParameterFilter { $Command -eq 'pm grant --user 0 ws.xsoh.etar android.permission.GET_ACCOUNTS' } -Times 1 -Exactly
+    }
+
+    It 'names a permission that Android did not grant and goes no further' {
+        $script:refused = @('android.permission.GET_ACCOUNTS')
+        { Initialize-CleanCalendar -Serial emulator-5560 } | Should -Throw '*android.permission.GET_ACCOUNTS*'
+        Should -Invoke Initialize-CleanAgenda -Times 0
     }
 
     It 'refuses a different installed APK without changing any grant or the stock handler' {
