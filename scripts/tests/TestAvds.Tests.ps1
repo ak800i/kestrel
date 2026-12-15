@@ -8,8 +8,11 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\Session.ps1"
 
     # An entry of the registry as ConvertFrom-Json reads it.
-    function New-Entry([string]$Name, [string]$Role = 'clean', $Port = $null, $Disposable = $false, [string[]]$Locks = @()) {
-        [pscustomobject]@{ name = $Name; role = $Role; port = $Port; disposable = $Disposable; locks = $Locks }
+    function New-Entry([string]$Name, [string]$Role = 'clean', $Port = $null, $Disposable = $false, [string[]]$Locks = @(), $GrpcPort = $null, $Hardware = $null) {
+        $entry = [pscustomobject]@{ name = $Name; role = $Role; port = $Port; disposable = $Disposable; locks = $Locks }
+        if ($null -ne $GrpcPort) { $entry | Add-Member NoteProperty grpcPort $GrpcPort }
+        if ($null -ne $Hardware) { $entry | Add-Member NoteProperty hardware $Hardware }
+        $entry
     }
 }
 
@@ -43,29 +46,106 @@ Describe 'The registry of the test AVDs' {
             })
         $registry | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $file
         . (Join-Path $root 'scripts/lib/Kestrel.ps1')
-        $existing = Get-KestrelAvdSettings
+        $owner = ConvertFrom-TestAvdEntries $TestAvdRegistry.avds | Where-Object Name -CEQ 'kestrel-api37'
+        $existing = Get-KestrelAvdSettings -Avd $owner
         $existing['hw.cpu.ncore'] | Should -BeExactly '3'
         $existing['hw.ramSize'] | Should -BeExactly '2048'
         $existing['hw.keyboard'] | Should -BeExactly 'no'
         $existing.Contains('disk.dataPartition.size') | Should -BeFalse
-        (Get-KestrelAvdSettings -New)['disk.dataPartition.size'] | Should -BeExactly '8G'
+        (Get-KestrelAvdSettings -Avd $owner -New)['disk.dataPartition.size'] | Should -BeExactly '8G'
     }
 
-    It 'has the owner''s AVD kestrel-api37 without a fixed port, its clean twin kestrel-api37b on a fixed one, and the disposable kestrel-release-test' {
+    It 'makes kestrel-aw from its own image and profile with hw.audioInput=no, and the owner''s AVD exactly as before' {
+        $owner = Get-TestAvd -Name kestrel-api37
+        $aw = Get-TestAvd -Name kestrel-aw
+        $ownerSettings = Get-KestrelAvdSettings -Avd $owner -New
+        @($ownerSettings.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) |
+            Should -Be @('hw.ramSize=4096', 'hw.keyboard=yes', 'hw.cpu.ncore=6', 'disk.dataPartition.size=16G')
+        @((Get-KestrelAvdSettings -Avd $aw).GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) |
+            Should -Be @('hw.ramSize=4096', 'hw.keyboard=yes', 'hw.cpu.ncore=6', 'hw.audioInput=no')
+        $androidHome = $env:ANDROID_HOME
+        $env:ANDROID_HOME = Join-Path $TestDrive 'sdk'
+        try {
+            Get-KestrelAvdImageFolder -Avd $aw | Should -BeExactly (Join-Path $env:ANDROID_HOME 'system-images\android-33\google_apis\x86_64')
+            Get-KestrelAvdImageFolder -Avd $owner | Should -BeExactly (Join-Path $env:ANDROID_HOME ($TestAvdRegistry.image -replace ';', '\'))
+            $avdManager = Join-Path $env:ANDROID_HOME "cmdline-tools/latest/bin/$(Get-HostProgramName avdmanager '.bat')"
+            New-Item -ItemType Directory -Path (Split-Path $avdManager) -Force | Out-Null
+            if ($avdManager.EndsWith('.bat')) {
+                Set-Content -LiteralPath $avdManager -Value '@echo created %*' -Encoding ascii
+            } else {
+                Set-Content -LiteralPath $avdManager -Value "#!/bin/sh`necho created `"`$*`"" -Encoding ascii
+                chmod +x $avdManager
+            }
+            New-KestrelImageAvd -Avd $aw | Should -BeExactly 'created create avd --name kestrel-aw --package system-images;android-33;google_apis;x86_64 --device pixel_6'
+            New-KestrelImageAvd -Avd $owner -Extra '--sdcard', '512M' |
+                Should -BeExactly "created create avd --name kestrel-api37 --package $($TestAvdRegistry.image) --device $($TestAvdRegistry.profile) --sdcard 512M"
+        } finally {
+            $env:ANDROID_HOME = $androidHome
+        }
+    }
+
+    It 'has the owner''s AVD kestrel-api37 without a fixed port, its clean twin kestrel-api37b on a fixed one, the benchmark AVD kestrel-aw, and the disposable kestrel-release-test' {
         $avds = @(Get-TestAvds)
         @($avds | ForEach-Object { "$($_.Name) $($_.Role) $($_.Port) $($_.Disposable)" }) |
-            Should -Be @('kestrel-api37 owner  False', 'kestrel-api37b clean 5560 False', 'kestrel-release-test clean 5580 True')
+            Should -Be @('kestrel-api37 owner  False', 'kestrel-api37b clean 5560 False', 'kestrel-aw benchmark 5570 False', 'kestrel-release-test clean 5580 True')
         (Get-OwnerAvd).Name | Should -BeExactly 'kestrel-api37'
-        @(Get-SharedTestAvds | ForEach-Object Name) | Should -Be @('kestrel-api37', 'kestrel-api37b')
+        (Get-BenchmarkAvd).Name | Should -BeExactly 'kestrel-aw'
+        @(Get-SharedTestAvds | ForEach-Object Name) | Should -Be @('kestrel-api37', 'kestrel-api37b', 'kestrel-aw')
         Get-SharedTestAvd -Name 'kestrel-release-test' | Should -BeNullOrEmpty
         Get-TestAvd -Name 'KESTREL-API37' | Should -BeNullOrEmpty
     }
 
-    It 'lets an owner''s run use only the owner''s AVD, and a clean run every AVD' {
-        Test-AvdServesNeed -Role owner -Needs owner | Should -BeTrue
-        Test-AvdServesNeed -Role clean -Needs owner | Should -BeFalse
-        Test-AvdServesNeed -Role owner -Needs clean | Should -BeTrue
-        Test-AvdServesNeed -Role clean -Needs clean | Should -BeTrue
+    It 'gives kestrel-aw its own image, profile, gRPC port, lock and merged hardware, and the other AVDs the shared ones' {
+        $aw = Get-TestAvd -Name kestrel-aw
+        $aw.Image | Should -BeExactly 'system-images;android-33;google_apis;x86_64'
+        $aw.Profile | Should -BeExactly 'pixel_6'
+        $aw.GrpcPort | Should -Be 8554
+        $aw.Locks | Should -Be @('emulator-kestrel-aw.lock')
+        $aw.Hardware.audioInput | Should -BeExactly 'no'
+        $aw.Hardware.cpus | Should -Be $TestAvdRegistry.hardware.cpus
+        $aw.Hardware.ramMB | Should -Be $TestAvdRegistry.hardware.ramMB
+        $aw.Hardware.keyboard | Should -BeExactly $TestAvdRegistry.hardware.keyboard
+        foreach ($name in 'kestrel-api37', 'kestrel-api37b', 'kestrel-release-test') {
+            $avd = Get-TestAvd -Name $name
+            $avd.Image | Should -BeExactly $TestAvdRegistry.image
+            $avd.Profile | Should -BeExactly $TestAvdRegistry.profile
+            $avd.GrpcPort | Should -BeNullOrEmpty
+            @($avd.Hardware.Keys) | Should -Be @($TestAvdRegistry.hardware.PSObject.Properties.Name)
+        }
+    }
+
+    It 'lets an owner''s run use only the owner''s AVD, a clean run every AVD but the benchmark AVD, and a benchmark run only the benchmark AVD' -ForEach @(
+        @{ Role = 'owner'; Needs = 'owner'; Serves = $true }
+        @{ Role = 'owner'; Needs = 'clean'; Serves = $true }
+        @{ Role = 'owner'; Needs = 'benchmark'; Serves = $false }
+        @{ Role = 'clean'; Needs = 'owner'; Serves = $false }
+        @{ Role = 'clean'; Needs = 'clean'; Serves = $true }
+        @{ Role = 'clean'; Needs = 'benchmark'; Serves = $false }
+        @{ Role = 'benchmark'; Needs = 'owner'; Serves = $false }
+        @{ Role = 'benchmark'; Needs = 'clean'; Serves = $false }
+        @{ Role = 'benchmark'; Needs = 'benchmark'; Serves = $true }
+    ) {
+        Test-AvdServesNeed -Role $Role -Needs $Needs | Should -Be $Serves
+    }
+
+    It 'refuses a gRPC port out of range, twice, on a role but benchmark, missing on a benchmark AVD, and more than one or a disposable benchmark AVD' {
+        $owner = New-Entry 'o' owner
+        foreach ($port in 1023, 65536) {
+            { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -GrpcPort $port)) } | Should -Throw "The test AVD b has the gRPC port $port, which is not a port from 1024 to 65535."
+        }
+        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'c' clean -GrpcPort 8554)) } | Should -Throw 'The test AVD c has a gRPC port, which only the benchmark AVD has.'
+        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark)) } | Should -Throw 'The benchmark AVD b has no gRPC port, which AndroidWorld needs.'
+        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -GrpcPort 8554), (New-Entry 'b2' benchmark -GrpcPort 8554)) } | Should -Throw '*share the gRPC port 8554.'
+        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -GrpcPort 8554), (New-Entry 'b2' benchmark -GrpcPort 8556)) } | Should -Throw "*have 2 benchmark AVDs, not more than 1."
+        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -GrpcPort 8554 -Disposable $true)) } | Should -Throw 'The benchmark AVD b holds the owner''s Copilot profile and AndroidWorld''s apps, so it cannot be disposable.'
+        @(ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -GrpcPort 8554))).Count | Should -Be 2
+    }
+
+    It 'refuses an unknown hardware key in an entry, and merges the known ones over the shared block' {
+        { ConvertFrom-TestAvdEntries @((New-Entry 'o' owner -Hardware ([pscustomobject]@{ microphone = 'no' }))) } | Should -Throw "The test AVD o changes the hardware key 'microphone', which is not one of: *audioInput*."
+        $merged = (ConvertFrom-TestAvdEntries @((New-Entry 'o' owner -Hardware ([pscustomobject]@{ ramMB = 2048 })))).Hardware
+        $merged.ramMB | Should -Be 2048
+        $merged.cpus | Should -Be $TestAvdRegistry.hardware.cpus
     }
 
     It 'refuses a registry without exactly one owner''s AVD, or with a disposable one' {
@@ -75,7 +155,7 @@ Describe 'The registry of the test AVDs' {
     }
 
     It 'refuses an unknown role, a port that is no emulator''s console port, a lock that is no plain file name, and a missing disposable' {
-        { ConvertFrom-TestAvdEntries @((New-Entry 'a' 'shared')) } | Should -Throw "The test AVD a has the role 'shared', not one of: owner, clean."
+        { ConvertFrom-TestAvdEntries @((New-Entry 'a' 'shared')) } | Should -Throw "The test AVD a has the role 'shared', not one of: owner, clean, benchmark."
         foreach ($port in 5553, 5555, 5684) {
             { ConvertFrom-TestAvdEntries @((New-Entry 'a' owner -Port $port)) } | Should -Throw "The test AVD a has the port $port, which is not an emulator's console port*"
         }

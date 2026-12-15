@@ -478,18 +478,22 @@ function Test-AdbListsSerial([string]$Serial) {
 
 # Kestrel is tested only on the shared test AVDs of scripts\lib\test-avds.json (Get-SharedTestAvds) and the Galaxy A71
 # (SM-A715F).
-# $Needs says what the run needs of an AVD: 'owner', the default, accepts only the owner's AVD kestrel-api37, which holds
-# his Google account and Kestrel's Copilot profile; 'clean' accepts every test AVD, because a run that needs none of the
-# owner's data runs on his AVD too (scripts\lib\TestAvds.ps1). It refuses a clean AVD for an owner's run at once. The
-# Galaxy S23+ (SM-S916*) is the owner's daily phone and is accepted only with -AllowDailyPhone (design spec, D20). Every
-# other device, zoran too, is refused. It remembers what it accepted, so that Invoke-SettingsCommand runs its commands
-# only on that device, and which test AVD it is (Get-AcceptedTestAvd). Each of its adb calls may take
-# $TestDeviceAnswerSeconds, because a frozen emulator, which adb still lists, never answers 'adb shell': every script
-# checks its device here first, and would otherwise wait without a limit (docs\testing.md, the emulator).
-function Assert-TestDevice([string]$Serial, [switch]$AllowDailyPhone, [ValidateSet('owner', 'clean')][string]$Needs = 'owner') {
+# $Needs says what the run needs of an AVD (scripts\lib\TestAvds.ps1): 'owner', the default, accepts only the owner's AVD
+# kestrel-api37, which holds his Google account and Kestrel's Copilot profile; 'clean' accepts every test AVD but the
+# benchmark AVD, because a run that needs none of the owner's data runs on his AVD too; 'benchmark' accepts only the
+# benchmark AVD kestrel-aw, which runs AndroidWorld and nothing else. A script that maintains every AVD states more than
+# one need, such as 'clean', 'benchmark', and accepts an AVD that serves any of them. It refuses a test AVD that serves
+# none of them at once. The Galaxy A71 serves an owner's or a clean run, never a benchmark run alone. The Galaxy S23+
+# (SM-S916*) is the owner's daily phone and is accepted only with -AllowDailyPhone (design spec, D20). Every other device,
+# zoran too, is refused. It remembers what it accepted, so that Invoke-SettingsCommand runs its commands only on that
+# device, and which test AVD it is (Get-AcceptedTestAvd). Each of its adb calls may take $TestDeviceAnswerSeconds, because
+# a frozen emulator, which adb still lists, never answers 'adb shell': every script checks its device here first, and
+# would otherwise wait without a limit (docs\testing.md, the emulator).
+function Assert-TestDevice([string]$Serial, [switch]$AllowDailyPhone, [ValidateSet('owner', 'clean', 'benchmark')][string[]]$Needs = 'owner') {
     $adb = Get-Adb
     $KestrelTestDevices.Remove($Serial)
     $ask = { param([string[]]$Words) Invoke-TimedProcess -FilePath $adb -ArgumentList (@('-s', $Serial) + $Words) -TimeoutSeconds $TestDeviceAnswerSeconds }
+    $phones = @($Needs | Where-Object { $_ -cne 'benchmark' }).Count -gt 0
     $silent = $false
     $testAvd = $null
     # A busy emulator sometimes answers a query with nothing, so a refusal is checked twice more before it counts.
@@ -505,12 +509,12 @@ function Assert-TestDevice([string]$Serial, [switch]$AllowDailyPhone, [ValidateS
         $model = "$($modelAnswer.Output)".Trim()
         $avd = "$($avdAnswer.Output)".Trim()
         $testAvd = if ($avd) { Get-SharedTestAvd -Name $avd }
-        if ($testAvd -and -not (Test-AvdServesNeed -Role $testAvd.Role -Needs $Needs)) { break }
+        if ($testAvd -and -not (Test-AvdServesNeeds -Role $testAvd.Role -Needs $Needs)) { break }
         $device = if ($testAvd) {
             @{ Property = 'ro.boot.qemu.avd_name'; Pattern = $testAvd.Name; Avd = $testAvd }
-        } elseif ($model -like 'SM-A715F*') {
+        } elseif ($phones -and $model -like 'SM-A715F*') {
             @{ Property = 'ro.product.model'; Pattern = 'SM-A715F*' }
-        } elseif ($model -like 'SM-S916*' -and $AllowDailyPhone) {
+        } elseif ($phones -and $model -like 'SM-S916*' -and $AllowDailyPhone) {
             @{ Property = 'ro.product.model'; Pattern = 'SM-S916*' }
         }
         if ($device) {
@@ -518,17 +522,33 @@ function Assert-TestDevice([string]$Serial, [switch]$AllowDailyPhone, [ValidateS
             return
         }
     }
-    if ($testAvd) {
-        throw ("Refusing to use $Serial ($($testAvd.Name)): this run needs the owner's AVD $((Get-OwnerAvd).Name), which holds his Google " +
-            "account and Kestrel's Copilot profile, and $($testAvd.Name) is a clean AVD, which never holds them (docs\testing.md, the test AVDs).")
-    }
+    if ($testAvd) { throw (Format-TestAvdNeedRefusal -Serial $Serial -Avd $testAvd -Needs $Needs) }
     if ($state -ne 'device') { throw "Device $Serial is not connected." }
     if ($silent) {
         throw ("Device $Serial did not answer 'adb shell' within $TestDeviceAnswerSeconds s, 3 times, so it may have frozen. " +
             "$(Get-UnansweredEmulatorAdvice -Serial $Serial).")
     }
-    $avds = @(Get-SharedTestAvds | Where-Object { Test-AvdServesNeed -Role $_.Role -Needs $Needs } | ForEach-Object { $_.Name }) -join ', '
-    throw "Refusing to use $Serial (model '$model', AVD '$avd'). This run uses only the test AVDs $avds and the Galaxy A71."
+    $avds = @(Get-SharedTestAvds | Where-Object { Test-AvdServesNeeds -Role $_.Role -Needs $Needs } | ForEach-Object { $_.Name }) -join ', '
+    $uses = if ($phones) { "the test AVDs $avds and the Galaxy A71" } else { "the test AVD $avds" }
+    throw "Refusing to use $Serial (model '$model', AVD '$avd'). This run uses only $uses."
+}
+
+# Whether an AVD of the role $Role serves any of the needs $Needs (Test-AvdServesNeed).
+function Test-AvdServesNeeds([string]$Role, [string[]]$Needs) {
+    @($Needs | Where-Object { Test-AvdServesNeed -Role $Role -Needs $_ }).Count -gt 0
+}
+
+# Why the test AVD $Avd on $Serial serves none of the needs $Needs: the benchmark AVD runs only AndroidWorld; a run that
+# needs the owner's data needs his AVD; and a benchmark run needs the benchmark AVD.
+function Format-TestAvdNeedRefusal([string]$Serial, $Avd, [string[]]$Needs) {
+    if ($Avd.Role -ceq 'benchmark') {
+        return "Refusing to use $Serial ($($Avd.Name)): $($Avd.Name) runs only AndroidWorld (docs\testing.md, the test AVDs)."
+    }
+    if ($Needs -ccontains 'owner') {
+        return ("Refusing to use $Serial ($($Avd.Name)): this run needs the owner's AVD $((Get-OwnerAvd).Name), which holds his Google " +
+            "account and Kestrel's Copilot profile, and $($Avd.Name) is a clean AVD, which never holds them (docs\testing.md, the test AVDs).")
+    }
+    "Refusing to use $Serial ($($Avd.Name)): this run needs the benchmark AVD $((Get-BenchmarkAvd).Name), which only AndroidWorld uses (docs\testing.md, the test AVDs)."
 }
 
 # The longest that each adb call of Assert-TestDevice may take; the test AVDs and the A71 answer within a second.
@@ -550,7 +570,7 @@ function Test-KestrelEmulatorDevice([string]$Serial) { [bool](Get-AcceptedTestAv
 # Assert-TestDevice with $Needs, and also that it is the same test AVD as $Avd, the one that Get-AcceptedTestAvd gave
 # before the step ($null for a phone), because a run that needs only a clean AVD accepts both kestrel-api37 and
 # kestrel-api37b. Throws when it is not.
-function Assert-SameTestDevice([string]$Serial, $Avd, [ValidateSet('owner', 'clean')][string]$Needs) {
+function Assert-SameTestDevice([string]$Serial, $Avd, [ValidateSet('owner', 'clean', 'benchmark')][string[]]$Needs) {
     Assert-TestDevice -Serial $Serial -Needs $Needs
     $now = Get-AcceptedTestAvd -Serial $Serial
     if ("$($now.Name)" -cne "$($Avd.Name)") {
@@ -566,6 +586,13 @@ function Assert-SameTestDevice([string]$Serial, $Avd, [ValidateSet('owner', 'cle
 function Test-OwnerAvdDevice([string]$Serial) {
     $avd = Get-AcceptedTestAvd -Serial $Serial
     [bool]($avd -and $avd.Role -ceq 'owner')
+}
+
+# Whether Assert-TestDevice accepted the serial as the benchmark AVD kestrel-aw. Throws when Assert-TestDevice has not
+# accepted the serial.
+function Test-BenchmarkAvdDevice([string]$Serial) {
+    $avd = Get-AcceptedTestAvd -Serial $Serial
+    [bool]($avd -and $avd.Role -ceq 'benchmark')
 }
 
 # Adds up the results that Gradle's connected tests wrote as JUnit XML files below a folder: the numbers of tests,
@@ -929,39 +956,32 @@ $KestrelEmulatorGpu = $TestAvdRegistry.launch.gpu
 # (Application Error, event 1000) with a dump in %LOCALAPPDATA%\CrashDumps (docs\testing.md, the emulator).
 $EmulatorCrashReportMode = $TestAvdRegistry.launch.crashReportMode
 
-# The CPUs of kestrel-api37 and kestrel-api37b (hw.cpu.ncore in their config.ini, which scripts\create-avd.ps1 writes): the
-# most that the emulator gives an x86_64 AVD. With 6 instead of 4 the instant commands' tests all passed and took 1 to 3 %
-# less time (emu-config-report.md). The gates refuse a test AVD that runs with another number, with another GPU mode than
-# $KestrelEmulatorGpu, or with its crash reporter on (Get-EmulatorSetupProblem in scripts\lib\DeviceGuard.ps1).
-$KestrelEmulatorCpus = $TestAvdRegistry.hardware.cpus
 
-# The system image and the device profile of kestrel-api37, from which scripts\create-avd.ps1 makes kestrel-api37 and its
-# twin kestrel-api37b, and scripts\upgrade-test.ps1 its disposable AVD (New-KestrelImageAvd).
-$KestrelAvdImage = $TestAvdRegistry.image
-$KestrelAvdDevice = $TestAvdRegistry.profile
+# The folder of the SDK that holds the system image of the test AVD $Avd (an entry of Get-TestAvds) once sdkmanager has
+# installed it: the package's path, whose parts the package's name separates with semicolons.
+function Get-KestrelAvdImageFolder($Avd) { Join-Path $env:ANDROID_HOME ($Avd.Image -replace ';', '\') }
 
-# The folder of the SDK that holds kestrel-api37's system image once sdkmanager has installed it: the package's path,
-# whose parts the package's name separates with semicolons.
-function Get-KestrelAvdImageFolder { Join-Path $env:ANDROID_HOME ($KestrelAvdImage -replace ';', '\') }
-
-# Makes the AVD $Name from kestrel-api37's system image and device profile, with $Extra further options of
-# 'avdmanager create avd', and returns what avdmanager printed. Throws when avdmanager fails. The answer 'no' declines
-# avdmanager's question whether to make a custom hardware profile.
-function New-KestrelImageAvd([string]$Name, [string[]]$Extra = @()) {
+# Makes the test AVD $Avd (an entry of Get-TestAvds) from its system image and device profile, with $Extra further
+# options of 'avdmanager create avd', and returns what avdmanager printed. Throws when avdmanager fails. The answer 'no'
+# declines avdmanager's question whether to make a custom hardware profile.
+function New-KestrelImageAvd($Avd, [string[]]$Extra = @()) {
     $avdManager = Join-Path $env:ANDROID_HOME "cmdline-tools/latest/bin/$(Get-HostProgramName avdmanager '.bat')"
-    $output = 'no' | & $avdManager create avd --name $Name --package $KestrelAvdImage --device $KestrelAvdDevice @Extra
-    if ($LASTEXITCODE -ne 0) { throw "avdmanager could not create the AVD $Name." }
+    $output = 'no' | & $avdManager create avd --name $Avd.Name --package $Avd.Image --device $Avd.Profile @Extra
+    if ($LASTEXITCODE -ne 0) { throw "avdmanager could not create the AVD $($Avd.Name)." }
     $output
 }
 
-# The settings of the config.ini of kestrel-api37 and of its twin kestrel-api37b that scripts\create-avd.ps1 writes, for
-# an AVD that exists ($New off) or a new one: more memory than the default, for the test apps and the speech models, a
-# hardware keyboard and $KestrelEmulatorCpus CPUs for both, so that each keeps them however it was made, and more storage
-# only for a new one: kestrel-api37's data partition holds the owner's Google account and Kestrel's profile, and a new
-# size would make the emulator resize it at its next start.
-function Get-KestrelAvdSettings([switch]$New) {
-    $settings = [ordered]@{ 'hw.ramSize' = "$($TestAvdRegistry.hardware.ramMB)"; 'hw.keyboard' = $TestAvdRegistry.hardware.keyboard; 'hw.cpu.ncore' = "$KestrelEmulatorCpus" }
-    if ($New) { $settings['disk.dataPartition.size'] = $TestAvdRegistry.hardware.dataPartition }
+# The settings of the config.ini of the test AVD $Avd (an entry of Get-TestAvds) that scripts\create-avd.ps1 writes from
+# its hardware, for an AVD that exists ($New off) or a new one: more memory than the default, for the test apps and the
+# speech models, a hardware keyboard and its CPUs for every AVD, so that each keeps them however it was made; the
+# microphone's input only for an AVD whose hardware names it (kestrel-aw, whose emulator must not record this computer's
+# microphone: plan 9B, decision 11); and more storage only for a new one: kestrel-api37's data partition holds the owner's
+# Google account and Kestrel's profile, and a new size would make the emulator resize it at its next start.
+function Get-KestrelAvdSettings($Avd, [switch]$New) {
+    $hardware = $Avd.Hardware
+    $settings = [ordered]@{ 'hw.ramSize' = "$($hardware['ramMB'])"; 'hw.keyboard' = "$($hardware['keyboard'])"; 'hw.cpu.ncore' = "$($hardware['cpus'])" }
+    if ($hardware.Contains('audioInput')) { $settings['hw.audioInput'] = "$($hardware['audioInput'])" }
+    if ($New) { $settings['disk.dataPartition.size'] = "$($hardware['dataPartition'])" }
     $settings
 }
 
@@ -1070,6 +1090,8 @@ function Start-TestAvdProcess($StartLock, $Avd, [bool]$Window, [string]$Gpu) {
         if ($taken) { throw "$name starts on the port $($Avd.Port), but emulator-$($Avd.Port) is taken by $taken. Close that one first." }
         $arguments += '-port', "$($Avd.Port)"
     }
+    # AndroidWorld's controller connects to the benchmark AVD's emulator over gRPC (scripts\lib\TestAvds.ps1).
+    if ($Avd.GrpcPort) { $arguments += '-grpc', "$($Avd.GrpcPort)" }
     $arguments += $TestAvdColdStartOptions
     if (-not $Window) { $arguments += '-no-window' }
     $process = Start-EmulatorProcess -ArgumentList $arguments -StartLock $StartLock

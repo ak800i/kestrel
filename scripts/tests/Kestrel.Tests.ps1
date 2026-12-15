@@ -171,6 +171,41 @@ Describe 'The settings helpers' {
             }
         }
 
+        It 'accepts the benchmark AVD kestrel-aw only for a benchmark run, refuses it at once for an owner''s or a clean run, and refuses the other AVDs for a benchmark run' {
+            Set-FakeDevice -Avd 'kestrel-aw' -Sdk 33
+            $KestrelTestDevices.Clear()
+
+            Assert-TestDevice -Serial emulator-5570 -Needs benchmark
+            (Get-AcceptedTestAvd -Serial emulator-5570).Name | Should -BeExactly 'kestrel-aw'
+            Test-BenchmarkAvdDevice -Serial emulator-5570 | Should -BeTrue
+            Test-OwnerAvdDevice -Serial emulator-5570 | Should -BeFalse
+
+            foreach ($needs in 'owner', 'clean') {
+                $thrown = { Assert-TestDevice -Serial emulator-5570 -Needs $needs } | Should -Throw -PassThru
+                $thrown.Exception.Message | Should -BeExactly 'Refusing to use emulator-5570 (kestrel-aw): kestrel-aw runs only AndroidWorld (docs\testing.md, the test AVDs).'
+                $KestrelTestDevices.ContainsKey('emulator-5570') | Should -BeFalse
+            }
+            Should -Invoke Start-Sleep -Times 0 -Exactly
+
+            foreach ($avd in 'kestrel-api37', 'kestrel-api37b') {
+                Set-FakeDevice -Avd $avd
+                $thrown = { Assert-TestDevice -Serial emulator-5554 -Needs benchmark } | Should -Throw -PassThru
+                $thrown.Exception.Message | Should -BeExactly "Refusing to use emulator-5554 ($avd): this run needs the benchmark AVD kestrel-aw, which only AndroidWorld uses (docs\testing.md, the test AVDs)."
+            }
+        }
+
+        It 'accepts an AVD that serves any of the needs that a script states' {
+            Set-FakeDevice -Avd 'kestrel-aw' -Sdk 33
+            $KestrelTestDevices.Clear()
+            Assert-TestDevice -Serial emulator-5570 -Needs clean, benchmark
+            (Get-AcceptedTestAvd -Serial emulator-5570).Name | Should -BeExactly 'kestrel-aw'
+            Assert-SameTestDevice -Serial emulator-5570 -Avd (Get-AcceptedTestAvd -Serial emulator-5570) -Needs clean, benchmark
+
+            Set-FakeDevice -Avd 'kestrel-api37b'
+            Assert-TestDevice -Serial emulator-5560 -Needs clean, benchmark
+            (Get-AcceptedTestAvd -Serial emulator-5560).Name | Should -BeExactly 'kestrel-api37b'
+        }
+
         It 'checks after a long step that the serial still names the same test AVD' {
             $before = Get-AcceptedTestAvd -Serial emulator-5554
             Assert-SameTestDevice -Serial emulator-5554 -Avd $before -Needs clean
@@ -1238,7 +1273,7 @@ Describe 'The emulator''s window and clipboard sharing' {
         foreach ($name in 'zoran', 'kestrel-api37-old', 'kestrel-release-test') {
             Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "$name`r`nOK" } }
 
-            Restart-KestrelEmulator -Serial 'emulator-5554' -Window $true | Should -Be 'emulator-5554 is not a test emulator (kestrel-api37, kestrel-api37b), so it was not closed'
+            Restart-KestrelEmulator -Serial 'emulator-5554' -Window $true | Should -Be 'emulator-5554 is not a test emulator (kestrel-api37, kestrel-api37b, kestrel-aw), so it was not closed'
         }
 
         Should -Invoke Invoke-TimedProcess -Times 3 -Exactly
@@ -1267,14 +1302,14 @@ Describe 'The settings of kestrel-api37''s config.ini' {
     }
 
     It 'sets each value in its own line, drops a second line of the key, adds the missing ones, and leaves a file that has them all as it is' {
-        $settings = Get-KestrelAvdSettings
+        $settings = Get-KestrelAvdSettings -Avd (Get-TestAvd -Name kestrel-api37)
         $lines = @('avd.ini.encoding=UTF-8', 'hw.cpu.ncore=4', 'hw.ramSize=2048', 'hw.cpu.ncore = 2', 'disk.dataPartition.size=6G')
 
         @(Set-AvdConfigLines -Lines $lines -Settings $settings) |
             Should -Be @('avd.ini.encoding=UTF-8', 'hw.cpu.ncore=6', 'hw.ramSize=4096', 'disk.dataPartition.size=6G', 'hw.keyboard=yes')
         $set = @('hw.keyboard=yes', 'x=1', 'hw.ramSize=4096', 'hw.cpu.ncore=6')
         @(Set-AvdConfigLines -Lines $set -Settings $settings) | Should -Be $set
-        (Get-KestrelAvdSettings -New)['disk.dataPartition.size'] | Should -BeExactly '16G'
+        (Get-KestrelAvdSettings -Avd (Get-TestAvd -Name kestrel-api37) -New)['disk.dataPartition.size'] | Should -BeExactly '16G'
     }
 }
 
@@ -1370,8 +1405,19 @@ Describe 'Starting a test AVD' {
         @($calls) | Should -Be @('process -avd kestrel-api37b -no-boot-anim -gpu swiftshader -port 5560 -no-snapshot-load -no-snapshot-save -no-window held=True', 'boot kestrel-api37b True')
     }
 
+    It 'starts the benchmark AVD kestrel-aw on its fixed port with its gRPC port, which no other AVD gets' {
+        Mock Find-EmulatorOnPort { $null }
+        Mock Start-EmulatorProcess { $calls.Add("process $($ArgumentList -join ' ')"); [System.Diagnostics.Process]::GetCurrentProcess() }
+        Mock Wait-TestAvdBooted { 'emulator-5570' }
+
+        Start-TestAvdProcess -StartLock ([pscustomobject]@{ AvdName = 'kestrel-aw'; Held = $true }) -Avd (Get-SharedTestAvd kestrel-aw) -Window $true -Gpu swiftshader |
+            Should -BeExactly 'emulator-5570'
+
+        @($calls) | Should -Be @('process -avd kestrel-aw -no-boot-anim -gpu swiftshader -port 5570 -grpc 8554 -no-snapshot-load -no-snapshot-save')
+    }
+
     It 'refuses an AVD that is no shared test AVD, before it reads anything' {
-        { Start-KestrelEmulator -AvdName zoran -Window $false } | Should -Throw 'zoran is not a test AVD that the scripts start; use one of: kestrel-api37, kestrel-api37b.'
+        { Start-KestrelEmulator -AvdName zoran -Window $false } | Should -Throw 'zoran is not a test AVD that the scripts start; use one of: kestrel-api37, kestrel-api37b, kestrel-aw.'
 
         Should -Invoke Find-EmulatorSerial -Times 0 -Exactly
     }
@@ -1464,7 +1510,7 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     It 'closes nothing, and does not sync, on an emulator whose console does not name kestrel-api37' {
         Mock Invoke-TimedProcess { $calls.Add("$($ArgumentList | Select-Object -Skip 2)"); [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "zoran`r`nOK" } }
 
-        Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly 'emulator-5554 is not a test emulator (kestrel-api37, kestrel-api37b), so it was not closed'
+        Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly 'emulator-5554 is not a test emulator (kestrel-api37, kestrel-api37b, kestrel-aw), so it was not closed'
 
         @($calls) | Should -BeExactly @('emu avd name')
     }

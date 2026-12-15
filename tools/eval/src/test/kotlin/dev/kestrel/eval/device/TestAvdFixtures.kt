@@ -9,5 +9,6 @@ import dev.kestrel.testavds.AvdRole
 object TestAvdFixtures {
     val OWNER = TestAvd("kestrel-api37", AvdRole.OWNER)
     val CLEAN = TestAvd("kestrel-api37b", AvdRole.CLEAN)
-    val ALL = listOf(OWNER, CLEAN)
+    val BENCHMARK = TestAvd("kestrel-aw", AvdRole.BENCHMARK, grpcPort = 8554)
+    val ALL = listOf(OWNER, CLEAN, BENCHMARK)
 }

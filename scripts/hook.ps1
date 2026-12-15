@@ -831,10 +831,11 @@ if ($PrintCall) {
 # -PrintCall above reaches no device, so it runs on every host; the hook's call does not.
 Use-KestrelToolchain
 # Each hook states what it needs: those that call a provider or change profiles or accounts run only on kestrel-api37
-# and the A71, the others on every test AVD (Get-HookNeeds).
-Assert-TestDevice -Serial $Serial -Needs (Get-HookNeeds -Command $Command -On $On -Live $Live.IsPresent)
+# and the A71, the others on every test AVD (Get-HookNeeds); every hook runs on the benchmark AVD kestrel-aw too, whose
+# Copilot profile Assert-OwnerDataCommand keeps as on kestrel-api37.
+Assert-TestDevice -Serial $Serial -Needs (Get-HookNeeds -Command $Command -On $On -Live $Live.IsPresent), 'benchmark'
 if ($Command -eq 'clipboard' -and $Clear -and $KestrelTestDevices[$Serial].Property -ne 'ro.boot.qemu.avd_name') { throw $clipboardClearRefused }
-# kestrel-api37 keeps Kestrel's Copilot profile, so provider-delete never runs there.
+# kestrel-api37 and kestrel-aw keep Kestrel's Copilot profile, so provider-delete never runs there.
 Assert-OwnerDataCommand -Serial $Serial -Command $Command
 # A clean AVD must hold no Google account and no Copilot profile before any hook acts there (Assert-CleanAvd), except the
 # clean guard's own reads, through which that check reads the AVD (Test-CleanGuardRead).

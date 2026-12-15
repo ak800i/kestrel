@@ -2,17 +2,27 @@
 # (scripts\lib\test-avds.json). Dot-source this file; scripts\lib\Kestrel.ps1 does.
 #
 # Each AVD has a role:
-#   owner  kestrel-api37, which holds the owner's own Google account and Kestrel's Copilot profile. A run that needs
-#          them (a live series, a check of the owner's data, the A71 sittings) runs only there.
-#   clean  an AVD that never holds a Google account or a Copilot profile: kestrel-api37b, kestrel-api37's twin for
-#          parallel work, and kestrel-release-test. No script signs anything in there, and the guards refuse a run on
-#          it while it holds either (Assert-CleanAvd in scripts\lib\DeviceGuard.ps1).
+#   owner      kestrel-api37, which holds the owner's own Google account and Kestrel's Copilot profile. A run that needs
+#              them (a live series, a check of the owner's data, the A71 sittings) runs only there.
+#   clean      an AVD that never holds a Google account or a Copilot profile: kestrel-api37b, kestrel-api37's twin for
+#              parallel work, and kestrel-release-test. No script signs anything in there, and the guards refuse a run on
+#              it while it holds either (Assert-CleanAvd in scripts\lib\DeviceGuard.ps1).
+#   benchmark  kestrel-aw, the one AVD that runs Google's AndroidWorld (plan 9B): a Pixel 6 on Android 13 with a Google
+#              APIs image, which AndroidWorld's setup roots, and the gRPC port of AndroidWorld's controller. It never holds
+#              the owner's Google account; it holds one Copilot profile, which the owner signs in once with his own
+#              hands and which no script removes (Assert-BenchmarkAvd). AndroidWorld wipes and seeds its apps and sets its
+#              clock back, so it runs nothing else, and AndroidWorld runs nowhere else.
 # A disposable AVD, kestrel-release-test, exists only while the script that makes it runs (scripts\upgrade-test.ps1, which
 # makes it and deletes it): no other script uses it, so Assert-TestDevice and :tools:eval refuse it, and
 # scripts\create-avd.ps1 does not make it.
-# A run states what it needs (Assert-TestDevice -Needs): 'owner' accepts only the owner's AVD, 'clean' any test AVD,
-# because a run that needs none of the owner's data runs on his AVD too. The phones are no AVDs, and -Needs leaves them
-# as they were. docs\testing.md ("The test AVDs") lists which suite needs what.
+# A run states what it needs (Assert-TestDevice -Needs): 'owner' accepts only the owner's AVD, 'clean' every test AVD but
+# the benchmark AVD, because a run that needs none of the owner's data runs on his AVD too, and 'benchmark' only the
+# benchmark AVD. A script that maintains every AVD, such as scripts\cold-boot.ps1, states more than one need and accepts an
+# AVD that serves any of them. The phones are no AVDs, and -Needs leaves them as they were. docs\testing.md ("The test
+# AVDs") lists which suite needs what.
+# Each AVD is made from the registry's system image and device profile with its hardware block, unless its entry names its
+# own image, profile or hardware keys (kestrel-aw), and the benchmark AVD has the gRPC port that the scripts' start gives
+# its emulator (-grpc).
 # Each AVD may have a fixed console port, so that its serial (emulator-<port>) does not depend on the order in which the
 # emulators start; scripts\start-emulator.ps1 starts it there. The scripts still check an AVD by its name ('emu avd name'
 # and ro.boot.qemu.avd_name), never by its serial alone. kestrel-api37 has none, as before: the emulator gives it the
@@ -24,9 +34,13 @@
 
 $TestAvdsFile = Join-Path $PSScriptRoot 'test-avds.json'
 $TestAvdRegistry = Get-Content -LiteralPath $TestAvdsFile -Raw | ConvertFrom-Json
-$TestAvdRoles = @('owner', 'clean')
+$TestAvdRoles = @('owner', 'clean', 'benchmark')
 # The emulator's console ports are the even numbers from 5554 to 5682, and its adb port is the next one.
 $EmulatorPortRange = @(5554, 5682)
+# The ports that a gRPC port of the emulator may have (an unprivileged TCP port).
+$EmulatorGrpcPortRange = @(1024, 65535)
+# The keys of the registry's hardware block, which an entry's own hardware may change.
+$TestAvdHardwareKeys = @('cpus', 'ramMB', 'keyboard', 'dataPartition', 'sdCard', 'audioInput')
 
 $EmulatorRepositoryUrl = 'https://dl.google.com/android/repository/'
 
@@ -134,15 +148,40 @@ function Install-KestrelEmulator([string]$SdkRoot, [string]$PreviousTo, [string]
     Assert-KestrelEmulatorRevision $properties
 }
 
+# The registry's hardware block merged with $Changes, an entry's own hardware keys, as an ordered table in the order of
+# $TestAvdHardwareKeys. Throws, naming the AVD $Name, for a key that is not one of $TestAvdHardwareKeys.
+function Merge-TestAvdHardware([string]$Name, $Changes) {
+    $values = @{}
+    foreach ($property in $TestAvdRegistry.hardware.PSObject.Properties) {
+        if ($property.Name -cnotin $TestAvdHardwareKeys) { throw "$TestAvdsFile has the hardware key '$($property.Name)', which is not one of: $($TestAvdHardwareKeys -join ', ')." }
+        $values[$property.Name] = $property.Value
+    }
+    if ($null -ne $Changes) {
+        foreach ($property in $Changes.PSObject.Properties) {
+            if ($property.Name -cnotin $TestAvdHardwareKeys) {
+                throw "The test AVD $Name changes the hardware key '$($property.Name)', which is not one of: $($TestAvdHardwareKeys -join ', ')."
+            }
+            $values[$property.Name] = $property.Value
+        }
+    }
+    $merged = [ordered]@{}
+    foreach ($key in $TestAvdHardwareKeys) { if ($values.ContainsKey($key)) { $merged[$key] = $values[$key] } }
+    $merged
+}
+
 # Checks the registry's entries ($Entries, as ConvertFrom-Json reads the file's 'avds') and returns them as objects with
-# Name, Role, Port ($null without a fixed port), Disposable and Locks (file names). Throws with the reason when an entry is
-# incomplete, a name, a port or a lock comes twice, a role is unknown, a port is not an emulator's console port, a lock
-# is not a plain file name, or the registry has not exactly one owner's AVD.
+# Name, Role, Port ($null without a fixed port), Disposable, Locks (file names), Image and Profile (the entry's own, or the
+# registry's), GrpcPort ($null without one) and Hardware (the registry's block with the entry's own keys over it, as an
+# ordered table). Throws with the reason when an entry is incomplete, a name, a port, a gRPC port or a lock comes twice, a
+# role is unknown, a port is not an emulator's console port, a gRPC port is not from 1024 to 65535, an entry that is not
+# the benchmark AVD has a gRPC port or the benchmark AVD has none, a hardware key is unknown, a lock is not a plain file
+# name, or the registry has not exactly one owner's AVD, more than one benchmark AVD, or a disposable one of either.
 function ConvertFrom-TestAvdEntries($Entries) {
     $avds = @(foreach ($entry in @($Entries)) {
             $name = "$($entry.name)"
             if ($name -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "The test AVD '$name' in $TestAvdsFile has no valid name." }
             if ("$($entry.role)" -cnotin $TestAvdRoles) { throw "The test AVD $name has the role '$($entry.role)', not one of: $($TestAvdRoles -join ', ')." }
+            $role = "$($entry.role)"
             $port = $null
             if ($null -ne $entry.port) {
                 $port = [int]$entry.port
@@ -150,22 +189,50 @@ function ConvertFrom-TestAvdEntries($Entries) {
                     throw "The test AVD $name has the port $port, which is not an emulator's console port (an even number from $($EmulatorPortRange[0]) to $($EmulatorPortRange[1]))."
                 }
             }
+            $grpcPort = $null
+            $grpcProperty = $entry.PSObject.Properties['grpcPort']
+            if ($grpcProperty -and $null -ne $grpcProperty.Value) {
+                $grpcPort = [int]$grpcProperty.Value
+                if ($grpcPort -lt $EmulatorGrpcPortRange[0] -or $grpcPort -gt $EmulatorGrpcPortRange[1]) {
+                    throw "The test AVD $name has the gRPC port $grpcPort, which is not a port from $($EmulatorGrpcPortRange[0]) to $($EmulatorGrpcPortRange[1])."
+                }
+                if ($role -cne 'benchmark') { throw "The test AVD $name has a gRPC port, which only the benchmark AVD has." }
+            } elseif ($role -ceq 'benchmark') {
+                throw "The benchmark AVD $name has no gRPC port, which AndroidWorld needs."
+            }
             $locks = @($entry.locks | Where-Object { $null -ne $_ } | ForEach-Object { "$_" })
             foreach ($lock in $locks) {
                 if ($lock -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*\.lock$') { throw "The test AVD $name has the lock '$lock', which is not a file name that ends with .lock." }
             }
             if ($entry.disposable -isnot [bool]) { throw "The test AVD $name does not say whether it is disposable (true or false)." }
-            [pscustomobject]@{ Name = $name; Role = "$($entry.role)"; Port = $port; Disposable = $entry.disposable; Locks = $locks }
+            $image = $entry.PSObject.Properties['image']
+            $deviceProfile = $entry.PSObject.Properties['profile']
+            $hardware = $entry.PSObject.Properties['hardware']
+            [pscustomobject]@{
+                Name = $name; Role = $role; Port = $port; Disposable = $entry.disposable; Locks = $locks
+                Image = $(if ($image -and $image.Value) { "$($image.Value)" } else { "$($TestAvdRegistry.image)" })
+                Profile = $(if ($deviceProfile -and $deviceProfile.Value) { "$($deviceProfile.Value)" } else { "$($TestAvdRegistry.profile)" })
+                GrpcPort = $grpcPort
+                Hardware = Merge-TestAvdHardware -Name $name -Changes $(if ($hardware) { $hardware.Value })
+            }
         })
     foreach ($field in 'Name', 'Port') {
         $twice = @($avds | Where-Object { $null -ne $_.$field } | Group-Object -Property $field -CaseSensitive | Where-Object { $_.Count -gt 1 })
         if ($twice) { throw "The test AVDs in $TestAvdsFile share the $($field.ToLowerInvariant()) $($twice[0].Name)." }
     }
+    $twice = @($avds | Where-Object { $null -ne $_.GrpcPort } | Group-Object -Property GrpcPort | Where-Object { $_.Count -gt 1 })
+    if ($twice) { throw "The test AVDs in $TestAvdsFile share the gRPC port $($twice[0].Name)." }
     $twice = @($avds | ForEach-Object { $_.Locks } | Group-Object | Where-Object { $_.Count -gt 1 })
     if ($twice) { throw "The test AVDs in $TestAvdsFile share the lock $($twice[0].Name)." }
     $owners = @($avds | Where-Object { $_.Role -ceq 'owner' })
     if ($owners.Count -ne 1) { throw "The test AVDs in $TestAvdsFile have $($owners.Count) owner's AVDs, not 1." }
     if ($owners[0].Disposable) { throw "The owner's AVD $($owners[0].Name) holds his data, so it cannot be disposable." }
+    # AndroidWorld's controller connects to one gRPC port of this computer, so two benchmark AVDs could not run at once.
+    $benchmarks = @($avds | Where-Object { $_.Role -ceq 'benchmark' })
+    if ($benchmarks.Count -gt 1) { throw "The test AVDs in $TestAvdsFile have $($benchmarks.Count) benchmark AVDs, not more than 1." }
+    foreach ($benchmark in $benchmarks) {
+        if ($benchmark.Disposable) { throw "The benchmark AVD $($benchmark.Name) holds the owner's Copilot profile and AndroidWorld's apps, so it cannot be disposable." }
+    }
     $avds
 }
 
@@ -193,9 +260,13 @@ function Get-SharedTestAvd([string]$Name) {
 # The owner's AVD, kestrel-api37: the one AVD that holds his Google account and Kestrel's Copilot profile.
 function Get-OwnerAvd { Get-TestAvds | Where-Object { $_.Role -ceq 'owner' } }
 
+# The benchmark AVD, kestrel-aw, on which alone AndroidWorld runs, or $null when the registry has none.
+function Get-BenchmarkAvd { Get-TestAvds | Where-Object { $_.Role -ceq 'benchmark' } | Select-Object -First 1 }
+
 # Whether an AVD of the role $Role may serve a run that needs $Needs: an owner's run only on the owner's AVD, a clean
-# run on any test AVD.
-function Test-AvdServesNeed([string]$Role, [ValidateSet('owner', 'clean')][string]$Needs) {
+# run on every test AVD but the benchmark AVD, and a benchmark run only on the benchmark AVD, which serves nothing else.
+function Test-AvdServesNeed([string]$Role, [ValidateSet('owner', 'clean', 'benchmark')][string]$Needs) {
+    if ($Role -ceq 'benchmark' -or $Needs -ceq 'benchmark') { return $Role -ceq $Needs }
     $Needs -ceq 'clean' -or $Role -ceq 'owner'
 }
 

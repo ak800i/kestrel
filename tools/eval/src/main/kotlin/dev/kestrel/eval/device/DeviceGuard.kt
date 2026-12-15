@@ -32,12 +32,17 @@ class Refusal(message: String) : Exception(message)
  * `emu avd name` both name the same one, and the Galaxy A71, by its serial and its model (design D3 of sub-project 6). A
  * command states what it [needs] of an AVD: [AvdRole.OWNER] accepts only kestrel-api37, which holds the owner's Google
  * account and Kestrel's Copilot profile, and refuses a clean AVD such as kestrel-api37b at once; [AvdRole.CLEAN] accepts
- * every test AVD. The Galaxy S23+ is the owner's daily phone: it is refused with its own message, and no option allows it.
+ * every test AVD but the benchmark AVD kestrel-aw, which runs only AndroidWorld; [AvdRole.BENCHMARK] accepts only
+ * kestrel-aw, and no phone; a command that serves several roles, such as `egress-setup`, states each of them. The Galaxy
+ * S23+ is the owner's daily phone: it is refused with its own message, and no option allows it.
  * Every other device is refused too. A busy emulator sometimes answers a query with nothing, so a refusal is checked twice
  * more, 2 s apart, as Assert-TestDevice does.
  */
 class DeviceGuard(private val avds: List<TestAvd>, private val clock: Clock = SystemClock) {
-    fun accept(adb: Adb, needs: AvdRole = AvdRole.OWNER): TestDevice {
+    fun accept(adb: Adb, needs: AvdRole = AvdRole.OWNER): TestDevice = accept(adb, setOf(needs))
+
+    fun accept(adb: Adb, needs: Set<AvdRole>): TestDevice {
+        require(needs.isNotEmpty()) { "A command needs at least one role" }
         var state = ""
         var model = ""
         var avd = ""
@@ -51,15 +56,10 @@ class DeviceGuard(private val avds: List<TestAvd>, private val clock: Clock = Sy
                 throw Refusal("Refusing ${adb.serial}: it is the owner's Galaxy S23+ ($model), which :tools:eval never uses.")
             }
             val testAvd = avds.firstOrNull { it.name == avd }?.takeIf { consoleName(adb) == it.name }
-            if (testAvd != null && !testAvd.role.serves(needs)) {
-                throw Refusal(
-                    "Refusing ${adb.serial} (${testAvd.name}): this command needs the owner's AVD ${owner().name}, which holds his Google account and Kestrel's " +
-                        "Copilot profile, and ${testAvd.name} is a clean AVD, which never holds them (docs/testing.md, the test AVDs).",
-                )
-            }
+            if (testAvd != null && needs.none { testAvd.role.serves(it) }) throw Refusal(refusal(adb.serial, testAvd, needs.first()))
             val kind = when {
                 testAvd != null -> DeviceKind.EMULATOR
-                adb.serial == A71_SERIAL && model.startsWith(A71_MODEL) -> DeviceKind.A71
+                needs.any { it != AvdRole.BENCHMARK } && adb.serial == A71_SERIAL && model.startsWith(A71_MODEL) -> DeviceKind.A71
                 else -> null
             }
             if (kind != null) {
@@ -69,11 +69,23 @@ class DeviceGuard(private val avds: List<TestAvd>, private val clock: Clock = Sy
             }
         }
         if (state != "device") throw Refusal("Device ${adb.serial} is not connected.")
-        val names = avds.filter { it.role.serves(needs) }.joinToString(", ") { it.name }
-        throw Refusal("Refusing ${adb.serial} (model '$model', AVD '$avd'). This command of :tools:eval runs only on the test AVDs $names and the Galaxy A71.")
+        val names = avds.filter { avd -> needs.any { avd.role.serves(it) } }.joinToString(", ") { it.name }
+        val uses = if (needs == setOf(AvdRole.BENCHMARK)) "the test AVD $names" else "the test AVDs $names and the Galaxy A71"
+        throw Refusal("Refusing ${adb.serial} (model '$model', AVD '$avd'). This command of :tools:eval runs only on $uses.")
+    }
+
+    /** Why the test AVD [avd] on [serial] does not serve what the command [needs], as Assert-TestDevice says it. */
+    private fun refusal(serial: String, avd: TestAvd, needs: AvdRole): String = when {
+        avd.role == AvdRole.BENCHMARK -> "Refusing $serial (${avd.name}): ${avd.name} runs only AndroidWorld (docs/testing.md, the test AVDs)."
+        needs == AvdRole.OWNER ->
+            "Refusing $serial (${avd.name}): this command needs the owner's AVD ${owner().name}, which holds his Google account and Kestrel's " +
+                "Copilot profile, and ${avd.name} is a clean AVD, which never holds them (docs/testing.md, the test AVDs)."
+        else -> "Refusing $serial (${avd.name}): this command needs the benchmark AVD ${benchmark().name}, which only AndroidWorld uses (docs/testing.md, the test AVDs)."
     }
 
     private fun owner(): TestAvd = avds.single { it.role == AvdRole.OWNER }
+
+    private fun benchmark(): TestAvd = avds.single { it.role == AvdRole.BENCHMARK }
 
     private fun answer(call: () -> ShellResult): String = try {
         call().out.trim()
