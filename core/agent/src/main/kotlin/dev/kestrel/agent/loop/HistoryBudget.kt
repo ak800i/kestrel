@@ -24,46 +24,39 @@ class HistoryBudget internal constructor(val tokens: Int, val ceiling: Int?, pri
     override fun toString(): String = "HistoryBudget(tokens=$tokens, ceiling=${ceiling ?: "none"}, fixed=$fixed, chosen=$chosen)"
 
     companion object {
-        private const val SHARE = 4
-        private const val MAX_BASE = 64_000
-        private const val UNKNOWN_WINDOW_BASE = 32_000
+        /** Automatic's budget for a model whose ceiling Kestrel does not know. */
+        const val UNKNOWN_WINDOW_BASE = 32_000
         private const val OLLAMA_WINDOW = 32_768
         private const val OLLAMA_SHARE = 0.9
 
         /**
          * The budget of a request to [model] whose fixed part (the tools, the system prompt, the context and the task
          * message) has [fixedTokens], or null when even the floor passes the ceiling, so that the model cannot hold the task.
-         * The base is a quarter of the window, at most [MAX_BASE], or [UNKNOWN_WINDOW_BASE] for an unknown window; for a
-         * [localOllama] model, whose `num_ctx` holds the request and the reply, the usable window is 90 % of the window, at
-         * most [OLLAMA_WINDOW], which is also its window when unknown. The owner's [chosen] number, null for Automatic,
-         * replaces that base; a model without a ceiling, whose real limits Kestrel cannot know, takes it only up to the base.
-         * The floor is the fixed part, two full observations and the reply; the ceiling is [ceiling]'s.
+         * The base is [automatic]'s, or the owner's [chosen] number when it is lower (null is Automatic), because Automatic
+         * is already as much as the model accepts. The floor is the fixed part, two full observations and the reply.
          */
         fun of(model: RoleModel, localOllama: Boolean, fixedTokens: Int, chosen: Int?): HistoryBudget? {
-            val window = model.contextWindow
-            val usable = usable(window, localOllama)
-            val ceiling = ceiling(window, model.promptLimit, localOllama)
-            val automatic = when {
-                localOllama -> usable!!
-                window == null -> UNKNOWN_WINDOW_BASE
-                else -> minOf(window / SHARE, MAX_BASE)
-            }
-            val base = when {
-                chosen == null -> automatic
-                ceiling == null -> minOf(chosen, automatic)
-                else -> chosen
-            }
+            val ceiling = ceiling(model.contextWindow, model.promptLimit, localOllama)
+            val automatic = automatic(model.contextWindow, model.promptLimit, localOllama)
+            val base = chosen?.let { minOf(it, automatic) } ?: automatic
             val floor = fixedTokens + 2 * ObservationBuilder.TOKEN_CAP + Conversation.MAX_OUTPUT_TOKENS
             if (ceiling != null && floor > ceiling) return null
             return HistoryBudget(minOf(maxOf(base, floor), ceiling ?: Int.MAX_VALUE), ceiling, fixedTokens, chosen = chosen != null)
         }
 
         /**
+         * Automatic's budget before the floor (plan 9A, decision 1, as the owner amended it on 15 December: capability over
+         * cost): the model's [ceiling], as much as it accepts, or [UNKNOWN_WINDOW_BASE] when Kestrel knows no ceiling. A
+         * [localOllama] model always has a ceiling, its `num_ctx` rule. The profile's page takes its maximum from it, so
+         * that a chosen number can only be lower.
+         */
+        fun automatic(window: Int?, promptLimit: Int?, localOllama: Boolean): Int =
+            ceiling(window, promptLimit, localOllama) ?: UNKNOWN_WINDOW_BASE
+
+        /**
          * The ceiling of a request to a model whose window is [window] and whose provider lets a request hold at most
          * [promptLimit] tokens, each null when not reported: the usable window less the reply, and never more than the
-         * prompt limit, which the provider enforces apart from the window; or null when Kestrel knows neither. The
-         * profile's page takes its maximum from it too (spec 10.6), so that it never accepts a number that the agent cuts
-         * for every model of the profile.
+         * prompt limit, which the provider enforces apart from the window; or null when Kestrel knows neither.
          */
         fun ceiling(window: Int?, promptLimit: Int?, localOllama: Boolean): Int? {
             val room = usable(window, localOllama)?.let { it - Conversation.MAX_OUTPUT_TOKENS }

@@ -16,7 +16,7 @@ class HistoryBudgetFieldTest {
             listOf(
                 "Lightweight model's window: 128,000 tokens.",
                 "Versatile model's window: 1,000,000 tokens.",
-                "A larger history lets Kestrel remember more of a long task, but every step costs more.",
+                "Automatic keeps as much of a long task as the model accepts. A chosen number can only be lower: each step costs less, but Kestrel remembers less of a long task.",
             ),
             HistoryBudgetField.lines(windows),
         )
@@ -42,31 +42,32 @@ class HistoryBudgetFieldTest {
         assertEquals(4, saved.size)
     }
 
-    // Behaviour 7, a model without a reported window: with neither window the page accepts up to 1,000,000; with one, the
-    // other's window less the reply; either way it says that a chosen number applies in full only where a window is reported.
+    // Behaviour 7, a model without a reported window: with neither window the page accepts up to Automatic's 32,000 tokens,
+    // because a chosen number can only be lower than Automatic; with one, the other's window less the reply; either way it
+    // says that a larger number applies only where a window is reported.
     @Test
     fun aModelWithoutAReportedWindowIsUnknownAndThePageSaysWhereTheNumberApplies() = runTest {
-        val note = "A chosen number applies in full only to a model that reports its window; for a model that reports none, Kestrel keeps to Automatic's budget."
+        val note = "A model that reports no window keeps to Automatic's 32,000 tokens, so a larger number applies only to a model that reports its window."
         val neither = ModelWindows(lightweight = ModelWindow(null), versatile = ModelWindow(null), localOllama = false)
         assertEquals(
             listOf(
                 "Lightweight model's window: unknown.",
                 "Versatile model's window: unknown.",
-                "A larger history lets Kestrel remember more of a long task, but every step costs more.",
+                "Automatic keeps as much of a long task as the model accepts. A chosen number can only be lower: each step costs less, but Kestrel remembers less of a long task.",
                 note,
             ),
             HistoryBudgetField.lines(neither),
         )
         val saved = mutableListOf<HistoryBudgetChoice>()
 
-        assertNull(HistoryBudgetField.save(automatic = false, "1,000,000", neither, saved::add))
-        assertEquals("Type a number of tokens from 16,000 to 1,000,000.", HistoryBudgetField.save(automatic = false, "1,000,001", neither, saved::add))
+        assertNull(HistoryBudgetField.save(automatic = false, "32,000", neither, saved::add))
+        assertEquals("Type a number of tokens from 16,000 to 32,000.", HistoryBudgetField.save(automatic = false, "32,001", neither, saved::add))
         val one = ModelWindows(lightweight = ModelWindow(200_000), versatile = ModelWindow(null), localOllama = false)
         assertEquals(note, HistoryBudgetField.lines(one).last())
         assertNull(HistoryBudgetField.save(automatic = false, "195,904", one, saved::add))
         assertEquals("Type a number of tokens from 16,000 to 195,904.", HistoryBudgetField.save(automatic = false, "195,905", one, saved::add))
 
-        assertEquals(listOf(HistoryBudgetChoice.Tokens(1_000_000), HistoryBudgetChoice.Tokens(195_904)), saved)
+        assertEquals(listOf(HistoryBudgetChoice.Tokens(32_000), HistoryBudgetChoice.Tokens(195_904)), saved)
     }
 
     // Plan 9A, decision 1: a model whose provider reports the most that a request may hold (Copilot's max_prompt_tokens)
@@ -79,7 +80,7 @@ class HistoryBudgetFieldTest {
             listOf(
                 "Lightweight model's window: 400,000 tokens; a request may hold up to 272,000 tokens.",
                 "Versatile model's window: 200,000 tokens.",
-                "A larger history lets Kestrel remember more of a long task, but every step costs more.",
+                "Automatic keeps as much of a long task as the model accepts. A chosen number can only be lower: each step costs less, but Kestrel remembers less of a long task.",
             ),
             HistoryBudgetField.lines(copilot),
         )
@@ -105,7 +106,7 @@ class HistoryBudgetFieldTest {
             listOf(
                 "Lightweight model's window: 8,192 tokens.",
                 "Versatile model's window: 128,000 tokens.",
-                "A larger history lets Kestrel remember more of a long task, but every step costs more.",
+                "Automatic keeps as much of a long task as the model accepts. A chosen number can only be lower: each step costs less, but Kestrel remembers less of a long task.",
                 "On a local Ollama server, a chosen number applies in full only up to 3,276 tokens for the lightweight model and 25,395 for the versatile model.",
             ),
             HistoryBudgetField.lines(large),
