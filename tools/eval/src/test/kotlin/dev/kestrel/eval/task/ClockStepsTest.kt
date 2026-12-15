@@ -868,6 +868,10 @@ class ClockStepsTest {
         assertEquals(AlarmDays.Weekly(DayOfWeek.entries.toSet()), rings("Alarm Every day 7:00 AM Alarm is currently enabled."))
         // A label that names a day is no schedule: only the words after it are.
         assertEquals(AlarmDays.Today, rings("Alarm Wednesday. Today 1:30 PM Alarm is currently enabled."))
+        // Clock's own one-time date, which its editor sets, says "Scheduled for" today or tomorrow; another date is unknown.
+        assertEquals(AlarmDays.Tomorrow, rings("Alarm Kestrel meeting D reminder. Scheduled for tomorrow 3:55 PM Alarm is currently enabled."))
+        assertEquals(AlarmDays.Today, rings("Alarm Scheduled for today 3:55 PM Alarm is currently enabled."))
+        assertNull(rings("Alarm maple heron. Scheduled for Wed, Dec 23 3:55 PM Alarm is currently enabled."))
         // A schedule that the read does not know is unknown, never a day.
         assertNull(rings("Alarm maple heron. Someday 1:30 PM Alarm is currently enabled."))
 

@@ -50,6 +50,7 @@ object SystemPrompt {
         - When the owner names the app that should show a link, give it as open_deep_link's app: for "show Kalemegdan on Google Maps", open geo:0,0?q=Kalemegdan with the app Google Maps.
         - Prefer a data tool to reading the same thing off the screen.
         - Add or delete a contact only with add_contact and delete_contact, never on a contacts app's screen.
+        - Create an alarm or a timer only with set_alarm and set_timer, never on a clock app's screen.
         - Swipe left or right only on a pager, a carousel or a list that moves sideways, never on a row of a list.
         - Move a slider with set_slider to the percent that the owner asked for, never by swiping it; Kestrel reads its value back.
         - ask_user asks the owner a question that only he can answer; say tells him something. Keep both short, because he hears or reads them.

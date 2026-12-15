@@ -34,14 +34,23 @@ internal sealed interface AlarmDays {
     companion object {
         private val WEEK = DayOfWeek.entries.toSet()
         private val RANGE = Regex("""^(\p{L}+)\s*(?:to|[\u2013-])\s*(\p{L}+)$""", RegexOption.IGNORE_CASE)
+        private val SCHEDULED = Regex("""^Scheduled for (.+)$""", RegexOption.IGNORE_CASE)
 
         /**
          * The schedule of a card, as Google Clock writes it between the label and the time: "Today", "Tomorrow", "Every
          * day", "Weekdays", "Weekends", a range ("Monday to Friday", "Mon-Fri") or a list of days ("Sunday, Saturday",
-         * "Mon, Tue, Wed"). Null for any other text.
+         * "Mon, Tue, Wed"), or the one-time date that its editor sets, "Scheduled for today" or "Scheduled for tomorrow".
+         * Null for any other text, also for a scheduled date further away.
          */
         fun parse(text: String): AlarmDays? {
             val words = text.trim()
+            SCHEDULED.matchEntire(words)?.let { scheduled ->
+                return when (scheduled.groupValues[1].lowercase(Locale.ROOT)) {
+                    "today" -> Today
+                    "tomorrow" -> Tomorrow
+                    else -> null
+                }
+            }
             when (words.lowercase(Locale.ROOT)) {
                 "today" -> return Today
                 "tomorrow" -> return Tomorrow
