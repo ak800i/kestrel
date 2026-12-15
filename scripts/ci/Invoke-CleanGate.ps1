@@ -264,7 +264,7 @@ $devices = @(& $adb devices)
 if ($LASTEXITCODE -ne 0 -or @($devices | Where-Object { $_.Trim() -and $_ -notmatch '^List of devices attached\s*$' }).Count) { throw 'The runner must start with no attached devices.' }
 if (Test-Path (Join-Path (Get-AvdHome) "$($avd.Name).avd")) { throw 'The runner already has the clean AVD; refusing to reuse its data.' }
 New-Item -ItemType Directory -Force -Path (Get-AvdHome) | Out-Null
-$locks = Join-Path $root '.superpowers/sdd'
+$locks = Get-LockFolder
 if (-not (Enter-AvdLock $avd.Name $locks "Actions $env:GITHUB_RUN_ID")) { throw 'The clean twin is locked.' }
 $gradleLock = Join-Path $locks 'gradle.lock'
 $held = $false

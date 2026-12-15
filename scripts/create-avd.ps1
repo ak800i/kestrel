@@ -72,5 +72,5 @@ $avds = & (Join-Path $env:ANDROID_HOME "emulator/$(Get-HostProgramName emulator)
 Write-Host "AVDs: $($avds -join ', ')"
 if ($avds -notcontains $name) { throw "$name is missing from the AVD list" }
 if ((Get-SharedTestAvd -Name $name).Role -ceq 'clean') {
-    Initialize-CleanAvdApps -AvdName $name -LockFolder (Join-Path (Get-RepositoryRoot) '.superpowers/sdd') -LockHeld:$LockHeld
+    Initialize-CleanAvdApps -AvdName $name -LockFolder (Get-LockFolder) -LockHeld:$LockHeld
 }

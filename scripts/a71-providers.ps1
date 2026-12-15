@@ -71,6 +71,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
+. "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 . "$PSScriptRoot\lib\Oracle.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
@@ -152,8 +153,9 @@ $stayOn = [ordered]@{}
 # here, before any command reaches a device. Only Unlock-TestPhone and Send-TestPin read the PIN, when they type it.
 $pinConfig = if ($DryRun) { $null } else { Join-Path $owner 'a71-config.json' }
 if ($pinConfig) { Send-TestPin -ConfigPath $pinConfig -CheckOnly }
-# kestrel-api37's lock (Enter-AvdLock in scripts\lib\Session.ps1), in the main worktree's .superpowers\sdd.
-$lockFolder = Join-Path $PSScriptRoot '..\.superpowers\sdd'
+# kestrel-api37's lock (Enter-AvdLock in scripts\lib\Session.ps1), in the main worktree's .superpowers\sdd (Get-LockFolder);
+# a dry run runs inside the controller's lock and never touches it.
+$lockFolder = if ($DryRun) { $null } else { Get-LockFolder }
 $lockAvd = (Get-OwnerAvd).Name
 $lockTaken = $false
 

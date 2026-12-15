@@ -103,7 +103,7 @@ The clean twin uses Etar for `APP_CALENDAR`. Shared PC/host provisioning in `cre
 
 Two test AVDs let device work run side by side (the owner's decision of 2026-12-06). The scripts and `:tools:eval` know them from one registry, `scripts\lib\test-avds.json` (read by `scripts\lib\TestAvds.ps1` and by `TestAvds` in `tools\eval`):
 
-| AVD | Role | Console port and serial | Lock in `.superpowers\sdd` |
+| AVD | Role | Console port and serial | Lock in the main worktree's `.superpowers\sdd` (`Get-LockFolder` in `scripts\lib\Repository.ps1`, also from a linked worktree) |
 | --- | --- | --- | --- |
 | `kestrel-api37` | owner: holds the owner's Google account and Kestrel's Copilot profile | the first free one from 5554, usually `emulator-5554` | `emulator-kestrel-api37.lock`, with its old name `emulator.lock` |
 | `kestrel-api37b` | clean: never holds a Google account or a Copilot profile | fixed: 5560, `emulator-5560` | `emulator-kestrel-api37b.lock` |
