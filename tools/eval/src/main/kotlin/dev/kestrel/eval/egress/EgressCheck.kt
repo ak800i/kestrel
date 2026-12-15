@@ -42,9 +42,13 @@ data class EgressResult(val connections: List<Connection>, val failures: List<St
  * of Kestrel's UID or of none, which Kestrel's own code sent past the resolver, is judged by the names that it asks for,
  * because a name carries data to its domain's name server even when no connection follows: each name must be allowed,
  * and a query that the check cannot read fails. The resolver's own queries, under its UID, stay exempt.
+ *
+ * On the benchmark AVD (plan 9B, decision 6), other apps run beside Kestrel, so [otherDestinations] judges their
+ * connections instead of failing every packet of another UID: each must go to an address or a name on the benchmark's
+ * allowlist, and a record of theirs that the check cannot read fails, with the UID and the destination.
  */
 object EgressCheck {
-    fun judge(packets: List<Packet>, uid: Int, hosts: List<String>, modelHosts: List<String>): EgressResult {
+    fun judge(packets: List<Packet>, uid: Int, hosts: List<String>, modelHosts: List<String>, otherDestinations: List<String>? = null): EgressResult {
         val patterns = hosts + modelHosts
         val readable = packets.filter { it.problem == null }
         val dns = readable.filter { dnsOfPcapdroid(it) }
@@ -61,18 +65,21 @@ object EgressCheck {
         val exempt = (dns + probes).toHashSet()
         val rest = packets.filter { it !in exempt }
         val failures = mutableListOf<String>()
-        for ((other, count) in rest.filter { it.uid != null && it.uid != uid }.groupingBy { it.uid }.eachCount()) failures.add("$count packet(s) of UID $other, not Kestrel's")
+        val others = rest.filter { it.uid != null && it.uid != uid }
+        if (otherDestinations == null) {
+            for ((other, count) in others.groupingBy { it.uid }.eachCount()) failures.add("$count packet(s) of UID $other, not Kestrel's")
+        } else {
+            for ((other, list) in others.groupBy { it.uid }.toSortedMap(compareBy { it })) {
+                for ((problem, count) in list.filter { it.problem != null }.groupingBy { it.problem }.eachCount()) failures.add("UID $other: $count record(s) that the check cannot judge: $problem")
+                for (connection in connections(list.filter { it.problem == null }, names, otherDestinations)) {
+                    val allowedDestination = allowed(connection.remote, otherDestinations) || connection.name?.let { allowed(it, otherDestinations) } == true
+                    if (!allowedDestination) failures.add("UID $other to ${connection.host} (${connection.remote}) port ${connection.port}, which is not on the benchmark's allowlist")
+                }
+            }
+        }
         val kestrels = rest.filter { it.uid == null || it.uid == uid }
         for ((problem, count) in kestrels.filter { it.problem != null }.groupingBy { it.problem }.eachCount()) failures.add("$count record(s) that the check cannot judge: $problem")
-        val flows = LinkedHashMap<String, MutableList<Packet>>()
-        for (packet in kestrels.filter { it.problem == null }) flows.getOrPut(key(packet)) { mutableListOf() }.add(packet)
-        val connections = flows.values.map { flow ->
-            val first = flow.first()
-            val hello = flow.filter { it.protocol == PcapReader.TCP && it.source == first.source }.firstNotNullOfOrNull { Names.sni(it.payload) }
-            val answered = names[first.destination].orEmpty()
-            val name = hello ?: answered.firstOrNull { !allowed(it, patterns) } ?: answered.firstOrNull()
-            Connection(if (first.protocol == PcapReader.TCP) "tcp" else "udp", first.destination, first.destinationPort, name, flow.size, flow.sumOf { it.size.toLong() })
-        }
+        val connections = connections(kestrels.filter { it.problem == null }, names, patterns)
         for (connection in connections) {
             val name = connection.name
             when {
@@ -83,6 +90,19 @@ object EgressCheck {
         for (name in asked.keys.filter { !allowed(it, patterns) }) failures.add("a DNS query of Kestrel's for $name, which is not on the allowlist")
         if (unread > 0) failures.add("$unread DNS ${if (unread == 1) "query" else "queries"} of Kestrel's that the check cannot read")
         return EgressResult(connections, failures, asked)
+    }
+
+    /** [packets]' connections, each named by its ClientHello or else by the DNS [names] of its remote address. */
+    private fun connections(packets: List<Packet>, names: Map<String, Set<String>>, patterns: List<String>): List<Connection> {
+        val flows = LinkedHashMap<String, MutableList<Packet>>()
+        for (packet in packets) flows.getOrPut(key(packet)) { mutableListOf() }.add(packet)
+        return flows.values.map { flow ->
+            val first = flow.first()
+            val hello = flow.filter { it.protocol == PcapReader.TCP && it.source == first.source }.firstNotNullOfOrNull { Names.sni(it.payload) }
+            val answered = names[first.destination].orEmpty()
+            val name = hello ?: answered.firstOrNull { !allowed(it, patterns) } ?: answered.firstOrNull()
+            Connection(if (first.protocol == PcapReader.TCP) "tcp" else "udp", first.destination, first.destinationPort, name, flow.size, flow.sumOf { it.size.toLong() })
+        }
     }
 
     /** Whether [name] is one of [patterns], or lies below the domain of a pattern `*.domain`. */

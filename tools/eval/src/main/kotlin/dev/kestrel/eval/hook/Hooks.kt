@@ -36,6 +36,33 @@ class Hooks(
             Extra.Flag("learning", true).takeIf { learning },
         )
 
+    /**
+     * benchmark-attest (plan 9B, decision 6 and R2-4): the host's attestation of kestrel-aw for [session] (`new` for an open)
+     * and [bound] (`open`, `reopen` or an attempt's id), with the [bootId] and the [uptimeMillis] that the check read in the
+     * same check. It acts: Kestrel keeps the attestation for one use.
+     */
+    fun benchmarkAttest(session: String, bound: String, bootId: String, uptimeMillis: Long): HookAnswer =
+        act(
+            "benchmark-attest", Extra.Text("session", session), Extra.Text("bound", bound), Extra.Text("bootId", bootId),
+            Extra.LongNumber("uptimeMs", uptimeMillis), Extra.Text("result", "pass"),
+        )
+
+    /**
+     * customization-eval do=reopen (plan 9B, decision 7): reconnects to the benchmark session [session] after a restart of
+     * Kestrel's process, with the checks of its open and the attestation of the reopen; `reopened=yes` and its stored
+     * `overrides=`. It acts once.
+     */
+    fun benchmarkReopen(session: String): HookAnswer = act("customization-eval", Extra.Text("do", "reopen"), Extra.Text("session", session))
+
+    /** benchmark-attempt (plan 9B, R2-1): `accepted tag=<t>` or `not-accepted commands-since=<n>`, from the session's own record. */
+    fun benchmarkAttempt(session: String, attempt: String): HookAnswer = read("benchmark-attempt", Extra.Text("session", session), Extra.Text("attempt", attempt))
+
+    /** benchmark-fence (plan 9B, R3-2): records [attempt] as fenced; `fenced=<id>`. Fencing twice is fencing once, so a lost answer is asked again. */
+    fun benchmarkFence(session: String, attempt: String): HookAnswer = read("benchmark-fence", Extra.Text("session", session), Extra.Text("attempt", attempt))
+
+    /** benchmark-quiesce (plan 9B, R3-2): `quiet=yes|no run= queued= pendingActions= openQuestion= uptimeMs=`. */
+    fun benchmarkQuiesce(session: String, attempt: String): HookAnswer = read("benchmark-quiesce", Extra.Text("session", session), Extra.Text("attempt", attempt))
+
     /** conversation-control do=decisions-check (plan 8C): each decided call of the hooks' latest conversation, by fixed words. */
     fun decisionsCheck(): HookAnswer = read("conversation-control", Extra.Text("do", "decisions-check"))
 

@@ -4,7 +4,7 @@ import dev.kestrel.eval.device.Deadline
 import dev.kestrel.eval.device.Device
 import kotlin.time.Duration.Companion.seconds
 
-/** An argument of a hook: one of `content call`'s typed extras, a text (`s`), a number (`i`) or a flag (`b`). */
+/** An argument of a hook: one of `content call`'s typed extras, a text (`s`), a number (`i`), a long number (`l`) or a flag (`b`). */
 sealed interface Extra {
     val name: String
 
@@ -27,6 +27,11 @@ sealed interface Extra {
 
     data class Number(override val name: String, val value: Int) : Extra {
         override val type: String get() = "i"
+        override val text: String get() = value.toString()
+    }
+
+    data class LongNumber(override val name: String, val value: Long) : Extra {
+        override val type: String get() = "l"
         override val text: String get() = value.toString()
     }
 

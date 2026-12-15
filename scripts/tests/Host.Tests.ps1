@@ -143,12 +143,13 @@ Describe 'The JDK of the scripts' {
         }
         $functions = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../lib') -Filter '*.ps1' -File | ForEach-Object { & $parse $_.FullName -Library })
         $scripts = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..') -Filter '*.ps1' -File | ForEach-Object { & $parse $_.FullName })
-        # The library's functions that run a Java tool, themselves or through another one, but the JDK's own functions.
+        # The library's functions that run a Java tool, themselves or through another one, but the JDK's own functions and
+        # those that set the JDK themselves before they run one (Get-EvalToolCommand).
         $running = @{}
         do {
             $grew = $false
             foreach ($function in $functions) {
-                if ($running.ContainsKey($function.Name) -or $function.Name -in 'Get-KestrelJdk', 'Use-KestrelJdk') { continue }
+                if ($running.ContainsKey($function.Name) -or $function.Name -in 'Get-KestrelJdk', 'Use-KestrelJdk' -or $function.Calls -contains 'Use-KestrelJdk') { continue }
                 if ($function.Code -match $javaTool -or @($function.Calls | Where-Object { $running.ContainsKey($_) }).Count) {
                     $running[$function.Name] = $true
                     $grew = $true

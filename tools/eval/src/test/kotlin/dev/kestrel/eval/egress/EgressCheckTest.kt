@@ -67,6 +67,28 @@ class EgressCheckTest {
     }
 
     @Test
+    fun onTheBenchmarkAvdOtherUidsPassToTheBenchmarksAllowlistAndFailElsewhereWithTheirUidAndDestination() {
+        val google = 10150
+        fun capture(otherHost: String, otherAddress: String, kestrelHost: String) = PcapReader.read(
+            PcapBuilder().apply {
+                tcp("10.215.173.1", 40001, "140.82.112.3", 443, PcapBuilder.clientHello(kestrelHost), kestrel)
+                tcp("10.215.173.1", 40002, otherAddress, 443, PcapBuilder.clientHello(otherHost), google)
+                tcp("10.215.173.1", 40003, "10.0.2.2", 8554, byteArrayOf(5), 1000)
+            }.bytes(),
+        )
+        val benchmark = listOf("10.0.2.2", "*.googleapis.com")
+        fun judge(packets: List<Packet>) = EgressCheck.judge(packets, kestrel, listOf("api.githubcopilot.com"), emptyList(), benchmark)
+
+        val allowed = judge(capture("play.googleapis.com", "142.250.1.1", "api.githubcopilot.com"))
+        val other = judge(capture("tracker.example.net", "203.0.113.9", "api.githubcopilot.com"))
+        val kestrels = judge(capture("play.googleapis.com", "142.250.1.1", "example.org"))
+
+        assertTrue(allowed.failures.toString(), allowed.passed)
+        assertEquals(listOf("UID $google to tracker.example.net (203.0.113.9) port 443, which is not on the benchmark's allowlist"), other.failures)
+        assertEquals(listOf("example.org is not on the allowlist"), kestrels.failures)
+    }
+
+    @Test
     fun aConnectionWithoutANameOrOutsideTheAllowlistAndAnotherUidFail() {
         val packets = PcapReader.read(
             PcapBuilder().apply {

@@ -87,6 +87,38 @@ sealed interface Command {
 
     data class EgressSetup(val device: String) : Command
 
+    /**
+     * `androidworld <action> --device <s>` (plan 9B): [action] is one of [ACTIONS]; `device-check` takes `--attest` with the
+     * operation that it attests and `--session` with its session, `new` by default; `egress-check` takes the trial's folder
+     * with `--trial`, `attempt-state` the trial and `--attempt`, and `quiesce` both and `--bridge-job`, the bridge's root
+     * process.
+     */
+    data class AndroidWorld(
+        val action: String,
+        val device: String,
+        val attest: String? = null,
+        val session: String? = null,
+        val trial: String? = null,
+        val attempt: String? = null,
+        val bridgeJob: Long? = null,
+    ) : Command {
+        companion object {
+            const val DEVICE_CHECK = "device-check"
+            const val EGRESS_CHECK = "egress-check"
+            const val ATTEMPT_STATE = "attempt-state"
+            const val QUIESCE = "quiesce"
+            val ACTIONS = setOf(DEVICE_CHECK, EGRESS_CHECK, ATTEMPT_STATE, QUIESCE)
+
+            /** The options that each action takes besides `--device`, and of them the ones that it needs. */
+            val OPTIONS = mapOf(
+                DEVICE_CHECK to (setOf("--attest", "--session") to emptySet()),
+                EGRESS_CHECK to (setOf("--trial") to setOf("--trial")),
+                ATTEMPT_STATE to (setOf("--trial", "--attempt") to setOf("--trial", "--attempt")),
+                QUIESCE to (setOf("--trial", "--attempt", "--bridge-job") to setOf("--trial", "--attempt")),
+            )
+        }
+    }
+
     /** The "Ask Kestrel?" offer's counts by week on kestrel-api37 (spec 22.7.4; plan 8I, Task 6), from [since] on, or all when null. */
     data class Offers(val device: String, val since: Instant? = null) : Command
 
@@ -119,11 +151,14 @@ object Arguments {
     /** The commands whose first arguments are series of results folders. */
     private val SERIES = setOf("compare", "savings")
 
+    /** The commands whose first argument is their action. */
+    private val ACTIONS = mapOf("androidworld" to Command.AndroidWorld.ACTIONS)
+
     /** The options that may be given more than once, each time with a value. */
     private val REPEATED = setOf("--series", "--into")
     private val VALUES = setOf(
         "--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations", "--credit-budget", "--since",
-        "--offers", "--accept-builds", "--from",
+        "--offers", "--accept-builds", "--from", "--attest", "--session", "--trial", "--attempt", "--bridge-job",
     ) + REPEATED
     private val ALLOWED = mapOf(
         "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations"),
@@ -141,6 +176,7 @@ object Arguments {
         "offers" to setOf("--device", "--since"),
         "results" to setOf("--series", "--offers", "--accept-builds", "--into", "--from"),
         "list" to setOf("--device"),
+        "androidworld" to setOf("--device", "--attest", "--session", "--trial", "--attempt", "--bridge-job"),
     )
 
     fun parse(args: List<String>): Command {
@@ -151,6 +187,9 @@ object Arguments {
         val folders = mutableListOf<String>()
         var at = 1
         if (name in SERIES) while (at < args.size && !args[at].startsWith("--")) folders.add(args[at++])
+        val action = ACTIONS[name]?.let { actions ->
+            args.getOrNull(at++)?.takeIf { it in actions } ?: throw UsageError("$name takes one of ${actions.joinToString(", ")} first.")
+        }
         while (at < args.size) {
             val option = args[at++]
             if (option !in allowed) throw UsageError("$name takes no option $option.")
@@ -226,6 +265,15 @@ object Arguments {
             }
             "learning" -> Command.Learning(device())
             "egress-setup" -> Command.EgressSetup(device())
+            "androidworld" -> {
+                val attest = options["--attest"]
+                if (options["--session"] != null && attest == null) throw UsageError("--session names the session of an attestation: give --attest.")
+                val (takes, needs) = Command.AndroidWorld.OPTIONS.getValue(action!!)
+                options.keys.firstOrNull { it != "--device" && it !in takes }?.let { throw UsageError("androidworld $action takes no $it.") }
+                needs.firstOrNull { it !in options }?.let { throw UsageError("androidworld $action needs $it.") }
+                val job = options["--bridge-job"]?.let { it.toLongOrNull() ?: throw UsageError("--bridge-job takes the bridge's process ID, not $it.") }
+                Command.AndroidWorld(action, device(), attest, options["--session"], options["--trial"], options["--attempt"], job)
+            }
             "offers" -> Command.Offers(device(), options["--since"]?.let(::instant))
             "results" -> results(options, lists["--series"].orEmpty(), lists["--into"].orEmpty())
             else -> Command.ListTasks(options["--device"])

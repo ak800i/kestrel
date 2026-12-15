@@ -232,6 +232,28 @@ class CommandsTest {
         assertThrows(UsageError::class.java) { Arguments.parse(listOf("learning", "--device", "emulator-5554", "--live")) }
     }
 
+    // Plan 9B: androidworld's device check attests an operation, and its egress check judges a trial's folder.
+    @Test
+    fun androidworldTakesItsActionsOptions() {
+        assertEquals(
+            Command.AndroidWorld("device-check", "emulator-5570", attest = "open"),
+            Arguments.parse(listOf("androidworld", "device-check", "--device", "emulator-5570", "--attest", "open")),
+        )
+        assertEquals(
+            Command.AndroidWorld("egress-check", "emulator-5570", trial = "build/aw/t1"),
+            Arguments.parse(listOf("androidworld", "egress-check", "--device", "emulator-5570", "--trial", "build/aw/t1")),
+        )
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "egress-check", "--device", "emulator-5570")) }
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "device-check", "--device", "emulator-5570", "--trial", "t")) }
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "egress-check", "--device", "emulator-5570", "--trial", "t", "--attest", "open")) }
+        assertEquals(
+            Command.AndroidWorld("quiesce", "emulator-5570", trial = "t", attempt = "a-1", bridgeJob = 4242L),
+            Arguments.parse(listOf("androidworld", "quiesce", "--device", "emulator-5570", "--trial", "t", "--attempt", "a-1", "--bridge-job", "4242")),
+        )
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "attempt-state", "--device", "emulator-5570", "--trial", "t")) }
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "quiesce", "--device", "emulator-5570", "--trial", "t", "--attempt", "a", "--bridge-job", "x")) }
+    }
+
     @Test
     fun recordBaselineIsRefusedBeforeAnyRunWhenKestrelsBuildIsNotHeadsKestrel() {
         val older = "b".repeat(40)

@@ -57,91 +57,16 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 . "$PSScriptRoot\lib\FileTime.ps1"
+. "$PSScriptRoot\lib\EvalTool.ps1"
 
 # The serial that the arguments give with --device, which every command that uses a device takes; $null without one.
 function Get-EvalDevice([string[]]$Arguments) {
     $at = [array]::IndexOf($Arguments, '--device')
     if ($at -ge 0 -and $at + 1 -lt $Arguments.Count) { $Arguments[$at + 1] } else { $null }
 }
-# The files in $Folder and below it, without the output folders of the Gradle builds and projects there: a folder named
-# build, .gradle or .kotlin is left out only beside a build.gradle.kts or settings.gradle.kts, so that this holds for
-# every build under build-logic (convention, repositories and any later one), while a package folder named "build" in
-# the sources (dev\kestrel\build) stays.
-function Get-SourceFile([string]$Folder) {
-    $project = (Test-Path -LiteralPath (Join-Path $Folder 'build.gradle.kts')) -or (Test-Path -LiteralPath (Join-Path $Folder 'settings.gradle.kts'))
-    Get-ChildItem -LiteralPath $Folder -File
-    foreach ($child in Get-ChildItem -LiteralPath $Folder -Directory) {
-        if ($project -and $child.Name -in 'build', '.gradle', '.kotlin') { continue }
-        Get-SourceFile $child.FullName
-    }
-}
-
-# The newest write time of the files whose change needs a new build of the tool: its own files and the build logic's,
-# outside their builds' output folders (Get-SourceFile), the version catalog and the settings.
-function Get-NewestSource([string]$Root) {
-    $files = @(Get-SourceFile (Join-Path $Root 'tools\eval'))
-    $files += @(Get-SourceFile (Join-Path $Root 'build-logic'))
-    $files += @(Get-Item -LiteralPath (Join-Path $Root 'gradle\libs.versions.toml'), (Join-Path $Root 'settings.gradle.kts'))
-    ($files | Measure-Object -Property LastWriteTimeUtc -Maximum).Maximum
-}
-
-# Whether the installed copy is missing or older than a source of the tool. The sources are compared with the stamp that
-# Update-EvalTool writes after a build, not with eval.jar, because installDist leaves eval.jar as it was when a change (a
-# test, or a file saved without a change) does not change the jar, and the copy would then be out of date for ever. The
-# stamp is in the build folder, which Get-NewestSource leaves out, and outside install\eval, which installDist empties.
-function Test-EvalStale([string]$Root) {
-    $jar = Join-Path $Root 'tools\eval\build\install\eval\lib\eval.jar'
-    $stamp = Join-Path $Root 'tools\eval\build\eval-built.stamp'
-    if (-not (Test-Path -LiteralPath $jar) -or -not (Test-Path -LiteralPath $stamp)) { return $true }
-    (Get-NewestSource $Root) -gt (Get-Item -LiteralPath $stamp).LastWriteTimeUtc
-}
-
-# Runs scripts\gradle.ps1 with the arguments, its output on the console, and returns its exit code.
-function Invoke-Gradle([string[]]$Arguments) {
-    & "$PSScriptRoot\gradle.ps1" @Arguments | Out-Host
-    $LASTEXITCODE
-}
-
-# Builds the installed copy when it is out of date, and stops the Gradle daemon afterwards, also after a failed build.
-# After a build that succeeded, it writes the stamp that Test-EvalStale reads, with the time at which the build started,
-# so that a source saved during the build counts as newer than the copy. Returns whether the installed copy is current.
-function Update-EvalTool([string]$Root) {
-    if (-not (Test-EvalStale $Root)) { return $true }
-    $started = [datetime]::UtcNow
-    $built = Invoke-Gradle @(':tools:eval:installDist')
-    Invoke-Gradle @('--stop') | Out-Null
-    if ($built -ne 0) { return $false }
-    $stamp = Join-Path $Root 'tools\eval\build\eval-built.stamp'
-    [IO.File]::WriteAllText($stamp, '')
-    Set-ItemWriteTimeUtc -Path $stamp -Time $started
-    $true
-}
-
-# Runs a program with the arguments in the folder, on this console, and returns its exit code. It starts the program
-# itself: a batch file such as Gradle's eval.bat would pass the arguments through cmd.exe, which changes % and &, and
-# PowerShell quotes a native command's arguments differently in Windows PowerShell 5.1 and PowerShell 7. Each argument
-# is quoted by the rules that java.exe and most programs use to split their command line, so that it arrives as it was
-# given; a quoted argument is also never a wildcard, which java.exe would expand.
-function Invoke-Java([string]$Java, [string[]]$Arguments, [string]$Directory) {
-    $quoted = foreach ($argument in $Arguments) {
-        # Backslashes before a quote and at the end are doubled, and each quote gets a backslash.
-        '"' + [regex]::Replace($argument, '(\\*)("|\z)', { param($match) $match.Groups[1].Value * 2 + $(if ($match.Groups[2].Value) { '\"' } else { '' }) }) + '"'
-    }
-    $start = [Diagnostics.ProcessStartInfo]::new($Java, ($quoted -join ' '))
-    $start.UseShellExecute = $false
-    $start.WorkingDirectory = $Directory
-    $process = [Diagnostics.Process]::Start($start)
-    try {
-        $process.WaitForExit()
-        $process.ExitCode
-    } finally {
-        $process.Dispose()
-    }
-}
-
 # Builds the tool when it is out of date and runs it in the repository's folder with the arguments. Returns its exit
 # code, or 2 when the build failed or threw, as for any refusal before a run. When the arguments name a device, it first
-# checks it (Assert-TestDevice, which accepts every test AVD, because the tool decides by its command whether the run
+# checks it (Assert-TestDevice, which accepts every test AVD, kestrel-aw too, because the tool decides by its command whether the run
 # needs the owner's AVD), whose failure is a refusal too, and on a test AVD that the emulator is healthy
 # (Get-EmulatorHealthRefusal), whose refusal ends with 4 for a degraded emulator, 5 for a busy one and 6 for one that is
 # not set up for a run, so that a caller such as scripts\a71-agent.ps1 can tell the cold boot, the wait or the setup that
@@ -149,13 +74,9 @@ function Invoke-Java([string]$Java, [string[]]$Arguments, [string]$Directory) {
 # 2 (Assert-NoOwnerFolder; plan 8D).
 function Invoke-EvalScript([string]$Root, [string[]]$Arguments) {
     try {
-        if (-not (Update-EvalTool $Root)) {
-            Write-Warning 'scripts\gradle.ps1 :tools:eval:installDist failed, so :tools:eval did not run.'
-            return 2
-        }
-        # The tool finds adb through ANDROID_HOME, which Use-KestrelToolchain sets, and runs on the build's JDK.
+        # The tool runs on the build's JDK (Get-EvalToolCommand) and finds adb through ANDROID_HOME, which Use-KestrelToolchain sets.
+        $tool = Get-EvalToolCommand $Root
         if (Get-EvalDevice $Arguments) { Use-KestrelToolchain }
-        Use-KestrelJdk
     } catch {
         Write-Warning "scripts\eval.ps1 could not build :tools:eval or find the build's JDK, so it did not run: $($_.Exception.Message)"
         return 2
@@ -163,9 +84,9 @@ function Invoke-EvalScript([string]$Root, [string[]]$Arguments) {
     $device = Get-EvalDevice $Arguments
     if ($device) {
         try {
-            # :tools:eval decides by its command whether a run needs the owner's AVD or takes a clean one (DeviceGuard and
-            # Session in tools\eval), so the script accepts every test AVD here.
-            Assert-TestDevice -Serial $device -Needs clean
+            # :tools:eval decides by its command whether a run needs the owner's AVD, takes a clean one or needs the
+            # benchmark AVD (DeviceGuard and Session in tools\eval), so the script accepts every test AVD here.
+            Assert-TestDevice -Serial $device -Needs clean, benchmark
         } catch {
             Write-Warning "scripts\eval.ps1 did not run :tools:eval: $($_.Exception.Message)"
             return 2
@@ -183,8 +104,7 @@ function Invoke-EvalScript([string]$Root, [string[]]$Arguments) {
             return 2
         }
     }
-    $library = Join-Path $Root 'tools\eval\build\install\eval\lib\*'
-    Invoke-Java (Join-Path $env:JAVA_HOME "bin/$(Get-HostProgramName java)") (@("-Dkestrel.eval.scripts=$PSScriptRoot", '-classpath', $library, 'dev.kestrel.eval.MainKt') + $Arguments) $Root
+    Invoke-Java $tool.Java (@($tool.Arguments) + $Arguments) $Root
 }
 
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
