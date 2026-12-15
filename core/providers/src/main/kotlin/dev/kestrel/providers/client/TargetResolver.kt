@@ -154,16 +154,20 @@ class TargetResolver(
 /** A profile's model as the catalog row that the adapters read (design D7 and D13). */
 object ModelEntries {
     /**
-     * The catalog's row of [modelId], with its price, capabilities and compat, and the style and the lack of tool support
-     * that the provider's list reports (Copilot's per-model style); else the row that the list gives, with the input kinds,
-     * reasoning, efforts, limits and tool support that it reports; else a row with only the ID, text input and the style's
-     * defaults.
+     * The catalog's row of [modelId], with its price, capabilities and compat, and the style, the prompt limit and the lack
+     * of tool support that the provider's list reports (Copilot's per-model style); else the row that the list gives, with
+     * the input kinds, reasoning, efforts, limits and tool support that it reports; else a row with only the ID, text input
+     * and the style's defaults.
      */
     fun entryFor(provider: ProviderEntry?, modelId: String, discovered: List<DiscoveredModel>): ModelEntry {
         val row = provider?.models?.firstOrNull { it.id == modelId }
         val found = discovered.firstOrNull { it.id == modelId }
         return when {
-            row != null -> row.copy(style = found?.style ?: row.style, toolMode = if (found?.tools == false) ToolMode.JSON else row.toolMode)
+            row != null -> row.copy(
+                style = found?.style ?: row.style,
+                promptLimit = found?.promptLimit,
+                toolMode = if (found?.tools == false) ToolMode.JSON else row.toolMode,
+            )
             found != null -> fromDiscovered(found)
             else -> ModelEntry(modelId, modelId)
         }
@@ -179,6 +183,7 @@ object ModelEntries {
             reasoning = found.reasoning,
             contextWindow = found.contextWindow,
             maxTokens = found.maxTokens,
+            promptLimit = found.promptLimit,
             compat = CompatFlags(supportsTools = found.tools, supportedReasoningEfforts = found.reasoningEfforts),
             toolMode = if (found.tools == false) ToolMode.JSON else ToolMode.NATIVE,
         )

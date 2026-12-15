@@ -1,5 +1,6 @@
 package dev.kestrel.app.settings
 
+import dev.kestrel.agent.port.RoleModel
 import dev.kestrel.app.agent.ModelInfos
 import dev.kestrel.app.providers.CheckResult
 import dev.kestrel.app.providers.ProviderGraph
@@ -162,9 +163,11 @@ internal class StoredProviderData(private val graph: ProviderGraph, private val 
     override suspend fun setHistoryBudget(profileId: String, choice: HistoryBudgetChoice) = withContext(io) { graph.setHistoryBudget(profileId, choice) }
 
     override suspend fun windows(profileId: String): ModelWindows = withContext(io) {
-        val profile = graph.stored.value?.profiles?.firstOrNull { it.id == profileId } ?: return@withContext ModelWindows(null, null, localOllama = false)
+        val profile = graph.stored.value?.profiles?.firstOrNull { it.id == profileId }
+            ?: return@withContext ModelWindows(ModelWindow(null), ModelWindow(null), localOllama = false)
         val info = ModelInfos.of(profile, graph.catalog.provider(profile.providerId), graph.models(profileId).models)
-        ModelWindows(info.lightweight.contextWindow, info.versatile.contextWindow, info.localOllama)
+        fun window(model: RoleModel) = ModelWindow(model.contextWindow, model.promptLimit)
+        ModelWindows(window(info.lightweight), window(info.versatile), info.localOllama)
     }
 
     override suspend fun setSwitch(identity: String, on: Boolean) = withContext(io) { graph.setSwitch(identity, on) }

@@ -17,6 +17,11 @@ data class DiscoveredModel(
     val reasoningEfforts: List<String>? = null,
     val contextWindow: Int? = null,
     val maxTokens: Int? = null,
+    /**
+     * The most tokens that a request may hold by the provider's own list, apart from its window (Copilot's
+     * `max_prompt_tokens`), or null when the list reports none, as in lists stored before Kestrel kept it.
+     */
+    val promptLimit: Int? = null,
     val tools: Boolean? = null,
     val streaming: Boolean? = null,
     val style: RequestStyle? = null,

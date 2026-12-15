@@ -211,6 +211,19 @@ class TargetResolverTest {
         assertEquals(ModelEntry("x", "x"), ModelEntries.entryFor(null, "x", emptyList()))
     }
 
+    // Plan 9A, decision 1: the prompt limit that the provider's list reports reaches the model's row, whether the catalog
+    // has a row for the model or only the list knows it; without one in the list, the row has none.
+    @Test
+    fun theListsPromptLimitReachesTheModelsRow() {
+        val copilot = catalog.provider("github-copilot")
+        val luna = DiscoveredModel("gpt-5.6-luna", "GPT-5.6 Luna", contextWindow = 400_000, promptLimit = 272_000)
+        assertTrue(copilot!!.models.any { it.id == "gpt-5.6-luna" })
+
+        assertEquals(272_000, ModelEntries.entryFor(copilot, "gpt-5.6-luna", listOf(luna)).promptLimit)
+        assertEquals(272_000, ModelEntries.entryFor(null, "gpt-5.6-luna", listOf(luna)).promptLimit)
+        assertEquals(null, ModelEntries.entryFor(copilot, "gpt-5.6-luna", listOf(luna.copy(promptLimit = null))).promptLimit)
+    }
+
     @Test
     fun aProviderWithItsOwnTargetsResolvesThemItself() {
         val own = ModelTarget("github-copilot", RequestStyle.RESPONSES, "https://api.individual.githubcopilot.com".toHttpUrl(), ModelEntry("m", "m"), auth = NoAuth)

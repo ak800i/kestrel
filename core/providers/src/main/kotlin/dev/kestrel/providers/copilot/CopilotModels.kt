@@ -38,7 +38,8 @@ class CopilotCatalogueRow internal constructor(
  * shown once, with its first available row, when `model_picker_enabled` is true, its policy is absent or enabled, its `object` is
  * `model` and its `capabilities.type` `chat` (or absent), it streams (Kestrel streams every Copilot request) and its ID
  * does not start with `accounts/`. Its tool support, image input, reasoning efforts and limits come from its
- * capabilities. Without a recognised path in `supported_endpoints` it cannot be called.
+ * capabilities. Without a recognised path in `supported_endpoints` it cannot be called. Of its limits, the window, the
+ * reply's maximum and the prompt limit (`max_prompt_tokens`, the most that a request may hold) are kept.
  */
 class CopilotModels(
     private val http: ProviderHttp,
@@ -107,6 +108,7 @@ class CopilotModels(
                     reasoningEfforts = efforts?.takeIf { it.isNotEmpty() },
                     contextWindow = limits?.number("max_context_window_tokens"),
                     maxTokens = limits?.number("max_output_tokens"),
+                    promptLimit = limits?.number("max_prompt_tokens"),
                     tools = supports?.flag("tool_calls") == true,
                     streaming = supports?.flag("streaming"),
                     style = it.style,

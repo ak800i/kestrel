@@ -24,7 +24,7 @@ internal object CopilotCatalogueCase {
                 append(" $key.picker=${row?.picker ?: "unknown"} $key.policy=${row?.policy ?: "missing"}")
                 append(" $key.http=${row?.routes.orEmpty().joinToString(",") { it.path }.ifEmpty { "none" }}")
                 append(" $key.selected=${choice?.copilotPath ?: "none"}")
-                append(" $key.cachedWindow=${window(old)} $key.window=${window(choice)}")
+                append(" $key.cachedWindow=${window(old)} $key.window=${window(choice)} $key.cachedPrompt=${promptLimit(old)}")
                 append(" $key.limits=${row?.limits.orEmpty().filter { fieldName.matches(it.first) }.joinToString(",") { (field, value) -> "$field:$value" }.ifEmpty { "none" }}")
             }
         }
@@ -32,6 +32,9 @@ internal object CopilotCatalogueCase {
 
     // A model's window as Kestrel holds it: none without the model, unknown when its list reported no window.
     private fun window(model: DiscoveredModel?): String = model?.let { it.contextWindow?.toString() ?: "unknown" } ?: "none"
+
+    // The prompt limit that Kestrel holds for a model, as its window: today's is among the row's limits.
+    private fun promptLimit(model: DiscoveredModel?): String = model?.let { it.promptLimit?.toString() ?: "unknown" } ?: "none"
 
     /** The same row (and exact ID) that a named provider-live case selects, never a reconstructed model ID. */
     fun selected(rows: List<DiscoveredModel>, name: String): DiscoveredModel? = rows.firstOrNull { matches(name, it.id, it.name) }

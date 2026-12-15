@@ -29,11 +29,11 @@ class CopilotCatalogueCaseTest {
             val cached = listOf(DiscoveredModel("claude-sonnet-5.5", "Claude Sonnet 5.5"))
             assertEquals(
                 "case=catalogue outcome=ok opus.cached=none opus.id=claude-opus-5.5 opus.picker=true opus.policy=disabled " +
-                    "opus.http=/v1/messages,/chat/completions opus.selected=none opus.cachedWindow=none opus.window=none opus.limits=none " +
+                    "opus.http=/v1/messages,/chat/completions opus.selected=none opus.cachedWindow=none opus.window=none opus.cachedPrompt=none opus.limits=none " +
                     "sonnet.cached=claude-sonnet-5.5 sonnet.id=claude-sonnet-5.5-20261101 sonnet.picker=true sonnet.policy=absent " +
-                    "sonnet.http=/chat/completions sonnet.selected=/chat/completions sonnet.cachedWindow=unknown sonnet.window=unknown sonnet.limits=none " +
+                    "sonnet.http=/chat/completions sonnet.selected=/chat/completions sonnet.cachedWindow=unknown sonnet.window=unknown sonnet.cachedPrompt=unknown sonnet.limits=none " +
                     "gpt.cached=none gpt.id=redacted gpt.picker=false gpt.policy=unknown gpt.http=none gpt.selected=none " +
-                    "gpt.cachedWindow=none gpt.window=none gpt.limits=none",
+                    "gpt.cachedWindow=none gpt.window=none gpt.cachedPrompt=none gpt.limits=none",
                 CopilotCatalogueCase.run(models, cached),
             )
             assertEquals(1, server.requestCount)
@@ -43,8 +43,9 @@ class CopilotCatalogueCaseTest {
         }
     }
 
-    // The window that Kestrel stored with the profile's list, the window that the list gives now, and every number of the
-    // row's `capabilities.limits` by its field's name, so that a window under another field shows (plan 9A, the budget).
+    // The window and the prompt limit that Kestrel stored with the profile's list, the window that the list gives now, and
+    // every number of the row's `capabilities.limits` by its field's name, so that a limit under another field shows (plan 9A,
+    // the budget).
     @Test
     fun theCatalogueReportsEachProbesStoredAndListedWindowAndTheNumbersOfItsLimits() = runBlocking {
         MockWebServer().use { server ->
@@ -56,12 +57,12 @@ class CopilotCatalogueCaseTest {
             ]}"""
             server.enqueue(MockResponse.Builder().body(rows).build())
             val models = CopilotModels(ProviderHttp(OkHttpClient()), server.url("/"), NoAuth, emptyMap())
-            val cached = listOf(DiscoveredModel("gpt-6-luna", "GPT-6 Luna", contextWindow = 1_050_000))
+            val cached = listOf(DiscoveredModel("gpt-6-luna", "GPT-6 Luna", contextWindow = 1_050_000, promptLimit = 272_000))
             val answer = CopilotCatalogueCase.run(models, cached)
             assertTrue(
                 answer,
                 answer.endsWith(
-                    " gpt.cachedWindow=1050000 gpt.window=400000 " +
+                    " gpt.cachedWindow=1050000 gpt.window=400000 gpt.cachedPrompt=272000 " +
                         "gpt.limits=max_prompt_tokens:272000,max_context_window_tokens:400000,max_output_tokens:128000",
                 ),
             )

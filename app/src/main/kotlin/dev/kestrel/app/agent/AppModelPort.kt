@@ -113,6 +113,7 @@ internal object ModelInfos {
                 id = entry.id,
                 style = style,
                 contextWindow = entry.contextWindow,
+                promptLimit = entry.promptLimit,
                 takesImages = InputKind.IMAGE in entry.input,
                 signedThinking = !copilot && SIGNED_THINKING.containsMatchIn(entry.id.lowercase().replace(Regex("[._\\s]+"), "-")),
                 unusable = ProfileChecks.unusable(profile, provider?.style, entry),
