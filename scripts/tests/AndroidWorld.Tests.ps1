@@ -167,12 +167,24 @@ Describe 'The pinned toolchain' -Skip:($PSVersionTable.PSVersion -lt [version]'7
         $pins = [ordered]@{
             python = [ordered]@{ version = '3.11.9'; url = 'https://example.org/python.nupkg'; file = 'python.nupkg'; sha256 = $hash }
             ffmpeg = [ordered]@{ version = '7.1.1'; url = 'https://example.org/ffmpeg.zip'; file = 'ffmpeg.zip'; sha256 = $hash }
-            androidWorld = [ordered]@{ commit = 'c'; archiveUrl = 'https://example.org/aw.zip'; url = 'https://example.org/aw.zip'; file = 'aw.zip'; sha256 = $hash }
+            androidWorld = [ordered]@{ commit = 'c'; url = 'https://example.org/aw.zip'; file = 'aw.zip'; sha256 = $hash }
         }
         [IO.File]::WriteAllText((Join-Path $folder 'toolchain.json'), ($pins | ConvertTo-Json -Depth 3))
         [IO.File]::WriteAllText((Join-Path $folder 'requirements.lock'), "absl-py==2.1.0 --hash=sha256:00`n")
         Mock Write-Host {}
         Mock Invoke-AndroidWorldPython { 0 }
+    }
+
+    # A fresh checkout downloads every pin through Get-PinnedDownload; AndroidWorld's archive once named its URL
+    # archiveUrl, which only a cache that already held the file hid.
+    It 'gives every pinned download of the committed toolchain the URL, file and SHA-256 that Get-PinnedDownload reads' {
+        $committed = Get-AndroidWorldToolchain (Resolve-Path "$PSScriptRoot\..\..").Path
+        foreach ($name in 'python', 'ffmpeg', 'androidWorld') {
+            $entry = $committed.$name
+            $entry.url | Should -Match '^https://' -Because "$name needs its url"
+            $entry.file | Should -Not -BeNullOrEmpty -Because "$name needs its file"
+            $entry.sha256 | Should -Match '^[0-9a-f]{64}$' -Because "$name needs its sha256"
+        }
     }
 
     It 'refuses an archive whose SHA-256 is not the pin''s, deletes it and extracts nothing' {

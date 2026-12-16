@@ -15,7 +15,7 @@
   "androidWorld": {
     "repository": "https://github.com/google-research/android_world",
     "commit": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
-    "archiveUrl": "https://github.com/google-research/android_world/archive/55ddaf5edc6f6c25673aed343907d5b9dca66f84.zip",
+    "url": "https://github.com/google-research/android_world/archive/55ddaf5edc6f6c25673aed343907d5b9dca66f84.zip",
     "file": "android_world-55ddaf5e.zip",
     "sha256": "17b9342b0a46e9b28176977e01ff394e5398fa8d03f42a9845ffca4c6178d044"
   },
