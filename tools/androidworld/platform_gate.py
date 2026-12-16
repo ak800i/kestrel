@@ -1,14 +1,14 @@
 """Decision 22's platform gate (plan 9B, Task 6): within 10 minutes, the runner's environment connects to kestrel-aw
 without AndroidWorld's setup, :tools:eval sets both accessibility services, and a real tree round trip passes:
 `env.reset(go_home=True)` followed by `env.get_state()` gives a forest that holds the launcher's visible labels as
-`uiautomator dump` shows them, twice, the second time after a home press. It prints one JSON line: `passed`, the path
-and the counts. scripts\\androidworld.ps1 (Invoke-BenchmarkGate) adds both services' states by the scripts' one rule for
-an accessibility service's state, since `dumpsys accessibility` names the bound services only by their labels.
+`uiautomator dump` shows them, twice, the second time after a home press, with both services bound by the one rule of
+service_state, read before the dump. It prints one JSON line: `passed`, the path, the counts and both services' states.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import re
 import sys
@@ -21,7 +21,10 @@ from android_world.env import interface
 import forwarder
 import kestrel_tool
 import run_kestrel
+import service_state
 
+KESTREL_SERVICE = 'dev.kestrel/dev.kestrel.app.KestrelAccessibilityService'
+FORWARDER_SERVICE = 'com.google.androidenv.accessibilityforwarder/com.google.androidenv.accessibilityforwarder.AccessibilityForwarder'
 BOUND = 10 * 60
 
 
@@ -40,23 +43,36 @@ def forest_labels(state: interface.State) -> set[str]:
   return labels
 
 
-def round_trips(env: interface.AsyncEnv, adb: forwarder.Adb) -> list[dict[str, Any]]:
-  """Both round trips on the launcher's home screen: after `env.reset(go_home=True)`, and after a home press. The
-  reference, `uiautomator dump`, comes after both forest reads, because its UiAutomation connects without
-  FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES, so Android unbinds every accessibility service, the forwarder too, while
-  it runs, and a forest read after it may find the forwarder not yet bound again."""
+def services(adb: forwarder.Adb) -> dict[str, Any]:
+  """Both services' states by the one rule of service_state."""
+  accessibility = adb.run('shell', 'dumpsys', 'accessibility')
+  found: dict[str, Any] = {}
+  for key, component in (('kestrel', KESTREL_SERVICE), ('forwarder', FORWARDER_SERVICE)):
+    listed = service_state.from_dump(accessibility, component)
+    bound = service_state.record_bound(adb.run('shell', 'dumpsys', 'activity', 'services', component))
+    state = None if listed is None else dataclasses.replace(listed, bound=bound)
+    found[f'{key}Bound'] = state is not None and state.connected
+    found[f'{key}State'] = 'its state could not be read' if state is None else str(state)
+  return found
+
+
+def observe(env: interface.AsyncEnv, adb: forwarder.Adb) -> dict[str, Any]:
+  """Both round trips on the launcher's home screen, after `env.reset(go_home=True)` and after a home press, then both
+  services' states, and only then the reference, `uiautomator dump`: its UiAutomation connects without
+  FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES, so Android unbinds every accessibility service while it runs, and the
+  forwarder's old instance then crashes its process (getWindows on a destroyed service)."""
   env.reset(go_home=True)
   states = [env.get_state(wait_to_stabilize=True)]
   adb.run('shell', 'input', 'keyevent', 'KEYCODE_HOME')
   time.sleep(2)
   states.append(env.get_state(wait_to_stabilize=True))
+  result = services(adb)
   shown = uiautomator_labels(adb.run('exec-out', 'uiautomator', 'dump', '/dev/tty'))
   trips = []
   for state in states:
     found = forest_labels(state)
     trips.append({'forestElements': len(state.ui_elements), 'labels': len(shown), 'found': len(shown & found), 'missing': sorted(shown - found)[:10]})
-  return trips
-
+  return {'trips': trips} | result
 
 def gate(args: argparse.Namespace) -> dict[str, Any]:
   adb = forwarder.Adb(args.adb_path, f'emulator-{args.console_port}')
@@ -69,9 +85,9 @@ def gate(args: argparse.Namespace) -> dict[str, Any]:
     result['services'] = lines[-1] if lines else None
     if code != 0:
       raise RuntimeError(f'androidworld services ended with exit code {code}: {lines[-3:]}')
-    trips = round_trips(env, adb)
-    result['trips'] = trips
-    result['passed'] = all(t['labels'] > 0 and t['found'] == t['labels'] for t in trips)
+    result |= observe(env, adb)
+    trips = result['trips']
+    result['passed'] = all(t['labels'] > 0 and t['found'] == t['labels'] for t in trips) and result['kestrelBound'] and result['forwarderBound']
   finally:
     env.close()
   return result

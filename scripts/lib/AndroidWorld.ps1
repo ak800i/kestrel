@@ -402,8 +402,7 @@ function Assert-BenchmarkServicesBound([string]$Serial) {
 }
 
 # The states of both services of a benchmark task, by component, each read until Android has bound it or 30 s have
-# passed: a uiautomator dump, such as the platform gate's, suppresses every accessibility service while it runs, and
-# Android binds them again a moment after it.
+# passed, since Android binds the forwarder a moment after the setting names it.
 function Get-BenchmarkServiceStates([string]$Serial) {
     $states = [ordered]@{}
     foreach ($component in $KestrelAccessibilityService, $AndroidWorldForwarderService) {
@@ -440,28 +439,10 @@ function Invoke-BenchmarkGate([string]$Root, [string]$Serial, [string]$Platform)
     try {
         $result = Join-Path $folder 'platform.json'
         $code = Invoke-BenchmarkRunner -Root $Root -Serial $Serial -EvalTool $tool -Arguments @((Join-Path $paths.Folder 'platform_gate.py'), '--adb_path', (Get-Adb), '--path', $Platform, '--out', $result) -NoticeMinutes 11
-        if (Test-Path -LiteralPath $result) {
-            # Both services' states, by the scripts' one rule, while the trial still has them set.
-            $gate = Get-Content -LiteralPath $result -Raw | ConvertFrom-Json
-            $states = Get-BenchmarkServiceStates -Serial $Serial
-            $kestrel = [bool](Test-ServiceConnected $states[$KestrelAccessibilityService])
-            $forwarder = [bool](Test-ServiceConnected $states[$AndroidWorldForwarderService])
-            $gate | Add-Member -Force -NotePropertyName kestrelBound -NotePropertyValue $kestrel
-            $gate | Add-Member -Force -NotePropertyName forwarderBound -NotePropertyValue $forwarder
-            $gate | Add-Member -Force -NotePropertyName kestrelState -NotePropertyValue (Format-ServiceState $states[$KestrelAccessibilityService])
-            $gate | Add-Member -Force -NotePropertyName forwarderState -NotePropertyValue (Format-ServiceState $states[$AndroidWorldForwarderService])
-            $gate.passed = [bool]($gate.passed -and $kestrel -and $forwarder)
-            [IO.File]::WriteAllText($result, ($gate | ConvertTo-Json -Depth 5 -Compress) + "`n")
-            if (-not $gate.passed) { $code = 1 }
-        }
     } finally {
         Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $folder, '--end-trial')
     }
-    if (Test-Path -LiteralPath $result) {
-        New-Item -ItemType Directory -Path $paths.Cache -Force | Out-Null
-        Copy-Item -LiteralPath $result -Destination $paths.Platform -Force
-        Get-Content -LiteralPath $result | Write-Host
-    }
+    if (Test-Path -LiteralPath $result) { Copy-Item -LiteralPath $result -Destination $paths.Platform -Force; Get-Content -LiteralPath $result | Write-Host }
     $code
 }
 
