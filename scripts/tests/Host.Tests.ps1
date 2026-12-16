@@ -69,6 +69,8 @@ Describe 'The host toolchain' {
 Describe 'The JDK of the scripts' {
     BeforeEach {
         $savedJavaHome = $env:JAVA_HOME
+        $savedBuildJdk = $env:KESTREL_BUILD_JDK
+        $env:KESTREL_BUILD_JDK = $null
         $root = Join-Path $TestDrive 'repository with spaces'
         $jdk = Join-Path $TestDrive 'jdk with spaces'
         New-Item -ItemType Directory -Force -Path (Join-Path $root 'build'), (Join-Path $jdk 'bin') | Out-Null
@@ -78,6 +80,7 @@ Describe 'The JDK of the scripts' {
 
     AfterEach {
         $env:JAVA_HOME = $savedJavaHome
+        $env:KESTREL_BUILD_JDK = $savedBuildJdk
     }
 
     It 'is the JDK that Gradle runs the build on, which its task jdkHome names' {
@@ -93,6 +96,26 @@ Describe 'The JDK of the scripts' {
         Should -Invoke Invoke-RepositoryGradle -Times 1 -Exactly -ParameterFilter {
             ($Arguments -join ' ') -ceq '--quiet --no-daemon jdkHome'
         }
+    }
+
+    # Plan 9B: every scripts\eval.ps1 call of a trial asked Gradle again, and a trial's close then waited 30 minutes for
+    # the room of a Gradle run beside two emulators and failed.
+    It 'asks Gradle once in a process while the build''s JDK stays defined as it was' {
+        $properties = Join-Path $root 'gradle\gradle-daemon-jvm.properties'
+        New-Item -ItemType Directory -Force -Path (Split-Path $properties) | Out-Null
+        [IO.File]::WriteAllText($properties, "toolchainVersion=27`n")
+        Mock Invoke-RepositoryGradle {
+            [IO.File]::WriteAllText((Join-Path $root 'build/jdk-home.txt'), $jdk)
+            $global:LASTEXITCODE = 0
+        }
+
+        Get-KestrelJdk | Should -BeExactly $jdk
+        Get-KestrelJdk | Should -BeExactly $jdk
+        Should -Invoke Invoke-RepositoryGradle -Times 1 -Exactly
+
+        [IO.File]::WriteAllText($properties, "toolchainVersion=28`n")
+        Get-KestrelJdk | Should -BeExactly $jdk
+        Should -Invoke Invoke-RepositoryGradle -Times 2 -Exactly
     }
 
     It 'refuses when Gradle cannot name it, and leaves JAVA_HOME as it was' {

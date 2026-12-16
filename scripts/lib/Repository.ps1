@@ -61,14 +61,24 @@ function Invoke-RepositoryWrapper([string[]]$Arguments) {
 # The home folder of the JDK that Gradle runs the build on: the build's one JDK, which gradle\gradle-daemon-jvm.properties
 # defines and Gradle provisions in every environment (docs\building.md, "The JDK"). Gradle's task jdkHome writes it into
 # build\jdk-home.txt; the run uses no daemon, so that none stays behind, holding memory, beside a device run. Throws when
-# Gradle fails or names a folder without java.
+# Gradle fails or names a folder without java. The answer is kept in this process's environment (KESTREL_BUILD_JDK) with
+# the SHA-256 of that definition, and is used again while the definition is unchanged and the folder still has java, so
+# that a script that calls a Java tool many times, such as a benchmark trial's scripts\eval.ps1 calls, asks Gradle once
+# and never waits again for the room of a Gradle run beside the emulators.
 function Get-KestrelJdk {
+    $java = "bin/$(Get-HostProgramName 'java')"
+    $definition = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path (Get-RepositoryRoot) 'gradle/gradle-daemon-jvm.properties') -ErrorAction SilentlyContinue).Hash
+    if ($definition -and $env:KESTREL_BUILD_JDK) {
+        $known, $folder = $env:KESTREL_BUILD_JDK -split '\|', 2
+        if ($known -ceq $definition -and (Test-Path -LiteralPath (Join-Path $folder $java) -PathType Leaf)) { return $folder }
+    }
     Invoke-RepositoryGradle @('--quiet', '--no-daemon', 'jdkHome') | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Gradle's task jdkHome, which names the build's JDK, failed with exit code $LASTEXITCODE." }
     $jdk = [IO.File]::ReadAllText((Join-Path (Get-RepositoryRoot) 'build/jdk-home.txt')).Trim()
-    if (-not (Test-Path -LiteralPath (Join-Path $jdk "bin/$(Get-HostProgramName 'java')") -PathType Leaf)) {
-        throw "Gradle's task jdkHome named $jdk, which has no bin/$(Get-HostProgramName 'java')."
+    if (-not (Test-Path -LiteralPath (Join-Path $jdk $java) -PathType Leaf)) {
+        throw "Gradle's task jdkHome named $jdk, which has no $java."
     }
+    if ($definition) { $env:KESTREL_BUILD_JDK = "$definition|$jdk" }
     $jdk
 }
 
