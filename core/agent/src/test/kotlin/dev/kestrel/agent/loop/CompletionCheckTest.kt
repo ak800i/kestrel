@@ -194,4 +194,26 @@ class CompletionCheckTest {
         assertEquals(Verdict.Passed, check(finish(Evidence(null, 1, null, command = 1)), home, dataSteps = setOf(1), command = 1))
         assertEquals(Verdict.Missing(refused, CallRule.FINISH_STEP, step = 1), check(finish(Evidence(null, 1, null)), home, command = 1))
     }
+
+    // Review of plan 9A (continue-past): an earlier command's data note proves only a task that answered from the records;
+    // one that acted on the screen or sent proves its own result, and its refusal names no earlier note to cite.
+    @Test
+    fun anEarlierCommandsDataNoteIsNoEvidenceForATaskThatActedOrSent() {
+        val home = Screens.app("com.android.launcher3", "Home")
+        val shown = setOf(RecordedStep(command = 1, step = 1))
+        val earlier = finish(Evidence(null, 1, null, command = 1))
+        val acted = Verdict.Missing(
+            "command 1's data note is no evidence for a task that acted on the screen or sent; cite the element of the newest observation that shows its result",
+            CallRule.FINISH_RECORD,
+            step = 1,
+        )
+
+        assertEquals(acted, check(earlier, home, actedSteps = setOf(1), recorded = shown, command = 2))
+        val send = ConfirmedSend(listOf("Ana Petrović"), "I'm late", share = false)
+        assertEquals(acted, check(earlier, home, sends = listOf(send), recorded = shown, command = 2))
+        assertEquals(
+            Verdict.Missing("step 2 is not a data step of this task with a result or a step that the owner did", CallRule.FINISH_STEP, step = 2),
+            check(finish(Evidence(null, 2, null)), home, actedSteps = setOf(1), recorded = shown, command = 2),
+        )
+    }
 }

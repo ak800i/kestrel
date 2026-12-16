@@ -37,7 +37,8 @@ sealed interface Verdict {
  * owner did by hand after a hand-over, or of an earlier command whose data note the records block shows in full
  * ([recorded]), by that command's number (plan 9A, continue-past): a follow-up that answers from the records proves it
  * there, as its data tool's step would, and the evidence's command of this command itself ([command]) names this task's
- * own step. When the records show data notes, the refusal of a step that is none of this task's says how to cite them.
+ * own step. Only a task that answered from the records, with no step that acted on the screen and no send of its own, may
+ * cite an earlier command's note, and only then does the refusal of a step that is none of this task's say how to cite one.
  * A step of [actedSteps], which acted on the screen, is no evidence, because a fresh
  * screen cannot show what a past action did, and its refusal tells the model to cite the element that shows the result.
  * OCR lines cannot be checked; evidence made only of them is [Verdict.Unverifiable]. Every confirmed send needs its own
@@ -65,20 +66,23 @@ internal object CompletionCheck {
         val shown = mutableListOf<Int>()
         var media = false
         var checkable = false
+        // A task that neither acted on the screen nor sent answered from the records, which only then prove its answer.
+        val fromRecords = actedSteps.isEmpty() && sends.isEmpty()
         for (evidence in finish.evidence) {
             val step = evidence.step
             val target = evidence.target
             // This command's own number names this task's own step.
             val earlier = evidence.command?.takeIf { it != command }
             if (step != null && earlier != null) {
+                if (!fromRecords) return Verdict.Missing("command $earlier's data note is no evidence for a task that acted on the screen or sent; $SHOWN_RESULT", CallRule.FINISH_RECORD, step)
                 if (RecordedStep(earlier, step) !in recorded) {
                     return Verdict.Missing("command $earlier has no data note of step $step in \"${TaskRequest.CONVERSATION_HEADER}\"", CallRule.FINISH_RECORD, step)
                 }
                 checkable = true
             } else if (step != null) {
-                if (step in actedSteps) return Verdict.Missing("step $step acted on the screen, which is no evidence; cite the element of the newest observation that shows its result", CallRule.FINISH_STEP, step)
+                if (step in actedSteps) return Verdict.Missing("step $step acted on the screen, which is no evidence; $SHOWN_RESULT", CallRule.FINISH_STEP, step)
                 if (step !in steps) {
-                    val again = if (recorded.isNotEmpty()) "; ${RuleStatements.CITE_EARLIER}" else ""
+                    val again = if (fromRecords && recorded.isNotEmpty()) "; ${RuleStatements.CITE_EARLIER}" else ""
                     return Verdict.Missing("step $step is not a data step of this task with a result or a step that the owner did$again", CallRule.FINISH_STEP, step)
                 }
                 checkable = true
@@ -145,6 +149,8 @@ internal object CompletionCheck {
         val own = listOfNotNull(element.text?.takeIf { fields.isEmpty() }, element.contentDescription, label).joinToString(" ")
         return Normalizer.normalize(hide(own)).contains(content)
     }
+
+    private const val SHOWN_RESULT = "cite the element of the newest observation that shows its result"
 
     // How far a slider may stand from the percent asked for, as set_slider's read-back allows.
     private const val SLIDER_POINTS = 2
