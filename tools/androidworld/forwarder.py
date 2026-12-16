@@ -2,7 +2,7 @@
 
 `record` downloads the forwarder once from android_env's URL, records its SHA-256 and size in the `forwarder` section of
 `app-data.lock.json` (refused when that section exists) and installs it from the recorded file. Afterwards `install`
-installs only the locked file, and `check` compares the installed APK's SHA-256 with the lock; a difference raises
+installs only the locked file, downloaded again from the lock's URL into a fresh checkout's cache, and `check` compares the installed APK's SHA-256 with the lock; a difference raises
 `RunAbort`, so that no result after the last matching check is taken.
 """
 
@@ -97,15 +97,18 @@ def record(adb: Adb, lock_path: str = LOCK) -> dict[str, Any]:
 
 
 def install(adb: Adb, lock_path: str = LOCK) -> str:
-  """Installs the locked forwarder from the cache, refusing a cached file that is not the locked one; its hash."""
+  """Installs the locked forwarder, downloaded from the lock's URL into the cache when a fresh checkout has none, and
+  refuses a file that is not the locked one, which it deletes before anything is installed; its hash."""
   locked = read_lock(lock_path).get('forwarder')
   if locked is None:
     raise RuntimeError(f'{lock_path} records no forwarder; run scripts\\androidworld.ps1 -Command forwarder -Record first (plan 9B, decision 27, B4F).')
   target = os.path.join(CACHE, locked['file'])
   if not os.path.exists(target):
-    raise RuntimeError(f'the locked forwarder {target} is not in the cache.')
+    os.makedirs(CACHE, exist_ok=True)
+    _download(locked['url'], target)
   if sha256(target) != locked['sha256'] or os.path.getsize(target) != locked['size']:
-    raise lifecycle.RunAbort(f'the cached forwarder {target} is not the one that the lock records (plan 9B, decision 13).')
+    os.remove(target)
+    raise lifecycle.RunAbort(f'the forwarder {target} is not the one that the lock records, so it was deleted and not installed (plan 9B, decision 13).')
   adb.run('install', '-r', '-g', target, timeout=300)
   return check(adb, lock_path)
 

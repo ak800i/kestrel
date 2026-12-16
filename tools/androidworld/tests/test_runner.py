@@ -163,6 +163,33 @@ def test_the_locked_forwarder_passes_and_one_changed_by_a_reconnect_aborts(tmp_p
     forwarder.record(adb, str(lock))
 
 
+def test_a_fresh_cache_downloads_the_locked_forwarder_and_installs_it_only_when_it_is_the_locked_file(tmp_path, monkeypatch):
+  # The bootstrap from a fresh checkout (plan 9B, Task 6) has the lock but no cache.
+  served = {'bytes': b'forwarder'}
+
+  def download(url, target):
+    assert url == 'https://example.org/fw.apk'
+    with open(target, 'wb') as f:
+      f.write(served['bytes'])
+
+  monkeypatch.setattr(forwarder, 'CACHE', str(tmp_path / 'cache'))
+  monkeypatch.setattr(forwarder, '_download', download)
+  lock = tmp_path / 'lock.json'
+  digest = hashlib.sha256(b'forwarder').hexdigest()
+  forwarder.write_lock({'forwarder': {'file': 'fw.apk', 'url': 'https://example.org/fw.apk', 'sha256': digest, 'size': 9}}, str(lock))
+  adb = FakeAdb(digest)
+
+  assert forwarder.install(adb, str(lock)) == digest
+  assert len(adb.installs) == 1
+
+  os.remove(tmp_path / 'cache' / 'fw.apk')
+  served['bytes'] = b'something else'
+  with pytest.raises(lifecycle.RunAbort):
+    forwarder.install(adb, str(lock))
+  assert len(adb.installs) == 1
+  assert not (tmp_path / 'cache' / 'fw.apk').exists()
+
+
 def test_quiescence_ends_only_a_bridge_process_that_still_runs_and_is_the_eval_tool_with_the_attempt(tmp_path):
   import kestrel_tool
   events = []
