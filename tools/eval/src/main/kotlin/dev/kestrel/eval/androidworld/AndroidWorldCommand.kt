@@ -8,6 +8,7 @@ import dev.kestrel.eval.egress.PcapdroidKeys
 import dev.kestrel.testavds.AvdRole
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 
 /**
  * `androidworld <do> --device <serial> ...` (plan 9B), only on the benchmark AVD kestrel-aw ([AvdRole.BENCHMARK]); every
@@ -16,6 +17,9 @@ import java.nio.file.Path
  * (`new` for an open, the default), bound to the boot id and the uptime that it read in the same check. `open` and `close`
  * are a trial's ([BenchmarkOpen]), `task` one AndroidWorld task in its session ([BenchmarkTask]), and `probe` the fixed
  * probe of decision 27's B3 in a probe's folder, inside its capture, with `--frozen-date` under AndroidWorld's clock.
+ * `services` sets Kestrel's service and the forwarder again (decision 9), for the platform gate after AndroidWorld's
+ * controller connected, which turns Kestrel's off. `actions` appends the session's action record to the trial's
+ * `actions.txt` before each close, because the uptimes that it holds are of one boot.
  */
 class AndroidWorldCommand(private val environment: Environment, private val command: Command.AndroidWorld) {
     fun execute(): Int {
@@ -81,6 +85,18 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
                 session.console.line(TaskLine.encode(line))
                 0
             }
+            Command.AndroidWorld.ACTION_RECORD -> {
+                val record = session.hooks.benchmarkActions(trialSession())
+                val file = environment.root.resolve(requireNotNull(command.trial)).resolve(ACTIONS_FILE)
+                Files.writeString(file, record.text.trim() + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+                session.console.line("actions=${record["actions"]} into=$ACTIONS_FILE")
+                0
+            }
+            Command.AndroidWorld.SERVICES -> {
+                val restored = BenchmarkServices(session.device, session.hooks, environment.clock).ensure()
+                session.console.line("services restored=${if (restored) 1 else 0} kestrel=bound")
+                0
+            }
             else -> throw IllegalStateException("Arguments takes only the actions of AndroidWorld.ACTIONS")
         }
     }
@@ -130,5 +146,8 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
 
         /** The folder of a trial's transcripts. */
         const val TRANSCRIPTS = "transcripts"
+
+        /** The trial's action records, one line for each boot of kestrel-aw, which summary.py holds against the quiet times (R3-2). */
+        const val ACTIONS_FILE = "actions.txt"
     }
 }

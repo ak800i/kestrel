@@ -92,7 +92,7 @@ sealed interface Command {
      * operation that it attests and `--session` with its session, `new` by default; every other action takes the trial's
      * folder with `--trial`: `attempt-state` and `quiesce` also `--attempt`, `quiesce` `--bridge-job`, the bridge's root
      * process; `task` the goal's file (`--goal-file`), the task's budget in Kestrel's steps (`--budget`), its attempt and
-     * the file of its line (`--out`); `probe` `--frozen-date`; `close` `--end-trial`.
+     * the file of its line (`--out`); `probe` `--frozen-date`; `close` `--end-trial`; `services` takes nothing; `actions` the trial.
      */
     data class AndroidWorld(
         val action: String,
@@ -117,7 +117,9 @@ sealed interface Command {
             const val TASK = "task"
             const val PROBE = "probe"
             const val CLOSE = "close"
-            val ACTIONS = setOf(DEVICE_CHECK, EGRESS_CHECK, ATTEMPT_STATE, QUIESCE, OPEN, TASK, PROBE, CLOSE)
+            const val SERVICES = "services"
+            const val ACTION_RECORD = "actions"
+            val ACTIONS = setOf(DEVICE_CHECK, EGRESS_CHECK, ATTEMPT_STATE, QUIESCE, OPEN, TASK, PROBE, CLOSE, SERVICES, ACTION_RECORD)
 
             /** The options that each action takes besides `--device`, and of them the ones that it needs. */
             val OPTIONS = mapOf(
@@ -129,6 +131,8 @@ sealed interface Command {
                 TASK to (setOf("--trial", "--goal-file", "--budget", "--attempt", "--out") to setOf("--trial", "--goal-file", "--budget", "--attempt", "--out")),
                 PROBE to (setOf("--trial", "--frozen-date") to setOf("--trial")),
                 CLOSE to (setOf("--trial", "--end-trial") to setOf("--trial")),
+                SERVICES to (emptySet<String>() to emptySet()),
+                ACTION_RECORD to (setOf("--trial") to setOf("--trial")),
             )
         }
     }

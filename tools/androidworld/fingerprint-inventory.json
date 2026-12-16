@@ -1,0 +1,24 @@
+{
+  "comment": "The harness fingerprint's inventory (plan 9B, decision 21, R2-5): the files, by globs relative to the repository's root, and the values that the runner gives. Nothing else enters the fingerprint: not tools/androidworld/.runtime, .venv, .cache, __pycache__, the tests or AndroidWorld's generated protobuf bindings.",
+  "files": [
+    "tools/androidworld/*.py",
+    "tools/androidworld/toolchain.json",
+    "tools/androidworld/requirements.lock",
+    "tools/androidworld/nonces.json",
+    "tools/androidworld/app-data.lock.json",
+    "tools/androidworld/egress-allowlist.json",
+    "tools/androidworld/benchmark-terms.txt",
+    "tools/androidworld/fingerprint-inventory.json",
+    "scripts/androidworld.ps1",
+    "scripts/lib/AndroidWorld.ps1",
+    "tools/eval/build/install/eval/lib/*.jar"
+  ],
+  "values": [
+    "androidWorldArchive",
+    "forwarder",
+    "kestrelApk",
+    "packages",
+    "configuration",
+    "instances"
+  ]
+}

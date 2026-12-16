@@ -208,6 +208,8 @@ class Cli(private val environment: Environment) {
             |  androidworld task --device <serial> --trial <folder> --goal-file <file> --budget <steps> --attempt <id> --out <file>
             |  androidworld probe --device <serial> --trial <folder> [--frozen-date]
             |  androidworld close --device <serial> --trial <folder> [--end-trial]
+            |  androidworld services --device <serial>
+            |  androidworld actions --device <serial> --trial <folder>
         """.trimMargin()
     }
 }

@@ -267,6 +267,8 @@ class CommandsTest {
         assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "task", "--device", "emulator-5570", "--trial", "t", "--goal-file", "g", "--budget", "0", "--attempt", "a", "--out", "o")) }
         assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "open", "--device", "emulator-5570", "--trial", "t", "--frozen-date")) }
         assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "probe", "--device", "emulator-5570")) }
+        assertEquals(Command.AndroidWorld("services", "emulator-5570"), Arguments.parse(listOf("androidworld", "services", "--device", "emulator-5570")))
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "services", "--device", "emulator-5570", "--trial", "t")) }
     }
 
     // Plan 9B, Task 3, behaviours 3 and 8: AndroidWorld runs on kestrel-aw only, and no other series runs there.

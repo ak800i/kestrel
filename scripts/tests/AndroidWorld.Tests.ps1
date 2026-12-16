@@ -128,3 +128,139 @@ Describe 'The scripts that take kestrel-aw' {
         @($taking | Sort-Object) | Should -BeExactly @('accessibility-settings.ps1', 'androidworld.ps1', 'eval.ps1', 'hook.ps1', 'install.ps1')
     }
 }
+
+Describe 'Kestrel''s product code is blind to the benchmark' -Skip:($PSVersionTable.PSVersion -lt [version]'7.3') {
+    BeforeEach {
+        $root = Join-Path $TestDrive "blind-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path (Join-Path $root 'tools\androidworld'), (Join-Path $root 'core\agent\src\main'), (Join-Path $root 'app\src\debug\kotlin\dev\kestrel\app\debug') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $root 'tools\androidworld\benchmark-terms.txt'), "# terms`nAndroidWorld`nnet.gsantner.markor`nContactsAddContact`n")
+    }
+
+    It 'fails on a source that names a task, an app of AndroidWorld or AndroidWorld, and names each' {
+        [IO.File]::WriteAllText((Join-Path $root 'core\agent\src\main\A.kt'), 'val a = "ContactsAddContact"; // net.gsantner.markor')
+        [IO.File]::WriteAllText((Join-Path $root 'core\agent\src\main\B.kt'), 'fun forAndroidWorld() = Unit // AndroidWorld')
+
+        { Assert-BenchmarkBlind -Root $root -Files @('core/agent/src/main/A.kt', 'core/agent/src/main/B.kt') } |
+            Should -Throw '*core/agent/src/main/A.kt: ContactsAddContact; core/agent/src/main/A.kt: net.gsantner.markor; core/agent/src/main/B.kt: AndroidWorld*'
+    }
+
+    It 'passes the allow-listed debug files of the benchmark sessions and a word that only contains a term' {
+        [IO.File]::WriteAllText((Join-Path $root 'app\src\debug\kotlin\dev\kestrel\app\debug\BenchmarkHooks.kt'), '// AndroidWorld''s fixture data')
+        [IO.File]::WriteAllText((Join-Path $root 'core\agent\src\main\C.kt'), 'val androidWorldwide = "MyContactsAddContactX"')
+
+        Assert-BenchmarkBlind -Root $root -Files @('app/src/debug/kotlin/dev/kestrel/app/debug/BenchmarkHooks.kt', 'core/agent/src/main/C.kt')
+    }
+
+    It 'passes on this repository''s tree' {
+        Assert-BenchmarkBlind -Root (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+    }
+}
+
+Describe 'The pinned toolchain' -Skip:($PSVersionTable.PSVersion -lt [version]'7.3') {
+    BeforeEach {
+        $root = Join-Path $TestDrive "repo-$([guid]::NewGuid().ToString('N'))"
+        $folder = Join-Path $root 'tools\androidworld'
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        $archive = Join-Path $TestDrive 'archive.bin'
+        [IO.File]::WriteAllText($archive, 'archive')
+        $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        $pins = [ordered]@{
+            python = [ordered]@{ version = '3.11.9'; url = 'https://example.org/python.nupkg'; file = 'python.nupkg'; sha256 = $hash }
+            ffmpeg = [ordered]@{ version = '7.1.1'; url = 'https://example.org/ffmpeg.zip'; file = 'ffmpeg.zip'; sha256 = $hash }
+            androidWorld = [ordered]@{ commit = 'c'; archiveUrl = 'https://example.org/aw.zip'; url = 'https://example.org/aw.zip'; file = 'aw.zip'; sha256 = $hash }
+        }
+        [IO.File]::WriteAllText((Join-Path $folder 'toolchain.json'), ($pins | ConvertTo-Json -Depth 3))
+        [IO.File]::WriteAllText((Join-Path $folder 'requirements.lock'), "absl-py==2.1.0 --hash=sha256:00`n")
+        Mock Write-Host {}
+        Mock Invoke-AndroidWorldPython { 0 }
+    }
+
+    It 'refuses an archive whose SHA-256 is not the pin''s, deletes it and extracts nothing' {
+        $downloads = Join-Path $folder '.cache\downloads'
+        Mock Invoke-WebRequest { [IO.File]::WriteAllText($OutFile, 'something else') }
+        Mock Expand-Archive {}
+
+        { Get-PinnedDownload (Get-AndroidWorldToolchain $root).python $downloads } | Should -Throw '*not the pinned*nothing was extracted*'
+
+        Test-Path -LiteralPath (Join-Path $downloads 'python.nupkg') | Should -BeFalse
+        Should -Invoke Expand-Archive -Times 0 -Exactly
+    }
+
+    It 'changes nothing on a second run when everything is installed as pinned' {
+        $paths = Get-AndroidWorldPaths $root
+        New-Item -ItemType Directory -Path (Join-Path $paths.Runtime 'python-3.11.9'), (Join-Path $paths.Runtime 'ffmpeg\bin'), $paths.Venv -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $paths.Runtime 'python-3.11.9\python.exe'), '')
+        [IO.File]::WriteAllText((Join-Path $paths.Runtime 'ffmpeg\bin\ffmpeg.exe'), '')
+        $pins = Get-AndroidWorldToolchain $root
+        $stamp = [ordered]@{ python = $pins.python.sha256; requirements = (Get-FileHash -LiteralPath $paths.Lock -Algorithm SHA256).Hash.ToLowerInvariant(); androidWorld = $pins.androidWorld.sha256 }
+        [IO.File]::WriteAllText($paths.Installed, ($stamp | ConvertTo-Json))
+        Mock Invoke-WebRequest {}
+        Mock Invoke-ToolchainProgram {}
+
+        Install-AndroidWorldToolchain -Root $root
+
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+        Should -Invoke Invoke-ToolchainProgram -Times 0 -Exactly
+        Should -Invoke Invoke-AndroidWorldPython -Times 1 -Exactly
+    }
+
+    It 'installs the lock file with --require-hashes and AndroidWorld without its dependencies when the stamp differs' {
+        $paths = Get-AndroidWorldPaths $root
+        New-Item -ItemType Directory -Path (Join-Path $paths.Runtime 'python-3.11.9'), (Join-Path $paths.Runtime 'ffmpeg\bin') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $paths.Runtime 'python-3.11.9\python.exe'), '')
+        [IO.File]::WriteAllText((Join-Path $paths.Runtime 'ffmpeg\bin\ffmpeg.exe'), '')
+        New-Item -ItemType Directory -Path $paths.Downloads -Force | Out-Null
+        Copy-Item -LiteralPath $archive -Destination (Join-Path $paths.Downloads 'aw.zip')
+        $script:programs = [Collections.Generic.List[string]]::new()
+        Mock Invoke-ToolchainProgram { $script:programs.Add($Arguments -join ' ') }
+
+        Install-AndroidWorldToolchain -Root $root
+
+        $script:programs[0] | Should -BeLike '-m venv *'
+        $script:programs[1] | Should -BeLike '-m pip install --require-hashes --no-deps -r *requirements.lock'
+        $script:programs[2] | Should -BeLike '-m pip install --no-deps --no-build-isolation *aw.zip'
+        Test-Path -LiteralPath $paths.Installed | Should -BeTrue
+    }
+}
+
+Describe 'AndroidWorld''s app data and the phases' -Skip:($PSVersionTable.PSVersion -lt [version]'7.3') {
+    BeforeEach {
+        $root = Join-Path $TestDrive "repo-$([guid]::NewGuid().ToString('N'))"
+        $paths = Get-AndroidWorldPaths $root
+        New-Item -ItemType Directory -Path $paths.AppCache -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $paths.AppCache 'markor.apk'), 'markor')
+        [IO.File]::WriteAllText((Join-Path $paths.AppCache 'tasks.apk'), 'tasks')
+    }
+
+    It 'records the cache once, passes the recorded set and refuses a changed, an unknown and a missing file' {
+        @(Test-AndroidWorldAppData -Root $root) | Should -BeExactly @("$($paths.AppData) records no apps (plan 9B, decision 27, B6)")
+        Test-AndroidWorldAppData -Root $root -Record | Out-Null
+        { Test-AndroidWorldAppData -Root $root -Record } | Should -Throw '*already records the apps*'
+        @(Test-AndroidWorldAppData -Root $root).Count | Should -Be 0
+
+        [IO.File]::WriteAllText((Join-Path $paths.AppCache 'markor.apk'), 'changed')
+        [IO.File]::WriteAllText((Join-Path $paths.AppCache 'other.apk'), 'other')
+        Remove-Item -LiteralPath (Join-Path $paths.AppCache 'tasks.apk')
+        @(Test-AndroidWorldAppData -Root $root | Sort-Object) | Should -BeExactly @('markor.apk is not the recorded file', 'other.apk is not in the lock', 'tasks.apk is missing from the cache')
+    }
+
+    It 'names the missing prerequisite of each phase in decision 27''s order' {
+        Get-AndroidWorldPhaseProblem -Root $root -Phase gate | Should -BeLike 'B4:*'
+        New-Item -ItemType Directory -Path $paths.Venv -Force | Out-Null
+        [IO.File]::WriteAllText($paths.Installed, '{}')
+        Get-AndroidWorldPhaseProblem -Root $root -Phase gate | Should -BeLike 'B4F:*'
+        Get-AndroidWorldPhaseProblem -Root $root -Phase forwarder -Record | Should -BeNullOrEmpty
+        [IO.File]::WriteAllText($paths.AppData, '{"forwarder":{"file":"f.apk","sha256":"00","size":1}}')
+        Get-AndroidWorldPhaseProblem -Root $root -Phase forwarder -Record | Should -BeLike 'B4F: the lock already records*'
+        Get-AndroidWorldPhaseProblem -Root $root -Phase gate | Should -BeNullOrEmpty
+        Get-AndroidWorldPhaseProblem -Root $root -Phase setup -Record | Should -BeLike 'B5:*'
+        New-Item -ItemType Directory -Path (Split-Path $paths.Platform) -Force | Out-Null
+        [IO.File]::WriteAllText($paths.Platform, '{"passed":true}')
+        Get-AndroidWorldPhaseProblem -Root $root -Phase setup -Record | Should -BeNullOrEmpty
+        Get-AndroidWorldPhaseProblem -Root $root -Phase run | Should -BeLike 'B6:*'
+        [IO.File]::WriteAllText($paths.AppData, '{"forwarder":{"file":"f.apk","sha256":"00","size":1},"apps":[{"file":"a","sha256":"0","size":1}]}')
+        Get-AndroidWorldPhaseProblem -Root $root -Phase run | Should -BeLike 'B7:*'
+        [IO.File]::WriteAllText($paths.Allowlist, '{"destinations":[]}')
+        Get-AndroidWorldPhaseProblem -Root $root -Phase run | Should -BeNullOrEmpty
+    }
+}
