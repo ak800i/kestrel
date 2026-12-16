@@ -51,7 +51,17 @@
     "www.instagram.com",
     "www.kurir.rs",
     "www.limundo.com",
-    "142.251.145.6"
+    "142.251.145.6",
+    "googleapis.com",
+    "google.com",
+    "gstatic.com",
+    "ytimg.com",
+    "ggpht.com",
+    "youtube.com",
+    "gvt1.com",
+    "doubleclick.net",
+    "googleadservices.com",
+    "142.251.146.6"
   ],
   "apps": {
     "*.googleapis.com": "Google Play services, Contacts, Chrome, YouTube, WebView, Docs (every *-pa.googleapis.com and www., android., update. hosts seen)",
@@ -105,6 +115,16 @@
     "www.instagram.com": "com.android.chrome",
     "www.kurir.rs": "com.android.chrome",
     "www.limundo.com": "com.android.chrome",
-    "142.251.145.6": "(no UID: Android's own sockets), in the first smoke run"
+    "142.251.145.6": "(no UID: Android's own sockets), in the first smoke run",
+    "googleapis.com": "Google Play services, Contacts, Chrome, YouTube, WebView, Docs (every *-pa.googleapis.com and www., android., update. hosts seen) (the domain itself)",
+    "google.com": "Google Play services, Google app, Chrome, Messages (www., accounts., mtalk., adservice., *.jibe.) (the domain itself)",
+    "gstatic.com": "Chrome (the domain itself)",
+    "ytimg.com": "YouTube (the domain itself)",
+    "ggpht.com": "Chrome (the domain itself)",
+    "youtube.com": "Chrome (the domain itself)",
+    "gvt1.com": "Android System WebView (the domain itself)",
+    "doubleclick.net": "YouTube Music (the domain itself)",
+    "googleadservices.com": "YouTube Music (the domain itself)",
+    "142.251.146.6": "(no UID: Android's own sockets), in the second smoke run"
   }
 }
