@@ -2,6 +2,7 @@ package dev.kestrel.eval.androidworld
 
 import dev.kestrel.eval.command.Command
 import dev.kestrel.eval.command.Environment
+import dev.kestrel.eval.command.Resume
 import dev.kestrel.eval.command.Session
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.egress.PcapdroidKeys
@@ -104,6 +105,7 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
     private fun opening(session: Session): BenchmarkOpen = BenchmarkOpen(
         environment.root.resolve(requireNotNull(command.trial)), session.device, session.hooks, environment.clock, BenchmarkAvdGuard(session.adb, session.hooks),
         session.accessibility, capture(session), { BenchmarkDeviceCheck(session.adb).check() }, environment::stamp,
+        { from, to -> Resume.kestrelChanges(environment, from, to) },
     )
 
     private fun capture(session: Session) =

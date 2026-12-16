@@ -40,6 +40,7 @@ class BenchmarkOpen(
     private val capture: BenchmarkCapture,
     private val check: () -> BenchmarkDeviceCheck.Facts,
     private val stamp: () -> String,
+    private val kestrelChanges: (String, String) -> List<String>?,
 ) {
     private val restores = BenchmarkRestores(trial)
     private val folder = BenchmarkTrial(trial)
@@ -134,10 +135,21 @@ class BenchmarkOpen(
         if (!attested.text.startsWith("attested ")) throw Refusal("Kestrel did not take the attestation of $bound for $session: $attested.")
     }
 
-    // The installed Kestrel must be the build that the manifest names: its commit and its APK's hash.
+    // The installed Kestrel must be the build that the manifest names: its APK's hash, and a build of a commit without
+    // other changes that is the manifest's, or differs from it only in the paths that change no run of Kestrel (the
+    // `kestrel-neutral` paths of .gitattributes, Resume.kestrelChanges' one rule), so that a commit of the harness or the
+    // documentation after the build keeps the build valid for the trials (plan 9B, Task 5).
     private fun installed(kestrel: BenchmarkManifest.Kestrel) {
         val build = KestrelBuild.current(device, hooks) ?: throw Refusal("Kestrel is not installed on ${device.serial}.")
-        if (build.commit != kestrel.commit) throw Refusal("The installed Kestrel is from commit ${build.commit ?: "unknown"}, not the manifest's ${kestrel.commit}.")
+        val commit = build.commit ?: throw Refusal("The installed Kestrel names no commit, so it is not the manifest's ${kestrel.commit}.")
+        if (build.dirty != false) throw Refusal("The installed Kestrel was built from a worktree with changes beside its commit $commit, so it is not the manifest's build.")
+        if (commit != kestrel.commit) {
+            val changes = kestrelChanges(commit, kestrel.commit)
+                ?: throw Refusal("git could not compare the installed Kestrel's commit $commit with the manifest's ${kestrel.commit}.")
+            if (changes.isNotEmpty()) {
+                throw Refusal("The installed Kestrel is from commit $commit, and the manifest's ${kestrel.commit} changes paths that can change a run of Kestrel (${changes.joinToString()}).")
+            }
+        }
         val path = device.read("pm path $KESTREL").firstOrNull { it.startsWith("package:") && it.endsWith("base.apk") }?.removePrefix("package:")?.trim()
             ?: throw Refusal("Kestrel's base.apk is not found on ${device.serial}.")
         val hash = device.read("sha256sum '$path'").firstOrNull()?.substringBefore(' ')

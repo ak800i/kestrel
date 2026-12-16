@@ -35,6 +35,9 @@ class BenchmarkWorld {
     val order = mutableListOf<String>()
     val accessibility = FakeAccessibility(order)
 
+    /** git's answer to which paths that can change a run of Kestrel differ between two commits; null when git failed. */
+    var kestrelChanges: (String, String) -> List<String>? = { _, _ -> listOf("core/agent/src/main/kotlin/dev/kestrel/agent/Agent.kt") }
+
     init {
         adb.props["persist.sys.timezone"] = "Europe/Belgrade"
         adb.hook("STATE") { "screen=$screen testMode=$testMode commit=$COMMIT dirty=0 contextAnswer=yes" }
@@ -89,7 +92,7 @@ class BenchmarkWorld {
 
     fun opening() = BenchmarkOpen(
         trial, device, hooks, clock, BenchmarkAvdGuard(adb, hooks), accessibility, BenchmarkCapture(device, clock, keys),
-        { BenchmarkDeviceCheck(adb).check() }, { "20261215-210000" },
+        { BenchmarkDeviceCheck(adb).check() }, { "20261215-210000" }, { from, to -> kestrelChanges(from, to) },
     )
 
     /** The accessibility settings as a script saves and restores them, which records each restore. */
