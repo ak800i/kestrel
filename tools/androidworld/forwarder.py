@@ -58,6 +58,13 @@ class Adb:
       raise RuntimeError(f'adb {" ".join(args[:2])} failed on {self.serial}: {done.stderr.strip()}')
     return done.stdout
 
+  def capture(self, *args: str, timeout: float = 120) -> bytes:
+    """The bytes that adb writes for [args], such as `exec-out screencap -p`."""
+    done = subprocess.run([self._adb, '-s', self.serial, *args], capture_output=True, timeout=timeout, check=False)
+    if done.returncode != 0:
+      raise RuntimeError(f'adb {" ".join(args[:2])} failed on {self.serial}: {done.stderr.decode(errors="replace").strip()}')
+    return done.stdout
+
   def installed_hash(self, package: str) -> str | None:
     paths = [line.removeprefix('package:').strip() for line in self.run('shell', 'pm', 'path', package).splitlines() if line.startswith('package:')]
     base = [p for p in paths if p.endswith('base.apk')]

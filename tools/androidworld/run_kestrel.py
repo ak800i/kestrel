@@ -4,10 +4,12 @@ path and the console port from the script (and refuses every port but kestrel-aw
 `get_controller` does but with `install_a11y_forwarding_app=False`, installing the locked forwarder itself (decision 13);
 and it passes `LifecycleCheckpointer`, which enforces the attempt's lifecycle (decision 24). It persists the trial's
 instances before the first task and restores them on every resume (R2-5), writes the AndroidWorld part of the trial's
-manifest with the harness fingerprint, and refuses a resume whose fingerprint changed, naming each changed part.
+manifest with the harness fingerprint, and refuses a resume whose fingerprint changed, naming each changed part. Its
+setup runs AndroidWorld's app setup through `emulator_setup`, which keeps the app snapshots where a boot keeps them.
 
-Exit codes: 0 when the suite is done, 10 after `--stop_after` new instances (the script cold-boots kestrel-aw and
-resumes), 21 after an abort (`abort.json`), 2 for a refusal before any task.
+Exit codes: 0 when the suite is done, 3 when an app's setup failed (`emulator_setup`), 10 after `--stop_after` new
+instances (the script cold-boots kestrel-aw and resumes), 21 after an abort (`abort.json`), 2 for a refusal before any
+task.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from android_world.env import android_world_controller
 from android_world.env import env_launcher
 from android_world.env import interface
 
+import emulator_setup
 import fingerprint
 import forwarder
 import instances
@@ -38,6 +41,7 @@ import lifecycle
 BENCHMARK_CONSOLE_PORT = 5570
 EXIT_DONE = 0
 EXIT_REFUSED = 2
+EXIT_SETUP_FAILED = 3
 EXIT_STOPPED = 10
 EXIT_ABORT = 21
 TASKS = 'tasks.jsonl'
@@ -49,6 +53,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # The SHA-256 of ndroid_world_controller.get_controller's source at the pin, which controller follows.
 GET_CONTROLLER_SHA256 = '54672e3bb2cd11d66ddd3f0fd82c041fd46e391c000e5eb35926a7b218a38902'
 ROOT = os.path.dirname(os.path.dirname(HERE))
+# The app snapshots of AndroidWorld's setup, which every task restores, in a folder that a boot keeps (amendment A40).
+emulator_setup.use_snapshot_folder()
 
 
 class Refused(Exception):
@@ -237,8 +243,12 @@ def main(argv: list[str]) -> int:
   forwarder.install(adb)
   env = interface.AsyncAndroidEnv(controller(args.console_port, args.adb_path, args.grpc_port))
   try:
-    env_launcher.setup_env(env, emulator_setup=args.perform_emulator_setup, freeze_datetime=True)
+    failed = emulator_setup.setup_apps(env, adb, trial) if args.perform_emulator_setup else []
+    env_launcher.setup_env(env, emulator_setup=False, freeze_datetime=True)
     write_json(os.path.join(trial, CONNECTED), {'serial': serial})
+    if failed:
+      print(f'SETUP FAILED: the setup of {", ".join(failed)} failed; what the screen showed is in {emulator_setup.EVIDENCE}.')
+      return EXIT_SETUP_FAILED
     if args.perform_emulator_setup and not args.tasks:
       print('AndroidWorld\'s setup is done.')
       return EXIT_DONE
