@@ -21,4 +21,6 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(testFixtures(project(":core:safety")))
+    // Google Clock's screens as uiautomator recorded them on the test AVDs (plan 9A, the alarm's date).
+    testImplementation(testFixtures(project(":core:screen-model")))
 }

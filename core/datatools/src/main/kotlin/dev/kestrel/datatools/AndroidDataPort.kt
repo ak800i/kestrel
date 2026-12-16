@@ -12,6 +12,7 @@ import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
@@ -90,8 +91,10 @@ class AndroidDataPort(
     override suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?): DataResult =
         DataResult.Opens(CalendarTool.insertIntent(title, start, end, location, zone()), "Kestrel opened the calendar's new event; tap Save to keep it.")
 
-    override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>): DataResult =
-        DataResult.Opens(ClockIntents.alarm(hour, minute, label, days), ClockIntents.alarmLine(hour, minute, days, LocalDateTime.now(zone())), front = false)
+    override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>, showClock: Boolean): DataResult =
+        DataResult.Opens(ClockIntents.alarm(hour, minute, label, days, showClock), ClockIntents.alarmLine(hour, minute, days, LocalDateTime.now(zone())), front = showClock)
+
+    override fun showAlarms(): IntentSpec = ClockIntents.showAlarms()
 
     override suspend fun setTimer(seconds: Int, label: String?): DataResult =
         DataResult.Opens(ClockIntents.timer(seconds, label), "Kestrel asked the clock app to set a timer of $seconds s.", front = false)

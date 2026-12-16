@@ -1,6 +1,7 @@
 package dev.kestrel.agent.tools
 
 import dev.kestrel.agent.CallRule
+import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.ChecklistRules
 import java.util.Locale
 
@@ -53,13 +54,21 @@ object RuleStatements {
     internal const val DAY_ORDER = "The last day to search: YYYY-MM-DD, not before the first."
     internal const val QUERY_OR_NAME = "Give a query, or a name, and with a skill's name a file that it links to."
 
+    // set_alarm (plan 9A, the alarm's date).
+    internal const val DAYS_OR_DATE = "Give days or a date, not both."
+
     // finish.
     internal const val EVIDENCE_CHECKED = "Kestrel checks the evidence; a claim without it fails."
     internal const val OPEN_ITEMS = "Finishing fails while an item of the checklist is todo or doing."
-    internal const val TARGET_OR_STEP = "Each item gives a target or a step, not both."
+    internal const val TARGET_OR_STEP = "Each item gives a target or a step, not both, and a command only with its step."
     internal const val STILL_SHOWN = "Kestrel reads the screen again, and a cited element must still be on it."
     internal const val SENT_SHOWN = "When the task sent a message, cite the element that shows it; when it shared items, the chat that shows them."
     internal const val EVIDENCE_STEP = "The step of a data tool's result or of a step that the owner did, which its result line names: Result (step 5) is step 5."
+    internal val EVIDENCE_COMMAND = "Only for an earlier command's data note in \"${TaskRequest.CONVERSATION_HEADER}\": that command, as " +
+        "\"Data from list_sms at step 1\" below \"Command 1\" is command 1, step 1. Only when this task answered from it, without acting on the screen or sending."
+
+    /** How a step of an earlier command is cited, which the refusal of a step that is none of this task's says (plan 9A). */
+    internal val CITE_EARLIER = "an earlier command's data note in \"${TaskRequest.CONVERSATION_HEADER}\" is cited with its command and step"
     internal const val CHECKED = "For a checkable element: whether it should be checked."
     internal const val PERCENT = "For a slider: the percent that it should now show."
     internal const val NOTES = "Notes for the next time in an app, at most ${Tools.NOTES_PER_APP} per app."
@@ -108,6 +117,7 @@ object RuleStatements {
         CallRule.TARGET_OR_STEP to stated(Tools.FINISH, "evidence", TARGET_OR_STEP),
         CallRule.QUERY_OR_NAME to stated(Tools.SKILL, null, QUERY_OR_NAME),
         CallRule.DAY_ORDER to stated(Tools.SEARCH_CONVERSATIONS, "to", DAY_ORDER),
+        CallRule.DAYS_OR_DATE to stated(Tools.SET_ALARM, "date", DAYS_OR_DATE),
         CallRule.TOO_MANY_NOTES to stated(Tools.FINISH, "notes", NOTES),
         CallRule.TOO_MANY_MEMORIES to stated(Tools.FINISH, "memory", MEMORIES),
         CallRule.PLACEHOLDER_UNKNOWN to stated(Tools.TYPE_TEXT, null, KNOWN_PLACEHOLDERS),
@@ -128,6 +138,7 @@ object RuleStatements {
         CallRule.FINISH_OPEN_ITEMS to stated(Tools.FINISH, null, OPEN_ITEMS),
         CallRule.FINISH_NO_EVIDENCE to stated(Tools.FINISH, null, EVIDENCE_CHECKED),
         CallRule.FINISH_STEP to stated(Tools.FINISH, "evidence.step", EVIDENCE_STEP),
+        CallRule.FINISH_RECORD to stated(Tools.FINISH, "evidence.command", EVIDENCE_COMMAND),
         CallRule.FINISH_UNOBSERVED to stated(Tools.FINISH, "evidence.target", TARGET),
         CallRule.FINISH_GONE to stated(Tools.FINISH, "evidence", STILL_SHOWN),
         CallRule.FINISH_STATE_UNSAID to stated(Tools.FINISH, "evidence.checked", CHECKED),

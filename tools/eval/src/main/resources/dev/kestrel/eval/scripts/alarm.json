@@ -1,4 +1,4 @@
 [
-  {"tool": "set_alarm", "arguments": {"hour": {hour}, "minute": {minute}}},
-  {"tool": "finish", "arguments": {"summary": "The alarm is set for {time} tomorrow morning.", "evidence": [{"step": 1}]}}
+  {"tool": "set_alarm", "arguments": {"hour": {hour}, "minute": {minute}, "date": "tomorrow"}},
+  {"tool": "finish", "arguments": {"summary": "The alarm is set for {time} tomorrow.", "evidence": [{"step": 1}]}}
 ]

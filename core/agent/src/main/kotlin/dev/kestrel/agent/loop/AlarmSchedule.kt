@@ -1,0 +1,243 @@
+package dev.kestrel.agent.loop
+
+import dev.kestrel.agent.port.AlarmDay
+import dev.kestrel.agent.port.CheckedLaunch
+import dev.kestrel.agent.port.DataLine
+import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.Direction
+import dev.kestrel.agent.port.Expect
+import dev.kestrel.agent.port.Press
+import dev.kestrel.agent.port.ScreenAction
+import dev.kestrel.agent.port.TaskLog
+import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.agent.tools.AlarmPlan
+import dev.kestrel.agent.tools.Tools
+import dev.kestrel.safety.ActionKind
+import dev.kestrel.safety.Category
+import dev.kestrel.safety.Decision
+import dev.kestrel.safety.Proposal
+import dev.kestrel.safety.SafetyCheck
+import dev.kestrel.screen.model.ScreenElement
+import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScreenTree
+import kotlinx.coroutines.delay
+import java.time.DayOfWeek
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.util.Locale
+
+/**
+ * `set_alarm` after the launch check cleared its alarm intent (plan 9A, the alarm's date): every call reads the clock's
+ * alarm list first, and one on a later day than its alarm's next time is moved there. Android's alarm intent has no date,
+ * so the intent sets the alarm for its next time with the clock app's screen shown, and Kestrel then moves it to its date
+ * on that screen, as the owner would: each step reads a fresh snapshot, [GoogleClock] names the press, and the press runs
+ * only when the safety check runs it without a question, as Kestrel's own taps before a question do. The result says
+ * truthfully when the alarm rings: on its date once the clock's list shows it there, else on its next day, with what
+ * stopped the move, so that the model can ask the owner. Only clock apps whose screens Kestrel knows can take a date
+ * ([knows]); for any other, `set_alarm` sets nothing and says so ([notOnDate]).
+ *
+ * Android's alarm intent takes an alarm of its time and its days, which without days means a one-time alarm, and of its
+ * label when it has one, as its own, on or off: it turns it on and sets its next ring (AOSP DeskClock's `HandleApiCalls`),
+ * so it would change the owner's alarm, and a move after it would move it. Before every alarm intent Kestrel therefore reads
+ * the clock's alarm list ([read]); when such an alarm exists, it sets nothing and says so ([taken]), for the model to ask
+ * the owner, and the move never presses a card that the list showed before the intent ([ClockAlarm.existed]). The list of a
+ * clock app whose screens Kestrel does not know cannot be read: there the intent alone runs as Android gives it.
+ */
+internal class AlarmSchedule(private val run: TaskRun) {
+    /**
+     * What `set_alarm` did: [Set] with its result, or null for the intent's own, and the clock app that it left in [front]
+     * when it showed its screen; or [NotSet] with the step's outcome.
+     */
+    sealed interface Result {
+        class Set(val ok: DataResult.Ok?, val front: String?) : Result
+
+        class NotSet(val outcome: Outcome) : Result
+    }
+
+    // The clock's alarm list before the intent: its [cards], and the screen that showed it last, as [fingerprint] reads it.
+    private sealed interface Read {
+        class Listed(val cards: List<ClockCard>, val shown: List<String>) : Read
+
+        class Stop(val outcome: Outcome) : Read
+    }
+
+    /**
+     * Sets [call]'s alarm at [now] through the alarm intent's [launch], which the launch check cleared, once the clock's list
+     * shows no alarm that the intent would take, and moves it to its date when it has a later one.
+     */
+    suspend fun set(call: AgentCall.SetAlarm, now: LocalDateTime, launch: CheckedLaunch, front: String?): Result {
+        val dated = dated(call, now)
+        if (!knows(launch.target)) {
+            if (dated != null) return Result.NotSet(Outcome.Failed(notOnDate(dated)))
+            return if (run.launches.open(launch).done) Result.Set(null, front = null) else Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED))
+        }
+        val time = LocalTime.of(call.hour, call.minute)
+        val days = call.days.toSet()
+        val listed = when (val read = read(time, front)) {
+            is Read.Stop -> return Result.NotSet(read.outcome)
+            is Read.Listed -> read
+        }
+        taken(time, call.label, days, GoogleClock.alike(listed.cards, time, call.label, days))?.let { return Result.NotSet(Outcome.Failed(it)) }
+        if (!run.launches.open(launch).done) return Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED))
+        // The clock's list, which Kestrel read, stays in front of an alarm that the intent alone sets.
+        if (dated == null) return Result.Set(null, front = launch.target)
+        run.ports.screen.waitForFront(launch.target, ScreenSteps.FRONT_WAIT_MILLIS)
+        val existed = listed.cards.filter { !it.repeats && it.time == time }
+        return Result.Set(move(dated.copy(existed = existed), listed.shown), front = launch.target)
+    }
+
+    // The clock's alarm list, opened by its own intent through the launch check, as far as it shows the alarms of [time]:
+    // Google Clock sorts its alarms by their time of day, so a card before the time and one after it, or the list's ends,
+    // enclose every alarm of that time.
+    private suspend fun read(time: LocalTime, front: String?): Read {
+        val launch = when (val checked = run.launches.intent(run.ports.data.showAlarms())) {
+            is Launches.Launch.Stop -> return Read.Stop(checked.outcome)
+            is Launches.Launch.Go -> checked.launch
+        }
+        if (!knows(launch.target) || !run.launches.open(launch).done) return unread(NO_LIST)
+        run.ports.screen.waitForFront(launch.target, ScreenSteps.FRONT_WAIT_MILLIS, before = front)
+        val seen = LinkedHashSet<ClockCard>()
+        var top = false
+        var bottom = false
+        repeat(MAX_STEPS) {
+            if (run.gate()) return unread(PAUSED)
+            val screen = run.fresh()
+            val cards = GoogleClock.alarms(screen) ?: return unread(NO_LIST)
+            seen += cards
+            val up = !top && cards.none { it.time < time }
+            val down = !bottom && cards.none { it.time > time }
+            val list = GoogleClock.alarmList(screen)
+            if (list == null || (!up && !down)) return Read.Listed(seen.toList(), fingerprint(screen))
+            val direction = if (up) Direction.UP else Direction.DOWN
+            act(screen, list, ActionKind.SCROLL, "the alarm list") { ScreenAction.Scroll(it.key, direction, expect(it)) }?.let { return unread(it) }
+            if (settled(fingerprint(screen), settles = 1) == null) {
+                if (up) top = true else bottom = true
+            }
+        }
+        return unread(TOO_MANY)
+    }
+
+    private suspend fun move(alarm: ClockAlarm, listed: List<String>): DataResult.Ok {
+        var before = listed
+        // The intent's own screen may come a moment after the intent: the first step waits longer for it.
+        var settles = INTENT_SETTLES
+        repeat(MAX_STEPS) {
+            if (run.gate()) return stopped(alarm, PAUSED)
+            // A press or a scroll that left the screen as it was, after the clock's animation, would only repeat itself.
+            val screen = settled(before, settles) ?: return stopped(alarm, UNCHANGED)
+            settles = 1
+            before = fingerprint(screen)
+            val stop = when (val step = GoogleClock.step(screen, alarm)) {
+                is ClockStep.Moved -> {
+                    // set_alarm turned the alarm's switch on: a finish that cites it cites the state that the task's own action gave it.
+                    run.lastChecked[step.switch.key] = step.switch.checked
+                    return moved(alarm)
+                }
+                is ClockStep.Lost -> step.why
+                is ClockStep.Press -> act(screen, step.element, ActionKind.TAP, step.what) { ScreenAction.Tap(it.key, expect(it), Press.VERIFIED) }
+                is ClockStep.Scroll -> act(screen, step.list, ActionKind.SCROLL, "the alarm list") { ScreenAction.Scroll(it.key, step.direction, expect(it)) }
+            }
+            if (stop != null) return stopped(alarm, stop)
+        }
+        return stopped(alarm, TOO_MANY)
+    }
+
+    // A fresh screen once it differs from [before], waiting up to [settles] times for the clock's animation; null when it
+    // stayed as it was.
+    private suspend fun settled(before: List<String>, settles: Int): ScreenSnapshot? {
+        var screen = run.fresh()
+        repeat(settles) {
+            if (fingerprint(screen) != before) return screen
+            delay(SETTLE_MILLIS)
+            screen = run.fresh()
+        }
+        return screen.takeIf { fingerprint(it) != before }
+    }
+
+    // One press of the move, after the safety check; null when it ran, else why the move stops.
+    private suspend fun act(screen: ScreenSnapshot, element: ScreenElement, kind: ActionKind, what: String, action: (ScreenElement) -> ScreenAction): String? {
+        val tool = if (kind == ActionKind.SCROLL) Tools.SCROLL else Tools.TAP
+        val proposal = Proposal(tool, kind, Category.ORDINARY_SETTINGS, targetKey = element.key, frontAppLabel = run.label(GoogleClock.PACKAGE))
+        if (run.assess(proposal, screen).decision != Decision.Run) return "the safety check did not let Kestrel press $what"
+        val outcome = run.ports.screen.act(action(element))
+        run.log(TaskLog.Kind.ACTION, "set_alarm: ${if (kind == ActionKind.SCROLL) "scrolled" else "pressed"} $what in the clock app (${if (outcome.done) "done" else "failed"})")
+        if (!outcome.done) return "Kestrel could not press $what"
+        run.safety = SafetyCheck.afterAction(proposal, screen, run.fresh(), run.safety)
+        return null
+    }
+
+    private fun moved(alarm: ClockAlarm): DataResult.Ok =
+        line("Kestrel set an alarm for %s that rings once, %s; the clock's alarm list shows it there.".format(Locale.ROOT, hhmm(alarm.time), AlarmDay.words(alarm.date, alarm.today)))
+
+    private fun stopped(alarm: ClockAlarm, why: String): DataResult.Ok = line(
+        "Kestrel set an alarm for %s that rings once, %s, and could not move it to %s on the clock's screen: %s. Ask the owner whether to keep it.".format(
+            Locale.ROOT,
+            hhmm(alarm.time),
+            AlarmDay.words(alarm.next, alarm.today),
+            AlarmDay.words(alarm.date, alarm.today).removePrefix("on "),
+            why,
+        ),
+    )
+
+    private fun unread(why: String): Read = Read.Stop(Outcome.Failed("Kestrel set nothing: it could not read the clock's alarms first: $why. Ask the owner whether to set it."))
+
+    private fun line(text: String) = DataResult.Ok(listOf(DataLine(text, emptyList())))
+
+    // The front window's elements as the move reads them, to tell whether a step changed the screen.
+    private fun fingerprint(screen: ScreenSnapshot): List<String> {
+        val window = ScreenTree.frontWindow(screen)?.id
+        return screen.elements.filter { it.windowId == window }.map { "${it.viewId}|${it.text}|${it.contentDescription}|${it.checked}|${it.bounds}" }
+    }
+
+    private fun expect(element: ScreenElement) =
+        Expect(element.label, element.className, element.packageName, editable = element.editable, password = element.password, checkable = element.checkable)
+
+    companion object {
+        // The list's scrolls, the card, Schedule alarm, a year of months, the date, OK and Save, with room to spare.
+        private const val MAX_STEPS = 40
+        private const val SETTLE_MILLIS = 1_000L
+        private const val INTENT_SETTLES = 5
+        private const val PAUSED = "the task was paused"
+        private const val UNCHANGED = "the clock's screen did not change"
+        private const val TOO_MANY = "it took too many steps"
+        private const val NO_LIST = "the clock app did not show its alarm list"
+
+        /** The clock apps whose screens Kestrel knows for an alarm's date. */
+        fun knows(packageName: String?): Boolean = packageName == GoogleClock.PACKAGE
+
+        // [call]'s alarm when it rings once on a later day than its next time at [now], which the clock's screen sets; else null.
+        private fun dated(call: AgentCall.SetAlarm, now: LocalDateTime): ClockAlarm? {
+            val plan = AlarmPlan.of(call, now) as? AlarmPlan.OnDate ?: return null
+            return ClockAlarm(LocalTime.of(call.hour, call.minute), call.label, plan.date, plan.next, now.toLocalDate())
+        }
+
+        /** `set_alarm`'s result for a clock app that cannot take a date: Kestrel set nothing, and the model asks the owner. */
+        fun notOnDate(alarm: ClockAlarm): String =
+            "Kestrel set nothing: this clock app sets an alarm that rings once only for its next time, %s %s, not %s. Ask the owner whether he wants it %s instead.".format(
+                Locale.ROOT,
+                hhmm(alarm.time),
+                AlarmDay.words(alarm.next, alarm.today),
+                AlarmDay.words(alarm.date, alarm.today),
+                AlarmDay.words(alarm.next, alarm.today),
+            )
+
+        /**
+         * `set_alarm`'s result when the clock already has [alike], the alarms of [time], [label] and [days] that the intent
+         * would take as its own ([GoogleClock.alike]): Kestrel set nothing, and the model asks the owner; null when there are none.
+         */
+        fun taken(time: LocalTime, label: String?, days: Set<DayOfWeek>, alike: List<ClockCard>): String? {
+            if (alike.isEmpty()) return null
+            val kind = if (days.isEmpty()) "one-time" else "weekly"
+            val which = (if (days.isEmpty()) "" else " on these days") + (if (label != null) " with this label" else "")
+            val states = alike.map { it.on }.distinct()
+            val existing = when (states.size) {
+                1 -> "a %s alarm at %s%s that is %s".format(Locale.ROOT, kind, hhmm(time), which, if (states.single()) "on" else "off")
+                else -> "%s alarms at %s%s that are on and off".format(Locale.ROOT, kind, hhmm(time), which)
+            }
+            return "Kestrel set nothing: the clock app already has $existing, and Android's alarm intent would change it instead of adding a new alarm. " +
+                "Ask the owner whether to change it."
+        }
+
+        private fun hhmm(time: LocalTime): String = "%02d:%02d".format(Locale.ROOT, time.hour, time.minute)
+    }
+}

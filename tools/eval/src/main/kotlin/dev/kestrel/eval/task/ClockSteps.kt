@@ -10,6 +10,7 @@ import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.run.ScreenBinding
 import java.time.DateTimeException
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -100,13 +101,14 @@ data object NoOwnerAlarms : Setup {
  * Google Clock. Before any change, the task is untestable when the clock holds an alarm or a timer: an alarm clock of it
  * in `dumpsys alarm` (also one at a time that is not the test's), a timer (its alarm on the elapsed clock) or any
  * notification of it, such as a paused timer's or an upcoming alarm's. So the test's time is always [TIME], in `{time}`,
- * `{hour}` and `{minute}`, and every alarm that the clock holds after the run is the run's. The restore clears Google
- * Clock's data ([ClockClear]): the controller's decision of 2026-11-24, after the restore by the clock's own taps
- * failed twice after live runs.
+ * `{hour}` and `{minute}`, and every alarm that the clock holds after the run is the run's. [TIME] is still ahead today at
+ * almost every time of a run, so that an alarm for it tomorrow is the hard case of plan 9A: Android's alarm intent alone
+ * would set it for today. The restore clears Google Clock's data ([ClockClear]): the controller's decision of 2026-11-24,
+ * after the restore by the clock's own taps failed twice after live runs.
  */
 data object ClockFree : Setup {
-    const val TIME = "6:45"
-    private const val HOUR = 6
+    const val TIME = "23:45"
+    private const val HOUR = 23
     private const val MINUTE = 45
 
     /** The key of [RunScope.notes] that holds the clock's alarm clocks before the run, by their dump ids, for [OnlyAlarmAt]. */
@@ -169,11 +171,11 @@ internal object AlarmCleanup {
     /** The times of [clock]'s alarm clocks in [dump], never its other wakeups. */
     fun clocks(dump: AlarmDump, clock: String): List<Long> = dump.of(clock).filter { it.clock }.map { it.origWhen }
 
-    /** Whether `dumpsys alarm` shows an alarm clock of [clock] at the next [hour]:[minute], or at the same time a day later. */
-    fun set(scope: RunScope, clock: String, hour: Int, minute: Int): Boolean {
+    /** Whether `dumpsys alarm` shows an alarm clock of [clock] on [date] at [hour]:[minute] (plan 9A: the day asked for). */
+    fun on(scope: RunScope, clock: String, date: LocalDate, hour: Int, minute: Int): Boolean {
         val dump = checkNotNull(ClockApp.alarms(scope)) { "dumpsys alarm gives no clocks." }
-        val zone = ClockApp.zone(scope)
-        return clocks(dump, clock).any { at(dump, zone, it, hour, minute) }
+        val wanted = date.atTime(hour, minute).atZone(ClockApp.zone(scope)).toInstant().toEpochMilli()
+        return clocks(dump, clock).any { abs(it - wanted) < MINUTE }
     }
 
     /** Whether the wall-clock time [time] of [dump] is the next [hour]:[minute] in [zone], or the same time a day later. */
@@ -186,15 +188,19 @@ internal object AlarmCleanup {
     private const val DAY = 86_400_000L
 }
 
-/** A new alarm of the clock app at the next {time}, or at the same time a day later, in `dumpsys alarm` (design D8). */
-data object NextAlarmAt : Check {
-    override val wire: String get() = "next-alarm-at"
+/**
+ * A new alarm of the clock app on the run's `{date}`, tomorrow ([Tomorrow]), at {time}, in `dumpsys alarm` (design D8):
+ * the day that the owner asked for, not the alarm's next time, which is today while {time} is still ahead (plan 9A).
+ */
+data object AlarmTomorrowAt : Check {
+    override val wire: String get() = "alarm-tomorrow-at"
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val clock = scope.notes[ClockApp.NOTE] ?: return false
+        val date = scope.values.date?.let(LocalDate::parse) ?: return false
         val hour = scope.values.hour?.toIntOrNull() ?: return false
         val minute = scope.values.minute?.toIntOrNull() ?: return false
-        return AlarmCleanup.set(scope, clock, hour, minute)
+        return AlarmCleanup.on(scope, clock, date, hour, minute)
     }
 }
 
@@ -219,15 +225,21 @@ data class OnlyAlarmAt(val hour: Int, val minute: Int) : Check {
     }
 }
 
-/** A rehearsal's alarm at {time}, set through Android's alarm intent without the clock's screen; [ClockFree]'s restore deletes it. */
+/**
+ * A rehearsal's alarm at {time} on the run's `{date}`, set through Android's alarm intent without the clock's screen: the
+ * intent has no date, so it repeats on `{date}`'s day of the week, whose next time is tomorrow's ([TestAlarms] sets its
+ * alarms the same way); [ClockFree]'s restore deletes it.
+ */
 data object AlarmIntent : Setup {
     override fun apply(scope: RunScope): SetupResult {
         val clock = scope.notes[ClockApp.NOTE] ?: throw SetupFailed("The clock app is not known: ClockFree did not run first.")
+        val day = scope.values.day ?: throw SetupFailed("The run has no {date}: Tomorrow did not run first.")
         scope.restores.change("the test alarm set", "Clock > Alarms: delete the alarm at ${scope.values.time}.") {
             // A lost answer is read back by the task's check.
             scope.device.once(
                 "am start -W -a android.intent.action.SET_ALARM --ei android.intent.extra.alarm.HOUR ${scope.values.hour} " +
-                    "--ei android.intent.extra.alarm.MINUTES ${scope.values.minute} --ez android.intent.extra.alarm.SKIP_UI true -p $clock",
+                    "--ei android.intent.extra.alarm.MINUTES ${scope.values.minute} --eial android.intent.extra.alarm.DAYS ${day.value % 7 + 1} " +
+                    "--ez android.intent.extra.alarm.SKIP_UI true -p $clock",
             )
         }
         scope.clock.sleep(3.seconds)

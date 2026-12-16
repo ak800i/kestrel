@@ -22,6 +22,7 @@ import dev.kestrel.safety.SafetyCheck
 import dev.kestrel.safety.SafetyRule
 import dev.kestrel.safety.ShareCount
 import dev.kestrel.screen.model.ScreenTree
+import java.time.LocalDateTime
 import java.util.Locale
 
 /**
@@ -76,6 +77,8 @@ internal class DataSteps(private val run: TaskRun) {
             if (found.isEmpty()) return Done(call.tool, Outcome.Failed(ActionMapper.FIND_FIRST))
             found.getOrNull(delete.contact - 1) ?: return Done(call.tool, Outcome.Failed("find_contact's newest result has no contact ${delete.contact}"))
         }
+        // The phone's time of the call, which its days and set_alarm's plan are read from, once (plan 9A).
+        val now = run.ports.clock.now().toLocalDateTime()
         while (true) {
             if (run.gate()) return Done(call.tool, result = ScreenSteps.PAUSED, summary = "Step ${run.replies}: the task was paused; nothing was done.", last = "paused; nothing was done", after = run.fresh(), progress = false, executed = false)
             val before = run.fresh()
@@ -88,18 +91,31 @@ internal class DataSteps(private val run: TaskRun) {
                 is Clearance.Go -> clearance
             }
             val front = ScreenTree.frontWindow(before)?.packageName
-            val result = runAllowed(call, sharePackage, front, contact?.ref) ?: return Done(call.tool, Outcome.PermissionRefused)
+            val result = runAllowed(call, sharePackage, front, now, contact?.ref) ?: return Done(call.tool, Outcome.PermissionRefused)
             if (result is DataResult.Failed) return Done(call.tool, Outcome.Failed(result.reason), detail = detail(call), data = failedLines(result))
+            var scheduled: DataResult.Ok? = null
             // The app's screen that the tool prepared opens only through the launch check (plan 6B-basefix).
             val launched = (result as? DataResult.Opens)?.let { opens ->
                 val launch = when (val checked = run.launches.intent(opens.intent)) {
                     is Launches.Launch.Stop -> return Done(call.tool, checked.outcome, detail = detail(call))
                     is Launches.Launch.Go -> checked.launch
                 }
-                if (!run.launches.open(launch).done) return Done(call.tool, Outcome.Failed(NOT_OPENED), detail = detail(call))
-                Opened(launch.target.takeIf { opens.front }, opens.done)
+                // An alarm is set once the clock's list shows none that its intent would take, and moved to its date there (plan 9A).
+                var shown = launch.target.takeIf { opens.front }
+                if (call is AgentCall.SetAlarm) {
+                    when (val set = AlarmSchedule(run).set(call, now, launch, front)) {
+                        is AlarmSchedule.Result.NotSet -> return Done(call.tool, set.outcome, detail = detail(call))
+                        is AlarmSchedule.Result.Set -> {
+                            scheduled = set.ok
+                            shown = set.front ?: shown
+                        }
+                    }
+                } else if (!run.launches.open(launch).done) {
+                    return Done(call.tool, Outcome.Failed(NOT_OPENED), detail = detail(call))
+                }
+                Opened(shown, opens.done)
             }
-            val ok = launched?.let { DataResult.Ok(listOf(DataLine(it.done, emptyList()))) } ?: result as DataResult.Ok
+            val ok = scheduled ?: launched?.let { DataResult.Ok(listOf(DataLine(it.done, emptyList()))) } ?: result as DataResult.Ok
             remember(call, ok, asked)
             if (contact != null) deleted(go, contact)
             // A share or a new SMS always starts the share flow, also when Android names no app for it (D14).
@@ -127,9 +143,8 @@ internal class DataSteps(private val run: TaskRun) {
     private fun shown(line: DataLine): List<String> = DataResultText.values(line, Redactor(run.redactor.vault.copy()), run.quoting)
 
     // Runs the tool; asks for a missing permission or access once and runs it again. Null: the owner refused (D12).
-    private suspend fun runAllowed(call: AgentCall, sharePackage: String?, front: String?, contactRef: String? = null): DataResult? {
-        val today = run.ports.clock.now().toLocalDate()
-        val first = ActionMapper.runData(call, run.ports.data, today, ::shown, sharePackage, contactRef) ?: return DataResult.Failed(NOT_DATA)
+    private suspend fun runAllowed(call: AgentCall, sharePackage: String?, front: String?, now: LocalDateTime, contactRef: String? = null): DataResult? {
+        val first = ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contactRef) ?: return DataResult.Failed(NOT_DATA)
         when (first) {
             is DataResult.NeedsPermission -> {
                 val end = run.waitForOwner { run.ports.owner.askPermission(first.permissions, why(call)) }
@@ -149,7 +164,7 @@ internal class DataSteps(private val run: TaskRun) {
             (run.launches.app(front) as? Launches.Launch.Go)?.let { run.launches.open(it.launch) }
             run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS)
         }
-        val again = ActionMapper.runData(call, run.ports.data, today, ::shown, sharePackage, contactRef) ?: return DataResult.Failed(NOT_DATA)
+        val again = ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contactRef) ?: return DataResult.Failed(NOT_DATA)
         return when (again) {
             is DataResult.NeedsPermission -> null
             is DataResult.NeedsAccess -> DataResult.Failed(NO_ACCESS)
@@ -274,7 +289,7 @@ internal class DataSteps(private val run: TaskRun) {
         /** The field of a `find_contact` line that holds a number with its kind, as "+1 202 555 0143 (mobile)". */
         const val PHONE_FIELD = "phone"
         private const val NOT_DATA = "this is not a data tool"
-        private const val NOT_OPENED = "the app did not open"
+        const val NOT_OPENED = "the app did not open"
         private const val NO_ACCESS = "Kestrel still has no notification access"
     }
 }

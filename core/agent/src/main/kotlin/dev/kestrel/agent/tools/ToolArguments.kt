@@ -185,7 +185,7 @@ object ToolArguments {
         Tools.SHARE_MEDIA -> AgentCall.ShareMedia(r.string("app"), items(r))
         Tools.LIST_EVENTS -> AgentCall.ListEvents(day(r, "from")!!, day(r, "to")!!, r.optionalString("calendar", ScreenText.VALUE_LIMIT), r.optionalInt("page", 1..Int.MAX_VALUE) ?: 1)
         Tools.CREATE_EVENT -> AgentCall.CreateEvent(r.string("title"), dateTime(r, "start")!!, dateTime(r, "end"), r.optionalString("location"))
-        Tools.SET_ALARM -> AgentCall.SetAlarm(r.int("hour", 0..23), r.int("minute", 0..59), r.optionalString("label"), days(r))
+        Tools.SET_ALARM -> alarm(r)
         Tools.SET_TIMER -> AgentCall.SetTimer(r.int("seconds", 1..Tools.TIMER_MAX), r.optionalString("label"))
         Tools.LIST_NOTIFICATIONS -> AgentCall.ListNotifications
         Tools.LIST_SMS -> AgentCall.ListSms(r.optionalString("from"), r.optionalInt("limit", 1..Tools.LIST_MAX) ?: Tools.LIST_MAX)
@@ -265,14 +265,28 @@ object ToolArguments {
         DAYS[text] ?: r.bad("The argument days must hold: ${Tools.DAYS.joinToString(", ")}.", CallRule.NOT_IN_LIST, "days")
     }
 
+    // set_alarm (plan 9A, the alarm's date): an alarm repeats on its days or rings once on its date, never both.
+    private fun alarm(r: Reader): AgentCall.SetAlarm {
+        val hour = r.int("hour", 0..23)
+        val minute = r.int("minute", 0..59)
+        val label = r.optionalString("label")
+        val days = days(r)
+        val date = r.optionalString("date")
+        if (date != null && Dates.alarmDay(date, ANY_DAY) == null) r.bad("The argument date must be today, tomorrow or YYYY-MM-DD.", CallRule.BAD_FORMAT, "date")
+        if (date != null && days.isNotEmpty()) r.bad(RuleStatements.DAYS_OR_DATE, CallRule.DAYS_OR_DATE, "date")
+        return AgentCall.SetAlarm(hour, minute, label, days, date)
+    }
+
     private fun evidence(r: Reader): List<Evidence> {
         val items = r.array("evidence") ?: r.missing("evidence")
         return items.map { item ->
             val fields = Reader(item as? JsonObject ?: r.bad("Each item of evidence must be an object.", CallRule.NOT_OBJECT, "evidence"), r.table, "evidence")
             val target = fields.optionalTarget()
             val step = fields.optionalInt("step", 1..Int.MAX_VALUE)
+            val command = fields.optionalInt("command", 1..Int.MAX_VALUE)
             if ((target == null) == (step == null)) r.bad("Each item of evidence needs a target or a step.", CallRule.TARGET_OR_STEP, "evidence")
-            Evidence(target, step, fields.optionalBoolean("checked"), fields.optionalInt("percent", 0..100))
+            if (command != null && step == null) r.bad("An item of evidence gives a command only with its step.", CallRule.TARGET_OR_STEP, "evidence")
+            Evidence(target, step, fields.optionalBoolean("checked"), fields.optionalInt("percent", 0..100), command)
         }
     }
 

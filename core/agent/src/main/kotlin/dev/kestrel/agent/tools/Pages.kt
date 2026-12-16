@@ -57,15 +57,23 @@ object SharePackages {
     fun of(app: String): List<String> = KNOWN[app.trim().lowercase()].orEmpty()
 }
 
-/** The data tools' days and times (design D12): `today`, `yesterday`, `YYYY-MM-DD` and `YYYY-MM-DDTHH:MM`, local time. */
+/**
+ * The data tools' days and times (design D12): `today`, `yesterday`, `YYYY-MM-DD` and `YYYY-MM-DDTHH:MM`, local time; an
+ * alarm's day takes `tomorrow` instead of `yesterday` (plan 9A, the alarm's date).
+ */
 object Dates {
     private val DAY = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
     private val DATE_TIME = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}")
 
-    fun day(text: String, today: LocalDate): LocalDate? = when (val word = text.trim().lowercase()) {
+    fun day(text: String, today: LocalDate): LocalDate? = day(text, today, "yesterday", -1)
+
+    /** set_alarm's `date`: today, tomorrow or YYYY-MM-DD. */
+    fun alarmDay(text: String, today: LocalDate): LocalDate? = day(text, today, "tomorrow", 1)
+
+    private fun day(text: String, today: LocalDate, word: String, days: Long): LocalDate? = when (val given = text.trim().lowercase()) {
         "today" -> today
-        "yesterday" -> today.minusDays(1)
-        else -> if (DAY.matches(word)) parse { LocalDate.parse(word) } else null
+        word -> today.plusDays(days)
+        else -> if (DAY.matches(given)) parse { LocalDate.parse(given) } else null
     }
 
     fun dateTime(text: String): LocalDateTime? {

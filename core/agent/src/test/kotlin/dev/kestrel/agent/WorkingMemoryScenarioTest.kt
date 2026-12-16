@@ -21,6 +21,7 @@ import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.UiAutomatorDump
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -46,11 +47,18 @@ class WorkingMemoryScenarioTest {
     private val firstAlarms = screen("memory-clock-alarms-1")
     private val secondAlarms = screen("memory-clock-alarms-2")
 
+    // The list that set_alarm reads before each alarm intent (plan 9A, the alarm's date): Google Clock 9.3's, as recorded on
+    // kestrel-api37b, whose two weekly alarms are none that the intents of 10:45 and 15:55 take.
+    private val clockList = UiAutomatorDump.read("/dev/kestrel/agent/clock/list-before.xml")
+
     private fun harness(day: Day, replies: List<JsonObject>, model: ModelInfo = ScriptedModel.INFO): Harness {
         val dayScreen = screen(day.screen)
         return Harness(homeScreen, replies, settings = AgentSettings(safety = SafetySettings(testMode = false), datamarking = true), model = model, launcher = FakeApps.DEFAULT + LauncherApp("Calendar", CALENDAR, "2026.11") + LauncherApp("Clock", CLOCK, "7.12")).apply {
             screen.on({ action, _ -> opened(action) == CALENDAR }) { dayScreen }
             screen.on({ action, _ -> opened(action) == CLOCK }) { clockScreen }
+            // Android resolves the clock's intents to Google Clock.
+            screen.resolver = { CLOCK }
+            screen.on({ action, _ -> sent(action) == SHOW_ALARMS }) { clockList }
             for (meeting in day.meetings) screen.onTap(meeting.chip, screen("memory-calendar-event-${meeting.key}"))
             screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) { dayScreen }
             screen.onTap("Alarm", firstAlarms)
@@ -69,6 +77,8 @@ class WorkingMemoryScenarioTest {
     }
 
     private fun opened(action: ScreenAction): String? = ((action as? ScreenAction.Launch)?.launch?.opens as? CheckedLaunch.Opens.App)?.packageName
+
+    private fun sent(action: ScreenAction): String? = ((action as? ScreenAction.Launch)?.launch?.opens as? CheckedLaunch.Opens.Activity)?.intent?.action
 
     private fun listEvents() = call("list_events", null, null, null, "from" to "2026-11-21", "to" to "2026-11-21")
 
@@ -190,6 +200,7 @@ class WorkingMemoryScenarioTest {
         const val CALENDAR = "com.google.android.calendar"
         const val CLOCK = "com.google.android.deskclock"
         const val SET_ALARM = "android.intent.action.SET_ALARM"
+        const val SHOW_ALARMS = "android.intent.action.SHOW_ALARMS"
         const val TASK = "For each meeting tomorrow in my Work calendar, there should be a Clock alarm at the time of the meeting's reminder. " +
             "Create the alarms that are missing."
 

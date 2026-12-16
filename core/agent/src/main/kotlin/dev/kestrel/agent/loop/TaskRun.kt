@@ -1028,7 +1028,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (fresh == null || settings.agentFree.isAgentFree(front) || PlayServices.handsOver(fresh)) {
             throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary))
         }
-        when (val verdict = CompletionCheck.check(call, observation.table, fresh, label(front), okDataSteps + ownerSteps, actedSteps, sends.confirmed, lastChecked, lastSlider, safety::hide)) {
+        val verdict = CompletionCheck.check(
+            call, observation.table, fresh, label(front), okDataSteps + ownerSteps, actedSteps, sends.confirmed, lastChecked, lastSlider, safety::hide,
+            recorded = task.recordedSteps, command = task.command,
+        )
+        when (verdict) {
             Verdict.Passed -> Unit
             Verdict.Unverifiable -> throw Ended(EndReason.UNVERIFIED, RunCourse.AGENT_FAILED, summary = spoken(call.summary))
             is Verdict.Missing -> return finishFailed(call, verdict.what, CallFault(verdict.rule, step = verdict.step), after = fresh)

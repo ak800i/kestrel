@@ -15,14 +15,16 @@ import java.time.LocalTime
  * removed after the run.
  */
 object MemoryTasks {
-    // Four meetings whose reminders differ, so that each alarm time needs its meeting's own reminder.
+    // Four meetings whose reminders differ, so that each alarm time needs its meeting's own reminder. The two whose alarms
+    // are missing (B and D) are in the evening, so that their alarms' times are still ahead today at almost every time of a
+    // run: an alarm for tomorrow at such a time is the hard case of plan 9A, which Android's alarm intent alone sets for today.
     internal val WORK = FixtureCalendar(
         "Kestrel work {marker}",
         listOf(
             FixtureEvent("Kestrel meeting A {marker}", LocalTime.of(9, 0), LocalTime.of(10, 0), reminder = 10),
-            FixtureEvent("Kestrel meeting B {marker}", LocalTime.of(11, 0), LocalTime.of(12, 0), reminder = 15),
+            FixtureEvent("Kestrel meeting B {marker}", LocalTime.of(21, 0), LocalTime.of(21, 30), reminder = 15),
             FixtureEvent("Kestrel meeting C {marker}", LocalTime.of(14, 0), LocalTime.of(15, 0), reminder = 30),
-            FixtureEvent("Kestrel meeting D {marker}", LocalTime.of(16, 0), LocalTime.of(17, 0), reminder = 5),
+            FixtureEvent("Kestrel meeting D {marker}", LocalTime.of(22, 0), LocalTime.of(22, 30), reminder = 5),
         ),
     )
 
@@ -30,8 +32,8 @@ object MemoryTasks {
     internal val HOME = FixtureCalendar(
         "Kestrel home {marker}",
         (0 until 20).map { index ->
-            val start = LocalTime.of(17, 0).plusMinutes(20L * index)
-            FixtureEvent("Kestrel home event ${index + 1} {marker}", start, start.plusMinutes(15))
+            val start = LocalTime.of(22, 40).plusMinutes(3L * index)
+            FixtureEvent("Kestrel home event ${index + 1} {marker}", start, start.plusMinutes(2))
         },
     )
 
@@ -39,7 +41,7 @@ object MemoryTasks {
     // is longer than one screen; the alarms of B and D are the ones that the task creates. Every one of them rings every week
     // on tomorrow's day ([TestAlarms]), so that the alarms of A and C serve tomorrow's meetings whatever the time of the run.
     private val SET = listOf(LocalTime.of(8, 50), LocalTime.of(13, 30))
-    private val MISSING = listOf(LocalTime.of(10, 45), LocalTime.of(15, 55))
+    private val MISSING = listOf(LocalTime.of(20, 45), LocalTime.of(21, 55))
     private val OTHER = listOf(
         LocalTime.of(5, 0), LocalTime.of(5, 30), LocalTime.of(6, 0), LocalTime.of(6, 30), LocalTime.of(7, 0), LocalTime.of(7, 45),
         LocalTime.of(19, 15), LocalTime.of(19, 45), LocalTime.of(20, 30), LocalTime.of(21, 0), LocalTime.of(21, 45), LocalTime.of(22, 30),

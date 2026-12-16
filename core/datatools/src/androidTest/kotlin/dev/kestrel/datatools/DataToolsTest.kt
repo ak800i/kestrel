@@ -281,7 +281,7 @@ class DataToolsTest {
 
     @Test
     fun theIntentsOfTheClockTheSmsAppAndTheCalendarCarryTheirExtras() {
-        val alarm = IntentSpecs.toIntent(ClockIntents.alarm(7, 30, "Kestrel test", listOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY)))
+        val alarm = IntentSpecs.toIntent(ClockIntents.alarm(7, 30, "Kestrel test", listOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY), showClock = false))
         assertEquals(AlarmClock.ACTION_SET_ALARM, alarm.action)
         assertEquals(7, alarm.getIntExtra(AlarmClock.EXTRA_HOUR, -1))
         assertEquals(30, alarm.getIntExtra(AlarmClock.EXTRA_MINUTES, -1))

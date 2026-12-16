@@ -265,6 +265,9 @@ class FakeData : DataPort {
     /** The calendar ids and the page that each `list_events` got, in order. */
     val eventReads = mutableListOf<Pair<Set<Long>?, Int>>()
 
+    /** Whether each `set_alarm` asked the clock app to show its alarms, in order (plan 9A). */
+    val alarmShowsClock = mutableListOf<Boolean>()
+
     /** The calendars with events in the days, which a `list_events` with a calendar picks from. */
     var calendarsFound: List<CalendarInfo> = emptyList()
     var forgotten = false
@@ -291,7 +294,8 @@ class FakeData : DataPort {
         return next("list_events").also { eventReads += ids to page }
     }
     override suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?) = next("create_event")
-    override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>) = next("set_alarm")
+    override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>, showClock: Boolean) = next("set_alarm").also { alarmShowsClock += showClock }
+    override fun showAlarms() = IntentSpec("android.intent.action.SHOW_ALARMS")
     override suspend fun setTimer(seconds: Int, label: String?) = next("set_timer")
     override suspend fun listNotifications() = next("list_notifications")
     override suspend fun listSms(from: String?, limit: Int) = next("list_sms")
