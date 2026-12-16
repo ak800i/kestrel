@@ -78,17 +78,19 @@ internal class BenchmarkHooks(private val graph: AppGraph, private val context: 
         return BenchmarkQuiet(quiet, ended, queued, pendingActions, asking?.let(AgentHookAnswers::asking), SystemClock.elapsedRealtime()).line()
     }
 
-    // The tagged command's run, read event by event from its conversation's transcript, into one file of JSON lines.
+    // The tagged command's run, read event by event from the record of the conversation that its tag names, into one file
+    // of JSON lines.
     private suspend fun transcript(sessions: BenchmarkSessions, session: String, extras: Bundle): String {
         val tag = extras.getString(EXTRA_TAG) ?: throw HookError("add --es tag <tag>")
         val name = extras.getString(EXTRA_INTO)?.takeIf { NAME.matches(it) } ?: throw HookError("add --es into with a file name of letters, digits, '-' and '_'")
         if (sessions.record(session).accepted.none { it.tag == tag }) throw HookError("the tag $tag names no command of the benchmark session $session")
-        val number = VoiceHooks.tags.tagged(tag)?.task?.takeIf { it > 0 } ?: throw HookError("no task has the tag $tag")
-        val conversation = (listOfNotNull(graph.conversations.view.value.id) + HookConversations.all().reversed()).distinct()
-            .firstOrNull { id -> events(id).any { it.command == number } } ?: throw HookError("the transcript of the tag $tag is not there")
+        val tagged = VoiceHooks.tags.tagged(tag)?.takeIf { it.task > 0 } ?: throw HookError("no task has the tag $tag")
+        val place = tagged.place ?: throw HookError("the work of the tag $tag keeps no record in a conversation's transcript")
+        val summaries = events(place.conversation).filter { it.command == place.record }
+        if (summaries.isEmpty()) throw HookError("the transcript of the tag $tag is not there")
         val lines = mutableListOf<String>()
-        for (summary in events(conversation).filter { it.command == number }) {
-            val line = when (val details = graph.conversationTranscript.details(conversation, summary.seq)) {
+        for (summary in summaries) {
+            val line = when (val details = graph.conversationTranscript.details(place.conversation, summary.seq)) {
                 is EventDetails.Readable -> buildJsonObject {
                     put("seq", summary.seq)
                     put("kind", summary.kind?.wire ?: "unknown")
