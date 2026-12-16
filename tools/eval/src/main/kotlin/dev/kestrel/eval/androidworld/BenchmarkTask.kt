@@ -11,6 +11,7 @@ import dev.kestrel.eval.hook.HookLost
 import dev.kestrel.eval.hook.HookSilent
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.run.ConversationGuard
+import dev.kestrel.eval.run.WorkStop
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -84,6 +85,13 @@ class BenchmarkTask(
         // A device that was lost cannot be read: the line is kept, and the guard of the next task or of the close, which
         // read the device first, aborts the run.
         if (fault == FAULT_CONNECTION_LOST) return line
+        // Kestrel holds a goal that ended interrupted or stopped for the owner to go on with; no task leaves work for the
+        // next one, whose new conversation would refuse, so the guard's one rule stops the hooks' own work.
+        when (ConversationGuard(hooks, clock).stopWork()) {
+            WorkStop.ENDED -> Unit
+            WorkStop.OWNERS -> throw BenchmarkAbort("Kestrel's goal after $attempt is not the hooks' own, which the benchmark never stops.")
+            WorkStop.OPEN -> throw BenchmarkAbort("Kestrel's goal of $attempt could not be stopped after its run.")
+        }
         guard.after(before)
         services.checkForwarder(forwarderLock)
         return line

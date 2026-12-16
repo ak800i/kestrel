@@ -152,6 +152,22 @@ class BenchmarkTaskTest {
     }
 
     @Test
+    fun aGoalThatTheTaskLeftHeldIsStoppedSoThatTheNextTaskCanStart() {
+        // The smoke run's first task ended INTERRUPTED, and Kestrel held its goal; the next task's new conversation then
+        // refused with "a goal open (interrupted)" (plan 9B, Task 6).
+        var goal = "none"
+        world.adb.hook("AGENT_TASK") { if (it["result"] == "true") { goal = "interrupted"; DONE } else DONE }
+        world.adb.hook("CONVERSATION_STATE") { "open=${if (goal == "none") "no" else "yes"} goal=$goal typed=yes request=none quiet=none" }
+        world.adb.hook("GOAL_CONTROL") { if (it["do"] == "stop-typed") goal = "none"; "stop=sent" }
+
+        val line = run()
+
+        assertEquals("ended", line.phase)
+        assertEquals("none", goal)
+        assertTrue(world.adb.hookCalls("GOAL_CONTROL").any { it["do"] == "stop-typed" })
+    }
+
+    @Test
     fun aForwarderThatTheSettingAddsStartsInAProcessOfItsOwn() {
         // A forwarder whose service Android unbound keeps its process, and that instance's timer goes on sending empty
         // forests beside the new instance's, which AndroidWorld reads as an empty screen (plan 9B, Task 6).
