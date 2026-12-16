@@ -42,7 +42,8 @@ class CompletionCheckTest {
         sends: List<ConfirmedSend> = emptyList(),
         lastChecked: Map<String, Boolean> = emptyMap(),
         lastSlider: Map<String, Int> = emptyMap(),
-    ) = CompletionCheck.check(finish, table(shown), fresh, "Kestrel fixtures", dataSteps, actedSteps, sends, lastChecked, lastSlider)
+        records: Boolean = false,
+    ) = CompletionCheck.check(finish, table(shown), fresh, "Kestrel fixtures", dataSteps, actedSteps, sends, lastChecked, lastSlider, records = records)
 
     @Test
     fun aSliderMustShowThePercentOfItsEvidenceOrOfTheTasksLastSetSliderWithin2Points() {
@@ -166,5 +167,20 @@ class CompletionCheckTest {
         )
         paused.owner.gates += listOf(Gate.GO, Gate.RESUMED)
         assertEquals(EndReason.UNVERIFIED, paused.run("Read Ana's chat").end)
+    }
+
+    // Plan 9A (continue-past): a follow-up whose context holds earlier commands' records cites their step, which is no step of
+    // this task; its refusal says to read the data again, and only then.
+    @Test
+    fun aStepThatIsNoneOfThisTasksIsRefusedWithReadingAgainWhenTheContextHoldsEarlierCommands() {
+        val home = Screens.app("com.android.launcher3", "Home")
+        val refused = "step 1 is not a data step of this task with a result or a step that the owner did"
+
+        assertEquals(
+            Verdict.Missing("$refused; an earlier command's data note is no evidence: read it again with its tool", CallRule.FINISH_STEP, step = 1),
+            check(finish(Evidence(null, 1, null)), home, records = true),
+        )
+        assertEquals(Verdict.Missing(refused, CallRule.FINISH_STEP, step = 1), check(finish(Evidence(null, 1, null)), home))
+        assertEquals(Verdict.Passed, check(finish(Evidence(null, 1, null)), home, dataSteps = setOf(1), records = true))
     }
 }

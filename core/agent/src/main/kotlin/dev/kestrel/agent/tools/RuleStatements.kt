@@ -62,7 +62,11 @@ object RuleStatements {
     internal const val TARGET_OR_STEP = "Each item gives a target or a step, not both."
     internal const val STILL_SHOWN = "Kestrel reads the screen again, and a cited element must still be on it."
     internal const val SENT_SHOWN = "When the task sent a message, cite the element that shows it; when it shared items, the chat that shows them."
-    internal const val EVIDENCE_STEP = "The step of a data tool's result or of a step that the owner did, which its result line names: Result (step 5) is step 5."
+
+    /** An earlier command's data note in the records block, which names a step of that command (plan 9A, continue-past). */
+    internal const val EARLIER_DATA = "An earlier command's data note is no evidence"
+    internal const val EVIDENCE_STEP = "The step of a data tool's result or of a step that the owner did, in this task, which its result line names: Result (step 5) is step 5. " +
+        "$EARLIER_DATA: read it again with its tool."
     internal const val CHECKED = "For a checkable element: whether it should be checked."
     internal const val PERCENT = "For a slider: the percent that it should now show."
     internal const val NOTES = "Notes for the next time in an app, at most ${Tools.NOTES_PER_APP} per app."

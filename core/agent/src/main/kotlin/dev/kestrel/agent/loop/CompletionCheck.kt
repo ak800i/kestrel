@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.agent.tools.RuleStatements
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTitle
@@ -31,7 +32,9 @@ sealed interface Verdict {
  * label, or an element with the same label and class in the same app; a cited checkable element must show the state that
  * its evidence names, or else the state that the task's own last action on it produced ([lastChecked]), and one of the two
  * must exist; a cited step must be one of [steps]: the task's data steps whose result was `ok` and the steps that the
- * owner did by hand after a hand-over. A step of [actedSteps], which acted on the screen, is no evidence, because a fresh
+ * owner did by hand after a hand-over. When the task's context holds the conversation's earlier commands ([records]), a
+ * step that is none of them is refused with what to do: their data notes name their own steps, which are no evidence of
+ * this task's, so the data is read again (plan 9A, continue-past). A step of [actedSteps], which acted on the screen, is no evidence, because a fresh
  * screen cannot show what a past action did, and its refusal tells the model to cite the element that shows the result.
  * OCR lines cannot be checked; evidence made only of them is [Verdict.Unverifiable]. Every confirmed send needs its own
  * evidence, also after a hand-over: a cited element that holds the sent text outside an input field, or after a share, a
@@ -49,6 +52,7 @@ internal object CompletionCheck {
         lastChecked: Map<String, Boolean>,
         lastSlider: Map<String, Int> = emptyMap(),
         hide: (String) -> String = { it },
+        records: Boolean = false,
     ): Verdict {
         if (finish.evidence.isEmpty()) return Verdict.Missing("no evidence was cited", CallRule.FINISH_NO_EVIDENCE)
         val cited = mutableListOf<String>()
@@ -61,7 +65,10 @@ internal object CompletionCheck {
             val target = evidence.target
             if (step != null) {
                 if (step in actedSteps) return Verdict.Missing("step $step acted on the screen, which is no evidence; cite the element of the newest observation that shows its result", CallRule.FINISH_STEP, step)
-                if (step !in steps) return Verdict.Missing("step $step is not a data step of this task with a result or a step that the owner did", CallRule.FINISH_STEP, step)
+                if (step !in steps) {
+                    val again = if (records) "; ${RuleStatements.EARLIER_DATA.replaceFirstChar { it.lowercase() }}: read it again with its tool" else ""
+                    return Verdict.Missing("step $step is not a data step of this task with a result or a step that the owner did$again", CallRule.FINISH_STEP, step)
+                }
                 checkable = true
             }
             if (target == null) continue
