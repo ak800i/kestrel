@@ -64,7 +64,8 @@ class GoalRequestsTest {
 
         val request = GoalRequests.request(plan(first, emptyList(), text = "Turn on Wi-Fi"), "task-1-0a1b2c3d", setOf("Ana"), ContextBlock.BUDGET, Quoting.OFF)
 
-        assertEquals(TaskRequest("task-1-0a1b2c3d", "Turn on Wi-Fi", setOf("Ana"), limits = limits), request)
+        // Its own number, by which finish's evidence may name its steps (plan 9A).
+        assertEquals(TaskRequest("task-1-0a1b2c3d", "Turn on Wi-Fi", setOf("Ana"), limits = limits, command = 1), request)
     }
 
     @Test

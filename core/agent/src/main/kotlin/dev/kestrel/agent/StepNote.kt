@@ -154,6 +154,7 @@ enum class CallRule(val wire: String) {
     FINISH_OPEN_ITEMS("finish-open-items"),
     FINISH_NO_EVIDENCE("finish-no-evidence"),
     FINISH_STEP("finish-step"),
+    FINISH_RECORD("finish-record"),
     FINISH_UNOBSERVED("finish-unobserved"),
     FINISH_GONE("finish-gone"),
     FINISH_STATE_UNSAID("finish-state-unsaid"),

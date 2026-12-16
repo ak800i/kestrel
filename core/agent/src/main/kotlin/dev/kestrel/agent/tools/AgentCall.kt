@@ -274,10 +274,11 @@ sealed interface AgentCall {
 }
 
 /**
- * One item of `finish`'s evidence: an element of the newest observation, or a data tool's step (design D21); [percent] is
- * the value that a cited slider should show (design D19 of sub-project 6).
+ * One item of `finish`'s evidence: an element of the newest observation, or a data tool's step (design D21), of this task
+ * or, with [command], of that earlier command's data note in the records block (plan 9A); [percent] is the value that a
+ * cited slider should show (design D19 of sub-project 6).
  */
-data class Evidence(val target: Int?, val step: Int?, val checked: Boolean?, val percent: Int? = null)
+data class Evidence(val target: Int?, val step: Int?, val checked: Boolean?, val percent: Int? = null, val command: Int? = null)
 
 /** A route note that `finish` proposes for an app (design D22). */
 data class NoteDraft(val app: String, val note: String) {

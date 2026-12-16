@@ -302,6 +302,7 @@ object Tools {
                         listOf(
                             "target" to integer(RuleStatements.TARGET),
                             "step" to integer("${RuleStatements.EVIDENCE_STEP} A step that acted on the screen is no evidence: cite its element instead."),
+                            "command" to integer(RuleStatements.EVIDENCE_COMMAND),
                             "checked" to boolean(RuleStatements.CHECKED),
                             "percent" to integer(RuleStatements.PERCENT),
                         ),

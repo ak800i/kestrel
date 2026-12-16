@@ -1,6 +1,8 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.CallRule
+import dev.kestrel.agent.RecordedStep
+import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.RuleStatements
@@ -32,9 +34,11 @@ sealed interface Verdict {
  * label, or an element with the same label and class in the same app; a cited checkable element must show the state that
  * its evidence names, or else the state that the task's own last action on it produced ([lastChecked]), and one of the two
  * must exist; a cited step must be one of [steps]: the task's data steps whose result was `ok` and the steps that the
- * owner did by hand after a hand-over. When the task's context holds the conversation's earlier commands ([records]), a
- * step that is none of them is refused with what to do: their data notes name their own steps, which are no evidence of
- * this task's, so the data is read again (plan 9A, continue-past). A step of [actedSteps], which acted on the screen, is no evidence, because a fresh
+ * owner did by hand after a hand-over, or of an earlier command whose data note the records block shows in full
+ * ([recorded]), by that command's number (plan 9A, continue-past): a follow-up that answers from the records proves it
+ * there, as its data tool's step would, and the evidence's command of this command itself ([command]) names this task's
+ * own step. When the records show data notes, the refusal of a step that is none of this task's says how to cite them.
+ * A step of [actedSteps], which acted on the screen, is no evidence, because a fresh
  * screen cannot show what a past action did, and its refusal tells the model to cite the element that shows the result.
  * OCR lines cannot be checked; evidence made only of them is [Verdict.Unverifiable]. Every confirmed send needs its own
  * evidence, also after a hand-over: a cited element that holds the sent text outside an input field, or after a share, a
@@ -52,7 +56,8 @@ internal object CompletionCheck {
         lastChecked: Map<String, Boolean>,
         lastSlider: Map<String, Int> = emptyMap(),
         hide: (String) -> String = { it },
-        records: Boolean = false,
+        recorded: Set<RecordedStep> = emptySet(),
+        command: Int? = null,
     ): Verdict {
         if (finish.evidence.isEmpty()) return Verdict.Missing("no evidence was cited", CallRule.FINISH_NO_EVIDENCE)
         val cited = mutableListOf<String>()
@@ -63,10 +68,17 @@ internal object CompletionCheck {
         for (evidence in finish.evidence) {
             val step = evidence.step
             val target = evidence.target
-            if (step != null) {
+            // This command's own number names this task's own step.
+            val earlier = evidence.command?.takeIf { it != command }
+            if (step != null && earlier != null) {
+                if (RecordedStep(earlier, step) !in recorded) {
+                    return Verdict.Missing("command $earlier has no data note of step $step in \"${TaskRequest.CONVERSATION_HEADER}\"", CallRule.FINISH_RECORD, step)
+                }
+                checkable = true
+            } else if (step != null) {
                 if (step in actedSteps) return Verdict.Missing("step $step acted on the screen, which is no evidence; cite the element of the newest observation that shows its result", CallRule.FINISH_STEP, step)
                 if (step !in steps) {
-                    val again = if (records) "; ${RuleStatements.EARLIER_DATA.replaceFirstChar { it.lowercase() }}: read it again with its tool" else ""
+                    val again = if (recorded.isNotEmpty()) "; ${RuleStatements.CITE_EARLIER}" else ""
                     return Verdict.Missing("step $step is not a data step of this task with a result or a step that the owner did$again", CallRule.FINISH_STEP, step)
                 }
                 checkable = true

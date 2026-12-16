@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Harness
+import dev.kestrel.agent.RecordedStep
 import dev.kestrel.agent.Screens
 import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
@@ -42,8 +43,9 @@ class CompletionCheckTest {
         sends: List<ConfirmedSend> = emptyList(),
         lastChecked: Map<String, Boolean> = emptyMap(),
         lastSlider: Map<String, Int> = emptyMap(),
-        records: Boolean = false,
-    ) = CompletionCheck.check(finish, table(shown), fresh, "Kestrel fixtures", dataSteps, actedSteps, sends, lastChecked, lastSlider, records = records)
+        recorded: Set<RecordedStep> = emptySet(),
+        command: Int? = null,
+    ) = CompletionCheck.check(finish, table(shown), fresh, "Kestrel fixtures", dataSteps, actedSteps, sends, lastChecked, lastSlider, recorded = recorded, command = command)
 
     @Test
     fun aSliderMustShowThePercentOfItsEvidenceOrOfTheTasksLastSetSliderWithin2Points() {
@@ -169,18 +171,27 @@ class CompletionCheckTest {
         assertEquals(EndReason.UNVERIFIED, paused.run("Read Ana's chat").end)
     }
 
-    // Plan 9A (continue-past): a follow-up whose context holds earlier commands' records cites their step, which is no step of
-    // this task; its refusal says to read the data again, and only then.
+    // Plan 9A (continue-past): a follow-up answered from the records block cites the data note that it shows, by its command
+    // and step; this command's own number names this task's own step, and a step that is none of this task's is refused with
+    // how to cite an earlier command's note when the records show one.
     @Test
-    fun aStepThatIsNoneOfThisTasksIsRefusedWithReadingAgainWhenTheContextHoldsEarlierCommands() {
+    fun aCitedStepOfAnEarlierCommandMustBeADataNoteThatTheRecordsShow() {
         val home = Screens.app("com.android.launcher3", "Home")
+        val shown = setOf(RecordedStep(command = 1, step = 1))
         val refused = "step 1 is not a data step of this task with a result or a step that the owner did"
 
+        assertEquals(Verdict.Passed, check(finish(Evidence(null, 1, null, command = 1)), home, recorded = shown, command = 2))
         assertEquals(
-            Verdict.Missing("$refused; an earlier command's data note is no evidence: read it again with its tool", CallRule.FINISH_STEP, step = 1),
-            check(finish(Evidence(null, 1, null)), home, records = true),
+            Verdict.Missing("command 1 has no data note of step 2 in \"This conversation so far:\"", CallRule.FINISH_RECORD, step = 2),
+            check(finish(Evidence(null, 2, null, command = 1)), home, recorded = shown, command = 2),
         )
-        assertEquals(Verdict.Missing(refused, CallRule.FINISH_STEP, step = 1), check(finish(Evidence(null, 1, null)), home))
-        assertEquals(Verdict.Passed, check(finish(Evidence(null, 1, null)), home, dataSteps = setOf(1), records = true))
+        assertEquals(Verdict.Passed, check(finish(Evidence(null, 1, null, command = 2)), home, dataSteps = setOf(1), recorded = shown, command = 2))
+        assertEquals(
+            Verdict.Missing("$refused; an earlier command's data note in \"This conversation so far:\" is cited with its command and step", CallRule.FINISH_STEP, step = 1),
+            check(finish(Evidence(null, 1, null)), home, recorded = shown, command = 2),
+        )
+        // A first command names its own steps by its number too, and its refusal has no records to point at.
+        assertEquals(Verdict.Passed, check(finish(Evidence(null, 1, null, command = 1)), home, dataSteps = setOf(1), command = 1))
+        assertEquals(Verdict.Missing(refused, CallRule.FINISH_STEP, step = 1), check(finish(Evidence(null, 1, null)), home, command = 1))
     }
 }

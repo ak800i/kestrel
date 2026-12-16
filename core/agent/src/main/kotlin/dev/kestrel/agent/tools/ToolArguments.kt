@@ -283,8 +283,10 @@ object ToolArguments {
             val fields = Reader(item as? JsonObject ?: r.bad("Each item of evidence must be an object.", CallRule.NOT_OBJECT, "evidence"), r.table, "evidence")
             val target = fields.optionalTarget()
             val step = fields.optionalInt("step", 1..Int.MAX_VALUE)
+            val command = fields.optionalInt("command", 1..Int.MAX_VALUE)
             if ((target == null) == (step == null)) r.bad("Each item of evidence needs a target or a step.", CallRule.TARGET_OR_STEP, "evidence")
-            Evidence(target, step, fields.optionalBoolean("checked"), fields.optionalInt("percent", 0..100))
+            if (command != null && step == null) r.bad("An item of evidence gives a command only with its step.", CallRule.TARGET_OR_STEP, "evidence")
+            Evidence(target, step, fields.optionalBoolean("checked"), fields.optionalInt("percent", 0..100), command)
         }
     }
 

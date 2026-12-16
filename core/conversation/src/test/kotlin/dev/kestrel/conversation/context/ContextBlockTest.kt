@@ -1,6 +1,7 @@
 package dev.kestrel.conversation.context
 
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.RecordedStep
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
@@ -314,5 +315,18 @@ class ContextBlockTest {
 
         assertFalse(block.contains("482913"))
         assertFalse(Placeholders.PATTERN.containsMatchIn(block))
+    }
+
+    // Plan 9A: the block names the data notes that it shows in full, which a follow-up's finish may cite by command and
+    // step: the newest record's, never a routine's step, a note that the caps left out or an older, condensed record's.
+    @Test
+    fun theBlockNamesTheNewestRecordsDataNotesThatItShowsInFull() {
+        val older = record(1, data = listOf(DataNote("list_sms", 1, "\"Kestrel test: older\"", 1)))
+        val notes = (1..7).map { DataNote("list_sms", it, "\"Kestrel test $it\"", 1) } + DataNote("find_contact", 1, "\"Ana\"", 1, routine = true)
+        val block = ContextBlock.build(RecordCondenser.condense(listOf(older, record(2, data = notes))), ContextBlock.BUDGET, zone, Quoting.OFF)!!
+
+        assertEquals((4..7).map { RecordedStep(2, it) }.toSet(), block.steps)
+        assertTrue(block.text, block.text.contains("Data from list_sms at step 7: "))
+        assertNull(ContextBlock.build(listOf(record(1)), ContextBlock.BUDGET, zone, Quoting.OFF)!!.steps.firstOrNull())
     }
 }

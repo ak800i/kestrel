@@ -366,4 +366,14 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.DAYS_OR_DATE, "date"), fault("set_alarm", """{"hour": 10, "minute": 45, "date": "tomorrow", "days": ["thursday"]}"""))
         assertEquals(CallFault(CallRule.BAD_FORMAT, "date"), fault("set_alarm", """{"hour": 10, "minute": 45, "date": "next week"}"""))
     }
+
+    // Plan 9A: finish cites an earlier command's data note by its command and step, and a command only with its step.
+    @Test
+    fun evidenceGivesACommandOnlyWithItsStep() {
+        assertEquals(
+            AgentCall.Finish("It is maple.", listOf(Evidence(null, 1, null, command = 1)), null, emptyList(), emptyList()),
+            valid("finish", """{"summary": "It is maple.", "evidence": [{"command": 1, "step": 1}]}"""),
+        )
+        assertEquals(CallFault(CallRule.TARGET_OR_STEP, "evidence"), fault("finish", """{"summary": "Done.", "evidence": [{"command": 1, "target": 1}]}"""))
+    }
 }
