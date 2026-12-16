@@ -79,7 +79,6 @@ internal class DataSteps(private val run: TaskRun) {
         }
         // The phone's time of the call, which its days and set_alarm's plan are read from, once (plan 9A).
         val now = run.ports.clock.now().toLocalDateTime()
-        val dated = (call as? AgentCall.SetAlarm)?.let { AlarmSchedule.dated(it, now) }
         while (true) {
             if (run.gate()) return Done(call.tool, result = ScreenSteps.PAUSED, summary = "Step ${run.replies}: the task was paused; nothing was done.", last = "paused; nothing was done", after = run.fresh(), progress = false, executed = false)
             val before = run.fresh()
@@ -101,16 +100,20 @@ internal class DataSteps(private val run: TaskRun) {
                     is Launches.Launch.Stop -> return Done(call.tool, checked.outcome, detail = detail(call))
                     is Launches.Launch.Go -> checked.launch
                 }
-                // An alarm on a later day than its next time is set and moved there on the clock's screen (plan 9A).
-                if (dated != null) {
-                    when (val set = AlarmSchedule(run).set(dated, launch, front)) {
+                // An alarm is set once the clock's list shows none that its intent would take, and moved to its date there (plan 9A).
+                var shown = launch.target.takeIf { opens.front }
+                if (call is AgentCall.SetAlarm) {
+                    when (val set = AlarmSchedule(run).set(call, now, launch, front)) {
                         is AlarmSchedule.Result.NotSet -> return Done(call.tool, set.outcome, detail = detail(call))
-                        is AlarmSchedule.Result.Set -> scheduled = set.ok
+                        is AlarmSchedule.Result.Set -> {
+                            scheduled = set.ok
+                            shown = set.front ?: shown
+                        }
                     }
                 } else if (!run.launches.open(launch).done) {
                     return Done(call.tool, Outcome.Failed(NOT_OPENED), detail = detail(call))
                 }
-                Opened(launch.target.takeIf { opens.front }, opens.done)
+                Opened(shown, opens.done)
             }
             val ok = scheduled ?: launched?.let { DataResult.Ok(listOf(DataLine(it.done, emptyList()))) } ?: result as DataResult.Ok
             remember(call, ok, asked)

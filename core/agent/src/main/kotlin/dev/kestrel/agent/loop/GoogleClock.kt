@@ -4,12 +4,14 @@ import dev.kestrel.agent.port.Direction
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.MonthDay
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.time.format.TextStyle
 import java.util.Locale
 
 /**
@@ -27,9 +29,14 @@ internal data class ClockAlarm(
     override fun toString(): String = "ClockAlarm(time=$time, label=${label?.length ?: 0} chars, date=$date, next=$next, existed=${existed.size})"
 }
 
-/** An alarm of the clock's alarm list as its card shows it: its [time], its [label], whether it [repeats] every week, and its switch. */
-internal data class ClockCard(val time: LocalTime, val label: String?, val repeats: Boolean, val on: Boolean) {
-    override fun toString(): String = "ClockCard(time=$time, label=${label?.length ?: 0} chars, repeats=$repeats, on=$on)"
+/**
+ * An alarm of the clock's alarm list as its card shows it: its [time], its [label], its weekly [days], none for an alarm
+ * that rings once and null for a weekly alarm whose days Kestrel cannot read, and its switch.
+ */
+internal data class ClockCard(val time: LocalTime, val label: String?, val days: Set<DayOfWeek>?, val on: Boolean) {
+    val repeats: Boolean get() = days != emptySet<DayOfWeek>()
+
+    override fun toString(): String = "ClockCard(time=$time, label=${label?.length ?: 0} chars, days=${days?.size ?: "unread"}, on=$on)"
 }
 
 /** What Kestrel does next on the clock app's screen to move an alarm to its date (plan 9A). */
@@ -63,18 +70,40 @@ internal object GoogleClock {
     /** The cards of Google Clock's alarm list in front, from its top to its bottom; null when the front screen is not that list. */
     fun alarms(screen: ScreenSnapshot): List<ClockCard>? {
         val page = page(screen)?.takeIf { it.isList() } ?: return null
-        return page.cards().map { ClockCard(it.time, it.label, it.repeats, it.enabled) }
+        return page.cards().map { ClockCard(it.time, it.label, if (it.repeats) it.spoken?.let(::days) else emptySet(), it.enabled) }
     }
 
     /** The alarm list of Google Clock's screen in front, which scrolls; null when it does not scroll, as a short list does. */
     fun alarmList(screen: ScreenSnapshot): ScreenElement? = page(screen)?.scrollable()
 
     /**
-     * The alarms of [cards] that Android's alarm intent for [time] and [label] takes as its own (AOSP DeskClock's
-     * `HandleApiCalls`): the one-time alarms of that time, on or off, and of that label when the intent has one.
+     * The alarms of [cards] that Android's alarm intent for [time], [label] and [days] takes as its own, on or off (AOSP
+     * DeskClock's `HandleApiCalls.setSelectionFromIntent`): those of that time and of exactly those days, which without days
+     * means the one-time alarms, and of that label when the intent has one. A weekly card whose days Kestrel cannot read
+     * may be the one that a weekly intent takes.
      */
-    fun alike(cards: Collection<ClockCard>, time: LocalTime, label: String?): List<ClockCard> =
-        cards.filter { !it.repeats && it.time == time && (label == null || it.label == words(label)) }
+    fun alike(cards: Collection<ClockCard>, time: LocalTime, label: String?, days: Set<DayOfWeek>): List<ClockCard> =
+        cards.filter { card ->
+            card.time == time && (label == null || card.label == words(label)) && (card.days == days || (card.days == null && days.isNotEmpty()))
+        }
+
+    /**
+     * A weekly card's days as it names them for TalkBack, "Monday to Friday" or "Sunday, Saturday": each day's English name,
+     * or a range of them from one day to another, apart by commas; null for any other words.
+     */
+    fun days(spoken: String): Set<DayOfWeek>? {
+        val parts = words(spoken).takeIf { it.isNotEmpty() }?.split(",")?.map { it.trim() } ?: return null
+        val days = mutableSetOf<DayOfWeek>()
+        for (part in parts) {
+            val ends = part.split(" to ").map { name -> DayOfWeek.entries.firstOrNull { it.getDisplayName(TextStyle.FULL, Locale.ENGLISH) == name } ?: return null }
+            when (ends.size) {
+                1 -> days += ends.single()
+                2 -> days += (0L..(ends[1].value - ends[0].value + 7L) % 7).map { ends[0].plus(it) }
+                else -> return null
+            }
+        }
+        return days
+    }
 
     fun step(screen: ScreenSnapshot, alarm: ClockAlarm): ClockStep {
         val page = page(screen) ?: return ClockStep.Lost(NOT_IN_FRONT)
@@ -152,8 +181,9 @@ internal object GoogleClock {
             }
         }
 
-        // A card of the list; [upcoming] is what it says of its next ring, and a weekly alarm names its [days] instead.
-        class Card(val element: ScreenElement, val time: LocalTime, val switch: ScreenElement, val label: String?, val upcoming: String?, val days: String?) {
+        // A card of the list; [upcoming] is what it says of its next ring, and a weekly alarm names its [days] instead, which
+        // it [spoken] for TalkBack.
+        class Card(val element: ScreenElement, val time: LocalTime, val switch: ScreenElement, val label: String?, val upcoming: String?, val days: String?, val spoken: String?) {
             val enabled: Boolean get() = switch.checked
 
             val repeats: Boolean get() = !days.isNullOrEmpty()
@@ -172,7 +202,8 @@ internal object GoogleClock {
             val time = child("digital_clock")?.let { time(words(it.text)) } ?: return null
             val switch = child("onoff") ?: return null
             val upcoming = child("upcoming_instance_label")?.let { words(it.text) }
-            return Card(card, time, switch, child("label")?.let { words(it.text) }, upcoming, child("days_of_week")?.let { words(it.text) })
+            val days = child("days_of_week")
+            return Card(card, time, switch, child("label")?.let { words(it.text) }, upcoming, days?.let { words(it.text) }, days?.contentDescription)
         }
     }
 
