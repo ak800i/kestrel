@@ -117,7 +117,7 @@ class BenchmarkTask(
             if (result["state"] == DONE) return result to null
             if (clock.elapsed() - start >= within) return stopped(tag) to FAULT_TIMEOUT
             val state = hooks.agentState(tag)
-            val kind = state["asking"]?.takeIf { it != NONE } ?: state["handOver"]?.takeIf { it != NONE }?.let { HAND_OVER }
+            val kind = questionKind(state)
             if (kind != null) {
                 try {
                     hooks.agentAnswer(tag, TIMEOUT, null)
@@ -135,6 +135,12 @@ class BenchmarkTask(
             clock.sleep(EVERY)
         }
     }
+
+    // The open question's kind as the line records it, or null for none: the agent's question by agent-state's `question=`,
+    // which tells a round's "Continue?" at its limit (`limit`) from a yes-or-no question, else the conversation's question
+    // (`asking=`, a confirmation among them), else a hand-over.
+    private fun questionKind(state: HookAnswer): String? =
+        state["question"]?.takeIf { it != NONE } ?: state["asking"]?.takeIf { it != NONE } ?: state["handOver"]?.takeIf { it != NONE }?.let { HAND_OVER }
 
     // The run's stop after the wait's limit, and its result when it ends within [STOP_WAIT].
     private fun stopped(tag: String): HookAnswer? {

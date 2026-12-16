@@ -37,10 +37,11 @@ class BenchmarkTaskTest {
 
     @Test
     fun aTaskStartsANewConversationAttestsTypesWithItsIdAndLimitsAnswersEachQuestionWithTimeoutAndWritesItsLine() {
-        results = mutableListOf(RUNNING, RUNNING, RUNNING)
+        results = mutableListOf(RUNNING, RUNNING, RUNNING, RUNNING)
         states = mutableListOf(
             "phase=confirming asking=confirm work=idle handOver=none confirming=contacts question=none",
             "phase=asking asking=free work=idle handOver=none confirming=none question=free",
+            "phase=asking asking=yes-no work=idle handOver=none confirming=none question=limit",
         )
 
         val line = run()
@@ -49,8 +50,9 @@ class BenchmarkTaskTest {
         assertEquals(listOf(BenchmarkTask.ACK_ACCEPTED), reports)
         val typed = world.adb.hookCalls("CONVERSATION_TYPE").single()
         assertEquals(mapOf("text" to "Add a contact named Ana.", "tag" to BenchmarkTask.tagOf("a-1"), "live" to "true", "session" to "b1", "attempt" to "a-1", "limits" to LIMITS), typed)
-        assertEquals(listOf("timeout", "timeout"), world.adb.hookCalls("AGENT_ANSWER").map { it["answer"] })
-        assertEquals(listOf("confirm", "free"), line.asked)
+        assertEquals(listOf("timeout", "timeout", "timeout"), world.adb.hookCalls("AGENT_ANSWER").map { it["answer"] })
+        // A round's "Continue?" at its limit is named as the limit, not as a yes-or-no question of the agent's.
+        assertEquals(listOf("confirm", "free", "limit"), line.asked)
         assertEquals("ended", line.phase)
         assertEquals("FINISHED", line.termination)
         assertEquals("complete", line.claim)
