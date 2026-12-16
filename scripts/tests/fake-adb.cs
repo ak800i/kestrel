@@ -391,8 +391,15 @@ public static class FakeAdb {
         File.WriteAllText(statePath, FakeJson.Write(state));
     }
 
+    // Android reads each service with ComponentName.unflattenFromString, which also takes the short form 'pkg/.Cls'.
     private static List<string> EnabledServices() {
-        return FakeJson.Text(settings["enabled_accessibility_services"]).Split(':').Where(s => s.Length > 0).ToList();
+        return FakeJson.Text(settings["enabled_accessibility_services"]).Split(':').Where(s => s.Length > 0).Select(FullComponent).ToList();
+    }
+
+    private static string FullComponent(string component) {
+        int slash = component.IndexOf('/');
+        if (slash < 0 || slash + 1 >= component.Length || component[slash + 1] != '.') return component;
+        return component.Substring(0, slash + 1) + component.Substring(0, slash) + component.Substring(slash + 1);
     }
 
     // Unbinds the components, and clears the shortcut and button targets of each one that requests the button.

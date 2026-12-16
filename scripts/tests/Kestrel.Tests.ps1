@@ -394,6 +394,23 @@ Describe 'The settings helpers' {
             @($device.accessibility.crashed) | Should -HaveCount 0
         }
 
+        It "keeps Kestrel's service bound when the saved list names it in Android's short form" {
+            # Plan 9B: kestrel-aw's list held 'dev.kestrel/.app.KestrelAccessibilityService', which Android reads as the
+            # same component, and a trial added AndroidWorld's forwarder beside it.
+            $kestrel = 'dev.kestrel/dev.kestrel.app.KestrelAccessibilityService'
+            $short = 'dev.kestrel/.app.KestrelAccessibilityService'
+            $forwarder = 'com.google.androidenv.accessibilityforwarder/com.google.androidenv.accessibilityforwarder.AccessibilityForwarder'
+            Set-FakeDevice -Settings ([ordered]@{ accessibility_enabled = '1'; enabled_accessibility_services = "$kestrel`:$forwarder" }) `
+                -Accessibility @{ bound = @($kestrel, $forwarder) }
+
+            Restore-AccessibilitySettings -Serial emulator-5554 -Saved ([ordered]@{ accessibility_enabled = '1'; enabled_accessibility_services = $short }) |
+                Should -BeExactly $true
+
+            $device = Get-FakeDevice
+            $device.settings.enabled_accessibility_services | Should -BeExactly $short
+            @($device.accessibility.bound) | Should -BeExactly @($kestrel)
+        }
+
         Context "after a71-session.ps1's shortcut step" {
             BeforeAll {
                 $kestrel = 'dev.kestrel/dev.kestrel.app.KestrelAccessibilityService'

@@ -250,10 +250,17 @@ function Get-AccessibilityRestoreCommands($Saved, [string[]]$Delete = @('enabled
 }
 $KestrelAccessibilityService = 'dev.kestrel/dev.kestrel.app.KestrelAccessibilityService'
 
+# A component's full name 'pkg/pkg.Cls'. Android reads each service of enabled_accessibility_services with
+# ComponentName.unflattenFromString, which also takes the short form 'pkg/.Cls', so every comparison of components goes
+# through this.
+function ConvertTo-FullComponentName([string]$Component) {
+    if ($Component -match '^([^/]+)/(\..+)$') { "$($Matches[1])/$($Matches[1])$($Matches[2])" } else { $Component }
+}
+
 # Whether the value of the setting enabled_accessibility_services ('null', empty, or components separated by ':') lists
-# the component.
+# the component, in either of its forms.
 function Test-ServiceListed([string]$Services, [string]$Component) {
-    @("$Services" -split ':') -ccontains $Component
+    @("$Services" -split ':' | ForEach-Object { ConvertTo-FullComponentName $_ }) -ccontains (ConvertTo-FullComponentName $Component)
 }
 
 # The state of an accessibility service in the answer of 'dumpsys accessibility': whether Android's accessibility
@@ -351,7 +358,7 @@ function Read-ServiceList([string]$Serial, [string]$Then) {
 # Whether two values of enabled_accessibility_services name the same services. Android's accessibility manager reads
 # the list as a set, so a change of order alone is no change for it.
 function Test-SameServiceSet([string]$A, [string]$B) {
-    $set = { param($Value) @("$Value" -split ':' | Where-Object { $_ -and $_ -ne 'null' } | Sort-Object -Unique -CaseSensitive) -join ':' }
+    $set = { param($Value) @("$Value" -split ':' | Where-Object { $_ -and $_ -ne 'null' } | ForEach-Object { ConvertTo-FullComponentName $_ } | Sort-Object -Unique -CaseSensitive) -join ':' }
     (& $set $A) -ceq (& $set $B)
 }
 
@@ -421,7 +428,8 @@ function Connect-AccessibilityService([string]$Serial, [string]$Services, [strin
 # The services of a value of enabled_accessibility_services ('null', empty, or components separated by ':') other than
 # the component, in their order.
 function Get-OtherAccessibilityServices([string]$Services, [string]$Component = $KestrelAccessibilityService) {
-    @("$Services" -split ':' | Where-Object { $_ -and $_ -ne 'null' -and $_ -cne $Component })
+    $full = ConvertTo-FullComponentName $Component
+    @("$Services" -split ':' | Where-Object { $_ -and $_ -ne 'null' -and (ConvertTo-FullComponentName $_) -cne $full })
 }
 
 # Turns Kestrel's accessibility service on next to the services that are on now, also when none is ('null'), waits until
