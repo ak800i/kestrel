@@ -16,11 +16,18 @@ object AccessibilityServices {
     /** [setting] (null or "null" when unset) with Kestrel's service and, when [forwarderInstalled], the forwarder, the others kept. */
     fun both(setting: String?, forwarderInstalled: Boolean): Change {
         val current = setting?.takeUnless { it == "null" }.orEmpty().split(':').map { it.trim() }.filter { it.isNotEmpty() }
-        val present = current.map(::full).toSet()
+        val present = components(setting)
         val wanted = listOfNotNull(KESTREL, FORWARDER.takeIf { forwarderInstalled })
         val joined = (current + wanted.filter { full(it) !in present }).joinToString(":")
         return Change(joined, full(KESTREL) !in present)
     }
+
+    /** Whether [after] lists [component] and [before] does not, in either of Android's forms. */
+    fun adds(before: String?, after: String, component: String): Boolean =
+        full(component) !in components(before) && full(component) in components(after)
+
+    private fun components(setting: String?): Set<String> =
+        setting?.takeUnless { it == "null" }.orEmpty().split(':').map { it.trim() }.filter { it.isNotEmpty() }.map(::full).toSet()
 
     /** A component's full name: Android writes a service in either its short form `pkg/.Cls` or `pkg/pkg.Cls`. */
     private fun full(component: String): String {

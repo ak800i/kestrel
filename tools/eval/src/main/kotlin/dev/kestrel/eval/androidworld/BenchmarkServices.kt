@@ -27,6 +27,11 @@ class BenchmarkServices(private val device: Device, private val hooks: Hooks, pr
         val current = device.read("settings get secure $SETTING").joinToString("").trim()
         val change = AccessibilityServices.both(current, forwarderInstalled())
         if (change.setting != current) {
+            // A forwarder that Android unbound keeps its process, whose old instance goes on sending empty forests
+            // beside the new one's, so a forwarder that the setting adds starts in a process of its own.
+            if (AccessibilityServices.adds(current, change.setting, AccessibilityServices.FORWARDER)) {
+                device.idempotent("am force-stop $FORWARDER_PACKAGE")
+            }
             device.idempotent("settings put secure $SETTING ${change.setting}")
             device.idempotent("settings put secure accessibility_enabled 1")
             val back = device.read("settings get secure $SETTING").joinToString("").trim()

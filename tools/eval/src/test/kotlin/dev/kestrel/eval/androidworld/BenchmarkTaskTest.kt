@@ -152,6 +152,27 @@ class BenchmarkTaskTest {
     }
 
     @Test
+    fun aForwarderThatTheSettingAddsStartsInAProcessOfItsOwn() {
+        // A forwarder whose service Android unbound keeps its process, and that instance's timer goes on sending empty
+        // forests beside the new instance's, which AndroidWorld reads as an empty screen (plan 9B, Task 6).
+        world.adb.on("""^pm list packages com\.google\.androidenv\.accessibilityforwarder$""") { "package:${BenchmarkServices.FORWARDER_PACKAGE}" }
+        world.adb.on("""^pm path com\.google\.androidenv\.accessibilityforwarder$""") { "package:/data/app/fw/base.apk" }
+        world.adb.on("""^sha256sum '/data/app/fw/base\.apk'$""") { "${"b".repeat(64)}  /data/app/fw/base.apk" }
+        Files.writeString(lock, """{"forwarder":{"file":"fw.apk","sha256":"${"b".repeat(64)}","size":1}}""")
+        world.adb.settings["secure/enabled_accessibility_services"] = AccessibilityServices.KESTREL
+
+        run()
+
+        val stop = world.adb.commands.indexOfFirst { it.endsWith("am force-stop ${BenchmarkServices.FORWARDER_PACKAGE}") }
+        val put = world.adb.commands.indexOfFirst { it.contains("settings put secure enabled_accessibility_services") }
+        assertTrue(world.adb.commands.toString(), stop in 0 until put)
+
+        world.adb.commands.clear()
+        run()
+        assertTrue(world.adb.commands.none { it.endsWith("am force-stop ${BenchmarkServices.FORWARDER_PACKAGE}") })
+    }
+
+    @Test
     fun aForwarderThatIsNotTheLocksAbortsTheTask() {
         world.adb.on("""^pm list packages com\.google\.androidenv\.accessibilityforwarder$""") { "package:${BenchmarkServices.FORWARDER_PACKAGE}" }
         world.adb.on("""^pm path com\.google\.androidenv\.accessibilityforwarder$""") { "package:/data/app/fw/base.apk" }
