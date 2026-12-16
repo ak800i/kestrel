@@ -34,7 +34,7 @@ class GoogleClockTest {
         assertEquals("Thursday, December 17", pressed(GoogleClock.step(screen("calendar"), tomorrow)))
         assertEquals("confirm_button", pressed(GoogleClock.step(screen("calendar-picked"), tomorrow)))
         assertEquals("save_button", pressed(GoogleClock.step(screen("editor-scheduled"), tomorrow)))
-        assertEquals(ClockStep.Moved, GoogleClock.step(screen("list-tomorrow"), tomorrow))
+        assertTrue(GoogleClock.step(screen("list-tomorrow"), tomorrow) is ClockStep.Moved)
     }
 
     @Test
@@ -50,7 +50,7 @@ class GoogleClockTest {
     @Test
     fun aCardScheduledForTheDateEndsTheMoveAndOneForAnotherDateIsNotTheAlarm() {
         val eighteenth = tomorrow.copy(date = LocalDate.of(2026, 12, 18))
-        assertEquals(ClockStep.Moved, GoogleClock.step(screen("list-december-18"), eighteenth))
+        assertTrue(GoogleClock.step(screen("list-december-18"), eighteenth) is ClockStep.Moved)
         assertEquals(ClockStep.Lost(GoogleClock.NOT_LISTED), GoogleClock.step(screen("list-december-18"), tomorrow))
         assertEquals(ClockStep.Lost(GoogleClock.NOT_LISTED), GoogleClock.step(screen("list-tomorrow"), eighteenth))
     }

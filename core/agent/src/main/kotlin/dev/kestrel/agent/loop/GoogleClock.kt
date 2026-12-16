@@ -25,8 +25,8 @@ internal sealed interface ClockStep {
     /** The alarm's card is not shown: scroll the alarm [list] in [direction]. */
     data class Scroll(val list: ScreenElement, val direction: Direction) : ClockStep
 
-    /** The alarm list shows the alarm ringing once on its date. */
-    data object Moved : ClockStep
+    /** The alarm list shows the alarm ringing once on its date, with its [switch] on. */
+    data class Moved(val switch: ScreenElement) : ClockStep
 
     /** The screen is not one that the move knows, for the reason [why], one of Kestrel's fixed sentences. */
     data class Lost(val why: String) : ClockStep
@@ -44,6 +44,15 @@ internal sealed interface ClockStep {
  */
 internal object GoogleClock {
     const val PACKAGE = "com.google.android.deskclock"
+
+    /**
+     * Whether [element] of [screen] is Google Clock's "Add alarm" (plan 9A): the system prompt's rule that alarms are created
+     * only with set_alarm, which takes their day, holds by this check too, because a model that opened Clock's alarm list to
+     * read it sometimes pressed it and typed the time, which ended the task at the question that typing asks.
+     */
+    fun addsAlarm(screen: ScreenSnapshot, element: ScreenElement): Boolean =
+        element.packageName == PACKAGE && ScreenTree.idName(element.viewId) == "fab" && words(element.contentDescription) == ADD_ALARM &&
+            ScreenTree.frontWindow(screen)?.id == element.windowId
 
     fun step(screen: ScreenSnapshot, alarm: ClockAlarm): ClockStep {
         val window = ScreenTree.frontWindow(screen)?.takeIf { it.packageName == PACKAGE } ?: return ClockStep.Lost(NOT_IN_FRONT)
@@ -93,7 +102,7 @@ internal object GoogleClock {
             return when {
                 toMove.size > 1 -> ClockStep.Lost(ALIKE)
                 toMove.size == 1 -> ClockStep.Press(toMove.single().element, "the alarm's card")
-                mine.any { it.rings == alarm.date } -> ClockStep.Moved
+                mine.any { it.rings == alarm.date } -> ClockStep.Moved(mine.first { it.rings == alarm.date }.switch)
                 else -> scroll(cards, alarm)
             }
         }
@@ -108,7 +117,9 @@ internal object GoogleClock {
             }
         }
 
-        private class Card(val element: ScreenElement, val time: LocalTime, val enabled: Boolean, val label: String?, val rings: LocalDate?)
+        private class Card(val element: ScreenElement, val time: LocalTime, val switch: ScreenElement, val label: String?, val rings: LocalDate?) {
+            val enabled: Boolean get() = switch.checked
+        }
 
         // A card's time, switch, label and day; null for a card cut by the list's edge, which shows no time.
         private fun card(card: ScreenElement): Card? {
@@ -119,7 +130,7 @@ internal object GoogleClock {
             val switch = child("onoff") ?: return null
             val upcoming = child("upcoming_instance_label")?.let { words(it.text) }
             val rings = upcoming?.let { scheduledFor(it, today) ?: day(it) }
-            return Card(card, time, switch.checked, child("label")?.let { words(it.text) }, rings)
+            return Card(card, time, switch, child("label")?.let { words(it.text) }, rings)
         }
 
         // "Today" or "Tomorrow" on a card of an alarm that rings at its next time.
@@ -180,6 +191,7 @@ internal object GoogleClock {
 
     private const val SCHEDULED = "Scheduled for"
     private const val SCHEDULE = "Schedule alarm"
+    private const val ADD_ALARM = "Add alarm"
     private val SPACE = Regex("""[\s\p{Z}\p{Cf}]+""")
     private val TIME = Regex("""(\d{1,2}):(\d{2})(?:\s*([AaPp])\.?\s*[Mm]\.?)?""")
     private val SELECTION = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH)
@@ -195,4 +207,5 @@ internal object GoogleClock {
     const val NO_DAY = "the clock's calendar does not offer that date"
     const val ALIKE = "two alarms in the clock's list look alike"
     const val NOT_LISTED = "the clock's list does not show the alarm"
+    const val ADD_WITH_SET_ALARM = "Kestrel creates an alarm only with set_alarm, which takes its day too; nothing was pressed."
 }

@@ -47,7 +47,11 @@ internal class AlarmSchedule(private val run: TaskRun) {
             }
             before = fingerprint(screen)
             val stop = when (val step = GoogleClock.step(screen, alarm)) {
-                ClockStep.Moved -> return moved(alarm)
+                is ClockStep.Moved -> {
+                    // set_alarm turned the alarm's switch on: a finish that cites it cites the state that the task's own action gave it.
+                    run.lastChecked[step.switch.key] = step.switch.checked
+                    return moved(alarm)
+                }
                 is ClockStep.Lost -> step.why
                 is ClockStep.Press -> act(screen, step.element, ActionKind.TAP, step.what) { ScreenAction.Tap(it.key, expect(it), Press.VERIFIED) }
                 is ClockStep.Scroll -> act(screen, step.list, ActionKind.SCROLL, "the alarm list") { ScreenAction.Scroll(it.key, step.direction, expect(it)) }

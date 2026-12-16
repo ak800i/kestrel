@@ -114,4 +114,41 @@ class AlarmDateTest {
         assertEquals(1, harness.screen.actions.size)
         assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel asked the clock app to set an alarm for 08:50 that rings once, tomorrow."))
     }
+
+    // Plan 9A: on Google Clock's alarm list, which the model opened to read the alarms, a press of its "Add alarm" never runs:
+    // set_alarm creates alarms, with their day; the screen's time picker would only lead to typing the time.
+    @Test
+    fun aPressOfGoogleClocksAddAlarmIsRefusedWithSetAlarm() = runTest {
+        val add = call("tap", "Add alarm", null, null, "reason" to "create the missing alarm", "category" to "ordinary_settings")
+        val harness = Harness(screen("list-today"), listOf(add, stop))
+
+        harness.run("create the missing alarm for 15:55 tomorrow")
+
+        assertTrue(harness.screen.actions.toString(), harness.screen.actions.isEmpty())
+        assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("refused: ${GoogleClock.ADD_WITH_SET_ALARM.trimEnd('.')}"))
+    }
+
+    // Plan 9A: the move leaves Clock's list in front, whose card of the alarm shows its switch, which set_alarm turned on; a
+    // finish that cites the switch without its state cites the state that the task's own action gave it.
+    @Test
+    fun theSwitchOfTheMovedAlarmIsEvidenceOfTheStateThatTheMoveGaveIt() = runTest {
+        val finish = call("finish", null, null, null, "summary" to "Set for tomorrow.", "evidence" to listOf(mapOf("target" to mapOf("label" to "10:45 AM alarm"))))
+        val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(tomorrow, finish, stop)).apply {
+            clock.time = ZonedDateTime.of(2026, 12, 16, 10, 13, 30, 0, ZoneId.of("Europe/Belgrade"))
+            screen.resolver = { GoogleClock.PACKAGE }
+            screen.installed = screen.installed + GoogleClock.PACKAGE
+            data.answer("set_alarm", DataResult.Opens(intent, "Kestrel asked the clock app to set an alarm for 10:45 that rings once, today.", front = true))
+        }
+        harness.clockScreens(
+            "alarm_card" to "editor",
+            "schedule_alarm_action" to "calendar",
+            "Thursday, December 17" to "calendar-picked",
+            "confirm_button" to "editor-scheduled",
+            "save_button" to "list-tomorrow",
+        )
+
+        val report = harness.run("set an alarm for 10:45 tomorrow called Probe")
+
+        assertEquals(EndReason.FINISHED, report.end)
+    }
 }
