@@ -7,6 +7,8 @@ three differences (amendment A40):
 * the apps whose setup at the pin does not fit kestrel-aw's image get that setup with the image's own steps (`ON_THIS_IMAGE`):
   the same onboarding, and the answers that AndroidWorld gives their permission dialogs set through the package manager,
   as AndroidWorld itself sets its other apps' permissions;
+* an app whose setup ends with a grant's dialog that does not come, because the grant already holds from an earlier setup,
+  counts as set up when its grant holds (`GRANTED_BY_DIALOG`);
 * an app whose setup fails is recorded with what the screen showed then (its elements' texts and a screenshot) and set up
   once more from its start, and the setup fails when any app's second setup failed, where AndroidWorld only logs a
   warning.
@@ -43,6 +45,13 @@ SETUP_APPS_SHA256 = '2956144232dd38502dc1634bf4d3ab835f73e1977550004bc85398bda42
 SETUP_APP_SHA256 = '7d72d07df672b4929a1d20f5fd5f1c315efd5776beae1a22fa3e9faa29982084'
 CONTACTS_SETUP_SHA256 = 'becc9ab7436ab794b31cd1d4e0025705cf20ebb6da1c2194ae9abdc2f83ff05e'
 OPEN_TRACKS_SETUP_SHA256 = 'c6f90489d80ebb9f843fb6d72cdbea7d8bb3f5c266dfd4b58665968fac67db1b'
+# The setups that end with a grant's dialog (GRANTED_BY_DIALOG).
+DIALOG_SETUP_SHA256 = {
+    'MarkorApp': '2b905b9e72698a78000419459c6e5847ab10de6613f8cfb632a07d62b0df02cb',
+    'SimpleGalleryProApp': 'a6172ef87ecf3ea89070acce919d65b7131f0e82534d28206107f32d6c376a01',
+    'VlcApp': '08c7023c0c524e2d4287780081d6ef6d99aacde7fe8db439ee763a4cd0fb1485',
+    'SimpleSMSMessengerApp': 'ef93410c97f913cbbf425b5c9abed82229f2b456bb7b85fb12fc247180cbc51e',
+}
 
 
 def use_snapshot_folder() -> None:
@@ -95,6 +104,34 @@ ON_THIS_IMAGE: dict[type, Callable[[interface.AsyncEnv], None]] = {
 }
 
 
+def _answer(env: interface.AsyncEnv, *words: str) -> str:
+  return adb_utils.issue_generic_request(['shell', *words], env.controller).generic.output.decode()
+
+
+def _manages_all_files(app: type) -> Callable[[interface.AsyncEnv], bool]:
+  return lambda env: 'allow' in _answer(env, 'appops', 'get', _package(app.app_name), 'MANAGE_EXTERNAL_STORAGE').split()
+
+
+def _default_sms(env: interface.AsyncEnv) -> bool:
+  """Whether the SMS role's holders, as dumpsys role lists them (Android 13 has no cmd role get-role-holders), name
+  Simple SMS Messenger."""
+  lines = _answer(env, 'dumpsys', 'role').splitlines()
+  for index, line in enumerate(lines):
+    if line.strip() == 'name=android.app.role.SMS' and index + 1 < len(lines) and lines[index + 1].strip().startswith('holders='):
+      return _package(apps.SimpleSMSMessengerApp.app_name) in lines[index + 1].strip().removeprefix('holders=').split(',')
+  return False
+
+
+# The apps whose setup at the pin ends with a dialog that gives a grant, each with the read of that grant: Android shows
+# the dialog only while the grant does not hold, so on a device that a setup has given it once (a clear of the app's data
+# keeps its app-op and its role), the setup's click finds no dialog, and the app counts as set up when the grant holds.
+GRANTED_BY_DIALOG: dict[type, Callable[[interface.AsyncEnv], bool]] = {
+    apps.MarkorApp: _manages_all_files(apps.MarkorApp),
+    apps.SimpleGalleryProApp: _manages_all_files(apps.SimpleGalleryProApp),
+    apps.VlcApp: _manages_all_files(apps.VlcApp),
+    apps.SimpleSMSMessengerApp: _default_sms,
+}
+
 def record_failure(env: interface.AsyncEnv, adb: forwarder.Adb, folder: str, app_name: str, attempt: int, error: Exception) -> None:
   """What the screen showed when [attempt] of [app_name]'s setup failed: the elements' texts and a screenshot, in
   `setup-failures`."""
@@ -130,6 +167,8 @@ def setup_apps(env: interface.AsyncEnv, adb: forwarder.Adb, folder: str) -> list
         ON_THIS_IMAGE.get(app, app.setup)(env)
         break
       except ValueError as e:
+        if app in GRANTED_BY_DIALOG and GRANTED_BY_DIALOG[app](env):
+          break
         record_failure(env, adb, folder, app.app_name, attempt, e)
         if attempt == ATTEMPTS:
           failed.append(app.app_name)

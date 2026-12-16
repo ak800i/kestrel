@@ -29,6 +29,7 @@ def test_the_functions_that_the_setup_follows_are_those_of_the_pin():
   assert source_hash(setup.setup_app) == emulator_setup.SETUP_APP_SHA256
   assert source_hash(apps.ContactsApp.setup) == emulator_setup.CONTACTS_SETUP_SHA256
   assert source_hash(apps.OpenTracksApp.setup) == emulator_setup.OPEN_TRACKS_SETUP_SHA256
+  assert {app.__name__: source_hash(app.setup) for app in emulator_setup.GRANTED_BY_DIALOG} == emulator_setup.DIALOG_SETUP_SHA256
 
 
 def test_the_runner_keeps_the_snapshots_in_a_folder_that_androids_boot_keeps():
@@ -109,6 +110,50 @@ def test_the_runners_setup_ends_with_its_own_exit_code_when_an_apps_setup_failed
   assert code == run_kestrel.EXIT_SETUP_FAILED
   assert 'SETUP FAILED: the setup of chrome, clipper failed' in capsys.readouterr().out
   assert closed == [True]
+
+
+def test_an_app_whose_dialog_does_not_come_because_its_grant_already_holds_is_set_up(monkeypatch, tmp_path):
+  done = []
+  holds = {'held': True, 'missing': False}
+
+  def app(name):
+    class App:
+      app_name = name
+
+      @classmethod
+      def setup(cls, env):
+        done.append(name)
+        raise ValueError('Target text "Allow access to manage all files" not found.')
+    return App
+
+  held, missing = app('held'), app('missing')
+  monkeypatch.setattr(setup, '_APPS', (held, missing))
+  monkeypatch.setattr(emulator_setup, 'GRANTED_BY_DIALOG', {held: lambda env: holds['held'], missing: lambda env: holds['missing']})
+  monkeypatch.setattr(setup, 'maybe_install_app', lambda app, env: None)
+  monkeypatch.setattr(app_snapshot, 'save_snapshot', lambda name, controller: None)
+  monkeypatch.setattr(adb_utils, 'press_home_button', lambda controller: None)
+  monkeypatch.setattr(adb_utils, 'set_root_if_needed', lambda controller: None)
+
+  failed = emulator_setup.setup_apps(Env([]), Adb(), str(tmp_path))
+
+  assert failed == ['missing']
+  assert done == ['held', 'missing', 'missing']
+
+
+def test_the_grants_that_dialogs_give_are_read_from_android(monkeypatch):
+  answers = {
+      ('shell', 'appops', 'get', 'net.gsantner.markor', 'MANAGE_EXTERNAL_STORAGE'): 'MANAGE_EXTERNAL_STORAGE: allow',
+      ('shell', 'appops', 'get', 'org.videolan.vlc', 'MANAGE_EXTERNAL_STORAGE'): 'MANAGE_EXTERNAL_STORAGE: default',
+      ('shell', 'dumpsys', 'role'): 'roles=[\n      {\n        name=android.app.role.DIALER\n        holders=com.google.android.dialer\n      }\n      {\n        name=android.app.role.SMS\n        holders=com.simplemobiletools.smsmessenger\n      }\n]',
+  }
+  monkeypatch.setattr(adb_utils, 'issue_generic_request', lambda words, controller: types.SimpleNamespace(
+      generic=types.SimpleNamespace(output=answers.get(tuple(words), '').encode())))
+  env = types.SimpleNamespace(controller=None)
+
+  assert emulator_setup.GRANTED_BY_DIALOG[apps.MarkorApp](env)
+  assert not emulator_setup.GRANTED_BY_DIALOG[apps.VlcApp](env)
+  assert emulator_setup.GRANTED_BY_DIALOG[apps.SimpleSMSMessengerApp](env)
+  assert not emulator_setup.GRANTED_BY_DIALOG[apps.SimpleGalleryProApp](env)
 
 
 @pytest.fixture
