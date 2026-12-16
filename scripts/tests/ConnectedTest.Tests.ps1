@@ -40,10 +40,10 @@ Describe 'connected-test.ps1' {
             '$held = if ($state.granted -and $state.granted.''dev.kestrel'') { @($state.granted.''dev.kestrel'') | Sort-Object } else { @() }'
             '[IO.File]::AppendAllText((Join-Path $PSScriptRoot ''gradlew-runs.txt''), (($args -join '' '') + '' | '' + ($held -join '','') + [char]10))'
             'switch ($env:KESTREL_FAKE_GRADLE) {'
-            # As the agent''s location tests do, and as the Android Gradle plugin writes each run''s results, after it deletes those before.
+            # As the agent''s location tests do, and as the Android Gradle plugin writes each run''s results, after it deletes its own folder of those before.
             '    ''grant-location'' {'
             '        $results = Join-Path $PSScriptRoot ''app\build\outputs\androidTest-results'''
-            '        if (Test-Path -LiteralPath $results) { Remove-Item -LiteralPath $results -Recurse -Force }'
+            '        if (Test-Path -LiteralPath (Join-Path $results ''connected'')) { Remove-Item -LiteralPath (Join-Path $results ''connected'') -Recurse -Force }'
             '        New-Item -ItemType Directory -Path (Join-Path $results ''connected'') -Force | Out-Null'
             '        $count = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot ''gradlew-runs.txt'')).Count'
             '        [IO.File]::WriteAllText((Join-Path $results "connected\TEST-run$count.xml"), ''<testsuite/>'')'
@@ -161,6 +161,14 @@ Describe 'connected-test.ps1' {
             Should -BeExactly @('android.permission.ACCESS_COARSE_LOCATION', 'android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VIDEO')
         @(Get-ChildItem -LiteralPath (Join-Path $root 'app\build\outputs\androidTest-results') -Recurse -Filter 'TEST-*.xml' | ForEach-Object Name | Sort-Object) |
             Should -BeExactly @('TEST-run1.xml', 'TEST-run2.xml')
+
+        # The Android Gradle plugin deletes only its own folder of results, so the next run, of one group, drops the first
+        # group's results of this one, which would read as its own.
+        Remove-Item -LiteralPath (Join-Path $root 'gradlew-runs.txt')
+        (Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest', '-Pandroid.testInstrumentationRunnerArguments.class=dev.kestrel.app.InstallTest') -Change 'grant-location' -Serial emulator-5560).Code | Should -Be 0
+        @(Get-ChildItem -LiteralPath (Join-Path $root 'app\build\outputs\androidTest-results') -Recurse -Filter 'TEST-*.xml' | ForEach-Object Name) |
+            Should -BeExactly @('TEST-run1.xml')
+        Join-Path $root 'app\build\outputs\androidTest-results\no-grant-first' | Should -Not -Exist
     }
 
     It 'passes the role of the test AVD from the registry, by which the device tests decide where they run, none on a phone, and refuses a caller''s role' {

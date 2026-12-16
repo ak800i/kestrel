@@ -175,10 +175,14 @@ try {
     $root = Get-RepositoryRoot
     $progress = Open-WatchNotice -Reason 'the connected tests in Gradle' -Minutes 240 -ProgressPath @(
         (Join-Path $root '*\build\outputs\androidTest-results'), (Join-Path $root '*\*\build\outputs\androidTest-results'))
-    # The Android Gradle plugin deletes a module's results before each run, so the first group's results wait aside.
+    # The Android Gradle plugin deletes its own folder of a module's results before each run, so the first group's results
+    # wait aside until the last run has ended.
     $appResults = Join-Path $root 'app\build\outputs\androidTest-results'
     $firstResults = Join-Path $root 'app\build\outputs\androidTest-results-first'
-    if (Test-Path -LiteralPath $firstResults) { Remove-Item -LiteralPath $firstResults -Recurse -Force }
+    # The first group's results of an earlier run go first, which would read as this run's.
+    foreach ($earlier in $firstResults, (Join-Path $appResults 'no-grant-first')) {
+        if (Test-Path -LiteralPath $earlier) { Remove-Item -LiteralPath $earlier -Recurse -Force }
+    }
     try {
         # The first exit code that is not 0, of a Gradle run or of the permissions' restore after it.
         $groupsCode = 0
