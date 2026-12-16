@@ -284,6 +284,9 @@ Describe 'Both accessibility services of a benchmark task' {
 
     It 'names the service that Android has not bound' {
         Use-States @{ $KestrelAccessibilityService = $true; $forwarder = $false }
+        Mock Start-Sleep { }
+        $script:now = [datetime]::new(2026, 12, 16)
+        Mock Get-Date { $script:now = $script:now.AddSeconds(1); $script:now }
         { Assert-BenchmarkServicesBound -Serial emulator-5570 } |
             Should -Throw "*$forwarder is not bound on emulator-5570 (enabled=True binding=False crashed=False bound=False)*"
     }
@@ -322,7 +325,24 @@ Describe 'The platform gate' {
         $result.forwarderBound | Should -BeTrue
     }
 
+    It 'waits for a service that Android binds again after the gate''s uiautomator dump' {
+        # The dump's UiAutomation suppresses every accessibility service while it runs.
+        $script:reads = 0
+        Mock Get-AccessibilityServiceState {
+            if ($Component -eq $forwarder) { $script:reads++ }
+            [pscustomobject]@{ Enabled = $true; Binding = $false; Crashed = $false; Bound = ($Component -ne $forwarder -or $script:reads -gt 2) }
+        }
+        Mock Start-Sleep { }
+
+        Invoke-BenchmarkGate -Root $TestDrive -Serial emulator-5570 -Platform native 6>$null | Should -BeExactly 0
+
+        (Get-Content -LiteralPath (Get-AndroidWorldPaths $TestDrive).Platform -Raw | ConvertFrom-Json).forwarderBound | Should -BeTrue
+    }
+
     It 'fails when Android has not bound the forwarder, and records it' {
+        Mock Start-Sleep { }
+        $script:now = [datetime]::new(2026, 12, 16)
+        Mock Get-Date { $script:now = $script:now.AddSeconds(1); $script:now }
         Use-States @{ $KestrelAccessibilityService = $true; $forwarder = $false }
 
         Invoke-BenchmarkGate -Root $TestDrive -Serial emulator-5570 -Platform native 6>$null | Should -BeExactly 1

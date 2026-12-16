@@ -401,10 +401,14 @@ function Assert-BenchmarkServicesBound([string]$Serial) {
     }
 }
 
-# The states of both services of a benchmark task, by component.
+# The states of both services of a benchmark task, by component, each read until Android has bound it or 30 s have
+# passed: a uiautomator dump, such as the platform gate's, suppresses every accessibility service while it runs, and
+# Android binds them again a moment after it.
 function Get-BenchmarkServiceStates([string]$Serial) {
     $states = [ordered]@{}
-    foreach ($component in $KestrelAccessibilityService, $AndroidWorldForwarderService) { $states[$component] = Get-AccessibilityServiceState -Serial $Serial -Component $component }
+    foreach ($component in $KestrelAccessibilityService, $AndroidWorldForwarderService) {
+        $states[$component] = (Wait-AccessibilityServiceState -Serial $Serial -Component $component -Until { param($State) Test-ServiceConnected $State } -TimeoutSeconds 30).State
+    }
     $states
 }
 # B4F: the forwarder's record (with -Record) or the install of the locked file, then both accessibility services through
