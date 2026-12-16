@@ -177,7 +177,10 @@ function Get-AndroidWorldEnvironment([string]$Root, $EvalTool) {
         PATH = "$(Join-Path $paths.Venv 'Scripts');$ffmpeg;$env:PATH"
     }
     if ($EvalTool) {
-        $environment.KESTREL_EVAL_COMMAND = (@{ command = @($EvalTool.Java) + @($EvalTool.Arguments); folder = $Root } | ConvertTo-Json -Compress)
+        # android_env deletes ANDROID_HOME from the runner's environment, so the bridge gives it to the tool itself.
+        $environment.KESTREL_EVAL_COMMAND = (@{
+                command = @($EvalTool.Java) + @($EvalTool.Arguments); folder = $Root; environment = @{ ANDROID_HOME = $env:ANDROID_HOME }
+            } | ConvertTo-Json -Compress)
     }
     $environment
 }

@@ -33,20 +33,23 @@ class Bridge(Protocol):
 @dataclasses.dataclass
 class ProcessBridge:
   """`:tools:eval` through its installed command line (`KESTREL_EVAL_COMMAND`, JSON, which scripts\\androidworld.ps1 sets
-  from Get-EvalToolCommand), in the repository's folder; each command in a process group of its own, whose root's ID is
-  the attempt's bridge job (R3-2)."""
+  from Get-EvalToolCommand), in the repository's folder, with the environment variables that the JSON names on top of
+  the runner's own: android_env's AdbController deletes ANDROID_HOME from the runner's environment, and the tool needs
+  it. Each command runs in a process group of its own, whose root's ID is the attempt's bridge job (R3-2)."""
 
   command: list[str]
   folder: str
+  environment: dict[str, str]
 
   @staticmethod
   def from_environment() -> 'ProcessBridge':
     command = json.loads(os.environ['KESTREL_EVAL_COMMAND'])
-    return ProcessBridge(command['command'], command['folder'])
+    return ProcessBridge(command['command'], command['folder'], command['environment'])
 
   def run(self, arguments, on_line, on_start=lambda pid: None) -> int:
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == 'win32' else 0
-    with subprocess.Popen(self.command + arguments, cwd=self.folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    environment = dict(os.environ) | self.environment
+    with subprocess.Popen(self.command + arguments, cwd=self.folder, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                           encoding='utf-8', errors='replace', creationflags=flags, start_new_session=sys.platform != 'win32') as process:
       on_start(process.pid)
       assert process.stdout is not None
