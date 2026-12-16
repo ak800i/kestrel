@@ -264,3 +264,26 @@ Describe 'AndroidWorld''s app data and the phases' -Skip:($PSVersionTable.PSVers
         Get-AndroidWorldPhaseProblem -Root $root -Phase run | Should -BeNullOrEmpty
     }
 }
+Describe 'Both accessibility services of a benchmark task' {
+    BeforeAll {
+        $forwarder = 'com.google.androidenv.accessibilityforwarder/com.google.androidenv.accessibilityforwarder.AccessibilityForwarder'
+        # dumpsys accessibility names the bound services only by their labels, so each component's own state counts.
+        function Use-States([hashtable]$Connected) {
+            $script:connected = $Connected
+            Mock Get-AccessibilityServiceState {
+                [pscustomobject]@{ Enabled = $true; Binding = $false; Crashed = $false; Bound = [bool]$script:connected[$Component] }
+            }
+        }
+    }
+
+    It 'passes when Android has bound Kestrel''s service and the forwarder' {
+        Use-States @{ $KestrelAccessibilityService = $true; $forwarder = $true }
+        { Assert-BenchmarkServicesBound -Serial emulator-5570 } | Should -Not -Throw
+    }
+
+    It 'names the service that Android has not bound' {
+        Use-States @{ $KestrelAccessibilityService = $true; $forwarder = $false }
+        { Assert-BenchmarkServicesBound -Serial emulator-5570 } |
+            Should -Throw "*$forwarder is not bound on emulator-5570 (enabled=True binding=False crashed=False bound=False)*"
+    }
+}

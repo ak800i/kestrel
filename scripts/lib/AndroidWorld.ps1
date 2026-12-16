@@ -387,6 +387,16 @@ function Invoke-BenchmarkRunner([string]$Root, [string]$Serial, [string[]]$Argum
     }
 }
 
+$AndroidWorldForwarderService = 'com.google.androidenv.accessibilityforwarder/com.google.androidenv.accessibilityforwarder.AccessibilityForwarder'
+
+# Throws unless Android has bound both services of a benchmark task (decision 9), Kestrel's and the forwarder, each read
+# by its own state (Get-AccessibilityServiceState), since dumpsys accessibility names the bound services only by label.
+function Assert-BenchmarkServicesBound([string]$Serial) {
+    foreach ($component in $KestrelAccessibilityService, $AndroidWorldForwarderService) {
+        $state = Get-AccessibilityServiceState -Serial $Serial -Component $component
+        if (-not (Test-ServiceConnected $state)) { throw "$component is not bound on $Serial ($(Format-ServiceState $state))." }
+    }
+}
 # B4F: the forwarder's record (with -Record) or the install of the locked file, then both accessibility services through
 # :tools:eval's open of a capture folder of its own, read back as bound in dumpsys accessibility. Returns the exit code.
 function Invoke-BenchmarkForwarder([string]$Root, [string]$Serial, [switch]$Record) {
@@ -397,9 +407,7 @@ function Invoke-BenchmarkForwarder([string]$Root, [string]$Serial, [switch]$Reco
     $folder = New-BenchmarkTrialFolder -Root $Root -Name 'forwarder' -Kind 'setup' -Configuration 'a'
     Invoke-BenchmarkEval @('androidworld', 'open', '--device', $Serial, '--trial', $folder)
     try {
-        $bound = Invoke-SettingsCommand -Serial $Serial -Command 'dumpsys accessibility'
-        $services = ($bound | Select-String -Pattern 'Bound services:\{(.*)\}').Matches.Groups[1].Value
-        if ($services -notmatch 'KestrelAccessibilityService' -or $services -notmatch 'AccessibilityForwarder') { throw "Both accessibility services are not bound on ${Serial}: $services" }
+        Assert-BenchmarkServicesBound -Serial $Serial
         Write-Host "Kestrel's service and the forwarder are both bound on $Serial."
     } finally {
         Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $folder, '--end-trial')
