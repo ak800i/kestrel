@@ -263,6 +263,33 @@ function Get-OwnerAvd { Get-TestAvds | Where-Object { $_.Role -ceq 'owner' } }
 # The benchmark AVD, kestrel-aw, on which alone AndroidWorld runs, or $null when the registry has none.
 function Get-BenchmarkAvd { Get-TestAvds | Where-Object { $_.Role -ceq 'benchmark' } | Select-Object -First 1 }
 
+# Checks the registry's 'connectedTests' ($Value, as ConvertFrom-Json reads it): for each role that it names, the only
+# device test classes that scripts\connected-test.ps1 runs on an AVD of that role, by their full names. A role that it does
+# not name runs every device test. Returns a table from role to classes; throws for an unknown role, an empty list or a
+# name that is no class's full name.
+function ConvertFrom-RoleConnectedTests($Value) {
+    $byRole = @{}
+    if ($null -eq $Value) { return $byRole }
+    foreach ($property in $Value.PSObject.Properties) {
+        if ($property.Name -cnotin $TestAvdRoles) { throw "The registry's connectedTests name the role '$($property.Name)', not one of: $($TestAvdRoles -join ', ')." }
+        $classes = @($property.Value | ForEach-Object { "$_" })
+        if ($classes.Count -eq 0) { throw "The registry's connectedTests give the role $($property.Name) no test class." }
+        foreach ($class in $classes) {
+            if ($class -cnotmatch '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*\.[A-Z][A-Za-z0-9_]*$') { throw "The registry's connectedTests give the role $($property.Name) '$class', which is no test class's full name." }
+        }
+        $byRole[$property.Name] = $classes
+    }
+    $byRole
+}
+
+# The only device test classes that scripts\connected-test.ps1 runs on an AVD of the role $Role (the registry's
+# connectedTests), or $null when that role runs every device test.
+function Get-RoleConnectedTests([string]$Role) {
+    $listed = $TestAvdRegistry.PSObject.Properties['connectedTests']
+    $byRole = ConvertFrom-RoleConnectedTests $(if ($listed) { $listed.Value })
+    if ($byRole.ContainsKey($Role)) { $byRole[$Role] } else { $null }
+}
+
 # Whether an AVD of the role $Role may serve a run that needs $Needs: an owner's run only on the owner's AVD, a clean
 # run on every test AVD but the benchmark AVD, and a benchmark run only on the benchmark AVD, which serves nothing else.
 function Test-AvdServesNeed([string]$Role, [ValidateSet('owner', 'clean', 'benchmark')][string]$Needs) {

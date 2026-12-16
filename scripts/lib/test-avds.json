@@ -11,6 +11,7 @@
   },
   "hardware": { "cpus": 6, "ramMB": 4096, "keyboard": "yes", "dataPartition": "16G", "sdCard": "512M" },
   "launch": { "gpu": "swiftshader", "crashReportMode": "disabled", "coldStartOptions": ["-no-snapshot-load", "-no-snapshot-save"] },
+  "connectedTests": { "benchmark": ["dev.kestrel.app.screen.OwnActionsTest"] },
   "avds": [
     { "name": "kestrel-api37", "role": "owner", "port": null, "disposable": false, "locks": ["emulator-kestrel-api37.lock", "emulator.lock"] },
     { "name": "kestrel-api37b", "role": "clean", "port": 5560, "disposable": false, "locks": ["emulator-kestrel-api37b.lock"] },

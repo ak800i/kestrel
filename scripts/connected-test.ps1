@@ -1,7 +1,9 @@
 # Runs Gradle's connected (on-device) tests on one test device only, and keeps Kestrel and the owner's data on it. The tests
 # need none of the owner's data (their stores are their own, and :app's OwnerStoreGuard keeps the owner's store), so they
 # run on every test AVD: kestrel-api37, or a clean one such as kestrel-api37b (Assert-TestDevice -Needs clean; docs\testing.md,
-# the test AVDs).
+# the test AVDs). On the benchmark AVD kestrel-aw, whose role the registry lets run only some device test classes
+# (connectedTests in scripts\lib\test-avds.json: the touch probe OwnActionsTest), it runs only those, with the benchmark
+# AVD's guard around them (Limit-ConnectedTests in scripts\lib\DeviceGuard.ps1).
 # It accepts only connected test tasks, instrumentation arguments, '-x <task>' and a few flags that change only what
 # Gradle prints and caches, and it always passes the Gradle properties with which the Android Gradle plugin leaves
 # Kestrel installed after the tests and clears none of its data (Get-ConnectedTestArguments and $KestrelDataProperties
@@ -79,7 +81,7 @@ if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Pa
 if ($PSCmdlet.ParameterSetName -eq 'RestoreOwnerStore') {
     Assert-OwnerStoreRunId $RestoreOwnerStore
     Use-KestrelToolchain
-    Assert-TestDevice -Serial $Serial -Needs clean
+    Assert-TestDevice -Serial $Serial -Needs clean, benchmark
     # Kestrel stops before and after, so that nothing writes the owner's store while it is put back and Kestrel ends stopped.
     & (Get-Adb) -s $Serial shell am force-stop dev.kestrel | Out-Null
     $result = Invoke-OwnerStoreRestore -Serial $Serial -Run $RestoreOwnerStore
@@ -96,10 +98,12 @@ if ($PSCmdlet.ParameterSetName -eq 'RestoreOwnerStore') {
 # Each run's own id, under which :app's OwnerStoreGuard keeps the owner's store.
 $runId = New-OwnerStoreRunId
 Use-KestrelToolchain
-Assert-TestDevice -Serial $Serial -Needs clean
+Assert-TestDevice -Serial $Serial -Needs clean, benchmark
 $acceptedAvd = Get-AcceptedTestAvd -Serial $Serial
 # The device tests decide by the test AVD's role where they run (:devicetest's TestAvdRole); a phone has none.
 $gradleArguments = Get-ConnectedTestArguments -Arguments $Tasks -RunId $runId -AvdRole $(if ($acceptedAvd) { $acceptedAvd.Role })
+# The registry may let a role run only some device tests (Get-RoleConnectedTests): the benchmark AVD runs only those.
+if ($acceptedAvd) { $gradleArguments = @(Limit-ConnectedTests -Arguments $gradleArguments -Role $acceptedAvd.Role -AvdName $acceptedAvd.Name) }
 # A clean AVD never holds a Copilot profile or a Google account, not even for one test, so the device tests that may hold
 # one for a moment, or that need the owner's (OwnerOnly), run only on the owner's AVD and the A71.
 if (Test-CleanAvdDevice -Serial $Serial) {
@@ -174,7 +178,7 @@ try {
     # when the restore did not finish.
     try {
         # The tests take minutes, in which the device can end and another one can take its serial.
-        try { Assert-SameTestDevice -Serial $Serial -Avd $acceptedAvd -Needs clean } catch { $refusal = $_.Exception.Message; throw }
+        try { Assert-SameTestDevice -Serial $Serial -Avd $acceptedAvd -Needs clean, benchmark } catch { $refusal = $_.Exception.Message; throw }
         # The restore must run even when a command before it fails.
         $ErrorActionPreference = 'Continue'
         # Plan 8H, Task 10: right after Gradle's run, Kestrel stops, and with it any test that still runs after an

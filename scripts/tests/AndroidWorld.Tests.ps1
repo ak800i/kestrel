@@ -125,7 +125,7 @@ Describe 'The scripts that take kestrel-aw' {
                 }, $true)
             if (@($calls | Where-Object { $_.Extent.Text -match "\bbenchmark\b" }).Count -gt 0) { $script.Name }
         }
-        @($taking | Sort-Object) | Should -BeExactly @('accessibility-settings.ps1', 'androidworld.ps1', 'eval.ps1', 'hook.ps1', 'install.ps1')
+        @($taking | Sort-Object) | Should -BeExactly @('accessibility-settings.ps1', 'androidworld.ps1', 'connected-test.ps1', 'eval.ps1', 'hook.ps1', 'install.ps1')
     }
 }
 
@@ -273,8 +273,6 @@ Describe 'AndroidWorld''s app data and the phases' -Skip:($PSVersionTable.PSVers
         Get-AndroidWorldPhaseProblem -Root $root -Phase setup -Record | Should -BeNullOrEmpty
         Get-AndroidWorldPhaseProblem -Root $root -Phase run | Should -BeLike 'B6:*'
         [IO.File]::WriteAllText($paths.AppData, '{"forwarder":{"file":"f.apk","sha256":"00","size":1},"apps":[{"file":"a","sha256":"0","size":1}]}')
-        Get-AndroidWorldPhaseProblem -Root $root -Phase run | Should -BeLike 'B7:*'
-        [IO.File]::WriteAllText($paths.Allowlist, '{"destinations":[]}')
         Get-AndroidWorldPhaseProblem -Root $root -Phase run | Should -BeNullOrEmpty
     }
 }

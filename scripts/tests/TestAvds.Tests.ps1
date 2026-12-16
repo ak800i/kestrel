@@ -163,6 +163,14 @@ Describe 'The registry of the test AVDs' {
         { ConvertFrom-TestAvdEntries @([pscustomobject]@{ name = 'a'; role = 'owner'; port = $null; locks = @() }) } | Should -Throw '*does not say whether it is disposable*'
     }
 
+    It 'gives a role the device test classes of the registry''s connectedTests, every test to a role that they do not name, and refuses a bad entry' {
+        Get-RoleConnectedTests -Role benchmark | Should -BeExactly @('dev.kestrel.app.screen.OwnActionsTest')
+        Get-RoleConnectedTests -Role owner | Should -BeNullOrEmpty
+        { ConvertFrom-RoleConnectedTests ([pscustomobject]@{ shared = @('a.B') }) } | Should -Throw "The registry's connectedTests name the role 'shared', not one of: owner, clean, benchmark."
+        { ConvertFrom-RoleConnectedTests ([pscustomobject]@{ benchmark = @() }) } | Should -Throw "The registry's connectedTests give the role benchmark no test class."
+        { ConvertFrom-RoleConnectedTests ([pscustomobject]@{ benchmark = @('OwnActionsTest') }) } | Should -Throw "*'OwnActionsTest', which is no test class's full name."
+    }
+
     It 'refuses a name, a port or a lock that two AVDs share' {
         { ConvertFrom-TestAvdEntries @((New-Entry 'a' owner), (New-Entry 'a')) } | Should -Throw '*share the name a.'
         { ConvertFrom-TestAvdEntries @((New-Entry 'a' owner -Port 5560), (New-Entry 'b' -Port 5560)) } | Should -Throw '*share the port 5560.'

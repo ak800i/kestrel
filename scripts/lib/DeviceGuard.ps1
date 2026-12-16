@@ -267,6 +267,33 @@ function Add-OwnerOnlyExclusion([string[]]$Arguments) {
     if (-not $placed) { $joined }
 }
 
+# The instrumentation arguments with which AndroidJUnitRunner chooses the device tests that it runs.
+$ConnectedTestClassArgument = '-Pandroid.testInstrumentationRunnerArguments.class='
+$ConnectedTestChoiceArguments = @('class', 'notClass', 'package', 'notPackage', 'tests_regex', 'testFile', 'notTestFile', 'annotation', 'size')
+
+# $Arguments, the Gradle arguments of Get-ConnectedTestArguments, for a run on a test AVD of the role $Role: unchanged when
+# the registry lets that role run every device test (Get-RoleConnectedTests), and otherwise limited to the role's
+# classes: the caller's class argument when each class that it names (a method after '#' too) is one of them, or the
+# role's classes when the caller names none. Any other choice of tests, by package, by another class or by a filter,
+# is refused.
+function Limit-ConnectedTests([string[]]$Arguments, [string]$Role, [string]$AvdName) {
+    $allowed = Get-RoleConnectedTests -Role $Role
+    if ($null -eq $allowed) { return $Arguments }
+    $refusal = "$AvdName runs only the device tests $($allowed -join ', ') (the registry's connectedTests for its role $Role, scripts\lib\test-avds.json)"
+    $chose = $false
+    foreach ($argument in $Arguments) {
+        foreach ($name in $ConnectedTestChoiceArguments) {
+            if (-not $argument.StartsWith("-Pandroid.testInstrumentationRunnerArguments.$name=", [StringComparison]::Ordinal)) { continue }
+            if ($name -cne 'class') { throw "Refusing the Gradle argument '$argument': $refusal." }
+            $outside = @($argument.Substring($ConnectedTestClassArgument.Length) -split ',' | Where-Object { ($_ -split '#')[0] -cnotin $allowed })
+            if ($outside.Count -gt 0 -or $argument.Length -eq $ConnectedTestClassArgument.Length) { throw "Refusing the Gradle argument '$argument': $refusal." }
+            $chose = $true
+        }
+    }
+    if ($chose) { return $Arguments }
+    @($Arguments) + "$ConnectedTestClassArgument$($allowed -join ',')"
+}
+
 # The packages on the device ----------------------------------------------------------------------------------------
 
 # The packages that Gradle installs for connected tests besides Kestrel (dev.kestrel), which matches none of them: the
