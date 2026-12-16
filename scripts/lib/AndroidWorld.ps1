@@ -300,7 +300,7 @@ function Test-AndroidWorldAppData([string]$Root, [switch]$Record) {
         if ($lock.Contains('apps')) { throw "$($paths.AppData) already records the apps; they are recorded once (plan 9B, decision 27, B6)." }
         if (@($seen).Count -eq 0) { throw "AndroidWorld's app cache $($paths.AppCache) is empty; run the setup first." }
         $lock['apps'] = @($seen)
-        [IO.File]::WriteAllText($paths.AppData, ($lock | ConvertTo-Json -Depth 5) + "`n")
+        [IO.File]::WriteAllText($paths.AppData, (($lock | ConvertTo-Json -Depth 5) -replace "`r`n", "`n") + "`n")
         return @()
     }
     if (-not $lock.Contains('apps')) { return @("$($paths.AppData) records no apps (plan 9B, decision 27, B6)") }

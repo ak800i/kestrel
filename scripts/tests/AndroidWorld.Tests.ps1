@@ -235,6 +235,8 @@ Describe 'AndroidWorld''s app data and the phases' -Skip:($PSVersionTable.PSVers
     It 'records the cache once, passes the recorded set and refuses a changed, an unknown and a missing file' {
         @(Test-AndroidWorldAppData -Root $root) | Should -BeExactly @("$($paths.AppData) records no apps (plan 9B, decision 27, B6)")
         Test-AndroidWorldAppData -Root $root -Record | Out-Null
+        # The lock is a text file that git keeps with LF (.gitattributes), on every host.
+        [IO.File]::ReadAllText($paths.AppData) | Should -Not -Match "`r"
         { Test-AndroidWorldAppData -Root $root -Record } | Should -Throw '*already records the apps*'
         @(Test-AndroidWorldAppData -Root $root).Count | Should -Be 0
 
