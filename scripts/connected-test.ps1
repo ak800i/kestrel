@@ -18,6 +18,12 @@
 # On a test AVD it passes the AVD's role from scripts\lib\test-avds.json as the instrumentation argument kestrelAvdRole,
 # by which a device test that needs a test AVD decides where it runs (:devicetest's TestAvdRole.assumeServes), so that one
 # rule decides, as for the scripts (Test-AvdServesNeed); on a phone it passes none, and those tests skip there.
+# The device tests of :app that need some of Kestrel's permissions off ($NoGrantDeviceTests in scripts\lib\DeviceGuard.ps1:
+# PermissionFlowTest the photos, GpsLocationTest location) run first, in a Gradle run of their own on :app with those
+# permissions taken back, and the rest of the run after them, so that a test that grants a permission, such as
+# AgentLocationTest, never makes them skip themselves (Get-ConnectedTestGroups, plan 9A). After each Gradle run, and at the
+# end also when the tests fail, the script puts those permissions back as they were before the run, and it keeps the first
+# run's results in :app's androidTest-results, under no-grant-first, beside those of the run after it.
 # Before the tests it reads the device's state; afterwards, also when the tests fail or Ctrl+C interrupts them, it checks
 # that the serial still names the test device, and then:
 #   - on a clean AVD, it checks before the tests that the AVD holds no Google account and no Copilot profile of Kestrel's,
@@ -99,11 +105,19 @@ Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial -Needs clean
 $acceptedAvd = Get-AcceptedTestAvd -Serial $Serial
 # The device tests decide by the test AVD's role where they run (:devicetest's TestAvdRole); a phone has none.
-$gradleArguments = Get-ConnectedTestArguments -Arguments $Tasks -RunId $runId -AvdRole $(if ($acceptedAvd) { $acceptedAvd.Role })
-# A clean AVD never holds a Copilot profile or a Google account, not even for one test, so the device tests that may hold
-# one for a moment, or that need the owner's (OwnerOnly), run only on the owner's AVD and the A71.
-if (Test-CleanAvdDevice -Serial $Serial) {
-    $gradleArguments = @(Add-OwnerOnlyExclusion -Arguments $gradleArguments)
+# The Gradle runs, in their order (Get-ConnectedTestGroups): the device tests that need some of Kestrel's permissions off
+# first, then the rest; Get-ConnectedTestArguments refuses a caller's argument before any of them.
+$avdRole = if ($acceptedAvd) { $acceptedAvd.Role }
+$null = Get-ConnectedTestArguments -Arguments $Tasks -RunId $runId -AvdRole $avdRole
+$clean = Test-CleanAvdDevice -Serial $Serial
+$groups = @(foreach ($group in Get-ConnectedTestGroups -Arguments $Tasks) {
+    $gradleArguments = Get-ConnectedTestArguments -Arguments $group.Arguments -RunId $runId -AvdRole $avdRole
+    # A clean AVD never holds a Copilot profile or a Google account, not even for one test, so the device tests that may
+    # hold one for a moment, or that need the owner's (OwnerOnly), run only on the owner's AVD and the A71.
+    if ($clean) { $gradleArguments = @(Add-OwnerOnlyExclusion -Arguments $gradleArguments) }
+    [pscustomobject]@{ Arguments = $gradleArguments; Off = $group.Off }
+})
+if ($clean) {
     Write-Host ("$($acceptedAvd.Name) is a clean AVD, which never holds a Copilot profile or a Google account, so the device tests marked " +
         "$OwnerOnlyAnnotation are left out; they run on $((Get-OwnerAvd).Name) and the A71 (docs\testing.md, the test AVDs).")
 }
@@ -136,6 +150,10 @@ $dataGuard = Start-DeviceDataGuard -Serial $Serial
 if ($dataGuard -and $dataGuard.Kind -ceq 'owner' -and -not $dataGuard.Before.Profiles) {
     Write-Warning "Could not read Kestrel's profiles on $Serial before the tests ($($dataGuard.Before.ProfilesUnread)), so the script compares only the Google accounts there."
 }
+# The states before the run of the permissions that the first Gradle run needs off, which the script puts back after each
+# one. If they cannot be read, the tests do not start.
+$groupPermissions = @($groups | ForEach-Object { $_.Off } | Select-Object -Unique)
+$permissionsBefore = if ($groupPermissions) { Read-KestrelPermissionStates -Serial $Serial -Permissions $groupPermissions }
 # The commands that put the device back by hand (Get-AccessibilityRestoreCommands): the list of services first, and
 # they delete the list and the switch if these were not there before.
 $byHand = @(Get-AccessibilityRestoreCommands -Saved $saved)
@@ -157,10 +175,30 @@ try {
     $root = Get-RepositoryRoot
     $progress = Open-WatchNotice -Reason 'the connected tests in Gradle' -Minutes 240 -ProgressPath @(
         (Join-Path $root '*\build\outputs\androidTest-results'), (Join-Path $root '*\*\build\outputs\androidTest-results'))
+    # The Android Gradle plugin deletes a module's results before each run, so the first group's results wait aside.
+    $appResults = Join-Path $root 'app\build\outputs\androidTest-results'
+    $firstResults = Join-Path $root 'app\build\outputs\androidTest-results-first'
+    if (Test-Path -LiteralPath $firstResults) { Remove-Item -LiteralPath $firstResults -Recurse -Force }
     try {
-        Invoke-RepositoryGradle $gradleArguments
-        $code = $LASTEXITCODE
+        # The first exit code that is not 0, of a Gradle run or of the permissions' restore after it.
+        $groupsCode = 0
+        for ($index = 0; $index -lt $groups.Count; $index++) {
+            $group = $groups[$index]
+            Revoke-KestrelPermissions -Serial $Serial -Permissions $group.Off
+            Invoke-RepositoryGradle $group.Arguments
+            if ($LASTEXITCODE -ne 0 -and $groupsCode -eq 0) { $groupsCode = $LASTEXITCODE }
+            if ($permissionsBefore -and -not (Restore-KestrelPermissions -Serial $Serial -Before $permissionsBefore)) {
+                Write-Error -Message "Kestrel's permissions $($groupPermissions -join ', ') on $Serial are not as before the run." -ErrorAction Continue
+                if ($groupsCode -eq 0) { $groupsCode = 1 }
+            }
+            if ($index -lt $groups.Count - 1 -and (Test-Path -LiteralPath $appResults)) { Move-Item -LiteralPath $appResults -Destination $firstResults }
+        }
+        $code = $groupsCode
     } finally {
+        if (Test-Path -LiteralPath $firstResults) {
+            New-Item -ItemType Directory -Path $appResults -Force | Out-Null
+            Move-Item -LiteralPath $firstResults -Destination (Join-Path $appResults 'no-grant-first')
+        }
         Close-WatchNotice $progress
     }
     $testsEnded = $true
@@ -180,6 +218,9 @@ try {
         # Plan 8H, Task 10: right after Gradle's run, Kestrel stops, and with it any test that still runs after an
         # interrupted Gradle, so that nothing writes the owner's store after its snapshot of this run is put back.
         & (Get-Adb) -s $Serial shell am force-stop dev.kestrel | Out-Null
+        # The permissions that the first group needed off, as before the run, also after a failure; a revoke ends Kestrel's
+        # process, whose tests are over by now.
+        if ($permissionsBefore -and -not (Restore-KestrelPermissions -Serial $Serial -Before $permissionsBefore) -and $code -eq 0) { $code = 1 }
         if (-not (Complete-OwnerStoreSnapshot -Serial $Serial -Run $runId -Answered ($ownerStore.State -ne 'Unanswered')) -and $code -eq 0) { $code = 1 }
         # A run fails when the owner's data changed, or when a clean AVD holds an account or a profile now. Reading Kestrel's
         # profiles starts Kestrel's process, so it comes before the stop below, after which Kestrel stays stopped on every

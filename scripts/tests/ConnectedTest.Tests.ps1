@@ -36,10 +36,23 @@ Describe 'connected-test.ps1' {
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-folder.txt''), (Get-Location).ProviderPath)'
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-notices.txt''), ((Get-ChildItem -LiteralPath "$env:KESTREL_WATCH_LOG.watch" -Filter ''notice-*.json'' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join [char]10))'
             '$state = [IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json'
+            # Each run, with Kestrel's permissions at its start, as the device tests find them.
+            '$held = if ($state.granted -and $state.granted.''dev.kestrel'') { @($state.granted.''dev.kestrel'') | Sort-Object } else { @() }'
+            '[IO.File]::AppendAllText((Join-Path $PSScriptRoot ''gradlew-runs.txt''), (($args -join '' '') + '' | '' + ($held -join '','') + [char]10))'
             'switch ($env:KESTREL_FAKE_GRADLE) {'
+            # As the agent''s location tests do, and as the Android Gradle plugin writes each run''s results, after it deletes those before.
+            '    ''grant-location'' {'
+            '        $results = Join-Path $PSScriptRoot ''app\build\outputs\androidTest-results'''
+            '        if (Test-Path -LiteralPath $results) { Remove-Item -LiteralPath $results -Recurse -Force }'
+            '        New-Item -ItemType Directory -Path (Join-Path $results ''connected'') -Force | Out-Null'
+            '        $count = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot ''gradlew-runs.txt'')).Count'
+            '        [IO.File]::WriteAllText((Join-Path $results "connected\TEST-run$count.xml"), ''<testsuite/>'')'
+            '        if (-not $state.granted) { $state | Add-Member -NotePropertyName granted -NotePropertyValue ([pscustomobject]@{}) -Force }'
+            '        $state.granted | Add-Member -NotePropertyName ''dev.kestrel'' -NotePropertyValue @(@($held) + ''android.permission.ACCESS_FINE_LOCATION'', ''android.permission.ACCESS_COARSE_LOCATION'' | Select-Object -Unique) -Force'
+            '    }'
             '    ''uninstall'' { $state.packages.PSObject.Properties.Remove(''dev.kestrel'') }'
             '    ''reinstall'' { $state.packages.''dev.kestrel'' = ''2026-11-24 17:00:00'' }'
-            '    ''test-apk'' { $state.packages | Add-Member -NotePropertyName ''dev.kestrel.test'' -NotePropertyValue ''2026-11-24 17:00:00'' }'
+            '    ''test-apk'' { $state.packages | Add-Member -NotePropertyName ''dev.kestrel.test'' -NotePropertyValue ''2026-11-24 17:00:00'' -Force }'
             '    ''account'' { $state.accounts = 0 }'
             '    ''add-account'' { $state.accounts = 1 }'
             '    ''probe-dump'' { $state | Add-Member -NotePropertyName granted -NotePropertyValue @{ ''dev.kestrel.testapp'' = @(''android.permission.DUMP'') } -Force }'
@@ -70,10 +83,11 @@ Describe 'connected-test.ps1' {
 
         # Gives the fake device Kestrel, whose APK records the database version -Record, the fixture app and one Google
         # account, or -Accounts; it is kestrel-api37, the A71 with -A71, or the AVD -Avd.
-        function Set-FakeDevice([switch]$A71, [string]$Record = '6', [string]$Avd = 'kestrel-api37', [int]$Accounts = 1) {
+        function Set-FakeDevice([switch]$A71, [string]$Record = '6', [string]$Avd = 'kestrel-api37', [int]$Accounts = 1, [string[]]$Granted = @()) {
             $state = [ordered]@{
                 avd = $(if ($A71) { '' } else { $Avd }); model = $(if ($A71) { 'SM-A715F' } else { 'sdk_gphone64_x86_64' })
                 settings = @{}; packages = [ordered]@{ 'dev.kestrel' = '2026-11-20 10:11:12'; 'dev.kestrel.testapp' = '2026-11-21 09:00:00' }
+                granted = @{ 'dev.kestrel' = $Granted }
                 apks = @{ 'dev.kestrel' = @{ 'assets/kestrel/database-version.txt' = $Record } }
                 accounts = $Accounts; keepsTiles = $false; failures = 0; calls = @(); refused = @()
             }
@@ -96,7 +110,7 @@ Describe 'connected-test.ps1' {
     BeforeEach {
         Set-FakeDevice
         $KestrelTestDevices.Clear()
-        Remove-Item -LiteralPath $arguments, $gradleSerial, $gradleFolder -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $arguments, $gradleSerial, $gradleFolder, (Join-Path $root 'gradlew-runs.txt') -ErrorAction SilentlyContinue
         $env:ANDROID_SERIAL = 'caller-serial'
         Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = 'profile-1'; Credential = 'present' } }
         Mock Read-EmulatorSetup { [pscustomobject]@{ Cpus = 6; CpusAnswer = '6'; Process = $true; Gpu = 'swiftshader'; CrashReports = 'disabled' } }
@@ -125,6 +139,28 @@ Describe 'connected-test.ps1' {
         (Get-Content -LiteralPath $gradleSerial) | Should -BeExactly 'emulator-5554'
         $env:ANDROID_SERIAL | Should -BeExactly 'caller-serial'
         Should -Invoke Get-KestrelProfiles -Times 2 -Exactly
+    }
+
+    # Plan 9A: GpsLocationTest skipped itself after AgentLocationTest had granted location in the same run. The device
+    # tests that need permissions off run first, with them off (Get-ConnectedTestGroups), as the hosted clean gate runs them.
+    It 'runs the device tests that need permissions off first, with them off, keeps each group''s results and puts the permissions back' {
+        $media = @('READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO' | ForEach-Object { "android.permission.$_" })
+        Set-FakeDevice -Avd 'kestrel-api37b' -Accounts 0 -Granted ($media + 'android.permission.ACCESS_COARSE_LOCATION')
+        Mock Get-KestrelProfiles { [pscustomobject]@{ Profile = 'none'; Copilot = 0; Id = 'none'; Credential = 'none' } }
+
+        $run = Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest', '-Pandroid.testInstrumentationRunnerArguments.package=dev.kestrel.app.agent') -Change 'grant-location' -Serial emulator-5560
+
+        $run.Code | Should -Be 0
+        $run.Errors | Should -BeNullOrEmpty
+        $runs = @(Get-Content -LiteralPath (Join-Path $root 'gradlew-runs.txt'))
+        $runs.Count | Should -Be 2
+        $runs[0] | Should -Match '\.class=dev\.kestrel\.app\.agent\.PermissionFlowTest,dev\.kestrel\.app\.agent\.GpsLocationTest( \S+)* \| $'
+        $runs[1] | Should -Match '\.package=dev\.kestrel\.app\.agent .*\.notClass=dev\.kestrel\.app\.agent\.PermissionFlowTest,dev\.kestrel\.app\.agent\.GpsLocationTest '
+        $runs[1] | Should -Match ([regex]::Escape(' | android.permission.ACCESS_COARSE_LOCATION,android.permission.READ_MEDIA_IMAGES,android.permission.READ_MEDIA_VIDEO') + '$')
+        @(([IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json).granted.'dev.kestrel' | Sort-Object) |
+            Should -BeExactly @('android.permission.ACCESS_COARSE_LOCATION', 'android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VIDEO')
+        @(Get-ChildItem -LiteralPath (Join-Path $root 'app\build\outputs\androidTest-results') -Recurse -Filter 'TEST-*.xml' | ForEach-Object Name | Sort-Object) |
+            Should -BeExactly @('TEST-run1.xml', 'TEST-run2.xml')
     }
 
     It 'passes the role of the test AVD from the registry, by which the device tests decide where they run, none on a phone, and refuses a caller''s role' {

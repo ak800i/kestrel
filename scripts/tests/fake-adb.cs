@@ -6,7 +6,7 @@
 // It understands 'adb -s <serial> get-state', 'adb -s <serial> install -r <apk>', 'adb -s <serial> shell getprop
 // <property>' for the properties that Assert-TestDevice reads, and 'adb -s <serial> shell "<command>"' for the settings
 // commands, the 'cmd statusbar set-tiles', the package commands ('pm list packages', 'pm path', 'dumpsys package', 'pm uninstall',
-// 'pm grant', 'pm revoke' and 'am force-stop'), 'unzip -p' of an installed APK, 'sync', 'dumpsys account', 'pidof dev.kestrel ||
+// 'pm grant', 'pm revoke', 'pm clear-permission-flags', which changes nothing here, and 'am force-stop'), 'unzip -p' of an installed APK, 'sync', 'dumpsys account', 'pidof dev.kestrel ||
 // true', and the 'content call' and other 'am' commands that start Kestrel's process, that the helpers send, also inside the check
 // of Format-TestDeviceCommand. It keeps the device's state in the JSON file whose path is in the environment variable
 // KESTREL_FAKE_ADB:
@@ -266,6 +266,9 @@ public static class FakeAdb {
             List<string> held = Granted(package).Where(p => !Same(p, permission)).ToList();
             if (Same(verb, "grant")) held.Add(permission);
             granted[package] = held;
+        } else if ((match = Matches(deviceCommand, @"^pm clear-permission-flags (\S+) (\S+)( \S+)+$")).Success) {
+            // The fake keeps no permission flags, so clearing them changes nothing.
+            if (!packages.Contains(match.Groups[1].Value)) return Fail("java.lang.IllegalArgumentException: Unknown package: " + match.Groups[1].Value, 255);
         } else if ((match = Matches(deviceCommand, @"^pm uninstall (\S+)$")).Success) {
             string package = match.Groups[1].Value;
             if (!packages.Contains(package)) {
