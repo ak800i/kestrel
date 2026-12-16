@@ -1,6 +1,7 @@
 package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.GoogleClock
+import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.ScreenAction
@@ -9,16 +10,20 @@ import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.UiAutomatorDump
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
  * set_alarm with the owner's day (plan 9A, the alarm's date): Android's alarm intent has no date, so "10:45 tomorrow" at
  * 10:13 is set through the intent with Google Clock's screen shown and moved to tomorrow there, and the result says when it
- * rings. The screens are Google Clock 9.3's, as uiautomator recorded them on kestrel-api37b at that time.
+ * rings. Before the intent, Kestrel reads Google Clock's alarm list: the intent takes a one-time alarm of its time and label
+ * as its own, so such an alarm, on or off, sets nothing. The screens are Google Clock 9.3's, as uiautomator recorded them on
+ * kestrel-api37b on 16 December 2026 at 10:13 and, with the alarms at 22:45, at 17:40.
  */
 class AlarmDateTest {
     private val stop = call("fail", null, null, null, "reason" to "Stop.")
@@ -27,16 +32,22 @@ class AlarmDateTest {
 
     private fun screen(name: String): ScreenSnapshot = UiAutomatorDump.read("/dev/kestrel/agent/clock/$name.xml")
 
-    private fun harness(clock: String = GoogleClock.PACKAGE): Harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(tomorrow, stop)).apply {
-        this.clock.time = ZonedDateTime.of(2026, 12, 16, 10, 13, 30, 0, ZoneId.of("Europe/Belgrade"))
-        screen.resolver = { clock }
-        screen.installed = screen.installed + clock
-        data.answer("set_alarm", DataResult.Opens(intent, "Kestrel asked the clock app to set an alarm for 10:45 that rings once, today.", front = true))
-    }
+    private fun evening(label: String?): JsonObject =
+        call("set_alarm", null, null, null, *listOfNotNull("hour" to 22, "minute" to 45, label?.let { "label" to it }, "date" to "tomorrow").toTypedArray())
 
-    // Each press on Google Clock's screen shows the next recorded screen.
-    private fun Harness.clockScreens(vararg steps: Pair<String, String>) {
-        screen.onOpen(screen("list-today"))
+    private fun harness(clock: String = GoogleClock.PACKAGE, calls: List<JsonObject> = listOf(tomorrow, stop), at: LocalTime = LocalTime.of(10, 13, 30)): Harness =
+        Harness(Screens.app("com.android.launcher3", "Home"), calls).apply {
+            this.clock.time = ZonedDateTime.of(2026, 12, 16, at.hour, at.minute, at.second, 0, ZoneId.of("Europe/Belgrade"))
+            screen.resolver = { clock }
+            screen.installed = screen.installed + clock
+            data.answer("set_alarm", DataResult.Opens(intent, "Kestrel asked the clock app to set an alarm that rings once, today.", front = true))
+        }
+
+    // Google Clock's alarm list shows [before] when Kestrel opens it to read it, and [after] once the alarm intent ran; each
+    // press after it shows the next recorded screen.
+    private fun Harness.clockScreens(vararg steps: Pair<String, String>, before: String = "list-before", after: String = "list-today") {
+        screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { screen(before) }
+        screen.onOpen(screen(after))
         for ((pressed, next) in steps) {
             screen.on({ action, shown ->
                 val element = (action as? ScreenAction.Tap)?.key?.let(shown::element)
@@ -44,6 +55,10 @@ class AlarmDateTest {
             }) { screen(next) }
         }
     }
+
+    private fun sent(action: ScreenAction): IntentSpec? = ((action as? ScreenAction.Launch)?.launch?.opens as? CheckedLaunch.Opens.Activity)?.intent
+
+    private fun Harness.kinds(): List<String> = screen.actions.map { it::class.simpleName.orEmpty() }
 
     @Test
     fun anAlarmForTomorrowAtATimeStillAheadTodayIsMovedToTomorrowOnTheClocksScreen() = runTest {
@@ -59,8 +74,9 @@ class AlarmDateTest {
         harness.run("set an alarm for 10:45 tomorrow called Probe")
 
         assertEquals(listOf(true), harness.data.alarmShowsClock)
-        assertEquals(1, harness.screen.launched.size)
-        assertEquals(6, harness.screen.actions.size)
+        // The list is read before the intent; its two cards fit on the screen, which does not scroll.
+        assertEquals(listOf(SHOW_ALARMS, intent.action), harness.screen.sent.map { it.action })
+        assertEquals(listOf("Launch", "Launch", "Tap", "Tap", "Tap", "Tap", "Tap"), harness.kinds())
         assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel set an alarm for 10:45 that rings once, tomorrow; the clock's alarm list shows it there."))
     }
 
@@ -80,6 +96,60 @@ class AlarmDateTest {
                     "Ask the owner whether to keep it.",
             ),
         )
+    }
+
+    // Review of plan 9A: Android's alarm intent turns on a one-time alarm of its time and label and moves its next ring, so
+    // the move would have moved the owner's own alarm to the new day.
+    @Test
+    fun aOneTimeAlarmOfTheSameTimeAndLabelOnOrOffSetsNothingAndSaysSo() = runTest {
+        val cases = listOf(
+            Triple("list-evening", "Probe", "a one-time alarm at 22:45 with this label that is on"),
+            Triple("list-probe-off", "Probe", "a one-time alarm at 22:45 with this label that is off"),
+            // Without a label, the intent takes a one-time alarm of its time whatever its label.
+            Triple("list-two-labels", null, "one-time alarms at 22:45 that are on and off"),
+        )
+        for ((list, label, existing) in cases) {
+            val harness = harness(calls = listOf(evening(label), stop), at = LocalTime.of(17, 40))
+            harness.clockScreens(before = list)
+
+            harness.run("set an alarm for 22:45 tomorrow")
+
+            assertEquals(list, listOf(SHOW_ALARMS), harness.screen.sent.map { it.action })
+            assertTrue(harness.kinds().toString(), "Tap" !in harness.kinds())
+            val text = harness.lastRequestText()
+            assertTrue(
+                text,
+                text.contains(
+                    "Kestrel set nothing: the clock app already has $existing, and Android's alarm intent would change it instead of adding a new alarm. " +
+                        "Ask the owner whether to change it.",
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun anAlarmWithAnotherLabelAtTheSameTimeIsNoReasonToSetNothing() = runTest {
+        val harness = harness(calls = listOf(evening("Gym"), stop), at = LocalTime.of(17, 40))
+        harness.clockScreens(before = "list-two-labels", after = "list-two-labels")
+
+        harness.run("set an alarm for 22:45 tomorrow called Gym")
+
+        assertEquals(listOf(SHOW_ALARMS, intent.action), harness.screen.sent.map { it.action })
+        // No card after 22:45 is shown, so Kestrel scrolled the list to its end before the intent.
+        assertEquals(listOf("Launch", "Scroll", "Launch"), harness.kinds().take(3))
+        assertTrue(harness.lastRequestText(), !harness.lastRequestText().contains("Kestrel set nothing"))
+    }
+
+    @Test
+    fun cardsOfTheAlarmThatLookAlikeAfterTheIntentStopTheMoveWithoutAPress() = runTest {
+        val harness = harness(calls = listOf(evening("Probe"), stop), at = LocalTime.of(17, 40))
+        harness.clockScreens(after = "list-alike")
+
+        harness.run("set an alarm for 22:45 tomorrow called Probe")
+
+        assertTrue(harness.kinds().toString(), "Tap" !in harness.kinds())
+        val text = harness.lastRequestText()
+        assertTrue(text, text.contains("and could not move it to tomorrow on the clock's screen: ${GoogleClock.ALIKE}."))
     }
 
     @Test
@@ -115,17 +185,16 @@ class AlarmDateTest {
         assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel asked the clock app to set an alarm for 08:50 that rings once, tomorrow."))
     }
 
-    // Plan 9A: on Google Clock's alarm list, which the model opened to read the alarms, a press of its "Add alarm" never runs:
-    // set_alarm creates alarms, with their day; the screen's time picker would only lead to typing the time.
+    // Review of plan 9A: Google Clock's "Add alarm" is an ordinary press, which the safety layer judges as any other: the
+    // system prompt's rule that alarms are set with set_alarm is the model's, and no app's button is refused by its name.
     @Test
-    fun aPressOfGoogleClocksAddAlarmIsRefusedWithSetAlarm() = runTest {
+    fun aPressOfGoogleClocksAddAlarmIsAnOrdinaryPress() = runTest {
         val add = call("tap", "Add alarm", null, null, "reason" to "create the missing alarm", "category" to "ordinary_settings")
         val harness = Harness(screen("list-today"), listOf(add, stop))
 
         harness.run("create the missing alarm for 15:55 tomorrow")
 
-        assertTrue(harness.screen.actions.toString(), harness.screen.actions.isEmpty())
-        assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("refused: ${GoogleClock.ADD_WITH_SET_ALARM.trimEnd('.')}"))
+        assertEquals(listOf("Tap"), harness.kinds())
     }
 
     // Plan 9A: the move leaves Clock's list in front, whose card of the alarm shows its switch, which set_alarm turned on; a
@@ -133,12 +202,7 @@ class AlarmDateTest {
     @Test
     fun theSwitchOfTheMovedAlarmIsEvidenceOfTheStateThatTheMoveGaveIt() = runTest {
         val finish = call("finish", null, null, null, "summary" to "Set for tomorrow.", "evidence" to listOf(mapOf("target" to mapOf("label" to "10:45 AM alarm"))))
-        val harness = Harness(Screens.app("com.android.launcher3", "Home"), listOf(tomorrow, finish, stop)).apply {
-            clock.time = ZonedDateTime.of(2026, 12, 16, 10, 13, 30, 0, ZoneId.of("Europe/Belgrade"))
-            screen.resolver = { GoogleClock.PACKAGE }
-            screen.installed = screen.installed + GoogleClock.PACKAGE
-            data.answer("set_alarm", DataResult.Opens(intent, "Kestrel asked the clock app to set an alarm for 10:45 that rings once, today.", front = true))
-        }
+        val harness = harness(calls = listOf(tomorrow, finish, stop))
         harness.clockScreens(
             "alarm_card" to "editor",
             "schedule_alarm_action" to "calendar",
@@ -150,5 +214,9 @@ class AlarmDateTest {
         val report = harness.run("set an alarm for 10:45 tomorrow called Probe")
 
         assertEquals(EndReason.FINISHED, report.end)
+    }
+
+    private companion object {
+        const val SHOW_ALARMS = "android.intent.action.SHOW_ALARMS"
     }
 }

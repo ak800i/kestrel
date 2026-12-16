@@ -28,6 +28,9 @@ object ClockIntents {
         return IntentSpec(AlarmClock.ACTION_SET_ALARM, extras = extras)
     }
 
+    /** The clock app's list of alarms, which Kestrel reads before it sets an alarm that it moves to a later day (plan 9A). */
+    fun showAlarms(): IntentSpec = IntentSpec(AlarmClock.ACTION_SHOW_ALARMS)
+
     /**
      * set_alarm's line (plan 9A, live root cause), which says when the alarm rings, so that the model knows it: every week on
      * [days], or, without days, once at the next time that the phone's clock reaches after [now] ([AlarmDay.next]), which is

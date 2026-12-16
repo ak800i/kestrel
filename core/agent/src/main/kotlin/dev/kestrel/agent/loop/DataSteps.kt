@@ -11,7 +11,6 @@ import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.agent.tools.ActionMapper
 import dev.kestrel.agent.tools.AgentCall
-import dev.kestrel.agent.tools.AlarmPlan
 import dev.kestrel.agent.tools.SharePackages
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.commands.text.Normalizer
@@ -80,7 +79,7 @@ internal class DataSteps(private val run: TaskRun) {
         }
         // The phone's time of the call, which its days and set_alarm's plan are read from, once (plan 9A).
         val now = run.ports.clock.now().toLocalDateTime()
-        val onDate = (call as? AgentCall.SetAlarm)?.let { AlarmPlan.of(it, now) as? AlarmPlan.OnDate }
+        val dated = (call as? AgentCall.SetAlarm)?.let { AlarmSchedule.dated(it, now) }
         while (true) {
             if (run.gate()) return Done(call.tool, result = ScreenSteps.PAUSED, summary = "Step ${run.replies}: the task was paused; nothing was done.", last = "paused; nothing was done", after = run.fresh(), progress = false, executed = false)
             val before = run.fresh()
@@ -95,27 +94,25 @@ internal class DataSteps(private val run: TaskRun) {
             val front = ScreenTree.frontWindow(before)?.packageName
             val result = runAllowed(call, sharePackage, front, now, contact?.ref) ?: return Done(call.tool, Outcome.PermissionRefused)
             if (result is DataResult.Failed) return Done(call.tool, Outcome.Failed(result.reason), detail = detail(call), data = failedLines(result))
+            var scheduled: DataResult.Ok? = null
             // The app's screen that the tool prepared opens only through the launch check (plan 6B-basefix).
             val launched = (result as? DataResult.Opens)?.let { opens ->
                 val launch = when (val checked = run.launches.intent(opens.intent)) {
                     is Launches.Launch.Stop -> return Done(call.tool, checked.outcome, detail = detail(call))
                     is Launches.Launch.Go -> checked.launch
                 }
-                // An alarm on a later day than its next time needs a clock app whose screen takes its date (plan 9A).
-                if (onDate != null && !AlarmSchedule.knows(launch.target)) {
-                    return Done(call.tool, Outcome.Failed(AlarmSchedule.notOnDate(call as AgentCall.SetAlarm, onDate, now.toLocalDate())), detail = detail(call))
+                // An alarm on a later day than its next time is set and moved there on the clock's screen (plan 9A).
+                if (dated != null) {
+                    when (val set = AlarmSchedule(run).set(dated, launch, front)) {
+                        is AlarmSchedule.Result.NotSet -> return Done(call.tool, set.outcome, detail = detail(call))
+                        is AlarmSchedule.Result.Set -> scheduled = set.ok
+                    }
+                } else if (!run.launches.open(launch).done) {
+                    return Done(call.tool, Outcome.Failed(NOT_OPENED), detail = detail(call))
                 }
-                if (!run.launches.open(launch).done) return Done(call.tool, Outcome.Failed(NOT_OPENED), detail = detail(call))
                 Opened(launch.target.takeIf { opens.front }, opens.done)
             }
-            val ok = when {
-                launched != null && onDate != null -> {
-                    run.ports.screen.waitForFront(launched.front, ScreenSteps.FRONT_WAIT_MILLIS, before = front)
-                    AlarmSchedule(run).move(call as AgentCall.SetAlarm, onDate, now.toLocalDate())
-                }
-                launched != null -> DataResult.Ok(listOf(DataLine(launched.done, emptyList())))
-                else -> result as DataResult.Ok
-            }
+            val ok = scheduled ?: launched?.let { DataResult.Ok(listOf(DataLine(it.done, emptyList()))) } ?: result as DataResult.Ok
             remember(call, ok, asked)
             if (contact != null) deleted(go, contact)
             // A share or a new SMS always starts the share flow, also when Android names no app for it (D14).
@@ -289,7 +286,7 @@ internal class DataSteps(private val run: TaskRun) {
         /** The field of a `find_contact` line that holds a number with its kind, as "+1 202 555 0143 (mobile)". */
         const val PHONE_FIELD = "phone"
         private const val NOT_DATA = "this is not a data tool"
-        private const val NOT_OPENED = "the app did not open"
+        const val NOT_OPENED = "the app did not open"
         private const val NO_ACCESS = "Kestrel still has no notification access"
     }
 }

@@ -57,8 +57,6 @@ internal class ScreenSteps(private val run: TaskRun) {
             if (run.gate()) return paused(call.tool, entry)
             val before = run.fresh()
             if (entry != null && !entry.ocr && !fits(entry, before)) return Done(call.tool, Outcome.Failed(CHANGED_BEFORE), entry, after = before)
-            val pressed = entry?.key?.takeIf { call is AgentCall.Tap || call is AgentCall.LongPress }?.let(before::element)
-            if (pressed != null && GoogleClock.addsAlarm(before, pressed)) return Done(call.tool, Outcome.Refused(GoogleClock.ADD_WITH_SET_ALARM, rule = null), entry, after = before)
             if (call is AgentCall.Swipe) {
                 ActionMapper.swipeRefusal(call, table, before)?.let { return Done(call.tool, Outcome.Refused(it, rule = null), entry, after = before) }
             }

@@ -82,6 +82,54 @@ class GoogleClockTest {
         assertTrue("$early", early is ClockStep.Scroll && early.direction == Direction.UP)
     }
 
+    // The lists below were recorded at 17:40 on the same day, with one-time alarms at 22:45 beside Google Clock's two weekly
+    // alarms: "list-evening" with "Probe" on, "list-probe-off" with it off, "list-two-labels" with "ProbeB" on and "Probe"
+    // off, and "list-alike" with two alarms "Probe" on.
+    private val evening = tomorrow.copy(time = LocalTime.of(22, 45))
+
+    @Test
+    fun theAlarmListReadsEachCardsTimeLabelDaysAndSwitch() {
+        assertEquals(
+            listOf(
+                ClockCard(LocalTime.of(8, 30), label = null, repeats = true, on = false),
+                ClockCard(LocalTime.of(9, 0), label = null, repeats = true, on = false),
+                ClockCard(LocalTime.of(22, 45), label = "ProbeB", repeats = false, on = true),
+                ClockCard(LocalTime.of(22, 45), label = "Probe", repeats = false, on = false),
+            ),
+            GoogleClock.alarms(screen("list-two-labels")),
+        )
+        assertEquals(null, GoogleClock.alarms(screen("editor")))
+        assertEquals(null, GoogleClock.alarms(Screens.app("com.android.launcher3", "Home")))
+    }
+
+    // Android's alarm intent takes the first one-time alarm of its time, and of its label when it has one, as its own.
+    @Test
+    fun theAlarmsThatTheIntentWouldTakeAreTheOneTimeAlarmsOfItsTimeAndLabelOnOrOff() {
+        fun alike(name: String, time: LocalTime, label: String?) = GoogleClock.alike(GoogleClock.alarms(screen(name))!!, time, label)
+        val evening = LocalTime.of(22, 45)
+
+        assertEquals(listOf(ClockCard(evening, "Probe", repeats = false, on = true)), alike("list-evening", evening, "Probe"))
+        assertEquals(listOf(ClockCard(evening, "Probe", repeats = false, on = false)), alike("list-probe-off", evening, "Probe"))
+        assertEquals(emptyList<ClockCard>(), alike("list-two-labels", evening, "Gym"))
+        assertEquals(2, alike("list-two-labels", evening, null).size)
+        assertEquals(emptyList<ClockCard>(), alike("list-two-labels", LocalTime.of(8, 30), null))
+        assertEquals(emptyList<ClockCard>(), alike("list-before", evening, "Probe"))
+    }
+
+    @Test
+    fun theMoveNeverPressesACardThatWasInTheListBeforeTheIntent() {
+        assertEquals("alarm_card", pressed(GoogleClock.step(screen("list-evening"), evening)))
+        val before = ClockCard(LocalTime.of(22, 45), "Probe", repeats = false, on = false)
+        assertEquals(ClockStep.Lost(GoogleClock.EXISTED), GoogleClock.step(screen("list-evening"), evening.copy(existed = listOf(before))))
+        // A weekly alarm of that time and label is no card that the intent takes.
+        assertEquals("alarm_card", pressed(GoogleClock.step(screen("list-evening"), evening.copy(existed = listOf(before.copy(repeats = true))))))
+    }
+
+    @Test
+    fun twoCardsOfTheAlarmThatLookAlikeStopTheMove() {
+        assertEquals(ClockStep.Lost(GoogleClock.ALIKE), GoogleClock.step(screen("list-alike"), evening))
+    }
+
     @Test
     fun anotherAppInFrontStopsTheMove() {
         assertEquals(ClockStep.Lost(GoogleClock.NOT_IN_FRONT), GoogleClock.step(Screens.app("com.android.launcher3", "Home"), tomorrow))

@@ -10,6 +10,7 @@ import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.Expect
+import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
@@ -183,6 +184,7 @@ class ActionMapperTest {
         override suspend fun listEvents(from: LocalDate, to: LocalDate, calendars: CalendarFilter?, page: Int) = ok.also { calls += "listEvents" }
         override suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?) = ok.also { calls += "createEvent $start" }
         override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>, showClock: Boolean) = ok.also { calls += "setAlarm" }
+        override fun showAlarms() = IntentSpec("android.intent.action.SHOW_ALARMS")
         override suspend fun setTimer(seconds: Int, label: String?) = ok.also { calls += "setTimer" }
         override suspend fun listNotifications() = ok.also { calls += "listNotifications" }
         override suspend fun listSms(from: String?, limit: Int) = ok.also { calls += "listSms" }

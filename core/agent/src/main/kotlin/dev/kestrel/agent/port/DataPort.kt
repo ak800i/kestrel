@@ -33,6 +33,12 @@ interface DataPort {
      */
     suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>, showClock: Boolean): DataResult
 
+    /**
+     * Android's intent that shows the clock app's alarms, which Kestrel reads before it sets an alarm that it moves to a
+     * later day (plan 9A): the alarm intent takes a one-time alarm of the same time and label as its own.
+     */
+    fun showAlarms(): IntentSpec
+
     suspend fun setTimer(seconds: Int, label: String?): DataResult
 
     suspend fun listNotifications(): DataResult

@@ -295,6 +295,7 @@ class FakeData : DataPort {
     }
     override suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?) = next("create_event")
     override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>, showClock: Boolean) = next("set_alarm").also { alarmShowsClock += showClock }
+    override fun showAlarms() = IntentSpec("android.intent.action.SHOW_ALARMS")
     override suspend fun setTimer(seconds: Int, label: String?) = next("set_timer")
     override suspend fun listNotifications() = next("list_notifications")
     override suspend fun listSms(from: String?, limit: Int) = next("list_sms")
