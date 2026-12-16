@@ -1,8 +1,9 @@
 """Decision 22's platform gate (plan 9B, Task 6): within 10 minutes, the runner's environment connects to kestrel-aw
-without AndroidWorld's setup, and a real tree round trip passes with both accessibility services bound: Kestrel's
-service and the forwarder, as `dumpsys accessibility` lists them, and `env.reset(go_home=True)` followed by
-`env.get_state()` gives a forest that holds the launcher's visible labels as `uiautomator dump` shows them, twice, the
-second time after a home press. It prints one JSON line: `passed`, the path, the counts and both services' states.
+without AndroidWorld's setup, :tools:eval sets both accessibility services, and a real tree round trip passes:
+`env.reset(go_home=True)` followed by `env.get_state()` gives a forest that holds the launcher's visible labels as
+`uiautomator dump` shows them, twice, the second time after a home press. It prints one JSON line: `passed`, the path
+and the counts. scripts\\androidworld.ps1 (Invoke-BenchmarkGate) adds both services' states by the scripts' one rule for
+an accessibility service's state, since `dumpsys accessibility` names the bound services only by their labels.
 """
 
 from __future__ import annotations
@@ -21,17 +22,7 @@ import forwarder
 import kestrel_tool
 import run_kestrel
 
-KESTREL_SERVICE = 'dev.kestrel/dev.kestrel.app.KestrelAccessibilityService'
-FORWARDER_SERVICE = 'com.google.androidenv.accessibilityforwarder/com.google.androidenv.accessibilityforwarder.AccessibilityForwarder'
 BOUND = 10 * 60
-
-
-def bound_services(dump: str) -> set[str]:
-  """The services that `dumpsys accessibility` lists as bound, by their full component names."""
-  found = set()
-  for match in re.finditer(r'Bound services:\{(.*?)\}\s*$', dump, re.MULTILINE | re.DOTALL):
-    found.update(re.findall(r'([\w.]+/[\w.$]+)', match.group(1)))
-  return {name if '/.' not in name else name.replace('/.', '/' + name.split('/')[0] + '.') for name in found}
 
 
 def uiautomator_labels(xml: str) -> set[str]:
@@ -73,13 +64,8 @@ def gate(args: argparse.Namespace) -> dict[str, Any]:
     if code != 0:
       raise RuntimeError(f'androidworld services ended with exit code {code}: {lines[-3:]}')
     trips = [round_trip(env, adb, home=False), round_trip(env, adb, home=True)]
-    services = bound_services(adb.run('shell', 'dumpsys', 'accessibility'))
-    result |= {
-        'trips': trips,
-        'kestrelBound': KESTREL_SERVICE in services,
-        'forwarderBound': FORWARDER_SERVICE in services,
-    }
-    result['passed'] = all(t['labels'] > 0 and t['found'] == t['labels'] for t in trips) and result['kestrelBound'] and result['forwarderBound']
+    result['trips'] = trips
+    result['passed'] = all(t['labels'] > 0 and t['found'] == t['labels'] for t in trips)
   finally:
     env.close()
   return result

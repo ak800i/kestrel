@@ -395,10 +395,17 @@ $AndroidWorldForwarderService = 'com.google.androidenv.accessibilityforwarder/co
 # Throws unless Android has bound both services of a benchmark task (decision 9), Kestrel's and the forwarder, each read
 # by its own state (Get-AccessibilityServiceState), since dumpsys accessibility names the bound services only by label.
 function Assert-BenchmarkServicesBound([string]$Serial) {
-    foreach ($component in $KestrelAccessibilityService, $AndroidWorldForwarderService) {
-        $state = Get-AccessibilityServiceState -Serial $Serial -Component $component
-        if (-not (Test-ServiceConnected $state)) { throw "$component is not bound on $Serial ($(Format-ServiceState $state))." }
+    $states = Get-BenchmarkServiceStates -Serial $Serial
+    foreach ($component in $states.Keys) {
+        if (-not (Test-ServiceConnected $states[$component])) { throw "$component is not bound on $Serial ($(Format-ServiceState $states[$component]))." }
     }
+}
+
+# The states of both services of a benchmark task, by component.
+function Get-BenchmarkServiceStates([string]$Serial) {
+    $states = [ordered]@{}
+    foreach ($component in $KestrelAccessibilityService, $AndroidWorldForwarderService) { $states[$component] = Get-AccessibilityServiceState -Serial $Serial -Component $component }
+    $states
 }
 # B4F: the forwarder's record (with -Record) or the install of the locked file, then both accessibility services through
 # :tools:eval's open of a capture folder of its own, read back as bound in dumpsys accessibility. Returns the exit code.
@@ -429,10 +436,26 @@ function Invoke-BenchmarkGate([string]$Root, [string]$Serial, [string]$Platform)
     try {
         $result = Join-Path $folder 'platform.json'
         $code = Invoke-BenchmarkRunner -Root $Root -Serial $Serial -EvalTool $tool -Arguments @((Join-Path $paths.Folder 'platform_gate.py'), '--adb_path', (Get-Adb), '--path', $Platform, '--out', $result) -NoticeMinutes 11
+        if (Test-Path -LiteralPath $result) {
+            # Both services' states, by the scripts' one rule, while the trial still has them set.
+            $gate = Get-Content -LiteralPath $result -Raw | ConvertFrom-Json
+            $states = Get-BenchmarkServiceStates -Serial $Serial
+            $kestrel = [bool](Test-ServiceConnected $states[$KestrelAccessibilityService])
+            $forwarder = [bool](Test-ServiceConnected $states[$AndroidWorldForwarderService])
+            $gate | Add-Member -Force -NotePropertyName kestrelBound -NotePropertyValue $kestrel
+            $gate | Add-Member -Force -NotePropertyName forwarderBound -NotePropertyValue $forwarder
+            $gate.passed = [bool]($gate.passed -and $kestrel -and $forwarder)
+            [IO.File]::WriteAllText($result, ($gate | ConvertTo-Json -Depth 5 -Compress) + "`n")
+            if (-not $gate.passed) { $code = 1 }
+        }
     } finally {
         Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $folder, '--end-trial')
     }
-    if (Test-Path -LiteralPath $result) { Copy-Item -LiteralPath $result -Destination $paths.Platform -Force; Get-Content -LiteralPath $result | Write-Host }
+    if (Test-Path -LiteralPath $result) {
+        New-Item -ItemType Directory -Path $paths.Cache -Force | Out-Null
+        Copy-Item -LiteralPath $result -Destination $paths.Platform -Force
+        Get-Content -LiteralPath $result | Write-Host
+    }
     $code
 }
 

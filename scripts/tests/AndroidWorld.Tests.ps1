@@ -264,6 +264,7 @@ Describe 'AndroidWorld''s app data and the phases' -Skip:($PSVersionTable.PSVers
         Get-AndroidWorldPhaseProblem -Root $root -Phase run | Should -BeNullOrEmpty
     }
 }
+
 Describe 'Both accessibility services of a benchmark task' {
     BeforeAll {
         $forwarder = 'com.google.androidenv.accessibilityforwarder/com.google.androidenv.accessibilityforwarder.AccessibilityForwarder'
@@ -285,5 +286,50 @@ Describe 'Both accessibility services of a benchmark task' {
         Use-States @{ $KestrelAccessibilityService = $true; $forwarder = $false }
         { Assert-BenchmarkServicesBound -Serial emulator-5570 } |
             Should -Throw "*$forwarder is not bound on emulator-5570 (enabled=True binding=False crashed=False bound=False)*"
+    }
+}
+
+Describe 'The platform gate' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\EvalTool.ps1"
+        $forwarder = 'com.google.androidenv.accessibilityforwarder/com.google.androidenv.accessibilityforwarder.AccessibilityForwarder'
+        Mock Get-EvalToolCommand { [pscustomobject]@{ Java = 'java'; Arguments = @() } }
+        Mock Get-Adb { 'adb' }
+        Mock Invoke-BenchmarkEval { }
+        Mock New-BenchmarkTrialFolder { $folder = Join-Path $TestDrive 'gate-trial'; New-Item -ItemType Directory -Path $folder -Force | Out-Null; $folder }
+        # The runner's gate passed its two tree round trips and wrote its result.
+        Mock Invoke-BenchmarkRunner {
+            $out = $Arguments[[array]::IndexOf($Arguments, '--out') + 1]
+            [IO.File]::WriteAllText($out, '{"passed": true, "path": "native", "trips": [{"labels": 13, "found": 13}]}')
+            0
+        }
+        function Use-States([hashtable]$Connected) {
+            $script:connected = $Connected
+            Mock Get-AccessibilityServiceState {
+                [pscustomobject]@{ Enabled = $true; Binding = $false; Crashed = $false; Bound = [bool]$script:connected[$Component] }
+            }
+        }
+    }
+
+    It 'passes when the round trips passed and Android has bound both services' {
+        Use-States @{ $KestrelAccessibilityService = $true; $forwarder = $true }
+
+        Invoke-BenchmarkGate -Root $TestDrive -Serial emulator-5570 -Platform native 6>$null | Should -BeExactly 0
+
+        $result = Get-Content -LiteralPath (Get-AndroidWorldPaths $TestDrive).Platform -Raw | ConvertFrom-Json
+        $result.passed | Should -BeTrue
+        $result.kestrelBound | Should -BeTrue
+        $result.forwarderBound | Should -BeTrue
+    }
+
+    It 'fails when Android has not bound the forwarder, and records it' {
+        Use-States @{ $KestrelAccessibilityService = $true; $forwarder = $false }
+
+        Invoke-BenchmarkGate -Root $TestDrive -Serial emulator-5570 -Platform native 6>$null | Should -BeExactly 1
+
+        $result = Get-Content -LiteralPath (Get-AndroidWorldPaths $TestDrive).Platform -Raw | ConvertFrom-Json
+        $result.passed | Should -BeFalse
+        $result.kestrelBound | Should -BeTrue
+        $result.forwarderBound | Should -BeFalse
     }
 }
