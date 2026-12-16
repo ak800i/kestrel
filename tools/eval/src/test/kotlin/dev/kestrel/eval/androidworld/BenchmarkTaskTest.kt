@@ -66,6 +66,23 @@ class BenchmarkTaskTest {
         assertEquals("{\"seq\":1}\n{\"seq\":2}\n", Files.readString(world.trial.resolve("transcripts").resolve("a-1.jsonl")))
     }
 
+    // Plan 9B, the controller's decision of 2026-12-16: a task that a safety rule stopped records the rule, whether the rule
+    // refused a step or handed it over, as a runtime-permission dialog is in every mode.
+    @Test
+    fun aRuleThatHandedAStepOverIsRecordedAsBlockingTheTaskAsARefusalIs() {
+        world.adb.hook("CONVERSATION_CONTROL") { extras ->
+            if (extras["do"] == "decisions-check") {
+                "decisions=open_app:reading:run:none:mode:none,tap:protected:hand-over:none:permission-dialog:none,tap:sending:confirm:yes:mode:none"
+            } else {
+                "deleted=0 open=0 failed=0"
+            }
+        }
+
+        val line = run()
+
+        assertEquals(listOf("agent-free", "permission-dialog"), line.blocked)
+    }
+
     // Plan 9B, Task 4: the network time is the PC's, set before every task, because a restart of Kestrel's process unsets it.
     @Test
     fun theNetworkTimeIsSetToThePcsTimeBeforeTheGoalIsTypedAndATaskWithoutItIsRefused() {

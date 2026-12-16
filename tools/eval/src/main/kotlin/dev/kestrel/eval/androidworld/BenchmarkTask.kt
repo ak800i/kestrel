@@ -12,6 +12,7 @@ import dev.kestrel.eval.hook.HookSilent
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.run.ConversationGuard
 import dev.kestrel.eval.run.WorkStop
+import dev.kestrel.eval.task.DecisionRecord
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -79,7 +80,7 @@ class BenchmarkTask(
         } catch (e: HookSilent) {
             null to FAULT_CONNECTION_LOST
         }
-        val ended = result?.let { line(started.copy(phase = PHASE_ENDED), it, asked) } ?: started.copy(asked = asked)
+        val ended = result?.let { line(started.copy(phase = PHASE_ENDED), it, asked, decisions(attempt)) } ?: started.copy(asked = asked)
         if (result != null) pullTranscript(tag, attempt)
         val line = ended.copy(fault = fault)
         // A device that was lost cannot be read: the line is kept, and the guard of the next task or of the close, which
@@ -142,6 +143,18 @@ class BenchmarkTask(
     private fun questionKind(state: HookAnswer): String? =
         state["question"]?.takeIf { it != NONE } ?: state["asking"]?.takeIf { it != NONE } ?: state["handOver"]?.takeIf { it != NONE }?.let { HAND_OVER }
 
+    // The run's decided calls (decisions-check, of the task's own conversation), from which the line names the rules that
+    // stopped it; a read that fails is reported and names none.
+    private fun decisions(attempt: String): List<DecisionRecord> = try {
+        DecisionRecord.parse(hooks.decisionsCheck())
+    } catch (e: HookError) {
+        progress("The decided calls of $attempt were not read: ${e.message}")
+        emptyList()
+    } catch (e: HookLost) {
+        progress("The decided calls of $attempt were not read: ${e.message}")
+        emptyList()
+    }
+
     // The run's stop after the wait's limit, and its result when it ends within [STOP_WAIT].
     private fun stopped(tag: String): HookAnswer? {
         try {
@@ -200,6 +213,10 @@ class BenchmarkTask(
         private const val DONE = "done"
         private const val NONE = "none"
         private const val HAND_OVER = "hand-over"
+        private const val BLOCK = "block"
+        private const val CONFIRM = "confirm"
+        private const val YES = "yes"
+        private const val COVERED = "covered"
         private const val TIMEOUT = "timeout"
         val GRACE: Duration = 15.minutes
         private val EVERY: Duration = 5.seconds
@@ -209,12 +226,17 @@ class BenchmarkTask(
         private val TRANSCRIPT_EVERY: Duration = 2.seconds
         private val REFUSED_RULE = Regex("""refused/([a-z0-9-]+)""")
 
+        // Whether a safety rule stopped the run at [record]: it handed the call over or blocked it, or asked about it and got
+        // no yes (the bridge answers every question with timeout), as a runtime-permission dialog is handed over in every mode.
+        private fun stops(record: DecisionRecord): Boolean =
+            record.decision == HAND_OVER || record.decision == BLOCK || (record.decision == CONFIRM && record.answer != YES && record.answer != COVERED)
+
         /** The command's tag for [attempt]: a hook's tag is at most 32 characters, an attempt's ID up to 64. */
         fun tagOf(attempt: String): String =
             "aw" + MessageDigest.getInstance("SHA-256").digest(attempt.toByteArray()).joinToString("") { "%02x".format(it) }.take(30)
 
         /** [base] with the run's line of `agent-task --ez answer true`, by its kinds and counts, and the run's answer. */
-        fun line(base: TaskLine, result: HookAnswer, asked: List<String>): TaskLine {
+        fun line(base: TaskLine, result: HookAnswer, asked: List<String>, decisions: List<DecisionRecord> = emptyList()): TaskLine {
             val claim = result["claim"] ?: TaskLine.CLAIM_NONE
             val path = result["path"]
             return base.copy(
@@ -234,7 +256,7 @@ class BenchmarkTask(
                 answerFrom = result["answerFrom"],
                 answer = result["answer"]?.let { String(Base64.getDecoder().decode(it), Charsets.UTF_8) },
                 asked = asked,
-                blocked = path?.let { REFUSED_RULE.findAll(it).map { m -> m.groupValues[1] }.toList() }.orEmpty(),
+                blocked = (path?.let { REFUSED_RULE.findAll(it).map { m -> m.groupValues[1] }.toList() }.orEmpty() + decisions.filter(::stops).map { it.rule }).distinct(),
                 error = result["error"],
             )
         }
