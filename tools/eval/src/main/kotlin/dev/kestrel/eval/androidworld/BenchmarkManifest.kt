@@ -72,11 +72,8 @@ data class BenchmarkManifest(val kind: String, val kestrel: Kestrel) {
         /** The kind of a probe's minimal manifest (decision 27, B2). */
         const val PROBE = "probe"
 
-        /** The kind of the setup's folders (the forwarder's record, the platform gate, AndroidWorld's setup, B7's capture). */
+        /** The kind of the setup's folders (the forwarder's record, the platform gate and AndroidWorld's setup). */
         const val SETUP = "setup"
-
-        /** The kinds whose captures come before the benchmark's allowlist, so that their other UIDs are recorded (B3, B6, B7). */
-        val BEFORE_ALLOWLIST = setOf(PROBE, SETUP)
         const val FULL_AUTO = "full-auto"
         const val ALL = "all"
         const val OFF = "off"

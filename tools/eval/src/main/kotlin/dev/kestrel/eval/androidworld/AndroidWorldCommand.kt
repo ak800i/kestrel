@@ -35,10 +35,9 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
                 0
             }
             Command.AndroidWorld.EGRESS_CHECK -> {
-                val judged = BenchmarkEgress.judge(environment.root.resolve(requireNotNull(command.trial)), environment.root.resolve(ALLOWLIST))
+                val judged = BenchmarkEgress.judge(environment.root.resolve(requireNotNull(command.trial)))
                 for ((name, result) in judged) {
-                    session.console.line("egress $name connections=${result.connections.size} failures=${result.failures.size}")
-                    for ((other, count) in result.others) session.console.line("egress $name recorded $other connections=$count")
+                    session.console.line("egress $name connections=${result.connections.size} failures=${result.failures.size} otherDestinations=${result.others.size}")
                 }
                 BenchmarkEgress.gate(judged)
                 session.console.line("egress-check=pass captures=${judged.size}")
@@ -136,9 +135,6 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
     companion object {
         /** The session of an open's attestation, which has no session yet. */
         const val NEW = "new"
-
-        /** The benchmark's egress allowlist for every UID but Kestrel's (plan 9B, decision 6), from the repository's root. */
-        const val ALLOWLIST = "tools/androidworld/egress-allowlist.json"
 
         /** The probe's one fixed task and its replies (plan 9B, Task 3). */
         const val PROBE_GOAL = "Open the Clock app."

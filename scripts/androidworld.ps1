@@ -25,8 +25,6 @@
 #              androidworld open has set both accessibility services; its result goes to .cache\platform.json.
 #   setup      B6, AndroidWorld's --perform_emulator_setup once inside a capture; -RecordAppData records the app data's
 #              first download into app-data.lock.json, and without it the cache is checked against the lock.
-#   capture    B7's capture: ten minutes with every AndroidWorld app opened once and Kestrel idle, inside a capture whose
-#              other UIDs are recorded for the controller's review of tools\androidworld\egress-allowlist.json.
 #   run        B8, a trial: -Tasks <a,b> -Trial <name> -Kind smoke|baseline|part|round|final -Configuration a|b
 #              [-Model <id>], or -Resume <folder> [-AfterAbort <reviewed reason>]; the runner stops after every ten
 #              instances, and the script closes the session, cold-boots kestrel-aw, opens it again and resumes, until the
@@ -36,7 +34,7 @@
 # Example: scripts\androidworld.ps1 -Command run -Trial smoke -Kind smoke -Configuration b -Tasks ContactsAddContact
 #Requires -Version 7.3
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('profile', 'probe', 'install', 'test', 'forwarder', 'gate', 'setup', 'capture', 'run', 'results')][string]$Command,
+    [Parameter(Mandatory = $true)][ValidateSet('profile', 'probe', 'install', 'test', 'forwarder', 'gate', 'setup', 'run', 'results')][string]$Command,
     [switch]$FrozenDate,
     [ValidateSet('native', 'wsl')][string]$Platform = 'native',
     [switch]$Record,
@@ -82,10 +80,9 @@ switch ($Command) {
         exit (Invoke-AndroidWorldPython -Root $root -Arguments (@((Join-Path (Get-AndroidWorldPaths $root).Folder 'summary.py')) + $Trials))
     }
 }
-$phase = switch ($Command) { 'forwarder' { 'forwarder' } 'gate' { 'gate' } 'setup' { 'setup' } 'capture' { 'setup' } 'run' { 'run' } default { $null } }
+$phase = switch ($Command) { 'forwarder' { 'forwarder' } 'gate' { 'gate' } 'setup' { 'setup' } 'run' { 'run' } default { $null } }
 if ($phase) {
     $problem = Get-AndroidWorldPhaseProblem -Root $root -Phase $phase -Record:($Record -or $RecordAppData)
-    if ($Command -eq 'capture') { $problem = Get-AndroidWorldPhaseProblem -Root $root -Phase setup }
     if ($problem) { throw "scripts\androidworld.ps1 -Command $Command needs $problem first." }
 }
 if (-not $LockFolder) { $LockFolder = Join-Path $root '.superpowers\sdd' }
@@ -105,7 +102,6 @@ try {
             'forwarder' { $code = Invoke-BenchmarkForwarder -Root $root -Serial $serial -Record:$Record }
             'gate' { $code = Invoke-BenchmarkGate -Root $root -Serial $serial -Platform $Platform }
             'setup' { $code = Invoke-BenchmarkSetup -Root $root -Serial $serial -RecordAppData:$RecordAppData }
-            'capture' { $code = Invoke-BenchmarkAllowlistCapture -Root $root -Serial $serial }
             'run' {
                 $code = Invoke-BenchmarkTrial -Root $root -Serial $serial -Tasks $Tasks -Trial $Trial -Kind $Kind -Configuration $Configuration -Model $Model `
                     -Resume $Resume -AfterAbort $AfterAbort

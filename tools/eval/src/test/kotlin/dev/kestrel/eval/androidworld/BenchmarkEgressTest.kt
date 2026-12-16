@@ -9,10 +9,9 @@ import org.junit.Test
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Plan 9B, decision 6 (C1): a trial's egress gate over its captures, Kestrel's record of its open and the benchmark's allowlist. */
+/** Plan 9B, decision 6 (C1, amendment A39): a trial's egress gate over its captures and Kestrel's record of its open. */
 class BenchmarkEgressTest {
     private val trial: Path = Files.createTempDirectory("aw-trial")
-    private val allowlist: Path = trial.resolve("egress-allowlist.json")
 
     private fun capture(name: String, kestrelHost: String, otherAddress: String) {
         Files.write(
@@ -25,71 +24,49 @@ class BenchmarkEgressTest {
     }
 
     @Test
-    fun aTrialWhoseCapturesHoldOnlyAllowedDestinationsPasses() {
+    fun aKestrelHostOutsideItsAllowlistFailsWithItsCaptureAndHost() {
         BenchmarkEgress.record(trial, KestrelEgress(KESTREL, listOf("api.githubcopilot.com"), emptyList()))
-        Files.writeString(allowlist, """{"destinations":["10.0.2.2"]}""")
-        capture("capture-1.pcap", "api.githubcopilot.com", "10.0.2.2")
-
-        val judged = BenchmarkEgress.judge(trial, allowlist)
-
-        BenchmarkEgress.gate(judged)
-        assertEquals(listOf("capture-1.pcap"), judged.map { it.first })
-    }
-
-    @Test
-    fun aKestrelHostOutsideItsAllowlistAndAnotherUidOutsideTheBenchmarksFailWithTheUidAndDestination() {
-        BenchmarkEgress.record(trial, KestrelEgress(KESTREL, listOf("api.githubcopilot.com"), emptyList()))
-        Files.writeString(allowlist, """{"destinations":["10.0.2.2"]}""")
+        manifest("smoke")
         capture("capture-1.pcap", "example.org", "203.0.113.9")
 
-        val failed = assertThrows(EgressFailed::class.java) { BenchmarkEgress.gate(BenchmarkEgress.judge(trial, allowlist)) }
+        val failed = assertThrows(EgressFailed::class.java) { BenchmarkEgress.gate(BenchmarkEgress.judge(trial)) }
 
-        assertTrue(failed.message, failed.message!!.contains("capture-1.pcap: UID 10150 to 203.0.113.9 (203.0.113.9) port 8554"))
-        assertTrue(failed.message, failed.message!!.contains("capture-1.pcap: example.org is not on the allowlist"))
+        assertEquals("The trial's egress gate failed: capture-1.pcap: example.org is not on the allowlist (plan 9B, decision 6).", failed.message)
     }
 
     @Test
-    fun aTrialWithoutItsRecordACaptureOrTheBenchmarksAllowlistIsRefused() {
-        assertThrows(Refusal::class.java) { BenchmarkEgress.judge(trial, allowlist) }
+    fun aTrialWithoutItsRecordOrACaptureIsRefused() {
+        assertThrows(Refusal::class.java) { BenchmarkEgress.judge(trial) }
         BenchmarkEgress.record(trial, KestrelEgress(KESTREL, emptyList(), emptyList()))
-        assertThrows(Refusal::class.java) { BenchmarkEgress.judge(trial, allowlist) }
-        Files.writeString(allowlist, """{"destinations":[]}""")
-        assertThrows(Refusal::class.java) { BenchmarkEgress.judge(trial, allowlist) }
+        assertThrows(Refusal::class.java) { BenchmarkEgress.judge(trial) }
     }
-
     @Test
-    fun aSetupsTrialWithoutTheBenchmarksAllowlistRecordsTheOtherUidsAndATrialsIsRefused() {
+    fun aTrialsGateJudgesKestrelsUidAloneAndRecordsEveryOtherUidAndAndroidsOwnInItsReport() {
         BenchmarkEgress.record(trial, KestrelEgress(KESTREL, listOf("api.githubcopilot.com"), emptyList()))
-        capture("capture-1.pcap", "api.githubcopilot.com", "203.0.113.9")
-        for ((kind, recorded) in listOf("setup" to true, "smoke" to false)) {
-            Files.writeString(
-                trial.resolve(BenchmarkManifest.FILE),
-                """{"kind":"$kind","kestrel":{"commit":"${"0".repeat(40)}","apkSha256":"${"a".repeat(64)}","configuration":"a","overrides":""" +
-                    """{"mode":"full-auto","screenshots":"all","testMode":"off","dataTools":"on"},"limits":{"minutes":60,"credits":"none"}}}""",
-            )
-            if (recorded) {
-                assertEquals(mapOf("UID 10150 203.0.113.9 port 8554" to 1), BenchmarkEgress.judge(trial, allowlist).single().second.others)
-            } else {
-                assertThrows(Refusal::class.java) { BenchmarkEgress.judge(trial, allowlist) }
-            }
-        }
-    }
-
-    @Test
-    fun aProbesTrialWithoutTheBenchmarksAllowlistJudgesKestrelAndRecordsTheOtherUids() {
-        BenchmarkEgress.record(trial, KestrelEgress(KESTREL, listOf("api.githubcopilot.com"), emptyList()))
-        Files.writeString(
-            trial.resolve(BenchmarkManifest.FILE),
-            """{"kind":"probe","kestrel":{"commit":"${"0".repeat(40)}","apkSha256":"${"a".repeat(64)}","configuration":"a","overrides":""" +
-                """{"mode":"full-auto","screenshots":"all","testMode":"off","dataTools":"on"},"limits":{"minutes":60,"credits":"none"}}}""",
+        manifest("smoke")
+        Files.write(
+            trial.resolve(BenchmarkEgress.FOLDER).resolve("capture-1.pcap"),
+            PcapBuilder().apply {
+                tcp("10.215.173.1", 40001, "140.82.112.3", 443, PcapBuilder.clientHello("api.githubcopilot.com"), KESTREL)
+                tcp("10.215.173.1", 40002, "203.0.113.9", 443, PcapBuilder.clientHello("tracker.example.net"), 10150)
+                tcp("10.215.173.1", 40003, "192.178.40.6", 443, byteArrayOf(1), -1)
+            }.bytes(),
         )
-        capture("capture-1.pcap", "api.githubcopilot.com", "203.0.113.9")
 
-        val judged = BenchmarkEgress.judge(trial, allowlist)
+        val judged = BenchmarkEgress.judge(trial)
 
         BenchmarkEgress.gate(judged)
-        assertEquals(mapOf("UID 10150 203.0.113.9 port 8554" to 1), judged.single().second.others)
+        assertEquals(mapOf("UID -1 192.178.40.6 port 443" to 1, "UID 10150 tracker.example.net port 443" to 1), judged.single().second.others)
+        val report = Files.readString(trial.resolve(BenchmarkEgress.FOLDER).resolve("capture-1.txt"))
+        assertTrue(report, report.contains("other UID -1 192.178.40.6 port 443 connections=1\n"))
+        assertTrue(report, report.contains("host api.githubcopilot.com connections=1"))
     }
+
+    private fun manifest(kind: String) = Files.writeString(
+        trial.resolve(BenchmarkManifest.FILE),
+        """{"kind":"$kind","kestrel":{"commit":"${"0".repeat(40)}","apkSha256":"${"a".repeat(64)}","configuration":"a","overrides":""" +
+            """{"mode":"full-auto","screenshots":"all","testMode":"off","dataTools":"on"},"limits":{"minutes":60,"credits":"none"}}}""",
+    )
 
     private companion object {
         const val KESTREL = 10234

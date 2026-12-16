@@ -96,7 +96,7 @@ function Invoke-BenchmarkEval([string[]]$Arguments) {
 # Plan 9B, decision 27, B3: one live probe in a folder of its own (New-BenchmarkProbeFolder), inside its own capture:
 # androidworld open (which starts the capture and the probe's benchmark session), probe, with -FrozenDate under
 # AndroidWorld's clock, then close with the end of the session, however the probe ended, and the egress check of the
-# capture, whose other UIDs are recorded, not judged, before the benchmark's allowlist exists. Returns the folder.
+# capture, which judges Kestrel's traffic and records every other UID's. Returns the folder.
 function Invoke-BenchmarkProbe([string]$Root, [string]$Serial, [switch]$FrozenDate) {
     $folder = New-BenchmarkProbeFolder -Root $Root -Stamp (Get-Date -Format 'yyyyMMdd-HHmmss')
     Write-Host "The probe's folder is $folder."
@@ -122,7 +122,6 @@ function Get-AndroidWorldPaths([string]$Root) {
         Toolchain = Join-Path $folder 'toolchain.json'
         Lock = Join-Path $folder 'requirements.lock'
         AppData = Join-Path $folder 'app-data.lock.json'
-        Allowlist = Join-Path $folder 'egress-allowlist.json'
         Runtime = Join-Path $folder '.runtime'
         Venv = Join-Path $folder '.venv'
         Cache = Join-Path $folder '.cache'
@@ -278,7 +277,6 @@ function Get-AndroidWorldPhaseProblem([string]$Root, [ValidateSet('gate', 'forwa
         return $null
     }
     if (-not $lock.apps) { return 'B6: AndroidWorld''s setup with its apps'' record (-Command setup -RecordAppData)' }
-    if (-not (Test-Path -LiteralPath $paths.Allowlist)) { return 'B7: the reviewed egress allowlist (tools\androidworld\egress-allowlist.json)' }
     $null
 }
 
@@ -464,30 +462,6 @@ function Invoke-BenchmarkSetup([string]$Root, [string]$Serial, [switch]$RecordAp
     if ($code -ne 0) { return $code }
     $problems = @(Test-AndroidWorldAppData -Root $Root -Record:$RecordAppData)
     if ($problems.Count -gt 0) { throw "AndroidWorld's app data is not the recorded one: $($problems -join '; ')" }
-    Invoke-BenchmarkEval @('androidworld', 'egress-check', '--device', $Serial, '--trial', $folder)
-    0
-}
-
-# B7's capture: every app of AndroidWorld's setup opened once by its launcher, with Kestrel idle, for ten minutes, inside a
-# capture whose other UIDs the egress check records for the controller's review.
-function Invoke-BenchmarkAllowlistCapture([string]$Root, [string]$Serial) {
-    $folder = New-BenchmarkTrialFolder -Root $Root -Name 'capture' -Kind 'setup' -Configuration 'a'
-    $packages = @('net.gsantner.markor', 'com.simplemobiletools.calendar.pro', 'org.tasks', 'com.simplemobiletools.draw.pro', 'com.simplemobiletools.gallery.pro',
-        'com.simplemobiletools.smsmessenger', 'com.dimowner.audiorecorder', 'com.arduia.expense', 'com.flauschcode.broccoli', 'net.osmand',
-        'de.dennisguse.opentracks', 'org.videolan.vlc', 'net.cozic.joplin', 'code.name.monkey.retromusic', 'com.android.chrome', 'com.google.android.contacts',
-        'com.google.android.deskclock', 'com.google.android.dialer', 'com.google.android.documentsui', 'com.android.camera2', 'com.android.settings')
-    Invoke-BenchmarkEval @('androidworld', 'open', '--device', $Serial, '--trial', $folder)
-    $until = [DateTime]::UtcNow.AddMinutes(10)
-    try {
-        foreach ($package in $packages) {
-            Invoke-SettingsCommand -Serial $Serial -Command "monkey -p $package -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true" | Out-Null
-            Start-Sleep -Seconds 20
-            Invoke-SettingsCommand -Serial $Serial -Command 'input keyevent KEYCODE_HOME' | Out-Null
-        }
-        while ([DateTime]::UtcNow -lt $until) { Start-Sleep -Seconds 30 }
-    } finally {
-        Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $folder, '--end-trial')
-    }
     Invoke-BenchmarkEval @('androidworld', 'egress-check', '--device', $Serial, '--trial', $folder)
     0
 }

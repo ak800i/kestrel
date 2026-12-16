@@ -6,7 +6,6 @@
     "tools/androidworld/requirements.lock",
     "tools/androidworld/nonces.json",
     "tools/androidworld/app-data.lock.json",
-    "tools/androidworld/egress-allowlist.json",
     "tools/androidworld/benchmark-terms.txt",
     "tools/androidworld/fingerprint-inventory.json",
     "scripts/androidworld.ps1",
