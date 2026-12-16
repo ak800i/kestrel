@@ -448,6 +448,8 @@ function Invoke-BenchmarkGate([string]$Root, [string]$Serial, [string]$Platform)
             $forwarder = [bool](Test-ServiceConnected $states[$AndroidWorldForwarderService])
             $gate | Add-Member -Force -NotePropertyName kestrelBound -NotePropertyValue $kestrel
             $gate | Add-Member -Force -NotePropertyName forwarderBound -NotePropertyValue $forwarder
+            $gate | Add-Member -Force -NotePropertyName kestrelState -NotePropertyValue (Format-ServiceState $states[$KestrelAccessibilityService])
+            $gate | Add-Member -Force -NotePropertyName forwarderState -NotePropertyValue (Format-ServiceState $states[$AndroidWorldForwarderService])
             $gate.passed = [bool]($gate.passed -and $kestrel -and $forwarder)
             [IO.File]::WriteAllText($result, ($gate | ConvertTo-Json -Depth 5 -Compress) + "`n")
             if (-not $gate.passed) { $code = 1 }

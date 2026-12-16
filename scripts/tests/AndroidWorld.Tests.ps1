@@ -351,5 +351,6 @@ Describe 'The platform gate' {
         $result.passed | Should -BeFalse
         $result.kestrelBound | Should -BeTrue
         $result.forwarderBound | Should -BeFalse
+        $result.forwarderState | Should -BeExactly 'enabled=True binding=False crashed=False bound=False'
     }
 }
