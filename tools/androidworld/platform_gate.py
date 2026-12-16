@@ -40,16 +40,22 @@ def forest_labels(state: interface.State) -> set[str]:
   return labels
 
 
-def round_trip(env: interface.AsyncEnv, adb: forwarder.Adb, home: bool) -> dict[str, Any]:
-  if home:
-    adb.run('shell', 'input', 'keyevent', 'KEYCODE_HOME')
-    time.sleep(2)
-  else:
-    env.reset(go_home=True)
-  state = env.get_state(wait_to_stabilize=True)
+def round_trips(env: interface.AsyncEnv, adb: forwarder.Adb) -> list[dict[str, Any]]:
+  """Both round trips on the launcher's home screen: after `env.reset(go_home=True)`, and after a home press. The
+  reference, `uiautomator dump`, comes after both forest reads, because its UiAutomation connects without
+  FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES, so Android unbinds every accessibility service, the forwarder too, while
+  it runs, and a forest read after it may find the forwarder not yet bound again."""
+  env.reset(go_home=True)
+  states = [env.get_state(wait_to_stabilize=True)]
+  adb.run('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+  time.sleep(2)
+  states.append(env.get_state(wait_to_stabilize=True))
   shown = uiautomator_labels(adb.run('exec-out', 'uiautomator', 'dump', '/dev/tty'))
-  found = forest_labels(state)
-  return {'forestElements': len(state.ui_elements), 'labels': len(shown), 'found': len(shown & found), 'missing': sorted(shown - found)[:10]}
+  trips = []
+  for state in states:
+    found = forest_labels(state)
+    trips.append({'forestElements': len(state.ui_elements), 'labels': len(shown), 'found': len(shown & found), 'missing': sorted(shown - found)[:10]})
+  return trips
 
 
 def gate(args: argparse.Namespace) -> dict[str, Any]:
@@ -63,7 +69,7 @@ def gate(args: argparse.Namespace) -> dict[str, Any]:
     result['services'] = lines[-1] if lines else None
     if code != 0:
       raise RuntimeError(f'androidworld services ended with exit code {code}: {lines[-3:]}')
-    trips = [round_trip(env, adb, home=False), round_trip(env, adb, home=True)]
+    trips = round_trips(env, adb)
     result['trips'] = trips
     result['passed'] = all(t['labels'] > 0 and t['found'] == t['labels'] for t in trips)
   finally:
