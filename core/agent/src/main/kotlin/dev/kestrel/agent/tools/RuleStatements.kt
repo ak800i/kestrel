@@ -53,6 +53,9 @@ object RuleStatements {
     internal const val DAY_ORDER = "The last day to search: YYYY-MM-DD, not before the first."
     internal const val QUERY_OR_NAME = "Give a query, or a name, and with a skill's name a file that it links to."
 
+    // set_alarm (plan 9A, the alarm's date).
+    internal const val DAYS_OR_DATE = "Give days or a date, not both."
+
     // finish.
     internal const val EVIDENCE_CHECKED = "Kestrel checks the evidence; a claim without it fails."
     internal const val OPEN_ITEMS = "Finishing fails while an item of the checklist is todo or doing."
@@ -108,6 +111,7 @@ object RuleStatements {
         CallRule.TARGET_OR_STEP to stated(Tools.FINISH, "evidence", TARGET_OR_STEP),
         CallRule.QUERY_OR_NAME to stated(Tools.SKILL, null, QUERY_OR_NAME),
         CallRule.DAY_ORDER to stated(Tools.SEARCH_CONVERSATIONS, "to", DAY_ORDER),
+        CallRule.DAYS_OR_DATE to stated(Tools.SET_ALARM, "date", DAYS_OR_DATE),
         CallRule.TOO_MANY_NOTES to stated(Tools.FINISH, "notes", NOTES),
         CallRule.TOO_MANY_MEMORIES to stated(Tools.FINISH, "memory", MEMORIES),
         CallRule.PLACEHOLDER_UNKNOWN to stated(Tools.TYPE_TEXT, null, KNOWN_PLACEHOLDERS),

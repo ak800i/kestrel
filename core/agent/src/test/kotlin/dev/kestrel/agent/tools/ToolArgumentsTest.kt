@@ -357,4 +357,13 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.QUERY_OR_NAME, "query"), fault("skill", """{}"""))
         assertEquals(CallFault(CallRule.QUERY_OR_NAME, "file"), fault("skill", """{"query": "trips", "file": "notes.md"}"""))
     }
+
+    // Plan 9A: set_alarm's date is the day of an alarm that rings once, never with days.
+    @Test
+    fun anAlarmTakesADateOrDaysNotBoth() {
+        assertEquals(AgentCall.SetAlarm(10, 45, null, emptyList(), "tomorrow"), valid("set_alarm", """{"hour": 10, "minute": 45, "date": "tomorrow"}"""))
+        assertEquals(AgentCall.SetAlarm(10, 45, null, emptyList(), "2026-12-17"), valid("set_alarm", """{"hour": 10, "minute": 45, "date": "2026-12-17"}"""))
+        assertEquals(CallFault(CallRule.DAYS_OR_DATE, "date"), fault("set_alarm", """{"hour": 10, "minute": 45, "date": "tomorrow", "days": ["thursday"]}"""))
+        assertEquals(CallFault(CallRule.BAD_FORMAT, "date"), fault("set_alarm", """{"hour": 10, "minute": 45, "date": "next week"}"""))
+    }
 }

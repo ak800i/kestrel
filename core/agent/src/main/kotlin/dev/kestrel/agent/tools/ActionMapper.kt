@@ -18,6 +18,7 @@ import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.ScrollAxis
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 /**
  * Maps a checked call onto the safety check's [Proposal], the screen's [ScreenAction] and the [DataPort] (design D10
@@ -133,44 +134,53 @@ object ActionMapper {
      * Runs a data tool, or returns null for a call that is none. `share_media` needs [sharePackage], the package that the
      * loop resolved from the app's name, and `delete_contact` [contactRef], the handle of the found contact that it names.
      * [shown] gives a result line's values as the request would show them, which `list_events`' `calendar` is matched
-     * against ([CalendarPick]).
+     * against ([CalendarPick]). [now] is the phone's time when the call runs, from which its days and set_alarm's plan
+     * ([AlarmPlan]) are read.
      */
     suspend fun runData(
         call: AgentCall,
         port: DataPort,
-        today: LocalDate,
+        now: LocalDateTime,
         shown: (DataLine) -> List<String>,
         sharePackage: String? = null,
         contactRef: String? = null,
-    ): DataResult? = when (call) {
-        is AgentCall.AddContact -> port.addContact(call.name, call.number)
-        is AgentCall.DeleteContact -> contactRef?.let { port.deleteContact(it) } ?: DataResult.Failed(FIND_FIRST)
-        is AgentCall.FindContact -> port.findContact(call.name)
-        is AgentCall.FindMedia -> {
-            val from = Dates.day(call.day, today)
-            val until = call.until?.let { Dates.day(it, today) } ?: from
-            if (from == null || until == null) DataResult.Failed(BAD_DATE) else port.findMedia(from, until, call.kinds)
+    ): DataResult? {
+        val today = now.toLocalDate()
+        return when (call) {
+            is AgentCall.AddContact -> port.addContact(call.name, call.number)
+            is AgentCall.DeleteContact -> contactRef?.let { port.deleteContact(it) } ?: DataResult.Failed(FIND_FIRST)
+            is AgentCall.FindContact -> port.findContact(call.name)
+            is AgentCall.FindMedia -> {
+                val from = Dates.day(call.day, today)
+                val until = call.until?.let { Dates.day(it, today) } ?: from
+                if (from == null || until == null) DataResult.Failed(BAD_DATE) else port.findMedia(from, until, call.kinds)
+            }
+            is AgentCall.ShareMedia -> sharePackage?.let { port.shareMedia(it, call.items) } ?: DataResult.Failed("Kestrel can't share with that app.")
+            is AgentCall.ListEvents -> {
+                val from = Dates.day(call.from, today)
+                val to = Dates.day(call.to, today)
+                if (from == null || to == null) DataResult.Failed(BAD_DATE) else listEvents(call, from, to, port, shown)
+            }
+            is AgentCall.CreateEvent -> {
+                val start = Dates.dateTime(call.start)
+                if (start == null) DataResult.Failed(BAD_DATE) else port.createEvent(call.title, start, call.end?.let(Dates::dateTime), call.location)
+            }
+            is AgentCall.SetAlarm -> when (val plan = AlarmPlan.of(call, now)) {
+                null -> DataResult.Failed(BAD_DATE)
+                is AlarmPlan.Passed -> DataResult.Failed(AlarmPlan.passed(call, plan, today))
+                is AlarmPlan.Intent -> port.setAlarm(call.hour, call.minute, call.label, call.days, showClock = false)
+                is AlarmPlan.OnDate -> port.setAlarm(call.hour, call.minute, call.label, emptyList(), showClock = true)
+            }
+            is AgentCall.SetTimer -> port.setTimer(call.seconds, call.label)
+            AgentCall.ListNotifications -> port.listNotifications()
+            is AgentCall.ListSms -> port.listSms(call.from, call.limit)
+            is AgentCall.ComposeSms -> port.composeSms(call.number, call.text)
+            is AgentCall.ListCalls -> port.listCalls(call.limit)
+            AgentCall.GetLocation -> port.getLocation()
+            is AgentCall.MediaControl -> port.mediaControl(call.action)
+            is AgentCall.Navigate -> port.navigate(call.app, call.to, call.mode)
+            else -> null
         }
-        is AgentCall.ShareMedia -> sharePackage?.let { port.shareMedia(it, call.items) } ?: DataResult.Failed("Kestrel can't share with that app.")
-        is AgentCall.ListEvents -> {
-            val from = Dates.day(call.from, today)
-            val to = Dates.day(call.to, today)
-            if (from == null || to == null) DataResult.Failed(BAD_DATE) else listEvents(call, from, to, port, shown)
-        }
-        is AgentCall.CreateEvent -> {
-            val start = Dates.dateTime(call.start)
-            if (start == null) DataResult.Failed(BAD_DATE) else port.createEvent(call.title, start, call.end?.let(Dates::dateTime), call.location)
-        }
-        is AgentCall.SetAlarm -> port.setAlarm(call.hour, call.minute, call.label, call.days)
-        is AgentCall.SetTimer -> port.setTimer(call.seconds, call.label)
-        AgentCall.ListNotifications -> port.listNotifications()
-        is AgentCall.ListSms -> port.listSms(call.from, call.limit)
-        is AgentCall.ComposeSms -> port.composeSms(call.number, call.text)
-        is AgentCall.ListCalls -> port.listCalls(call.limit)
-        AgentCall.GetLocation -> port.getLocation()
-        is AgentCall.MediaControl -> port.mediaControl(call.action)
-        is AgentCall.Navigate -> port.navigate(call.app, call.to, call.mode)
-        else -> null
     }
 
     private const val BAD_DATE = "The date is not valid."

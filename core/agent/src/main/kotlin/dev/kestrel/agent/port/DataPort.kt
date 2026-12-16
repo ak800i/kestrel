@@ -27,7 +27,11 @@ interface DataPort {
 
     suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?): DataResult
 
-    suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>): DataResult
+    /**
+     * Sets an alarm through Android's alarm intent: every week on [days], or once at its next time. With [showClock], the
+     * clock app shows its alarms after it set it, so that Kestrel can move it to a later day on its screen (plan 9A).
+     */
+    suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>, showClock: Boolean): DataResult
 
     suspend fun setTimer(seconds: Int, label: String?): DataResult
 

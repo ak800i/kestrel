@@ -22,7 +22,7 @@ class IntentSpecsTest {
             "SMS compose" to IntentSpec(Intent.ACTION_SENDTO, "smsto:+381601234567", extras = mapOf("sms_body" to IntentExtra.Text("Hi"))),
             "share of one item" to IntentSpec(Intent.ACTION_SEND, packageName = "org.telegram.messenger", type = "image/*"),
             "share of several items" to IntentSpec(Intent.ACTION_SEND_MULTIPLE, packageName = "org.telegram.messenger", type = "*/*"),
-            "alarm" to ClockIntents.alarm(7, 30, "Gym", emptyList()),
+            "alarm" to ClockIntents.alarm(7, 30, "Gym", emptyList(), showClock = false),
             "timer" to ClockIntents.timer(300, null),
             "mailto link" to IntentSpec(IntentSpec.VIEW, "mailto:ana@example.com?subject=Hi", browsable = true),
             "sms link" to IntentSpec(IntentSpec.VIEW, "SMS:+381601234567?body=Hi", browsable = true),

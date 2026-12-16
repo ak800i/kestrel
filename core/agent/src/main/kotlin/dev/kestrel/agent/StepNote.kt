@@ -130,6 +130,7 @@ enum class CallRule(val wire: String) {
     TARGET_OR_STEP("target-or-step"),
     QUERY_OR_NAME("query-or-name"),
     DAY_ORDER("day-order"),
+    DAYS_OR_DATE("days-or-date"),
     TOO_MANY_NOTES("too-many-notes"),
     TOO_MANY_MEMORIES("too-many-memories"),
     PLACEHOLDER_UNKNOWN("placeholder-unknown"),

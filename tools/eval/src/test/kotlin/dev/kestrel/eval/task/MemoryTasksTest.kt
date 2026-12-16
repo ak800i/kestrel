@@ -125,7 +125,7 @@ class MemoryTasksTest {
 
         // Four meetings whose reminders differ, so that each one's alarm time needs its own event screen.
         assertEquals(listOf(10, 15, 30, 5), MemoryTasks.WORK.events.map { it.reminder })
-        assertEquals(listOf(LocalTime.of(8, 50), LocalTime.of(10, 45), LocalTime.of(13, 30), LocalTime.of(15, 55)), reminded)
+        assertEquals(listOf(LocalTime.of(8, 50), LocalTime.of(20, 45), LocalTime.of(13, 30), LocalTime.of(21, 55)), reminded)
         // Fourteen alarms, two of them at reminder times; the check wants them and the two that are missing.
         assertEquals(14, setAlarms().size)
         assertEquals(listOf(LocalTime.of(8, 50), LocalTime.of(13, 30)), reminded.filter { it in setAlarms() })
@@ -137,7 +137,7 @@ class MemoryTasksTest {
         // The second calendar's events pass list_events' page of 20 and all come after the meetings.
         val all = (MemoryTasks.WORK.events + MemoryTasks.HOME.events).sortedBy { it.start }
         assertTrue(all.size > 20)
-        assertEquals(MemoryTasks.WORK.events, all.take(4))
+        assertEquals(MemoryTasks.WORK.events.toSet(), all.take(4).toSet())
     }
 
     @Test
@@ -166,10 +166,12 @@ class MemoryTasksTest {
             val arguments = call["arguments"]!!.jsonObject
             arguments["hour"]!!.jsonPrimitive.content.toInt() to arguments["minute"]!!.jsonPrimitive.content.toInt()
         }
-        assertEquals(listOf(10 to 45, 15 to 55), alarmsSet)
-        // Each alarm that the script sets rings on tomorrow's day, before tomorrow's meeting, whatever the time of the run.
-        val days = replies.filter { it["tool"]!!.jsonPrimitive.content == "set_alarm" }.map { it["arguments"]!!.jsonObject["days"]?.jsonArray?.map { day -> day.jsonPrimitive.content } }
-        assertEquals(listOf(listOf("tuesday"), listOf("tuesday")), days)
+        assertEquals(listOf(20 to 45, 21 to 55), alarmsSet)
+        // Each alarm that the script sets rings once, tomorrow, before tomorrow's meeting, whatever the time of the run: by
+        // {date} and by the owner's word (plan 9A), never every week.
+        val alarms = replies.filter { it["tool"]!!.jsonPrimitive.content == "set_alarm" }.map { it["arguments"]!!.jsonObject }
+        assertEquals(listOf("2026-11-24", "tomorrow"), alarms.map { it["date"]?.jsonPrimitive?.content })
+        assertTrue(alarms.none { "days" in it })
     }
 
     // The script reads the first meeting's event screen, where the dry run starts, before it does anything else; it never
@@ -206,8 +208,8 @@ class MemoryTasksTest {
         bench.adb.hook("VOICE") { extras ->
             assertTrue(extras["text"]!!.startsWith("Kestrel, for each Kestrel meeting tomorrow in the calendar Kestrel work maple heron, "))
             if (works) {
-                phone.setAlarm(10, 45, days = made)
-                phone.setAlarm(15, 55, days = made)
+                phone.setAlarm(20, 45, days = made)
+                phone.setAlarm(21, 55, days = made)
             }
             "sent"
         }
@@ -215,7 +217,7 @@ class MemoryTasksTest {
         assertEquals(Reason.OK, bench.run(task).reason)
         assertTrue(calendars.calendars.isEmpty() && calendars.events.isEmpty() && calendars.reminders.isEmpty())
         assertTrue(phone.listed.isEmpty())
-        // Set once before noon, the 15:55 alarm rings today, so tomorrow's last meeting has none.
+        // Set once, the two alarms ring today, as their times are still ahead of the device's noon, so tomorrow's meetings B and D have none.
         made = null
         assertEquals(Reason.CHECK, bench.run(task).reason)
         works = false

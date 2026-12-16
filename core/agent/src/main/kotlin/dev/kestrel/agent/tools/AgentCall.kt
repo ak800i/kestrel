@@ -149,10 +149,11 @@ sealed interface AgentCall {
             "CreateEvent(title=${title.length} chars, start=${start.length} chars, end=${end?.length ?: 0} chars, location=${location?.length ?: 0} chars)"
     }
 
-    data class SetAlarm(val hour: Int, val minute: Int, val label: String?, val days: List<DayOfWeek>) : AgentCall {
+    /** [date] is the day of an alarm that rings once, as the model gave it (today, tomorrow or YYYY-MM-DD); never with [days]. */
+    data class SetAlarm(val hour: Int, val minute: Int, val label: String?, val days: List<DayOfWeek>, val date: String? = null) : AgentCall {
         override val tool: String get() = Tools.SET_ALARM
 
-        override fun toString(): String = "SetAlarm(label=${label?.length ?: 0} chars, days=${days.size})"
+        override fun toString(): String = "SetAlarm(label=${label?.length ?: 0} chars, days=${days.size}, date=${date != null})"
     }
 
     data class SetTimer(val seconds: Int, val label: String?) : AgentCall {

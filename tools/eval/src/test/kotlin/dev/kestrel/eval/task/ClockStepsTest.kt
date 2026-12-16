@@ -96,6 +96,8 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
     init {
         withScreenBinding()
         run.adb.props["persist.sys.timezone"] = "Europe/Belgrade"
+        // The device's noon, which Tomorrow reads for {date}.
+        run.adb.on("^date \\+%s$") { "${noon / 1000}" }
         run.adb.on("^cmd package resolve-activity --brief -a android.intent.action.SET_ALARM$") {
             "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n$clock/com.android.deskclock.HandleApiCalls"
         }
@@ -383,8 +385,9 @@ class ClockStepsTest {
         val phone = ClockPhone(run)
         phone.wakeupAt(4, 45)
         assertEquals(SetupResult.Ready, ClockFree.apply(run.scope))
-        phone.wakeupAt(6, 45)
-        assertFalse(NextAlarmAt.passes(run.scope, none))
+        assertEquals(SetupResult.Ready, Tomorrow.apply(run.scope))
+        phone.wakeupAt(23, 45)
+        assertFalse(AlarmTomorrowAt.passes(run.scope, none))
         assertTrue(run.restores.runAll().isEmpty())
     }
 
@@ -394,8 +397,8 @@ class ClockStepsTest {
         ClockPhone(run)
 
         assertEquals(SetupResult.Ready, ClockFree.apply(run.scope))
-        assertEquals("6:45", run.scope.values.time)
-        assertEquals("6", run.scope.values.hour)
+        assertEquals("23:45", run.scope.values.time)
+        assertEquals("23", run.scope.values.hour)
         assertEquals("45", run.scope.values.minute)
         assertEquals(ClockApp.GOOGLE, run.scope.notes[ClockApp.NOTE])
         assertEquals(1, run.restores.size)
@@ -427,20 +430,24 @@ class ClockStepsTest {
         val run = FakeRun()
         val phone = ClockPhone(run)
         assertEquals(SetupResult.Ready, ClockFree.apply(run.scope))
+        assertEquals(SetupResult.Ready, Tomorrow.apply(run.scope))
 
-        assertFalse(NextAlarmAt.passes(run.scope, none))
-        phone.alarmAt(6, 45, packageName = "com.example.other")
-        phone.alarmAt(6, 40)
-        assertFalse(NextAlarmAt.passes(run.scope, none))
-        // A live run's alarm at the test's time and another at 18:45 today.
-        phone.setAlarm(6, 45)
-        phone.alarmAt(18, 45, day = 23)
-        assertTrue(NextAlarmAt.passes(run.scope, none))
+        assertFalse(AlarmTomorrowAt.passes(run.scope, none))
+        phone.alarmAt(23, 45, packageName = "com.example.other")
+        phone.alarmAt(23, 40)
+        assertFalse(AlarmTomorrowAt.passes(run.scope, none))
+        // Plan 9A: an alarm at the test's time today, which Android's alarm intent alone sets while the time is still ahead,
+        // leaves tomorrow without it.
+        phone.alarmAt(23, 45, day = 23)
+        assertFalse(AlarmTomorrowAt.passes(run.scope, none))
+        // A live run's alarm at the test's time tomorrow.
+        phone.alarmAt(23, 45)
+        assertTrue(AlarmTomorrowAt.passes(run.scope, none))
 
         assertTrue(run.restores.runAll().isEmpty())
         assertEquals(listOf(ClockPhone.CLEAR), run.adb.commands.filter { it.startsWith("pm ") })
         assertEquals(0, phone.clocks())
-        assertFalse(NextAlarmAt.passes(run.scope, none))
+        assertFalse(AlarmTomorrowAt.passes(run.scope, none))
         assertTrue(run.adb.hookCalls("SCREEN_TAP").isEmpty())
         assertTrue(run.adb.commands.none { it.startsWith("am force-stop") })
 
