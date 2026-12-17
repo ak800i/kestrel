@@ -216,6 +216,18 @@ The series' Kestrel commits: suite-none `ab67f7a9`; multi-turn-none `ab67f7a9`; 
 Kestrel's main sources that differ between the builds' commits: `core/agent/src/main/kotlin/dev/kestrel/agent/StepNote.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/TaskReport.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/DataSteps.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/Launches.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/Limits.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/RunUsage.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/StepPath.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/StepResult.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/TaskRun.kt`, `core/agent/src/main/kotlin/dev/kestrel/agent/port/CheckedLaunch.kt`, `core/safety/src/main/kotlin/dev/kestrel/safety/Decision.kt`, `core/safety/src/main/kotlin/dev/kestrel/safety/LinkCheck.kt`, `core/safety/src/main/kotlin/dev/kestrel/safety/SafetyCheck.kt`.
 <!-- /eval-results -->
 
+## The working memory's series (plan 9A)
+
+Plan 9A measured the agent's working memory (design spec, D54 and section 11.2) with the multi-turn task `meetings-alarms`, the shape of the S23+'s failure of 10 December 2026, and ran the suites again on its release candidate, commit `fc3f4f56`. The full results are in section 19.1 of the design spec ("The working memory (plan 9A)"); in short:
+
+- `meetings-alarms` dry: 0 of 3 before the working memory and 3 of 3 after, on the clean twin; at the release candidate 3 of 3 on both test AVDs, in 13 steps each.
+- `meetings-alarms` live on kestrel-api37 with GPT-6 Luna: 3 of 3 in 27 steps for 0.80 AI Credits, about 0.030 per step, against the S23+'s 61 steps for 10.33 AI Credits with no answer. Its entry in kestrel-api37's multi-turn part of `eval\baseline.json` records that series.
+- The dry suite on kestrel-api37 passed as release 1.2.1 did (80 runs, 3 skipped) and the multi-turn tasks 30 of 30, with no model switch and no `STUCK` end.
+- Live, with no customizations: the suite 95.8 % against its baseline's 91.7 %, at 0.028 AI Credits per step against plan 8I's 0.029; the multi-turn tasks 100 % against 100 %. The 4 failed runs of the suite were the model's own choices.
+- No run compacted its history, so decision 2's counts (`compactions= factsShrunk= factsReread= reopenedShrunk=`) were 0 in every run.
+
+These numbers come from the series' folders by hand: the `results` writer above writes plan 8I's series only.
+
 ## The learning series
 
 `scripts\eval.ps1 learning --device $serial` runs the learning loop's checks (design spec, sections 22.5.7 and 22.8) dry on a test AVD, kestrel-api37 or its clean twin kestrel-api37b ([The test AVDs](testing.md#the-test-avds)), with the scripted model and never live. Each task runs in an evaluation session of its own, which learns by its debug-only switch (`customization-eval -Do open` with `--ez learning true`), never in your context. Before the first run, the series checks that every dry script of its runs and checks is there. Its five tasks, in their order:
