@@ -322,7 +322,6 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
         /** The clock apps whose screens Kestrel knows for an alarm's date. */
         fun knows(packageName: String?): Boolean = packageName == GoogleClock.PACKAGE
 
-
         /** `set_alarm`'s result for a clock app that cannot take a date: Kestrel set nothing, and the model asks the owner. */
         fun notOnDate(alarm: ClockAlarm): String =
             "Kestrel set nothing: this clock app sets an alarm that rings once only for its next time, %s %s, not %s. Ask the owner whether he wants it %s instead.".format(

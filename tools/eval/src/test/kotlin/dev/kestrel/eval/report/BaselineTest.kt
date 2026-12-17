@@ -124,9 +124,11 @@ class BaselineTest {
         assertEquals(BaselineTask(2, 3, "e".repeat(40), "m9"), after.tasks[replaced])
         assertEquals(BaselineTask(3, 3, "e".repeat(40), "m9"), after.tasks["meetings-alarms"])
         assertEquals("m9", after.modelOf("meetings-alarms"))
-        assertEquals(part.model, after.modelOf(part.tasks.keys.last()))
-        // Without the two entries, the part's original entry put back, the file is the repository's, byte for byte.
-        val back = after.copy(tasks = after.tasks - "meetings-alarms" + (replaced to part.tasks.getValue(replaced)))
+        val untouched = part.tasks.keys.last { it != replaced && it != "meetings-alarms" }
+        assertEquals(part.modelOf(untouched), after.modelOf(untouched))
+        // With the part's original entries put back in their places and a new entry left out, the file is the repository's,
+        // byte for byte, whether the repository's part holds meetings-alarms already or not.
+        val back = after.copy(tasks = after.tasks.filterKeys { it in part.tasks }.mapValues { (task, entry) -> part.tasks[task] ?: entry })
         val file = Files.createTempDirectory("eval-baseline").resolve("baseline.json")
         written.copy(multiTurn = written.multiTurn + ("kestrel-api37" to back)).write(file)
         assertEquals(Files.readString(REPOSITORY), Files.readString(file))
