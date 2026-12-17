@@ -675,7 +675,7 @@ class AppGraph(context: Context) {
         AppModels(
             { providers },
             appliedProviders,
-            { profileId -> settings.get(SettingKeys.providerModels(profileId)).models },
+            { profileId -> providers.models(profileId).models },
             agentCache,
             reportFailure,
         )

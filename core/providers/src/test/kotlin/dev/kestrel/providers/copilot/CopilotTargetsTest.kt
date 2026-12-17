@@ -115,23 +115,23 @@ class CopilotTargetsTest {
         assertEquals(4, server.requestCount)
     }
 
+    // Plan 9A's fix round: an older list's row without its route is never routed by its model's name, and the targets fetch
+    // no list of their own; the provider graph refreshes and saves such a list at its first use.
     @Test
-    fun anOldSavedStyleGetsItsActualRouteFromTheAccountOnceAndNeverFromTheModelName() = runBlocking {
+    fun aRowWithoutItsRouteIsUnavailableAndNeverRoutedByTheModelName() = runBlocking {
         val profile = profile("https://api.individual.githubcopilot.com/")
-        val rows = listOf("claude-sonnet-5.5", "claude-opus-5.5").map { DiscoveredModel(it, it, style = RequestStyle.ANTHROPIC) }
+        val rows = listOf(DiscoveredModel("claude-sonnet-5.5", "claude-sonnet-5.5", style = RequestStyle.ANTHROPIC))
         val resolver = TargetResolver(catalog, credentials, { rows }, mapOf("github-copilot" to targets()))
         server.enqueue(fixture(200, "copilot/user.json"))
         server.enqueue(fixture(200, "copilot/models-recorded.json"))
-        suspend fun lookup(id: String) = resolver.resolve(profile.copy(lightweight = ProfileModel(id)), ModelRole.LIGHTWEIGHT)
 
-        assertEquals("/v1/messages", lookup(rows.first().id).requestPath)
         try {
-            lookup(rows.last().id)
-            fail("The account turned the cached model off")
+            resolver.resolve(profile.copy(lightweight = ProfileModel(rows.single().id)), ModelRole.LIGHTWEIGHT)
+            fail("A row without its route has no target")
         } catch (e: ProviderException) {
             assertEquals(ProviderError.ModelUnavailable, e.error)
         }
-        assertEquals(listOf("/copilot_internal/user", "/models"), calls.requests.map { it.encodedPath })
+        assertEquals(listOf("/copilot_internal/user"), calls.requests.map { it.encodedPath })
     }
 
     @Test

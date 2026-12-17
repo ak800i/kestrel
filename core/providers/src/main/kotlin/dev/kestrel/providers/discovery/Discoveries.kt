@@ -23,7 +23,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl
 
-/** Where a profile's model list comes from (design D13). It runs only when a profile is created or the owner taps "Refresh models". */
+/** Where a profile's model list comes from (design D13). It runs only when a profile is created, when the owner taps "Refresh models", or at the first use of a Copilot list that an older Kestrel saved. */
 object Discoveries {
     /**
      * The list of a provider whose catalog entry says REFRESHABLE or RUNTIME, by its style: `GET <base>/models` for Chat

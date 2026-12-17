@@ -42,7 +42,6 @@ class CopilotTargets(
     private class Account {
         val lock = Mutex()
         var base: HttpUrl? = null
-        var legacy: List<DiscoveredModel>? = null
     }
 
     private val accounts = ConcurrentHashMap<String, Account>()
@@ -58,12 +57,9 @@ class CopilotTargets(
         val account = accounts.computeIfAbsent(profile.id) { Account() }
         val base = account.lock.withLock { account.base ?: discover(profile).also { account.base = it } }
         val auth = credentials.auth(profile, KeyHeader.BEARER)
-        // A pre-C3 list recorded only the style. Recover the path from the account, once, without editing its profile.
-        val path = listed.copilotPath ?: account.lock.withLock {
-            val rows = account.legacy ?: CopilotModels(http, base, auth, catalog.overrides.copilot.runtimeHeaders).list().also { account.legacy = it }
-            rows.firstOrNull { it.id == listed.id }?.copilotPath
-        }
-        val route = CopilotRoute.at(path) ?: throw ProviderException(ProviderError.ModelUnavailable)
+        // A row without its route (a list saved before C3) is never routed by its model's name; the provider graph refreshes
+        // such a list at its first use.
+        val route = CopilotRoute.at(listed.copilotPath) ?: throw ProviderException(ProviderError.ModelUnavailable)
         return ModelTarget(
             providerId = CatalogLoader.COPILOT,
             style = route.style,

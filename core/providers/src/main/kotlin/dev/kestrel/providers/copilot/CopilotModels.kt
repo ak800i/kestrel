@@ -121,6 +121,13 @@ class CopilotModels(
 
         fun model(entry: JsonObject): DiscoveredModel? = row(entry)?.offered
 
+        /**
+         * Whether [stored], a Copilot list that Kestrel saved, lacks a field that this list keeps today: a row's route
+         * (lists saved before C3) or every row's prompt limit (lists saved by release 1.2.1 and earlier).
+         */
+        fun outdated(stored: List<DiscoveredModel>): Boolean =
+            stored.any { it.copilotPath == null } || (stored.isNotEmpty() && stored.none { it.promptLimit != null })
+
         private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
         private fun JsonObject.flag(key: String): Boolean? = (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull

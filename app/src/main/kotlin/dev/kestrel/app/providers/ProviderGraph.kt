@@ -2,7 +2,6 @@ package dev.kestrel.app.providers
 
 import android.content.Context
 import dev.kestrel.app.SettingKeys
-import dev.kestrel.app.providerModels
 import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.privacy.settings.SettingsStore
 import dev.kestrel.providers.catalog.AuthMethod
@@ -167,8 +166,19 @@ internal class ProviderGraph(
 
     private val copilot by lazy { CopilotTargets(catalog, credentials, http) { profile, base -> moveCopilotBase(profile, base) } }
 
+    /** The profiles' model lists; "Refresh models" and the first use of an older Copilot list fetch by one path. */
+    private val lists = ModelLists(
+        settings,
+        { profile ->
+            refuseSwitchedOff(profile.providerId, profile.choiceId)
+            policy.openTemporaryHosts(ProfileHosts.hosts(profile, catalog)).use { discover(profile) }.orEmpty()
+        },
+        clock,
+        report,
+    )
+
     val resolver: TargetResolver by lazy {
-        TargetResolver(catalog, credentials, { settings.get(SettingKeys.providerModels(it)).models }, mapOf(CatalogLoader.COPILOT to copilot))
+        TargetResolver(catalog, credentials, { models(it).models }, mapOf(CatalogLoader.COPILOT to copilot))
     }
 
     /** What sub-project 5 asks for a profile's client (design D13). */
@@ -572,7 +582,7 @@ internal class ProviderGraph(
         val profile = draft.copy(credentialId = id, signedInAt = if (credential != null && signedIn) clock() else draft.signedInAt)
         var replaced: String? = null
         try {
-            settings.set(SettingKeys.providerModels(profile.id), ModelList(discovered, clock()))
+            lists.save(profile.id, discovered)
             update { setting ->
                 val earlier = setting.profiles.firstOrNull { it.id == profile.id }?.credentialId
                 replaced = earlier?.takeIf { old -> old != id && setting.profiles.none { it.id != profile.id && it.credentialId == old } }
@@ -615,7 +625,7 @@ internal class ProviderGraph(
             val credential = profile.credentialId?.let { credentials.read(it) }
             val confirmed = if (chatgptPlan(profile) && credential is Credential.OAuthToken) ChatGptPlanFlow.revoke(http, credential) else true
             profile.credentialId?.let { credentials.delete(it) }
-            settings.set(SettingKeys.providerModels(profileId), ModelList())
+            lists.clear(profileId)
             update { setting ->
                 val profiles = setting.profiles.filterNot { it.id == profileId }
                 setting.copy(profiles = profiles, defaultProfileId = setting.defaultProfileId.takeIf { it != profileId } ?: profiles.firstOrNull()?.id)
@@ -676,7 +686,17 @@ internal class ProviderGraph(
         if (profile.providerId == CatalogLoader.COPILOT) copilot.forget(profileId)
     }
 
-    suspend fun models(profileId: String): ModelList = settings.get(SettingKeys.providerModels(profileId))
+    /**
+     * The model list that Kestrel uses for the profile [profileId] ([ModelLists.current]): the requests, the agent's models
+     * and the Providers page read it by this one rule.
+     */
+    suspend fun models(profileId: String): ModelList {
+        val profile = settings.get(SettingKeys.PROVIDERS).profiles.firstOrNull { it.id == profileId } ?: return lists.stored(profileId)
+        return lists.current(profile)
+    }
+
+    /** The profile's list as stored, for the debug hooks that report what Kestrel holds. */
+    suspend fun storedModels(profileId: String): ModelList = lists.stored(profileId)
 
     /**
      * "Refresh models" on the profile page: the profile's list again, with its hosts leased. A borrowed sign-in that the
@@ -684,9 +704,7 @@ internal class ProviderGraph(
      */
     suspend fun refreshModels(profileId: String): List<ModelEntry> {
         val profile = settings.get(SettingKeys.PROVIDERS).profiles.firstOrNull { it.id == profileId } ?: return emptyList()
-        refuseSwitchedOff(profile.providerId, profile.choiceId)
-        val discovered = policy.openTemporaryHosts(ProfileHosts.hosts(profile, catalog)).use { discover(profile) }.orEmpty()
-        settings.set(SettingKeys.providerModels(profileId), ModelList(discovered, clock()))
+        val discovered = lists.refresh(profile)
         return OfferedModels.rows(catalog, profile.providerId, profile.choiceId, discovered)
     }
 

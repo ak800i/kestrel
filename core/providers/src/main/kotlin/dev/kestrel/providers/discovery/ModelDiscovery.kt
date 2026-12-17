@@ -32,7 +32,7 @@ data class DiscoveredModel(
         "DiscoveredModel(idLength=${id.length}, input=$input, reasoning=$reasoning, tools=$tools, style=$style)"
 }
 
-/** Reads a provider's model list; it runs only when a profile is created or the owner taps "Refresh models". */
+/** Reads a provider's model list; it runs only when a profile is created, when the owner taps "Refresh models", or at the first use of a Copilot list that an older Kestrel saved. */
 fun interface ModelDiscovery {
     suspend fun list(): List<DiscoveredModel>
 }

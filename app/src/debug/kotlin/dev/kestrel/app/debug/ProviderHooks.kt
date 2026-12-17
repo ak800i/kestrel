@@ -189,7 +189,7 @@ internal class ProviderHooks(private val graph: AppGraph) {
                 return "${CopilotCatalogueCase.run(source, standInModels())} standin=on"
             }
             val profile = copilotProfile()
-            return CopilotCatalogueCase.run(graph.providers.copilotModels(profile), graph.providers.models(profile.id).models)
+            return CopilotCatalogueCase.run(graph.providers.copilotModels(profile), graph.providers.storedModels(profile.id).models)
         }
         if (case == "allowance") {
             if (server != null) return "case=allowance outcome=skipped standin=on"
