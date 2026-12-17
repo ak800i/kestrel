@@ -14,11 +14,15 @@ class FakeMedia(adb: FakeAdb) {
     /** Whether the device has a camera folder, DCIM/Camera, before the newest card. */
     var camera = false
 
+    /** The rows of newest cards that earlier runs left in the camera's folder, and whether their files are there too. */
+    val leftovers = mutableListOf<String>()
+    var leftoverFiles = false
+
     init {
         adb.on("^date \\+%z$") { "+0100" }
         adb.on("^date \\+%Y-%m-%d$") { "2026-11-23" }
         adb.on("^content query --uri content://media/external/images/media --projection _id:datetaken:date_added$") {
-            (owner + test).joinToString("\n").ifEmpty { "No result found." }
+            (owner + leftovers + test).joinToString("\n").ifEmpty { "No result found." }
         }
         adb.on("^content query .* --where ") { test.joinToString("\n").ifEmpty { "No result found." } }
         // Noon of 2026-11-22 in +01:00 is 1795345200000 ms.
@@ -34,5 +38,9 @@ class FakeMedia(adb: FakeAdb) {
         // The newest card is the only test row, so deleting its file deletes every test row.
         adb.on("^rm -f \\S+/kestrel_test_newest_\\d{8}_\\d{6}\\.jpg$") { test.clear(); "" }
         adb.on("^rmdir ") { "" }
+        val leftover = Regex.escape("${TestPhotos.CAMERA}/kestrel_test_newest_*.jpg")
+        adb.on("^rm -f $leftover$") { leftoverFiles = false; "" }
+        adb.on("^content query .* --where .*GLOB.*$leftover") { leftovers.joinToString("\n").ifEmpty { "No result found." } }
+        adb.on("^content delete .* --where .*GLOB.*$leftover") { leftovers.clear(); "" }
     }
 }

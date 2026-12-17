@@ -11,7 +11,8 @@ import java.time.format.DateTimeFormatter
 /**
  * Test photos in `Pictures/KestrelTest` on a test device (design D5 of sub-project 6; the port of scripts\lib\Photos.ps1):
  * [add] puts cards dated at noon of a day there and has Android index them, and [remove] deletes the folder again;
- * photo-latest's one card goes where the device's gallery shows it first ([newestCard], [addNewest], [removeNewest]). They
+ * photo-latest's one card goes where the device's gallery shows it first ([newestCard], [addNewest], [removeNewest]), and the
+ * cards that earlier runs left in the camera's folder go before it ([removeLeftoverNewest]). They
  * read only counts of the device's images, never a file name of the owner's or an image.
  */
 class TestPhotos(private val device: Device, private val work: Path) {
@@ -129,6 +130,17 @@ class TestPhotos(private val device: Device, private val work: Path) {
         return rows(" --where ${card.where}").isEmpty() && imageCount() == before
     }
 
+    /**
+     * Deletes the newest cards that earlier runs left in the camera's folder, which a run that ended before its restore
+     * leaves, and their rows: only files that [newestCard] names, never another photo there. It fails when a row is left.
+     */
+    fun removeLeftoverNewest() {
+        device.idempotent("rm -f $CAMERA/$LEFTOVER")
+        if (rows(" --where $WHERE_LEFTOVER").isEmpty()) return
+        device.idempotent("content delete --uri $IMAGES --where $WHERE_LEFTOVER")
+        check(rows(" --where $WHERE_LEFTOVER").isEmpty()) { "Android still lists a test photo that an earlier run left in $CAMERA." }
+    }
+
     /** Deletes the folder, which deletes its rows, deletes any row that is left, and returns whether the device has [before] images again. */
     fun remove(before: Int): Boolean {
         device.idempotent("rm -rf $FOLDER")
@@ -159,6 +171,11 @@ class TestPhotos(private val device: Device, private val work: Path) {
 
         /** The where clause of the row of the file [path], quoted for the device's shell. */
         fun whereFile(path: String): String = "'_data='\\''$path'\\'''"
+
+        // The names that newestCard gives, as a glob of the shell and of SQLite, and the where clause of their rows in the
+        // camera's folder; SQLite's GLOB takes the name's underscores as they are, which LIKE would take for any character.
+        private const val LEFTOVER = "kestrel_test_newest_*.jpg"
+        private const val WHERE_LEFTOVER = "'_data GLOB '\\''$CAMERA/$LEFTOVER'\\'''"
         private val TOUCH = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         private val STAMP = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
         private val ROW = Regex("^Row: \\d+ ")

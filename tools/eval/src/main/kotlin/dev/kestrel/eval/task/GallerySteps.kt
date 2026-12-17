@@ -29,17 +29,53 @@ object Gallery {
      */
     val OWN_INDEX = setOf(PHOTOS)
 
+    /** Where photo-latest's card goes: [In] a folder, or [Nowhere], for the reason [Nowhere.why]. */
+    sealed interface CardFolder {
+        data class In(val path: String) : CardFolder
+
+        data class Nowhere(val why: String) : CardFolder
+    }
+
     /**
-     * The folder where [gallery] shows a new photo first, or null when no folder on [kind] serves. Samsung Gallery shows
+     * The folder where [gallery] shows a new photo first on the run's device, or why none serves. Samsung Gallery shows
      * every folder in its Pictures tab, so it gets the test folder. Google Photos, with the owner's account and its backup
      * off, shows in its Photos tab only the camera's folder (live run of 17 December 2026 on kestrel-api37: the test
-     * folder only under Collections, and a photo of 2020 first), so it gets the camera's folder, but only on a test AVD:
-     * on a phone its backup may be on, and the card would reach the owner's account.
+     * folder only under Collections, and a photo of 2020 first), so it gets the camera's folder, but only on a test AVD and
+     * only once Google Photos itself says that its backup is off ([backupOff]): with its backup on, the card would reach
+     * the owner's account, and a phone's backup may be on.
      */
-    fun newestFolder(gallery: String, kind: DeviceKind): String? = when {
-        gallery == SAMSUNG -> TestPhotos.FOLDER
-        kind == DeviceKind.EMULATOR -> TestPhotos.CAMERA
-        else -> null
+    fun newestFolder(scope: RunScope, gallery: String): CardFolder = when {
+        gallery == SAMSUNG -> CardFolder.In(TestPhotos.FOLDER)
+        scope.device.kind != DeviceKind.EMULATOR -> CardFolder.Nowhere(PHONE_BACKUP)
+        !backupOff(scope) -> CardFolder.Nowhere(BACKUP_NOT_OFF)
+        else -> CardFolder.In(TestPhotos.CAMERA)
+    }
+
+    const val PHONE_BACKUP = "Google Photos shows a new photo first only from the camera's folder, whose backup could take the test photo into the owner's account"
+    const val BACKUP_NOT_OFF = "Google Photos does not say that its backup is off, so a test photo in the camera's folder could reach the owner's account"
+
+    // Google Photos' account button, whose description says "Backup is off." while its backup is off (Google Photos 7.67 on
+    // kestrel-api37, 17 December 2026); Android has no other reading of it for the shell: its backup status provider
+    // answers only its partner apps, and its settings are its own.
+    private const val ACCOUNT_BUTTON = "selected_account_disc"
+    private const val BACKUP_IS_OFF = "Backup is off"
+    private const val BACKUP_READS = 10
+    private val BACKUP_PAUSE = 2.seconds
+
+    /**
+     * Whether Google Photos says that its backup is off: started from its launcher, its account button's description says so
+     * within [BACKUP_READS] reads; it is left behind the home screen. Kestrel's answer holds only a count, never the
+     * button's words, which name the owner's account.
+     */
+    private fun backupOff(scope: RunScope): Boolean {
+        val main = Installed.launcher(scope, PHOTOS) ?: return false
+        scope.restores.change("$PHOTOS opened", "Close $PHOTOS.") { scope.device.idempotent("am start -W -n $main") }
+        val off = (1..BACKUP_READS).any { read ->
+            if (read > 1) scope.clock.sleep(BACKUP_PAUSE)
+            scope.hooks.screenHas(packageName = PHOTOS, viewId = ACCOUNT_BUTTON, contains = BACKUP_IS_OFF).int("count") >= 1
+        }
+        scope.restores.change("the home screen in front", "Press Home.") { scope.device.idempotent("input keyevent KEYCODE_HOME") }
+        return off
     }
 
     /**
@@ -62,7 +98,8 @@ object Gallery {
 /**
  * photo-latest's photo (design D8 of sub-project 6): one card taken a minute ago on the device's clock, the newest image,
  * in the folder where the device's gallery shows it first ([Gallery.newestFolder], [TestPhotos.addNewest]); its time as a
- * viewer may show it, on a 12-hour and on a 24-hour clock, and its path go into [RunScope.notes]. A gallery that lists
+ * viewer may show it, on a 12-hour and on a 24-hour clock, and its path go into [RunScope.notes]. On a test AVD, the cards
+ * that earlier runs left in the camera's folder are deleted first ([TestPhotos.removeLeftoverNewest]). A gallery that lists
  * photos from its own index ([Gallery.OWN_INDEX]) is started before the run until it lists the card, and left behind the
  * home screen. Its restore, pushed first, deletes the card, and its folder when the card made it, and checks the count of
  * images.
@@ -74,10 +111,20 @@ data object NewestPhoto : Setup {
     private val LISTED_PAUSE = 2.seconds
 
     override fun apply(scope: RunScope): SetupResult {
-        val gallery = Gallery.of(scope) ?: return SetupResult.Untestable("no gallery is installed")
-        val folder = Gallery.newestFolder(gallery, scope.device.kind)
-            ?: return SetupResult.Untestable("Google Photos shows a new photo first only from the camera's folder, whose backup could take the test photo into the owner's account")
         val photos = TestPhotos(scope.device, scope.work.resolve("photos"))
+        // A card that a run left behind would be the newest photo; only a test AVD's camera folder ever holds one.
+        if (scope.device.kind == DeviceKind.EMULATOR) {
+            try {
+                photos.removeLeftoverNewest()
+            } catch (e: IllegalStateException) {
+                throw SetupFailed(e.message.orEmpty())
+            }
+        }
+        val gallery = Gallery.of(scope) ?: return SetupResult.Untestable("no gallery is installed")
+        val folder = when (val place = Gallery.newestFolder(scope, gallery)) {
+            is Gallery.CardFolder.In -> place.path
+            is Gallery.CardFolder.Nowhere -> return SetupResult.Untestable(place.why)
+        }
         val before = photos.imageCount()
         val card = photos.newestCard(folder)
         val byHand = "Delete ${card.path} on the device${if (card.makesFolder) ", and the folder ${card.folder} once it is empty" else ""}."
