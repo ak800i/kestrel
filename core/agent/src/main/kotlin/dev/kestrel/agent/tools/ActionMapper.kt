@@ -185,7 +185,8 @@ object ActionMapper {
         }
     }
 
-    private const val BAD_DATE = "The date is not valid."
+    /** The result of a call whose date is no day. */
+    const val BAD_DATE = "The date is not valid."
 
     // The Opens sentence of list_alarms, whose result is always the list that `AlarmSchedule` read.
     private const val LIST_ALARMS_DONE = "Kestrel read the clock's alarms."

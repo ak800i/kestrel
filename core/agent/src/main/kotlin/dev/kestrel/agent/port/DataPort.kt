@@ -29,7 +29,8 @@ interface DataPort {
 
     /**
      * Sets an alarm through Android's alarm intent: every week on [days], or once at its next time. With [showClock], the
-     * clock app shows its alarms after it set it, so that Kestrel can move it to a later day on its screen (plan 9A).
+     * clock app shows its alarms after it set it, so that Kestrel can move it to a later day on its screen (plan 9A). The
+     * agent's result says when the alarm rings, by the phone's time when the intent fires, in place of the Opens sentence.
      */
     suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>, showClock: Boolean): DataResult
 

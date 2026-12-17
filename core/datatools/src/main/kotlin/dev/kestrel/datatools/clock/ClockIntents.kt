@@ -1,13 +1,9 @@
 package dev.kestrel.datatools.clock
 
 import android.provider.AlarmClock
-import dev.kestrel.agent.port.AlarmDay
 import dev.kestrel.agent.port.IntentExtra
 import dev.kestrel.agent.port.IntentSpec
 import java.time.DayOfWeek
-import java.time.LocalDateTime
-import java.time.LocalTime
-import java.util.Locale
 
 /**
  * `set_alarm` and `set_timer` (design D12 of sub-project 5): Android's clock intents with `EXTRA_SKIP_UI`, so that the
@@ -31,17 +27,10 @@ object ClockIntents {
     fun showAlarms(): IntentSpec = IntentSpec(AlarmClock.ACTION_SHOW_ALARMS)
 
     /**
-     * set_alarm's line (plan 9A, live root cause), which says when the alarm rings, so that the model knows it: every week on
-     * [days], or, without days, once at the next time that the phone's clock reaches after [now] ([AlarmDay.next]), which is
-     * today while that time is still ahead and else tomorrow, as Android's clock sets it.
+     * The sentence of the alarm intent once it opened. The agent's result says when the alarm rings instead, by the phone's
+     * time when the intent fires (`AlarmPlan.Asked.line`, plan 9A's fix round).
      */
-    fun alarmLine(hour: Int, minute: Int, days: List<DayOfWeek>, now: LocalDateTime): String {
-        val rings = when {
-            days.isEmpty() -> "once, " + AlarmDay.words(AlarmDay.next(LocalTime.of(hour, minute), now), now.toLocalDate())
-            else -> AlarmDay.weekly(days)
-        }
-        return "Kestrel asked the clock app to set an alarm for %02d:%02d that rings %s.".format(Locale.ROOT, hour, minute, rings)
-    }
+    const val ALARM_ASKED = "Kestrel asked the clock app to set an alarm."
 
     fun timer(seconds: Int, label: String?): IntentSpec {
         val extras = mapOf(AlarmClock.EXTRA_LENGTH to IntentExtra.Number(seconds), AlarmClock.EXTRA_SKIP_UI to IntentExtra.Flag(true)) +

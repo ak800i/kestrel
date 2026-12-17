@@ -201,7 +201,7 @@ class AlarmDateTest {
         // The list that Kestrel read does not stay in front: Back shows the home screen, which was there before.
         assertEquals(listOf("Launch", "Launch", "Global"), harness.kinds())
         assertEquals(HOME, harness.screen.current)
-        assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel asked the clock app to set an alarm."))
+        assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel asked the clock app to set an alarm for 08:50 that rings once, tomorrow."))
     }
 
     // Review of plan 9A: the existing alarm's check ran only before a date's move, while the intent alone took the owner's
@@ -220,6 +220,39 @@ class AlarmDateTest {
                 harness.lastRequestText().contains("Kestrel set nothing: the clock app already has a one-time alarm at 22:45 with this label that is off"),
             )
         }
+    }
+
+    // Plan 9A's fix round: the alarm's minute may pass while Kestrel reads the clock's list, and the clock app sets the
+    // intent's one-time alarm for its next time when the intent fires. The result says when it rings from that moment.
+    private fun Harness.minutePassesDuringTheRead() {
+        screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) {
+            clock.time = clock.time.withHour(10).withMinute(45).withSecond(10)
+            screen("list-before")
+        }
+        clockScreens()
+    }
+
+    @Test
+    fun anAlarmWhoseMinutePassesWhileTheListIsReadRingsTomorrowAndSaysSo() = runTest {
+        val harness = alone("hour" to 10, "minute" to 45, at = LocalTime.of(10, 44, 50)).intentAlone()
+        harness.minutePassesDuringTheRead()
+
+        harness.run("set an alarm for 10:45")
+
+        assertEquals(listOf(SHOW_ALARMS, intent.action), harness.screen.sent.map { it.action })
+        assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel asked the clock app to set an alarm for 10:45 that rings once, tomorrow."))
+    }
+
+    @Test
+    fun anAlarmForTodayWhoseMinutePassesWhileTheListIsReadSetsNothing() = runTest {
+        val harness = alone("hour" to 10, "minute" to 45, "date" to "today", at = LocalTime.of(10, 44, 50)).intentAlone()
+        harness.minutePassesDuringTheRead()
+
+        harness.run("set an alarm for 10:45 today")
+
+        assertEquals(listOf(SHOW_ALARMS), harness.screen.sent.map { it.action })
+        assertEquals(HOME, harness.screen.current)
+        assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel set nothing: 10:45 today has passed."))
     }
 
     @Test

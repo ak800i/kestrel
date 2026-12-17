@@ -1031,7 +1031,7 @@ class AgentToolsTest {
         harness.run("Set an alarm for 7:30")
 
         assertEquals(listOf(intent.copy(packageName = clock)), harness.screen.sent)
-        assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel opened it."))
+        assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel asked the clock app to set an alarm for 07:30 that rings once, tomorrow."))
     }
 
     @Test

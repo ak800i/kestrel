@@ -11,6 +11,7 @@ import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
+import dev.kestrel.agent.tools.ActionMapper
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.AlarmPlan
 import dev.kestrel.agent.tools.Tools
@@ -56,11 +57,10 @@ import java.util.Locale
  */
 internal class AlarmSchedule(private val run: TaskRun, private val tool: String) {
     /**
-     * What the tool did: [Set] with its result, or null for the intent's own, and the app in [front] afterwards; or [NotSet]
-     * with the step's outcome.
+     * What the tool did: [Set] with its result and the app in [front] afterwards; or [NotSet] with the step's outcome.
      */
     sealed interface Result {
-        class Set(val ok: DataResult.Ok?, val front: String?) : Result
+        class Set(val ok: DataResult.Ok, val front: String?) : Result
 
         class NotSet(val outcome: Outcome) : Result
     }
@@ -99,34 +99,52 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
     }
 
     /**
-     * Sets [call]'s alarm at [now] through the alarm intent's [launch], which the launch check cleared, once the clock's list
-     * shows no alarm that the intent would take, moves it to its date when it has a later one, and shows [front] again.
+     * Sets [call]'s alarm through the alarm intent's [launch], which the launch check cleared at the call's time [now], once
+     * the clock's list shows no alarm that the intent would take, moves it to its date when it has a later one, and shows
+     * [front] again. The plan is made again when the intent fires ([AlarmPlan.Asked.plan]): the read of the list takes a
+     * while, and an alarm whose minute passed meanwhile rings a day later, or on its date has passed and sets nothing.
      */
     suspend fun set(call: AgentCall.SetAlarm, now: LocalDateTime, launch: CheckedLaunch, front: String?): Result {
-        val dated = dated(call, now)
+        val asked = AlarmPlan.Asked.of(call, now.toLocalDate()) ?: return Result.NotSet(Outcome.Failed(ActionMapper.BAD_DATE))
+        // The intent that the call's time chose shows the clock's screen only for a move to a later day.
+        val moves = asked.plan(now) is AlarmPlan.OnDate
         if (!knows(launch.target)) {
-            if (dated != null) return Result.NotSet(Outcome.Failed(notOnDate(dated)))
-            return if (run.launches.open(launch).done) Result.Set(null, front = null) else Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED))
+            val at = firing()
+            return when (val plan = asked.plan(at)) {
+                is AlarmPlan.Passed -> Result.NotSet(Outcome.Failed(AlarmPlan.passed(call, plan, at.toLocalDate())))
+                is AlarmPlan.OnDate -> Result.NotSet(Outcome.Failed(notOnDate(ClockAlarm(asked.time, call.label, plan.date, plan.next, at.toLocalDate()))))
+                is AlarmPlan.Intent ->
+                    if (run.launches.open(launch).done) Result.Set(line(asked.line(plan, at)), front = null) else Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED))
+            }
         }
-        val time = LocalTime.of(call.hour, call.minute)
-        val days = call.days.toSet()
-        val listed = when (val read = read(time, front, now.toLocalDate())) {
+        val listed = when (val read = read(asked.time, front, now.toLocalDate())) {
             is Read.Stop -> return Result.NotSet(read.outcome)
             Read.Paused -> return Result.NotSet(Outcome.Failed(unread(PAUSED)))
             is Read.Unread -> return Result.NotSet(Outcome.Failed(unread(read.why))).also { putBack(front, launch.target) }
             is Read.Listed -> read
         }
-        taken(time, call.label, days, GoogleClock.alike(listed.cards, time, call.label, days))?.let {
+        taken(asked.time, call.label, asked.days, GoogleClock.alike(listed.cards, asked.time, call.label, asked.days))?.let {
             putBack(front, launch.target)
             return Result.NotSet(Outcome.Failed(it))
         }
+        val at = firing()
+        val plan = asked.plan(at)
+        if (plan is AlarmPlan.Passed) {
+            putBack(front, launch.target)
+            return Result.NotSet(Outcome.Failed(AlarmPlan.passed(call, plan, at.toLocalDate())))
+        }
         if (!run.launches.open(launch).done) return Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED)).also { putBack(front, launch.target) }
-        if (dated == null) return Result.Set(null, front = putBack(front, launch.target))
+        if (!moves && plan is AlarmPlan.Intent) return Result.Set(line(asked.line(plan, at)), front = putBack(front, launch.target))
         run.ports.screen.waitForFront(launch.target, ScreenSteps.FRONT_WAIT_MILLIS)
-        val existed = listed.cards.filter { !it.repeats && it.time == time }
-        val moved = move(dated.copy(existed = existed), listed.shown)
+        // The clock's screen shows the alarm for its next time as the intent fired; the move takes it to its date.
+        val existed = listed.cards.filter { !it.repeats && it.time == asked.time }
+        val alarm = ClockAlarm(asked.time, call.label, checkNotNull(asked.date), AlarmDay.next(asked.time, at), at.toLocalDate(), existed)
+        val moved = move(alarm, listed.shown)
         return Result.Set(moved.ok, front = if (moved.paused) null else putBack(front, launch.target))
     }
+
+    // The phone's time as the alarm intent fires.
+    private fun firing(): LocalDateTime = run.ports.clock.now().toLocalDateTime()
 
     // The clock's alarm list, opened by its own intent through the launch check, as far as it shows the alarms of [time]:
     // Google Clock sorts its alarms by their time of day, so a card before the time and one after it, or the list's ends,
@@ -304,11 +322,6 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
         /** The clock apps whose screens Kestrel knows for an alarm's date. */
         fun knows(packageName: String?): Boolean = packageName == GoogleClock.PACKAGE
 
-        // [call]'s alarm when it rings once on a later day than its next time at [now], which the clock's screen sets; else null.
-        private fun dated(call: AgentCall.SetAlarm, now: LocalDateTime): ClockAlarm? {
-            val plan = AlarmPlan.of(call, now) as? AlarmPlan.OnDate ?: return null
-            return ClockAlarm(LocalTime.of(call.hour, call.minute), call.label, plan.date, plan.next, now.toLocalDate())
-        }
 
         /** `set_alarm`'s result for a clock app that cannot take a date: Kestrel set nothing, and the model asks the owner. */
         fun notOnDate(alarm: ClockAlarm): String =

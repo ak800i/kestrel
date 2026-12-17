@@ -53,4 +53,42 @@ class AlarmPlanTest {
         assertEquals("on Friday 18 December", AlarmDay.words(LocalDate.of(2026, 12, 18), today))
         assertEquals("on Tuesday 5 January 2027", AlarmDay.words(LocalDate.of(2027, 1, 5), today))
     }
+
+    // set_alarm's result says when the alarm rings (plan 9A, live root cause): without days, Android's clock sets it for the
+    // next time that its clock reaches when the intent fires, so a time still ahead then rings today and not tomorrow.
+    private fun line(hour: Int, minute: Int, days: List<DayOfWeek> = emptyList(), at: LocalDateTime = now): String {
+        val asked = checkNotNull(AlarmPlan.Asked.of(AgentCall.SetAlarm(hour, minute, null, days, null), at.toLocalDate()))
+        return asked.line(asked.plan(at) as AlarmPlan.Intent, at)
+    }
+
+    @Test
+    fun anAlarmWithoutDaysRingsOnceTodayWhileItsTimeIsAheadAndElseTomorrow() {
+        assertEquals("Kestrel asked the clock app to set an alarm for 10:45 that rings once, today.", line(10, 45))
+        assertEquals("Kestrel asked the clock app to set an alarm for 08:50 that rings once, tomorrow.", line(8, 50))
+        // The minute that the clock shows has begun, so the clock sets it for tomorrow.
+        assertEquals("Kestrel asked the clock app to set an alarm for 10:13 that rings once, tomorrow.", line(10, 13))
+    }
+
+    @Test
+    fun anAlarmWithDaysRingsEveryWeekOnThemInTheWeeksOrder() {
+        assertEquals("Kestrel asked the clock app to set an alarm for 10:45 that rings every Wednesday.", line(10, 45, listOf(DayOfWeek.WEDNESDAY)))
+        assertEquals(
+            "Kestrel asked the clock app to set an alarm for 07:00 that rings every Monday, Wednesday and Sunday.",
+            line(7, 0, listOf(DayOfWeek.SUNDAY, DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.MONDAY)),
+        )
+        assertEquals("Kestrel asked the clock app to set an alarm for 07:00 that rings every day.", line(7, 0, DayOfWeek.entries.reversed()))
+    }
+
+    // Plan 9A's fix round: the date that the call names is read at the call's time, and the plan again when the intent fires.
+    @Test
+    fun theAskedDateStaysAndThePlanFollowsTheTimeOfTheIntent() {
+        val asked = checkNotNull(AlarmPlan.Asked.of(AgentCall.SetAlarm(10, 45, null, emptyList(), "today"), today))
+        val later = LocalDateTime.of(2026, 12, 16, 10, 45, 10)
+
+        assertEquals(AlarmPlan.Intent(today), asked.plan(now))
+        assertEquals(AlarmPlan.Passed(today), asked.plan(later))
+        val tomorrow = checkNotNull(AlarmPlan.Asked.of(AgentCall.SetAlarm(10, 45, null, emptyList(), "tomorrow"), today))
+        assertEquals(AlarmPlan.OnDate(today.plusDays(1), next = today), tomorrow.plan(now))
+        assertEquals(AlarmPlan.Intent(today.plusDays(1)), tomorrow.plan(later))
+    }
 }
