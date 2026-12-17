@@ -186,6 +186,10 @@ sealed interface AgentCall {
         override val tool: String get() = Tools.GET_LOCATION
     }
 
+    data object ListAlarms : AgentCall {
+        override val tool: String get() = Tools.LIST_ALARMS
+    }
+
     data class MediaControl(val action: MediaAction) : AgentCall {
         override val tool: String get() = Tools.MEDIA_CONTROL
     }

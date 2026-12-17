@@ -1,8 +1,11 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.loop.AlarmSchedule
 import dev.kestrel.agent.loop.GoogleClock
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.Direction
+import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
@@ -44,10 +47,12 @@ class AlarmDateTest {
         }
 
     // Google Clock's alarm list shows [before] when Kestrel opens it to read it, and [after] once the alarm intent ran; each
-    // press after it shows the next recorded screen.
+    // press after it shows the next recorded screen, and Back on any of the clock's screens shows the home screen, as Back
+    // from the root of the clock's task does.
     private fun Harness.clockScreens(vararg steps: Pair<String, String>, before: String = "list-before", after: String = "list-today") {
         screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { screen(before) }
         screen.onOpen(screen(after))
+        screen.on({ action, shown -> action == ScreenAction.Global(GlobalKind.BACK) && ScreenTree.frontWindow(shown)?.packageName == GoogleClock.PACKAGE }) { HOME }
         for ((pressed, next) in steps) {
             screen.on({ action, shown ->
                 val element = (action as? ScreenAction.Tap)?.key?.let(shown::element)
@@ -74,9 +79,11 @@ class AlarmDateTest {
         harness.run("set an alarm for 10:45 tomorrow called Probe")
 
         assertEquals(listOf(true), harness.data.alarmShowsClock)
-        // The list is read before the intent; its two cards fit on the screen, which does not scroll.
+        // The list is read before the intent; its two cards fit on the screen, which does not scroll. Back afterwards shows
+        // the home screen, which was in front before set_alarm (plan 9A's release candidate).
         assertEquals(listOf(SHOW_ALARMS, intent.action), harness.screen.sent.map { it.action })
-        assertEquals(listOf("Launch", "Launch", "Tap", "Tap", "Tap", "Tap", "Tap"), harness.kinds())
+        assertEquals(listOf("Launch", "Launch", "Tap", "Tap", "Tap", "Tap", "Tap", "Global"), harness.kinds())
+        assertEquals(HOME, harness.screen.current)
         assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel set an alarm for 10:45 that rings once, tomorrow; the clock's alarm list shows it there."))
     }
 
@@ -116,6 +123,8 @@ class AlarmDateTest {
 
             assertEquals(list, listOf(SHOW_ALARMS), harness.screen.sent.map { it.action })
             assertTrue(harness.kinds().toString(), "Tap" !in harness.kinds())
+            // An alarm that sets nothing does not leave the list that Kestrel read in front either.
+            assertEquals(list, HOME, harness.screen.current)
             val text = harness.lastRequestText()
             assertTrue(
                 text,
@@ -188,7 +197,9 @@ class AlarmDateTest {
 
         assertEquals(listOf(false), harness.data.alarmShowsClock)
         assertEquals(listOf(SHOW_ALARMS, intent.action), harness.screen.sent.map { it.action })
-        assertEquals(listOf("Launch", "Launch"), harness.kinds())
+        // The list that Kestrel read does not stay in front: Back shows the home screen, which was there before.
+        assertEquals(listOf("Launch", "Launch", "Global"), harness.kinds())
+        assertEquals(HOME, harness.screen.current)
         assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel asked the clock app to set an alarm."))
     }
 
@@ -251,11 +262,11 @@ class AlarmDateTest {
         assertEquals(listOf("Tap"), harness.kinds())
     }
 
-    // Plan 9A: the move leaves Clock's list in front, whose card of the alarm shows its switch, which set_alarm turned on; a
-    // finish that cites the switch without its state cites the state that the task's own action gave it.
+    // Plan 9A's release candidate: the move does not leave the clock's list in front, so a finish cites set_alarm's step,
+    // whose result says that the clock's list shows the alarm on its date.
     @Test
-    fun theSwitchOfTheMovedAlarmIsEvidenceOfTheStateThatTheMoveGaveIt() = runTest {
-        val finish = call("finish", null, null, null, "summary" to "Set for tomorrow.", "evidence" to listOf(mapOf("target" to mapOf("label" to "10:45 AM alarm"))))
+    fun theStepOfTheMovedAlarmIsTheFinishsEvidence() = runTest {
+        val finish = call("finish", null, null, null, "summary" to "Set for tomorrow.", "evidence" to listOf(mapOf("step" to 1)))
         val harness = harness(calls = listOf(tomorrow, finish, stop))
         harness.clockScreens(
             "alarm_card" to "editor",
@@ -270,7 +281,51 @@ class AlarmDateTest {
         assertEquals(EndReason.FINISHED, report.end)
     }
 
+    private fun listing(clock: String = GoogleClock.PACKAGE): Harness =
+        Harness(HOME, listOf(call("list_alarms", null, null, null), stop)).apply {
+            this.clock.time = ZonedDateTime.of(2026, 12, 16, 17, 40, 0, 0, ZoneId.of("Europe/Belgrade"))
+            screen.resolver = { clock }
+            screen.installed = screen.installed + clock
+        }
+
+    // Plan 9A's release candidate (live run of 17 December 2026): the model read Clock's list on Clock's screen, and with its
+    // "Add alarm" in front it created an alarm there. list_alarms gives the list as data and shows the home screen again.
+    @Test
+    fun listAlarmsGivesEveryAlarmOfTheClocksListAndShowsTheScreenThatWasInFront() = runTest {
+        val harness = listing()
+        harness.clockScreens(before = "list-two-labels")
+
+        harness.run("which alarms do I have")
+
+        assertEquals(listOf(SHOW_ALARMS), harness.screen.sent.map { it.action })
+        // The list scrolls: up to its top, which does not move, then down to its end, which does not move either.
+        assertEquals(listOf("Launch", "Scroll", "Scroll", "Global"), harness.kinds())
+        assertEquals(listOf(Direction.UP, Direction.DOWN), harness.screen.actions.filterIsInstance<ScreenAction.Scroll>().map { it.direction })
+        assertEquals(HOME, harness.screen.current)
+        val text = harness.lastRequestText()
+        for (line in listOf(
+            "alarm · 08:30 · off · every Monday, Tuesday, Wednesday, Thursday and Friday",
+            "alarm · 09:00 · off · every Saturday and Sunday",
+            "alarm · 22:45 · off · once · label: ",
+            "alarm · 22:45 · on · once, today · label: ",
+            "4 alarms. Set a missing alarm with set_alarm.",
+        )) {
+            assertTrue(line, text.contains(line))
+        }
+    }
+
+    @Test
+    fun listAlarmsOfAClockAppWhoseScreenKestrelDoesNotKnowReadsNothingAndSaysSo() = runTest {
+        val harness = listing(clock = "com.sec.android.app.clockpackage")
+
+        harness.run("which alarms do I have")
+
+        assertTrue(harness.screen.launched.isEmpty())
+        assertTrue(harness.lastRequestText(), harness.lastRequestText().contains(AlarmSchedule.NOT_READABLE))
+    }
+
     private companion object {
         const val SHOW_ALARMS = "android.intent.action.SHOW_ALARMS"
+        val HOME: ScreenSnapshot = Screens.app("com.android.launcher3", "Home")
     }
 }

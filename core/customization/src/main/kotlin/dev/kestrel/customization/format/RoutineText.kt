@@ -24,6 +24,7 @@ object RoutineText {
         Tools.CREATE_EVENT to "Add an event to the calendar",
         Tools.SET_ALARM to "Set an alarm",
         Tools.SET_TIMER to "Set a timer",
+        Tools.LIST_ALARMS to "List the clock's alarms",
         Tools.LIST_NOTIFICATIONS to "List the notifications",
         Tools.LIST_SMS to "List the text messages",
         Tools.COMPOSE_SMS to "Write a text message",

@@ -192,6 +192,7 @@ object ToolArguments {
         Tools.COMPOSE_SMS -> AgentCall.ComposeSms(r.string("number"), r.string("text"))
         Tools.LIST_CALLS -> AgentCall.ListCalls(r.optionalInt("limit", 1..Tools.LIST_MAX) ?: Tools.LIST_MAX)
         Tools.GET_LOCATION -> AgentCall.GetLocation
+        Tools.LIST_ALARMS -> AgentCall.ListAlarms
         Tools.MEDIA_CONTROL -> AgentCall.MediaControl(r.choice("action", MEDIA))
         Tools.NAVIGATE -> AgentCall.Navigate(r.choice("app", NAVIGATION), r.string("to"), r.optionalChoice("mode", MODES))
         Tools.ASK_USER -> AgentCall.AskUser(r.string("question", Tools.QUESTION_LIMIT))

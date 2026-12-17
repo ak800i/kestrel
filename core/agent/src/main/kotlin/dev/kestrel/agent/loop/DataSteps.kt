@@ -100,18 +100,22 @@ internal class DataSteps(private val run: TaskRun) {
                     is Launches.Launch.Stop -> return Done(call.tool, checked.outcome, detail = detail(call))
                     is Launches.Launch.Go -> checked.launch
                 }
-                // An alarm is set once the clock's list shows none that its intent would take, and moved to its date there (plan 9A).
+                // An alarm is set once the clock's list shows none that its intent would take, and moved to its date there; the
+                // clock's alarms are read on its list; both show the app in front again afterwards (plan 9A).
                 var shown = launch.target.takeIf { opens.front }
-                if (call is AgentCall.SetAlarm) {
-                    when (val set = AlarmSchedule(run).set(call, now, launch, front)) {
-                        is AlarmSchedule.Result.NotSet -> return Done(call.tool, set.outcome, detail = detail(call))
-                        is AlarmSchedule.Result.Set -> {
-                            scheduled = set.ok
-                            shown = set.front ?: shown
-                        }
+                val schedule = AlarmSchedule(run, call.tool)
+                val clock = when (call) {
+                    is AgentCall.SetAlarm -> schedule.set(call, now, launch, front)
+                    AgentCall.ListAlarms -> schedule.list(launch, front, now.toLocalDate())
+                    else -> null
+                }
+                when (clock) {
+                    is AlarmSchedule.Result.NotSet -> return Done(call.tool, clock.outcome, detail = detail(call))
+                    is AlarmSchedule.Result.Set -> {
+                        scheduled = clock.ok
+                        shown = clock.front ?: shown
                     }
-                } else if (!run.launches.open(launch).done) {
-                    return Done(call.tool, Outcome.Failed(NOT_OPENED), detail = detail(call))
+                    null -> if (!run.launches.open(launch).done) return Done(call.tool, Outcome.Failed(NOT_OPENED), detail = detail(call))
                 }
                 Opened(shown, opens.done)
             }
@@ -160,10 +164,7 @@ internal class DataSteps(private val run: TaskRun) {
             else -> return first
         }
         // Back to the task's app before the tool runs again (D12, D15).
-        if (front != null && !run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS)) {
-            (run.launches.app(front) as? Launches.Launch.Go)?.let { run.launches.open(it.launch) }
-            run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS)
-        }
+        if (front != null) run.launches.returnTo(front)
         val again = ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contactRef) ?: return DataResult.Failed(NOT_DATA)
         return when (again) {
             is DataResult.NeedsPermission -> null
