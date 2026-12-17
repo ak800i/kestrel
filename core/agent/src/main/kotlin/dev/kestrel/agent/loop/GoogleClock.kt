@@ -72,11 +72,18 @@ internal object GoogleClock {
      * The cards of Google Clock's alarm list in front, from its top to its bottom, with the day on which each one-time alarm
      * rings from [today]; null when the front screen is not that list.
      */
-    fun alarms(screen: ScreenSnapshot, today: LocalDate): List<ClockCard>? {
+    fun alarms(screen: ScreenSnapshot, today: LocalDate): List<ClockCard>? = window(screen, today)?.cards?.mapNotNull { it.card }
+
+    /**
+     * Google Clock's alarm list in front as one window of it: every card where the list shows it, with its alarm when the
+     * card shows its time and its switch, between the list's edges (the screen's front window when the list does not
+     * scroll); null when the front screen is not that list.
+     */
+    fun window(screen: ScreenSnapshot, today: LocalDate): ClockWindow? {
         val page = page(screen)?.takeIf { it.isList() } ?: return null
-        return page.cards().map { card ->
-            if (card.repeats) ClockCard(card.time, card.label, card.spoken?.let(::days), card.enabled) else ClockCard(card.time, card.label, emptySet(), card.enabled, card.rings(today))
-        }
+        val edges = page.scrollable()?.bounds ?: ScreenTree.frontWindow(screen)?.bounds ?: return null
+        val cards = page.all("alarm_card").map { element -> ShownCard(page.card(element)?.alarm(today), element.bounds.top, element.bounds.bottom) }
+        return ClockWindow(cards, edges.top, edges.bottom)
     }
 
     /** The alarm list of Google Clock's screen in front, which scrolls; null when it does not scroll, as a short list does. */
@@ -198,10 +205,14 @@ internal object GoogleClock {
             fun rings(today: LocalDate): LocalDate? = upcoming?.let { scheduledFor(it, today) ?: day(it, today) }
 
             fun existed(alarm: ClockAlarm): Boolean = alarm.existed.any { !it.repeats && it.time == time && it.label == label }
+
+            // The alarm that the card shows, with the day on which it rings from [today] when it rings once.
+            fun alarm(today: LocalDate): ClockCard =
+                if (repeats) ClockCard(time, label, spoken?.let(::days), enabled) else ClockCard(time, label, emptySet(), enabled, rings(today))
         }
 
         // A card's time, switch, label, next ring and days; null for a card cut by the list's edge, which shows no time.
-        private fun card(card: ScreenElement): Card? {
+        fun card(card: ScreenElement): Card? {
             val index = screen.elements.indexOf(card)
             val inside = elements.filter { index in ScreenTree.ancestors(screen, screen.elements.indexOf(it)) }
             fun child(id: String) = inside.singleOrNull { ScreenTree.idName(it.viewId) == id }

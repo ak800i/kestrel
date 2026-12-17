@@ -5,6 +5,7 @@ import dev.kestrel.agent.loop.GoogleClock
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Direction
+import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.ScreenAction
@@ -312,6 +313,84 @@ class AlarmDateTest {
         )) {
             assertTrue(line, text.contains(line))
         }
+    }
+
+    // Review of plan 9A's release candidate: the list's windows overlap as it scrolls, and a card read in two windows is one
+    // alarm, but two alike alarms, unlabelled one-time alarms at 07:00 that are both off, are two. The list's two windows,
+    // drawn from list-two-labels' cards at its top and scrolled by 604 pixels to its end, both show the second one.
+    @Test
+    fun twoAlikeAlarmsAreTwoAlarmsByTheirPlaceInTheListAcrossItsOverlappingWindows() = runTest {
+        val harness = listing()
+        harness.clockScreens(before = "list-sevens-top")
+        var scrolled = false
+        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && action.direction == Direction.DOWN && !scrolled }) {
+            scrolled = true
+            screen("list-sevens-bottom")
+        }
+
+        harness.run("which alarms do I have")
+
+        assertTrue(scrolled)
+        val text = harness.lastRequestText()
+        assertEquals(text, 2, Regex("alarm · 07:00 · off · once").findAll(text).count())
+        for (line in listOf("alarm · 08:30 · off", "alarm · 09:00 · off", "alarm · 22:45 · on · once, today", "alarm · 22:45 · off · once", "6 alarms.")) {
+            assertTrue(line, text.contains(line))
+        }
+    }
+
+    // Review of plan 9A's release candidate: a pause lets the owner use the phone, so a tool that stopped at the gate leaves
+    // the screen as it is, neither Back nor the task's app again, and the next turn observes it.
+    @Test
+    fun aPauseWhileListAlarmsReadsTheListLeavesTheScreenToTheNextTurn() = runTest {
+        val harness = listing()
+        harness.clockScreens(before = "list-two-labels")
+        // The turn's gate, set_alarm's own, then the list's first read.
+        harness.owner.gates += listOf(Gate.GO, Gate.GO, Gate.RESUMED)
+
+        harness.run("which alarms do I have")
+
+        assertEquals(listOf("Launch"), harness.kinds())
+        assertEquals(GoogleClock.PACKAGE, ScreenTree.frontWindow(harness.screen.current!!)?.packageName)
+        assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("Kestrel could not read the clock's alarms: the task was paused"))
+    }
+
+    @Test
+    fun aPauseWhileSetAlarmReadsTheListOrMovesTheAlarmLeavesTheScreenToTheNextTurn() = runTest {
+        val read = harness()
+        read.clockScreens()
+        read.owner.gates += listOf(Gate.GO, Gate.GO, Gate.RESUMED)
+
+        read.run("set an alarm for 10:45 tomorrow called Probe")
+
+        assertEquals(listOf("Launch"), read.kinds())
+        assertEquals(GoogleClock.PACKAGE, ScreenTree.frontWindow(read.screen.current!!)?.packageName)
+        assertTrue(read.lastRequestText(), read.lastRequestText().contains("Kestrel set nothing: it could not read the clock's alarms first: the task was paused."))
+
+        val moving = harness()
+        moving.clockScreens("alarm_card" to "editor")
+        // The list's read passes its gate; the move's first step stops at its own.
+        moving.owner.gates += listOf(Gate.GO, Gate.GO, Gate.GO, Gate.RESUMED)
+
+        moving.run("set an alarm for 10:45 tomorrow called Probe")
+
+        assertEquals(listOf("Launch", "Launch"), moving.kinds())
+        assertEquals(GoogleClock.PACKAGE, ScreenTree.frontWindow(moving.screen.current!!)?.packageName)
+        assertTrue(moving.lastRequestText(), moving.lastRequestText().contains("and could not move it to tomorrow on the clock's screen: the task was paused."))
+    }
+
+    // An app that Kestrel did not open, in front when the tool would show the task's app again, stays in front.
+    @Test
+    fun anOwnersAppInFrontAtThePutBackStaysInFront() = runTest {
+        val harness = listing()
+        harness.clockScreens(before = "list-two-labels")
+        val owners = Screens.app("org.telegram.messenger", "Telegram")
+        harness.screen.on({ action, _ -> action is ScreenAction.Scroll }) { owners }
+        harness.screen.inFront = { wanted -> harness.screen.current?.let { ScreenTree.frontWindow(it)?.packageName } == wanted }
+
+        harness.run("which alarms do I have")
+
+        assertEquals(listOf("Launch", "Scroll"), harness.kinds())
+        assertEquals(owners, harness.screen.current)
     }
 
     @Test

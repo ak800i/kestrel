@@ -34,8 +34,10 @@ import java.util.Locale
  * whole, and `set_alarm`, after the launch check cleared its alarm intent, reads it first, and moves an alarm on a later
  * day than its next time there. Android has no API for another app's alarms, so the list is read as the owner would read
  * it: each step reads a fresh snapshot, [GoogleClock] names the press or the scroll, and it runs only when the safety check
- * runs it without a question, as Kestrel's own taps before a question do. Afterwards Kestrel shows again the app that was
- * in front before the call ([putBack]): a task never finds the clock's list, with its "Add alarm", left in front by a
+ * runs it without a question, as Kestrel's own taps before a question do. The list's windows overlap as it scrolls, and
+ * [ClockListReading] reads each card once by its place in the list. Afterwards Kestrel shows again the app that was in
+ * front before the call ([putBack]), unless the task was paused meanwhile, after which the owner's screen stays for the next
+ * turn to observe: a task never finds the clock's list, with its "Add alarm", left in front by a
  * tool (plan 9A's release candidate: in a live run of 17 December 2026 the model created an alarm on that screen).
  *
  * Android's alarm intent has no date, so `set_alarm`'s intent sets the alarm for its next time with the clock app's screen
@@ -64,14 +66,20 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
     }
 
     // The clock's alarm list: its [cards], and the screen that showed it last, as [fingerprint] reads it; or why it was not
-    // read, a fixed sentence; or the launch check's refusal of the list's intent.
+    // read, a fixed sentence; or the launch check's refusal of the list's intent; or the task's pause, during which the owner
+    // may have used the phone.
     private sealed interface Read {
         class Listed(val cards: List<ClockCard>, val shown: List<String>) : Read
 
         class Unread(val why: String) : Read
 
         class Stop(val outcome: Outcome) : Read
+
+        data object Paused : Read
     }
+
+    // The move's result, and whether it stopped at the task's pause.
+    private class Move(val ok: DataResult.Ok, val paused: Boolean = false)
 
     /**
      * `list_alarms`: reads the whole alarm list of the clock that [launch], the list's intent that the launch check cleared,
@@ -80,10 +88,12 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
     suspend fun list(launch: CheckedLaunch, front: String?, today: LocalDate): Result {
         if (!knows(launch.target)) return Result.NotSet(Outcome.Failed(NOT_READABLE))
         val read = if (open(launch, front)) scan(today, above = { true }, below = { true }) else Read.Unread(NO_LIST)
-        val shown = putBack(front, launch.target)
+        // After a pause the screen is the owner's: the next turn observes it, and nothing shows the task's app again.
+        val shown = if (read == Read.Paused) null else putBack(front, launch.target)
         return when (read) {
             is Read.Listed -> Result.Set(listed(read.cards, today), shown)
-            is Read.Unread -> Result.NotSet(Outcome.Failed("Kestrel could not read the clock's alarms: ${read.why}"))
+            is Read.Unread -> Result.NotSet(Outcome.Failed(notListed(read.why)))
+            Read.Paused -> Result.NotSet(Outcome.Failed(notListed(PAUSED)))
             is Read.Stop -> Result.NotSet(read.outcome)
         }
     }
@@ -102,6 +112,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
         val days = call.days.toSet()
         val listed = when (val read = read(time, front, now.toLocalDate())) {
             is Read.Stop -> return Result.NotSet(read.outcome)
+            Read.Paused -> return Result.NotSet(Outcome.Failed(unread(PAUSED)))
             is Read.Unread -> return Result.NotSet(Outcome.Failed(unread(read.why))).also { putBack(front, launch.target) }
             is Read.Listed -> read
         }
@@ -114,7 +125,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
         run.ports.screen.waitForFront(launch.target, ScreenSteps.FRONT_WAIT_MILLIS)
         val existed = listed.cards.filter { !it.repeats && it.time == time }
         val moved = move(dated.copy(existed = existed), listed.shown)
-        return Result.Set(moved, front = putBack(front, launch.target))
+        return Result.Set(moved.ok, front = if (moved.paused) null else putBack(front, launch.target))
     }
 
     // The clock's alarm list, opened by its own intent through the launch check, as far as it shows the alarms of [time]:
@@ -137,24 +148,32 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
     }
 
     // The cards of the list in front, scrolling it up while [above] wants the cards above the shown ones and down while
-    // [below] wants those below, until the list's end in that direction.
+    // [below] wants those below, until the list's end in that direction; each card once by its place in the list.
     private suspend fun scan(today: LocalDate, above: (List<ClockCard>) -> Boolean, below: (List<ClockCard>) -> Boolean): Read {
-        val seen = LinkedHashSet<ClockCard>()
+        val reading = ClockListReading()
         var top = false
         var bottom = false
+        // The scroll that showed the screen in front, while its window is still to be read; null for the list's first.
+        var scrolled: Direction? = null
+        var unread = true
         repeat(MAX_STEPS) {
-            if (run.gate()) return Read.Unread(PAUSED)
+            if (run.gate()) return Read.Paused
             val screen = run.fresh()
-            val cards = GoogleClock.alarms(screen, today) ?: return Read.Unread(NO_LIST)
-            seen += cards
+            val window = GoogleClock.window(screen, today) ?: return Read.Unread(NO_LIST)
+            if (unread && !reading.add(window, scrolled)) return Read.Unread(UNPLACED)
+            val cards = window.cards.mapNotNull { it.card }
             val up = !top && above(cards)
             val down = !bottom && below(cards)
             val list = GoogleClock.alarmList(screen)
-            if (list == null || (!up && !down)) return Read.Listed(seen.toList(), fingerprint(screen))
+            if (list == null || (!up && !down)) return Read.Listed(reading.cards, fingerprint(screen))
             val direction = if (up) Direction.UP else Direction.DOWN
             act(screen, list, ActionKind.SCROLL, "the alarm list") { ScreenAction.Scroll(it.key, direction, expect(it)) }?.let { return Read.Unread(it) }
-            if (settled(fingerprint(screen), settles = 1) == null) {
-                if (up) top = true else bottom = true
+            // A scroll that left the list as it was reached its end, and shows no window to read.
+            unread = settled(fingerprint(screen), settles = 1) != null
+            when {
+                unread -> scrolled = direction
+                up -> top = true
+                else -> bottom = true
             }
         }
         return Read.Unread(TOO_MANY)
@@ -163,11 +182,13 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
     /**
      * Shows again [front], the app that was in front before the tool opened the clock's list: Back while [clock] is in
      * front, as the owner leaves it, then the return to the task's app. The app in front afterwards; nothing changes when
-     * the clock itself was in front, which the model had opened.
+     * the clock itself was in front, which the model had opened, or when the clock is not in front, so that another app,
+     * which Kestrel did not open, stays in front for the next turn to observe.
      */
     private suspend fun putBack(front: String?, clock: String?): String? {
         if (front == null || front == clock) return clock
         var screen = run.fresh()
+        ScreenTree.frontWindow(screen)?.packageName.takeIf { it != clock }?.let { return it }
         for (attempt in 1..MAX_BACKS) {
             if (ScreenTree.frontWindow(screen)?.packageName != clock || back(screen) != null) break
             screen = settled(fingerprint(screen), settles = 1) ?: run.fresh()
@@ -187,25 +208,25 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
         return null
     }
 
-    private suspend fun move(alarm: ClockAlarm, listed: List<String>): DataResult.Ok {
+    private suspend fun move(alarm: ClockAlarm, listed: List<String>): Move {
         var before = listed
         // The intent's own screen may come a moment after the intent: the first step waits longer for it.
         var settles = INTENT_SETTLES
         repeat(MAX_STEPS) {
-            if (run.gate()) return stopped(alarm, PAUSED)
+            if (run.gate()) return Move(stopped(alarm, PAUSED), paused = true)
             // A press or a scroll that left the screen as it was, after the clock's animation, would only repeat itself.
-            val screen = settled(before, settles) ?: return stopped(alarm, UNCHANGED)
+            val screen = settled(before, settles) ?: return Move(stopped(alarm, UNCHANGED))
             settles = 1
             before = fingerprint(screen)
             val stop = when (val step = GoogleClock.step(screen, alarm)) {
-                is ClockStep.Moved -> return moved(alarm)
+                is ClockStep.Moved -> return Move(moved(alarm))
                 is ClockStep.Lost -> step.why
                 is ClockStep.Press -> act(screen, step.element, ActionKind.TAP, step.what) { ScreenAction.Tap(it.key, expect(it), Press.VERIFIED) }
                 is ClockStep.Scroll -> act(screen, step.list, ActionKind.SCROLL, "the alarm list") { ScreenAction.Scroll(it.key, step.direction, expect(it)) }
             }
-            if (stop != null) return stopped(alarm, stop)
+            if (stop != null) return Move(stopped(alarm, stop))
         }
-        return stopped(alarm, TOO_MANY)
+        return Move(stopped(alarm, TOO_MANY))
     }
 
     // A fresh screen once it differs from [before], waiting up to [settles] times for the clock's animation; null when it
@@ -247,6 +268,8 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
 
     private fun unread(why: String): String = "Kestrel set nothing: it could not read the clock's alarms first: $why. Ask the owner whether to set it."
 
+    private fun notListed(why: String): String = "Kestrel could not read the clock's alarms: $why"
+
     private fun line(text: String) = DataResult.Ok(listOf(DataLine(text, emptyList())))
 
     // The front window's elements as the move reads them, to tell whether a step changed the screen.
@@ -267,6 +290,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
         private const val UNCHANGED = "the clock's screen did not change"
         private const val TOO_MANY = "it took too many steps"
         private const val NO_LIST = "the clock app did not show its alarm list"
+        private const val UNPLACED = "Kestrel could not tell which of the alarms that the scrolled list shows it had read already"
 
         // Back from the move's editor, its list and the list's own task, with room to spare.
         private const val MAX_BACKS = 3
