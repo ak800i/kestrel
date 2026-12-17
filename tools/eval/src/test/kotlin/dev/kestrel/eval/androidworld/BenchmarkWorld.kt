@@ -31,6 +31,7 @@ class BenchmarkWorld {
     var live = "off"
     var screen = "on"
     var capturing = false
+    var adbdRoot = false
     var sessions = mutableListOf<String>()
     var stored = MANIFEST_OVERRIDES
     val order = mutableListOf<String>()
@@ -42,6 +43,8 @@ class BenchmarkWorld {
 
     init {
         adb.props["persist.sys.timezone"] = "Europe/Belgrade"
+        adb.on("""^whoami$""") { if (adbdRoot) "root" else "shell" }
+        adb.hostOut = { args -> if (args == listOf("root")) "restarting adbd as root".also { adbdRoot = true } else "" }
         adb.hook("STATE") { "screen=$screen testMode=$testMode commit=$COMMIT dirty=0 contextAnswer=yes" }
         adb.hook("PROVIDER_STANDIN") { "standin=off profile=copilot copilot=1 id=profile-1 credential=present" }
         adb.hook("VOICE_STATE") { "mode=$listening" }

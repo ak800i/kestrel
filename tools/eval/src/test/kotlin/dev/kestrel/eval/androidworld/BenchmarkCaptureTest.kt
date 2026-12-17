@@ -38,6 +38,34 @@ class BenchmarkCaptureTest {
     }
 
     @Test
+    fun anOpenRunsAdbdAsRootBeforeItsCaptureSoThatAndroidWorldDoesNotRestartAdbdUnderTheStream() {
+        world.opening().open()
+
+        val host = world.adb.hostCommands
+        assertTrue(world.adbdRoot)
+        assertTrue(host.toString(), host.indexOf(listOf("root")) in 0 until host.indexOf(listOf("reverse", "tcp:5577", "tcp:5577")))
+    }
+
+    @Test
+    fun anAdbdThatRunsAsRootAlreadyIsNotRestarted() {
+        world.adbdRoot = true
+
+        world.opening().open()
+
+        assertFalse(world.adb.hostCommands.contains(listOf("root")))
+    }
+
+    @Test
+    fun anAdbdThatDoesNotBecomeRootRefusesTheOpenBeforeTheCapture() {
+        world.adb.hostOut = { "" }
+
+        val failure = assertThrows(Exception::class.java) { world.opening().open() }
+
+        assertTrue(failure.message, failure.message!!.contains("did not run as root"))
+        assertFalse(world.order.contains("capture:start"))
+    }
+
+    @Test
     fun aCloseStopsTheStreamEndsTheReverseAndRecordsTheCaptureWhole() {
         world.opening().open()
 

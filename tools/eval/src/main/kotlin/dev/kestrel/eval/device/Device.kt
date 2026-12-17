@@ -157,6 +157,19 @@ class Device private constructor(
         if (result.exitCode != 0) throw DeviceCommandFailed("adb reverse tcp:$port failed on $serial: ${complaint(result)}")
     }
 
+    /**
+     * Makes adbd run as root (`adb root`) when it does not, and waits for the device again, after the guard's check: for the
+     * benchmark AVD, whose AndroidWorld needs root and otherwise restarts adbd itself, which ends every `adb reverse`.
+     */
+    fun root() {
+        if (read("whoami").joinToString("").trim() == ROOT) return
+        val result = adb.host(listOf("root"), hostTime(TIMEOUT, "root"))
+        if (result.exitCode != 0) throw DeviceCommandFailed("adb root failed on $serial: ${complaint(result)}")
+        adb.host(listOf("wait-for-device"), hostTime(TIMEOUT, "wait-for-device"))
+        val user = read("whoami").joinToString("").trim()
+        if (user != ROOT) throw DeviceCommandFailed("adbd on $serial did not run as root after adb root (whoami: $user).")
+    }
+
     /** Ends the device's `adb reverse` of [port]; one that is gone already, as after a reboot, is no failure. */
     fun removeReverse(port: Int) {
         read("true")
@@ -306,6 +319,7 @@ class Device private constructor(
     companion object {
         const val END = "kestrel-end"
         const val REFUSED = "kestrel-refused"
+        private const val ROOT = "root"
         private const val OUT_OF_TIME = "the wait's time ran out"
         val TIMEOUT = 60.seconds
         private val PUSH_TIMEOUT = 2.minutes

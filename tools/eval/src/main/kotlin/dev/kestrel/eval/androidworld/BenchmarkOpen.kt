@@ -82,6 +82,8 @@ class BenchmarkOpen(
     }
 
     private fun preflight(manifest: BenchmarkManifest) {
+        // AndroidWorld needs root and otherwise restarts adbd itself, which would end the capture's adb reverse (A49).
+        device.root()
         try {
             guard.before()
         } catch (e: BenchmarkAbort) {
