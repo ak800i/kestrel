@@ -32,10 +32,10 @@ sealed interface DeviceRestore {
         override val what: String get() = "the live session ${if (before) "open" else "closed"} again"
     }
 
-    /** PCAPdroid's capture of the trial (decision 6), stopped and pulled into the trial's egress folder as `capture-<stamp>.pcap`. */
+    /** PCAPdroid's capture of the trial (decision 6, A48): its stamp, the loopback port of its stream and its collector's process, stopped and kept as `capture-<stamp>.pcap`. */
     @Serializable
     @SerialName("capture")
-    data class Capture(val remote: String, val stamp: String) : DeviceRestore {
+    data class Capture(val stamp: String, val port: Int, val pid: Long) : DeviceRestore {
         override val what: String get() = "PCAPdroid's capture $stamp stopped and kept"
     }
 

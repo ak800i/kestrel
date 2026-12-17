@@ -109,7 +109,7 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
     )
 
     private fun capture(session: Session) =
-        BenchmarkCapture(session.device, environment.clock, PcapdroidKeys(environment.root.resolve("eval").resolve("local").resolve("pcapdroid-keys.json")))
+        BenchmarkCapture(session.device, environment.clock, PcapdroidKeys(environment.root.resolve("eval").resolve("local").resolve("pcapdroid-keys.json")), ProcessCollectors)
 
     // One task of the trial in its session, with the manifest's model and limits for [budget] replies.
     private fun task(session: Session, goal: String, attempt: String, budget: Int): TaskLine {

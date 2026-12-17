@@ -76,6 +76,8 @@ class BenchmarkOpen(
             }
         }
         if (failures.isNotEmpty()) throw IllegalStateException("The trial's close could not put back: ${failures.joinToString("; ")}")
+        val incomplete = BenchmarkCapture.incomplete(trial.resolve(BenchmarkEgress.FOLDER))
+        if (incomplete.isNotEmpty()) throw IllegalStateException("The trial's egress capture is not whole, so its egress gate cannot pass: ${incomplete.joinToString("; ")} (plan 9B, decision 6).")
         guard.after(guard.before())
     }
 
@@ -95,7 +97,7 @@ class BenchmarkOpen(
         restores.push(DeviceRestore.Live(live))
         LiveGate.check(hooks.providerStandin(), device.serial)
         openLive()
-        capture.start(stamp()) { restores.push(it) }
+        capture.start(stamp(), trial.resolve(BenchmarkEgress.FOLDER)) { restores.push(it) }
         val allowlist = NetworkAllowlist.of(hooks.networkAllowlist())
         val uid = Dumps.userId(device.read("dumpsys package $KESTREL")) ?: throw IllegalStateException("Kestrel's UID is not known on ${device.serial}.")
         BenchmarkEgress.record(trial, KestrelEgress(uid, allowlist.hosts, allowlist.modelHosts))

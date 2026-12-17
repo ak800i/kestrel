@@ -6,6 +6,7 @@ import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.FakeClock
 import dev.kestrel.eval.device.TestAvdFixtures
 import dev.kestrel.eval.device.TestDevice
+import dev.kestrel.eval.egress.PcapBuilder
 import dev.kestrel.eval.egress.PcapdroidKeys
 import dev.kestrel.eval.hook.HookClient
 import dev.kestrel.eval.hook.Hooks
@@ -34,6 +35,7 @@ class BenchmarkWorld {
     var stored = MANIFEST_OVERRIDES
     val order = mutableListOf<String>()
     val accessibility = FakeAccessibility(order)
+    val collectors = FakeCollectors()
 
     /** git's answer to which paths that can change a run of Kestrel differ between two commits; null when git failed. */
     var kestrelChanges: (String, String) -> List<String>? = { _, _ -> listOf("core/agent/src/main/kotlin/dev/kestrel/agent/Agent.kt") }
@@ -76,9 +78,9 @@ class BenchmarkWorld {
         adb.on("""^am start -n com\.emanuelef\.remote_capture/\S+ -e action (start|stop)""") { match ->
             capturing = match.groupValues[1] == "start"
             order.add("capture:${match.groupValues[1]}")
+            if (capturing) collectors.connect() else collectors.streamEnds()
             ""
         }
-        adb.on("""^stat -c %s (\S+)""") { "4096" }
     }
 
     fun manifest(kind: String = "trial", overrides: String = """{"mode":"full-auto","screenshots":"all","testMode":"off","dataTools":"off"}""", configuration: String = "b") {
@@ -91,9 +93,45 @@ class BenchmarkWorld {
     }
 
     fun opening() = BenchmarkOpen(
-        trial, device, hooks, clock, BenchmarkAvdGuard(adb, hooks), accessibility, BenchmarkCapture(device, clock, keys),
+        trial, device, hooks, clock, BenchmarkAvdGuard(adb, hooks), accessibility, BenchmarkCapture(device, clock, keys, collectors),
         { BenchmarkDeviceCheck(adb).check() }, { "20261215-210000" }, { from, to -> kestrelChanges(from, to) },
     )
+
+    /**
+     * The PC's collectors of the trial's captures: each listens on [port], takes PCAPdroid's stream when PCAPdroid starts,
+     * and when PCAPdroid stops, writes [stream] into its capture's file (none when it is null, as for a file that went
+     * missing) and ends.
+     */
+    class FakeCollectors : CaptureCollectors {
+        var port = 5577
+        var stream: ByteArray? = PcapBuilder().bytes()
+        val running = mutableMapOf<Long, Pair<Path, Path>>()
+        private var nextPid = 4000L
+
+        override fun start(pcap: Path, state: Path, log: Path): Long {
+            val pid = nextPid++
+            running[pid] = pcap to state
+            CollectorState.write(state, CollectorState(port, pid, CollectorState.LISTENING))
+            return pid
+        }
+
+        fun connect() = running.forEach { (pid, files) -> CollectorState.write(files.second, CollectorState(port, pid, CollectorState.STREAMING)) }
+
+        /** PCAPdroid's stream ends, as at its stop: each running collector writes its file and ends. */
+        fun streamEnds() {
+            for ((pid, files) in running) {
+                stream?.let { Files.write(files.first, it) }
+                CollectorState.write(files.second, CollectorState(port, pid, CollectorState.ENDED, (stream?.size ?: 0).toLong()))
+            }
+            running.clear()
+        }
+
+        override fun alive(pid: Long): Boolean = pid in running
+
+        override fun end(pid: Long) {
+            running.remove(pid)
+        }
+    }
 
     /** The accessibility settings as a script saves and restores them, which records each restore. */
     class FakeAccessibility(private val order: MutableList<String>) : dev.kestrel.eval.run.AccessibilitySettings {

@@ -21,6 +21,30 @@ class BenchmarkEgressTest {
                 tcp("10.215.173.1", 40002, otherAddress, 8554, byteArrayOf(1), 10150)
             }.bytes(),
         )
+        whole(name)
+    }
+
+    // The collector's state of a capture that its stop found whole.
+    private fun whole(name: String, complete: Boolean = true, problems: List<String> = emptyList()) = CollectorState.write(
+        CollectorState.fileOf(trial.resolve(BenchmarkEgress.FOLDER).resolve(name)),
+        CollectorState(5577, 1, CollectorState.ENDED, 100, complete = complete, problems = problems),
+    )
+
+    @Test
+    fun aCaptureThatIsNotWholeOrThatNoCollectorRecordedFailsTheGateWithItsName() {
+        BenchmarkEgress.record(trial, KestrelEgress(KESTREL, listOf("api.githubcopilot.com"), emptyList()))
+        capture("capture-1.pcap", "api.githubcopilot.com", "203.0.113.9")
+        capture("capture-2.pcap", "api.githubcopilot.com", "203.0.113.9")
+        whole("capture-2.pcap", complete = false, problems = listOf("its stream had ended before the stop (ended)"))
+        Files.write(trial.resolve(BenchmarkEgress.FOLDER).resolve("capture-3.pcap"), PcapBuilder().bytes())
+
+        val failed = assertThrows(EgressFailed::class.java) { BenchmarkEgress.judge(trial) }
+
+        assertEquals(
+            "The trial's egress gate cannot judge a capture that is not whole: capture-2.pcap: its stream had ended before the stop (ended); " +
+                "capture-3.pcap: no collector recorded it, so it is not known to be whole (plan 9B, decision 6).",
+            failed.message,
+        )
     }
 
     @Test
@@ -52,6 +76,7 @@ class BenchmarkEgressTest {
                 tcp("10.215.173.1", 40003, "192.178.40.6", 443, byteArrayOf(1), -1)
             }.bytes(),
         )
+        whole("capture-1.pcap")
 
         val judged = BenchmarkEgress.judge(trial)
 

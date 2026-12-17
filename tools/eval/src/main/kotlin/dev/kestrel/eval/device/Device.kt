@@ -150,6 +150,20 @@ class Device private constructor(
         transfer(listOf("pull", remote, local.toString()))
     }
 
+    /** Makes the device's loopback port [port] reach this computer's loopback port [port] (`adb reverse`), after the guard's check; it may run twice. */
+    fun reverse(port: Int) {
+        read("true")
+        val result = adb.host(listOf("reverse", "tcp:$port", "tcp:$port"), hostTime(TIMEOUT, "reverse"))
+        if (result.exitCode != 0) throw DeviceCommandFailed("adb reverse tcp:$port failed on $serial: ${complaint(result)}")
+    }
+
+    /** Ends the device's `adb reverse` of [port]; one that is gone already, as after a reboot, is no failure. */
+    fun removeReverse(port: Int) {
+        read("true")
+        val result = adb.host(listOf("reverse", "--remove", "tcp:$port"), hostTime(TIMEOUT, "reverse --remove"))
+        if (result.exitCode != 0 && "not found" !in (result.out + result.err)) throw DeviceCommandFailed("adb reverse --remove tcp:$port failed on $serial: ${complaint(result)}")
+    }
+
     /** The command inside the guard's check, as `Format-TestDeviceCommand` writes it. */
     fun guarded(command: String): String = "case \$(getprop $property) in $pattern) $command && echo && echo $END;; *) echo $REFUSED;; esac"
 

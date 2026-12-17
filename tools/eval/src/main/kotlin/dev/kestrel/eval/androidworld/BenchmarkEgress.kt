@@ -25,7 +25,7 @@ data class KestrelEgress(val uid: Int, val hosts: List<String>, val modelHosts: 
  * egress check's one rule for Kestrel's traffic, with Kestrel's UID and allowlist as `open` recorded them ([KESTREL_FILE]).
  * Every other UID, Android's own connections (UID -1) among them, is information: its destinations are recorded in the
  * capture's report, `<capture>.txt` beside it, and never fail the gate. A trial without a capture or without Kestrel's
- * record is refused.
+ * record is refused, and one with a capture that is not whole ([BenchmarkCapture.incomplete]) fails the gate.
  */
 object BenchmarkEgress {
     const val FOLDER = "egress"
@@ -40,6 +40,8 @@ object BenchmarkEgress {
         val kestrel = JSON.decodeFromString(KestrelEgress.serializer(), kestrelFile.readText())
         val captures = folder.listDirectoryEntries("*.pcap").sorted()
         if (captures.isEmpty()) throw Refusal("The trial's folder $trial holds no capture.")
+        val incomplete = BenchmarkCapture.incomplete(folder)
+        if (incomplete.isNotEmpty()) throw EgressFailed("The trial's egress gate cannot judge a capture that is not whole: ${incomplete.joinToString("; ")} (plan 9B, decision 6).")
         return captures.map { capture ->
             val result = EgressCheck.judge(PcapReader.read(Files.readAllBytes(capture)), kestrel.uid, kestrel.hosts, kestrel.modelHosts, OtherUids.Recorded)
             Files.writeString(capture.resolveSibling(capture.fileName.toString().removeSuffix(".pcap") + ".txt"), result.text())
