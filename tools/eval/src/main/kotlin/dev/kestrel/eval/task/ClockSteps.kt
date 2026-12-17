@@ -36,11 +36,6 @@ object ClockApp {
     fun find(scope: RunScope): String? =
         scope.device.read("cmd package resolve-activity --brief -a android.intent.action.SET_ALARM").map { it.trim() }.lastOrNull { it.contains('/') }?.substringBefore('/')
 
-    /** The component of [clock]'s launcher activity, as `am start -n` takes it, or null when it has none. */
-    fun launcher(scope: RunScope, clock: String): String? =
-        scope.device.read("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $clock")
-            .map { it.trim() }.lastOrNull { it.startsWith("$clock/") }
-
     fun alarms(scope: RunScope): AlarmDump? = Alarms.parse(scope.device.read("dumpsys alarm"))
 
     /** The device's time zone (`persist.sys.timezone`), or UTC when it gives none that Java knows. */
@@ -409,7 +404,7 @@ internal object AlarmList {
     private fun fresh(scope: RunScope, clock: String): Boolean {
         // SHOW_ALARMS goes through a trampoline of its own task, so only a fresh start of Clock's launcher activity clears
         // Clock's task, with its dialogs and its list's place (counted on kestrel-api37's Google Clock, 15 December 2026).
-        val main = ClockApp.launcher(scope, clock) ?: return false.also { scope.console.line("clock-page=no-launcher") }
+        val main = Installed.launcher(scope, clock) ?: return false.also { scope.console.line("clock-page=no-launcher") }
         scope.device.idempotent("am start -W --activity-clear-task -n $main")
         scope.device.idempotent("am start -W -a android.intent.action.SHOW_ALARMS -p $clock")
         return true

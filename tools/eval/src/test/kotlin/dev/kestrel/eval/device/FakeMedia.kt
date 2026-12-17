@@ -11,6 +11,9 @@ class FakeMedia(adb: FakeAdb) {
     /** The DATE_TAKEN that a scan gives the newest card: 13:04 of 2026-11-23 in +01:00, a minute before 13:05:30. */
     var newestTaken = 1795435440000L
 
+    /** Whether the device has a camera folder, DCIM/Camera, before the newest card. */
+    var camera = false
+
     init {
         adb.on("^date \\+%z$") { "+0100" }
         adb.on("^date \\+%Y-%m-%d$") { "2026-11-23" }
@@ -20,10 +23,16 @@ class FakeMedia(adb: FakeAdb) {
         adb.on("^content query .* --where ") { test.joinToString("\n").ifEmpty { "No result found." } }
         // Noon of 2026-11-22 in +01:00 is 1795345200000 ms.
         adb.on("^content call --uri content://media/ --method scan_file --arg (\\S+)$") {
-            val taken = if (it.groupValues[1].endsWith("kestrel_test_newest.jpg")) newestTaken else 1795345200000L
+            val taken = if (it.groupValues[1].contains("/kestrel_test_newest_")) newestTaken else 1795345200000L
             test.add("Row: ${test.size} _id=${100 + test.size}, datetaken=$taken, date_added=1795345300")
             ""
         }
+        adb.on("^if \\[ -d (\\S+) \\]; then echo present; else echo missing; fi$") {
+            if (camera && it.groupValues[1].endsWith("/DCIM/Camera")) "present" else "missing"
+        }
         adb.on("^rm -rf ") { test.clear(); "" }
+        // The newest card is the only test row, so deleting its file deletes every test row.
+        adb.on("^rm -f \\S+/kestrel_test_newest_\\d{8}_\\d{6}\\.jpg$") { test.clear(); "" }
+        adb.on("^rmdir ") { "" }
     }
 }

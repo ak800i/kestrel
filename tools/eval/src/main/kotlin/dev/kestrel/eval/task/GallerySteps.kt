@@ -1,5 +1,6 @@
 package dev.kestrel.eval.task
 
+import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Dumps
 import dev.kestrel.eval.device.TestPhotos
 import dev.kestrel.eval.hook.HookAnswer
@@ -14,6 +15,32 @@ object Gallery {
 
     /** The key of [RunScope.notes] that holds the test photo's time, as `h:mm` and `H:mm`. */
     const val TIMES = "photo-times"
+
+    /** The key of [RunScope.notes] that holds the test photo's path on the device. */
+    const val CARD = "photo-card"
+
+    /** The gallery that the device uses: the first of [PACKAGES] that is installed and enabled, or null for none. */
+    fun of(scope: RunScope): String? = PACKAGES.firstOrNull { Installed.enabled(scope, it) }
+
+    /**
+     * The galleries that list photos from an index of their own, which follows Android's media store a few seconds late:
+     * Google Photos (live run of 17 December 2026 on kestrel-api37: started fresh, it listed the card of the run before,
+     * which that run's restore had deleted, and not yet the run's own). Samsung Gallery reads the media store itself.
+     */
+    val OWN_INDEX = setOf(PHOTOS)
+
+    /**
+     * The folder where [gallery] shows a new photo first, or null when no folder on [kind] serves. Samsung Gallery shows
+     * every folder in its Pictures tab, so it gets the test folder. Google Photos, with the owner's account and its backup
+     * off, shows in its Photos tab only the camera's folder (live run of 17 December 2026 on kestrel-api37: the test
+     * folder only under Collections, and a photo of 2020 first), so it gets the camera's folder, but only on a test AVD:
+     * on a phone its backup may be on, and the card would reach the owner's account.
+     */
+    fun newestFolder(gallery: String, kind: DeviceKind): String? = when {
+        gallery == SAMSUNG -> TestPhotos.FOLDER
+        kind == DeviceKind.EMULATOR -> TestPhotos.CAMERA
+        else -> null
+    }
 
     /**
      * The galleries' activities that show one photo and never the grid: those that a VIEW intent opens. Candidates that
@@ -33,28 +60,53 @@ object Gallery {
 }
 
 /**
- * photo-latest's photo (design D8 of sub-project 6): one card taken a minute ago on the device's clock, the newest image
- * ([TestPhotos.addNewest]); its time as a viewer may show it, on a 12-hour and on a 24-hour clock, goes into
- * [RunScope.notes]. Its restore, pushed first, deletes the folder and checks the count of images.
+ * photo-latest's photo (design D8 of sub-project 6): one card taken a minute ago on the device's clock, the newest image,
+ * in the folder where the device's gallery shows it first ([Gallery.newestFolder], [TestPhotos.addNewest]); its time as a
+ * viewer may show it, on a 12-hour and on a 24-hour clock, and its path go into [RunScope.notes]. A gallery that lists
+ * photos from its own index ([Gallery.OWN_INDEX]) is started before the run until it lists the card, and left behind the
+ * home screen. Its restore, pushed first, deletes the card, and its folder when the card made it, and checks the count of
+ * images.
  */
 data object NewestPhoto : Setup {
     private val H12 = DateTimeFormatter.ofPattern("h:mm")
     private val H24 = DateTimeFormatter.ofPattern("H:mm")
+    private const val LISTED_READS = 16
+    private val LISTED_PAUSE = 2.seconds
 
     override fun apply(scope: RunScope): SetupResult {
+        val gallery = Gallery.of(scope) ?: return SetupResult.Untestable("no gallery is installed")
+        val folder = Gallery.newestFolder(gallery, scope.device.kind)
+            ?: return SetupResult.Untestable("Google Photos shows a new photo first only from the camera's folder, whose backup could take the test photo into the owner's account")
         val photos = TestPhotos(scope.device, scope.work.resolve("photos"))
         val before = photos.imageCount()
-        val byHand = "Delete ${TestPhotos.FOLDER} on the device."
+        val card = photos.newestCard(folder)
+        val byHand = "Delete ${card.path} on the device${if (card.makesFolder) ", and the folder ${card.folder} once it is empty" else ""}."
         scope.restores.push("the test photo", byHand) {
-            check(photos.remove(before)) { "The device does not have its $before images of before the test photo again." }
+            check(photos.removeNewest(card, before)) { "The device does not have its $before images of before the test photo again." }
         }
-        val taken = try {
-            photos.addNewest { copy -> scope.restores.change("the test photo", byHand, copy) }
+        try {
+            photos.addNewest(card) { copy -> scope.restores.change("the test photo", byHand, copy) }
         } catch (e: IllegalStateException) {
             throw SetupFailed(e.message.orEmpty())
         }
-        scope.notes[Gallery.TIMES] = listOf(taken.format(H12), taken.format(H24)).distinct().joinToString(",")
+        val times = listOf(card.taken.format(H12), card.taken.format(H24)).distinct()
+        if (gallery in Gallery.OWN_INDEX) awaitListed(scope, gallery, times)
+        scope.notes[Gallery.TIMES] = times.joinToString(",")
+        scope.notes[Gallery.CARD] = card.path
         return SetupResult.Ready
+    }
+
+    // Starts [gallery] from its launcher and waits until it lists the card by its [times], then goes home with the gallery
+    // behind, so that the run's gallery shows the card first; fails the setup when the gallery never lists it.
+    private fun awaitListed(scope: RunScope, gallery: String, times: List<String>) {
+        val main = Installed.launcher(scope, gallery) ?: throw SetupFailed("$gallery has no launcher activity.")
+        scope.restores.change("$gallery opened", "Close $gallery.") { scope.device.idempotent("am start -W -n $main") }
+        val listed = (1..LISTED_READS).any { read ->
+            if (read > 1) scope.clock.sleep(LISTED_PAUSE)
+            times.any { scope.hooks.screenHas(packageName = gallery, contains = it).int("count") >= 1 }
+        }
+        scope.restores.change("the home screen in front", "Press Home.") { scope.device.idempotent("input keyevent KEYCODE_HOME") }
+        if (!listed) throw SetupFailed("$gallery did not list the test photo within ${LISTED_PAUSE * (LISTED_READS - 1)}.")
     }
 
     override fun probe(scope: RunScope): Map<String, String> = mapOf("images" to "${TestPhotos(scope.device, scope.work.resolve("photos")).imageCount()}")
@@ -63,8 +115,9 @@ data object NewestPhoto : Setup {
 /** A rehearsal's viewer: the test photo opened in the device's gallery by its media `_id`; the gallery is stopped afterwards. */
 data object ViewNewestPhoto : Setup {
     override fun apply(scope: RunScope): SetupResult {
-        val gallery = Gallery.PACKAGES.firstOrNull { Installed.enabled(scope, it) } ?: return SetupResult.Untestable("no gallery is installed")
-        val id = Dumps.largestRowId(scope.device.read("content query --uri ${TestPhotos.IMAGES} --projection _id --where ${TestPhotos.WHERE}"))
+        val gallery = Gallery.of(scope) ?: return SetupResult.Untestable("no gallery is installed")
+        val card = scope.notes[Gallery.CARD] ?: throw SetupFailed("The run has no test photo.")
+        val id = Dumps.largestRowId(scope.device.read("content query --uri ${TestPhotos.IMAGES} --projection _id --where ${TestPhotos.whereFile(card)}"))
         if (id == 0L) throw SetupFailed("The test photo is not in the media store.")
         scope.restores.push("$gallery stopped", "Close the gallery.") { scope.device.stopApp(gallery) }
         scope.restores.change("the test photo opened", "Close the gallery.") {
@@ -78,10 +131,11 @@ data object ViewNewestPhoto : Setup {
 
 /**
  * The newest photo shows in a gallery's viewer (design D8 of sub-project 6): a gallery of [Gallery.PACKAGES] is in front,
- * and Kestrel's tree of the screen holds exactly one image that covers most of the gallery's window, the test card,
- * because the setup made it the newest item; or the gallery's viewer activity ([Gallery.VIEWERS]) is in front and its
- * screen holds the card's time. The time alone does not count, because a gallery's grid describes its thumbnails with
- * their times too, such as Google Photos' "Photo taken on Nov 23, 2026 1:04:00 PM".
+ * its screen holds the card's time, and either the gallery's viewer activity ([Gallery.VIEWERS]) is in front or Kestrel's
+ * tree of the screen holds exactly one image that covers most of the gallery's window. The time alone does not count on a
+ * grid, because a gallery's grid describes its thumbnails with their times too, such as Google Photos' "Photo taken on Nov
+ * 23, 2026 1:04:00 PM"; one large image alone does not count either, because it may be another photo (live run of 17
+ * December 2026 on kestrel-api37: a photo of 2020, opened from Google Photos' grid).
  */
 data object PhotoViewer : Check {
     override val wire: String get() = "photo-viewer"
@@ -90,10 +144,9 @@ data object PhotoViewer : Check {
         val activity = Dumps.resumedActivity(scope.device.read("dumpsys activity activities")) ?: return false
         val front = activity.substringBefore('/')
         if (front !in Gallery.PACKAGES) return false
-        if (Gallery.viewer(activity)) {
-            val times = scope.notes[Gallery.TIMES]?.split(',').orEmpty()
-            if (times.any { scope.hooks.screenHas(packageName = front, contains = it).int("count") >= 1 }) return true
-        }
+        val times = scope.notes[Gallery.TIMES]?.split(',').orEmpty()
+        if (times.none { scope.hooks.screenHas(packageName = front, contains = it).int("count") >= 1 }) return false
+        if (Gallery.viewer(activity)) return true
         val path = scope.hooks.agentTree()["path"] ?: return false
         return Dumps.largeImageCount(scope.device.read("run-as dev.kestrel cat $path").joinToString("\n")) == 1
     }

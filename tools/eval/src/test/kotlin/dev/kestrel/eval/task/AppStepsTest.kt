@@ -516,8 +516,10 @@ class AppStepsTest {
             }
         }
         run.adb.on("^content query --uri ${Regex.escape(TestPhotos.IMAGES)} --projection _id ") { "Row: 0 _id=42" }
+        run.scope.notes[Gallery.CARD] = "${TestPhotos.FOLDER}/kestrel_test_newest_20261123_130530.jpg"
 
         assertEquals(SetupResult.Ready, ViewNewestPhoto.apply(run.scope))
+        assertTrue(run.adb.commands.any { it.startsWith("content query --uri ${TestPhotos.IMAGES} --projection _id --where ") && it.contains("${TestPhotos.FOLDER}/kestrel_test_newest_20261123_130530.jpg") })
         assertTrue(run.adb.commands.any { it.startsWith("am start -W -a android.intent.action.VIEW -d ${TestPhotos.IMAGES}/42 ") && it.endsWith(" -p ${Gallery.PHOTOS}") })
         assertTrue(run.restores.runAll().isEmpty())
         assertEquals("am force-stop ${Gallery.PHOTOS}", run.adb.commands.last())
@@ -525,21 +527,133 @@ class AppStepsTest {
 
     @Test
     fun theNewestPhotoIsACardTakenAMinuteAgoThatLeavesWithItsFolder() {
-        val run = FakeRun()
+        val run = FakeRun(DeviceKind.A71)
         val media = FakeMedia(run.adb)
+        galleries(run, Gallery.SAMSUNG, Gallery.PHOTOS)
         run.adb.on("^date \\+%Y-%m-%dT%H:%M:%S$") { "2026-11-23T13:05:30" }
         // The owner's photos of today do not stop this card, which is never shared.
         media.owner.add("Row: 0 _id=31, datetaken=1795392000000, date_added=1795392000")
 
-        assertEquals(LocalDateTime.of(2026, 11, 23, 13, 4), TestPhotos(run.device, run.scope.work.resolve("photos")).addNewest())
-        assertTrue(run.adb.commands.contains("touch -m -d '2026-11-23 13:04:00' ${TestPhotos.FOLDER}/kestrel_test_newest.jpg"))
+        val photos = TestPhotos(run.device, run.scope.work.resolve("photos"))
+        val card = photos.newestCard(TestPhotos.FOLDER)
+        photos.addNewest(card)
+        assertEquals(LocalDateTime.of(2026, 11, 23, 13, 4), card.taken)
+        assertTrue(run.adb.commands.contains("touch -m -d '2026-11-23 13:04:00' ${TestPhotos.FOLDER}/kestrel_test_newest_20261123_130530.jpg"))
         assertEquals(1, media.test.size)
         media.test.clear()
 
+        // Samsung Gallery's Pictures tab shows every folder, so the card goes into the test folder there.
         assertEquals(SetupResult.Ready, NewestPhoto.apply(run.scope))
         assertEquals("1:04,13:04", run.scope.notes[Gallery.TIMES])
+        assertEquals("${TestPhotos.FOLDER}/kestrel_test_newest_20261123_130530.jpg", run.scope.notes[Gallery.CARD])
         assertTrue(run.restores.runAll().isEmpty())
         assertEquals(0, media.test.size)
+    }
+
+    // Live run of 17 December 2026 on kestrel-api37: Google Photos with an account and its backup off showed the test
+    // folder only under Collections, and a photo of 2020 first in its Photos tab, so "my latest photo" there was not the card.
+    @Test
+    fun googlePhotosGetsTheCardInTheCameraFolderWhichItShowsFirst() {
+        val run = FakeRun()
+        val media = FakeMedia(run.adb)
+        galleries(run, Gallery.PHOTOS)
+        run.adb.on("^date \\+%Y-%m-%dT%H:%M:%S$") { "2026-11-23T13:05:30" }
+
+        assertEquals(SetupResult.Ready, NewestPhoto.apply(run.scope))
+
+        val card = "${TestPhotos.CAMERA}/kestrel_test_newest_20261123_130530.jpg"
+        assertEquals(card, run.scope.notes[Gallery.CARD])
+        assertTrue(run.adb.commands.contains("content call --uri content://media/ --method scan_file --arg $card"))
+        assertEquals(1, media.test.size)
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(0, media.test.size)
+        // The camera's folder was missing and was made for the card, so it leaves with it; nothing else there is deleted.
+        assertTrue(run.adb.commands.contains("rm -f $card"))
+        assertTrue(run.adb.commands.contains("rmdir ${TestPhotos.CAMERA}"))
+        assertTrue(run.adb.commands.none { it.startsWith("rm -rf ") && it.contains("DCIM") })
+    }
+
+    @Test
+    fun aCameraFolderThatWasThereStaysAndKeepsAllButTheCard() {
+        val run = FakeRun()
+        val media = FakeMedia(run.adb)
+        media.camera = true
+        galleries(run, Gallery.PHOTOS)
+        run.adb.on("^date \\+%Y-%m-%dT%H:%M:%S$") { "2026-11-23T13:05:30" }
+
+        assertEquals(SetupResult.Ready, NewestPhoto.apply(run.scope))
+        assertTrue(run.restores.runAll().isEmpty())
+
+        assertTrue(run.adb.commands.contains("rm -f ${TestPhotos.CAMERA}/kestrel_test_newest_20261123_130530.jpg"))
+        assertTrue(run.adb.commands.none { it.startsWith("rmdir ") || (it.startsWith("rm -rf ") && it.contains("DCIM")) })
+    }
+
+    // A card in a phone's camera folder could reach the owner's account through Google Photos' backup.
+    @Test
+    fun aPhoneWhoseGalleryIsGooglePhotosAloneIsUntestable() {
+        val run = FakeRun(DeviceKind.A71)
+        FakeMedia(run.adb)
+        galleries(run, Gallery.PHOTOS)
+
+        assertTrue(NewestPhoto.apply(run.scope) is SetupResult.Untestable)
+        assertTrue(run.adb.commands.none { it.startsWith("mkdir") || it.startsWith("content call --uri content://media/") })
+    }
+
+    // The galleries that are installed and enabled on the run's device; Google Photos lists the card at once.
+    private fun galleries(run: FakeRun, vararg enabled: String) {
+        run.adb.on("^pm list packages (-e )?(\\S+)$") { if (it.groupValues[2] in enabled) "package:${it.groupValues[2]}" else "" }
+        run.adb.on("^cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER (\\S+)$") {
+            "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n${it.groupValues[1]}/.Main"
+        }
+        run.adb.hook("SCREEN_HAS") { extras -> "count=${if (extras["contains"] == "1:04") 1 else 0} app=${Gallery.PHOTOS}" }
+    }
+
+    // Live run of 17 December 2026 on kestrel-api37: Google Photos, started fresh, listed the card of the run before, which
+    // the run's restore had deleted, and not yet the run's own card, so the task opened that one.
+    @Test
+    fun googlePhotosListsTheCardBeforeTheRunStarts() {
+        val run = FakeRun()
+        FakeMedia(run.adb)
+        galleries(run, Gallery.PHOTOS)
+        run.adb.on("^date \\+%Y-%m-%dT%H:%M:%S$") { "2026-11-23T13:05:30" }
+        var reads = 0
+        run.adb.hook("SCREEN_HAS") { extras ->
+            if (extras["package"] == Gallery.PHOTOS && extras["contains"] == "1:04") reads++
+            "count=${if (reads >= 3) 1 else 0} app=${Gallery.PHOTOS}"
+        }
+
+        assertEquals(SetupResult.Ready, NewestPhoto.apply(run.scope))
+
+        assertEquals(3, reads)
+        val started = run.adb.commands.indexOf("am start -W -n ${Gallery.PHOTOS}/.Main")
+        assertTrue(run.adb.commands.toString(), started > run.adb.commands.indexOfFirst { it.startsWith("content call --uri content://media/") })
+        assertEquals("input keyevent KEYCODE_HOME", run.adb.commands.last { it.startsWith("input") })
+        assertTrue(run.restores.runAll().isEmpty())
+    }
+
+    @Test
+    fun googlePhotosThatNeverListsTheCardFailsTheSetupAndTheCardLeaves() {
+        val run = FakeRun()
+        val media = FakeMedia(run.adb)
+        galleries(run, Gallery.PHOTOS)
+        run.adb.on("^date \\+%Y-%m-%dT%H:%M:%S$") { "2026-11-23T13:05:30" }
+        run.adb.hook("SCREEN_HAS") { "count=0 app=${Gallery.PHOTOS}" }
+
+        assertThrows(SetupFailed::class.java) { NewestPhoto.apply(run.scope) }
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(0, media.test.size)
+    }
+
+    // Samsung Gallery reads Android's media store itself, so it lists the card without a wait.
+    @Test
+    fun samsungGalleryIsNotStartedBeforeTheRun() {
+        val run = FakeRun(DeviceKind.A71)
+        FakeMedia(run.adb)
+        galleries(run, Gallery.SAMSUNG)
+        run.adb.on("^date \\+%Y-%m-%dT%H:%M:%S$") { "2026-11-23T13:05:30" }
+
+        assertEquals(SetupResult.Ready, NewestPhoto.apply(run.scope))
+        assertTrue(run.adb.commands.none { it.startsWith("am start") })
     }
 
     @Test
@@ -554,11 +668,13 @@ class AppStepsTest {
         run.scope.notes[Gallery.TIMES] = "1:04,13:04"
 
         assertTrue(PhotoViewer.passes(run.scope, none))
+        // Live run of 17 December 2026: one large image of another photo, a photo of 2020, is not the card.
         times = 0
-        assertTrue(PhotoViewer.passes(run.scope, none))
-        run.adb.files["cache/agent-tree.json"] = TREE.replace("[0,200,1080,2000]", "[0,200,300,500]")
         assertFalse(PhotoViewer.passes(run.scope, none))
         times = 1
+        run.adb.files["cache/agent-tree.json"] = TREE.replace("[0,200,1080,2000]", "[0,200,300,500]")
+        assertFalse(PhotoViewer.passes(run.scope, none))
+        run.adb.files["cache/agent-tree.json"] = TREE
         front = "com.sec.android.app.launcher"
         assertFalse(PhotoViewer.passes(run.scope, none))
     }
@@ -583,6 +699,7 @@ class AppStepsTest {
     fun aNewestCardThatAndroidDatesAtAnotherTimeFailsTheSetupAndLeaves() {
         val run = FakeRun()
         val media = FakeMedia(run.adb)
+        galleries(run, Gallery.PHOTOS)
         run.adb.on("^date \\+%Y-%m-%dT%H:%M:%S$") { "2026-11-23T13:05:30" }
         // Android took the copy's time, 13:05:30, instead of the card's 13:04.
         media.newestTaken = 1795435530000L

@@ -107,6 +107,14 @@ class AppTasksTest {
             activity = "${Gallery.PHOTOS}/.pager.HostPhotoPagerActivity"
             ""
         }
+        // The setup starts Photos from its launcher until it lists the card, and goes home again.
+        bench.adb.on("^cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER ${Regex.escape(Gallery.PHOTOS)}$") {
+            "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n${Gallery.PHOTOS}/.home.HomeActivity"
+        }
+        bench.adb.on("^am start -W -n ${Regex.escape(Gallery.PHOTOS)}/\\.home\\.HomeActivity$") {
+            front = Gallery.PHOTOS
+            ""
+        }
         bench.adb.on("^input keyevent KEYCODE_HOME$") {
             front = "com.google.android.apps.nexuslauncher"
             activity = null
