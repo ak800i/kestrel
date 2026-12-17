@@ -275,7 +275,8 @@ object Tools {
         ),
         tool(
             NAVIGATE,
-            "Start navigation in Waze or Google Maps.",
+            "Start turn-by-turn navigation in Waze or Google Maps, when the owner asks for directions or to go somewhere. To show a place on a map, " +
+                "open a geo: link with open_deep_link instead.",
             listOf(
                 "app" to string("waze or google_maps.", listOf("waze", "google_maps")),
                 "to" to string("home, work, coordinates as lat,lon, or an address."),
