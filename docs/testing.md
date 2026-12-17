@@ -171,6 +171,8 @@ A live series' finding (a failed run, a fixture-mode without an exposed run, a f
 
 Release builds do not contain the hooks, and the privacy audit fails a release build that does.
 
+An investigation reads a test AVD's screen with `scripts\screen.ps1 -Serial $serial -Folder <folder> -Name <name>`, which saves `<name>.png` and, unless `-NoTree`, `<name>.xml` (the accessibility tree) in that folder on this computer. It reads both through `adb exec-out`, so it writes no file on the device, and it reads only the test AVDs. A `screencap` or `uiautomator dump` into a file of the device is not used: on 16 December 2026 an investigation's `screencap -p /sdcard/s.png` stayed on kestrel-api37, where Android's media store listed it among the owner's photos, and the dry suite's `messenger-photos` refused its setup. A screen of kestrel-api37 can show the owner's data, so its files stay out of the repository and of every report.
+
 ## The screen's device tests
 
 - **Opening a fixture activity.** `ScreenServiceRule.open` starts the fixture app cold and returns once the activity's title is in Kestrel's snapshot and Android's window list (`dumpsys window windows`) no longer lists the app's splash screen. The splash screen fades out over the activity after its first frame, and the accessibility window list shows neither the splash screen nor the end of its fade. Right after a boot of kestrel-api37b, a screenshot taken when the tree first showed still caught it. A dump without any window fails the wait with an error, rather than reading as a screen without a splash screen.

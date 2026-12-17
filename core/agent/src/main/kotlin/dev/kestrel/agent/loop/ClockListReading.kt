@@ -1,0 +1,132 @@
+package dev.kestrel.agent.loop
+
+import dev.kestrel.agent.port.Direction
+import kotlin.math.abs
+
+/**
+ * One window of Google Clock's alarm list: its [cards] from the top to the bottom, and the list's own [top] and [bottom]
+ * on the screen, which cut the cards at the window's edges.
+ */
+internal class ClockWindow(val cards: List<ShownCard>, val top: Int, val bottom: Int)
+
+/**
+ * A card of the alarm list as one window shows it: its alarm, or null when the window cuts off the card's time or its
+ * switch, and the part of the card that the window shows, from [top] to [bottom] on the screen.
+ */
+internal class ShownCard(val card: ClockCard?, val top: Int, val bottom: Int)
+
+/**
+ * The alarm list read window by window as it scrolls (plan 9A's release candidate): each card once by its place in the
+ * list, so that two windows that overlap give each card that both show once, and two alarms that look alike, which only
+ * their places tell apart, are two. A scroll moves every card of the list by the same distance, which [add] reads from the
+ * cards that both windows show whole on one side: their uncut tops or bottoms. A window whose distance more than one
+ * reading allows, or none, is not added: Kestrel cannot tell which of its cards it has read already.
+ */
+internal class ClockListReading {
+    // A card at its place in the list: the edges that a window showed uncut, in the first window's coordinates.
+    private class Placed(var card: ClockCard?, var top: Int, var bottom: Int, var topWhole: Boolean, var bottomWhole: Boolean)
+
+    private val placed = mutableListOf<Placed>()
+    private var read = false
+    private var offset = 0
+    private var coveredTop = 0
+    private var coveredBottom = 0
+
+    /** The alarms read so far, from the list's top to its bottom; a card whose time or switch no window showed is left out. */
+    val cards: List<ClockCard> get() = placed.sortedBy { it.top }.mapNotNull { it.card }
+
+    /**
+     * Adds [window], which a scroll in the direction [scrolled] showed after the window added last, or, without one, the
+     * list's first window; false when its place in the list cannot be told.
+     */
+    fun add(window: ClockWindow, scrolled: Direction?): Boolean {
+        if (scrolled == null) {
+            if (read) return false
+            place(window, 0)
+            return true
+        }
+        val step = window.bottom - window.top
+        val distances = window.cards.flatMap { shown -> placed.flatMap { anchors(it, shown, window) } } + (if (scrolled == Direction.DOWN) step else -step)
+        val fitting = distances.map { offset + it }.distinct().filter { candidate ->
+            val moved = candidate - offset
+            (if (scrolled == Direction.DOWN) moved > 0 else moved < 0) && abs(moved) <= step && fits(window, candidate)
+        }
+        if (fitting.size != 1) return false
+        place(window, fitting.single())
+        return true
+    }
+
+    // The scroll's distances that one card of both windows gives: its uncut tops' or bottoms' difference.
+    private fun anchors(place: Placed, shown: ShownCard, window: ClockWindow): List<Int> {
+        if (!agree(place.card, shown.card, place.topWhole && topWhole(shown, window))) return emptyList()
+        return listOfNotNull(
+            (place.top - offset - shown.top).takeIf { place.topWhole && topWhole(shown, window) },
+            (place.bottom - offset - shown.bottom).takeIf { place.bottomWhole && bottomWhole(shown, window) },
+        )
+    }
+
+    // Whether [window] at [candidate] shows the read cards where they are: each of its cards at the place of one read card
+    // that it agrees with, or in a part of the list that no window showed yet, and each read card in its part as one of them.
+    private fun fits(window: ClockWindow, candidate: Int): Boolean {
+        val matched = mutableSetOf<Placed>()
+        for (shown in window.cards) {
+            val top = shown.top + candidate
+            val bottom = shown.bottom + candidate
+            val same = placed.filter { it.top <= bottom && top <= it.bottom }
+            when (same.size) {
+                0 -> if (top < coveredBottom && bottom > coveredTop) return false
+                1 -> {
+                    val place = same.single()
+                    val tops = place.topWhole && topWhole(shown, window)
+                    if (!agree(place.card, shown.card, tops)) return false
+                    if (tops && place.top != top) return false
+                    if (place.bottomWhole && bottomWhole(shown, window) && place.bottom != bottom) return false
+                    matched += place
+                }
+                else -> return false
+            }
+        }
+        val top = window.top + candidate
+        val bottom = window.bottom + candidate
+        return placed.filter { it.top < bottom && it.bottom > top }.all { it in matched }
+    }
+
+    private fun place(window: ClockWindow, at: Int) {
+        for (shown in window.cards) {
+            val top = shown.top + at
+            val bottom = shown.bottom + at
+            val topWhole = topWhole(shown, window)
+            val bottomWhole = bottomWhole(shown, window)
+            val same = placed.singleOrNull { it.top <= bottom && top <= it.bottom }
+            if (same == null) {
+                placed += Placed(shown.card, top, bottom, topWhole, bottomWhole)
+                continue
+            }
+            // A card shown with its top uncut shows its label and its next ring too, which a card cut at its top hides.
+            if (same.card == null || (topWhole && !same.topWhole)) same.card = shown.card ?: same.card
+            if (topWhole && !same.topWhole) same.top = top.also { same.topWhole = true }
+            if (bottomWhole && !same.bottomWhole) same.bottom = bottom.also { same.bottomWhole = true }
+            same.top = minOf(same.top, top)
+            same.bottom = maxOf(same.bottom, bottom)
+        }
+        offset = at
+        coveredTop = if (read) minOf(coveredTop, window.top + at) else window.top + at
+        coveredBottom = if (read) maxOf(coveredBottom, window.bottom + at) else window.bottom + at
+        read = true
+    }
+
+    private companion object {
+        // A card's edge is uncut when it lies inside the list, not on the list's edge, which cuts the cards that it crosses.
+        fun topWhole(shown: ShownCard, window: ClockWindow): Boolean = shown.top > window.top
+
+        fun bottomWhole(shown: ShownCard, window: ClockWindow): Boolean = shown.bottom < window.bottom
+
+        // Whether two readings of one place may be one card: any card agrees with one whose time or switch was cut off; else
+        // the time and the switch, and with both tops uncut, which show the card's label, days and next ring, the whole card.
+        fun agree(one: ClockCard?, other: ClockCard?, tops: Boolean): Boolean {
+            if (one == null || other == null) return true
+            if (tops) return one == other
+            return one.time == other.time && one.on == other.on
+        }
+    }
+}

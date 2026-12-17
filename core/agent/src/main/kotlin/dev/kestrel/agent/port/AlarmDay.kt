@@ -1,9 +1,11 @@
 package dev.kestrel.agent.port
 
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 import java.util.Locale
 
 /**
@@ -22,6 +24,14 @@ object AlarmDay {
         today -> "today"
         today.plusDays(1) -> "tomorrow"
         else -> "on " + date.format(if (date.year == today.year) DAY else DAY_OF_YEAR)
+    }
+
+    /** A weekly alarm's [days] as a result line names them: "every day", or "every Monday, Wednesday and Friday" in the week's order. */
+    fun weekly(days: Collection<DayOfWeek>): String {
+        val distinct = days.distinct().sorted()
+        if (distinct.size == DayOfWeek.entries.size) return "every day"
+        val names = distinct.map { it.getDisplayName(TextStyle.FULL, Locale.ENGLISH) }
+        return "every " + if (names.size == 1) names.single() else names.dropLast(1).joinToString(", ") + " and " + names.last()
     }
 
     private val DAY = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)

@@ -56,6 +56,7 @@ object Tools {
     const val UPDATE_CHECKLIST = "update_checklist"
     const val SEARCH_CONVERSATIONS = "search_conversations"
     const val SKILL = "skill"
+    const val LIST_ALARMS = "list_alarms"
 
     /** The tools whose call declares a category: those that act on an element. */
     val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER)
@@ -275,7 +276,8 @@ object Tools {
         ),
         tool(
             NAVIGATE,
-            "Start navigation in Waze or Google Maps.",
+            "Start turn-by-turn navigation in Waze or Google Maps, when the owner asks for directions or to go somewhere. To show a place on a map, " +
+                "open a geo: link with open_deep_link instead.",
             listOf(
                 "app" to string("waze or google_maps.", listOf("waze", "google_maps")),
                 "to" to string("home, work, coordinates as lat,lon, or an address."),
@@ -410,6 +412,15 @@ object Tools {
                 "name" to string("The name of a skill or an instructions file, as the index or a search names it."),
                 "file" to string("A file that the skill links to, by its path in the skill's folder, as the skill's list of linked files names it."),
             ),
+            emptyList(),
+        ),
+        // Plan 9A's release candidate (live run of 17 December 2026): the clock's alarms as data, so that no task needs the
+        // clock's alarm list, with its "Add alarm", in front to read them.
+        tool(
+            LIST_ALARMS,
+            "List the clock app's alarms: each one's time, whether it is on, when it rings and its label. Kestrel reads them on the clock's " +
+                "alarm list and then shows again the screen that was in front.",
+            emptyList(),
             emptyList(),
         ),
     )

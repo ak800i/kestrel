@@ -31,12 +31,13 @@ internal data class ClockAlarm(
 
 /**
  * An alarm of the clock's alarm list as its card shows it: its [time], its [label], its weekly [days], none for an alarm
- * that rings once and null for a weekly alarm whose days Kestrel cannot read, and its switch.
+ * that rings once and null for a weekly alarm whose days Kestrel cannot read, its switch, and, for an alarm that rings
+ * once, the day on which its card says that it rings, or null when the card names none that Kestrel can read.
  */
-internal data class ClockCard(val time: LocalTime, val label: String?, val days: Set<DayOfWeek>?, val on: Boolean) {
+internal data class ClockCard(val time: LocalTime, val label: String?, val days: Set<DayOfWeek>?, val on: Boolean, val next: LocalDate? = null) {
     val repeats: Boolean get() = days != emptySet<DayOfWeek>()
 
-    override fun toString(): String = "ClockCard(time=$time, label=${label?.length ?: 0} chars, days=${days?.size ?: "unread"}, on=$on)"
+    override fun toString(): String = "ClockCard(time=$time, label=${label?.length ?: 0} chars, days=${days?.size ?: "unread"}, on=$on, next=$next)"
 }
 
 /** What Kestrel does next on the clock app's screen to move an alarm to its date (plan 9A). */
@@ -47,8 +48,8 @@ internal sealed interface ClockStep {
     /** The alarm's card is not shown: scroll the alarm [list] in [direction]. */
     data class Scroll(val list: ScreenElement, val direction: Direction) : ClockStep
 
-    /** The alarm list shows the alarm ringing once on its date, with its [switch] on. */
-    data class Moved(val switch: ScreenElement) : ClockStep
+    /** The alarm list shows the alarm ringing once on its date, with its switch on. */
+    data object Moved : ClockStep
 
     /** The screen is not one that the move knows, for the reason [why], one of Kestrel's fixed sentences. */
     data class Lost(val why: String) : ClockStep
@@ -67,10 +68,22 @@ internal sealed interface ClockStep {
 internal object GoogleClock {
     const val PACKAGE = "com.google.android.deskclock"
 
-    /** The cards of Google Clock's alarm list in front, from its top to its bottom; null when the front screen is not that list. */
-    fun alarms(screen: ScreenSnapshot): List<ClockCard>? {
+    /**
+     * The cards of Google Clock's alarm list in front, from its top to its bottom, with the day on which each one-time alarm
+     * rings from [today]; null when the front screen is not that list.
+     */
+    fun alarms(screen: ScreenSnapshot, today: LocalDate): List<ClockCard>? = window(screen, today)?.cards?.mapNotNull { it.card }
+
+    /**
+     * Google Clock's alarm list in front as one window of it: every card where the list shows it, with its alarm when the
+     * card shows its time and its switch, between the list's edges (the screen's front window when the list does not
+     * scroll); null when the front screen is not that list.
+     */
+    fun window(screen: ScreenSnapshot, today: LocalDate): ClockWindow? {
         val page = page(screen)?.takeIf { it.isList() } ?: return null
-        return page.cards().map { ClockCard(it.time, it.label, if (it.repeats) it.spoken?.let(::days) else emptySet(), it.enabled) }
+        val edges = page.scrollable()?.bounds ?: ScreenTree.frontWindow(screen)?.bounds ?: return null
+        val cards = page.all("alarm_card").map { element -> ShownCard(page.card(element)?.alarm(today), element.bounds.top, element.bounds.bottom) }
+        return ClockWindow(cards, edges.top, edges.bottom)
     }
 
     /** The alarm list of Google Clock's screen in front, which scrolls; null when it does not scroll, as a short list does. */
@@ -166,7 +179,7 @@ internal object GoogleClock {
                 toMove.size > 1 -> ClockStep.Lost(ALIKE)
                 toMove.size == 1 && toMove.single().existed(alarm) -> ClockStep.Lost(EXISTED)
                 toMove.size == 1 -> ClockStep.Press(toMove.single().element, "the alarm's card")
-                mine.any { it.rings(alarm.today) == alarm.date } -> ClockStep.Moved(mine.first { it.rings(alarm.today) == alarm.date }.switch)
+                mine.any { it.rings(alarm.today) == alarm.date && it.enabled } -> ClockStep.Moved
                 else -> scroll(cards, alarm)
             }
         }
@@ -192,10 +205,14 @@ internal object GoogleClock {
             fun rings(today: LocalDate): LocalDate? = upcoming?.let { scheduledFor(it, today) ?: day(it, today) }
 
             fun existed(alarm: ClockAlarm): Boolean = alarm.existed.any { !it.repeats && it.time == time && it.label == label }
+
+            // The alarm that the card shows, with the day on which it rings from [today] when it rings once.
+            fun alarm(today: LocalDate): ClockCard =
+                if (repeats) ClockCard(time, label, spoken?.let(::days), enabled) else ClockCard(time, label, emptySet(), enabled, rings(today))
         }
 
         // A card's time, switch, label, next ring and days; null for a card cut by the list's edge, which shows no time.
-        private fun card(card: ScreenElement): Card? {
+        fun card(card: ScreenElement): Card? {
             val index = screen.elements.indexOf(card)
             val inside = elements.filter { index in ScreenTree.ancestors(screen, screen.elements.indexOf(it)) }
             fun child(id: String) = inside.singleOrNull { ScreenTree.idName(it.viewId) == id }

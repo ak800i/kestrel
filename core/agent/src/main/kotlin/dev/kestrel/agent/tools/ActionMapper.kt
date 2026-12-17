@@ -69,7 +69,7 @@ object ActionMapper {
                 .copy(link = call.uri, linkTargetPackage = linkTargetPackage, receivingAppLabel = receivingAppLabel)
             is AgentCall.OpenSettings -> of(ActionKind.OPEN_SETTINGS)
             is AgentCall.FindContact, is AgentCall.FindMedia, is AgentCall.ListEvents, AgentCall.ListNotifications,
-            is AgentCall.ListSms, is AgentCall.ListCalls, AgentCall.GetLocation,
+            is AgentCall.ListSms, is AgentCall.ListCalls, AgentCall.GetLocation, AgentCall.ListAlarms,
             -> of(ActionKind.READ_DATA)
             is AgentCall.SetAlarm, is AgentCall.SetTimer, is AgentCall.CreateEvent, is AgentCall.MediaControl, is AgentCall.Navigate ->
                 of(ActionKind.SETTINGS_DATA)
@@ -177,6 +177,8 @@ object ActionMapper {
             is AgentCall.ComposeSms -> port.composeSms(call.number, call.text)
             is AgentCall.ListCalls -> port.listCalls(call.limit)
             AgentCall.GetLocation -> port.getLocation()
+            // The clock's list opens only through the launch check; `AlarmSchedule` reads it.
+            AgentCall.ListAlarms -> DataResult.Opens(port.showAlarms(), LIST_ALARMS_DONE)
             is AgentCall.MediaControl -> port.mediaControl(call.action)
             is AgentCall.Navigate -> port.navigate(call.app, call.to, call.mode)
             else -> null
@@ -184,6 +186,9 @@ object ActionMapper {
     }
 
     private const val BAD_DATE = "The date is not valid."
+
+    // The Opens sentence of list_alarms, whose result is always the list that `AlarmSchedule` read.
+    private const val LIST_ALARMS_DONE = "Kestrel read the clock's alarms."
 
     // list_events with a calendar: the port matches the name against the calendars' line of its own read, as the request
     // showed it; a calendar that fits none fails with that line, which tells the model the names it can use.

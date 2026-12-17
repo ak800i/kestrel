@@ -7,7 +7,6 @@ import dev.kestrel.agent.port.IntentSpec
 import java.time.DayOfWeek
 import java.time.LocalDateTime
 import java.time.LocalTime
-import java.time.format.TextStyle
 import java.util.Locale
 
 /**
@@ -39,8 +38,7 @@ object ClockIntents {
     fun alarmLine(hour: Int, minute: Int, days: List<DayOfWeek>, now: LocalDateTime): String {
         val rings = when {
             days.isEmpty() -> "once, " + AlarmDay.words(AlarmDay.next(LocalTime.of(hour, minute), now), now.toLocalDate())
-            days.toSet().size == DayOfWeek.entries.size -> "every day"
-            else -> "every " + names(days.distinct().sorted().map { it.getDisplayName(TextStyle.FULL, Locale.ENGLISH) })
+            else -> AlarmDay.weekly(days)
         }
         return "Kestrel asked the clock app to set an alarm for %02d:%02d that rings %s.".format(Locale.ROOT, hour, minute, rings)
     }
@@ -53,7 +51,4 @@ object ClockIntents {
 
     /** The days as `java.util.Calendar` numbers them (Sunday 1 to Saturday 7), each once, which `EXTRA_DAYS` expects. */
     fun calendarDays(days: List<DayOfWeek>): List<Int> = days.distinct().map { it.value % 7 + 1 }
-
-    // "Monday", "Monday and Friday", "Monday, Wednesday and Friday".
-    private fun names(names: List<String>): String = if (names.size == 1) names.single() else names.dropLast(1).joinToString(", ") + " and " + names.last()
 }

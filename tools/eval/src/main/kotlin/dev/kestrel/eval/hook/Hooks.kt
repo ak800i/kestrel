@@ -240,7 +240,7 @@ class Hooks(
     fun agentTree(): HookAnswer = read("agent-tree")
 
     /** screen-has: the count of the front app's elements that match, with the first one's bounds and the app in front. */
-    fun screenHas(packageName: String? = null, label: String? = null, contains: String? = null, className: String? = null, state: String? = null): HookAnswer =
+    fun screenHas(packageName: String? = null, label: String? = null, contains: String? = null, className: String? = null, state: String? = null, viewId: String? = null): HookAnswer =
         read(
             "screen-has",
             packageName?.let { Extra.Text("package", it) },
@@ -248,6 +248,7 @@ class Hooks(
             contains?.let { Extra.Text("contains", it) },
             className?.let { Extra.Text("class", it) },
             state?.let { Extra.Text("state", it) },
+            viewId?.let { Extra.Text("viewId", it) },
         )
 
     /**

@@ -94,13 +94,13 @@ class GoogleClockTest {
             listOf(
                 ClockCard(LocalTime.of(8, 30), label = null, days = WEEKDAYS, on = false),
                 ClockCard(LocalTime.of(9, 0), label = null, days = setOf(DayOfWeek.SUNDAY, DayOfWeek.SATURDAY), on = false),
-                ClockCard(LocalTime.of(22, 45), label = "ProbeB", days = emptySet(), on = true),
+                ClockCard(LocalTime.of(22, 45), label = "ProbeB", days = emptySet(), on = true, next = TODAY),
                 ClockCard(LocalTime.of(22, 45), label = "Probe", days = emptySet(), on = false),
             ),
-            GoogleClock.alarms(screen("list-two-labels")),
+            GoogleClock.alarms(screen("list-two-labels"), TODAY),
         )
-        assertEquals(null, GoogleClock.alarms(screen("editor")))
-        assertEquals(null, GoogleClock.alarms(Screens.app("com.android.launcher3", "Home")))
+        assertEquals(null, GoogleClock.alarms(screen("editor"), TODAY))
+        assertEquals(null, GoogleClock.alarms(Screens.app("com.android.launcher3", "Home"), TODAY))
     }
 
     // Android's alarm intent takes the first alarm of its time and its days, and of its label when it has one, as its own
@@ -108,11 +108,11 @@ class GoogleClockTest {
     @Test
     fun theAlarmsThatTheIntentWouldTakeAreThoseOfItsTimeDaysAndLabelOnOrOff() {
         fun alike(name: String, time: LocalTime, label: String?, days: Set<DayOfWeek> = emptySet()) =
-            GoogleClock.alike(GoogleClock.alarms(screen(name))!!, time, label, days)
+            GoogleClock.alike(GoogleClock.alarms(screen(name), TODAY)!!, time, label, days)
         val evening = LocalTime.of(22, 45)
         val morning = LocalTime.of(8, 30)
 
-        assertEquals(listOf(ClockCard(evening, "Probe", days = emptySet(), on = true)), alike("list-evening", evening, "Probe"))
+        assertEquals(listOf(ClockCard(evening, "Probe", days = emptySet(), on = true, next = TODAY)), alike("list-evening", evening, "Probe"))
         assertEquals(listOf(ClockCard(evening, "Probe", days = emptySet(), on = false)), alike("list-probe-off", evening, "Probe"))
         assertEquals(emptyList<ClockCard>(), alike("list-two-labels", evening, "Gym"))
         assertEquals(2, alike("list-two-labels", evening, null).size)
@@ -179,6 +179,8 @@ class GoogleClockTest {
     }
 
     private companion object {
+        // The day on which the list screens were recorded, at 17:40 for the alarms at 22:45.
+        val TODAY: LocalDate = LocalDate.of(2026, 12, 16)
         val WEEKDAYS = setOf(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY)
     }
 }
