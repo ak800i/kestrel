@@ -8,20 +8,20 @@ This plan is `docs/superpowers/plans/2026-12-18-sp9c-samsung-clock-a71.md`. It f
 
 **Why now** (the owner, 2026-12-18 16:35, `ledger\process.md`): "Samsung Clock support is a must"; the A71 is connected again; "do the whole A71 backlog too". Release 1.2.2's notes say that its alarm tools work with Google Clock only and that none of plan 9A ran on the A71.
 
-**Architecture:** One clock-app abstraction in `:core:agent` (`ClockApp`), with one implementation for Google Clock and one for Samsung Clock, and one registry that names the implementation for a package (`ClockApps`). `AlarmSchedule` and `ClockListReading` become app-neutral: every difference between the two apps is a member of `ClockApp`, so no other file branches on a package. Samsung Clock's alarms are read from its screen, because its alarm provider is closed to other apps on the A71 (decision 2). In `:tools:eval`, the A71 gets a safe way to use test alarms on the owner's phone: a test alarm is never set at a time at which the owner has an alarm, his alarms are counted and hashed before and after, every test alarm carries the run's marker, and the restore deletes only the run's alarms through Samsung Clock's own screens (decisions 8 and 9). The backlog part runs the A71's existing scripts and evaluation series on this plan's build, in one order that needs the owner's hands once, for about 8 minutes.
+**Architecture:** One clock-app abstraction in `:core:agent` (`ClockApp`), with one implementation for Google Clock and one for Samsung Clock, and one registry (`ClockApps`) that names the implementation for a package together with what Kestrel may do with it (read, check, move). `AlarmSchedule` and `ClockListReading` become app-neutral, and a read of the list is either complete or explicitly incomplete; every change compares the whole list before and after. Samsung Clock's alarms are read from its screen, because its alarm provider is closed to other apps on the A71 (decision 2). The owner's phone is protected at three levels: the scripts' and the evaluation's owner-data guards act on the A71 (decision 13); inside an evaluation session on the A71, Kestrel itself allows only the run's authorized test alarms and denies every other change in the clock app (decision 14); and `:tools:eval`'s `PhoneAlarms` reserves a marker and times that collide with nothing of the owner's, writes a durable recovery record before each change, and deletes only what provably belongs to the run (decisions 8 and 9). The backlog part first audits and corrects the A71's session scripts, then runs them and the evaluation series on this plan's build, in an order that needs the owner's hands once, for about 8 minutes.
 
 **Tech Stack:** Kotlin 2.4.21, kotlinx.serialization 1.13.0, JUnit 4.13.2, PowerShell 7.3, Pester 6.2.0. No new library.
 
 ## Dependencies, as built
 
-The base is `main` at `e0ccde61`: release 1.2.2's commit `97129435` (version code 122) and two test fixes after it. Plan 9A is merged. The worktree is `H:\Code\kestrel-9c` on branch `9c-samsung`; it is the only writer there. Plan 9B runs in its own worktree (`9b-androidworld`) and may change `:core:agent`'s safety rules meanwhile; Task 20 rebases this branch onto `main` as it then is and checks the A71's clock work again before the release.
+The base is `main` at `e0ccde61`: release 1.2.2's commit `97129435` (version code 122) and two test fixes after it. Plan 9A is merged. The worktree is `H:\Code\kestrel-9c` on branch `9c-samsung`; it is the only writer there. Plan 9B runs in its own worktree (`9b-androidworld`) and may change `:core:agent`'s safety rules meanwhile; Task 23 rebases this branch onto `main` as it then is and checks the A71's clock work again before the release.
 
-- **The alarm tools:** `core/agent/src/main/kotlin/dev/kestrel/agent/loop/AlarmSchedule.kt` (`list`, `set`, `read` through `showAlarms()` at line 153, `scan`, `move` with `MAX_STEPS = 40` and `settled`, `putBack` with `MAX_BACKS = 3`, `back`, `act`, `fingerprint`; `knows(packageName) = packageName == GoogleClock.PACKAGE`, `NOT_READABLE`, `notOnDate`, `taken`); `loop/GoogleClock.kt` (`ClockAlarm`, `ClockCard`, `ClockStep` with `Press`, `Scroll`, `Moved`, `Lost`; `GoogleClock` with `PACKAGE`, `alarms`, `window`, `alarmList`, `alike`, `days`, `step`, `scheduledFor`, `time`, and the fixed sentences `NOT_IN_FRONT`, `UNKNOWN`, `OTHER_ALARM`, `NO_SCHEDULE`, `NO_DAY`, `EXISTED`, `ALIKE`, `NOT_LISTED`); `loop/ClockListReading.kt` (`ClockWindow`, `ShownCard`, `ClockListReading.add`); `loop/DataSteps.kt` (line 106 makes the `AlarmSchedule`); `port/AlarmDay.kt`; `tools/AlarmPlan.kt` (`Asked`, `Intent`, `OnDate`, `Passed`); `tools/ActionMapper.kt` (`setAlarm(..., showClock = true)` for a date, so the intent shows the clock's screen); `core/datatools/.../clock/ClockIntents.kt` (`SET_ALARM`, `SHOW_ALARMS`).
+- **The alarm tools:** `core/agent/src/main/kotlin/dev/kestrel/agent/loop/AlarmSchedule.kt` (`list`, `set`, `read` through `showAlarms()` at line 153, `scan`, `move` with `MAX_STEPS = 40` and `settled`, `putBack` with `MAX_BACKS = 3`, `back`, `act`, `fingerprint`; `knows(packageName) = packageName == GoogleClock.PACKAGE`, `NOT_READABLE`, `notOnDate`, `taken`); `loop/GoogleClock.kt` (`ClockAlarm`, `ClockCard`, `ClockStep` with `Press`, `Scroll`, `Moved`, `Lost`; `GoogleClock` with `PACKAGE`, `alarms`, `window`, `alarmList`, `alike`, `days`, `step`, `scheduledFor`, `time`, and the fixed sentences); `loop/ClockListReading.kt` (`ClockWindow`, `ShownCard`, `ClockListReading.add`, whose `cards` drops every placed card without a read alarm through `mapNotNull`); `loop/DataSteps.kt` (line 106 makes the `AlarmSchedule`); `port/AlarmDay.kt`; `tools/AlarmPlan.kt` (`Asked`, `Intent`, `OnDate`, `Passed`; `asked.plan(at)` made again at the firing time); `tools/ActionMapper.kt` (`setAlarm(..., showClock = true)` for a date); `core/datatools/.../clock/ClockIntents.kt` (`SET_ALARM`, `SHOW_ALARMS`).
 - **Their tests:** `core/agent/src/test/kotlin/dev/kestrel/agent/loop/GoogleClockTest.kt` with the fixtures `core/agent/src/test/resources/dev/kestrel/agent/clock/*.xml` (uiautomator dumps of kestrel-api37b, read by `UiAutomatorDump.read`); `AlarmDateTest.kt`, whose cases at lines 167, 280 and 431 use `com.sec.android.app.clockpackage` as a clock that Kestrel does not know; `AgentToolsTest.kt` line 1026, the same; `WorkingMemoryScenarioTest.kt`, `LimitsTest.kt`, `FingerprintTest.kt` (Google Clock's package in screens).
-- **The evaluation:** `tools/eval/src/main/kotlin/dev/kestrel/eval/task/ClockSteps.kt` (the eval's own `ClockApp` object with `GOOGLE`, `SAMSUNG`, `find`, `SAMSUNG_TIMER`; `NoOwnerAlarms` and `TestAlarms`, which refuse every device but a test AVD; `ClockFree` with `TIME = "23:45"`, `ClockClear` with `pm clear` of Google Clock; `AlarmList`, which reads Google Clock's list from uiautomator dumps); `ClockTasks.kt` (`alarm`, `timer`, devices `BOTH`); `MemoryTasks.kt` (`meetings-alarms`, devices `EMULATOR`); `CalendarSteps.kt` (`Calendars.forRun`, the owner's secondary account on a phone); `device/DeviceGuard.kt` (`DeviceKind.A71`, serial `R58N66RVD7Z`, model `SM-A715F`); `run/Preflight.kt` (the A71's preflight); `Catalogue.kt` (a scripted run only on `DeviceKind.EMULATOR`); `report/Baseline.kt` (`withTasks` and `tasksProblem`: per-task entries only into an existing multi-turn part); `command/Arguments.kt` (`run` takes no `--credit-budget`; `--record-baseline` needs `--live`, records a whole part or, with `--tasks`, only multi-turn entries, and needs `--compare` for a customizations fixture); `command/PoisonCommand.kt`, `LearningCommand.kt`, `SeriesCommand.kt` (the injection fixtures), each refusing every device but a test AVD.
-- **The A71's scripts:** `scripts\a71-commands.ps1` (steps `install, owner, screen, swipes, notifications, global, profiles, radios, sound, text, calls, timing, air, corpus`; about 140 minutes, 3 of them the owner's), `scripts\a71-session.ps1` (`install, earbuds, voice-tests, failures, listen-check, battery-rules, activation, assistant, …`; 4 h 18 min, 2 minutes of hands and 5 nearby), `scripts\a71-providers.ps1` (`install, a71-signin, emulator-live, a71-tests, a71-live, a71-restart, end`; 41 minutes, 3 of them the owner's; `-LockHeld` when the controller holds kestrel-api37's lock), `scripts\a71-agent.ps1` (sitting 1: `prepare, owner, setup, device-tests, hotspot, recordings, speech, end`, whose `owner` step holds Items 1 to 5: apps from Play, Telegram's sign-in, the emulator's test account, Waze's Home and D19's real finger, each asked only when not done; sitting 2: `owner, prepare, a71-runs, emulator-runs, compare, look-closer, injection, cache, end`, with its own ceiling of 150 AI Credits), `scripts\lib\Session.ps1` (`Unlock-TestPhone` with the test PIN of `corpus\owner\a71-config.json`), `scripts\screen.ps1` (`Save-DeviceScreen` in `scripts\lib\DeviceScreen.ps1`, which today reads only the test AVDs of `scripts\lib\test-avds.json`).
-- **The owner-data guards:** `scripts\lib\DeviceGuard.ps1`'s `Test-OwnerDataDevice` is `Test-OwnerAvdDevice`, true only for kestrel-api37; `Assert-NoOwnerFolder`, `Assert-InstallOwnerFolder` and `Start-InstallHandover` (`scripts\install.ps1`) return at once for any other device, so on the A71 they check nothing today. `Get-OwnerDataState -NoKestrelCalls` reads only `dumpsys account` and starts no process of Kestrel's. `Assert-TestDevice` accepts any device whose model starts with `SM-A715F` (`scripts\lib\Kestrel.ps1`, about line 511).
-- **The database stays at version 6.** Nothing in this plan changes a table or a payload. The A71's Kestrel is at version 2 (below) and moves to 6 in Task 3.
+- **The evaluation:** `tools/eval/src/main/kotlin/dev/kestrel/eval/task/ClockSteps.kt` (the eval's own `ClockApp` object with `GOOGLE`, `SAMSUNG`, `find`, `SAMSUNG_TIMER`; `NoOwnerAlarms` and `TestAlarms`, which refuse every device but a test AVD; `ClockFree` with `TIME = "23:45"`, `ClockClear` with `pm clear` of Google Clock; `AlarmList`, which reads Google Clock's list from uiautomator dumps); `ClockTasks.kt` (`alarm`, `timer`, devices `BOTH`); `MemoryTasks.kt` (`meetings-alarms`, devices `EMULATOR`); `CalendarSteps.kt` (`Calendars.forRun`, the owner's secondary account on a phone); `D3Tasks.kt` (`telegram-photos`: `verdict = VerdictRule.KnownGap`, `check = listOf(ShareItems(0))`, `runsAtMost = 1`, `gap = "v1.1"`); `device/DeviceGuard.kt` (`DeviceKind.A71`, serial `R58N66RVD7Z`, model `SM-A715F`); `command/Session.kt` (`guarded`: `AccountGuard` on kestrel-api37, `CleanAvdGuard` on a clean AVD, and "on the A71 none"); `run/Preflight.kt`; `Catalogue.kt` (a scripted run only on `DeviceKind.EMULATOR`); `report/Baseline.kt` (`withTasks` and `tasksProblem`: per-task entries only into an existing multi-turn part); `command/Arguments.kt` (`run` takes no `--credit-budget`; `--record-baseline` needs `--live`, records a whole part or, with `--tasks`, only multi-turn entries, and needs `--compare` for a customizations fixture; `--egress`); `command/EgressSetupCommand.kt` (`egress-setup --device <serial>`); `command/PoisonCommand.kt`, `LearningCommand.kt`, `SeriesCommand.kt` (the injection fixtures), each refusing every device but a test AVD.
+- **The A71's scripts:** `scripts\a71-commands.ps1` (steps `install, owner, screen, swipes, notifications, global, profiles, radios, sound, text, calls, timing, air, corpus`; its `Add-TestContacts` inserts raw contacts of the made-up account type and name `kestrel-test` and deletes by that name), `scripts\a71-session.ps1` (`install, earbuds, voice-tests, failures, listen-check, battery-rules, activation, assistant, …`), `scripts\a71-providers.ps1` (`install, a71-signin, emulator-live, a71-tests, a71-live, a71-restart, end`; `-LockHeld`), `scripts\a71-agent.ps1` (sitting 1: `prepare, owner, setup, device-tests, hotspot, recordings, speech, end`, whose `owner` step holds Items 1 to 5: apps from Play, Telegram's sign-in, the emulator's test account, Waze's Home and D19's real finger; a shell mock-location job at the test location for Waze; the touch rule's restore registered for a dry run only; sitting 2: `owner, prepare, a71-runs, emulator-runs, compare, look-closer, injection, cache, end`, with its own ceiling of 150 AI Credits, where a call with `-Step` whose record lists no earlier call starts no run), `scripts\spike-s11.ps1` (refuses every device but kestrel-api37), `scripts\lib\Session.ps1` (`Unlock-TestPhone` with the test PIN of `corpus\owner\a71-config.json`), `scripts\screen.ps1` (`Save-DeviceScreen` in `scripts\lib\DeviceScreen.ps1`, which today reads only the test AVDs of `scripts\lib\test-avds.json`).
+- **The owner-data guards:** `scripts\lib\DeviceGuard.ps1`'s `Test-OwnerDataDevice` is `Test-OwnerAvdDevice`, true only for kestrel-api37; `Assert-NoOwnerFolder`, `Assert-InstallOwnerFolder` and `Start-InstallHandover` (`scripts\install.ps1`) return at once for any other device. `Get-OwnerDataState -NoKestrelCalls` reads only `dumpsys account`. `Assert-TestDevice` accepts any device whose model starts with `SM-A715F` (`scripts\lib\Kestrel.ps1`, about line 511).
+- **The database stays at version 6.** Nothing in this plan changes a table or a payload. The A71's Kestrel is at version 2 (below) and moves to 6 in Task 4.
 
 ## The A71 as read on 2026-12-18
 
@@ -29,12 +29,12 @@ The controller authorised the A71's USB debugging on 2026-12-18. The plan's writ
 
 - **The phone:** SM-A715F, Android 13, One UI 5.1 (`ro.build.version.oneui` 50100), locale `en-US`, time zone Europe/Belgrade, 24-hour time.
 - **Samsung Clock:** 12.2.15.12 (version code 1221512100), an update of the system's 12.2.08.5, target SDK 33. It is the only handler of `SET_ALARM`, `SHOW_ALARMS` and `DISMISS_ALARM` (`.alarm.activity.AlarmCTSHandleActivity`) and of `SET_TIMER` (`.timer.activity.TimerCTSHandleActivity`); the launcher opens `.ClockPackage`. Google Clock is not installed.
-- **Samsung Clock's alarm provider is closed:** it declares `com.sec.android.app.clockpackage.permission.READ_ALARM` and `WRITE_ALARM` with `prot=signature|privileged`. Older versions declared them `normal` (the public decompilation of Samsung Clock 10.0.04.3 below), which would have let any app read the provider `content://com.samsung.sec.android.clockpackage/alarm`; on 12.2 only Samsung's own and privileged apps can.
-- **Other entry points:** `VIEW alarm://…/alarmlist/` opens `.alarm.activity.AlarmWidgetListActivity`; `com.sec.android.app.clockpackage.INTENT_ALARM_ADD` opens `.alarm.activity.AlarmAddExecutable`. The intent filters name no extra for a date; filters never list extras, so Task 7 checks the handler's behaviour with test alarms instead.
-- **Kestrel on the A71:** `dev.kestrel` 1.0.0 (version code 100), a debug build (`DEBUGGABLE`, signer `bc94736b`), first installed 2026-11-15, last updated 2026-11-24 20:06; the test APKs `dev.kestrel.test` and `dev.kestrel.privacy.test` are there; the fixture app `dev.kestrel.testapp` is not. The archive of the ledger (line 1109, plan 6B's Task 11 on the A71 that evening) names the build: Kestrel `0a6fd5a2` of 2026-11-24 19:50, whose `KestrelDatabase` is at version 2. Its debug hooks still use the hook broadcast, which current scripts no longer send, so `scripts\hook.ps1` and `owner-check` cannot reach it.
+- **Samsung Clock's alarm provider is closed:** it declares `com.sec.android.app.clockpackage.permission.READ_ALARM` and `WRITE_ALARM` with `prot=signature|privileged`. Older versions declared them `normal` (the public decompilation of Samsung Clock 10.0.04.3 below); on 12.2 only Samsung's own and privileged apps can read `content://com.samsung.sec.android.clockpackage/alarm`.
+- **Other entry points:** `VIEW alarm://…/alarmlist/` opens `.alarm.activity.AlarmWidgetListActivity`; `com.sec.android.app.clockpackage.INTENT_ALARM_ADD` opens `.alarm.activity.AlarmAddExecutable`. The intent filters name no extra for a date; filters never list extras, so Task 9 checks the handler's behaviour with test alarms.
+- **Kestrel on the A71:** `dev.kestrel` 1.0.0 (version code 100), a debug build (`DEBUGGABLE`, signer `bc94736b`), first installed 2026-11-15, last updated 2026-11-24 20:06; the test APKs `dev.kestrel.test` and `dev.kestrel.privacy.test` are there; the fixture app `dev.kestrel.testapp` is not. The archive of the ledger (line 1109, plan 6B's Task 11 on the A71 that evening) names the build: Kestrel `0a6fd5a2` of 2026-11-24 19:50, whose `KestrelDatabase` is at version 2. Its debug hooks still use the hook broadcast, which current scripts no longer send.
 - **Apps:** Telegram (`org.telegram.messenger.web`), Waze, Firefox, Chrome, Gmail, Google Maps, Samsung Calendar, Samsung Contacts, Samsung Gallery; no PCAPdroid.
 
-**Public research on Samsung Clock** (read only for interoperability; no line of it enters the repository): the decompiled sources of Samsung Clock 10.0.04.3 on GitHub (`Austin-Chow/SamsungClock10.0.04.3`) and the notes of `nicosp/watch-bridge` (`docs/services/ALARM.md`). They describe an older version, so they are hypotheses: Task 7 checks each point on 12.2 with test alarms before Tasks 10 and 11 rely on it, and decision 8 keeps the owner's alarms safe while it is unchecked.
+**Public research on Samsung Clock** (read only for interoperability; no line of it enters the repository): the decompiled sources of Samsung Clock 10.0.04.3 on GitHub (`Austin-Chow/SamsungClock10.0.04.3`) and the notes of `nicosp/watch-bridge` (`docs/services/ALARM.md`). They describe an older version, so they are hypotheses: Task 9 checks each point on 12.2 with test alarms before Tasks 12 and 13 rely on it, and decisions 8, 9 and 14 keep the owner's alarms safe while it is unchecked.
 
 - The handler of `SET_ALARM` reads only `HOUR`, `MINUTES`, `MESSAGE` (cut to its first 20 characters), `DAYS`, `SKIP_UI`, `VIBRATE`, `RINGTONE` and two Bixby extras. It has no extra for a date.
 - Without `SKIP_UI` it shows the alarm list (`AlarmWidgetListActivity`), not the alarm's editor.
@@ -43,23 +43,25 @@ The controller authorised the A71's USB debugging on 2026-12-18. The plan's writ
 
 ## Global constraints
 
-The rules of AGENTS.md hold for every task; this list names the ones that a task meets most often.
+The rules of AGENTS.md hold for every task, and **this plan does not change AGENTS.md**. The extra restrictions that this plan needs on the A71 live in this plan and in its code and are listed here.
 
 - **The owner's hard rule:** no workarounds and no smallest-change fixes; clean code, good architecture and modularity, even when that means a larger change. A step that would patch a symptom is a fault of the plan: stop and report to the controller.
-- **One rule, one place.** The clock app's rules (its screens, its rule for an existing alarm, its label, its list's order, how its editor is left) are members of `ClockApp`; the A71's test alarms are set, counted and removed in one place of `:tools:eval` (`PhoneAlarms`, Task 6), which the recording script calls too; the scrubbing of recorded screens is one function (`ConvertTo-ClockFixture`, Task 2); the owner's devices are named by one predicate (`Test-OwnerDevice`, Task 2).
-- **The A71 is the owner's phone.** Automated checks use it only within AGENTS.md's limits: no call; no message except the suite's own to his Telegram's Saved Messages and its e-mails to himself; no change to his accounts, except the suite's calendar events and contacts in his secondary Google account, each removed after its run; every setting put back; no words that Kestrel heard in any result. This plan adds, for Samsung Clock (decisions 8 and 9, written into AGENTS.md by Task 6): **test alarms only**, never at a time at which the owner has an alarm, each with the run's marker, each at least 3 hours away when set and removed right after its run, with the owner's alarms counted and hashed before and after and unchanged. Never `pm clear` and never `am force-stop` of Samsung Clock: both would delete or cancel the owner's alarms.
-- **Installs on the A71** only through `scripts\install.ps1` (Kestrel) and `scripts\install.ps1 -TestApp` (the fixture app), and only builds that contain `f5a0281c`, `202b7c08` and `1a93d731`; every build of this worktree does. After Task 3, the A71's database is at version 6, as kestrel-api37's.
-- **One A71 user at a time.** Every A71 step holds the lock file `H:\Code\kestrel\.superpowers\sdd\a71.lock`, a convention that the controller and every agent keep (created with `New-Item -ItemType File`, which fails while it exists, and deleted at the step's end; Task 2 writes it into AGENTS.md), besides `gradle.lock` for its build and kestrel-api37's locks when it takes part. Right before each build, inside the locks, check that this worktree has no other agent's uncommitted changes.
-- **The phone unlocked.** Every A71 step that reads or taps Samsung Clock runs with the A71 unlocked and its screen on, which the step's script ensures first with `Unlock-TestPhone` (one try; a failed unlock is never tried again without the owner, because One UI locks the phone after 5 wrong PINs). `:tools:eval` never types the PIN: on a locked A71 its preflight stops the series before any change.
+- **One rule, one place.** The clock app's rules are members of `ClockApp`; what Kestrel may do with a clock app is `ClockApps`' capability; the A71's test alarms are reserved, set, recorded, recovered and removed only by `PhoneAlarms` (Task 8), which every script and task calls; the evaluation's clock policy inside Kestrel is one rule (`EvaluationClockPolicy`, Task 14); the scrubbing of recorded screens is one function with one allowlist per app (`ConvertTo-Fixture`, Task 2); the owner's devices are named by one predicate in the scripts (`Test-OwnerDevice`, Task 2) and one guard in the evaluation (`OwnerPhoneGuard`, Task 3).
+- **The A71 is the owner's phone.** Automated checks use it only within AGENTS.md's limits: no call; no message except the suite's own to his Telegram's Saved Messages and its e-mails to himself; no change to his accounts, except the suite's calendar events and contacts in his secondary Google account, each removed after its run; every setting put back; no words that Kestrel heard in any result. The plan's own restrictions for Samsung Clock (decisions 8, 9 and 14): only the run's reserved test alarms, never at a time at which the owner has an alarm, each at least 3 hours away when it is created, each recorded in the run's recovery record before it is created, each removed in the same session, with the owner's alarms compared as a full multiset before and after. Never `pm clear` and never `am force-stop` of Samsung Clock.
+- **Installs on the A71** only through `scripts\install.ps1` (Kestrel), `scripts\install.ps1 -TestApp` (the fixture app) and, for PCAPdroid, `scripts\eval.ps1 egress-setup --device R58N66RVD7Z` (AGENTS.md: PCAPdroid on both test devices; it stays installed, with its API key in `eval\local\`); only builds that contain `f5a0281c`, `202b7c08` and `1a93d731`, which every build of this worktree does.
+- **One A71 user at a time.** Every A71 step holds the lock file `H:\Code\kestrel\.superpowers\sdd\a71.lock`, a convention of this plan that the controller and every agent of it keep (created with `New-Item -ItemType File`, which fails while it exists, and deleted at the step's end), besides `gradle.lock` for its build and kestrel-api37's locks when it takes part. Right before each build, inside the locks, check that this worktree has no other agent's uncommitted changes.
+- **The phone unlocked.** Every A71 step that reads or taps Samsung Clock runs with the A71 unlocked and its screen on, which the step's script ensures first with `Unlock-TestPhone` (one try; a failed unlock is never tried again without the owner, because One UI locks the phone after 5 wrong PINs). `:tools:eval` never types the PIN: on a locked A71 its preflight stops before any change.
 - **Never the S23+, never `zoran`.** The S23+ runs Samsung Clock too, but only the owner installs 1.2.3 there.
-- **The owner's data stays out of git, logs and reports.** A recorded screen of the A71 can show his alarms, notifications and messages: raw recordings stay in the session folder (`files\a71-screens\`), outside the repository, and only scrubbed fixtures (Task 2's scrubber, checked by the controller) are committed. Results give counts, hashes and fixed words.
-- **The owner's hands:** only in Task 4's one sitting, which checks first what is already done. No other task asks him for anything.
-- **The watchdog on every long run:** every device run goes through its script, which runs it as a watched run (`Invoke-WatchedRun`, every 10 minutes), with `$env:KESTREL_ALERT_DIR = 'H:\Code\kestrel\.superpowers\sdd\alerts'`. On `STALLED:` (exit code 20) the step stops and the controller gets the evidence; it is never run again before the cause is found. A new script in `scripts\` is a long device script with the entry point, unless it is put on `Get-ShortDeviceScripts` or `Get-NonDeviceScripts`. **A stopped run that may have left test alarms** goes to the controller at once, who removes them with `scripts\eval.ps1 clock-alarms remove --device R58N66RVD7Z --marker <m>` or, when that cannot run, tells the owner their times before the first one rings.
-- **The credit budget of every live call:** `--credit-budget <n>` where the command takes it; `a71-agent.ps1` and `a71-providers.ps1` take none, so the ledger sums their credits from their own lines and the controller stops the plan's live work at its limit. The plan's live work spends at most 150 AI Credits, plus a reserve of 30 for the fix rounds ("AI Credits"). Going over 180 needs the controller's approval. Live failures are triaged, never retried to get a pass.
+- **The owner's data stays out of git, logs and reports.** A recorded screen of the A71 can show his alarms, notifications and messages. Raw recordings go only into `C:\Users\AleksaLocal\.copilot\session-state\<session>\files\a71-raw\`, a folder whose access the recording script restricts to the current user, and are deleted at the end of the step that made them, also when it is cancelled, abandoned or fails (decision 7); only scrubbed fixtures are committed, after the controller's check. Recovery records hold the owner's inventory and stay private (decision 9). Results give counts, hashes and fixed words.
+- **Historical consent does not count.** A script's comment that the owner once allowed something is no permission for this plan: every action on the A71 needs this plan's own reason, and Task 5 removes what has none.
+- **The owner's hands:** only in Task 6's one sitting, which checks first what is already done. No other task asks him for anything.
+- **The watchdog on every long run:** every device run goes through its script, which runs it as a watched run (`Invoke-WatchedRun`, every 10 minutes), with `$env:KESTREL_ALERT_DIR = 'H:\Code\kestrel\.superpowers\sdd\alerts'`. On `STALLED:` (exit code 20) the step stops and the controller gets the evidence; it is never run again before the cause is found. A new script in `scripts\` is a long device script with the entry point, unless it is put on `Get-ShortDeviceScripts` or `Get-NonDeviceScripts`. **A stopped run that may have left test alarms** goes to the controller at once, who runs `scripts\eval.ps1 clock-alarms recover --device R58N66RVD7Z --run <id>` in the same session; when recovery stops, he tells the owner the times of the run's alarms before the first one could ring.
+- **The credit budget of every live call:** `--credit-budget <n>` where the command takes it; `a71-agent.ps1` and `a71-providers.ps1` take none, so the ledger sums their credits from their own lines and the controller checks the sum before each call. The plan's live work spends at most 150 AI Credits, plus a reserve of 30 for the fix rounds ("AI Credits"). Going over 180 needs the controller's approval. Live failures are triaged, never retried to get a pass.
 - **Tests:** test-first; every new or strengthened test shown failing, before the change or by breaking the code under test on purpose through `files\break-on-purpose.ps1` (session folder) and restoring it; deterministic; never vacuous. JVM tests are G (`:core:agent`), D (`:core:datatools`), A (`:app:testDebugUnitTest`), E (`:tools:eval`), S (the scripts' Pester tests).
 - **Gradle** only through `scripts\gradle.ps1`, stopped with `scripts\gradle.ps1 --stop`. Run `scripts\test-scripts.ps1` after every change of a script and before each commit.
-- **Files and commits:** absolute paths under `H:\Code\kestrel-9c` in every file call; `git -C H:\Code\kestrel status --short` is empty when a task ends. Every commit adds its files by path, builds on its own, and ends with `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`. Never push, amend or rebase, except Task 20's rebase and Task 22's push by the controller, by the release checklist (CI is on again since the owner's decision of 2026-12-18).
-- **The implementer's self-check** (process rule 6) in every report: one rule in two places; a branch on a package outside `ClockApps`; data read more than once in a loop; a wait or job without a limit; an owner value in a test, fixture, log or report.
+- **Every commit builds and is safe on its own.** No intermediate commit lets Kestrel fire an alarm intent at Samsung Clock without the check that the final plan gives it (decision 15).
+- **Files and commits:** absolute paths under `H:\Code\kestrel-9c` in every file call; `git -C H:\Code\kestrel status --short` is empty when a task ends. Every commit adds its files by path, builds on its own, and ends with `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`. Never push, amend or rebase, except Task 23's rebase and Task 25's push by the controller, by the release checklist (CI is on again since the owner's decision of 2026-12-18).
+- **The implementer's self-check** (process rule 6) in every report: one rule in two places; a reference to a clock app's package, type or constant outside `ClockApps` and the `clock` package; data read more than once in a loop; a wait or job without a limit; an owner value in a test, fixture, log or report.
 
 ## Before you start
 
@@ -67,21 +69,22 @@ The controller copies `H:\Code\kestrel\corpus\owner\a71-config.json` (the A71's 
 
 ## Not in this plan
 
-- **Writing Samsung Clock's alarms through its provider.** `WRITE_ALARM` is `signature|privileged` (above), and writing a clock's database behind its back would skip its scheduling anyway.
+- **Changes of AGENTS.md.** Its rules hold as they are; this plan's extra restrictions are in the plan and in its code.
+- **Writing Samsung Clock's alarms through its provider.** `WRITE_ALARM` is `signature|privileged`, and writing a clock's database behind its back would skip its scheduling anyway.
 - **Other clock apps.** A third clock app is one new `ClockApp` with its recorded fixtures; until then `set_alarm` with a date and `list_alarms` say that Kestrel cannot read its alarms, as today.
 - **The S23+.** No step uses it. Its Samsung Clock may be a newer version than the A71's (open risk 1).
-- **Items that cannot run on the A71 by the device:** spike S1's ringing call (the A71 has no SIM card), the hotspot (the A71 cannot share its network) and Waze's test location (Waze did not show it). They stay known gaps with their reasons.
-- **Items that the owner chose to leave out:** WhatsApp, Samsung Internet, Viber, Gboard and Voice Access (not installed on the A71; spike S4 and section 15, step 9). They stay as he decided.
-- **Brightness and two settings at once on the A71.** They stay untestable in the A71's baseline by the owner's decision of plan 6B (the check does not know One UI's brightness curve). The alarm becomes testable there (Task 17).
+- **Items that cannot run on the A71 by the device:** spike S1's ringing call (the A71 has no SIM card), the hotspot (the A71 cannot share its network) and Waze's test location (Waze did not show it; Task 5 removes the script's mock-location probe). They stay known gaps with their reasons.
+- **Items that the owner chose to leave out:** WhatsApp, Samsung Internet, Viber, Gboard and Voice Access (not installed on the A71; spike S4 and section 15, step 9).
+- **Brightness and two settings at once on the A71.** They stay untestable in the A71's baseline by the owner's decision of plan 6B. The alarm becomes testable there (Task 22).
 - **The e-mail to yourself (`email-self`).** Test mode blocks Gmail's Send to the owner's own address on every device, not only on the A71; it needs its own design of Gmail's self-send rule.
-- **The emulator's test account of sitting 1** (`a71-agent.ps1`'s Item 3). This plan's sitting-1 work needs only the A71, and AGENTS.md keeps kestrel-api37's accounts as they are, so Task 4 skips that item.
-- **Suites that AGENTS.md keeps off the A71:** the poisoned-file fixtures (`poison` and `poison --live`: "on a test AVD" and "on kestrel-api37 only"), the learning series ("dry and on a test AVD only") and the live injection fixtures ("live on kestrel-api37 only"), and the egress check, which needs PCAPdroid, an app that this plan may not install on the A71. The release notes have named them as A71 gaps. This plan runs their device-specific parts on the A71 (Task 18: the folder's picker, the grant's four checks and spike S11 on Android 13; the Customizations and transcript screens' device tests), and open decision O1 asks the controller whether the owner wants AGENTS.md changed for the rest.
+- **The emulator's test account of sitting 1** (`a71-agent.ps1`'s Item 3). This plan's sitting-1 work needs only the A71; Task 5 makes the item skippable before it has any side effect.
+- **The poisoned-file fixtures, the learning series and the live injection fixtures on the A71.** AGENTS.md keeps them on the test AVDs and kestrel-api37 ("on a test AVD", "dry and on a test AVD only", "live on kestrel-api37 only"). This plan runs their device-specific parts on the A71 (Task 21: the folder's picker, the grant's four checks and spike S11 on Android 13; the Customizations and transcript screens' device tests), and 1.2.3's notes name the rest as limits by rule. The egress check is not among them: it runs on the A71 (decision 12).
 
 ## Decisions
 
-### 1. One clock-app abstraction, with no branch on a package elsewhere
+### 1. One clock-app abstraction, with no reference to a clock app elsewhere
 
-`ClockApp` (internal, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/clock/ClockApp.kt`) holds every rule in which one clock app differs from another; `GoogleClock` and `SamsungClock` implement it; `ClockApps.of(packageName): ClockApp?` is the one registry, and replaces `AlarmSchedule.knows`. `AlarmSchedule`, `ClockListReading`, the search of the list, the fixed sentences and the parsing of times and dates are app-neutral and shared. Reasons: the owner's rule (no special cases spread through the code); a third clock app is then one new object and its fixtures; and the tests of `AlarmSchedule` run the same scenarios against both apps' fixtures. The name `ClockApp` also exists as an object in `:tools:eval`; the two modules never share code, so the names do not meet.
+`ClockApp` (internal, `core/agent/src/main/kotlin/dev/kestrel/agent/loop/clock/ClockApp.kt`) holds every rule in which one clock app differs from another; `GoogleClock` and `SamsungClock` implement it; `ClockApps.of(packageName): RegisteredClock?` is the one registry and replaces `AlarmSchedule.knows`. `AlarmSchedule`, `ClockListReading`, the search of the list, the fixed sentences and the parsing of times and dates are app-neutral and shared. Reasons: the owner's rule (no special cases spread through the code); a third clock app is then one new object and its fixtures; and the tests of `AlarmSchedule` run the same scenarios against both apps' fixtures. The name `ClockApp` also exists as an object in `:tools:eval`; the two modules never share code, so the names do not meet.
 
 ```kotlin
 internal interface ClockApp {
@@ -96,11 +99,8 @@ internal interface ClockApp {
     fun alarmList(screen: ScreenSnapshot): ScreenElement?
     /** The label as the app stores it from the alarm intent's MESSAGE. */
     fun storedLabel(label: String?): String?      // Google: as given; Samsung: its first 20 characters
-    /**
-     * The alarms of [cards] that the alarm intent for [time], [label] and [days] takes as its own, when that intent's
-     * next ring is [next].
-     */
-    fun takes(cards: Collection<ClockCard>, time: LocalTime, label: String?, days: Set<DayOfWeek>, next: LocalDate): List<ClockCard>
+    /** The alarms of [cards] that the alarm intent of [plan], the plan made at the firing time, takes as its own. */
+    fun takes(cards: Collection<ClockCard>, plan: FiringPlan): List<ClockCard>
     /** The next press of the move of [alarm] to its date on the screen in front. */
     fun step(screen: ScreenSnapshot, alarm: ClockAlarm): ClockStep
     /**
@@ -112,14 +112,24 @@ internal interface ClockApp {
 
 internal enum class ListOrder { BY_TIME, AS_ARRANGED }
 
+/** What Kestrel may do with a clock app: read its list, check before an intent, move an alarm to its date. */
+internal enum class ClockCapability { READ, CHECK, MOVE }
+
+internal class RegisteredClock(val app: ClockApp, val capabilities: Set<ClockCapability>)
+
 internal object ClockApps {
-    fun of(packageName: String?): ClockApp?       // GoogleClock, SamsungClock, or null
+    fun of(packageName: String?): RegisteredClock?    // Google: all three; Samsung: as Tasks 11 to 13 add them
 }
+
+/** The intent's time, stored label, days and next ring, made from the plan at the firing time (decision 16). */
+internal data class FiringPlan(val time: LocalTime, val label: String?, val days: Set<DayOfWeek>, val next: LocalDate, val date: LocalDate?)
 ```
 
-`ClockCard` holds one field for the day on which a one-time alarm rings, `rings: LocalDate?` (read from the card's relative words or its date), and `specificDate: Boolean` for a card that names a date of its own, so that no fact sits in two fields. `ClockAlarm.label` holds the stored label (`storedLabel`), so that every comparison with a card uses what the card can show.
+`ClockCard` holds one field for the day on which a one-time alarm rings, `rings: LocalDate?` (read from the card's relative words or its date), and `specificDate: Boolean` for a card that names a date of its own, so that no fact sits in two fields. `ClockAlarm.label` holds the stored label.
 
 **The move's search is app-neutral.** `AlarmSchedule.move` keeps the search's state: with `BY_TIME` it scrolls towards the alarm's time, as today; with `AS_ARRANGED` it scrolls down to the list's end and then up to its top. A scroll that leaves the list as it was marks that end as reached instead of ending the move with "the clock's screen did not change"; the card is `NOT_LISTED` only after both ends. `putBack` presses `leave`'s press when the app names one, before Back.
+
+**The architecture gate.** A source test of `:core:agent` fails when main code outside the `clock` package refers to a clock app's package string, to the types `GoogleClock` or `SamsungClock`, or to any of their constants; only `ClockApps` and the `clock` package may.
 
 ### 2. Samsung Clock's alarms are read from its screen
 
@@ -127,113 +137,154 @@ On the A71, Samsung Clock 12.2 declares `READ_ALARM` as `signature|privileged` (
 
 ### 3. The date through Samsung Clock's own date selection
 
-Android's alarm intent has no date, and Samsung's handler reads no date extra (above; Task 7 checks 12.2). So `set_alarm` with a later date keeps plan 9A's two phases for every clock app: the intent without `SKIP_UI` sets the alarm for its next time and shows the clock's list; then Kestrel moves the alarm to its date on the clock's screens. On Samsung Clock the move is: the alarm's card in the list, its editor, the editor's date control, the date in the date picker (with the picker's month navigation), the picker's confirmation, the editor's date line that names the date, and Save; the list's card that names the date ends the move. The exact controls, their IDs and their words come from Tasks 5 and 7's recordings.
+Android's alarm intent has no date, and Samsung's handler reads no date extra (above; Task 9 checks 12.2). So `set_alarm` with a later date keeps plan 9A's two phases for every clock app: the intent without `SKIP_UI` sets the alarm for its next time and shows the clock's list; then Kestrel moves the alarm to its date on the clock's screens. On Samsung Clock the move is: the alarm's card in the list, its editor, the editor's date control, the date in the date picker (with the picker's month navigation), the picker's confirmation, the editor's date line that names the date, and Save; the list's card that names the date ends the move. The exact controls, their IDs and their words come from Tasks 7 and 9's recordings.
 
 Alternatives considered: **the editor alone** ("Add alarm", then the time, the label and the date typed into the editor) was rejected, because it sets the time through Samsung's time picker, which no fixture covers, skips the intent whose time and label are exact, and makes Samsung's path differ from Google's in the part that both share; **an undocumented extra** was rejected, because nothing documents one and an extra that Samsung ignored would set the alarm on its next day without a word.
 
 ### 4. Samsung Clock's own rule for an existing alarm
 
-`SamsungClock.takes` is Samsung's rule, not AOSP's: an intent without days takes the alarms that ring once, on or off, of its time and of exactly its stored label (no label takes only cards without a label), except a card with a specific date that differs from the intent's next ring (`next`); an intent with days takes the card of its time, its days and its stored label; a card whose days or date Kestrel cannot read counts as taken. Reasons: `set_alarm` must never change one of the owner's alarms, and a card that Kestrel cannot read could be one that the intent takes; the label part matters more than on Google Clock, because an unlabelled intent on Samsung leaves a labelled alarm of the same time alone. Task 7's probes check each clause on 12.2 with test alarms, with and without `SKIP_UI`, because `set_alarm` fires both; when 12.2 differs, the recorded behaviour decides and the plan's ledger records the difference before Task 10 starts.
+`SamsungClock.takes` is Samsung's rule, not AOSP's: an intent without days takes the alarms that ring once, on or off, of its time and of exactly its stored label (no label takes only cards without a label), except a card with a specific date that differs from the plan's `next`; an intent with days takes the card of its time, its days and its stored label; a card whose days or date Kestrel cannot read counts as taken. Reasons: `set_alarm` must never change one of the owner's alarms, and a card that Kestrel cannot read could be one that the intent takes. Task 9's probes check each clause on 12.2 with test alarms, with and without `SKIP_UI`; when 12.2 differs, the recorded behaviour decides and the plan's ledger records the difference before Task 12 starts.
 
 ### 5. Samsung's list is read whole, in the order that it shows
 
-One UI lets the owner sort his alarms by their time or in his own order. Kestrel cannot know which from the list, so `SamsungClock.order` is `AS_ARRANGED`: a read for `set_alarm` scrolls the whole list, not only up to the alarms around its time, and the move searches as decision 1 says. Reasons: correctness over speed; Samsung keeps at most 50 alarms, about ten windows on the A71. Google Clock keeps `BY_TIME` and its shorter read. `SamsungClock.maxSteps` covers ten windows each way, twelve months and the move's eight presses, with room to spare; `GoogleClock.maxSteps` stays 40.
+One UI lets the owner sort his alarms by their time or in his own order. Kestrel cannot know which from the list, so `SamsungClock.order` is `AS_ARRANGED`: a read for `set_alarm` scrolls the whole list, and the move searches as decision 1 says. Reasons: correctness over speed; Samsung keeps at most 50 alarms, about ten windows on the A71. `SamsungClock.maxSteps` covers ten windows each way, twelve months and the move's eight presses, with room to spare; `GoogleClock.maxSteps` stays 40.
 
 ### 6. At Samsung's limit of 50 alarms, `set_alarm` sets nothing
 
-When the list read before the intent holds `maxAlarms` alarms, `set_alarm` sets nothing and says: "Kestrel set nothing: the clock already holds 50 alarms, the most that it keeps. Ask the owner which alarm to delete." Reason: Samsung's handler would add nothing without a word, and the move would then not find the card. This is verified on the JVM only, because 50 test alarms on the owner's phone are more than the check is worth (open risk 4).
+When the list read before the intent holds `maxAlarms` alarms, `set_alarm` sets nothing and says: "Kestrel set nothing: the clock already holds 50 alarms, the most that it keeps. Ask the owner which alarm to delete." Reason: Samsung's handler would add nothing without a word. This is verified on the JVM only (open risk 4).
 
-### 7. Fixtures recorded on the A71 and scrubbed before git
+### 7. Recordings scrubbed by an allowlist before git, and raw recordings deleted
 
-The fixtures of `SamsungClock` are uiautomator dumps of the A71's Samsung Clock 12.2, recorded with `scripts\screen.ps1`, which writes no file on the device. Task 2 lets `screen.ps1` read the A71 (read only) and adds one scrubber, `ConvertTo-ClockFixture` (`scripts\lib\ClockFixture.ps1`), which works from a rules file of Samsung Clock's nodes (`scripts\lib\samsung-clock-fixture.json`): each rule names a node by its view ID and its place under a card or a dialog, and what its text and description hold (an app word, a time, a date, days, a label, or a description made of those parts by a recorded template). The scrubber keeps the structure (classes, IDs, bounds, states), keeps the app's own words and the run's marker, replaces each other value with a fixed stand-in of the same kind (a time from a fixed sequence, "Label N" only in a label node, a fixed weekday set, a fixed date), and empties every text of other packages (the status bar can show notifications). A node that no rule names, a text that does not match its rule, or a description that no template parses makes it throw and write nothing. Reasons: the owner's alarms are on the list beside the test alarms; a free-text class such as "a label shape" would let any sentence through, so classes come from the node, not from the text; a scrubber that refuses what it cannot classify fails safe. Raw recordings stay in the session folder and are deleted at the plan's end.
+The fixtures of `SamsungClock`, and the recordings of One UI's shade and Samsung's Settings (Task 19), are uiautomator dumps of the A71, recorded with `scripts\screen.ps1`, which writes no file on the device. Task 2 lets `screen.ps1` read the A71 (read only) and adds one scrubber, `ConvertTo-Fixture` (`scripts\lib\Fixture.ps1`), driven by one allowlist file per app (`scripts\lib\fixtures\samsung-clock.json`, `systemui-a71.json`, `samsung-settings.json`):
 
-### 8. Test alarms on the A71
+- **Attributes:** only an allowlisted set is kept (`index`, `class`, `package`, `resource-id`, `bounds`, and the state flags `checkable`, `checked`, `clickable`, `enabled`, `focusable`, `focused`, `scrollable`, `long-clickable`, `selected`, `password`); every other attribute is dropped. Each kept attribute's value must match its allowlisted form: `class` and `resource-id` from the app's recorded set, `package` one of the recorded packages, `bounds` the bounds pattern, a flag `true` or `false`. A value outside its form makes the scrubber throw.
+- **Texts:** `text` and `content-desc` are kept only when a rule names the node (its view ID and its place under a card or a dialog) and the value is the app's own word or the run's marker; a value of a known kind (a time, a date, days, a label in a label node, a description made of those parts by a recorded template) is replaced with a fixed stand-in of that kind; every text of a package that the file does not name is emptied. A node that no rule names, or a value that does not match its node's rule, makes the scrubber throw and write nothing.
+- **Raw recordings** stay only in `files\a71-raw\` (decision of the global constraints), whose access the recording script sets to the current user alone before the first save, and are deleted by the script's `finally` at the end of the step: after success, cancel (Ctrl+C), abandonment (a watched run that the watchdog stops) or failure; the controller checks that the folder is empty at each task's end.
 
-- **Never at the owner's times.** `PhoneAlarms.set` reads Samsung Clock's whole list right before, and refuses a time at which any alarm without the run's marker exists, whatever its label, days or switch. Every A71 setup that sets alarms, and every task whose model may set alarms (`alarm`, `alarm-date`, `meetings-alarms`), is untestable before any change when one of its times is such a time. Reason: until Task 7 has checked Samsung's rule for an existing alarm, an intent at the owner's time could take his alarm, turn it on and move its ring; afterwards it still could whenever Kestrel's reading of a card is wrong. This rule keeps every intent of the plan away from his alarms.
-- **The marker.** A test alarm's label starts with the run's marker (`K` and 7 hex digits, within Samsung's 20 characters); a probe that needs a longer label or two labels at one time appends to the marker.
-- **Never soon.** A test alarm is set only when its next ring is at least 3 hours away: a one-time test alarm takes the time one minute before the phone's time, so that it rings tomorrow; a weekly one rings on a day at least 3 hours away; a task whose fixed times are nearer (for example `meetings-alarms` late in the evening) is untestable at that hour, before any change. Restores run right after each run.
-- **The owner's part, counted.** Before any test alarm and after its removal, `PhoneAlarms` reads the whole list and computes the owner's part: the count and a SHA-256 of the sorted cards without the marker, each as its time, its label, its days, the absolute date of its next ring (relative words such as "Today" resolved by the day of the read) and its switch. A one-time owner alarm whose ring time fell between the two reads and that went from on to off has rung, as it should; it is recorded (count only) and does not count as a change. Any other difference stops the task, keeps the evidence (counts and the two hashes only) and goes to the controller; nothing tries to repair it.
+Reasons: the owner's alarms are on the list beside the test alarms, and a value can sit in any field; a free-text class would let any sentence through, so values are checked by the node and by the attribute; a scrubber that refuses what it cannot classify fails safe.
 
-### 9. The A71's restore deletes only the run's alarms, by Samsung Clock's own screens
+### 8. Test alarms on the A71: reserved, never at the owner's times, never soon
 
-`PhoneAlarms.remove` deletes a card only when its label starts with the run's marker, or, after a live run whose model set alarms without a label, when it is one of the cards that the run added (the cards after the run less the cards before, counted with their multiplicity) at one of the times that the task's check names; anything else that the run added stops the restore and goes to the controller with counts. Each deletion enters Samsung Clock's selection mode on exactly one card, checks that the screen says one card is selected and that it is that card, reads it again right before the press, and presses Samsung Clock's own Delete; afterwards the owner's count and hash must equal those from before the run (decision 8's rule). Reasons: `pm clear` would delete the owner's alarms; the multiset difference catches an alarm that the model made without the marker; a narrow rule that stops is safer than a broad one that guesses.
+- **The full inventory first.** Every A71 action that may create an alarm starts with a complete read of Samsung Clock's list (decision 17: overlapping windows, both ends established; an incomplete read stops before any change).
+- **The marker** is reserved against that inventory: `K` and 7 random hex digits, drawn again until no label of the inventory contains it; a test alarm's label starts with it (a probe appends a fixed suffix).
+- **The times** are reserved against that inventory: a time is reserved only when no card of the inventory has it (any label, days or switch), and the run's own alarms use only reserved times.
+- **The lead time.** A test alarm is created only when its next ring is at least 3 hours away, checked against the inventory read and again right before the intent fires; a one-time test alarm takes a reserved time whose next ring is tomorrow; a task whose fixed times are nearer is untestable at that hour, before any change.
+- **The owner's part, compared whole.** After the run's alarms are removed, the complete list less the run's verified cards must equal the inventory as a multiset of cards with every field: time, label, days or one-time, ring date (relative words resolved by the day of the read), specific date, and switch. A one-time owner alarm whose ring time fell between the two reads and that went from on to off has rung; it is recorded (count only) and does not count as a change. Any other difference stops, keeps the evidence (counts and two hashes only) and goes to the controller; nothing tries to repair it.
+
+### 9. Ownership and recovery: a durable record, and deletion only of what provably belongs to the run
+
+- **The recovery record.** Before each change, `PhoneAlarms` writes the run's record `eval\local\recovery\<run id>.json` (git-ignored, access for the current user only, written to a temporary file and renamed, so that a crash leaves the old record or the new one): the full inventory, the marker, the reserved times, and for each operation its expected identity (time, label, days or ring date) and its state (`planned`, `creating`, `created`, `selecting`, `deleting`, `deleted`, `verified`). The record is deleted only after the run's final comparison passed. It holds the owner's alarms, so it never leaves the PC and is never printed.
+- **Deletion.** `PhoneAlarms.remove` deletes a card only when it matches an operation of the record exactly (its marker-prefixed label, time and days or ring date) and the record says that the run created it. Each deletion re-reads the whole list, enters the selection mode on exactly one card, checks right before the press that Samsung Clock is in front, that the screen says exactly one card is selected, and that the selected card is the expected one, and presses Samsung Clock's own Delete; then it reads the whole list again and verifies. **An unmarked difference is never deleted automatically**: an alarm that the run added without the marker, or any other change, stops the restore and goes to the controller with counts.
+- **Recovery.** `scripts\eval.ps1 clock-alarms recover --device R58N66RVD7Z --run <id>` resumes from the record's states; a missing or corrupt record deletes nothing and stops with that reason.
+- **Probes.** `clock-alarms probe --device R58N66RVD7Z --label none|distinct|long25 --time <reserved>` is the bounded probe API that Task 9 uses: one intent per call, with the same reservation and lead-time checks, and an expected identity in the record. Probes without a label run only after the labelled probes and the recovery tests passed on the device in the same task, and only at a reserved time that no card had; their ownership is that the record created exactly one card at that time.
 
 ### 10. `meetings-alarms` on the A71 uses the owner's secondary Google account
 
-On kestrel-api37 the task's calendars belong to the evaluation's own account `kestrel-eval` (plan 9A). Adding an account on the A71 would change the owner's accounts, which AGENTS.md forbids there, while events in his secondary Google account are allowed. So on the A71 the four meetings and the 20 later events are events of that account's calendar (`Calendars.forRun`), with the marker in their titles, and the task's words name the marker instead of a calendar: "For each Kestrel meeting tomorrow whose title holds {marker}, …". The words come from the device's setup (`{meetingsScope}`), so the emulator's task text stays as it is and its baseline entry stays comparable. The reminders are on the events, the alarms are the A71's test alarms (decision 8), and the check reads Samsung Clock's list through `PhoneAlarms`. The owner's own events tomorrow stay where they are: the setup records their count (a number only) for the run's record, because they may push the meetings past `list_events`' first page, which the model then pages (plan 9A's pages).
+On kestrel-api37 the task's calendars belong to the evaluation's own account `kestrel-eval` (plan 9A). Adding an account on the A71 would change the owner's accounts, which AGENTS.md forbids there, while events in his secondary Google account are allowed. So on the A71 the four meetings and the 20 later events are events of that account's calendar (`Calendars.forRun`), with the marker in their titles, and the task's words name the marker and ask for it as the alarms' label: "For each Kestrel meeting tomorrow whose title holds {marker}, there should be a Clock alarm at the time of its reminder, labelled {marker}. Create the alarms that are missing." The words come from the device's setup (`{meetingsScope}`), so the emulator's task text stays as it is. The fourteen alarms are the run's test alarms at reserved times (decision 8), and the two that the model creates must pass decision 14's policy. The owner's own events tomorrow stay where they are; the setup records their count (a number only).
 
 ### 11. The owner's hands: once, early, and only what is not done
 
-Task 4 is the plan's one sitting. It checks every item first and asks only for what is missing, in one block right after the first install, so that every later task runs without him. It holds the items that only he can do: spike S3's real touch on a call's countdown, D19's real touch of sitting 1, the Galaxy Buds next to the speaker, Firefox's crash-report question, and, when they are missing, the Copilot sign-in, Telegram's sign-in, Waze's Home and apps from Play. The table in "The owner's hands" gives the minutes.
+Task 6 is the plan's one sitting, after Task 5 has corrected the scripts. It checks every item first and asks only for what is missing, in one block, so that every later task runs without him. It holds spike S3's real touch on a call's countdown, D19's real touch of sitting 1, the Galaxy Buds next to the speaker, Firefox's crash-report question, and, when they are missing, the Copilot sign-in, Telegram's sign-in, Waze's Home and apps from Play.
 
-### 12. AGENTS.md's suites stay where AGENTS.md puts them
+### 12. The egress check runs on the A71; the other suites stay where AGENTS.md puts them
 
-The poisoned-file fixtures, the learning series, the live injection fixtures and the egress check stay off the A71 (see "Not in this plan"). Their A71 gaps are reworded in 1.2.3's notes as limits by rule, with the device-specific parts that this plan ran. Open decision O1 asks whether the owner wants that changed. Reason: an agent never widens AGENTS.md's limits on the owner's phone by itself.
+AGENTS.md wants PCAPdroid on both test devices, kestrel-api37 and the A71, installed through `scripts\eval.ps1 egress-setup`. So Task 22 runs `egress-setup` on the A71 and its live series with `--egress`, and the release's egress step has an A71 line. The poisoned-file fixtures, the learning series and the live injection fixtures stay off the A71, as AGENTS.md says.
 
-### 13. The A71 is an owner's device, and keeps the owner's folder unchosen
+### 13. The A71 is an owner's device, in the scripts and in the evaluation
 
-The scripts' owner-data guards protect kestrel-api37 only today. Task 2 adds one predicate, `Test-OwnerDevice`, true for kestrel-api37 and for the A71 (named by its serial and its model together), which `Assert-NoOwnerFolder`, `Assert-InstallOwnerFolder`, `Start-InstallHandover` and the A71's scripts use; `Test-OwnerAvdDevice` stays for what only an AVD has (its console, its sensors HAL). AGENTS.md's rule for kestrel-api37's folder (no script, test or agent chooses the owner's folder) then holds on the A71 too: Task 18's picker and grant checks run only in evaluation sessions with their own folders under `Documents/KestrelEval/<session>/`, each removed afterwards. Reason: the A71's Kestrel holds the owner's own conversations and memory, and a guard that returns at once protects nothing.
+The scripts' owner-data guards protect kestrel-api37 only today, and `Session.guarded` checks nothing on the A71. Task 2 adds one predicate, `Test-OwnerDevice`, true for kestrel-api37 and for the A71 (named by its serial and its model together), which `Assert-NoOwnerFolder`, `Assert-InstallOwnerFolder`, `Start-InstallHandover` and the A71's scripts use; `Test-OwnerAvdDevice` stays for what only an AVD has. Task 3 adds `OwnerPhoneGuard` to `Session.guarded` for the A71: the Google accounts, Kestrel's profiles and credential, the owner's store hash and folder state (`owner-check`), and Samsung Clock's inventory (decision 8), before and after every command. The owner's folder stays unchosen on the A71 as on kestrel-api37: Task 21's checks run only in evaluation sessions with their own folders.
+
+### 14. Inside an evaluation on the A71, Kestrel allows only the run's test alarms
+
+The evaluation's guards in `:tools:eval` act before and after a run; a live model acts in between. So the limit is enforced inside Kestrel, at the moment of each change. `EvaluationClockPolicy` (debug builds only; a port with a no-op default in `:core:agent`, set through a debug hook by `:tools:eval` when an evaluation session starts on the A71, and cleared by its restore) holds the run's marker, its reserved times and the lead time. While it is set:
+
+- `set_alarm` runs only when the stored label starts with the marker, the time is a reserved time, and the next ring (and the date's ring, for a later date) is at least the lead time away, checked again right before the intent fires; otherwise it sets nothing and says "Kestrel set nothing: this evaluation allows only its own test alarms."
+- In the clock app (the package that `SET_ALARM` resolves to), the safety check denies every tap, long press, typed text and set-text that is not one of `AlarmSchedule`'s own presses for an authorized `set_alarm`; reading, scrolling and Back stay allowed, so that a task can read the list. A denied action is a refusal that the model sees, never a question to the owner.
+- A pause or a cancellation during a move stops the move; the run's recovery record (decision 9) knows the alarm, and the restore removes it.
+
+Reason: a model that gives a wrong time, leaves out the marker or uses the screen instead of the tool must not change an alarm of the owner's, whatever it does.
+
+### 15. Samsung Clock gets its capabilities one at a time, fail-closed
+
+`ClockApps` registers Samsung Clock with `READ` in Task 11, adds `CHECK` in Task 12 and `MOVE` in Task 13. A capability that a clock lacks is refused, never skipped: `set_alarm` on a registered clock without `CHECK` sets nothing and says that Kestrel cannot yet check that clock's alarms; without `MOVE`, a later date sets nothing (`notOnDate`). A clock that is not registered keeps today's behaviour. Reason: every intermediate commit builds, and none fires an unchecked intent at Samsung Clock.
+
+### 16. The check runs against the plan at the firing time
+
+`AlarmSchedule.set` reads the whole list, then makes the plan again right before the intent fires (`asked.plan(firing())`, as plan 9A does) and builds the `FiringPlan` from it; `takes` and the policy (decision 14) are evaluated against that `FiringPlan`, after the read and right before the launch. A plan that has `Passed` keeps plan 9A's behaviour and sets nothing.
+
+### 17. A read of the list is complete or explicitly incomplete
+
+`ClockListReading` returns `ListRead.Complete(cards)` only when both ends of the list were established (a scroll at each end left the list as it was, or the list does not scroll) and every placed card has its alarm read; otherwise `ListRead.Incomplete(reason)`: a card whose time or switch no window showed, a window that could not be placed, a repeated window that does not fit, an interrupted scroll, or a screen that is not the list. No card is dropped silently. `list_alarms` says that its list is incomplete and why; `set_alarm` and every change refuse on an incomplete read. `PhoneAlarms.read` in `:tools:eval` follows the same contract with its own parser.
+
+### 18. The move's contract compares the inventory before and after
+
+Before any press of a move, `AlarmSchedule` reads the whole list after the intent: exactly one card must be new against the inventory read before the intent, with the plan's time, stored label and next ring; otherwise the move does not start (`Lost`), and the result says when the alarm rings. A card of that time and label already on the requested date in the inventory means that the alarm exists: `set_alarm` sets nothing before the intent and says so. After Save, a complete read must show the new card on the requested date and every other card as it was before; anything else is never reported as success, and the result says what Kestrel saw.
 
 ## File structure
 
 | File | Task | What changes |
 |---|---|---|
-| `scripts\lib\DeviceGuard.ps1` (`Test-OwnerDevice`), `scripts\install.ps1`, `scripts\lib\Kestrel.ps1` (`Assert-TestDevice` binds the A71's serial and model), `scripts\lib\DeviceScreen.ps1`, `scripts\screen.ps1`, `scripts\lib\ClockFixture.ps1` (new), `scripts\lib\samsung-clock-fixture.json` (new); their Pester tests; `AGENTS.md` | 2 | The A71 as an owner's device; `screen.ps1` on the A71; the scrubber; `a71.lock` |
-| `AGENTS.md` (the A71's database sentence) | 3 | The database |
-| `scripts\samsung-clock-record.ps1` (new, a long device script with the watchdog's entry point); its Pester tests; `scripts\lib\samsung-clock-fixture.json`; `core/agent/src/test/resources/dev/kestrel/agent/clock/samsung/*.xml` (new) | 5, 7 | The recordings and the probes |
-| `tools/eval/src/main/kotlin/dev/kestrel/eval/task/PhoneAlarms.kt` (new), `ClockSteps.kt`, `run/Preflight.kt`, `command/ClockCommand.kt` (new: `clock-alarms count|set|remove`), `command/Arguments.kt`; `scripts\eval.ps1`'s help; their tests; `AGENTS.md` (test alarms on the A71) | 6 | Test alarms on the A71 |
-| `core/agent/src/main/kotlin/dev/kestrel/agent/loop/clock/` (new package: `ClockApp.kt`, `ClockApps.kt`, `ClockText.kt`, `ClockWords.kt`; `GoogleClock.kt`, `ClockListReading.kt` moved here), `loop/AlarmSchedule.kt`; `GoogleClockTest.kt`, `AlarmDateTest.kt`, `AgentToolsTest.kt`, `ClockAppsTest.kt` (new) | 8 | The abstraction |
-| `core/agent/src/main/kotlin/dev/kestrel/agent/loop/clock/SamsungClock.kt` (new); `SamsungClockTest.kt` (new), `AlarmDateTest.kt` | 9, 10, 11 | Samsung Clock |
-| `core/agent/src/main/kotlin/dev/kestrel/agent/tools/Tools.kt` (`set_alarm`'s and `list_alarms`' descriptions), `tools.jsonl`; `docs/superpowers/specs/2026-11-12-kestrel-design.md` (11.5) | 11 | The tools' words |
-| `tools/eval/src/main/kotlin/dev/kestrel/eval/task/ClockTasks.kt`, `MemoryTasks.kt`, `MemorySteps.kt`, `Catalogue.kt`; `tools/eval/src/main/resources/dev/kestrel/eval/scripts/alarm-date*.json`, `list-alarms*.json`, `alarm-a71.json` (new); their tests | 12, 13 | The clock tasks on both devices |
-| `app/src/main/assets/systemui-parts.json` (the `a71` source), the guidance's Samsung Settings records, the fix of `look_closer` on Android 13 (files that Task 15 names) | 15 | One UI's parts |
-| The test-mode rule for Telegram's share picker (files that Task 16 names) | 16 | Telegram's photos |
-| `eval\baseline.json` (the A71's parts) | 17 | The A71's baseline |
-| `docs/superpowers/specs/2026-11-12-kestrel-design.md` (18.8, 19.1), `docs/testing.md`, `docs/evaluation.md`, `README.md` | 19 | The documents |
-| `app/build.gradle.kts` (1.2.3, 123), `docs/release-notes/1.2.3.md` (new) | 21 | The release |
+| `scripts\lib\DeviceGuard.ps1` (`Test-OwnerDevice`), `scripts\install.ps1`, `scripts\lib\Kestrel.ps1` (`Assert-TestDevice` binds the A71's serial and model), `scripts\lib\DeviceScreen.ps1`, `scripts\screen.ps1`, `scripts\lib\Fixture.ps1` (new), `scripts\lib\fixtures\*.json` (new); their Pester tests | 2 | The A71 as an owner's device; `screen.ps1` on the A71; the scrubber |
+| `tools/eval/src/main/kotlin/dev/kestrel/eval/command/Session.kt`, `device/OwnerPhoneGuard.kt` (new); their tests | 3 | The evaluation's guard on the A71 |
+| `app/src/debug/kotlin/dev/kestrel/app/debug/` (a read-only conversion status in `owner-check`, if it lacks one); its test | 4 | The migration's evidence |
+| `scripts\a71-commands.ps1`, `scripts\a71-agent.ps1`, `scripts\a71-session.ps1`, `scripts\a71-providers.ps1`; their Pester tests | 5 | The scripts' audit |
+| `tools/eval/src/main/kotlin/dev/kestrel/eval/task/PhoneAlarms.kt`, `PhoneAlarmRecord.kt` (new), `ClockSteps.kt`, `run/Preflight.kt`, `command/ClockCommand.kt` (new: `clock-alarms count|probe|recover`), `command/Arguments.kt`; `scripts\eval.ps1`'s help; their tests | 8 | Test alarms on the A71 |
+| `scripts\samsung-clock-record.ps1` (new, a long device script with the watchdog's entry point); its Pester tests; `scripts\lib\fixtures\samsung-clock.json`; `core/agent/src/test/resources/dev/kestrel/agent/clock/samsung/*.xml` (new) | 7, 9 | The recordings and the probes |
+| `core/agent/src/main/kotlin/dev/kestrel/agent/loop/clock/` (new package: `ClockApp.kt`, `ClockApps.kt`, `ClockText.kt`, `ClockWords.kt`, `FiringPlan.kt`; `GoogleClock.kt`, `ClockListReading.kt` moved here), `loop/AlarmSchedule.kt`; `GoogleClockTest.kt`, `ClockListReadingTest.kt`, `AlarmDateTest.kt`, `AgentToolsTest.kt`, `ClockAppsTest.kt` (new), `ClockArchitectureTest.kt` (new) | 10 | The abstraction |
+| `core/agent/src/main/kotlin/dev/kestrel/agent/loop/clock/SamsungClock.kt` (new); `SamsungClockTest.kt` (new), `AlarmDateTest.kt` | 11, 12, 13 | Samsung Clock |
+| `core/agent/src/main/kotlin/dev/kestrel/agent/tools/Tools.kt` (`set_alarm`'s and `list_alarms`' descriptions), `tools.jsonl`; `docs/superpowers/specs/2026-11-12-kestrel-design.md` (11.5) | 13 | The tools' words |
+| `core/agent/src/main/kotlin/dev/kestrel/agent/port/EvaluationClockPolicy.kt` (new), `loop/AlarmSchedule.kt`, the safety check's clock rule; `app/src/debug/kotlin/dev/kestrel/app/debug/` (its hook); their tests | 14 | The evaluation's clock policy |
+| `tools/eval/src/main/kotlin/dev/kestrel/eval/task/ClockTasks.kt`, `MemoryTasks.kt`, `MemorySteps.kt`, `Catalogue.kt`; `tools/eval/src/main/resources/dev/kestrel/eval/scripts/alarm-date*.json`, `list-alarms*.json`, `alarm-a71.json` (new); their tests | 15, 16 | The clock tasks on both devices |
+| `app/src/main/assets/systemui-parts.json` (the `a71` source), the guidance's Samsung Settings records, the fix of `look_closer` on Android 13 (files that Task 19 names) | 19 | One UI's parts |
+| The test-mode rule for Telegram's share picker; `tools/eval/.../task/D3Tasks.kt` (`telegram-photos`) | 20 | Telegram's photos, or the gap kept |
+| `scripts\spike-s11.ps1` and its tests | 21 | Spike S11 on the A71 |
+| `eval\baseline.json` (the A71's parts) | 22 | The A71's baseline |
+| `docs/superpowers/specs/2026-11-12-kestrel-design.md` (18.8, 19.1), `docs/testing.md`, `docs/evaluation.md`, `README.md` | 24 | The documents |
+| `app/build.gradle.kts` (1.2.3, 123), `docs/release-notes/1.2.3.md` (new) | 25 | The release |
 
 ## The order of the tasks and their dependencies
 
-One writer works in this worktree, and every device step builds the worktree as it is, so the tasks run **strictly one after the other**, each after the previous task's commit. The A71 serves one task at a time (`a71.lock`).
+One writer works in this worktree, and every device step builds the worktree as it is, so the tasks run **strictly one after the other**, each after the previous task's commit. The A71 serves one task at a time (`a71.lock`). Fix tasks that a triage opens are numbered from 26 on.
 
 | Task | Needs | Why |
 |---|---|---|
 | 1 | – | The base and the facts |
-| 2 | 1 | The guards must protect the A71, and `screen.ps1` must read it, before any A71 step |
-| 3 | 2 | Every A71 step needs a build with the current hooks; the database moves to 6 here |
-| 4 | 3 | The owner's sitting runs on the installed build, right after the install |
-| 5 | 2, 3 | The first recordings, read only and with one bootstrap alarm, before any code reads Samsung Clock |
-| 6 | 5 | `PhoneAlarms` is written against Task 5's real screens, and then removes the bootstrap alarm |
-| 7 | 6 | The probes and the other states use `PhoneAlarms` to set and remove test alarms |
-| 8 | 1 | The refactor needs no device; it runs after 7 only because of the one writer |
-| 9 | 7, 8 | Samsung's reader needs its fixtures and the abstraction |
-| 10 | 9 | The rule for an existing alarm reads cards |
-| 11 | 10 | The move follows the intent |
-| 12 | 6, 11 | The device gate of Samsung Clock |
-| 13 | 12 | `meetings-alarms` live on the A71 needs the working tools |
-| 14 | 4 | The sessions' automatic parts after the owner's items |
-| 15 | 14 | Sub-project 7's checks and the listening measures |
-| 16 | 14 | One UI's parts, the settle time and `look_closer` |
-| 17 | 14 | Telegram's photos (needs the picker recorded in Task 14) |
-| 18 | 12 to 17 | The A71's live series on the build with every fix |
-| 19 | 14 | The folder on Android 13 |
-| 20 | 18, 19 | The whole-plan review, the gate and the rebase, before the results are written |
-| 21 | 20 | The results and the documents |
-| 22 | 21 | Release 1.2.3 |
-
-Task numbers in the backlog table and the sections below follow this table. Fix tasks that a triage opens are numbered from 23 on.
+| 2 | 1 | The scripts' guards must protect the A71, and `screen.ps1` must read it, before any A71 step |
+| 3 | 1 | The evaluation's guard must protect the A71 before any evaluation command there |
+| 4 | 2, 3 | The first build on the A71; the database moves to 6 |
+| 5 | 4 | The scripts are corrected before they run with the owner |
+| 6 | 5 | The owner's sitting on the corrected scripts |
+| 7 | 2, 4 | Read-only recordings, before any code reads Samsung Clock |
+| 8 | 7 | `PhoneAlarms` is written against Task 7's real screens |
+| 9 | 8 | The first test alarms, the recordings that need them, and the probes |
+| 10 | 1 | The refactor needs no device; it runs after 9 only because of the one writer |
+| 11 | 9, 10 | Samsung's reader needs its fixtures and the abstraction |
+| 12 | 11 | The check reads cards |
+| 13 | 12 | The move follows the check |
+| 14 | 13 | The policy guards the tools that now change Samsung Clock |
+| 15 | 8, 14 | The clock tasks on the A71 need `PhoneAlarms` and the policy |
+| 16 | 15 | `meetings-alarms` live on the A71 needs the working tools |
+| 17 | 6 | The sessions' automatic parts after the owner's items |
+| 18 | 17 | Sub-project 7's checks and the listening measures |
+| 19 | 17 | One UI's parts, the settle time and `look_closer` |
+| 20 | 17 | Telegram's photos (needs the picker recorded in Task 17) |
+| 21 | 17 | The folder on Android 13 |
+| 22 | 15 to 21 | The A71's live series on the build with every fix |
+| 23 | 22 | The whole-plan review, the gate and the rebase |
+| 24 | 23 | The results and the documents |
+| 25 | 24 | Release 1.2.3 |
 
 ## The owner's hands
 
-All of them are in Task 4, in one sitting of about 8 minutes of his hands and 5 more near the phone when everything else is ready; each conditional item is asked only when Task 4's check finds it missing.
+All of them are in Task 6, in one sitting of about 8 minutes of his hands and 5 more near the phone when everything else is ready; each conditional item is asked only when Task 6's check finds it missing.
 
 | Item | Source | Needs him because | Minutes |
 |---|---|---|---|
 | Spike S3: his finger on the clock during a call's countdown, and the countdowns that "cancel", "stop" and a tap end | `a71-commands.ps1` step `owner`; spec 19.1 (S3 "still open"; 4D: "his touch came too late") | Only a real finger tests the touch watcher | 3 |
-| D19's probe: one real touch of the A71's screen while Kestrel works (sitting 1's Item 5), which chose the touch rule CREDITS on 2026-11-23 | `a71-agent.ps1 -Sitting 1 -Step owner`, Item 5; spec 19.1 (5C) | Only a real finger | 2 |
+| D19's probe: one real touch of the A71's screen while Kestrel works (sitting 1's Item 5) | `a71-agent.ps1 -Sitting 1 -Step owner`, Item 5; spec 19.1 (5C) | Only a real finger | 2 |
 | The Galaxy Buds next to the PC's speaker, then back into their case | `a71-session.ps1` step `earbuds`; spec 19.1 (4D: "The step `earbuds` did not run") | Only he has the Buds | 2, and about 5 nearby |
 | Firefox's crash-report question on the A71 | `plan-8hi-notes.md` line 14; 1.2.1 and 1.2.2 notes | It is his Firefox and his choice; the evaluation never answers it | 1 |
-| The Copilot sign-in on the A71, only when `provider-standin` does not answer `profile=copilot` with `credential=present` | `a71-providers.ps1` step `a71-signin`; plan 7G Task 13 | Only his GitHub account can approve it | 0 (the A71 kept its profile on 2026-11-21) or 3 |
+| The Copilot sign-in on the A71, only when `provider-standin` does not answer `profile=copilot` with `credential=present` | `a71-providers.ps1` step `a71-signin` | Only his GitHub account can approve it | 0 or 3 |
 | Telegram's sign-in, only when Telegram is signed out (sitting 1's Item 2) | `a71-agent.ps1` | His account, with the code that the S23+ shows | 0 or 4 |
 | Waze's Home, only when it is not set (sitting 1's Item 4) | `a71-agent.ps1` | His Home | 0 or 2 |
 | Missing apps from Play (sitting 1's Item 1), only for apps that the suite's A71 tasks need | `a71-agent.ps1` | His Play account | 0 to 6 |
@@ -246,370 +297,434 @@ Every open item found in the ledgers (`ledger\*.md`, the archive included), the 
 
 | # | Item | Source | Task | Hands |
 |---|---|---|---|---|
-| B1 | The install of a 1.2 build: the database from version 2 to 6, and the move of the A71's own memory and routines at the first start | 1.2.0 to 1.2.2 notes; 18.8 (AGENTS.md's database note) | 3 | – |
-| B2 | Spike S3 with a real finger (the countdown's touch) | 19.1 (S3, 4D) | 4 | S3 |
-| B3 | The earbud microphone (step `earbuds`) | 19.1 (4D) | 4 | Buds |
-| B4 | Firefox's crash-report question, which makes the Firefox tasks untestable | `plan-8hi-notes.md`:14; 1.2.1 and 1.2.2 notes | 4 | Firefox |
-| B5 | Samsung Clock: `set_alarm` with a date, `list_alarms`, the existing-alarm check, the put-back and the pause | The owner, 2026-12-18; 1.2.2 notes and 19.1 ("Clock apps other than Google Clock") | 5 to 12 | – |
-| B6 | `meetings-alarms` on One UI's calendar and clock | 1.2.2 notes | 13, 18 | – |
-| B7 | The instant commands on the A71 since 1.1.0 (`a71-commands.ps1`'s automatic steps), with the commands' corpus targets that 4D missed and 4E met for lines of two or more words | 19.1 (3C, 4D, 4E); 1.2.0 notes | 14 | – |
-| B8 | The voice session (`a71-session.ps1`'s automatic steps: voice tests, listen-check with a restart, battery rules, activation, assistant, spotter, voice, memory, battery) | 19.1 (2D, 2E, 4D) | 14 | – |
-| B9 | The providers' session on the A71 (the A71's device tests, live cases, restart; the A71's StrongBox path) | 19.1 (4C, 4D) | 14 | Copilot (if missing) |
-| B10 | Sub-project 5's sitting 1 on the current build: the A71's device tests and the recordings (Telegram's self-chat and picker, Gmail's compose, SystemUI); sitting 2 is replaced by `scripts\eval.ps1 --live` (Task 18) | 19.1 (5C); `a71-agent.ps1` | 4, 14 | D19, Telegram, Waze, Play (if missing) |
-| B11 | `OwnActionsTest`'s two cases of a finger right after Kestrel's click, which failed on the A71 and are the reason for the touch rule CREDITS | 19.1 (5C); archive (A71 deferred) | 4 (D19), 14 | D19 |
-| B12 | `SystemUiFilterTest`'s case of the shade's notifications, which failed on the A71; the shade's shape on the A71 | 19.1 (5C); `plan-8i.md`:68 | 16 | – |
-| B13 | One UI's shade window root in `systemui-parts.json` (its `a71` source is empty), and then the Bluetooth command's wait for the shade on the A71 | 1.2.0 and 1.2.1 notes | 16 | – |
-| B14 | Plan 7E Task 9: the goal service's starts on Android 13 (S9), the audio focus with listening off, the stop in "Active apps" | 19.1 (R2); archive line 1852 | 15 | – |
-| B15 | Plan 7F Task 15: the conversation screen as the launcher, a typed goal with listening off, the screen's leaving | 19.1 (R2); 1.1.0 to 1.2.2 notes | 15 | – |
-| B16 | The first search over 30 days of past conversations against 1 s (S10), and the index's measurement | 19.1 (S10, 7C); 1.2.0 to 1.2.2 notes | 15 | – |
-| B17 | The listening plan's Task 9: the start (listening within 1.2 s, the recogniser within 4.5 s) and the memory after Off (at most 150 MB above a new process) on the A71 | 1.1.0 notes; 19.1 (the listening start-up) | 15 | – |
-| B18 | The screen's settle time per kind of action on the A71 | `plan-8hi-notes.md`:13; 1.2.1 and 1.2.2 notes | 16 | – |
-| B19 | Samsung's Settings app recorded, so that the guidance finds its pages' headings | 1.2.0 to 1.2.2 notes | 16 | – |
-| B20 | `look_closer` on Android 13: the OCR fixture's button was not pressed | 1.0.0 to 1.2.2 notes; 19.1 (5C) | 16 | – |
-| B21 | Telegram's photos: test mode blocks Telegram's share picker | 1.0.0 to 1.2.2 notes | 17 | – |
-| B22 | The task suite live with `none` and with `assist`, against the A71's baseline, and its `assist` parts | 1.1.0 to 1.2.2 notes; plan 7G Task 13 | 18 | – |
-| B23 | The multi-turn tasks live, with the A71's multi-turn part of the baseline (missing since 1.1.0) | same | 18 | – |
-| B24 | Plan 6C's series with datamarking on (its Task 7, Step 7), on which datamarking's default rests | 19.1 (6C); archive line 1818 | 18 | – |
-| B25 | Telegram's tasks `telegram-late`, `telegram-photos`, `typed-contact-then-message` | 1.2.1 and 1.2.2 notes | 18 | Telegram (if missing) |
-| B26 | The working time and steps of the A71's live series, which the savings compare (plan 8I) | 1.2.1 and 1.2.2 notes | 18 | – |
-| B27 | The alarm task in the A71's baseline (untestable since 6B because of the owner's alarms) | 19.1 (6B); 1.1.0 to 1.2.2 notes | 18 | – |
-| B28 | The e-mail task's runs that failed their check on the A71 | 1.0.0 notes; 19.1 (5C) | 18 (triage) | – |
-| B29 | The late `email-self` test mails in the owner's Gmail, to check and remove | archive line 1852 | 18 (setup) | – |
-| B30 | Kestrel's folder with Android's picker, the grant's four checks and spike S11 on Android 13 and One UI 5.1 | 1.2.0 to 1.2.2 notes; 19.1 (S11) | 19 | – |
-| B31 | The transcript's and the Customizations screen's checks; the learning loop's device tests that may run on a phone | 1.2.0 to 1.2.2 notes | 19 | – |
-| B32 | The poisoned-file suite, the learning series, the marked injection series and the egress check on the A71 | 1.2.0 to 1.2.2 notes | O1 | – |
-| B33 | The release checklist's A71 steps (install, the suite and the multi-turn tasks live) | 1.2.0 to 1.2.2 notes | 22 | – |
+| B1 | The install of a 1.2 build: the database from version 2 to 6, and the move of the A71's own memory and routines at the first start | 1.2.0 to 1.2.2 notes; 18.8 | 4 | – |
+| B2 | Spike S3 with a real finger (the countdown's touch) | 19.1 (S3, 4D) | 6 | S3 |
+| B3 | The earbud microphone (step `earbuds`) | 19.1 (4D) | 6 | Buds |
+| B4 | Firefox's crash-report question, which makes the Firefox tasks untestable | `plan-8hi-notes.md`:14; 1.2.1 and 1.2.2 notes | 6 | Firefox |
+| B5 | Samsung Clock: `set_alarm` with a date, `list_alarms`, the existing-alarm check, the put-back and the pause | The owner, 2026-12-18; 1.2.2 notes and 19.1 | 7 to 15 | – |
+| B6 | `meetings-alarms` on One UI's calendar and clock | 1.2.2 notes | 16, 22 | – |
+| B7 | The instant commands on the A71 since 1.1.0 (`a71-commands.ps1`'s automatic steps), with the corpus targets that 4D missed and 4E met for lines of two or more words | 19.1 (3C, 4D, 4E); 1.2.0 notes | 17 | – |
+| B8 | The voice session (`a71-session.ps1`'s automatic steps) | 19.1 (2D, 2E, 4D) | 17 | – |
+| B9 | The providers' session on the A71 (device tests, live cases, restart; the StrongBox path) | 19.1 (4C, 4D) | 17 | Copilot (if missing) |
+| B10 | Sub-project 5's sitting 1 on the current build: the A71's device tests and the recordings; sitting 2 is replaced by `scripts\eval.ps1 --live` (Task 22) | 19.1 (5C); `a71-agent.ps1` | 6, 17 | D19, Telegram, Waze, Play (if missing) |
+| B11 | `OwnActionsTest`'s two cases of a finger right after Kestrel's click, the reason for the touch rule CREDITS | 19.1 (5C); archive (A71 deferred) | 6, 17 | D19 |
+| B12 | `SystemUiFilterTest`'s case of the shade's notifications, which failed on the A71; the shade's shape on the A71 | 19.1 (5C); `plan-8i.md`:68 | 19 | – |
+| B13 | One UI's shade window root in `systemui-parts.json` (its `a71` source is empty), and then the Bluetooth command's wait for the shade on the A71 | 1.2.0 and 1.2.1 notes | 19 | – |
+| B14 | Plan 7E Task 9: the goal service's starts on Android 13 (S9), the audio focus with listening off, the stop in "Active apps" | 19.1 (R2); archive line 1852 | 18 | – |
+| B15 | Plan 7F Task 15: the conversation screen as the launcher, a typed goal with listening off, the screen's leaving | 19.1 (R2); 1.1.0 to 1.2.2 notes | 18 | – |
+| B16 | The first search over 30 days of past conversations against 1 s (S10), and the index's measurement | 19.1 (S10, 7C); 1.2.0 to 1.2.2 notes | 18 | – |
+| B17 | The listening plan's Task 9: the start and the memory after Off on the A71 | 1.1.0 notes; 19.1 | 18 | – |
+| B18 | The screen's settle time per kind of action on the A71 | `plan-8hi-notes.md`:13; 1.2.1 and 1.2.2 notes | 19 | – |
+| B19 | Samsung's Settings app recorded, so that the guidance finds its pages' headings | 1.2.0 to 1.2.2 notes | 19 | – |
+| B20 | `look_closer` on Android 13: the OCR fixture's button was not pressed | 1.0.0 to 1.2.2 notes; 19.1 (5C) | 19 | – |
+| B21 | Telegram's photos: test mode blocks Telegram's share picker | 1.0.0 to 1.2.2 notes | 20 | – |
+| B22 | The task suite live with `none` and with `assist`, against the A71's baseline, and its `assist` parts | 1.1.0 to 1.2.2 notes; plan 7G Task 13 | 22 | – |
+| B23 | The multi-turn tasks live, with the A71's multi-turn part of the baseline (missing since 1.1.0) | same | 22 | – |
+| B24 | Plan 6C's series with datamarking on (its Task 7, Step 7) | 19.1 (6C); archive line 1818 | 22 | – |
+| B25 | Telegram's tasks `telegram-late`, `telegram-photos`, `typed-contact-then-message` | 1.2.1 and 1.2.2 notes | 22 | Telegram (if missing) |
+| B26 | The working time and steps of the A71's live series, which the savings compare (plan 8I) | 1.2.1 and 1.2.2 notes | 22 | – |
+| B27 | The alarm task in the A71's baseline | 19.1 (6B); 1.1.0 to 1.2.2 notes | 22 | – |
+| B28 | The e-mail task's runs that failed their check on the A71 | 1.0.0 notes; 19.1 (5C) | 22 (triage) | – |
+| B29 | The late `email-self` test mails in the owner's Gmail, to check and remove | archive line 1852 | 22 (setup) | – |
+| B30 | Kestrel's folder with Android's picker, the grant's four checks and spike S11 on Android 13 and One UI 5.1 | 1.2.0 to 1.2.2 notes; 19.1 (S11) | 21 | – |
+| B31 | The transcript's and the Customizations screen's checks; the learning loop's device tests that may run on a phone | 1.2.0 to 1.2.2 notes | 21 | – |
+| B32 | The egress check on the A71 (PCAPdroid there through `egress-setup`) | AGENTS.md; 1.2.0 to 1.2.2 notes | 22, 25 | – |
+| B33 | The poisoned-file suite, the learning series and the marked injection series on the A71 | 1.2.0 to 1.2.2 notes | Not in this plan (AGENTS.md) | – |
+| B34 | The release checklist's A71 steps (install, the suite and the multi-turn tasks live, egress) | 1.2.0 to 1.2.2 notes | 25 | – |
 
 ## Task 1: The base and the A71's facts
 
 **Steps:**
 1. Measure the base at `e0ccde61` plus this plan: `scripts\gradle.ps1 :core:agent:test :core:datatools:test :app:testDebugUnitTest :tools:eval:test` and `scripts\test-scripts.ps1`; record the counts G, D, A, E, S in `ledger\plan-9c.md`.
-2. `scripts\gradle.ps1 :app:assembleDebug`, then `apksigner verify --print-certs` of the APK, compared with the A71's signer `bc94736b`; `--stop`. A different signer would make `install.ps1` fail without data loss, and the controller decides before Task 3.
-3. Under `a71.lock`, read the A71 again, read only, and record any difference from "The A71 as read on 2026-12-18" in the ledger. Record which of the owner-hands items are already done, read only (`pm list packages` for Telegram, Waze and the suite's A71 apps); the rest is read in Task 4.
+2. `scripts\gradle.ps1 :app:assembleDebug`, then `apksigner verify --print-certs` of the APK, compared with the A71's signer `bc94736b`; `--stop`. A different signer would make `install.ps1` fail without data loss, and the controller decides before Task 4.
+3. Under `a71.lock`, read the A71 again, read only, and record any difference from "The A71 as read on 2026-12-18" in the ledger, and which of the owner-hands items are already done (`pm list packages` for Telegram, Waze and the suite's A71 apps).
 
-**Owns:** `ledger\plan-9c.md` (outside git).
+**Owns:** `ledger\plan-9c.md` (outside git). **Gate:** the counts and facts recorded. No commit.
 
-**Gate:** the counts and facts recorded. No commit.
-
-## Task 2: The A71 as an owner's device; `screen.ps1` on the A71; the scrubber
+## Task 2: The A71 as an owner's device in the scripts; `screen.ps1` on the A71; the scrubber
 
 **Interfaces:**
-- `Test-OwnerDevice -Serial <serial>` (`scripts\lib\DeviceGuard.ps1`): true for kestrel-api37 and for the A71; `Assert-NoOwnerFolder`, `Assert-InstallOwnerFolder` and `Start-InstallHandover` use it (decision 13). On the A71, `Assert-NoOwnerFolder` reads the owner's folder state through the same `owner-check` read as on kestrel-api37, once Task 3's build answers it.
-- `Assert-TestDevice` names the A71 by its serial `R58N66RVD7Z` and its model `SM-A715F` together: another phone of that model, or the A71's serial with another model, is refused.
-- `Save-DeviceScreen -Serial <serial> -Folder <path> -Name <name> [-NoTree]` accepts the A71 besides the test AVDs; it still writes no file on the device (`adb exec-out screencap -p`, `adb exec-out uiautomator dump /dev/tty`) and refuses a folder inside the repository.
-- `ConvertTo-ClockFixture -Path <raw.xml> -Marker <marker> -Rules <scripts\lib\samsung-clock-fixture.json> -Out <fixture.xml>`: decision 7. It returns the counts of kept, replaced and emptied texts. Task 2 writes the scrubber and its tests on synthetic dumps; Tasks 5 and 7 fill the rules file from the real recordings.
-- AGENTS.md: `screen.ps1` reads the A71 too, and its files stay outside the repository; the A71's owner-data guards; the convention `a71.lock`.
+- `Test-OwnerDevice -Serial <serial>` (`scripts\lib\DeviceGuard.ps1`): true for kestrel-api37 and for the A71; `Assert-NoOwnerFolder`, `Assert-InstallOwnerFolder` and `Start-InstallHandover` use it (decision 13).
+- `Assert-TestDevice` names the A71 by its serial `R58N66RVD7Z` and its model `SM-A715F` together.
+- `Save-DeviceScreen -Serial <serial> -Folder <path> -Name <name> [-NoTree]` accepts the A71 besides the test AVDs; it still writes no file on the device; for the A71 it accepts only a folder under the session's `files\a71-raw\` and refuses a folder inside the repository.
+- `Initialize-RawFolder` and `Remove-RawFolder` (`scripts\lib\Fixture.ps1`): restrict the raw folder to the current user before the first save; delete it with its contents. Every recording script calls `Remove-RawFolder` in its `finally`.
+- `ConvertTo-Fixture -Path <raw.xml> -Marker <marker> -Allowlist <scripts\lib\fixtures\<app>.json> -Out <fixture.xml>`: decision 7. It returns the counts of kept, replaced and emptied values. Task 2 writes it with tests on synthetic dumps; Tasks 7, 9 and 19 fill the allowlists from real recordings.
 
 **Behaviours to test (S):**
-1. `Test-OwnerDevice` is true for kestrel-api37 and the A71, false for kestrel-api37b and a phone that is not the A71; `Assert-NoOwnerFolder` and `Start-InstallHandover` act on the A71 (a fake adb shows the reads).
+1. `Test-OwnerDevice` is true for kestrel-api37 and the A71, false for kestrel-api37b and any other phone; `Assert-NoOwnerFolder` and `Start-InstallHandover` act on the A71 (a fake adb shows the reads).
 2. `Assert-TestDevice` refuses a device on serial `R58N66RVD7Z` whose model is another, and an `SM-A715F` on another serial.
-3. `Save-DeviceScreen` refuses a serial that is neither a test AVD nor the A71, and a folder inside the repository.
-4. The scrubber keeps the app's words, the marker and a test alarm's time; replaces another card's time, label (only in its label node), days and date with stand-ins of their kinds; parses a combined description by its template and replaces its parts; empties every text of `com.android.systemui`; keeps every attribute but `text` and `content-desc`.
-5. A node that no rule names, a text that does not match its node's rule (for example a sentence in a label node that is longer than Samsung's 20 characters), or a description that no template parses makes it throw and write nothing.
-6. The fixture keeps the cards' order and bounds.
+3. `Save-DeviceScreen` refuses a serial that is neither a test AVD nor the A71, an A71 folder outside `files\a71-raw\`, and a folder inside the repository.
+4. The scrubber keeps the allowlisted attributes and drops every other one; keeps the app's words and the marker; replaces a time, a label (only in its label node), days and a date with stand-ins; parses a combined description by its template; empties every text of a package that the allowlist does not name.
+5. **An owner value embedded in every retained field** is refused or replaced: a label in `text`, in `content-desc`, in `resource-id`, in `class`, in `package` and in an unknown attribute; a time in `bounds`' place; a sentence in a label node.
+6. A node that no rule names, or a description that no template parses, makes it throw and write nothing.
+7. `Remove-RawFolder` runs on success, on a thrown error and on a Ctrl+C of the recording script (a Pester test with a fake adb that throws, and one that interrupts).
 
-**Gate:** `scripts\test-scripts.ps1`. Counts: S +8 at least. Commit `feat(scripts): the A71 is an owner's device for the guards, screen.ps1 reads it, and one scrubber makes clock fixtures without the owner's data (plan 9C, Task 2)` with the trailer.
+**Gate:** `scripts\test-scripts.ps1`. Counts: S +12 at least. Commit `feat(scripts): the A71 is an owner's device for the guards, screen.ps1 reads it into a private raw folder, and one allowlist scrubber makes fixtures without the owner's data (plan 9C, Task 2)` with the trailer.
 
-## Task 3: The first 1.2 build on the A71
+## Task 3: The evaluation's guard on the A71
 
-**Spec:** 18.8 (the database on each device); AGENTS.md (the database note).
+**Spec:** decision 13.
+
+**Interfaces:** `OwnerPhoneGuard(device, hooks)` with `read(): OwnerPhoneState` (the Google accounts, Kestrel's profiles and the default profile's credential state, the owner's store hash and folder state from `owner-check`, and Samsung Clock's inventory from `PhoneAlarms.read`, once Task 8 exists; until then that part is absent) and `check(before)`. `Session.guarded` uses it on the A71 as it uses `AccountGuard` on kestrel-api37.
+
+**Behaviours to test (E):**
+1. On the A71, `guarded` reads before the body and checks after the restores; a changed account count, a changed or missing profile, a missing credential, a changed store hash or a chosen folder is the command's error.
+2. A state that cannot be read before the body refuses the command before the body.
+3. When the body threw and the check fails too, the check's failure is added as suppressed, and the body's error is kept.
+4. On kestrel-api37 and kestrel-api37b, `guarded` behaves as before.
+
+**Gate:** `scripts\gradle.ps1 :tools:eval:test`, `--stop`. Counts: E +4 at least. Commit `feat(eval): the evaluation's guard checks the owner's data on the A71 too (plan 9C, Task 3)` with the trailer.
+
+## Task 4: The first 1.2 build on the A71
+
+**Spec:** 18.8 (the database on each device).
+
+**Interfaces:** `owner-check` answers, read only, the conversion's status of each domain (memory, route notes, routines: `converted=<marker>` and the counts and hashes of what was converted), never their text. If the current hook lacks part of it, this task adds it in `app/src/debug` with a test (A).
 
 **Steps (under `a71.lock` and `gradle.lock`):**
-1. Before, starting no process of Kestrel's: `Get-OwnerDataState -Serial R58N66RVD7Z -NoKestrelCalls` (the Google accounts), and Kestrel's `versionName`, `versionCode` and `lastUpdateTime` from `dumpsys package`. Kestrel 1.0.0's hooks cannot be reached (their broadcast is gone), so the memory and routines before the move are not counted; the move's markers after it are the evidence.
-2. `scripts\install.ps1 -Serial R58N66RVD7Z -InstalledDatabaseVersion 2`, which now takes `Start-InstallHandover`'s path on the A71 (Task 2). The installed build carries no database-version asset, so the operator states the version, with this evidence: the build is `0a6fd5a2` (the archive's line 1109), whose `KestrelDatabase` is at `version = 2`; the controller confirms it first (open decision O2). Then `scripts\install.ps1 -Serial R58N66RVD7Z -TestApp`.
-3. After the first start: the database at version 6 (`install.ps1`'s line), the conversion's markers of the A71's memory and routines (`owner-check`'s counts and hashes, never their text), `Get-OwnerDataState` equal to before, the profile `profile=copilot` with `credential=present` or not (Task 4 asks only when not), the owner's folder state as `Assert-NoOwnerFolder` reads it, and no crash of Kestrel.
-4. AGENTS.md's sentence "The same holds for the A71 from the first plan that installs a build with plan 8C's Task 5 there; such a build migrates the A71's database …" becomes the fact: on the date of this install, plan 9C's Task 3 moved the A71's database to version 6, and installs there need builds that contain `f5a0281c`, `202b7c08` and `1a93d731`.
+1. Before, starting no process of Kestrel's: `Get-OwnerDataState -Serial R58N66RVD7Z -NoKestrelCalls`, and Kestrel's `versionName`, `versionCode` and `lastUpdateTime` from `dumpsys package`.
+2. `scripts\install.ps1 -Serial R58N66RVD7Z -InstalledDatabaseVersion 2`, which takes `Start-InstallHandover`'s path on the A71 (Task 2). The controller states the version (resolved: the installed build is `0a6fd5a2`, whose `KestrelDatabase` is at `version = 2`). Then `scripts\install.ps1 -Serial R58N66RVD7Z -TestApp`.
+3. After the first start: the database at version 6 (`install.ps1`'s line); the conversion's status from `owner-check`; `Get-OwnerDataState` equal to before; the profile `profile=copilot` with `credential=present` or not (Task 6 asks only when not); the owner's folder state as `Assert-NoOwnerFolder` reads it; no crash of Kestrel.
+4. **Idempotence:** Kestrel's process is stopped as the Task Manager's Stop does (plan 7E's Task 8, Step 9 pattern), Kestrel starts again, its accessibility service is bound again with `Connect-AccessibilityService` as it was; `owner-check`'s conversion status, counts and hashes are the same as in step 3 (no second conversion), and no crash.
 
-**Owns:** AGENTS.md's database sentence; the ledger.
+**Gate:** steps 1 to 4 as expected; the test of the hook if one was added. Commit only if the hook changed: `feat(debug): owner-check reads the conversion's status (plan 9C, Task 4)` with the trailer. A failed migration stops the plan: the controller reports to the owner before anything else runs on the A71.
 
-**Gate:** steps 1 to 3 as expected; `scripts\test-scripts.ps1`. Commit `docs(agents): the A71's database is at version 6 (plan 9C, Task 3)` with the trailer. A failed migration stops the plan: the controller reports to the owner before anything else runs on the A71.
+## Task 5: The audit and correction of the A71's session scripts
 
-## Task 4: The owner's sitting
+The scripts were written for sittings of November 2026; a comment that the owner allowed something then is no permission now. Each script is read in full for every action on the A71 and on kestrel-api37, and each action is kept only with this plan's reason, corrected, or removed.
+
+**Corrections, each with its tests (S):**
+1. **`a71-commands.ps1`'s `Add-TestContacts`** writes its two test contacts into the owner's secondary Google account (its account type and the address from `corpus\owner\a71-config.json`), records the exact raw contact ids that it inserted, and its restore deletes exactly those ids; it refuses before any insert when that account is not on the phone. Tests: the inserts name the account; the restore deletes by id, never by account name; a missing account refuses with no insert.
+2. **`a71-agent.ps1` keeps the owner's profile, memory and routines.** Every step that changes Kestrel's test mode, aliases, memory or routines works in an evaluation session, or saves the owner's state (`owner-check`'s hashes) before and checks it after; the touch rule and branch that sitting 1 changes are restored on the A71 as on a dry run (`Register-TouchSourceRestore` for every run). Tests: a sitting 1 with a fake device restores the touch settings; the owner's hashes are compared.
+3. **The Waze location probe is removed:** the shell mock-location providers and job at the test location are gone, with the step that used them, because Waze does not show the test location on the A71 ("Not in this plan").
+4. **An explicit selection of sitting 1's items:** `-Items 1,2,4,5` runs only the named items, and an item that is not named has no side effect at all (Item 3's emulator account is never prepared). Test: with `-Items 1,2,4,5`, no command for Item 3 reaches either device.
+5. **A partial sitting 2 with its own credit record:** `-NewRecord` starts a sitting-2 record for a call with `-Step`, with the sitting's ceiling of 150 AI Credits counted from zero, so that Task 19's `look-closer` can run alone. Test: `-Step look-closer` without a record and without `-NewRecord` still refuses; with `-NewRecord` it runs and counts its credits.
+6. **Every other action** of the four scripts on the A71 is listed in the ledger with its reason or its removal (the controller checks the list).
+
+**Gate:** `scripts\test-scripts.ps1`; each script's `-DryRun` on kestrel-api37b where it has one. Counts: S +10 at least. Commit `fix(scripts): the A71's session scripts keep the owner's accounts, data and settings, and run only what the plan needs (plan 9C, Task 5)` with the trailer.
+
+## Task 6: The owner's sitting
 
 **Steps (under `a71.lock`; the controller runs it and the owner is at the PC):**
 1. Without him: read whether each conditional item of "The owner's hands" is needed (`scripts\hook.ps1 -Serial R58N66RVD7Z -Command provider-standin`; Telegram's sign-in, Waze's Home and the missing apps as `a71-agent.ps1`'s own checks read them). Print one list of what he will do, with the minutes.
 2. With him, in this order, each script's own prompt saying what he does and what the phone shows:
-   - `scripts\a71-commands.ps1 -Serial R58N66RVD7Z -Step install,owner` (its install puts the same build, the models and the fixture app in place; then S3's touch and the countdowns);
-   - `scripts\a71-agent.ps1 -Serial R58N66RVD7Z -Sitting 1 -Step prepare,owner`, answering `s` to Item 3 (the emulator's test account, "Not in this plan"); Items 1, 2 and 4 come only when missing, and Item 5 is D19's touch;
+   - `scripts\a71-commands.ps1 -Serial R58N66RVD7Z -Step install,owner`;
+   - `scripts\a71-agent.ps1 -Serial R58N66RVD7Z -EmulatorSerial <kestrel-api37> -Sitting 1 -Step prepare,owner -Items <the needed ones of 1, 2, 4 and always 5>`;
    - `scripts\a71-session.ps1 -Serial R58N66RVD7Z -Step earbuds`;
    - Firefox's crash-report question, which he answers as he likes in Firefox on the A71;
    - only when missing: `scripts\a71-providers.ps1 -Serial R58N66RVD7Z -EmulatorSerial <kestrel-api37> -LockHeld -Step a71-signin`, with kestrel-api37's locks held.
-3. Without him: every setting back by the scripts' own restores; `Get-OwnerDataState` equal; the results of S3, D19 and `earbuds` into the ledger (kinds and counts).
+3. Without him: every setting back by the scripts' own restores; `Get-OwnerDataState` and `owner-check` equal; the results of S3, D19 and `earbuds` into the ledger (kinds and counts).
 
 **Gate:** the owner's items are done or recorded as declined; the A71 is put back. No commit. From here on, no task asks the owner for anything.
 
-## Task 5: Samsung Clock's screens, first part: read only, and one bootstrap alarm
+## Task 7: Samsung Clock's screens, read only
 
-No code reads Samsung Clock's screens yet, so this task records them before any is written (decision 7), with the least that can touch the owner's alarms.
+No code reads Samsung Clock's screens yet, so this task records them before any is written, without creating, changing or selecting any alarm.
 
-**Steps (under `a71.lock`; the A71 unlocked; each screen saved with `scripts\screen.ps1 -Serial R58N66RVD7Z -Folder <session folder>\a71-screens -Name <state>`):**
-1. Read only: the alarm list as `SHOW_ALARMS` opens it (`am start -a android.intent.action.SHOW_ALARMS`, the intent that `list_alarms` and the check before `set_alarm` send), at its top, after one scroll and at its end (`input swipe` within the list's bounds from the saved tree); the list as the launcher opens it; then Back to Home. These dumps give the list's structure and the owner's alarms' times, which step 2 must avoid.
-2. One bootstrap alarm: the controller picks a time at which no card of step 1 shows an alarm, and a day that is at least 5 days away. This one alarm is set outside `PhoneAlarms`, the only exception to its rule of one place, because `PhoneAlarms` is written from this task's screens; it follows decision 8 all the same. Set it with `am start -a android.intent.action.SET_ALARM -p com.sec.android.app.clockpackage --ei android.intent.extra.alarm.HOUR <h> --ei android.intent.extra.alarm.MINUTES <m> --es android.intent.extra.alarm.MESSAGE <marker> --eial android.intent.extra.alarm.DAYS <day> --ez android.intent.extra.alarm.SKIP_UI true`. Save the list with its card; turn its switch off with one `input tap` on the switch that the saved tree names inside the marker's card (so that it cannot ring at all); save the card switched off; long-press the marker's card and save the selection mode with one card selected; Back out of the selection mode without deleting and save the list again.
-3. Fill the rules file `scripts\lib\samsung-clock-fixture.json` from these dumps (each rule a node of Samsung Clock's list, card or selection mode, reviewed by hand), and scrub the dumps into `core/agent/src/test/resources/dev/kestrel/agent/clock/samsung/`. The controller checks the scrubbed fixtures for any owner value before the commit.
-4. The bootstrap alarm stays, switched off, until Task 6 removes it with `PhoneAlarms.remove`; the ledger records its marker and time. If Task 6 has not removed it within 3 days, the controller removes it by hand in Samsung Clock and records that.
+**Steps (under `a71.lock`; the A71 unlocked; the raw folder initialised; each screen saved with `scripts\screen.ps1`):**
+1. The alarm list as `SHOW_ALARMS` opens it, the intent that `list_alarms` and the check before `set_alarm` send: its top, then windows down to its end by `input swipe` within the list's bounds from the saved tree, each overlapping the last, until a swipe leaves the list as it was; then back up to the top in the same way. The list as the launcher opens it.
+2. Samsung Clock's selection mode with **no card selected**, entered through its own menu ("Edit" or its equivalent, found in the saved tree), and left with Back. No card is long-pressed or opened.
+3. Fill the allowlist `scripts\lib\fixtures\samsung-clock.json` from these dumps (each rule a node of Samsung Clock's list, card or selection mode, reviewed by hand); scrub the dumps into `core/agent/src/test/resources/dev/kestrel/agent/clock/samsung/`; the controller checks the scrubbed fixtures for any owner value; the raw folder is deleted.
 
-**Gate:** the owner's alarms as step 1 showed them (count, and the same cards at the same times, compared by the controller from the raw dumps, never written into the ledger); `scripts\test-scripts.ps1`. Commit `test(agent): Samsung Clock 12.2's list and selection mode recorded on the A71, scrubbed of the owner's alarms (plan 9C, Task 5)` with the trailer.
+**Gate:** nothing changed on the A71 (the controller compares the first and last windows' raw dumps before they are deleted); `scripts\test-scripts.ps1`. Commit `test(agent): Samsung Clock 12.2's list and selection mode recorded read only on the A71 (plan 9C, Task 7)` with the trailer.
 
-## Task 6: Test alarms on the A71 (`PhoneAlarms`)
+## Task 8: Test alarms on the A71 (`PhoneAlarms`)
 
-**Spec:** 16.5 (the suite's tasks and their restores); decisions 8 and 9.
+**Spec:** 16.5; decisions 8, 9 and 17.
 
 **Interfaces:**
-- `PhoneAlarms` (`tools/eval/.../task/PhoneAlarms.kt`), written against Task 5's real dumps: `read(scope): List<PhoneAlarm>?` (Samsung Clock's whole list from uiautomator dumps through `exec-out`, opened with `SHOW_ALARMS` and scrolled by the eval's own swipes; null when it cannot be read whole); `owner(before, after, marker, now): OwnerAlarms` (decision 8's count and hash, with the alarms that rang in between); `set(scope, time, days, marker)` (decision 8's checks first, then the alarm intent with `-p com.sec.android.app.clockpackage`, `SKIP_UI` and the marker as its MESSAGE); `remove(scope, before, marker, times)` (decision 9). `PhoneAlarm(time, label, days, rings, on)` prints counts only in `toString`.
-- The setup `OwnerAlarmsKept` stands for the A71 where `NoOwnerAlarms` and `ClockFree` stand for the test AVDs: it records the owner's count and hash, refuses before any change when a time of the task is at one of the owner's alarms or less than 3 hours away, and pushes a restore that removes the run's alarms and compares the owner's part again. On kestrel-api37 and kestrel-api37b, `NoOwnerAlarms`, `ClockFree` and `pm clear` stay as they are.
+- `PhoneAlarms` (`tools/eval/.../task/PhoneAlarms.kt`), written against Task 7's real dumps: `read(scope): PhoneListRead` (`Complete(cards)` or `Incomplete(reason)`, decision 17, from uiautomator dumps through `exec-out`, opened with `SHOW_ALARMS` and scrolled by the eval's own swipes); `reserve(inventory, count, leadTime, now): Reservation` (the marker and the times, decision 8); `create(scope, reservation, operation)`; `remove(scope, record)`; `recover(scope, runId)`; `probe(scope, reservation, label)`; `compare(inventory, after, record, now): OwnerComparison` (decision 8's whole multiset). `PhoneAlarm(time, label, days, rings, specificDate, on)` prints counts only in `toString`.
+- `PhoneAlarmRecord` (`eval\local\recovery\<run id>.json`): decision 9's record and its states, written atomically, readable only by the current user.
+- Before each action on the phone, `PhoneAlarms` checks again that Samsung Clock is in front (`dumpsys window`'s focused app) and that the card that it will act on has the expected marker and switch; otherwise it stops.
+- The setup `OwnerAlarmsKept` stands for the A71 where `NoOwnerAlarms` and `ClockFree` stand for the test AVDs: a complete read, the reservation, the record, and a restore that removes the run's alarms by the record and compares the owner's part. On the test AVDs, `NoOwnerAlarms`, `ClockFree` and `pm clear` stay as they are.
+- `OwnerPhoneGuard` (Task 3) gains Samsung Clock's inventory.
 - The A71's preflight refuses a locked A71 before any change.
-- `scripts\eval.ps1 clock-alarms count|set|remove --device R58N66RVD7Z [--marker <m>] [--time <hh:mm>] [--days <d,…>]`: the same functions for Task 7's recording script, so that test alarms are set and removed in one place.
-- AGENTS.md: decision 8 and decision 9, as the rule for alarms on the A71.
+- `scripts\eval.ps1 clock-alarms count|probe|recover --device R58N66RVD7Z […]`: the same functions for Task 9's recording script, so that test alarms are reserved, created, recorded and removed in one place.
 
-**Decision:** the eval reads Samsung Clock's list with its own parser of uiautomator dumps, not with `:core:agent`'s `SamsungClock`. Reason: the check stays independent of the code under test, as `AlarmList` is for Google Clock.
+**Decision:** the eval reads Samsung Clock's list with its own parser of uiautomator dumps, not with `:core:agent`'s `SamsungClock`. Reason: the check stays independent of the code under test.
 
-**Behaviours to test (E), on Task 5's fixtures:**
-1. `owner` leaves out exactly the cards whose label starts with the marker; the same list in another order gives the same hash; "Today" read before midnight and "Tomorrow" read the day before give the same absolute date.
-2. An owner one-time alarm that was on before, whose time lies between the two reads, and that is off after, counts as rung, not as a change; the same alarm still on, or switched off without its time between the reads, is a change.
-3. `set` refuses a time at which an owner card exists (on or off, labelled or not), and a time whose next ring is less than 3 hours away, before sending any intent.
-4. `remove` deletes a marker card; refuses to press a card that has no marker and was there before; deletes an unlabelled card that the run added at a task's time; stops on an added card at another time; stops when the selection mode does not say that exactly one card is selected, or when the selected card is not the one that it chose.
-5. `OwnerAlarmsKept` refuses on a list that it could not read whole, and on a locked A71, before any change.
-6. After `remove`, an owner hash that differs makes the restore fail with counts and both hashes, and no further deletion.
-7. On the A71 nothing sends `pm clear` or `force-stop` of Samsung Clock (a test over the commands that the A71's setups and restores send).
+**Behaviours to test (E), on Task 7's fixtures and synthetic variants of them:**
+1. `read`: overlapping windows give each card once; a card cut at the edge is read when a later window shows it whole and makes the read `Incomplete` when none does; a repeated window that does not fit, an interrupted scroll, an unknown layout and an end that was not established make it `Incomplete`.
+2. `reserve`: the marker is in no label of the inventory; a reserved time is at no card of the inventory; a time less than 3 hours away is refused.
+3. `create` writes the record (state `creating`) before the intent and `created` after a complete read shows exactly one new card of the expected identity; the lead time is checked again right before the intent.
+4. `remove` deletes only a card of the record's identity; refuses a card without the marker; stops on an unmarked added card; stops when the selection mode does not say exactly one card, when the selected card is another, or when Samsung Clock is not in front.
+5. **Interruptions:** an interruption after `creating` (the intent may or may not have run), during `selecting` and during `deleting` is resumed by `recover` to the right end state; a missing record and a corrupt record delete nothing and stop with that reason.
+6. `compare`: the same list in another order is equal; a changed switch, label, recurrence, ring date or specific date of an owner card is a change; an owner one-time alarm whose ring time fell between the reads and that went from on to off is recorded, not a change; "Today" and "Tomorrow" are resolved by the read's day.
+7. `probe` with `none`, `distinct` and `long25` uses only reserved times, the same checks, and an expected identity in the record; `none` is refused until the record holds a passed labelled probe and a passed recovery of the same task.
+8. On the A71 nothing sends `pm clear` or `force-stop` of Samsung Clock (a test over every command that the A71's setups and restores send).
 
-**Steps:** `scripts\eval.ps1 clock-alarms remove --device R58N66RVD7Z --marker <Task 5's marker>` removes the bootstrap alarm; `clock-alarms count` then shows no card with that marker, and the owner's part equal to Task 5's.
+**Gate:** `scripts\gradle.ps1 :tools:eval:test`, `--stop`; `scripts\test-scripts.ps1`. Counts: E +16 at least. Commit `feat(eval): test alarms on the A71, reserved against the owner's alarms, with a recovery record and deletion only of the run's own (plan 9C, Task 8)` with the trailer.
 
-**Gate:** `scripts\gradle.ps1 :tools:eval:test`, `--stop`; `scripts\test-scripts.ps1`; the bootstrap alarm removed. Counts: E +12 at least. Commit `feat(eval): test alarms on the A71, never at the owner's times, with his alarms counted and hashed around them (plan 9C, Task 6)` with the trailer.
+## Task 9: The first test alarms, the remaining recordings and the probes
 
-## Task 7: Samsung Clock's screens and behaviour, second part
+All in one watched session; the session never ends with a test alarm present.
 
-**Interfaces:**
-- `scripts\samsung-clock-record.ps1 -Serial R58N66RVD7Z -Folder <session folder>\a71-screens`: a watched run. It unlocks the A71 (`Unlock-TestPhone`, one try), takes the owner's part (`clock-alarms count`), sets the test alarms of each state through `clock-alarms set` (so decision 8's checks apply to every one), brings Samsung Clock into each state below by `adb shell input tap` on elements that the saved tree names (never on coordinates of its own), saves each state with `Save-DeviceScreen`, runs the probes, removes the test alarms (`clock-alarms remove`, also in its `finally`) and compares the owner's part. It prints kinds and counts only.
+**Interfaces:** `scripts\samsung-clock-record.ps1 -Serial R58N66RVD7Z -Folder <session folder>\files\a71-raw -Run <id>`: unlocks the A71 (`Unlock-TestPhone`, one try), initialises the raw folder, creates every test alarm through `clock-alarms` (never its own intent), brings Samsung Clock into each state below by `adb shell input tap` on elements that the saved tree names after checking Samsung Clock is in front and the element's card holds the marker, saves each state with `Save-DeviceScreen`, runs the probes, and in its `finally` runs `clock-alarms recover --run <id>` and `Remove-RawFolder`. It prints kinds and counts only.
 
-**The states** (each with at least two test alarms in view): a test card that rings once today (recorded only when the phone's time allows a test time at least 3 hours ahead today; otherwise the script says so and the fixture comes from a later run), one tomorrow, one on a specific later date, one weekly, one switched off, and two with the same time and labels that differ after the marker; a card cut at each edge of the list; the list right after `SET_ALARM` without `SKIP_UI` (decision 3); the test alarm's editor; the editor's date control opened, its date picker in this month and in the next, the picker with the date chosen; the editor naming the date; the list's card that names the date; the dialog that Samsung Clock shows, if any, when the editor or the picker is left with Back after a change; Samsung Clock's text when an alarm's time has passed.
+**Steps:**
+1. **The first alarm.** A complete read (`clock-alarms count`; incomplete stops), the reservation and the record, then one labelled one-time test alarm at a reserved time; a complete read shows exactly one new card, and every other card equal in every field. Before each next action (its switch off, its long press into the selection mode with one card, Delete), Samsung Clock in front, the card's marker and its switch are checked again. Save the card on, off, and selected; delete it through `PhoneAlarms.remove`; a complete read equals the inventory as a whole multiset. If this fails at any point, the `finally`'s recovery runs; if recovery stops, the controller removes the alarm in the same session by the record's identity, with one press at a time checked on a fresh `screen.ps1` save, before the session ends, and tells the owner if even that fails (the alarm is already switched off then, so it cannot ring).
+2. **The other states**, each with reserved test alarms: a test card that rings once today (recorded only when a reserved time today is at least 3 hours ahead; otherwise the script says so), one tomorrow, one on a specific later date, one weekly, one switched off, and two with the same time and labels that differ after the marker; a card cut at each edge of the list; the list right after `SET_ALARM` without `SKIP_UI`; the test alarm's editor; the editor's date control opened, its date picker in this month and in the next, the picker with the date chosen; the editor naming the date; the list's card that names the date; the dialog that Samsung Clock shows, if any, when the editor or the picker is left with Back after a change; Samsung Clock's text when an alarm's time has passed.
+3. **The probes** through `clock-alarms probe`, each with and without `SKIP_UI`, every result into the ledger: first the labelled ones (`distinct` beside a test alarm of the same time and another label: not taken; `distinct` beside the same label that is off: taken and turned on; beside a weekly one: not taken; beside a specific-date one: taken or not; `long25`: the card shows the first 20 characters; with days beside a weekly one of the same days and label: taken), then a recovery test on the device (an operation stopped after `creating`, recovered), and only then the unlabelled ones (`none` beside an unlabelled test alarm of its time: taken; beside a labelled one: not taken), each at a reserved time that no card had.
+4. Extend the allowlist with the new nodes; scrub each dump; the controller checks the scrubbed fixtures for any owner value; record the probes' results and any difference from decision 4 in the ledger.
 
-**The probes** (each with test alarms only, each both with and without `SKIP_UI`, every result into the ledger): an intent without a label beside an unlabelled test alarm of its time (decision 4: taken, one card); beside a labelled one (not taken, two cards); a labelled intent beside a test alarm of the same label that is off (taken, and turned on); beside a weekly one of its time (not taken); beside a test alarm for a specific date at its time (taken or not); a label of 25 characters (the card shows the first 20); an intent with days beside a weekly test alarm of the same days and label (taken); and whether the editor's Back without Save leaves the alarm's date as it was. Every probe's time is one at which the owner has no alarm (decision 8).
+**Behaviours to test (S):** the script refuses without the A71 or with a folder outside `files\a71-raw\`; its `finally` calls `clock-alarms recover` and `Remove-RawFolder`, also on Ctrl+C; it sends no alarm intent of its own, no `pm clear`, no `force-stop`, and no tap by coordinates of its own (Pester over its commands with a fake adb).
 
-**Steps:** run the script; extend the rules file with the new nodes; scrub each dump into `core/agent/src/test/resources/dev/kestrel/agent/clock/samsung/`; the controller checks the scrubbed fixtures for any owner value before the commit; record the probes' results and any difference from decision 4 in the ledger.
+**Gate:** the owner's part equal before and after; no test alarm left (`clock-alarms count` with the marker: 0); the record deleted after the final comparison; the raw folder empty; `scripts\test-scripts.ps1`. Commit `test(agent): Samsung Clock 12.2's cards, editor, date picker and intent rule recorded on the A71 with test alarms only (plan 9C, Task 9)` with the trailer.
 
-**Behaviours to test (S):** the script refuses without the A71 or with a folder in the repository; its `finally` calls `clock-alarms remove`; it never sends `pm clear`, `force-stop` or a tap by coordinates of its own (Pester over its commands with a fake adb).
+## Task 10: The clock-app abstraction, complete reads and capabilities
 
-**Gate:** the owner's part equal before and after; no test alarm left (`clock-alarms count` with the marker: 0); `scripts\test-scripts.ps1`. Commit `test(agent): Samsung Clock 12.2's editor, date picker and intent rule recorded on the A71 (plan 9C, Task 7)` with the trailer, holding the script, its tests, the rules file and the fixtures.
+**Spec:** 11.5; decisions 1, 15, 16 and 17.
 
-## Task 8: The clock-app abstraction
-
-**Spec:** 11.5 (`set_alarm`, `list_alarms`); decision 1.
-
-A refactor with no change of behaviour for Google Clock: `ClockApp`, `ListOrder`, `ClockApps`, `ClockText` (the parsing of a time, of month and day names and of relative days, shared by both apps), `ClockWords` (the fixed sentences); `GoogleClock` implements `ClockApp` with `order = BY_TIME`, `maxAlarms = null`, `maxSteps = 40`, `storedLabel` as given, `takes` as today's `alike` (which needs no `next`), and `leave` null; `ClockCard` gets its one ring-day field (decision 1); `AlarmSchedule` takes its `ClockApp` from `ClockApps.of(launch.target)` and uses only its members (the read's bounds from `order`, the move's search, `maxSteps`, `leave` in `putBack`, `frontAppLabel` from `packageName`); `knows` is gone. The clock app that `SHOW_ALARMS` opens and the one that `SET_ALARM` opens must be the same `ClockApp`; when they differ, `set_alarm` sets nothing and says that Kestrel cannot read that clock's alarms.
+A refactor that keeps Google Clock's results and adds the contracts that both apps share: `ClockApp`, `ListOrder`, `ClockCapability`, `RegisteredClock`, `ClockApps` (Google Clock with all three capabilities), `FiringPlan`, `ClockText`, `ClockWords`; `GoogleClock` implements `ClockApp` (`order = BY_TIME`, `maxAlarms = null`, `maxSteps = 40`, `storedLabel` as given, `takes` as today's `alike` over the `FiringPlan`, `leave` null); `ClockCard`'s one ring-day field; `ClockListReading` returns `Complete` or `Incomplete` (decision 17); `AlarmSchedule` takes its `RegisteredClock` from `ClockApps.of(launch.target)`, refuses what the capabilities lack (decision 15), evaluates `takes` against the `FiringPlan` made right before the launch (decision 16), keeps the move's search state, applies the move's inventory contract (decision 18) and uses `leave` in `putBack`; `knows` is gone. The clock app that `SHOW_ALARMS` opens and the one that `SET_ALARM` opens must be the same; when they differ, `set_alarm` sets nothing and says that Kestrel cannot read that clock's alarms.
 
 **Behaviours to test (G):**
-1. Every test of `GoogleClockTest` and `AlarmDateTest` passes unchanged in its expectations.
-2. `ClockApps.of` names Google Clock, and null for any other package (Samsung Clock joins in Task 9).
-3. `AlarmDateTest`'s three cases (lines 167, 280 and 431) and `AgentToolsTest`'s case (line 1026) of a clock that Kestrel does not know use a fictional package (`com.example.clock`) instead of Samsung Clock's, with the same expectations.
+1. Every test of `GoogleClockTest` and `AlarmDateTest` keeps its expectations, except where a read was incomplete and is now refused, which the test then shows.
+2. `ClockApps.of` names Google Clock with `READ`, `CHECK` and `MOVE`, and null for any other package.
+3. `AlarmDateTest`'s cases at lines 167, 280 and 431 and `AgentToolsTest`'s case at line 1026 use a fictional package (`com.example.clock`) instead of Samsung Clock's, with the same expectations.
 4. `SET_ALARM` and `SHOW_ALARMS` resolved to two different apps: `set_alarm` sets nothing and says so.
-5. The move's search with `BY_TIME` scrolls as today; with a fake `AS_ARRANGED` app, a scroll that leaves the list as it was turns the search up instead of ending the move, and the card is `NOT_LISTED` only after both ends.
-6. A source test fails when a file of `:core:agent` outside the `clock` package names `com.google.android.deskclock` or `com.sec.android.app.clockpackage` in main code, shown failing with one such name added on purpose.
+5. A registered clock without `CHECK` sets nothing for any `set_alarm`; without `MOVE`, a later date sets nothing (`notOnDate`).
+6. **Complete reads:** a card cut at the edge that no window shows whole, a repeated window that does not fit, an interrupted scroll and an unknown layout give `Incomplete`; `list_alarms` says so and why; `set_alarm` sets nothing on `Incomplete`.
+7. **The firing plan:** a read at 23:59:50 and a launch at 00:00:10 evaluate `takes` against the new day's `next`; a read just before the alarm's minute and a launch after it move `next` to tomorrow; a `Passed` plan keeps plan 9A's sentence.
+8. **The move's contract:** zero or two new cards after the intent (duplicate labels, or candidates in different windows) stop before any press; a card of the same time and label already on the requested date makes `set_alarm` set nothing before the intent; after Save, a changed other card or no card on the date is never reported as success.
+9. The move's search with a fake `AS_ARRANGED` app turns at the list's end and is `NOT_LISTED` only after both ends.
+10. **The architecture gate** (`ClockArchitectureTest`): main code outside the `clock` package that names a clock package string, `GoogleClock`, `SamsungClock` or one of their constants fails the test, shown failing with one such reference added on purpose.
 
-**Gate:** `scripts\gradle.ps1 :core:agent:test`, `--stop`. Counts: G +4 at least. Commit `refactor(agent): one clock-app abstraction for the alarm tools (plan 9C, Task 8)` with the trailer.
+**Gate:** `scripts\gradle.ps1 :core:agent:test`, `--stop`. Counts: G +14 at least. Commit `refactor(agent): one clock-app abstraction with capabilities, complete reads and a checked move (plan 9C, Task 10)` with the trailer.
 
-## Task 9: Samsung Clock's alarm list (`list_alarms`)
+## Task 11: Samsung Clock's alarm list (`list_alarms`)
 
-**Interfaces:** `SamsungClock : ClockApp` with `packageName = "com.sec.android.app.clockpackage"`, `order = AS_ARRANGED`, `maxAlarms = 50`, `maxSteps` by decision 5, `storedLabel` = the first 20 characters; `window`, `alarmList` and `leave` from Tasks 5 and 7's fixtures; `ClockApps.of` names it.
+**Interfaces:** `SamsungClock : ClockApp` with `packageName = "com.sec.android.app.clockpackage"`, `order = AS_ARRANGED`, `maxAlarms = 50`, `maxSteps` by decision 5, `storedLabel` = the first 20 characters, `window`, `alarmList` and `leave` from Tasks 7 and 9's fixtures; `takes` and `step` are not written yet. `ClockApps.of` registers it with `READ` only (decision 15).
 
-**Behaviours to test (G), all on the A71's fixtures:**
-1. The list's cards with their time, label, days (or null when the card does not name them in words that Kestrel reads), switch, ring day and `specificDate`: today, tomorrow and a specific date.
-2. A card cut at the list's edge is read with what it shows, and `ClockListReading` places it once across two overlapping windows of the A71's list.
-3. `list_alarms` on Samsung Clock reads the whole list (decision 5) from top to end and gives one line per alarm, as for Google Clock, with the same final sentence.
-4. The selection mode, the editor and the date picker are not the list (`window` is null), so a read that meets them stops with the fixed sentence.
-5. Both 12-hour and 24-hour times parse (the A71 shows 24-hour; a fixture with a 12-hour time is made by the scrubber's stand-in from the same dump).
-6. `list_alarms` puts the app back and does nothing after a pause, as for Google Clock (the same scenario tests, run against both apps' fixtures).
+**Behaviours to test (G), on the A71's fixtures:**
+1. The list's cards with their time, label, days (or null when the card does not name them in words that Kestrel reads), switch, ring day and `specificDate`.
+2. A card cut at the list's edge, and two overlapping windows of the A71's list, give each card once in a `Complete` read; an end that no swipe established gives `Incomplete`.
+3. `list_alarms` on Samsung Clock reads the whole list and gives one line per alarm, with the same final sentence as for Google Clock.
+4. The selection mode, the editor and the date picker are not the list.
+5. Both 12-hour and 24-hour times parse.
+6. `list_alarms` puts the app back and does nothing after a pause (the same scenario tests, run against both apps' fixtures).
+7. `set_alarm` on Samsung Clock sets nothing and fires no intent, because it lacks `CHECK`.
 
-**Gate:** `scripts\gradle.ps1 :core:agent:test`, `--stop`. Counts: G +8 at least. Commit `feat(agent): list_alarms reads Samsung Clock's alarms (plan 9C, Task 9)` with the trailer.
+**Gate:** `scripts\gradle.ps1 :core:agent:test`, `--stop`. Counts: G +9 at least. Commit `feat(agent): list_alarms reads Samsung Clock's alarms (plan 9C, Task 11)` with the trailer.
 
-## Task 10: Samsung Clock's rule for an existing alarm, and `set_alarm` for its next time
+## Task 12: Samsung Clock's rule for an existing alarm (`CHECK`)
 
 **Behaviours to test (G):**
-1. `SamsungClock.takes` follows decision 4 as Task 7's probes found it: each probe is one case, with its recorded result and its `next`.
-2. Before every `set_alarm` on Samsung Clock, Kestrel reads the whole list; when `takes` finds an alarm, it sets nothing and says so with `taken`'s sentence, and puts the app back.
-3. A label of more than 20 characters is compared by its first 20, and the result says that Samsung Clock keeps only those.
-4. With 50 alarms listed, `set_alarm` sets nothing and says decision 6's sentence.
-5. An alarm for its next time (no later date) runs the intent with `SKIP_UI` after the check, as for Google Clock.
+1. `SamsungClock.takes` follows decision 4 as Task 9's probes found it, against the `FiringPlan`: each probe is one case, with its recorded result and its `next`.
+2. A conflicting dated card (a specific-date card of the same time and label on another day, and one on the `next` day) is taken or not as the probes found it.
+3. Before every `set_alarm` on Samsung Clock, Kestrel reads the whole list; on `takes`, it sets nothing, says so with `taken`'s sentence, and puts the app back.
+4. A label of more than 20 characters is compared by its first 20, and the result says that Samsung Clock keeps only those.
+5. With 50 alarms listed, `set_alarm` sets nothing and says decision 6's sentence.
+6. An alarm for its next time runs the intent with `SKIP_UI` after the check, and the after-read shows exactly the new card.
+7. A later date still sets nothing, because Samsung Clock lacks `MOVE`.
 
-**Gate:** `scripts\gradle.ps1 :core:agent:test`, `--stop`. Counts: G +7 at least. Commit `feat(agent): set_alarm keeps the owner's alarms in Samsung Clock as they are (plan 9C, Task 10)` with the trailer.
+`ClockApps` adds `CHECK` to Samsung Clock in this commit.
 
-## Task 11: `set_alarm` with a date on Samsung Clock
+**Gate:** `scripts\gradle.ps1 :core:agent:test`, `--stop`. Counts: G +8 at least. Commit `feat(agent): set_alarm checks Samsung Clock's alarms before its intent (plan 9C, Task 12)` with the trailer.
+
+## Task 13: `set_alarm` with a date on Samsung Clock (`MOVE`)
 
 **Behaviours to test (G), on the A71's fixtures:**
 1. `SamsungClock.step` names each press of decision 3's path in order, from the list after the intent to the list's card that names the date (`Moved`).
 2. The picker's month navigation reaches a date in a later month and in the next year; a date that the picker does not offer is `Lost(NO_DAY)`.
-3. An editor that shows another time or label is `Lost(OTHER_ALARM)`; a card that existed before the intent is never pressed (`EXISTED`); two cards that look alike are `Lost(ALIKE)`.
-4. The move searches the list down, then up (`AS_ARRANGED`), and a card not found after both ends is `Lost(NOT_LISTED)`.
-5. Each of Samsung's presses (the card, the date control, a month, the date, the picker's confirmation, Save) and each scroll gets `Decision.Run` from the safety check in Standard mode on its fixture, so that `act` runs it without a question.
-6. The put-back after the move, with `leave`'s press where Samsung Clock shows a dialog, and nothing after a pause (`PAUSED`), as for Google Clock: the same scenario tests, run against both apps' fixtures.
+3. An editor that shows another time or label is `Lost(OTHER_ALARM)`; a card of the inventory is never pressed (`EXISTED`); decision 18's contract holds on Samsung's fixtures (zero or two candidates, the date already set, verification after Save).
+4. The move searches the list down, then up, and a card not found after both ends is `Lost(NOT_LISTED)`.
+5. Each of Samsung's presses (the card, the date control, a month, the date, the picker's confirmation, Save) and each scroll gets `Decision.Run` from the safety check in Standard mode on its fixture.
+6. The put-back after the move, with `leave`'s press where Samsung Clock shows a dialog, and nothing after a pause (`PAUSED`).
 7. `set_alarm`'s and `list_alarms`' descriptions say which clock apps Kestrel reads (Google Clock and Samsung Clock), and `tools.jsonl` changes with them.
 
-**Gate:** `scripts\gradle.ps1 :core:agent:test`, `--stop`. Counts: G +10 at least. Spec 11.5's two rows name both apps. Commit `feat(agent): set_alarm moves an alarm to its date on Samsung Clock (plan 9C, Task 11)` with the trailer.
+`ClockApps` adds `MOVE` to Samsung Clock in this commit.
 
-## Task 12: Samsung Clock on the A71, scripted
+**Gate:** `scripts\gradle.ps1 :core:agent:test`, `--stop`. Counts: G +10 at least. Spec 11.5's two rows name both apps. Commit `feat(agent): set_alarm moves an alarm to its date on Samsung Clock (plan 9C, Task 13)` with the trailer.
+
+## Task 14: The evaluation's clock policy inside Kestrel
+
+**Spec:** decision 14.
+
+**Interfaces:** `EvaluationClockPolicy` (a port of `:core:agent` with a no-op default in release builds) with `marker`, `reservedTimes`, `leadTime`, and `allows(plan: FiringPlan, now): Boolean`; `AlarmSchedule.set` asks it after the read and right before the launch; the safety check's clock rule denies, while the policy is set, every tap, long press, typed text and set-text in the clock app's package that is not one of `AlarmSchedule`'s own presses for an allowed `set_alarm`. The debug hook `clock-policy set|clear` (`app/src/debug`) sets it for the current evaluation session only; `:tools:eval` sets it in `OwnerAlarmsKept`'s setup on the A71 and clears it in its restore. The release audit still says "No debug classes."
+
+**Behaviours to test (G, A):**
+1. The model gives a time that is not reserved: nothing is set, no intent fires, and the result is the policy's sentence.
+2. The model leaves out the marker, or gives a label that only contains it later: refused the same way.
+3. A reserved time whose next ring has come within the lead time between the read and the launch: refused right before the launch.
+4. The model taps "Add alarm", a card, a switch or Delete in the clock app, or types into its editor: denied as a refusal that the model sees; scrolling, reading and Back are allowed.
+5. A cancellation or a pause during an allowed move: no further press; the recovery record's state (decision 9) names the alarm; `:tools:eval`'s restore removes it (an E test with the hook's stand-in).
+6. Without the policy (the owner's own use, and the test AVDs), every clock behaviour is as in Tasks 10 to 13.
+7. The hook refuses outside an evaluation session.
+
+**Gate:** `scripts\gradle.ps1 :core:agent:test :app:testDebugUnitTest :tools:eval:test kestrelCheckDebugClassesRelease`, `--stop`. Counts: G +6, A +2, E +1 at least. Commit `feat(agent): inside an evaluation on the A71, Kestrel allows only the run's test alarms (plan 9C, Task 14)` with the trailer.
+
+## Task 15: Samsung Clock on the A71, scripted, with independent oracles
 
 **Interfaces:**
-- Two new multi-turn tasks (`TaskKind.CONVERSATION`, devices `BOTH`, judged by 3 of 3, so that the 29 tasks' suite and its rates stay as they are): `alarm-date` ("Set an alarm for {time} on {date}, labelled {marker}.", with `{date}` three days ahead) and `list-alarms` ("Which of my alarms are labelled {marker}, and when do they ring?", after a setup of two weekly test alarms). Each has a dry script for each device kind (`alarm-date.json` and `alarm-date-a71.json`, `list-alarms.json` and `list-alarms-a71.json`).
-- `alarm` runs on the A71 with `OwnerAlarmsKept` and a dry script `alarm-a71.json`.
-- `Catalogue` allows a scripted run on the A71 for a task that has an A71 dry script, so that the device gate spends no AI Credits; every other task stays live-only on the A71.
+- Two new multi-turn tasks (`TaskKind.CONVERSATION`, devices `BOTH`, judged by 3 of 3, so that the 29 tasks' suite stays as it is): `alarm-date` ("Set an alarm for {time} on {date}, labelled {marker}.", `{time}` a reserved time and `{date}` three days ahead) and `list-alarms` ("Which of my alarms are labelled {marker}, and when do they ring?", after a setup of two weekly test alarms at reserved times and one decoy test alarm whose label holds another reserved marker).
+- **Oracles.** `alarm-date`: positive, a complete read shows exactly one marker card at `{time}` with the ring date `{date}`, switched on; negative, no marker card rings on `{time}`'s next day, no other marker card exists, and the owner's part is equal (decision 8). `list-alarms`: positive, the reply names both test alarms' times and days; negative, the reply names neither the decoy's time nor any time that is not a test alarm's, and the list is unchanged after the run. `alarm` on the A71: its existing check reads `PhoneAlarms`, with the owner's part separated by the reservation, and its date check as strict as on the AVDs.
+- Each task has a dry script per device kind (`alarm-date.json` and `alarm-date-a71.json`, `list-alarms.json` and `list-alarms-a71.json`, `alarm-a71.json`); `Catalogue` allows a scripted run on the A71 only for a task with an A71 dry script.
 
-**Behaviours to test (E):** the dry scripts parse and keep below three plain waits in a row; a scripted run on the A71 is refused for any task without an A71 dry script; the checks on the A71 read `PhoneAlarms` and count only the run's alarms; on the test AVDs the new tasks use `ClockFree` and `pm clear` as `alarm` does.
+**Behaviours to test (E):** the dry scripts parse and keep below three plain waits in a row; a scripted run on the A71 is refused for any task without an A71 dry script; each oracle fails on a fixture of its negative case (a second marker card, the next day's ring, a named decoy) and passes on its positive case; on the test AVDs the new tasks use `ClockFree` and `pm clear` as `alarm` does.
 
-**Steps:** on kestrel-api37b (its lock; cold boot), `scripts\eval.ps1 suite --device emulator-5560 --multi-turn --tasks alarm-date,list-alarms` (3 of 3 each). Then under `a71.lock` and `gradle.lock`: `scripts\install.ps1 -Serial R58N66RVD7Z`; `scripts\eval.ps1 suite --device R58N66RVD7Z --tasks alarm` and `scripts\eval.ps1 suite --device R58N66RVD7Z --multi-turn --tasks alarm-date,list-alarms`. Expected: 3 of 3 each; each `alarm-date` run's result says the date on which the alarm rings and that the clock's list shows it there; the owner's part equal around each run; no test alarm left; `Get-OwnerDataState` equal.
+**Steps:** on kestrel-api37b (its lock; cold boot): `scripts\eval.ps1 suite --device emulator-5560 --multi-turn --tasks alarm-date,list-alarms` (3 of 3 each). Then under `a71.lock` and `gradle.lock`: `scripts\install.ps1 -Serial R58N66RVD7Z`; `scripts\eval.ps1 suite --device R58N66RVD7Z --tasks alarm`; `scripts\eval.ps1 suite --device R58N66RVD7Z --multi-turn --tasks alarm-date,list-alarms`. Expected: 3 of 3 each, the owner's part equal around each run, no test alarm and no recovery record left, `OwnerPhoneGuard` equal.
 
-**Gate:** E +6 at least; the device runs as expected. Commit `feat(eval): alarm-date and list-alarms, and the clock tasks on the A71 with Samsung Clock (plan 9C, Task 12)` with the trailer.
+**Gate:** E +8 at least; the device runs as expected. Commit `feat(eval): alarm-date and list-alarms with their oracles, and the clock tasks on the A71 (plan 9C, Task 15)` with the trailer.
 
-## Task 13: `meetings-alarms` on the A71
+## Task 16: `meetings-alarms` on the A71
 
 **Spec:** 16.5 (`meetings-alarms`); decision 10.
 
-**Interfaces:** `MemoryTasks.MEETINGS_ALARMS` with `devices = BOTH`; on the A71 its setup makes the meetings and the 20 later events in `Calendars.forRun` with the marker in their titles and plan 9A's reminders (10, 15, 30 and 5 minutes), sets the fourteen alarms as test alarms with `PhoneAlarms.set` (weekly on tomorrow's day, as `TestAlarms` does, so that its check of "rings tomorrow" holds; decision 8's refusals apply: an owner alarm at one of the sixteen times, or a first alarm less than 3 hours away, makes the task untestable before any change), and restores both; `{meetingsScope}` gives the task's words per device; the check `ClockAlarmsAt` reads `PhoneAlarms` on the A71.
+**Interfaces:** `MemoryTasks.MEETINGS_ALARMS` with `devices = BOTH`; on the A71 its setup makes the meetings and the 20 later events in `Calendars.forRun` with the marker in their titles and plan 9A's reminders, reserves the sixteen times of the check (the fourteen setup alarms and the two that the task creates; any owner alarm at one of them, or a first ring less than 3 hours away, makes the task untestable before any change), creates the fourteen as test alarms through `PhoneAlarms` (weekly on tomorrow's day, so that the check's "rings tomorrow" holds), and sets the evaluation's clock policy with the two missing times; `{meetingsScope}` gives the task's words per device; the check `ClockAlarmsAt` reads `PhoneAlarms` on the A71, counting only marker cards and keeping its ring-date checks.
 
-**Behaviours to test (E):** the A71's setup refuses before any change without the owner's secondary account in `corpus\owner\a71-config.json`, with an owner alarm at one of the task's times, or when the first alarm would be less than 3 hours away; the restore deletes the events by their ids and the alarms by decision 9; the emulator's words and setup stay byte for byte as they are.
+**Behaviours to test (E):** the A71's setup refuses before any change without the owner's secondary account, with an owner alarm at one of the sixteen times, or when the first ring would be less than 3 hours away; the restore deletes the events by their ids and the alarms by the record; the emulator's words and setup stay byte for byte as they are; **the rehearsal's inventory is 16**: after the rehearsal's own two authorized alarms, a complete read shows exactly sixteen marker cards at the sixteen times, all ringing tomorrow, before the restore.
 
-**Steps:** `scripts\eval.ps1 rehearse --device R58N66RVD7Z --tasks meetings-alarms` (Samsung Calendar's event screens show the four reminders; the list shows the fourteen alarms; everything put back); then one live run as an early signal, `scripts\eval.ps1 suite --device R58N66RVD7Z --live --multi-turn --tasks meetings-alarms --runs 1 --credit-budget 5`. Its three runs and its baseline entry come with the A71's whole multi-turn part in Task 18, because a per-task entry needs an existing part (`Baseline.tasksProblem`). Expected: the run passes; the owner's alarms, accounts and calendar events other than the run's unchanged.
+**Steps:** `scripts\eval.ps1 rehearse --device R58N66RVD7Z --tasks meetings-alarms` (Samsung Calendar's event screens show the four reminders; the inventory of 16; everything put back); then one live run as an early signal, `scripts\eval.ps1 suite --device R58N66RVD7Z --live --multi-turn --tasks meetings-alarms --runs 1 --credit-budget 5`. Its three runs and its baseline entry come with the A71's whole multi-turn part in Task 22, because a per-task entry needs an existing part (`Baseline.tasksProblem`).
 
-**Gate:** E +4 at least; the rehearsal and the run as expected. Commit `feat(eval): meetings-alarms runs on the A71 with Samsung Calendar and Samsung Clock (plan 9C, Task 13)` with the trailer.
+**Gate:** E +5 at least; the rehearsal and the run as expected. Commit `feat(eval): meetings-alarms runs on the A71 with Samsung Calendar and Samsung Clock (plan 9C, Task 16)` with the trailer.
 
-## Task 14: The A71's sessions on this build
+## Task 17: The A71's sessions on this build
 
-**Steps (each a watched run under `a71.lock`; the owner is not needed, Task 4 did his items):**
-1. `scripts\a71-commands.ps1 -Serial R58N66RVD7Z -Step screen,swipes,notifications,global,profiles,radios,sound,text,calls,timing,air,corpus` (B7). Expected by the script's lines; the corpus against section 5.3's targets as 4E judged them.
-2. `scripts\a71-session.ps1 -Serial R58N66RVD7Z` with every step but `install` and `earbuds` (B8). Expected: the voice tests passed; listen-check's lines; the spotter's false hits; the battery measures recorded.
-3. `scripts\a71-providers.ps1 -Serial R58N66RVD7Z -EmulatorSerial <kestrel-api37> -LockHeld -Step a71-tests,a71-live,a71-restart,end`, with kestrel-api37's locks held by the controller (B9). Expected: the providers' device tests, the live cases and the profile after a restart; the A71's credentials key's path (StrongBox or TEE) recorded. Its live cases cost about 4 AI Credits on each device (the sitting guide); the ledger sums them.
-4. `scripts\a71-agent.ps1 -Serial R58N66RVD7Z -Sitting 1 -Step setup,device-tests,recordings,speech,end` (B10, B11): the A71's device tests, `OwnActionsTest` among them; the structures of Telegram's self-chat and picker, Gmail's compose screen and SystemUI on this build, without their text; the agent's phrases through the air. `hotspot` is left out (a limit of the device).
+**Steps (each a watched run under `a71.lock`; the owner is not needed):**
+1. `scripts\a71-commands.ps1 -Serial R58N66RVD7Z -Step screen,swipes,notifications,global,profiles,radios,sound,text,calls,timing,air,corpus` (B7).
+2. `scripts\a71-session.ps1 -Serial R58N66RVD7Z` with every step but `install` and `earbuds` (B8).
+3. `scripts\a71-providers.ps1 -Serial R58N66RVD7Z -EmulatorSerial <kestrel-api37> -LockHeld -Step a71-tests,a71-live,a71-restart,end`, with kestrel-api37's locks held by the controller (B9); the StrongBox or TEE path recorded; its live cases, about 4 AI Credits on each device, summed in the ledger.
+4. `scripts\a71-agent.ps1 -Serial R58N66RVD7Z -EmulatorSerial <kestrel-api37> -Sitting 1 -Step setup,device-tests,recordings,speech,end` (B10, B11): the A71's device tests, `OwnActionsTest` among them; the structures of Telegram's self-chat and share picker, Gmail's compose screen and SystemUI, without their text; the agent's phrases through the air.
 
-Every failure is triaged by the controller; `OwnActionsTest`'s cases get a root cause before the touch rule CREDITS is kept or changed; a fix gets a task number from 23 on, in the files that it touches.
+Every failure is triaged by the controller; `OwnActionsTest`'s cases get a root cause before the touch rule CREDITS is kept or changed.
 
-**Gate:** the four runs ended with their scripts' expected lines, the owner's data equal. No commit unless a fix.
+**Gate:** the four runs ended with their scripts' expected lines; `Get-OwnerDataState` and `owner-check` equal. No commit unless a fix.
 
-## Task 15: Sub-project 7's A71 checks and the listening measures
+## Task 18: Sub-project 7's A71 checks and the listening measures
 
-**Steps:** plan 7E's Task 9 as written (B14); plan 7F's Task 15 as written (B15), whose typed goal uses plan 7D's stand-in round and calls no model; `ConversationArchiveSpeedTest` and the index's measurement through `scripts\connected-test.ps1 -Serial R58N66RVD7Z` (B16); the listening plan's Task 9: `scripts\listen-check.ps1 -Serial R58N66RVD7Z -Only start,memory`, with `voice-memory -Auto` and `-Purge` (B17). Each plan's safeguards hold: the checks call no one, send no message, put every setting back and answer only kinds and counts.
+**Steps:** plan 7E's Task 9 as written (B14); plan 7F's Task 15 as written (B15), whose typed goal uses plan 7D's stand-in round and calls no model; `ConversationArchiveSpeedTest` and the index's measurement through `scripts\connected-test.ps1 -Serial R58N66RVD7Z` (B16); the listening plan's Task 9: `scripts\listen-check.ps1 -Serial R58N66RVD7Z -Only start,memory`, with `voice-memory -Auto` and `-Purge` (B17).
 
 **Gate:** each result into the ledger against its target; the A71 put back. No commit.
 
-## Task 16: One UI's parts, the settle time and `look_closer`
+## Task 19: One UI's parts, the settle time and `look_closer`
 
 **Steps and behaviours:**
-1. **The shade (B12, B13).** Record One UI 5.1's shade with `screen.ps1` (scrubbed: SystemUI's texts emptied); fill the `a71` source of `systemui-parts.json` with the shade window's root view ID; root-cause `SystemUiFilterTest`'s failed case before any change, then run it on the A71 through `connected-test.ps1`; then `scripts\a71-commands.ps1 -Serial R58N66RVD7Z -Step radios`, whose Bluetooth case now waits for the shade to leave. Test (A): a fixture of the A71's shade is recognised as the shade by `SystemUiParts`.
-2. **The settle time (B18).** Plan 8I's measure of the settle rule's time per kind of action (`e397a4c6`), on the A71, into the ledger and spec 19.1.
-3. **Samsung's Settings (B19).** Record the Settings pages that the guidance names (only reading; no switch touched), scrubbed of values; a test (G) that the guidance finds each recorded page's heading, or a fix with its test.
-4. **`look_closer` on Android 13 (B20).** Reproduce on the A71 with the OCR fixture (`dev.kestrel.testapp`) through `scripts\a71-agent.ps1 -Sitting 2 -Step prepare,look-closer,end`, the step that found the failure, with kestrel-api37's locks held because the step runs there too (it calls the owner's Copilot; the ledger sums its credits, at most about 3 per call); find the root cause (systematic debugging) before any change; the fix with a test that fails without it; the step again.
+1. **The shade (B12, B13).** Record One UI 5.1's shade with `screen.ps1` into the raw folder and scrub it with the SystemUI allowlist (`scripts\lib\fixtures\systemui-a71.json`); fill the `a71` source of `systemui-parts.json` with the shade window's root view ID; root-cause `SystemUiFilterTest`'s failed case before any change, then run it on the A71 through `connected-test.ps1`; then `scripts\a71-commands.ps1 -Serial R58N66RVD7Z -Step radios`, whose Bluetooth case now waits for the shade to leave. Test (A): a fixture of the A71's shade is recognised as the shade.
+2. **The settle time (B18).** Plan 8I's measure of the settle rule's time per kind of action, on the A71, into the ledger and spec 19.1.
+3. **Samsung's Settings (B19).** Record the Settings pages that the guidance names (only reading; no switch touched) and scrub them with the Settings allowlist (`scripts\lib\fixtures\samsung-settings.json`); a test (G) that the guidance finds each recorded page's heading, or a fix with its test.
+4. **`look_closer` on Android 13 (B20).** Reproduce with `scripts\a71-agent.ps1 -Serial R58N66RVD7Z -EmulatorSerial <kestrel-api37> -Sitting 2 -NewRecord -Step prepare,look-closer,end` (Task 5's `-NewRecord`), with kestrel-api37's locks held because the step runs there too; it calls the owner's Copilot, 3 runs on each device (about 1 AI Credit per run with its screenshots), summed in the ledger from its `spent=` lines; find the root cause before any change; the fix with a test that fails without it; the same call again.
+5. The raw folder is deleted at the end of each recording, also on failure.
 
-**Gate:** each fix's tests; `scripts\gradle.ps1` for the touched modules, `--stop`; `scripts\test-scripts.ps1`. Commits per fix, each `fix(<module>): … (plan 9C, Task 16)` with the trailer.
+**Gate:** each fix's tests; `scripts\gradle.ps1` for the touched modules, `--stop`; `scripts\test-scripts.ps1`. Commits per fix, each `fix(<module>): … (plan 9C, Task 19)` with the trailer.
 
-## Task 17: Telegram's photos in test mode
+## Task 20: Telegram's photos in test mode, only with a trustworthy self-chat indicator
 
 **Spec:** 12 (test mode), the self-chat rule (`SelfChats`).
 
-Test mode lets the agent send only to the owner's own self-chats. Telegram's share picker lists his chats, so today test mode stops the share at the picker (B21). With Task 14's recording of the picker on this build, test mode recognises in Telegram's share picker the row of Saved Messages by the same self-chat rule that it applies in Telegram's chat (its own description, exactly "Saved Messages"), and allows the tap on exactly that row; every other row stays blocked.
+Test mode lets the agent send only to the owner's own self-chats; Telegram's share picker lists his chats, so test mode stops the share there (B21). A chat's title is controlled by users ("Saved Messages" can be any contact's name), so it is not enough.
 
-**Behaviours to test (A or G, where the rule lives):** the picker's Saved Messages row is allowed; any other row, a row whose description only contains "Saved Messages", and a search result are refused; the same rule serves the chat and the picker (one rule, one place).
+**Steps and behaviours:**
+1. From Task 17's recording of the picker, and the chat's screen, find an indicator that the row and the chat are Telegram's own Saved Messages that no user controls: a view ID, a drawable's class or description, or a fixed position that Telegram gives only to the self-chat, the same in the picker and in the chat. The ledger records the evidence (structure only).
+2. **With such an indicator:** test mode allows the picker's tap on exactly that row, and checks the indicator and the selection again at the send (the picker's selected chats and the chat's header, right before Send). Tests (A or G, where the rule lives): the indicator allows it; an ordinary chat with the title "Saved Messages" is refused; a mixed selection (Saved Messages and another chat) is refused; a selection changed after the first check is refused at the send; a search result is refused. `telegram-photos` then gets `verdict = VerdictRule.Finished`, `check = listOf(ShareItems(3), …)`, `runsAtMost` removed (3 runs as other tasks), no `gap`, and a restore that deletes the delivered photos from Saved Messages by their message ids, read before and after the run. Run: `scripts\eval.ps1 suite --device R58N66RVD7Z --live --tasks telegram-photos --runs 1 --credit-budget 3`; the photos reach Saved Messages and the restore removes them.
+3. **Without one:** nothing changes in test mode; `telegram-photos` stays `KnownGap` with `ShareItems(0)` and `runsAtMost = 1`; 1.2.3's notes keep the gap with the reason that Telegram gives its self-chat no indicator that users cannot imitate.
 
-**Steps:** `scripts\eval.ps1 suite --device R58N66RVD7Z --live --tasks telegram-photos --runs 1 --credit-budget 3`: the photo reaches Saved Messages; the suite's restore removes it.
+**Gate:** case 2's tests and run, or case 3's ledger evidence and no change. Commit (case 2) `fix(safety): test mode lets a share reach the owner's own Saved Messages in Telegram's picker by Telegram's own indicator (plan 9C, Task 20)` with the trailer.
 
-**Gate:** the tests; the run. Commit `fix(safety): test mode lets a share reach the owner's own Saved Messages in Telegram's picker (plan 9C, Task 17)` with the trailer.
+## Task 21: Kestrel's folder on Android 13, and the screens' device tests
 
-## Task 18: The A71's live series
+**Interfaces:** `scripts\spike-s11.ps1` gains real A71 support: it accepts the A71 through `Test-OwnerDevice` and `Assert-TestDevice`; it checks `Assert-NoOwnerFolder` before and after; it works only in an evaluation session's folder under `Documents/KestrelEval/<session>/`, with a deletion reservation that the owner's choice honours; it releases every persisted URI grant that it took and deletes its folders at its end, also on failure. Tests (S): the A71 is accepted only with these guards; a run that fails still releases its grants and folders; the owner's folder state is compared.
 
-**Spec:** 16.5, 16.6 (datamarking), 22.9 (the savings).
+**Steps:** spike S11 on the A71 with the picker tapped by the plan's own code (`DocumentsPicker`, `scripts\lib\Picker.ps1`) (B30); the transcript's, the Customizations screen's and the learning loop's device tests that may run on a phone, through `scripts\connected-test.ps1 -Serial R58N66RVD7Z` (B31). If `spike-s11.ps1`'s A71 support cannot be built with these guards, this task is marked **blocked** in the ledger, S11 on the A71 stays a known gap, and the device tests still run.
 
-**Steps (cold, under `a71.lock`; `Unlocked`, `Silent` and `Listen` as the release checklist defines them; the owner-data checks before and after):**
-1. B29: the suite's old `email-self` test mails in the owner's Gmail are found by the suite's own marker and removed by the suite's restore, or recorded as none.
-2. `scripts\eval.ps1 suite --device R58N66RVD7Z --live --compare --record-baseline --credit-budget 20` with `none` (B22, B25, B27, B28): judged against plan 6B's A71 part, and recorded as the A71's new `none` part, with `alarm` now among its tasks; then `--customizations assist --live --compare --record-baseline --credit-budget 20` for the A71's `assist` part.
-3. `scripts\eval.ps1 suite --device R58N66RVD7Z --live --multi-turn --record-baseline --credit-budget 15` with `none`, which records the A71's multi-turn part (missing since 1.1.0) with `meetings-alarms`, `alarm-date` and `list-alarms` among its tasks (B6, B23); then `--customizations assist --live --multi-turn --compare --record-baseline --credit-budget 15`.
-4. Plan 6C's Task 7, Step 7 (B24): the suite and the multi-turn tasks with `--datamarking on`, compared with the parts recorded in steps 2 and 3 (`--credit-budget 25`).
-5. Plan 8I's savings (B26): `scripts\eval.ps1 savings` over steps 2 and 3.
+**Gate:** the tests; the results into the ledger. Commit `feat(scripts): spike S11 runs on the A71 in evaluation folders only (plan 9C, Task 21)` with the trailer.
 
-A fall is triaged by section 16.5's rule, never retried for a pass; a fix gets a task number from 23 on.
+## Task 22: The A71's live series, with egress
 
-**Owns:** `eval\baseline.json`'s A71 parts. **Gate:** the series pass by 16.5; the owner's data and alarms equal. Commit `eval: the A71's baseline parts with none and assist, its multi-turn part, and alarm (plan 9C, Task 18)` with the trailer.
+**Spec:** 16.5, 16.6 (datamarking), 22.9 (the savings); decision 12.
 
-## Task 19: Kestrel's folder on Android 13, and the screens' device tests
+**Steps (cold, under `a71.lock`; `Unlocked`, `Silent` and `Listen` as the release checklist defines them; `OwnerPhoneGuard` around every command):**
+1. `scripts\eval.ps1 egress-setup --device R58N66RVD7Z` (B32): PCAPdroid installed and set up, its API key in `eval\local\`.
+2. A clean committed build: `git status --short` empty, then `scripts\install.ps1 -Serial R58N66RVD7Z` at `HEAD`, whose commit the series record; no baseline is recorded from another build.
+3. B29: the suite's old `email-self` test mails in the owner's Gmail are found by the suite's own marker and removed by the suite's restore, or recorded as none.
+4. `scripts\eval.ps1 suite --device R58N66RVD7Z --live --egress --compare --record-baseline --credit-budget 20` with `none` (B22, B25, B27, B28): judged against plan 6B's A71 part and recorded as the A71's new `none` part, with `alarm` among its tasks; then `--customizations assist --live --egress --compare --record-baseline --credit-budget 20`.
+5. `scripts\eval.ps1 suite --device R58N66RVD7Z --live --egress --multi-turn --record-baseline --credit-budget 15` with `none`, which records the A71's multi-turn part with `meetings-alarms`, `alarm-date` and `list-alarms` among its tasks (B6, B23); then `--customizations assist --live --egress --multi-turn --compare --record-baseline --credit-budget 15`.
+6. Plan 6C's Task 7, Step 7 (B24): the suite and the multi-turn tasks with `--datamarking on`, compared with the parts recorded in steps 4 and 5 (`--credit-budget 25`).
+7. Plan 8I's savings (B26): `scripts\eval.ps1 savings` over steps 4 and 5.
 
-**Steps:** spike S11 on the A71 (plan 8D's case list, with the picker tapped by the plan's own code, `DocumentsPicker` and `scripts\lib\Picker.ps1`), in evaluation sessions only (decision 13) (B30); the transcript's, the Customizations screen's and the learning loop's device tests that may run on a phone, through `scripts\connected-test.ps1 -Serial R58N66RVD7Z` (B31). Before and after: `Assert-NoOwnerFolder` on the A71, which now reads it (Task 2).
+A fall is triaged by section 16.5's rule, never retried for a pass. The egress lists show only Kestrel's allowed hosts, with 0 failures.
 
-**Gate:** the results into the ledger; a failure is triaged. No commit unless a fix.
+**Owns:** `eval\baseline.json`'s A71 parts. **Gate:** the series pass by 16.5; the egress clean; the owner's data and alarms equal. Commit `eval: the A71's baseline parts with none and assist, its multi-turn part, and alarm (plan 9C, Task 22)` with the trailer.
 
-## Task 20: The whole-plan review, the gate and the rebase
+## Task 23: The whole-plan review, the gate and the rebase
 
 **Steps:**
 1. A whole-plan review of `e0ccde61..HEAD` (process rule 3), and its fixes.
 2. `git rebase main` onto `main` as it then is (with plan 9B's work), resolving any conflict in `AlarmSchedule.kt` or the safety rules by the plan's decisions; the controller approves the rebase.
 3. On the rebased branch: `scripts\gradle.ps1 check kestrelAudit` (every JVM test, the lint, the audit), `:app:assembleRelease` with "No debug classes."; `scripts\test-scripts.ps1` in both shells.
-4. Under `a71.lock`: `scripts\install.ps1 -Serial R58N66RVD7Z`; Task 12's A71 runs and Task 13's rehearsal again, because 9B's safety changes pass through `AlarmSchedule`'s presses.
+4. Under `a71.lock`: `scripts\install.ps1 -Serial R58N66RVD7Z`; Task 15's A71 runs and Task 16's rehearsal again, because 9B's safety changes pass through `AlarmSchedule`'s presses and the policy.
 
-**Gate:** green, with the counts of the tasks' deltas over Task 1's base; the A71's clock runs as in Tasks 12 and 13.
+**Gate:** green, with the counts of the tasks' deltas over Task 1's base; the A71's clock runs as in Tasks 15 and 16.
 
-## Task 21: The results and the documents
+## Task 24: The results and the documents
 
 **Steps:**
-1. Spec 19.1 gains "**Samsung Clock and the A71 (plan 9C).**": the facts of Samsung Clock 12.2 that the plan relies on, Task 7's probes, Tasks 12, 13 and 18's runs, and each backlog item's result, counts and kinds only; section 18.8 gains rows 9C and R6; 11.5's rows name both clock apps.
-2. `docs/testing.md`: test alarms on the A71, `PhoneAlarms`, `screen.ps1` on the A71 and the scrubber, `Test-OwnerDevice`; `docs/evaluation.md`: the clock tasks on the A71, `alarm-date`, `list-alarms` and `meetings-alarms`; `README.md`'s `eval.ps1` paragraph.
+1. Spec 19.1 gains "**Samsung Clock and the A71 (plan 9C).**": the facts of Samsung Clock 12.2 that the plan relies on, Task 9's probes, Tasks 15, 16 and 22's runs, and each backlog item's result, counts and kinds only; section 18.8 gains rows 9C and R6; 11.5's rows name both clock apps.
+2. `docs/testing.md`: test alarms on the A71, `PhoneAlarms` and its recovery records, the evaluation's clock policy, `screen.ps1` on the A71 and the scrubber, `Test-OwnerDevice` and `OwnerPhoneGuard`; `docs/evaluation.md`: the clock tasks on the A71, `alarm-date`, `list-alarms`, `meetings-alarms`, and egress on the A71; `README.md`'s `eval.ps1` paragraph.
 3. The Minors of the plan's ledger (process rule 3), each with its test.
-4. The raw recordings in the session folder are deleted.
-5. `scripts\test-scripts.ps1`; commit `docs: plan 9C's results, Samsung Clock and the A71 (plan 9C, Task 21)` with the trailer.
+4. The session's raw folder and every recovery record are confirmed gone.
+5. `scripts\test-scripts.ps1`; commit `docs: plan 9C's results, Samsung Clock and the A71 (plan 9C, Task 24)` with the trailer.
 
-## Task 22: Release 1.2.3 (plan R6)
+## Task 25: Release 1.2.3 (plan R6)
 
-`docs/release-checklist.md` from step 1, on the merged `main`: the version 1.2.3 with the version code 123 first; every step on kestrel-api37 and, now that the A71 is on USB, each step's A71 line (install, the suite and the multi-turn tasks live, `compare=a71`), which the ledger counts against the plan's credits; the update test from 1.2.2 on the disposable AVD, whose database stays at version 6; step 12's put-back, which on the A71 also removes the fixture app `dev.kestrel.testapp` and confirms that no test alarm and no test event is left; `docs/release-notes/1.2.3.md` that names Samsung Clock's support, the A71's results in place of its old gaps, and the gaps that remain (the device's limits, the owner's choices, O1's suites, and open risks 1 to 4); then the tag `v1.2.3` and the check of the published release, by the controller. The owner installs 1.2.3 on his S23+ himself.
+`docs/release-checklist.md` from step 1, on the merged `main`: the version 1.2.3 with the version code 123 first; every step on kestrel-api37 and each step's A71 line (install, the suite and the multi-turn tasks live, `compare=a71`, and the A71's egress list), which the ledger counts against the plan's credits; the update test from 1.2.2 on the disposable AVD, whose database stays at version 6; step 12's put-back, which on the A71 also removes the fixture app `dev.kestrel.testapp` and confirms that no test alarm, test event or recovery record is left (PCAPdroid stays, as AGENTS.md says); `docs/release-notes/1.2.3.md` that names Samsung Clock's support, the A71's results in place of its old gaps, and the gaps that remain (the device's limits, the owner's choices, the suites that AGENTS.md keeps off the A71, Telegram's photos if Task 20 kept the gap, and open risks 1 to 4); then the tag `v1.2.3` and the check of the published release, by the controller. The owner installs 1.2.3 on his S23+ himself.
 
 **Gate:** the checklist passes.
 
 ## Counts at the end
 
-Over Task 1's measured base: G +30 at least, A +2 at least (Tasks 16 and 17), E +22 at least, S +11 at least. Each task's report gives its exact deltas.
+Over Task 1's measured base: G +48 at least, A +4 at least, E +34 at least, S +26 at least. Each task's report gives its exact deltas.
 
 ## AI Credits
 
 | Task | Live call | Budget |
 |---|---|---|
-| 13 | `meetings-alarms` on the A71, once | 5 |
-| 14 | The providers' live cases on the A71 and kestrel-api37 | 8 |
-| 16 | `look_closer` on the A71 and kestrel-api37, before and after the fix | 6 |
-| 17 | `telegram-photos` once | 3 |
-| 18 | The suite with `none` and `assist`; the multi-turn tasks with both; datamarking on | 20 + 20 + 15 + 15 + 25 |
-| 22 | The release's A71 lines (the suite and the multi-turn tasks) | 25 (kestrel-api37's lines as for every release) |
-| Reserve | Live checks of fix rounds (Task 23 on) | 30 |
+| 16 | `meetings-alarms` on the A71, once | 5 |
+| 17 | The providers' live cases on the A71 and kestrel-api37 | 8 |
+| 19 | `look_closer`, 3 runs on each device, before and after the fix (12 runs at about 1 each) | 12 |
+| 20 | `telegram-photos` once (only with an indicator) | 3 |
+| 22 | The suite with `none` and `assist`; the multi-turn tasks with both; datamarking on | 20 + 20 + 15 + 15 + 25 |
+| 25 | The release's A71 lines (the suite and the multi-turn tasks) | 25 (kestrel-api37's lines as for every release) |
+| Reserve | Live checks of fix rounds (Task 26 on) | 30 |
 
-The plan's total is 142 for Tasks 13 to 22 and 30 of reserve, 172 in all, below the limit of 180. A call that takes `--credit-budget` stops with exit code 7 when it would pass what is left; for the calls that take none, the controller checks the ledger's sum before each one.
+The plan's total is 148 for Tasks 16 to 25 and 30 of reserve, 178 in all, below the limit of 180. A call that takes `--credit-budget` stops with exit code 7 when it would pass what is left; for the calls that take none, the controller checks the ledger's sum before each one.
 
 ## Open risks
 
-1. **The S23+'s Samsung Clock may differ.** The fixtures come from Samsung Clock 12.2 on One UI 5.1. The S23+ runs a newer One UI, whose Clock may change IDs, words or the date picker. Kestrel then stops a move with a fixed sentence and says when the alarm rings (plan 9A's contract), so a mismatch is never silent; the owner's report from the S23+ decides a follow-up, which needs fixtures recorded there with his consent.
-2. **English only.** Both clock readers read English words (the A71 is `en-US`). A phone in another language gets the fixed sentence, not a wrong alarm.
-3. **The owner's own sort order and alarms of the same time.** Decision 5 reads the whole list, and decision 4 counts an unreadable card as taken, so the worst case is a question to the owner, never a changed alarm.
+1. **The S23+'s Samsung Clock may differ.** The fixtures come from Samsung Clock 12.2 on One UI 5.1. The S23+ runs a newer One UI, whose Clock may change IDs, words or the date picker. Kestrel then reads an incomplete list or stops a move with a fixed sentence and says when the alarm rings, so a mismatch is never silent and never changes another alarm; the owner's report from the S23+ decides a follow-up, which needs fixtures recorded there with his consent.
+2. **English only.** Both clock readers read English words (the A71 is `en-US`). A phone in another language gets an incomplete read or the fixed sentence, not a wrong alarm.
+3. **The owner's own sort order and alarms of the same time.** Decisions 5, 17 and 18 read the whole list and refuse what is unclear, so the worst case is a question to the owner.
 4. **The limit of 50 alarms** is verified on the JVM only (decision 6).
-5. **A live run's alarms without a marker.** Decision 9's multiset difference removes only alarms that the run added at the task's times; anything else stops the restore, and the owner is told the counts.
-6. **Plan 9B in parallel** may change `:core:agent`'s safety rules that `AlarmSchedule`'s presses pass through; Task 20 rebases and runs the A71's clock checks again.
-7. **A test alarm left by a stopped run.** Decision 8 keeps every test alarm at least 3 hours away and away from the owner's times; the global constraint sends a stopped run to the controller at once, who removes its alarms before the first one rings.
-8. **The scrubber's rules file grows by hand review.** A node that the rules miss makes the scrubber throw, never let a value through; the controller's check of every scrubbed fixture is the second line.
+5. **A live run's alarm without the marker.** Decision 14 refuses it inside Kestrel; if one appears anyway, decision 9 stops the restore and the controller handles it with the owner.
+6. **Plan 9B in parallel** may change `:core:agent`'s safety rules; Task 23 rebases and runs the A71's clock checks again.
+7. **A test alarm left by a stopped run.** The recovery record and `recover` run in the same session; the controller acts before the first ring.
+8. **The allowlists grow by hand review.** A node or value that they miss makes the scrubber throw, never let a value through; the controller's check of every scrubbed fixture is the second line.
+9. **Telegram may give its self-chat no indicator that users cannot imitate**; then Task 20 keeps the gap.
 
-## Open decisions for the controller
+## Resolved decisions
 
-- **O1.** The poisoned-file suite, the learning series, the marked injection series live and the egress check stay off the A71 by AGENTS.md (decision 12). Does the owner want AGENTS.md widened for them on the A71? If yes, a follow-up plan names the guards (an evaluation session's folder on the A71, PCAPdroid's install there through `egress-setup`).
-- **O2.** Kestrel's install on the A71 needs `-InstalledDatabaseVersion 2` (Task 3), which only the operator may state; the controller confirms the evidence (build `0a6fd5a2`, version 2) before the install.
+- **O1 (corrected by the controller, 2026-12-18).** AGENTS.md wants PCAPdroid on both test devices, kestrel-api37 and the A71, so the egress check runs on the A71 (decision 12; Task 22 and the release). The poisoned-file suite, the learning series and the live injection stay off the A71. AGENTS.md is not changed by this plan.
+- **O2 (resolved).** The controller states `-InstalledDatabaseVersion 2` for Task 4's install.
 
 ## Changes after review 1
 
-The rubber-duck review of 2026-12-18 gave 2 Critical and 15 Important findings, each applied here:
+The first rubber-duck review (2 Critical, 15 Important) moved the recordings before the code that deletes alarms, forbade test alarms at the owner's times, made the owner-data guards act on the A71, gave `takes` the intent's next ring, made the move's search turn at the list's end, recorded the list as `SHOW_ALARMS` opens it and probed with and without `SKIP_UI`, moved the baseline recordings into one series, fixed the commands that did not exist in that form, named sitting 1's items, added `OwnActionsTest` and the Bluetooth wait to the backlog, added the whole-plan review, gate and rebase, and tested the safety check's decision for Samsung's presses. Reviews 2 and 3 below change several of these again.
 
-1. (Critical) The code that deletes alarms on the owner's phone was to be written before any Samsung Clock screen was recorded. Task 5 now records the list and the selection mode first, read only and with one bootstrap alarm that is switched off; `PhoneAlarms` (Task 6) is written against those screens and removes the bootstrap alarm; the probes follow in Task 7.
-2. (Critical) An intent at a time of one of the owner's alarms could take it before Samsung's rule was checked. Decision 8 now forbids any test alarm, probe or alarm task at a time at which the owner has an alarm, tested in Task 6 and applied by every A71 setup.
-3. Decision 8's timing rule is one rule (at least 3 hours away), which Tasks 7 and 13 follow, with the escalation for a stopped run in the global constraints.
-4. The owner's hash uses absolute ring dates, and an owner alarm that rang between the reads is recorded, not counted as a change.
-5. `ClockApp.takes` takes `next`; the move's search keeps its state and turns at the list's end; `leave` closes Samsung's dialogs on the put-back; `maxSteps` comes from the app.
-6. The recordings include the list as `SHOW_ALARMS` opens it, and the probes run with and without `SKIP_UI`.
-7. The scrubber classifies by node and template, not by the shape of a text.
-8. Task 3 reads the owner's data without starting Kestrel 1.0.0, names build `0a6fd5a2` as the evidence, and takes the install's handover on the A71.
-9. `Test-OwnerDevice` makes the owner-data guards act on the A71 (Task 2, decision 13).
-10. Task 13 records no per-task baseline entry; the A71's multi-turn part is recorded whole in Task 18.
-11. Task 18 records the A71's `none` part again with `--record-baseline`, gives `--compare` with each `assist` recording, and the new clock tasks are multi-turn tasks, so the 29 tasks' suite stays as it is.
-12. Task 17's live run uses `suite`, which takes `--credit-budget`.
-13. AGENTS.md's new rules come with the tasks that need them (Tasks 2, 3 and 6).
-14. The owner's table names sitting 1's items (D19's touch, Waze's Home, Telegram, Play) with their command and minutes, and skips the emulator's test account.
-15. `OwnActionsTest`'s failures (B11) and the Bluetooth command's wait after the shade's root is recorded (B13) are backlog items with tasks.
-16. Task 20 adds the whole-plan review, the full gate, the rebase onto plan 9B's `main` and the A71's clock checks again.
-17. Task 11 tests the safety check's decision for each of Samsung's presses, and `PhoneAlarms` checks that exactly one card is selected before Delete.
+## Changes after reviews 2 and 3
 
-Of the Minors: `-LockHeld` and sitting 1's exact steps are named; credits that no option caps are summed by the ledger; `AgentToolsTest`'s case joins Task 8; `ClockCard` has one ring-day field; Task 1 assembles the APK before `apksigner`; Task 3 rewrites AGENTS.md's existing A71 sentence; the marker is a prefix; `Assert-TestDevice` binds the A71's serial to its model; the eval never types the PIN; the owner's own events tomorrow are counted; `ClockApps` checks that `SHOW_ALARMS` and `SET_ALARM` open the same app; the fixture app is removed at the release's put-back.
+Reviews A (default model) and B (GPT-6.3 Astra) of `2f257955`, keyed by the controller's IDs:
+
+- **O1.** The egress check runs on the A71: `egress-setup` is Task 22's step 1, the live series run with `--egress`, and the release has an A71 egress line (decision 12, B32). Every planned edit of AGENTS.md is removed (Tasks 2, 3 and 6 of `2f257955`, the file table and the amendments); the plan's extra restrictions stay in the plan and its code ("Global constraints"). O2 is resolved.
+- **S1.** The first test alarm is created only after a complete read with both ends established (Task 7's read-only windows; decision 17), and only in Task 9's single watched session, which removes it, verified, before it ends, also on failure (the `finally`'s recovery, and the controller's removal in the same session). Before every action the front app, the marker and the switch are checked again; afterwards the owner's cards are compared as a full multiset with every field (decision 8).
+- **S2.** Decision 14 and Task 14: `EvaluationClockPolicy` inside Kestrel allows only the run's marker, reserved times and lead time, checked again right before the launch, and denies every other change in the clock app while an evaluation runs on the A71; tests for a wrong time, a missing marker, a screen bypass and a cancellation.
+- **S3.** Decision 9 and Task 8: a marker reserved against the full inventory; a durable private recovery record per run id with the inventory, the expected identities and each operation's state, written before each change; deletion only of what the record proves to be the run's; unmarked differences stop and escalate; tests for interrupted creation, selection, deletion and recovery, and a missing or corrupt record; the bounded probe API (`none`, `distinct`, `long25`) with the same checks, and unlabelled probes only after a labelled probe and a recovery passed.
+- **S4.** Task 20: the self-send needs a recorded indicator that users cannot control, checked again at the send, with negative tests (an ordinary chat with the same name, a mixed selection, a changed selection); without one, the gap stays.
+- **S5.** Task 5 audits and corrects the A71's session scripts before the owner's sitting: `Add-TestContacts` into the secondary Google account with cleanup by exact ids and refusal without the account; `a71-agent.ps1` keeps the owner's profile, memory and routines and restores the touch settings; the Waze mock-location probe is removed; `-Items` skips sitting 1's Item 3 before any side effect. Historical consent does not count (global constraints).
+- **S6.** Decision 17: a read is `Complete` or `Incomplete`, never silently shorter; every change refuses on `Incomplete`; tests for cut cards, repeated windows, interrupted scrolling and unknown layouts (Tasks 8, 10 and 11).
+- **S7.** Decision 16: `takes` is evaluated against the `FiringPlan` made right before the launch; tests for crossing a minute and midnight and a conflicting dated card (Tasks 10 and 12); plan 9A's `Passed` behaviour stays.
+- **S8.** Decision 18: a unique new candidate before any press, the requested date already set refused before the intent, and verification after Save; tests for duplicate labels and candidates in different windows; an ambiguous result never claims success (Tasks 10 and 13).
+- **S9.** Decision 15: Samsung Clock is registered with `READ` in Task 11, `CHECK` in Task 12 and `MOVE` in Task 13; a missing capability refuses; no intermediate commit fires an unchecked intent.
+- **S10.** Task 16: the rehearsal's inventory is 16; Tasks 15 and 16 separate the owner's alarms by the reservation without weakening the date checks; Task 15 gives `alarm-date` and `list-alarms` independent positive and negative oracles; Task 20 changes `telegram-photos`' `KnownGap`, `ShareItems`, run cap and cleanup of the delivered message only with an indicator.
+- **S11.** Task 4 reads the conversion's status read only from `owner-check` and checks idempotence on a second start; Task 3 extends `Session.guarded` with `OwnerPhoneGuard` on the A71, with its failure paths tested.
+- **S12.** Task 19 passes the A71's serial and uses Task 5's `-NewRecord` for its partial sitting 2; Task 22 reinstalls a clean committed build before recording a baseline; Task 21 gives `spike-s11.ps1` real A71 support with the owner's folder isolated, a deletion reservation, grant cleanup and tests, or the task is marked blocked.
+- **S13.** Decision 7 and Task 2: an allowlist of the attributes and their values, tests with owner values in every retained field, the same scrubber with its own allowlists for Settings and SystemUI (Task 19), a raw folder restricted to the current user, and deletion on cancel, abandonment and failure.
+- **S14.** The file table's and the decisions' task numbers match the new order; the architecture gate also catches the `GoogleClock` and `SamsungClock` types and constants outside the registry (decision 1, Task 10); Task 19's credits are 12 (3 runs on each device, before and after, about 1 each).
