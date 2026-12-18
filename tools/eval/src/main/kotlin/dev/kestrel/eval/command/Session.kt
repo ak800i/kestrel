@@ -4,6 +4,7 @@ import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.config.Redactions
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceGuard
+import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.hook.HookClient
 import dev.kestrel.eval.hook.Hooks
@@ -19,6 +20,7 @@ import dev.kestrel.eval.run.Installer
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.LiveGate
 import dev.kestrel.eval.run.LiveSession
+import dev.kestrel.eval.run.OwnerPhoneGuard
 import dev.kestrel.eval.run.PinContext
 import dev.kestrel.eval.run.Preflight
 import dev.kestrel.eval.run.PrintConsole
@@ -107,18 +109,25 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
         )
 
     /**
-     * Runs [body], then the restores, then the check of the data that only the owner's AVD holds: on kestrel-api37 that its
-     * accounts and profile are as before ([AccountGuard]), on a clean AVD that it still holds neither ([CleanAvdGuard],
-     * which also refuses the command before [body] when it holds one), on the A71 none. When the body threw, a failure of
+     * Runs [body], then the restores, then the check of the owner's data on the A71 ([OwnerPhoneGuard]) or kestrel-api37
+     * ([AccountGuard]), or that a clean AVD still holds no accounts or profiles ([CleanAvdGuard]). When the body threw, a failure of
      * the check is added to the body's error as suppressed, so that the first error is kept and both reach the console;
      * when the body succeeded, the check's failure is the command's error.
      */
-    fun <T> guarded(body: () -> T): T {
-        val role = device.test.avd?.role
-        val accounts = if (role == AvdRole.OWNER) AccountGuard(device, hooks) else null
-        val clean = if (role == AvdRole.CLEAN) CleanAvdGuard(device, hooks) else null
-        val before = accounts?.read()
-        clean?.before()
+    fun <T> guarded(live: Boolean = false, body: () -> T): T {
+        val checkAfter: () -> Unit = when (device.kind) {
+            DeviceKind.A71 -> OwnerPhoneGuard(device, hooks).let { guard ->
+                val before = guard.read(live)
+                return@let { guard.check(before) }
+            }
+            DeviceKind.EMULATOR -> when (requireNotNull(device.test.avd).role) {
+                AvdRole.OWNER -> AccountGuard(device, hooks).let { guard ->
+                    val before = guard.read()
+                    return@let { guard.check(before) }
+                }
+                AvdRole.CLEAN -> CleanAvdGuard(device, hooks).apply { before() }::after
+            }
+        }
         var failure: Throwable? = null
         try {
             return body()
@@ -128,8 +137,7 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
         } finally {
             restores.report(restores.runAll())
             try {
-                if (accounts != null && before != null) accounts.check(before)
-                clean?.after()
+                checkAfter()
             } catch (e: Exception) {
                 if (failure == null) throw e
                 failure.addSuppressed(e)

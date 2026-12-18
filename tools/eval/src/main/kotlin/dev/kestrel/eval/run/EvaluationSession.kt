@@ -238,17 +238,7 @@ class EvaluationSession private constructor(
         ): EvaluationSession {
             require(NAME.matches(fixture)) { "A fixture is none or a folder's name of eval/customizations/" }
             if (traceIntegrity && device.test.avd?.role != AvdRole.CLEAN) throw Refusal("The integrity trace runs only on a registered clean test AVD.")
-            // Plan 8D (review round 5, 1): the series runs only while the owner's folder is unchosen on kestrel-api37 and no
-            // change of it is under way (AGENTS.md), by Kestrel's one rule (OwnerFolderPrecondition, owner-check's
-            // ownerFolder=); then the owner's scans, recovery and publishing have nothing to act on beside the series.
-            when (hooks.ownerCheck()["ownerFolder"]) {
-                "none" -> Unit
-                null -> throw Refusal("Kestrel's owner-check answers no ownerFolder=; install a build with plan 8D's Task 10.")
-                else -> throw Refusal(
-                    "The owner has a folder chosen on the device, a change of it is under way, or his folder setting cannot be read: " +
-                        "the series runs only while the owner's folder is unchosen on kestrel-api37 (AGENTS.md), so nothing ran.",
-                )
-            }
+            requireNoOwnerFolder(hooks.ownerCheck())
             val mark = restores.mark()
             val voice = EvaluationVoice(hooks, clock, console)
             voice.acquire(restores)
@@ -372,10 +362,12 @@ class EvaluationSession private constructor(
         // The owner's customizations, memory, safety settings, usage rows and folder (plan 8D: OwnerFolderEvidence's hash, and
         // plan 8H's Task 10: the hash of his store's usage rows, which a build without them does not answer, so the series
         // refuses to run rather than compare less than it says).
-        private fun ownerHashes(hooks: Hooks): Map<String, String> = hooks.ownerCheck().let { answer ->
+        private fun ownerHashes(hooks: Hooks): Map<String, String> = ownerHashes(hooks.ownerCheck())
+
+        internal fun ownerHashes(answer: HookAnswer): Map<String, String> {
             // Review round 3, I5: an inventory that could not read the whole folder proves nothing.
             if (answer["folder"] == "incomplete") throw Refusal("Kestrel could not read the owner's whole folder, so the series cannot prove that it stays unchanged.")
-            listOf("store", "memory", "settings", "usage", "folder").associateWith { category ->
+            return listOf("store", "memory", "settings", "usage", "folder").associateWith { category ->
                 answer[category]?.takeIf { it.isNotBlank() } ?: run {
                     val advice = when (category) {
                         "usage" -> "install a build with plan 8H's Task 10"

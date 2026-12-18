@@ -308,7 +308,7 @@ class SeriesRecorder(
             checkBuild(current.kestrel)
             return finish(0)
         }
-        return session.guarded {
+        return session.guarded(live = current.live) {
             prepare(todo)
             // The owner's kept set for the evaluation, given and kept before a live series (2026-11-24).
             val permissions = if (current.live) EvalPermissions.grant(session.device, environment.clock) else null
