@@ -83,6 +83,18 @@ class BenchmarkTaskTest {
         assertEquals(listOf("agent-free", "permission-dialog"), line.blocked)
     }
 
+    // Plan 9B's fix round 1: a task that Kestrel's own failure ended keeps where it was thrown in its line.
+    @Test
+    fun aTaskThatKestrelsOwnFailureEndedKeepsWhereItWasThrown() {
+        val failure = "java.lang.IllegalStateException;dev.kestrel.agent.loop.ScreenSteps.openApp(ScreenSteps.kt:351)"
+        results = mutableListOf("state=done end=KESTREL_ERROR failure=$failure steps=1 claim=none path=1:open_app")
+
+        val line = run()
+
+        assertEquals("KESTREL_ERROR", line.termination)
+        assertEquals(failure, line.failure)
+    }
+
     // Plan 9B, Task 4: the network time is the PC's, set before every task, because a restart of Kestrel's process unsets it.
     @Test
     fun theNetworkTimeIsSetToThePcsTimeBeforeTheGoalIsTypedAndATaskWithoutItIsRefused() {

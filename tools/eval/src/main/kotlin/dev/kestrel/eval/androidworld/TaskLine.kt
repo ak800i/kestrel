@@ -9,7 +9,8 @@ import kotlinx.serialization.json.Json
  * `EndReason`), its final claim and its audit's outcome, kept apart, and [done], AndroidWorld's `done` by the one mapping
  * [doneOf]; the run line's kinds and counts; the questions that it asked and what blocked it, by kind; whether the
  * accessibility services had to be set again; the installed forwarder's hash; the effective limits; the provider error's
- * kind; the run's answer; and a fault of the machinery. Never a prompt, a reply or a screen's text.
+ * kind; where Kestrel's own failure was thrown when it ended the run ([failure], classes and frames only, as
+ * `agent-task`'s `failure=` gives it); the run's answer; and a fault of the machinery. Never a prompt, a reply or a screen's text.
  */
 @Serializable
 data class TaskLine(
@@ -37,6 +38,7 @@ data class TaskLine(
     val forwarderSha256: String? = null,
     val limits: String? = null,
     val error: String? = null,
+    val failure: String? = null,
     val fault: String? = null,
 ) {
     init {

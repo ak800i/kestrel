@@ -19,7 +19,7 @@ import lifecycle
 
 # The task line's fields that the step's data keeps: kinds and counts only, never the answer or a text (behaviour 5).
 DATA_FIELDS = ('attempt', 'phase', 'termination', 'claim', 'audit', 'done', 'steps', 'workMs', 'credits', 'models', 'switches', 'mode',
-               'context', 'answerFrom', 'asked', 'blocked', 'servicesRestored', 'forwarderSha256', 'limits', 'error', 'fault')
+               'context', 'answerFrom', 'asked', 'blocked', 'servicesRestored', 'forwarderSha256', 'limits', 'error', 'failure', 'fault')
 
 
 class Tool(Protocol):

@@ -258,6 +258,7 @@ class BenchmarkTask(
                 asked = asked,
                 blocked = (path?.let { REFUSED_RULE.findAll(it).map { m -> m.groupValues[1] }.toList() }.orEmpty() + decisions.filter(::stops).map { it.rule }).distinct(),
                 error = result["error"],
+                failure = result["failure"],
             )
         }
     }

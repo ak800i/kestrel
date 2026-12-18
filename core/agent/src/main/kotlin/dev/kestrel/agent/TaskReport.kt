@@ -152,7 +152,7 @@ data class ModelUsage(
  * report built anywhere else (a refusal, a local end, a cancelled or failed round, a held goal's end) holds none rather
  * than zeros that nothing measured. [claim] is the run's final claim ([Claim]; plan 9B, decision 25), and [said] holds the
  * texts of its `say` calls as the owner heard them, which only a debug build's benchmark session hands on
- * (`BenchmarkAnswer`). [modelId] is the model that the run started with, the profile's lightweight model, and [usage] each model that answered the run, in the order of their first answers, with its own credits and tokens
+ * (`BenchmarkAnswer`). [failure] is where Kestrel's own failure ended an [EndReason.KESTREL_ERROR] run. [modelId] is the model that the run started with, the profile's lightweight model, and [usage] each model that answered the run, in the order of their first answers, with its own credits and tokens
  * (spec 11.7; plan 8I's fix round, F1): the run's [credits] and tokens are their sums, so that every reader of the report,
  * the debug hook and the evaluation's budget alike, reads one record. toString prints only kinds and counts (D25).
  */
@@ -191,6 +191,7 @@ data class TaskReport(
     val memory: MemoryCounts = MemoryCounts(),
     val claim: Claim = Claim.NONE,
     val said: List<String> = emptyList(),
+    val failure: ErrorTrace? = null,
 ) {
     init {
         require((end == EndReason.INTERRUPTED) == (interruption != null)) { "An interruption has a cause, and only it has one." }
@@ -211,7 +212,7 @@ data class TaskReport(
             "tokens=${inputTokens + outputTokens}, cacheRead=$cacheRead, models=${usage.size}, confirmed=$confirmed, unconfirmed=$unconfirmed, " +
             "beforeTestMode=$beforeTestMode, shareItems=$shareItems, recording=${recording != null}, " +
             "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size}, context=$context, " +
-            "switches=$switches, memory=$memory, claim=$claim, said=${said.size})"
+            "switches=$switches, memory=$memory, claim=$claim, said=${said.size}, failure=${failure?.exceptions?.firstOrNull()})"
 }
 
 /**

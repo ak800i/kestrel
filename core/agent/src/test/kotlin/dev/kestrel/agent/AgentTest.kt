@@ -1,5 +1,6 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
@@ -721,6 +722,12 @@ class AgentTest {
 
         assertTrue(thrown is IllegalStateException)
         assertEquals(EndReason.KESTREL_ERROR, harness.reports.single().end)
+        // Plan 9B's fix round 1: the report and the transcript keep where the failure was thrown, never its message.
+        val failure = harness.reports.single().failure!!
+        assertEquals(listOf("java.lang.IllegalStateException"), failure.exceptions)
+        assertEquals(thrown!!.stackTrace.take(ErrorTrace.MAX_FRAMES).map { "${it.className}.${it.methodName}(${it.fileName}:${it.lineNumber})" }, failure.frames)
+        assertFalse(failure.wire.contains("broken screen"))
+        assertEquals(failure, (harness.goal.events.last() as TurnEvent.RunEnded).failure)
         assertEquals(TaskLog.Kind.END, harness.log.entries.last().first)
         assertTrue(harness.data.forgotten)
     }

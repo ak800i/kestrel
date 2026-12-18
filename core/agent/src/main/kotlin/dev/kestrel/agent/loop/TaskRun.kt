@@ -7,6 +7,7 @@ import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.Claim
 import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.ErrorTrace
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.MemoryCounts
@@ -314,7 +315,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * The report of a task that was cancelled with [reason], and [interruption] when a touch interrupted it, from what it
      * had done so far (D24, D32 item 4); its course is outside the agent's (plan 8H).
      */
-    fun cancelled(reason: EndReason, interruption: Interruption? = null): TaskReport = report(reason, null, null, null, interruption, RunCourse.OUTSIDE)
+    fun cancelled(reason: EndReason, interruption: Interruption? = null, failure: ErrorTrace? = null): TaskReport =
+        report(reason, null, null, null, interruption, RunCourse.OUTSIDE, failure = failure)
 
     /**
      * What this run used and how it ended (spec 22.8.2; plan 8H, "Changes to the design" 6, 7 and 8), for the [report] that
@@ -1146,7 +1148,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         line?.let(ledger::add)
     }
 
-    private fun report(reason: EndReason, detail: String?, error: ProviderError?, summary: String?, interruption: Interruption?, course: RunCourse, claim: Claim = Claim.NONE): TaskReport = TaskReport(
+    private fun report(
+        reason: EndReason,
+        detail: String?,
+        error: ProviderError?,
+        summary: String?,
+        interruption: Interruption?,
+        course: RunCourse,
+        claim: Claim = Claim.NONE,
+        failure: ErrorTrace? = null,
+    ): TaskReport = TaskReport(
         end = reason,
         interruption = interruption,
         detail = detail?.let(vault::spoken),
@@ -1172,6 +1183,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         memory = if (::conversation.isInitialized) conversation.memory else MemoryCounts(),
         claim = claim,
         said = said.toList(),
+        failure = failure,
     ).also { ending = it to course }
 
     /** Writes [text] to the activity log; a failure of the log never ends the task. */

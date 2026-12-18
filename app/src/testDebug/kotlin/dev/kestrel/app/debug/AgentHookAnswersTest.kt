@@ -5,6 +5,7 @@ import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.Claim
 import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.ErrorTrace
 import dev.kestrel.agent.MemoryCounts
 import dev.kestrel.agent.ModelSwitch
 import dev.kestrel.agent.ModelUsage
@@ -86,6 +87,18 @@ class AgentHookAnswersTest {
         assertFalse(answer, answer.contains("quota") || answer.contains("1500"))
         val finished = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.FINISHED), null), null, null)
         assertFalse(finished, finished.contains("error="))
+    }
+
+    // Plan 9B's fix round 1: a task that Kestrel's own failure ended names where it was thrown, by classes and frames only.
+    @Test
+    fun aResultNamesWhereKestrelsOwnFailureWasThrown() {
+        val failure = ErrorTrace(listOf("java.lang.IllegalStateException"), listOf("dev.kestrel.agent.loop.ScreenSteps.openApp(ScreenSteps.kt:351)"))
+        val report = TaskReport(EndReason.KESTREL_ERROR, steps = 1, failure = failure)
+
+        val answer = AgentHookAnswers.result(AgentHookAnswers.Ended(report, null), null, null)
+
+        assertTrue(answer, answer.startsWith("state=done end=KESTREL_ERROR failure=java.lang.IllegalStateException;dev.kestrel.agent.loop.ScreenSteps.openApp(ScreenSteps.kt:351) steps=1 "))
+        assertFalse(AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.FINISHED), null), null, null).contains("failure="))
     }
 
     // Plan 9A, Task 4 (behaviour 4): the answer counts the run's model switches right after its steps, as a number, also

@@ -1,6 +1,7 @@
 package dev.kestrel.agent.transcript
 
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.ErrorTrace
 import dev.kestrel.agent.ModelSwitch
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.ResumeNote
@@ -230,7 +231,8 @@ sealed interface TurnEvent {
      * are its own: its requests, its steps, its working time ([workMillis]: the time on Kestrel's clock without the waits
      * for the owner and the pauses, which the round's limits count and the turn's footer shows), the time from its start to
      * its end with those waits ([elapsedMillis]), and the sums of its responses' credits and usage. [models] are the names
-     * of the models that its requests went to, in the order of their first use, for the turn's footer (plan 8B).
+     * of the models that its requests went to, in the order of their first use, for the turn's footer (plan 8B). [failure] is
+     * where Kestrel's own failure ended a run as `kestrel-error` (plan 9B's fix round 1), without any message.
      */
     @Serializable
     @SerialName("run-ended")
@@ -246,6 +248,7 @@ sealed interface TurnEvent {
         val usage: TokenUsage,
         val models: List<String> = emptyList(),
         val modelSwitch: ModelSwitch? = null,
+        val failure: ErrorTrace? = null,
     ) : TurnEvent {
         override fun toString(): String =
             "RunEnded(run=$run, end=$end, handedToAgent=$handedToAgent, requests=$requests, steps=$steps, models=${models.size})"
