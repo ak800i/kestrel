@@ -26,6 +26,22 @@ class AppNamesTest {
         assertEquals(AppPick.One(calendar), AppNames.resolve("Calender", apps, among = setOf(calendar.packageName)))
     }
 
+    // Plan 9B's fix round 1: an app's fuller name, its maker's words or its edition with its launcher name, finds it, and
+    // tells it from another app of the same launcher name.
+    @Test
+    fun aFullerNameWithWordsOfThePackageFindsTheAppAndTellsItFromOneOfTheSameName() {
+        val simple = LauncherApp("Calendar", "com.simplemobiletools.calendar.pro", "6.22")
+        val sms = LauncherApp("SMS Messenger", "com.simplemobiletools.smsmessenger", "5.18")
+        val installed = apps + simple + sms
+
+        assertEquals(AppPick.One(simple), AppNames.resolve("Simple Calendar Pro", installed))
+        assertEquals(AppPick.One(sms), AppNames.resolve("Simple SMS Messenger", installed))
+        assertEquals(AppPick.One(calendar), AppNames.resolve("Samsung Calendar", installed))
+        assertEquals(AppPick.Several(listOf(calendar, simple)), AppNames.resolve("Calendar", installed))
+        // A word that neither the launcher name nor the package holds names no app this way.
+        assertEquals(AppPick.None, AppNames.resolve("Outlook Calendar", installed, among = setOf(sms.packageName)))
+    }
+
     @Test
     fun theFailureOfSeveralAppsNamesAtMostTheMatchersChoicesWithTheirPackages() {
         val calendars = (1..NamePick.MAX_CHOICES + 1).map { LauncherApp("Calendar", "com.example.calendar$it", "1.0") }
