@@ -212,7 +212,7 @@ Describe 'Get-LockFolder' {
     It 'is the only way the scripts build the path of the lock folder' {
         $scripts = Join-Path $PSScriptRoot '..'
         $joins = @(Get-ChildItem -LiteralPath $scripts -Recurse -Filter '*.ps1' -File |
-                Where-Object { $_.FullName -notlike '*\tests\*' } |
+                Where-Object { -not $_.FullName.StartsWith($PSScriptRoot + [IO.Path]::DirectorySeparatorChar) } |
                 Select-String -Pattern "^(?!\s*#).*Join-Path\b.*\.superpowers" |
                 Where-Object { -not ($_.Filename -ceq 'Repository.ps1' -and $_.Line -match '^\s*Join-Path \$commonFolder\.Parent\.FullName ''\.superpowers\\sdd''$') })
         $joins | ForEach-Object { "$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" } | Should -BeNullOrEmpty
