@@ -85,7 +85,7 @@ if ($phase) {
     $problem = Get-AndroidWorldPhaseProblem -Root $root -Phase $phase -Record:($Record -or $RecordAppData)
     if ($problem) { throw "scripts\androidworld.ps1 -Command $Command needs $problem first." }
 }
-if (-not $LockFolder) { $LockFolder = Join-Path $root '.superpowers\sdd' }
+if (-not $LockFolder) { $LockFolder = Get-LockFolder }
 Use-KestrelToolchain
 $took = Enter-BenchmarkLock -Folder $LockFolder -LockHeld:$LockHeld
 try {
