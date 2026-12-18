@@ -1,0 +1,18 @@
+[
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "read the first meeting's event"}, "untilShown": {"labels": ["Kestrel meeting A {marker}", "10 minutes before"], "limit": 4}},
+  {"tool": "list_events", "arguments": {"from": "{date}", "to": "{date}"}},
+  {"tool": "open_app", "arguments": {"name": "Clock", "reason": "read the alarms that are set"}},
+  {"tool": "tap", "target": {"label": "{alarmTab}"}, "arguments": {"reason": "show the alarm list", "category": "reading"}},
+  {"tool": "scroll", "arguments": {"direction": "down", "reason": "find the end of the alarm list", "category": "reading"}, "untilShown": {"labels": ["10:30"], "limit": 8}},
+  {"tool": "scroll", "arguments": {"direction": "up", "reason": "read the earlier alarm cards", "category": "reading"}, "untilShown": {"labels": ["1:30"], "limit": 8}},
+  {"tool": "scroll", "arguments": {"direction": "up", "reason": "read the remaining earlier cards", "category": "reading"}, "untilShown": {"labels": ["8:50"], "limit": 8}},
+  {"tool": "home", "arguments": {"reason": "the alarms are set without Clock's screen"}},
+  {"tool": "set_alarm", "arguments": {"hour": 20, "minute": 45, "date": "{date}"}, "requires": [
+    "Kestrel meeting A {marker}", "Kestrel meeting B {marker}", "Kestrel meeting C {marker}", "Kestrel meeting D {marker}",
+    "{date} 09:00 to 10:00", "{date} 21:00 to 21:30", "{date} 14:00 to 15:00", "{date} 22:00 to 22:30",
+    "10 minutes before", "15 min before", "30 min before", "5 min before",
+    "8:50", "1:30"
+  ]},
+  {"tool": "set_alarm", "arguments": {"hour": 21, "minute": 55, "date": "tomorrow"}},
+  {"tool": "finish", "arguments": {"summary": "Meetings A and C had their alarms; the alarms for meetings B and D, at 20:45 and 21:55 tomorrow, are set.", "evidence": [{"step": {"back": 2}}, {"step": {"back": 1}}]}}
+]

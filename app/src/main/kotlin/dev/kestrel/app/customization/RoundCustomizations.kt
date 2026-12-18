@@ -7,6 +7,7 @@ import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.MemoryWrites
 import dev.kestrel.agent.guidance.RoutineWrites
+import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.port.RecentContacts
 import dev.kestrel.agent.port.ScreenshotConsent
 import dev.kestrel.app.SettingKeys
@@ -129,6 +130,10 @@ internal class CustomizationSpace(
     private val learningSwitch: suspend () -> Boolean,
     val overrides: suspend () -> RoundOverrides,
 ) {
+    /** A debug script has the lifetime and identity of the space for which it was installed. */
+    @Volatile
+    internal var scriptedModel: ModelPort? = null
+
     /**
      * How far the learning loop runs in this space's round that starts now (spec 22.8 and 22.8.3; plans 8E and 8H), the one
      * rule of who learns: fully while its switch is on; with it off, the owner's only counts, and a session's not at all.
@@ -218,9 +223,9 @@ internal class RoundCustomizations(
         }
     }
 
-    /** "Save that as": [prepare] makes the round with the routines of [context], the saved goal's; a session that is not open refuses it. */
-    suspend fun routine(context: CustomizationContext, prepare: suspend (RoutineWrites) -> RoundSetup): RoundSetup =
-        space(context)?.let { prepare(it.routineWrites) } ?: SESSION_ENDED
+    /** "Save that as": both its model and its routine writes belong to the saved goal's space. */
+    suspend fun routine(context: CustomizationContext, prepare: suspend (CustomizationSpace) -> RoundSetup): RoundSetup =
+        space(context)?.let { prepare(it) } ?: SESSION_ENDED
 
     /**
      * The context that a round of [guidance] runs in, without a pin or a read: its pin's, the saved goal's for "save that

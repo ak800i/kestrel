@@ -27,7 +27,9 @@ import java.nio.file.Paths
 class RunCommand(private val environment: Environment, private val command: Command.Run) {
     fun execute(lines: (LineWriter) -> Unit): Int {
         val task = Catalogue.find(command.task) ?: throw Refusal("Unknown task ${command.task}; scripts\\eval.ps1 list shows the tasks.")
-        val session = Session(environment, command.device)
+        // The task that the runs run: live, the task; without a model, its stand-in when it has one. Its needs decide the AVD.
+        val executed = if (command.live) task else task.dryRun?.standIn?.let { Catalogue.find(it) } ?: task
+        val session = Session(environment, command.device, Session.needs(command.live, listOf(executed)))
         val writer = LineWriter(session.console, command.results?.let { ResultsFile(Paths.get(it), environment.clock) })
         lines(writer)
         val dryRun = task.dryRun
@@ -41,7 +43,6 @@ class RunCommand(private val environment: Environment, private val command: Comm
             session.console.line("Task ${task.name} runs only with the scripted model, so it does not run with --live.")
             return 0
         }
-        val executed = if (command.live) task else dryRun!!.standIn?.let { Catalogue.find(it) } ?: task
         // Before the preflight, so that a task that this device does not run installs nothing and changes no setting.
         if (session.device.kind !in executed.devices) {
             writer.writeOnce(executed.name, 1, RunLine(executed.name, 1, RunResult.SKIPPED, null, CheckResult.SKIPPED, Reason.UNTESTABLE), RunDetail.empty(executed.name, 1))

@@ -25,6 +25,7 @@ class ToolsTest {
                 "list_notifications", "list_sms", "compose_sms", "list_calls", "get_location", "media_control", "navigate", "ask_user", "say",
                 "finish", "fail", "memory", "set_slider", "add_contact", "delete_contact", "update_checklist", "search_conversations",
                 "skill",
+                "list_alarms",
             ),
             Tools.ALL.map { it.name },
         )

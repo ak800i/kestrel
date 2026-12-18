@@ -7,6 +7,7 @@ import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.DeviceLost
 import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.device.TestAvdFixtures
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.task.Answers
 import dev.kestrel.eval.task.AtLimit
@@ -57,10 +58,11 @@ class RunnerTest {
         restores: Restores = run.restores,
         conversations: ConversationGuard = ConversationGuard(run.hooks, run.clock),
         gate: SeriesGate = SeriesGate.OPEN,
+        observeRequests: (Int, RunLedger) -> Unit = { _, _ -> },
     ) = Runner(
         run.device, run.hooks, restores, run.clock, run.console, run.scope.config, run.scope.work, writer, RunOptions(live),
         { listening() }, conversations, { lease() }, run.accessibility, ErrorEvidence(run.device, run.scope.work, run.clock), Markers(Random(1)),
-        { "t${++tagNumber}" }, gate,
+        { "t${++tagNumber}" }, gate, observeRequests = observeRequests,
     )
 
     private fun task(
@@ -225,6 +227,15 @@ class RunnerTest {
         assertTrue(run.adb.commands.toString(), run.adb.commands.none { it.startsWith("logcat") })
     }
 
+    @Test
+    fun anIncompleteRequestSampleCannotPassTheRunOrSkipItsCleanup() {
+        run.adb.hook("AGENT_TASK") { done }
+        val runner = runner(observeRequests = { _, _ -> throw Refusal("incomplete sample") })
+        assertThrows(Refusal::class.java) { runner.run(task(), DryScripts("[]"), 1, "maple heron") }
+        assertTrue(run.adb.hookCalls("CONVERSATION_CONTROL").any { it["do"] == "delete-typed" })
+        assertTrue(run.console.lines.any { "result=fail " in it && "reason=stopped" in it })
+    }
+
     // One rule for every stop (plan 7G): a run's restore stops only the goal of the hooks' own conversation. When the
     // owner's words reached the run's conversation, it carries no mark, and its goal, his now, goes on; the console says so.
     @Test
@@ -278,6 +289,33 @@ class RunnerTest {
         assertEquals(listOf(mapOf("do" to "stop-typed")), run.adb.hookCalls("GOAL_CONTROL"))
         assertTrue(kestrel.answers.isEmpty())
         assertFalse(kestrel.open)
+    }
+
+    // The controller's decision 2 for plan 9A, Task 11: a task that needs the owner's data never runs on a clean AVD. A series
+    // there skips its runs with that reason before any setup, and runs the clean tasks that it names beside it.
+    @Test
+    fun aTaskThatNeedsTheOwnersDataIsSkippedOnACleanAvdBeforeItsSetup() {
+        val clean = FakeRun(avd = TestAvdFixtures.CLEAN)
+        var applied = false
+        val setup = object : Setup {
+            override fun apply(scope: RunScope): SetupResult {
+                applied = true
+                return SetupResult.Ready
+            }
+        }
+        val runner = Runner(
+            clean.device, clean.hooks, clean.restores, clean.clock, clean.console, clean.scope.config, clean.scope.work, LineWriter(clean.console, null),
+            RunOptions(false), {}, ConversationGuard(clean.hooks, clean.clock), {}, clean.accessibility, ErrorEvidence(clean.device, clean.scope.work, clean.clock),
+            Markers(Random(1)), { "t1" }, SeriesGate.OPEN,
+        )
+
+        val line = runner.run(task(setup = listOf(setup)).copy(ownerData = true), DryScripts("[]"), 1, "maple heron")
+
+        assertEquals(RunResult.SKIPPED, line.result)
+        assertEquals(Reason.UNTESTABLE, line.reason)
+        assertFalse(applied)
+        assertTrue(clean.console.lines.toString(), clean.console.lines.any { "kestrel-api37b" in it && "the owner's data" in it })
+        assertTrue(clean.adb.hookCalls("AGENT_SCRIPT").isEmpty())
     }
 
     // The task's setup decides whether the device can run it before the run's conversation is closed, so that a run that

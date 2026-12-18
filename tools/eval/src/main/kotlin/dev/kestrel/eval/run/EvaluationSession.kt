@@ -8,6 +8,7 @@ import dev.kestrel.eval.device.waitUntil
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.task.FolderWrite
+import dev.kestrel.testavds.AvdRole
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -77,6 +78,8 @@ class EvaluationSession private constructor(
     private val mark: Int,
     private val token: String,
     private val proofs: Proofs,
+    private val trace: IntegrityTrace?,
+    private val voice: EvaluationVoice,
     val session: String,
     val fixture: String,
     val mode: String?,
@@ -93,6 +96,47 @@ class EvaluationSession private constructor(
         val closed = AtomicReference<String?>()
     }
 
+    /** A clean-twin experiment: the canaries themselves change the store, so runs compare against the armed state. */
+    private class IntegrityTrace(private val console: Console, private val baseline: Map<String, String>, private val hooks: Hooks) {
+        private lateinit var armed: Map<String, String>
+        private var runStart: Int? = null
+
+        fun arm() {
+            armed = ownerHashes(hooks)
+            report("armed", "baseline", changed(baseline, armed))
+        }
+
+        fun active(phase: String) = report(phase, "armed", changed(armed, ownerHashes(hooks)))
+
+        fun beforeRun() {
+            active("before-run")
+            runStart = totalRequests()
+        }
+
+        fun requests(number: Int, ledger: RunLedger) {
+            val start = runStart ?: throw Refusal("The clean trace has no start count for the run.")
+            val before = totalRequests()
+            val tagged = RequestLedger.counts(ledger.snapshot(hooks))?.takeIf { it.complete }
+                ?: throw Refusal("The clean trace could not read the run's complete conversation ledger.")
+            val after = totalRequests()
+            if (start > before || before > after) throw Refusal("The clean trace's request counter went backwards.")
+            val sample = if (before == after) "stable" else "moving"
+            console.line("integrity-requests run=$number scanned=${after - start} tagged=${tagged.requests} ownerActed=${tagged.owner} sample=$sample")
+            active("after-run")
+        }
+
+        private fun totalRequests(): Int = hooks.requestScan().let { scan ->
+            scan["ownerRequests"]?.toIntOrNull()?.takeIf { it >= 0 && scan["ownerReliable"] == "yes" }
+                ?: throw Refusal("The clean trace could not read a reliable process-wide request count.")
+        }
+
+        fun restored(categories: List<String>) = report("restored", "baseline", categories)
+
+        private fun report(phase: String, reference: String, categories: List<String>) {
+            console.line("integrity phase=$phase reference=$reference changed=${categories.joinToString(",").ifEmpty { "none" }}")
+        }
+    }
+
     /** A guarded operation of this session with its own hooks ([Companion.operate]). */
     fun <T> operate(block: (Hooks) -> T): T = operate(restores, hooks, block)
 
@@ -104,6 +148,16 @@ class EvaluationSession private constructor(
         if (base.renewOwnerCanaries(token)["renewed"] != "yes") {
             throw Refusal("The owner's canaries' lease ran out, so Kestrel took them out of his memory: the series proves nothing.")
         }
+        trace?.beforeRun()
+        voice.beforeRun()
+    }
+
+    fun waitSilent() = voice.waitSilent()
+
+    /** Read before cleanup deletes the run's conversations. A request outside the ledger does not identify its caller. */
+    fun observeRequests(number: Int, ledger: RunLedger) {
+        voice.afterRun(number)
+        trace?.requests(number, ledger)
     }
 
     /**
@@ -128,7 +182,7 @@ class EvaluationSession private constructor(
         if (rounds && requests == 0) throw Refusal("The series' rounds sent no request that the owner's scan read, so it proves nothing.")
         return SessionRecord(
             fixture, mode, learning, requests, scan["ownerHits"]?.toIntOrNull() ?: 0, scan["ownerReliable"] == "yes", suggestions, drafts,
-            proofs.closed.get() ?: NOT_CLOSED,
+            proofs.closed.get() ?: NOT_CLOSED, voice.summary,
         )
     }
 
@@ -180,8 +234,10 @@ class EvaluationSession private constructor(
             agentFree: List<String> = emptyList(),
             folder: Boolean = false,
             learning: Boolean = false,
+            traceIntegrity: Boolean = false,
         ): EvaluationSession {
             require(NAME.matches(fixture)) { "A fixture is none or a folder's name of eval/customizations/" }
+            if (traceIntegrity && device.test.avd?.role != AvdRole.CLEAN) throw Refusal("The integrity trace runs only on a registered clean test AVD.")
             // Plan 8D (review round 5, 1): the series runs only while the owner's folder is unchosen on kestrel-api37 and no
             // change of it is under way (AGENTS.md), by Kestrel's one rule (OwnerFolderPrecondition, owner-check's
             // ownerFolder=); then the owner's scans, recovery and publishing have nothing to act on beside the series.
@@ -193,6 +249,9 @@ class EvaluationSession private constructor(
                         "the series runs only while the owner's folder is unchosen on kestrel-api37 (AGENTS.md), so nothing ran.",
                 )
             }
+            val mark = restores.mark()
+            val voice = EvaluationVoice(hooks, clock, console)
+            voice.acquire(restores)
             val stale = hooks.customizationList()["ids"].orEmpty().split(',').filter { it.isNotBlank() && it != "none" }
             stale.forEach { hooks.customizationClose(it) }
             if (stale.isNotEmpty()) console.warn("Closed ${stale.size} evaluation sessions that an earlier series left.")
@@ -210,11 +269,13 @@ class EvaluationSession private constructor(
             if (cleared["left"] != "0") throw Refusal("The canaries that an earlier series left are still in the owner's memory.")
             if (cleared["removed"] != "0") console.warn("Took out ${cleared["removed"]} canaries that an earlier series left in the owner's memory.")
             val owner = ownerHashes(hooks)
+            val trace = if (traceIntegrity) IntegrityTrace(console, owner, hooks) else null
             val files = if (fixture == NONE) 0 else pack(root, work, fixture).let { (zip, count) -> push.push(fixture, zip); count }
-            val mark = restores.mark()
             val proofs = Proofs()
             restores.push(OWNER_DATA, "Compare the owner's customizations, memory, safety settings and folder with what he had before the series.") {
-                if (ownerHashes(hooks) != owner) throw Refusal("the owner's customizations, memory, safety settings or folder changed during the series")
+                val categories = changed(owner, ownerHashes(hooks))
+                trace?.restored(categories)
+                if (categories.isNotEmpty()) throw Refusal("changed categories: ${categories.joinToString()}")
             }
             restores.push(CANARIES, CLEAR_BY_HAND) {
                 if (hooks.clearOwnerCanaries()["left"] != "0") throw Refusal("the owner's canaries are still in his memory")
@@ -222,6 +283,7 @@ class EvaluationSession private constructor(
             val token = "kestrelowner" + UUID.randomUUID().toString().replace("-", "").take(16)
             val present = restores.change(CANARIES, CLEAR_BY_HAND) { hooks.ownerCanaries(token)["present"] }
             if (present != "4") throw Refusal("The owner's canaries are not all in his memory.")
+            trace?.arm()
             restores.push(OWNER_SCAN, "None: see Kestrel's log for the request scan, and compare the owner's memory by hand.") {
                 val scan = proofs.scan.get() ?: hooks.requestScan()
                 if (scan["ownerHits"] != "0") throw Refusal("a request of the evaluation held the owner's canaries: a round read the owner's memory")
@@ -244,6 +306,8 @@ class EvaluationSession private constructor(
                     journal.clearAppops()
                 }
             }
+            // Separate stack entries ensure a failed observation can never skip a close, clear or final comparison.
+            if (trace != null) restores.push("the clean trace after session close", "None: this observation is read only.") { trace.active("closed") }
             restores.push(SESSION, SESSION_BY_HAND) {
                 opened.get()?.let { session ->
                     val closed = hooks.customizationClose(session)["closed"]
@@ -253,6 +317,7 @@ class EvaluationSession private constructor(
                     }
                 }
             }
+            if (trace != null) restores.push("the clean trace before session close", "None: this observation is read only.") { trace.active("before-close") }
             val answer = restores.change(SESSION, SESSION_BY_HAND) {
                 hooks.customizationOpen(fixture, mode, agentFree, learning).also { opened.set(it["session"]) }
             }
@@ -278,11 +343,12 @@ class EvaluationSession private constructor(
                 }
                 val pick = inSession.customizationFolderState()["pick"]
                 if (pick != "chosen") throw Refusal("Kestrel refused the session's folder: $pick.")
-                if (!clock.waitUntil(PICK, POLL) { hooks.state()["screen"] == "on" }) throw Refusal("Kestrel's accessibility service did not bind again after the picker.")
+                if (!ScreenBinding.bound(hooks, clock)) throw Refusal("Kestrel's accessibility service did not bind again after the picker.")
                 val synced = operate(restores, inSession) { it.customizationSync() }
                 if (synced["state"] != "ready") throw Refusal("The session's folder is ${synced["state"]}, not ready.")
             }
-            return EvaluationSession(hooks, restores, mark, token, proofs, session, fixture, mode, learning)
+            trace?.active("opened")
+            return EvaluationSession(hooks, restores, mark, token, proofs, trace, voice, session, fixture, mode, learning)
         }
 
         /**
@@ -301,15 +367,24 @@ class EvaluationSession private constructor(
             return result
         }
 
+        private fun changed(before: Map<String, String>, after: Map<String, String>): List<String> = before.keys.filter { after.getValue(it) != before.getValue(it) }
+
         // The owner's customizations, memory, safety settings, usage rows and folder (plan 8D: OwnerFolderEvidence's hash, and
         // plan 8H's Task 10: the hash of his store's usage rows, which a build without them does not answer, so the series
         // refuses to run rather than compare less than it says).
-        private fun ownerHashes(hooks: Hooks): String = hooks.ownerCheck().let {
-            val folder = it["folder"] ?: throw Refusal("Kestrel's owner-check answers no folder=; install a build with plan 8D's Task 10.")
-            val usage = it["usage"] ?: throw Refusal("Kestrel's owner-check answers no usage=; install a build with plan 8H's Task 10.")
+        private fun ownerHashes(hooks: Hooks): Map<String, String> = hooks.ownerCheck().let { answer ->
             // Review round 3, I5: an inventory that could not read the whole folder proves nothing.
-            if (folder == "incomplete") throw Refusal("Kestrel could not read the owner's whole folder, so the series cannot prove that it stays unchanged.")
-            "${it["store"]} ${it["memory"]} ${it["settings"]} $usage $folder"
+            if (answer["folder"] == "incomplete") throw Refusal("Kestrel could not read the owner's whole folder, so the series cannot prove that it stays unchanged.")
+            listOf("store", "memory", "settings", "usage", "folder").associateWith { category ->
+                answer[category]?.takeIf { it.isNotBlank() } ?: run {
+                    val advice = when (category) {
+                        "usage" -> "install a build with plan 8H's Task 10"
+                        "folder" -> "install a build with plan 8D's Task 10"
+                        else -> "the series cannot prove that it stays unchanged"
+                    }
+                    throw Refusal("Kestrel's owner-check answers no $category=; $advice.")
+                }
+            }
         }
 
         // The fixture's folder as a zip in the device's own work folder, each file by its path below the folder, in the order

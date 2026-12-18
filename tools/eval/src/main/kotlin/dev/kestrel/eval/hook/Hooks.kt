@@ -264,8 +264,8 @@ class Hooks(
             channel?.let { Extra.Text("channel", it) },
         )
 
-    /** agent-script -File: installs the scripted model from Kestrel's files/agent-scripts/[file]. */
-    fun agentScript(file: String): HookAnswer = act("agent-script", Extra.Text("file", file))
+    /** Installs the scripted model for these hooks' rounds only. */
+    fun agentScript(file: String): HookAnswer = act("agent-script", Extra.Text("file", file), sessionExtra())
 
     /**
      * agent-script --es file [file] --ez check true (plan 7G): reads the script by the scripted model's rules without
@@ -274,8 +274,8 @@ class Hooks(
      */
     fun agentScriptCheck(file: String): HookAnswer = read("agent-script", Extra.Text("file", file), Extra.Flag("check", true))
 
-    /** agent-script -Clear: removes the scripted model. */
-    fun agentScriptClear(): HookAnswer = act("agent-script", Extra.Flag("clear", true))
+    /** Removes only the scripted model installed for these hooks' context. */
+    fun agentScriptClear(): HookAnswer = act("agent-script", Extra.Flag("clear", true), sessionExtra())
 
     fun agentMemoryAdd(key: String, text: String): HookAnswer =
         act("agent-memory", Extra.Flag("add", true), Extra.Text("key", key), Extra.Text("text", text), sessionExtra())
@@ -307,7 +307,7 @@ class Hooks(
     fun agentTree(): HookAnswer = read("agent-tree")
 
     /** screen-has: the count of the front app's elements that match, with the first one's bounds and the app in front. */
-    fun screenHas(packageName: String? = null, label: String? = null, contains: String? = null, className: String? = null, state: String? = null): HookAnswer =
+    fun screenHas(packageName: String? = null, label: String? = null, contains: String? = null, className: String? = null, state: String? = null, viewId: String? = null): HookAnswer =
         read(
             "screen-has",
             packageName?.let { Extra.Text("package", it) },
@@ -315,6 +315,7 @@ class Hooks(
             contains?.let { Extra.Text("contains", it) },
             className?.let { Extra.Text("class", it) },
             state?.let { Extra.Text("state", it) },
+            viewId?.let { Extra.Text("viewId", it) },
         )
 
     /**
@@ -347,6 +348,10 @@ class Hooks(
 
     /** voice-state: the Orchestrator's mode and the voice session, never text. */
     fun voiceState(): HookAnswer = read("voice-state")
+
+    /** The evaluation's silent clip: idempotent selection or release, or just its selected and actual input. */
+    fun evaluationClip(quiet: Boolean? = null): HookAnswer =
+        read("voice-clip", Extra.Flag("evaluation", true), quiet?.let { Extra.Flag(if (it) "quiet" else "clear", true) })
 
     /** voice -Send [event]: an event of Kestrel's Orchestrator other than a transcript, such as toggle. */
     fun voiceSend(event: String): HookAnswer = act("voice", Extra.Text("event", event))

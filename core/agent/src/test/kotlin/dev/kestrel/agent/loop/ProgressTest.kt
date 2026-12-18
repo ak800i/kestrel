@@ -1,63 +1,100 @@
 package dev.kestrel.agent.loop
 
-import dev.kestrel.agent.Screens
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.tools.Tools
-import dev.kestrel.screen.model.ScreenSignature
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+// Spec 11.7 as amended by plan 9A, Task 7: progress is something new to the run. The fingerprints here stand for
+// observations' contents; `FingerprintTest` covers what makes two of them the same.
 class ProgressTest {
-    private val signature = ScreenSignature.of(Screens.chats())
-
+    // Behaviours 2 and 8: another screen is progress the first time that the run sees it; the first screen counts as seen.
     @Test
-    fun aChangeOfScreenOrTargetIsProgressAndResetsTheCount() {
-        val progress = Progress()
-        assertFalse(progress.record(Tools.TAP, Outcome.NothingChanged))
-        assertFalse(progress.record(Tools.TAP, Outcome.Failed("the element is gone")))
-        assertEquals(2, progress.withoutProgress)
+    fun anotherScreenIsProgressOnlyTheFirstTimeTheRunSeesItAndTheFirstScreenCountsAsSeen() {
+        val progress = Progress(first = DAY)
 
-        assertTrue(progress.record(Tools.TAP, Outcome.AnotherScreen("Ana")))
+        assertTrue(progress.record(Tools.TAP, Outcome.AnotherScreen("Meeting A"), MEETING_A))
+        assertFalse(progress.record(Tools.BACK, Outcome.AnotherScreen("Friday"), DAY))
+        assertFalse(progress.record(Tools.TAP, Outcome.AnotherScreen("Meeting A"), MEETING_A))
+        assertEquals(2, progress.withoutProgress)
+        assertTrue(progress.record(Tools.TAP, Outcome.AnotherScreen("Meeting B"), MEETING_B))
         assertEquals(0, progress.withoutProgress)
-        assertTrue(progress.record(Tools.SCROLL, Outcome.TargetChanged))
     }
 
     @Test
-    fun aChangeElsewhereCountsOnlyTheFirstTimeOnItsToolTargetAndScreen() {
-        val progress = Progress()
-        assertTrue(progress.record(Tools.TAP, Outcome.ChangedElsewhere, "plus", signature))
-        assertFalse(progress.record(Tools.TAP, Outcome.ChangedElsewhere, "plus", signature))
-        assertTrue(progress.record(Tools.TAP, Outcome.ChangedElsewhere, "minus", signature))
+    fun aStepWithoutChangeOrWithAFailureIsNoProgress() {
+        val progress = Progress(first = DAY)
+
+        assertFalse(progress.record(Tools.TAP, Outcome.NothingChanged, DAY))
+        assertFalse(progress.record(Tools.TAP, Outcome.Failed("the element is gone"), DAY))
+        assertEquals(2, progress.withoutProgress)
+    }
+
+    // A change elsewhere is progress when it brings content that the run has not seen, and never a scroll's or a swipe's:
+    // their purpose is to move their target. What a scroll showed counts as seen all the same.
+    @Test
+    fun aChangeElsewhereIsProgressOnlyWithNewContentAndNeverAScrollsOrASwipes() {
+        val progress = Progress(first = DAY)
+
+        assertTrue(progress.record(Tools.TAP, Outcome.ChangedElsewhere, "day with a reminder"))
+        assertFalse(progress.record(Tools.TAP, Outcome.ChangedElsewhere, DAY))
+        assertFalse(progress.record(Tools.SCROLL, Outcome.ChangedElsewhere, "day at another minute"))
+        assertFalse(progress.record(Tools.SWIPE, Outcome.ChangedElsewhere, "day at a third minute"))
+        assertFalse(progress.record(Tools.TAP, Outcome.ChangedElsewhere, "day at another minute"))
+        assertEquals(4, progress.withoutProgress)
+    }
+
+    // Kestrel confirmed in a fresh snapshot that the action did what it aimed at, so repeated real work is progress: a
+    // switch turned back, a list scrolled back over rows that the run has seen.
+    @Test
+    fun aConfirmedChangeOfTheTargetIsProgressAlsoOnContentThatTheRunHasSeen() {
+        val progress = Progress(first = "switch off")
+
+        assertTrue(progress.record(Tools.TAP, Outcome.TargetChanged, "switch on"))
+        assertTrue(progress.record(Tools.TAP, Outcome.TargetChanged, "switch off"))
+        assertTrue(progress.record(Tools.SCROLL, Outcome.TargetChanged, "switch on"))
+    }
+
+    // A screen that the run saw without a counted step (the screen after a pause, or after a step that broke a rule) is
+    // no news later, and seeing it counts nothing.
+    @Test
+    fun aScreenThatTheRunSawWithoutACountedStepIsNoNewsLater() {
+        val progress = Progress(first = DAY)
+        progress.saw(MEETING_A)
+
+        assertEquals(0, progress.withoutProgress)
+        assertFalse(progress.record(Tools.TAP, Outcome.AnotherScreen("Meeting A"), MEETING_A))
     }
 
     @Test
     fun aDataResultCountsOnlyWhenItDiffersFromEveryEarlierResultOfTheSameTool() {
-        val progress = Progress()
+        val progress = Progress(first = DAY)
         assertTrue(progress.record(Tools.LIST_SMS, Outcome.DataOk(2), dataText = "a\nb"))
         assertFalse(progress.record(Tools.LIST_SMS, Outcome.DataOk(2), dataText = "a\nb"))
         assertTrue(progress.record(Tools.LIST_CALLS, Outcome.DataOk(2), dataText = "a\nb"))
         assertTrue(progress.record(Tools.LIST_SMS, Outcome.DataEmpty, dataText = "No items."))
     }
 
+    // Behaviour 6: answers, added elements, a moved slider and the owner's step are progress as before, on any screen.
     @Test
     fun answersAddedElementsAndTheOwnersStepAreProgressAndRefusalsAreNot() {
-        val progress = Progress()
+        val progress = Progress(first = DAY)
         assertTrue(progress.record(Tools.ASK_USER, Outcome.Answered))
         assertFalse(progress.record(Tools.ASK_USER, Outcome.NoAnswer))
-        assertFalse(progress.record(Tools.TAP, Outcome.Refused("blocked", rule = null)))
-        assertFalse(progress.record(Tools.TAP, Outcome.CheckFailed("the field changed")))
-        assertFalse(progress.record(Tools.TAP, Outcome.Uncertain))
-        assertTrue(progress.record(Tools.LOOK_CLOSER, null, added = true))
-        assertTrue(progress.record(Tools.TAP, null, ownerDidIt = true))
+        assertFalse(progress.record(Tools.TAP, Outcome.Refused("blocked", rule = null), DAY))
+        assertFalse(progress.record(Tools.TAP, Outcome.CheckFailed("the field changed"), DAY))
+        assertFalse(progress.record(Tools.TAP, Outcome.Uncertain, DAY))
+        assertTrue(progress.record(Tools.LOOK_CLOSER, null, DAY, added = true))
+        assertTrue(progress.record(Tools.TAP, null, DAY, ownerDidIt = true))
     }
 
     @Test
     fun aSliderThatMovedIsProgressAndOneThatStayedIsNot() {
-        val progress = Progress()
-        assertFalse(progress.record(Tools.SET_SLIDER, Outcome.SliderAt(50, moved = false)))
-        assertTrue(progress.record(Tools.SET_SLIDER, Outcome.SliderAt(50, moved = true)))
+        val progress = Progress(first = DAY)
+        assertFalse(progress.record(Tools.SET_SLIDER, Outcome.SliderAt(50, moved = false), DAY))
+        assertTrue(progress.record(Tools.SET_SLIDER, Outcome.SliderAt(50, moved = true), DAY))
     }
 
     @Test
@@ -71,6 +108,12 @@ class ProgressTest {
         val outcome = Changes.outcome(page("Row 1", "Row 2", "Row 3"), page("Row 4", "Row 5", "Row 6"), page("Row 1").elements[0].key)
 
         assertEquals(Outcome.TargetChanged, outcome)
-        assertTrue(Progress().record(Tools.SCROLL, outcome))
+        assertTrue(Progress(first = "rows 1 to 3").record(Tools.SCROLL, outcome, "rows 4 to 6"))
+    }
+
+    private companion object {
+        const val DAY = "the day"
+        const val MEETING_A = "meeting A"
+        const val MEETING_B = "meeting B"
     }
 }

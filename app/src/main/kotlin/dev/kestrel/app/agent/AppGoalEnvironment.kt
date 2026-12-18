@@ -7,7 +7,6 @@ import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskReport
-import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.guidance.NoGuidance
@@ -120,7 +119,7 @@ internal class AppGoalEnvironment(
         return when (val guidance = start.guidance) {
             RoundGuidance.PinFirst -> goal(start, null)
             is RoundGuidance.Pinned -> goal(start, guidance.pin)
-            is RoundGuidance.Routine -> customizations.routine(guidance.context) { routines -> routine(start, guidance.context, routines) }
+            is RoundGuidance.Routine -> customizations.routine(guidance.context) { space -> routine(start, space) }
         }
     }
 
@@ -137,7 +136,7 @@ internal class AppGoalEnvironment(
     // overrides, the data tools,
     // the names and the touch watcher.
     private suspend fun prepared(start: RoundStart, screen: ScreenSession, space: CustomizationSpace): RoundCustomizations.Preparation {
-        val model = when (val choice = choose(start)) {
+        val model = when (val choice = choose(start, space)) {
             is RoundModels.Choice.Refused -> return RoundCustomizations.Preparation.Refused(RoundSetup.Refused(choice.sentence, choice.end))
             is RoundModels.Choice.Model -> choice.port
         }
@@ -202,10 +201,10 @@ internal class AppGoalEnvironment(
         }
     }
 
-    // "Save that as" (design D23 of sub-project 5): a routine's round needs only the model and [routines], those of [saved],
+    // "Save that as" (design D23 of sub-project 5): a routine's round needs only the model and routines of the space of
     // the saved goal's context (plan 8F); it runs no task, so it keeps no contact and approves no screenshot.
-    private suspend fun routine(start: RoundStart, saved: CustomizationContext, routines: RoutineWrites): RoundSetup {
-        val model = when (val choice = choose(start)) {
+    private suspend fun routine(start: RoundStart, space: CustomizationSpace): RoundSetup {
+        val model = when (val choice = choose(start, space)) {
             is RoundModels.Choice.Refused -> return RoundSetup.Refused(choice.sentence, choice.end)
             is RoundModels.Choice.Model -> choice.port
         }
@@ -216,14 +215,14 @@ internal class AppGoalEnvironment(
         val screen = AppScreenPort.create(session, context.packageManager, showBadges, hideBadges, acted = {})
         val ports = AgentPorts(
             screen, NoEyes, data, start.owner, model, apps, NoRecentContacts, NoScreenshotConsent, log, AndroidAgentClock, start.goal, start.history,
-            RoutinesOnly(routines),
+            RoutinesOnly(space.routineWrites),
         )
-        return RoundSetup.Ready(ports, agentSettings, taskId, emptySet(), emptyFlow(), asksAfterReport = false, context = saved, pin = null) {}
+        return RoundSetup.Ready(ports, agentSettings, taskId, emptySet(), emptyFlow(), asksAfterReport = false, context = space.context, pin = null) {}
     }
 
     // The round's model for the conversation's choice (spec 22.2.6), whose provider names it in an error's sentence.
-    private suspend fun choose(start: RoundStart): RoundModels.Choice =
-        models.choose(start.options, start.model).also { choice -> if (choice is RoundModels.Choice.Model) provider = choice.port.model.providerName }
+    private suspend fun choose(start: RoundStart, space: CustomizationSpace): RoundModels.Choice =
+        models.choose(start.options, start.model, space.scriptedModel).also { choice -> if (choice is RoundModels.Choice.Model) provider = choice.port.model.providerName }
 
     override fun sentence(report: TaskReport): String = standIn?.sentence(report) ?: AgentTexts.sentence(report, provider)
 

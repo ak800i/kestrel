@@ -4,5 +4,12 @@
   "versionName": "1.0.58",
   "url": "https://f-droid.org/repo/ws.xsoh.etar_58.apk",
   "size": 8786698,
-  "sha256": "b5f3bb907fd8d6a1aa2689e34f2cf16bce0be8ae681cf78d02d10a3f82aeb77a"
+  "sha256": "b5f3bb907fd8d6a1aa2689e34f2cf16bce0be8ae681cf78d02d10a3f82aeb77a",
+  "permissions": [
+    "android.permission.READ_CALENDAR",
+    "android.permission.WRITE_CALENDAR",
+    "android.permission.READ_CONTACTS",
+    "android.permission.GET_ACCOUNTS",
+    "android.permission.POST_NOTIFICATIONS"
+  ]
 }

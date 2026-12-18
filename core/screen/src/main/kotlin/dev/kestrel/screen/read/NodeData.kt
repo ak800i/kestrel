@@ -44,6 +44,7 @@ interface NodeData {
      * range but none of these actions, so it is no slider.
      */
     val slider: Boolean
+    val hasRange: Boolean
     val actions: Set<ElementAction>
 
     /** The node's tooltip, the last of a label's sources (design D8 of sub-project 5). */

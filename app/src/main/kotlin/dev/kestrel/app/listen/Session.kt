@@ -56,6 +56,13 @@ internal interface Session {
     suspend fun close()
 }
 
+/** Optional content-free witness on the input that actually supplied the detector's frames. */
+internal interface MicrophoneSignals {
+    fun keyword()
+
+    fun speechStarted()
+}
+
 /** Where a session reports. */
 internal interface SessionListener {
     /**

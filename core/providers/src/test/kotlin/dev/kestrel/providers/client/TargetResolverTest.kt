@@ -211,6 +211,39 @@ class TargetResolverTest {
         assertEquals(ModelEntry("x", "x"), ModelEntries.entryFor(null, "x", emptyList()))
     }
 
+    // Plan 9A, decision 1: the prompt limit that the provider's list reports reaches the model's row, whether the catalog
+    // has a row for the model or only the list knows it; without one in the list, the row has none.
+    @Test
+    fun theListsPromptLimitReachesTheModelsRow() {
+        val copilot = catalog.provider("github-copilot")
+        val luna = DiscoveredModel("gpt-5.6-luna", "GPT-5.6 Luna", contextWindow = 400_000, promptLimit = 272_000)
+        assertTrue(copilot!!.models.any { it.id == "gpt-5.6-luna" })
+
+        assertEquals(272_000, ModelEntries.entryFor(copilot, "gpt-5.6-luna", listOf(luna)).promptLimit)
+        assertEquals(272_000, ModelEntries.entryFor(null, "gpt-5.6-luna", listOf(luna)).promptLimit)
+        assertEquals(null, ModelEntries.entryFor(copilot, "gpt-5.6-luna", listOf(luna.copy(promptLimit = null))).promptLimit)
+    }
+
+    // Plan 9A, decision 1: the limits that the provider's list reports for its endpoint win over the catalog's, which
+    // apply only when the list reports none, as for a list stored before Kestrel kept them.
+    @Test
+    fun theListsLimitsWinOverTheCatalogsAndTheCatalogsApplyWhenTheListReportsNone() {
+        val copilot = catalog.provider("github-copilot")!!
+        val row = copilot.models.first { it.id == "gpt-5.6-luna" }
+        val luna = DiscoveredModel("gpt-5.6-luna", "GPT-5.6 Luna", contextWindow = 400_000, maxTokens = 64_000, promptLimit = 272_000)
+        assertTrue(row.contextWindow != null && row.contextWindow != 400_000)
+        assertTrue(row.maxTokens != null && row.maxTokens != 64_000)
+
+        val reported = ModelEntries.entryFor(copilot, "gpt-5.6-luna", listOf(luna))
+        val unreported = ModelEntries.entryFor(copilot, "gpt-5.6-luna", listOf(luna.copy(contextWindow = null, maxTokens = null)))
+
+        assertEquals(400_000, reported.contextWindow)
+        assertEquals(64_000, reported.maxTokens)
+        assertEquals(row.contextWindow, unreported.contextWindow)
+        assertEquals(row.maxTokens, unreported.maxTokens)
+        assertEquals(row.contextWindow, ModelEntries.entryFor(copilot, "gpt-5.6-luna", emptyList()).contextWindow)
+    }
+
     @Test
     fun aProviderWithItsOwnTargetsResolvesThemItself() {
         val own = ModelTarget("github-copilot", RequestStyle.RESPONSES, "https://api.individual.githubcopilot.com".toHttpUrl(), ModelEntry("m", "m"), auth = NoAuth)

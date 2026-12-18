@@ -1,12 +1,14 @@
 package dev.kestrel.datatools
 
 import android.Manifest
+import android.provider.CalendarContract
 import android.provider.CallLog
-import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.commands.phone.Contact
 import dev.kestrel.commands.phone.PhoneEntry
 import dev.kestrel.datatools.calendar.CalendarTool
+import dev.kestrel.datatools.calendar.EventRow
+import dev.kestrel.datatools.calendar.ReminderRow
 import dev.kestrel.datatools.clock.ClockIntents
 import dev.kestrel.datatools.sms.SmsTool
 import org.junit.Assert.assertEquals
@@ -27,16 +29,23 @@ class DataLinesTest {
 
     private fun millis(text: String) = LocalDateTime.parse(text).atZone(belgrade).toInstant().toEpochMilli()
 
-    @Test
-    fun anEventLineHasKestrelsTimesAndItsTextsAsFields() {
-        val line = DataLines.event("Lunch", millis("2026-11-20T12:00"), millis("2026-11-20T13:30"), false, "Main Street 1", "Personal", belgrade)
+    private fun event(title: String?, begin: Long, end: Long, allDay: Boolean, location: String?, calendar: String?, account: String? = "me@example.com") =
+        EventRow(1, 1, calendar, account, title, begin, end, allDay, location)
 
-        assertEquals("event · 2026-11-20 12:00 to 13:30", line.fixed)
-        assertEquals(listOf("title" to "Lunch", "location" to "Main Street 1", "calendar" to "Personal"), line.fields.map { it.name to it.value })
+    @Test
+    fun anEventLineHasKestrelsTimesAndRemindersAndItsTextsAsFields() {
+        val lunch = event("Lunch", millis("2026-11-20T12:00"), millis("2026-11-20T13:30"), false, "Main Street 1", "Personal")
+        val line = DataLines.event(lunch, listOf(ReminderRow(1, 15, CalendarContract.Reminders.METHOD_ALERT)), belgrade)
+
+        assertEquals("event · 2026-11-20 12:00 to 13:30 · reminder: 15 min before, alert", line.fixed)
+        assertEquals(
+            listOf("title" to "Lunch", "location" to "Main Street 1", "calendar" to "Personal", "account" to "me@example.com"),
+            line.fields.map { it.name to it.value },
+        )
         // An all-day event is stored at midnight UTC, so its day is read in UTC; an empty location gives no field.
-        val allDay = DataLines.event("Holiday", 1_795_046_400_000L, 1_795_132_800_000L, true, "", "Personal", belgrade)
-        assertEquals("event · 2026-11-19 · all day", allDay.fixed)
-        assertEquals(listOf("title", "calendar"), allDay.fields.map { it.name })
+        val allDay = DataLines.event(event("Holiday", 1_795_046_400_000L, 1_795_132_800_000L, true, "", "Personal"), emptyList(), belgrade)
+        assertEquals("event · 2026-11-19 · all day · no reminder", allDay.fixed)
+        assertEquals(listOf("title", "calendar", "account"), allDay.fields.map { it.name })
     }
 
     @Test
@@ -58,18 +67,10 @@ class DataLinesTest {
         assertTrue(covers(millis("2026-11-20T00:00"), millis("2026-11-20T00:00"), false))
 
         // An all-day event shows every day that it covers, read in UTC also west of it.
-        assertEquals("event · 2026-11-19 to 2026-11-21 · all day", DataLines.event("Trip", utcMidnight("2026-11-19"), utcMidnight("2026-11-22"), true, null, null, newYork).fixed)
-        assertEquals("event · 2026-11-19 · all day", DataLines.event("Holiday", utcMidnight("2026-11-19"), utcMidnight("2026-11-20"), true, null, null, newYork).fixed)
-    }
-
-    @Test
-    fun listEventsSaysHowManyEventsMatchedWhenItListsOnlyTheFirst20() {
-        val lines = (1..25).map { DataLine("event $it", emptyList()) }
-
-        val result = CalendarTool.result(lines)
-
-        assertEquals(lines.take(20) + DataLine("Kestrel lists the first 20 of 25 events.", emptyList()), result.lines)
-        assertEquals(lines.take(20), CalendarTool.result(lines.take(20)).lines)
+        val trip = event("Trip", utcMidnight("2026-11-19"), utcMidnight("2026-11-22"), true, null, null)
+        assertEquals("event · 2026-11-19 to 2026-11-21 · all day · no reminder", DataLines.event(trip, emptyList(), newYork).fixed)
+        val holiday = event("Holiday", utcMidnight("2026-11-19"), utcMidnight("2026-11-20"), true, null, null)
+        assertEquals("event · 2026-11-19 · all day · no reminder", DataLines.event(holiday, emptyList(), newYork).fixed)
     }
 
     @Test

@@ -55,7 +55,7 @@ enum class TaskScope(val wire: String) {
             Tools.FIND_MEDIA to MEDIA, Tools.SHARE_MEDIA to MEDIA, Tools.MEDIA_CONTROL to MEDIA,
             Tools.GET_LOCATION to LOCATION,
             Tools.LIST_NOTIFICATIONS to NOTIFICATIONS,
-            Tools.SET_ALARM to ALARMS, Tools.SET_TIMER to ALARMS,
+            Tools.SET_ALARM to ALARMS, Tools.SET_TIMER to ALARMS, Tools.LIST_ALARMS to ALARMS,
             Tools.NAVIGATE to NAVIGATION,
             Tools.OPEN_SETTINGS to SETTINGS,
             Tools.OPEN_URL to WEB,

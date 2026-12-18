@@ -307,6 +307,7 @@ Describe 'A host that runs no device' {
             'hook.ps1' = @('-Serial', 'emulator-5560', 'state')
             'install.ps1' = @('-Serial', 'emulator-5560')
             'push-models.ps1' = @('-Serial', 'emulator-5560')
+            'screen.ps1' = @('-Serial', 'emulator-5560', '-Folder', 'screens')
             'start-emulator.ps1' = @('-Avd', 'kestrel-api37b')
             'stop-emulator.ps1' = @('-Serial', 'emulator-5560')
         }

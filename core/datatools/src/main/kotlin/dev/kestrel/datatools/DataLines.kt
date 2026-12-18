@@ -1,8 +1,11 @@
 package dev.kestrel.datatools
 
+import android.provider.CalendarContract
 import android.provider.CallLog
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
+import dev.kestrel.datatools.calendar.EventRow
+import dev.kestrel.datatools.calendar.ReminderRow
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -27,20 +30,40 @@ object DataLines {
     fun time(millis: Long, zone: ZoneId): String = TIME.format(Instant.ofEpochMilli(millis).atZone(zone))
 
     /**
-     * "event · 2026-11-20 12:00 to 13:30", or "event · 2026-11-19 · all day" for an event that Android stores in UTC, and
-     * "event · 2026-11-19 to 2026-11-21 · all day" for one that covers several days.
+     * "event · 2026-11-20 12:00 to 13:30 · reminder: 10 min before, alert", or "event · 2026-11-19 · all day · no reminder"
+     * for an event that Android stores in UTC, and "event · 2026-11-19 to 2026-11-21 · all day" for one that covers several
+     * days; the title, the place, the calendar and its account are fields. [reminders] are the event's own, in any order:
+     * Kestrel's words of minutes and method (spec 11.5, plan 9A).
      */
-    fun event(title: String?, begin: Long, end: Long, allDay: Boolean, location: String?, calendar: String?, zone: ZoneId): DataLine {
-        val fixed = if (allDay) {
-            val days = allDayDates(begin, end)
+    fun event(row: EventRow, reminders: List<ReminderRow>, zone: ZoneId): DataLine {
+        val time = if (row.allDay) {
+            val days = allDayDates(row.begin, row.end)
             val shown = if (days.endInclusive == days.start) DAY.format(days.start) else "${DAY.format(days.start)} to ${DAY.format(days.endInclusive)}"
-            "event · $shown · all day"
+            "$shown · all day"
         } else {
-            val from = Instant.ofEpochMilli(begin).atZone(zone)
-            val to = Instant.ofEpochMilli(end).atZone(zone)
-            "event · ${TIME.format(from)} to ${if (to.toLocalDate() == from.toLocalDate()) CLOCK.format(to) else TIME.format(to)}"
+            val from = Instant.ofEpochMilli(row.begin).atZone(zone)
+            val to = Instant.ofEpochMilli(row.end).atZone(zone)
+            "${TIME.format(from)} to ${if (to.toLocalDate() == from.toLocalDate()) CLOCK.format(to) else TIME.format(to)}"
         }
-        return DataLine(fixed, listOfNotNull(field("title", title), field("location", location), field("calendar", calendar)))
+        val fields = listOfNotNull(field("title", row.title), field("location", row.location), field("calendar", row.calendar), field("account", row.account))
+        return DataLine("event · $time · ${reminders(reminders)}", fields)
+    }
+
+    /** "reminder: 10 min before, alert", "reminders: …; …" from the soonest, or "no reminder". */
+    fun reminders(reminders: List<ReminderRow>): String {
+        if (reminders.isEmpty()) return "no reminder"
+        val each = reminders.sortedWith(compareBy({ it.minutes }, { it.method })).joinToString("; ") { reminder ->
+            val time = if (reminder.minutes < 0) "default time" else "${reminder.minutes} min before"
+            "$time, ${reminderMethod(reminder.method)}"
+        }
+        return "${if (reminders.size == 1) "reminder" else "reminders"}: $each"
+    }
+
+    /** A reminder's method as the spec names it: an alert, an e-mail or another method (spec 11.5). */
+    fun reminderMethod(method: Int): String = when (method) {
+        CalendarContract.Reminders.METHOD_ALERT -> "alert"
+        CalendarContract.Reminders.METHOD_EMAIL -> "e-mail"
+        else -> "another method"
     }
 
     /**

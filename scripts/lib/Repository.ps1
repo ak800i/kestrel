@@ -28,6 +28,19 @@ function Get-RepositoryRoot {
     $tree.FullName
 }
 
+# The folder of the controller's locks (process rule 9): .superpowers\sdd of the repository's main worktree, which every
+# worktree shares, so that a script in any worktree sees the locks that the controller and the other tasks take there
+# (Enter-AvdLock in scripts\lib\Session.ps1). It is the one place that names that folder. git's common folder, the .git of
+# the main worktree, names the main worktree from any linked one. Throws when git cannot name it.
+function Get-LockFolder {
+    $root = Get-RepositoryRoot
+    $common = & git -C $root rev-parse --path-format=absolute --git-common-dir
+    if ($LASTEXITCODE -ne 0 -or -not $common) { throw "git cannot name the common folder of the repository $root, so the main worktree's lock folder is unknown." }
+    $commonFolder = [IO.DirectoryInfo]::new([IO.Path]::GetFullPath("$common".Trim()))
+    if ($commonFolder.Name -cne '.git') { throw "git's common folder $($commonFolder.FullName) of $root is not the .git of a main worktree." }
+    Join-Path $commonFolder.Parent.FullName '.superpowers\sdd'
+}
+
 # Runs the repository's Gradle wrapper with $GradleConsoleArgument and the arguments, in the repository's root folder, so
 # that Gradle builds this repository's project. It is the scripts' one way to Gradle (scripts\gradle.ps1, connected-test.ps1
 # and install.ps1 run Gradle only through it), so it is also where a caller's own --console option is refused, before

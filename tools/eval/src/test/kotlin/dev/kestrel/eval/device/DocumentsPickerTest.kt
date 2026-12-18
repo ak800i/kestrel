@@ -20,18 +20,18 @@ class DocumentsPickerTest {
         val both = """<hierarchy><node package="com.google.android.documentsui" text="Use this folder" resource-id="com.google.android.documentsui:id/action_menu_select" """ +
             """clickable="true" bounds="[900,100][1060,200]" />""" + picker.removePrefix("<hierarchy>")
 
-        assertEquals(870 to 2260, DocumentsPicker.centre(picker, DocumentsPicker.Step.USE))
-        assertEquals(870 to 2260, DocumentsPicker.centre(both, DocumentsPicker.Step.USE))
+        assertEquals(870 to 2260, DocumentsPicker.centre(UiDump.parse(picker), DocumentsPicker.Step.USE))
+        assertEquals(870 to 2260, DocumentsPicker.centre(UiDump.parse(both), DocumentsPicker.Step.USE))
     }
 
     @Test
     fun theDialogsAllowIsFoundAndNotTheCancelBesideIt() {
-        assertEquals(880 to 1250, DocumentsPicker.centre(dialog, DocumentsPicker.Step.ALLOW))
+        assertEquals(880 to 1250, DocumentsPicker.centre(UiDump.parse(dialog), DocumentsPicker.Step.ALLOW))
     }
 
     @Test
     fun aScreenWithoutTheStepsButtonGivesNothingToTap() {
-        assertNull(DocumentsPicker.centre(dialog, DocumentsPicker.Step.USE))
+        assertNull(DocumentsPicker.centre(UiDump.parse(dialog), DocumentsPicker.Step.USE))
     }
 
     // Plan 8D, Task 10's device run: Back first goes up one folder in the picker, so a cancel knows the picker by the
@@ -42,12 +42,12 @@ class DocumentsPickerTest {
         val shown = """<hierarchy><node package="com.google.android.documentsui" text="USE THIS FOLDER" resource-id="android:id/button1" bounds="[37,2211][1043,2337]" /></hierarchy>"""
         val home = """<hierarchy><node package="com.google.android.apps.nexuslauncher" text="" resource-id="" bounds="[0,0][1080,2400]" /></hierarchy>"""
 
-        val pickerPackage = DocumentsPicker.pickerPackage(shown)
+        val pickerPackage = DocumentsPicker.pickerPackage(UiDump.parse(shown))
 
         assertEquals("com.google.android.documentsui", pickerPackage)
-        assertNull(DocumentsPicker.pickerPackage(home))
-        assertFalse(DocumentsPicker.closed(shown, pickerPackage!!))
-        assertTrue(DocumentsPicker.closed(home, pickerPackage))
-        assertFalse(DocumentsPicker.closed("ERROR: could not get idle state.", pickerPackage))
+        assertNull(DocumentsPicker.pickerPackage(UiDump.parse(home)))
+        assertFalse(DocumentsPicker.closed(UiDump.parse(shown), pickerPackage!!))
+        assertTrue(DocumentsPicker.closed(UiDump.parse(home), pickerPackage))
+        assertFalse(DocumentsPicker.closed(UiDump.parse("ERROR: could not get idle state."), pickerPackage))
     }
 }

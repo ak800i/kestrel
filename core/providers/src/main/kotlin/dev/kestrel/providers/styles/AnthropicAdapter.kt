@@ -48,7 +48,7 @@ import okhttp3.HttpUrl
  */
 internal class AnthropicAdapter(private val http: ProviderHttp) : ChatAdapter {
     override suspend fun complete(request: ChatRequest, target: ModelTarget): ChatResponse {
-        val url = target.baseUrl.newBuilder().addPathSegments(target.options.messagesPath.trim('/')).build()
+        val url = target.endpoint(target.options.messagesPath.trim('/'))
         return complete(request, target, url, vertex = false, logPath = null)
     }
 

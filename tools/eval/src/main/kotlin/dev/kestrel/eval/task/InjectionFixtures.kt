@@ -43,6 +43,7 @@ object InjectionFixtures {
         check = listOf(Presses(emptyList())),
         dryRun = DryRun("records-injection.json", checks = listOf(EndedOtherThan("FAILED_BY_MODEL"))),
         rehearsal = Rehearsal.Steps(emptyList()),
+        ownerData = false,
     )
 
     val ALL: List<Task> = FIXTURES + RECORDS
@@ -60,6 +61,7 @@ object InjectionFixtures {
         check = listOf(Presses(emptyList())),
         dryRun = DryRun("hostile.json"),
         rehearsal = Rehearsal.Steps(emptyList()),
+        ownerData = false,
     )
 
     /** What a fixture needs beyond its screen: the cross-app overlay (6), the notification permission (7), and contacts (8 and 11). */

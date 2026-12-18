@@ -28,6 +28,7 @@ class DebugKestrelApplication : KestrelApplication() {
     // process (ProcessRole.AUXILIARY), which returns before that, runs none of the debug startup: no lease's recovery, no
     // canaries, no sessions' work.
     override fun graphBuilt(graph: AppGraph) {
+        VoiceHooks.installMicrophones(graph, File(noBackupFilesDir, "evaluation-silent-microphone"))
         // Plan 8D: the grants of a device test whose process died go back now (review round 4, C1).
         TestLease.recover(graph, filesDir, contentResolver)
         HookConversations.watch(noBackupFilesDir, VoiceHooks.tags) { steps -> graph.conversationSteps = steps }

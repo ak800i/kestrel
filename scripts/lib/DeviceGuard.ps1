@@ -294,6 +294,84 @@ function Limit-ConnectedTests([string[]]$Arguments, [string]$Role, [string]$AvdN
     @($Arguments) + "$ConnectedTestClassArgument$($allowed -join ',')"
 }
 
+# The device test classes of :app that need some of Kestrel's runtime permissions off, each with those permissions. A test
+# cannot take back one of Kestrel's permissions without ending Kestrel's process, and other classes of :app grant them and
+# leave them granted (AgentEndToEndTest's share case and the "Allow all" of PermissionFlowTest the photos, AgentLocationTest
+# and GpsLocationTest location), so these classes run first, with the permissions taken back, and skip themselves
+# otherwise (plan 5B's Task 19; plan 9A). This is the one list of them, for scripts\connected-test.ps1 and so for the hosted
+# clean gate, which runs them through it.
+$NoGrantDeviceTests = [ordered]@{
+    'dev.kestrel.app.agent.PermissionFlowTest' = @('READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_VISUAL_USER_SELECTED' | ForEach-Object { "android.permission.$_" })
+    'dev.kestrel.app.agent.GpsLocationTest' = @('android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_COARSE_LOCATION')
+}
+# The connected test task of :app, whose classes $NoGrantDeviceTests names.
+$AppConnectedTestTask = ':app:connectedDebugAndroidTest'
+
+# Splits $Arguments, the Gradle arguments of a run of scripts\connected-test.ps1, into the Gradle runs that it makes, in
+# their order: each an object with its Arguments and the permissions that must be Off while it runs. When the run of :app
+# holds classes of $NoGrantDeviceTests among others, they run first, alone, on :app only, with the caller's other
+# arguments and their permissions off; then the caller's run without them, which a list of classes (class=) leaves out and
+# a package (package=) or all of :app leaves out by notClass, added to the caller's. A run with no such class, or only
+# such classes, stays one run, with the permissions of those that it holds off.
+function Get-ConnectedTestGroups([string[]]$Arguments) {
+    $runner = '-Pandroid.testInstrumentationRunnerArguments.'
+    $values = @{}
+    foreach ($argument in $Arguments) {
+        if ($argument -cmatch "^$([regex]::Escape($runner))(class|package|notClass|notPackage)=(.*)$") { $values[$Matches[1]] = @($Matches[2] -split ',' | Where-Object { $_ }) }
+    }
+    $within = { param([string]$Class, [string[]]$Packages) @($Packages | Where-Object { $Class.StartsWith("$_.", [StringComparison]::Ordinal) }).Count -gt 0 }
+    $chosen = [ordered]@{}
+    if ($Arguments -ccontains $AppConnectedTestTask) {
+        foreach ($class in $NoGrantDeviceTests.Keys) {
+            if (@($values['notClass']) -ccontains $class -or (& $within $class $values['notPackage'])) { continue }
+            if ($values.ContainsKey('class')) {
+                $items = @($values['class'] | Where-Object { $_ -ceq $class -or $_.StartsWith("$class#", [StringComparison]::Ordinal) })
+                if ($items) { $chosen[$class] = $items }
+            } elseif (-not $values.ContainsKey('package') -or (& $within $class $values['package'])) {
+                $chosen[$class] = @($class)
+            }
+        }
+    }
+    $off = @(foreach ($class in $chosen.Keys) { $NoGrantDeviceTests[$class] })
+    $items = @($chosen.Values | ForEach-Object { $_ })
+    $listed = $values.ContainsKey('class')
+    $rest = @($values['class'] | Where-Object { $_ -and $items -cnotcontains $_ })
+    if (-not $chosen.Count -or ($listed -and -not $rest.Count)) { return [pscustomobject]@{ Arguments = $Arguments; Off = $off } }
+    $selection = "^$([regex]::Escape($runner))(class|package|notClass|notPackage)="
+    $first = @($Arguments | Where-Object { $_ -cnotmatch $selection -and ($_ -ceq $AppConnectedTestTask -or $_ -like '-*' -or (Get-GradleTaskKind $_) -ne 'ConnectedTest') }) +
+        "${runner}class=$($items -join ',')"
+    $second = if ($listed) {
+        @($Arguments | ForEach-Object { if ($_ -cmatch "^$([regex]::Escape($runner))class=") { "${runner}class=$($rest -join ',')" } else { $_ } })
+    } else {
+        $notClass = "${runner}notClass=$(@(@($values['notClass']) + @($chosen.Keys) | Where-Object { $_ }) -join ',')"
+        @($Arguments | Where-Object { $_ -cnotmatch "^$([regex]::Escape($runner))notClass=" }) + $notClass
+    }
+    [pscustomobject]@{ Arguments = $first; Off = $off }
+    [pscustomobject]@{ Arguments = $second; Off = @() }
+}
+# Kestrel's states of $Permissions on the device, as Get-PermissionStates reads them.
+function Read-KestrelPermissionStates([string]$Serial, [string[]]$Permissions) {
+    Get-PermissionStates -Dump @(Invoke-SettingsCommand -Serial $Serial -Command 'dumpsys package dev.kestrel') -Permissions $Permissions
+}
+
+# Takes back those of $Permissions that Kestrel holds on the device. Each revoke ends Kestrel's process.
+function Revoke-KestrelPermissions([string]$Serial, [string[]]$Permissions) {
+    if (-not $Permissions) { return }
+    $states = Read-KestrelPermissionStates -Serial $Serial -Permissions $Permissions
+    foreach ($permission in $Permissions) {
+        if ($states[$permission].Granted) { Invoke-SettingsCommand -Serial $Serial -Command "pm revoke dev.kestrel $permission" | Out-Null }
+    }
+}
+
+# Puts Kestrel's permissions on the device back to $Before, the states of Read-KestrelPermissionStates, and returns whether
+# they are as before then; a revoke ends Kestrel's process.
+function Restore-KestrelPermissions([string]$Serial, $Before) {
+    $permissions = @($Before.Keys)
+    foreach ($command in @(Get-PermissionRestoreCommands -Package dev.kestrel -Before $Before -Now (Read-KestrelPermissionStates -Serial $Serial -Permissions $permissions))) {
+        Invoke-SettingsCommand -Serial $Serial -Command $command | Out-Null
+    }
+    @(Get-PermissionRestoreCommands -Package dev.kestrel -Before $Before -Now (Read-KestrelPermissionStates -Serial $Serial -Permissions $permissions)).Count -eq 0
+}
 # The packages on the device ----------------------------------------------------------------------------------------
 
 # The packages that Gradle installs for connected tests besides Kestrel (dev.kestrel), which matches none of them: the

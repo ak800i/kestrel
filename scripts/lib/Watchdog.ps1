@@ -104,6 +104,7 @@ function Get-ShortDeviceScripts {
         'hook.ps1' = 'one hook call'
         'install.ps1' = 'one build and install'
         'push-models.ps1' = 'one copy of the models'
+        'screen.ps1' = 'one read of the screen, each of its two adb calls bound by $DeviceScreenSeconds'
         'start-emulator.ps1' = 'one start of the emulator, which waits at most 15 minutes for the lock of the emulator starts and 5 for its boot'
         'stop-emulator.ps1' = 'one close of the emulator'
     }

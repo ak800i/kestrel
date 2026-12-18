@@ -74,6 +74,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
+. "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 . "$PSScriptRoot\lib\Oracle.ps1"
 . "$PSScriptRoot\lib\Corpus.ps1"
@@ -298,8 +299,9 @@ $config = if ($DryRun) {
     Get-AgentConfig $pinConfig
 }
 if ($pinConfig) { Send-TestPin -ConfigPath $pinConfig -CheckOnly }
-# kestrel-api37's lock (Enter-AvdLock in scripts\lib\Session.ps1), in the main worktree's .superpowers\sdd.
-$lockFolder = Join-Path $PSScriptRoot '..\.superpowers\sdd'
+# kestrel-api37's lock (Enter-AvdLock in scripts\lib\Session.ps1), in the main worktree's .superpowers\sdd (Get-LockFolder);
+# a dry run runs inside the controller's lock and never touches it.
+$lockFolder = if ($DryRun) { $null } else { Get-LockFolder }
 $lockAvd = (Get-OwnerAvd).Name
 $lockTaken = $false
 # "Stay awake" of each device as it was before the sitting changed it.

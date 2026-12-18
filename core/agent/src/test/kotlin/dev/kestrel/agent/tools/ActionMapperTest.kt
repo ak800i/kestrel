@@ -4,10 +4,13 @@ import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.TestTree
+import dev.kestrel.agent.port.CalendarFilter
+import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.Expect
+import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
@@ -130,16 +133,16 @@ class ActionMapperTest {
     @Test
     fun dataToolsRunOnThePortWithTheirDays() = runTest {
         val port = RecordingData()
-        val today = LocalDate.of(2026, 11, 20)
+        val now = LocalDate.of(2026, 11, 20).atTime(12, 0)
 
-        ActionMapper.runData(AgentCall.FindMedia("yesterday", null, MediaKinds.PHOTOS), port, today)
-        ActionMapper.runData(AgentCall.ShareMedia("telegram", listOf("m1", "m2")), port, today, sharePackage = "org.telegram.messenger")
-        ActionMapper.runData(AgentCall.CreateEvent("Dentist", "2026-11-21T10:00", null, null), port, today)
-        val refused = ActionMapper.runData(AgentCall.ShareMedia("unknown", listOf("m1")), port, today)
+        ActionMapper.runData(AgentCall.FindMedia("yesterday", null, MediaKinds.PHOTOS), port, now, shown)
+        ActionMapper.runData(AgentCall.ShareMedia("telegram", listOf("m1", "m2")), port, now, shown, sharePackage = "org.telegram.messenger")
+        ActionMapper.runData(AgentCall.CreateEvent("Dentist", "2026-11-21T10:00", null, null), port, now, shown)
+        val refused = ActionMapper.runData(AgentCall.ShareMedia("unknown", listOf("m1")), port, now, shown)
 
         assertEquals(listOf("findMedia 2026-11-19 2026-11-19 PHOTOS", "shareMedia org.telegram.messenger 2", "createEvent 2026-11-21T10:00"), port.calls)
         assertEquals(DataResult.Failed("Kestrel can't share with that app."), refused)
-        assertNull(ActionMapper.runData(AgentCall.Say("Hi"), port, today))
+        assertNull(ActionMapper.runData(AgentCall.Say("Hi"), port, now, shown))
         val share = ActionMapper.proposal(AgentCall.ShareMedia("telegram", listOf("m1")), table, "Gallery", "org.telegram.messenger", "Telegram")
         assertEquals(listOf(ActionKind.SHARE_MEDIA, "org.telegram.messenger", "Telegram"), listOf(share.kind, share.receivingPackage, share.receivingAppLabel))
         assertEquals(ActionKind.READ_DATA, ActionMapper.proposal(AgentCall.ListSms(null, 5), table, "Chat").kind)
@@ -155,17 +158,20 @@ class ActionMapperTest {
     @Test
     fun theContactToolsRunThroughThePortAndADeleteNeedsTheContactsHandle() = kotlinx.coroutines.test.runTest {
         val data = RecordingData()
-        val today = LocalDate.of(2026, 11, 24)
+        val now = LocalDate.of(2026, 11, 24).atTime(12, 0)
 
-        ActionMapper.runData(AgentCall.AddContact("Maple Heron", "+1 202 555 0160"), data, today)
-        ActionMapper.runData(AgentCall.DeleteContact(1), data, today, contactRef = "41")
-        val missing = ActionMapper.runData(AgentCall.DeleteContact(1), data, today)
+        ActionMapper.runData(AgentCall.AddContact("Maple Heron", "+1 202 555 0160"), data, now, shown)
+        ActionMapper.runData(AgentCall.DeleteContact(1), data, now, shown, contactRef = "41")
+        val missing = ActionMapper.runData(AgentCall.DeleteContact(1), data, now, shown)
 
         assertEquals(listOf("addContact", "deleteContact 41"), data.calls)
         assertEquals(dev.kestrel.agent.port.DataResult.Failed("Call find_contact first."), missing)
         assertEquals(dev.kestrel.safety.ActionKind.DELETE_CONTACT, ActionMapper.proposal(AgentCall.DeleteContact(1), table, "Chat").kind)
         assertEquals("+1 202 555 0160", ActionMapper.proposal(AgentCall.AddContact("Maple Heron", "+1 202 555 0160"), table, "Chat").contactNumber)
     }
+
+    // A result line's values as they are, as a request without secrets shows them.
+    private val shown: (DataLine) -> List<String> = { line -> line.fields.map { it.value } }
 
     /** Records each call; answers every tool with an empty result. */
     private class RecordingData : DataPort {
@@ -175,9 +181,10 @@ class ActionMapperTest {
         override suspend fun findContact(name: String) = ok.also { calls += "findContact" }
         override suspend fun findMedia(from: LocalDate, until: LocalDate, kinds: MediaKinds) = ok.also { calls += "findMedia $from $until $kinds" }
         override suspend fun shareMedia(packageName: String, items: List<String>) = ok.also { calls += "shareMedia $packageName ${items.size}" }
-        override suspend fun listEvents(from: LocalDate, to: LocalDate) = ok.also { calls += "listEvents" }
+        override suspend fun listEvents(from: LocalDate, to: LocalDate, calendars: CalendarFilter?, page: Int) = ok.also { calls += "listEvents" }
         override suspend fun createEvent(title: String, start: LocalDateTime, end: LocalDateTime?, location: String?) = ok.also { calls += "createEvent $start" }
-        override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>) = ok.also { calls += "setAlarm" }
+        override suspend fun setAlarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>, showClock: Boolean) = ok.also { calls += "setAlarm" }
+        override fun showAlarms() = IntentSpec("android.intent.action.SHOW_ALARMS")
         override suspend fun setTimer(seconds: Int, label: String?) = ok.also { calls += "setTimer" }
         override suspend fun listNotifications() = ok.also { calls += "listNotifications" }
         override suspend fun listSms(from: String?, limit: Int) = ok.also { calls += "listSms" }

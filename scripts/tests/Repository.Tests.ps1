@@ -189,3 +189,32 @@ Describe 'The database version' {
         Get-CommitDatabaseVersion -Commit ('b' * 40) | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Get-LockFolder' {
+    It 'names .superpowers\sdd of the main worktree, from the main worktree, a linked worktree and its clean host bundle' {
+        $main = Join-Path $TestDrive 'main checkout'
+        $linked = Join-Path $TestDrive 'linked checkout'
+        New-Item -ItemType Directory -Path $main | Out-Null
+        $ErrorActionPreference = 'Continue'
+        & git -C $main init --quiet
+        & git -C $main -c user.name=Test -c user.email=test@example.org -c commit.gpgsign=false commit --quiet --allow-empty -m start
+        & git -C $main worktree add --quiet --detach $linked 2>&1 | Out-Null
+        $LASTEXITCODE | Should -Be 0
+        $ErrorActionPreference = 'Stop'
+        $expected = Join-Path $main '.superpowers\sdd'
+        foreach ($copy in $main, $linked, (Join-Path $linked 'build/clean-host')) {
+            Copy-ScriptLibrary -Root $copy -Library 'Repository.ps1'
+            . (Join-Path $copy 'scripts/lib/Repository.ps1')
+            Get-LockFolder | Should -BeExactly $expected -Because "the library in $copy"
+        }
+    }
+
+    It 'is the only way the scripts build the path of the lock folder' {
+        $scripts = Join-Path $PSScriptRoot '..'
+        $joins = @(Get-ChildItem -LiteralPath $scripts -Recurse -Filter '*.ps1' -File |
+                Where-Object { -not $_.FullName.StartsWith($PSScriptRoot + [IO.Path]::DirectorySeparatorChar) } |
+                Select-String -Pattern "^(?!\s*#).*Join-Path\b.*\.superpowers" |
+                Where-Object { -not ($_.Filename -ceq 'Repository.ps1' -and $_.Line -match '^\s*Join-Path \$commonFolder\.Parent\.FullName ''\.superpowers\\sdd''$') })
+        $joins | ForEach-Object { "$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" } | Should -BeNullOrEmpty
+    }
+}

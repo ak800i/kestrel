@@ -30,6 +30,7 @@ import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.OwnerBusy
 import dev.kestrel.eval.run.Stopping
+import dev.kestrel.eval.task.Catalogue
 
 /**
  * The command line of :tools:eval (design D2 of sub-project 6) and its exit codes: 0 when every run passed or was skipped
@@ -119,7 +120,8 @@ class Cli(private val environment: Environment) {
      * before the judgement, as the main spec's 16.5 and 16.6 say; another fixture's part only with `--compare` and after
      * the call's final judgement passed, so that it holds no regression, from the series' first 3 runs per task, with the
      * datamarking that its runs used (plan 8I, change 10, m5). With `--resume`, the part is of the whole folder, and only
-     * once each of its tasks' runs has a line.
+     * once each of its tasks' runs has a line. A multi-turn series of fewer than every multi-turn task, as `--tasks` runs
+     * it, records only its tasks' entries in the existing part ([Baseline.recordsEntries]; plan 9A, Task 1).
      */
     internal fun suite(command: Command.Suite, keep: (LineWriter) -> Unit): Int {
         val budget = command.creditBudget?.let(::CreditBudget)
@@ -127,7 +129,9 @@ class Cli(private val environment: Environment) {
         var code = series.execute(command.device, keep)
         val report = series.report ?: return code
         val ofNone = report.customizations == EvaluationSession.NONE
-        if (command.recordBaseline && ofNone) recordPart(series, report, report.datamarking)
+        val every = Catalogue.multiTurn(series.device!!, report.live).map { it.name }
+        val entries = Baseline.recordsEntries(report.multiTurn, report.tasks.map { it.task }, every)
+        if (command.recordBaseline && ofNone) recordPart(series, report, report.datamarking, entries)
         val folder = series.folder
         if (command.compare && folder != null) {
             // Plan 8I, Task 5 review: a fixture's part records the state that the series' runs used, which must be known
@@ -142,7 +146,7 @@ class Cli(private val environment: Environment) {
             code = maxOf(code, judged)
             if (command.recordBaseline && !ofNone) {
                 if (judged == EXIT_PASSED) {
-                    recordPart(series, report, marking)
+                    recordPart(series, report, marking, entries)
                 } else {
                     environment.out.println("eval\\baseline.json was not changed: the series of ${report.customizations} did not pass its judgement, and its part holds no regression.")
                 }
@@ -151,18 +155,29 @@ class Cli(private val environment: Environment) {
         return code
     }
 
-    /** Writes [report]'s part with [datamarking] into `eval\baseline.json`, once the series has a line for each of its runs. */
-    private fun recordPart(series: SeriesCommand, report: Report, datamarking: Boolean?) {
+    /**
+     * Writes [report]'s part with [datamarking] into `eval\baseline.json`, once the series has a line for each of its runs;
+     * with [entries], only its tasks' entries in the existing part ([Baseline.recordsEntries]; plan 9A, Task 1).
+     */
+    private fun recordPart(series: SeriesCommand, report: Report, datamarking: Boolean?, entries: Boolean) {
         val file = environment.root.resolve("eval").resolve("baseline.json")
         if (series.incomplete.isNotEmpty()) {
             throw Refusal("eval\\baseline.json was not changed: ${series.incomplete.joinToString()} still have runs without a line in ${series.folder}; resume it again.")
         }
         Baseline.problem(report)?.let { throw Refusal("eval\\baseline.json was not changed: $it. The suite's results are still in ${series.folder}.") }
         val part = Baseline.part(report, datamarking)
-        Baseline.read(file).with(report.device, part, report.multiTurn).write(file)
+        val baseline = Baseline.read(file)
         val name = if (report.multiTurn) "multi-turn part" else "part"
         val of = if (part.customizations == EvaluationSession.NONE) "" else " with the customizations ${part.customizations}"
-        environment.out.println("eval\\baseline.json now holds the $name of ${report.device}$of, commit ${report.commit}, model ${report.model}.")
+        val what = if (entries) {
+            baseline.tasksProblem(report.device, part, report.multiTurn)?.let { throw Refusal("eval\\baseline.json was not changed: $it. The series' results are still in ${series.folder}.") }
+            baseline.withTasks(report.device, part, report.multiTurn).write(file)
+            "the entries of ${part.tasks.keys.joinToString(",")} in the $name"
+        } else {
+            baseline.with(report.device, part, report.multiTurn).write(file)
+            "the $name"
+        }
+        environment.out.println("eval\\baseline.json now holds $what of ${report.device}$of, commit ${report.commit}, model ${report.model}.")
         report.egress?.takeIf { !it.passed }?.let {
             environment.out.println("The egress check of the recorded runs failed (connections=${it.connections} failures=${it.failures} unknown=${it.unknown}); see egress.txt in ${series.folder}.")
         }

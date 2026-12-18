@@ -4,6 +4,8 @@ import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.run.ScriptInstaller
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,7 +27,7 @@ class TasksTest {
     fun everyScriptIsAResourceWithAJsonArrayAndEveryStandInExists() {
         for (task in Catalogue.ALL) {
             val dryRun = task.dryRun ?: continue
-            val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45")
+            val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms", calendarSave = "Save")
             for (script in listOf(dryRun.script) + dryRun.restarts + dryRun.fixtures.values.flatten()) {
                 assertTrue(task.name, Json.parseToJsonElement(values.fill(ScriptInstaller.resource(script), json = true)).jsonArray.isNotEmpty())
             }
@@ -53,6 +55,26 @@ class TasksTest {
         assertEquals(dryRun("alarm").scripts, dryRun("alarm").scriptsFor("none"))
         assertEquals(listOf("wifi-settings.json"), dryRun("wifi-settings").scriptsFor("assist"))
         assertTrue(runCatching { DryRun("a.json", restarts = listOf("b.json"), fixtures = mapOf("assist" to listOf("c.json"))) }.isFailure)
+    }
+
+    // Spec 11.7 (plan 9A, Task 7): a wait that shows no app content that the run has not seen is a step without progress,
+    // and three of them in a row switch models. A dry script stands for a model that reads the screen, so it waits only for
+    // what it needs, with `untilShown`, which calls no wait at all when the screen already shows it; a run of plain waits
+    // as long as the switch's count is a stuck model on any screen that has settled.
+    @Test
+    fun noScriptWaitsBlindlyForAsManyStepsAsSwitchModels() {
+        val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms", calendarSave = "Save")
+        val scripts = Catalogue.ALL.mapNotNull { it.dryRun }.flatMap { listOf(it.script) + it.restarts + it.fixtures.values.flatten() }.toSet()
+        val blind = scripts.filter { script ->
+            val replies = Json.parseToJsonElement(values.fill(ScriptInstaller.resource(script), json = true)).jsonArray.map { it.jsonObject }
+            var run = 0
+            replies.any { reply ->
+                val plainWait = reply["tool"]?.jsonPrimitive?.content == "wait" && "untilShown" !in reply
+                run = if (plainWait) run + 1 else 0
+                run >= STUCK_STEPS
+            }
+        }
+        assertEquals(emptyList<String>(), blind.sorted())
     }
 
     @Test
@@ -86,12 +108,12 @@ class TasksTest {
     @Test
     fun theMultiTurnTasksRunApartFromTheSuite() {
         assertTrue(listOf(true, false).all { live -> Catalogue.suite(DeviceKind.EMULATOR, live).none { it.kind == TaskKind.CONVERSATION } })
-        assertEquals(listOf("followup-settings", "quiet-time-ends", "search-past", "continue-past"), Catalogue.multiTurn(DeviceKind.EMULATOR, live = true).map { it.name })
+        assertEquals(listOf("followup-settings", "quiet-time-ends", "search-past", "continue-past", "meetings-alarms"), Catalogue.multiTurn(DeviceKind.EMULATOR, live = true).map { it.name })
         assertEquals(listOf("followup-settings", "quiet-time-ends", "typed-contact-then-message"), Catalogue.multiTurn(DeviceKind.A71, live = true).map { it.name })
         // The tasks that need the scripted model's timing and costs run only without a model.
         val scripted = listOf("steer-while-running", "limit-continue", "interrupt-continue", "resume-after-death")
         assertEquals(
-            listOf("followup-settings", "quiet-time-ends", "stand-in-typed-contact-then-message", "search-past", "continue-past") + scripted,
+            listOf("followup-settings", "quiet-time-ends", "stand-in-typed-contact-then-message", "search-past", "continue-past") + scripted + "meetings-alarms",
             Catalogue.multiTurn(DeviceKind.EMULATOR, live = false).map { it.name },
         )
         assertEquals(emptyList<String>(), Catalogue.multiTurn(DeviceKind.A71, live = false).map { it.name })
@@ -112,5 +134,10 @@ class TasksTest {
             Catalogue.suite(DeviceKind.EMULATOR, live = false).map { it.name },
         )
         assertEquals(emptyList<String>(), Catalogue.suite(DeviceKind.A71, live = false).map { it.name })
+    }
+
+    private companion object {
+        // `Escalation.STUCK_STEPS` of `:core:agent`, which this module does not depend on.
+        const val STUCK_STEPS = 3
     }
 }

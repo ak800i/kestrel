@@ -16,6 +16,7 @@ class LiveSnapshot internal constructor(
     private val nodes: Map<String, NodeData>,
     private val anchors: Map<Int, List<SnapshotBuilder.Anchor>> = emptyMap(),
     val textBoxes: SnapshotBuilder.TextBoxCost = SnapshotBuilder.TextBoxCost.NONE,
+    val loading: Boolean = false,
 ) {
     /** The live node of the element with [key], or null when this snapshot has no such element. */
     fun node(key: String): AccessibilityNodeInfo? = (nodes[key] as? AccessibilityNodeData)?.info
@@ -58,7 +59,7 @@ class LiveSnapshot internal constructor(
 class ScreenReader(private val service: AccessibilityService, private val builder: SnapshotBuilder = SnapshotBuilder()) {
     fun read(): LiveSnapshot {
         val result = builder.build(service.windows.map(::AccessibilityWindowData))
-        return LiveSnapshot(result.snapshot, result.nodes, result.anchors, result.textBoxes)
+        return LiveSnapshot(result.snapshot, result.nodes, result.anchors, result.textBoxes, result.loading)
     }
 
     /**

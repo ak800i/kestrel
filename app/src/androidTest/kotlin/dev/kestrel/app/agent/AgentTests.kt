@@ -52,7 +52,7 @@ internal object AgentTests {
             ConversationTests.endWork()
             turnOff()
         } finally {
-            graph.roundModels.modelOverride = null
+            graph.roundCustomizations.owner.scriptedModel = null
             previous?.let { graph.listening.sessions = it }
             previous = null
         }
@@ -75,7 +75,7 @@ internal object AgentTests {
         // A new command in the open conversation would be a follow-up (design 6.2 of sub-project 7).
         ConversationTests.close()
         val conversations = graph.conversations
-        graph.roundModels.modelOverride = model
+        graph.roundCustomizations.owner.scriptedModel = model
         val before = conversations.view.value.command
         graph.listening.send(Event.Heard("Kestrel, $request", named = false))
         check(VoiceTests.waitUntil(5_000) { conversations.view.value.command > before }) { "The transcript started no command" }

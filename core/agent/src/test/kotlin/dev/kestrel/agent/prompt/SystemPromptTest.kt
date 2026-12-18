@@ -4,6 +4,7 @@ import dev.kestrel.agent.OwnerLines
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.tools.Capabilities
+import dev.kestrel.agent.tools.RuleStatements
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.safety.Category
 import org.junit.Assert.assertEquals
@@ -21,10 +22,12 @@ class SystemPromptTest {
 
     @Test
     fun thePromptNamesEveryCategoryAndHoldsNothingThatChangesPerTask() {
-        Category.ACTIONS.forEach { assertTrue(it.wire, SystemPrompt.of(Capabilities.ALL, marked = false).contains(it.wire)) }
-        assertFalse(Regex("""\d{1,2}:\d{2}|20\d\d""").containsMatchIn(SystemPrompt.of(Capabilities.ALL, marked = false)))
-        // Plan 8C's section on the owner's instructions took the prompt past 7,500 characters, and plan 8F's skills past 8,500.
-        assertTrue(SystemPrompt.of(Capabilities.ALL, marked = false).length in 3_500..9_000)
+        val full = SystemPrompt.of(Capabilities.ALL, marked = false)
+        Category.ACTIONS.forEach { assertTrue(it.wire, full.contains(it.wire)) }
+        assertFalse(Regex("""\d{1,2}:\d{2}|20\d\d""").containsMatchIn(full))
+        // Plan 8C's section on the owner's instructions took the prompt past 7,500 characters, plan 8F's skills past 8,500, and plan 9A's
+        // alarm rule, which names the clock app that the owner names, past 9,000.
+        assertTrue(full.length in 3_500..9_100)
     }
 
     // Plan 7A: the prompt names the agent's own markers exactly as the run writes them.
@@ -61,6 +64,15 @@ class SystemPromptTest {
         }
         val full = SystemPrompt.of(Capabilities.ALL, marked = false)
         assertTrue(Tools.DATA_AND_INTENT.all { full.contains(it) || it in NOT_NAMED_IN_THE_PROMPT })
+    }
+
+    // Plan 9A, C4: the prompt's rule of the placeholders is the sentence that the checks' classification states, never a copy.
+    @Test
+    fun thePromptStatesWhereAPlaceholderMayStandInTheChecksOwnSentence() {
+        val rule = SystemPrompt.of(Capabilities.ALL, marked = false).lines().single { it.startsWith("- Typed placeholders such as") }
+
+        assertTrue(rule, rule.contains(RuleStatements.PLACEHOLDER_PLACES))
+        assertTrue(rule, rule.contains(RuleStatements.KNOWN_PLACEHOLDERS))
     }
 
     // The rule that tells the owner's words from data names every opening of the owner's lines, in quotes.

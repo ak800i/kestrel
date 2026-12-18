@@ -2,7 +2,6 @@ package dev.kestrel.app.providers
 
 import android.content.Context
 import dev.kestrel.app.SettingKeys
-import dev.kestrel.app.providerModels
 import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.privacy.settings.SettingsStore
 import dev.kestrel.providers.catalog.AuthMethod
@@ -38,6 +37,7 @@ import dev.kestrel.providers.http.ProviderException
 import dev.kestrel.providers.http.ProviderHttp
 import dev.kestrel.providers.http.RefreshResult
 import dev.kestrel.providers.profiles.ChatGptRegistration
+import dev.kestrel.providers.profiles.HistoryBudgetChoice
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileHosts
@@ -164,10 +164,21 @@ internal class ProviderGraph(
         .catch { report("Reading the provider setting", it) }
         .stateIn<ProvidersSetting?>(scope, SharingStarted.Eagerly, null)
 
-    private val copilot by lazy { CopilotTargets(catalog, credentials, CopilotDiscovery(http)) { profile, base -> moveCopilotBase(profile, base) } }
+    private val copilot by lazy { CopilotTargets(catalog, credentials, http) { profile, base -> moveCopilotBase(profile, base) } }
+
+    /** The profiles' model lists; "Refresh models" and the first use of an older Copilot list fetch by one path. */
+    private val lists = ModelLists(
+        settings,
+        { profile ->
+            refuseSwitchedOff(profile.providerId, profile.choiceId)
+            policy.openTemporaryHosts(ProfileHosts.hosts(profile, catalog)).use { discover(profile) }.orEmpty()
+        },
+        clock,
+        report,
+    )
 
     val resolver: TargetResolver by lazy {
-        TargetResolver(catalog, credentials, { settings.get(SettingKeys.providerModels(it)).models }, mapOf(CatalogLoader.COPILOT to copilot))
+        TargetResolver(catalog, credentials, { models(it).models }, mapOf(CatalogLoader.COPILOT to copilot))
     }
 
     /** What sub-project 5 asks for a profile's client (design D13). */
@@ -529,17 +540,26 @@ internal class ProviderGraph(
     /** The profile's model list from its provider, or null when the provider has none (design D11 to D13). */
     private suspend fun discover(profile: Profile): List<DiscoveredModel>? {
         val provider = catalog.provider(profile.providerId) ?: return null
+        if (profile.providerId == CatalogLoader.COPILOT) return copilotModels(profile).list()
         val choice = catalog.choice(profile.providerId, profile.choiceId)?.settings
         val base = ProfileHosts.baseUrl(profile, catalog) ?: return null
         val style = choice?.style ?: provider.style ?: RequestStyle.CHAT_COMPLETIONS
         val auth = credentials.auth(profile, choice?.keyHeader ?: TargetResolver.defaultKeyHeader(style))
         return when {
-            profile.providerId == CatalogLoader.COPILOT -> CopilotModels(http, base, auth, catalog.overrides.copilot.runtimeHeaders).list()
             SignInRegistry.kind(profile.providerId, profile.choiceId) == SignInKind.CHATGPT_PLAN -> ChatGptPlanModels(http, auth).list()
             SignInRegistry.kind(profile.providerId, profile.choiceId) == SignInKind.XAI -> XaiModels(http, auth, choice?.identityHeaders.orEmpty()).list()
             profile.localServer != null -> Discoveries.forLocalServer(profile.localServer!!, base, auth, http).list()
             else -> Discoveries.forProvider(provider, base, profile.region, auth, http)?.list()
         }
+    }
+
+    suspend fun copilotModels(profile: Profile): CopilotModels {
+        require(profile.providerId == CatalogLoader.COPILOT)
+        refuseSwitchedOff(profile.providerId, profile.choiceId)
+        val base = ProfileHosts.baseUrl(profile, catalog) ?: throw ProviderException(ProviderError.NotAllowed)
+        val token = profile.credentialId?.let { credentials.read(it) } as? Credential.GitHubToken
+            ?: throw ProviderException(ProviderError.SignInExpired(CatalogLoader.COPILOT))
+        return CopilotModels.forAccount(http, base, token, catalog.overrides.copilot.runtimeHeaders)
     }
 
     /** The check of a provider without a list: "Reply with OK." with the lightweight model (design D9). */
@@ -562,7 +582,7 @@ internal class ProviderGraph(
         val profile = draft.copy(credentialId = id, signedInAt = if (credential != null && signedIn) clock() else draft.signedInAt)
         var replaced: String? = null
         try {
-            settings.set(SettingKeys.providerModels(profile.id), ModelList(discovered, clock()))
+            lists.save(profile.id, discovered)
             update { setting ->
                 val earlier = setting.profiles.firstOrNull { it.id == profile.id }?.credentialId
                 replaced = earlier?.takeIf { old -> old != id && setting.profiles.none { it.id != profile.id && it.credentialId == old } }
@@ -605,7 +625,7 @@ internal class ProviderGraph(
             val credential = profile.credentialId?.let { credentials.read(it) }
             val confirmed = if (chatgptPlan(profile) && credential is Credential.OAuthToken) ChatGptPlanFlow.revoke(http, credential) else true
             profile.credentialId?.let { credentials.delete(it) }
-            settings.set(SettingKeys.providerModels(profileId), ModelList())
+            lists.clear(profileId)
             update { setting ->
                 val profiles = setting.profiles.filterNot { it.id == profileId }
                 setting.copy(profiles = profiles, defaultProfileId = setting.defaultProfileId.takeIf { it != profileId } ?: profiles.firstOrNull()?.id)
@@ -620,6 +640,8 @@ internal class ProviderGraph(
 
     suspend fun setModel(profileId: String, role: ModelRole, model: ProfileModel) =
         updateProfile(profileId) { if (role == ModelRole.LIGHTWEIGHT) it.copy(lightweight = model) else it.copy(versatile = model) }
+
+    suspend fun setHistoryBudget(profileId: String, choice: HistoryBudgetChoice) = updateProfile(profileId) { it.copy(historyBudget = choice) }
 
     /**
      * Switches a borrowed sign-in on or off for every profile that uses it (design D9). Switching it off also ends a
@@ -664,7 +686,17 @@ internal class ProviderGraph(
         if (profile.providerId == CatalogLoader.COPILOT) copilot.forget(profileId)
     }
 
-    suspend fun models(profileId: String): ModelList = settings.get(SettingKeys.providerModels(profileId))
+    /**
+     * The model list that Kestrel uses for the profile [profileId] ([ModelLists.current]): the requests, the agent's models
+     * and the Providers page read it by this one rule.
+     */
+    suspend fun models(profileId: String): ModelList {
+        val profile = settings.get(SettingKeys.PROVIDERS).profiles.firstOrNull { it.id == profileId } ?: return lists.stored(profileId)
+        return lists.current(profile)
+    }
+
+    /** The profile's list as stored, for the debug hooks that report what Kestrel holds. */
+    suspend fun storedModels(profileId: String): ModelList = lists.stored(profileId)
 
     /**
      * "Refresh models" on the profile page: the profile's list again, with its hosts leased. A borrowed sign-in that the
@@ -672,9 +704,7 @@ internal class ProviderGraph(
      */
     suspend fun refreshModels(profileId: String): List<ModelEntry> {
         val profile = settings.get(SettingKeys.PROVIDERS).profiles.firstOrNull { it.id == profileId } ?: return emptyList()
-        refuseSwitchedOff(profile.providerId, profile.choiceId)
-        val discovered = policy.openTemporaryHosts(ProfileHosts.hosts(profile, catalog)).use { discover(profile) }.orEmpty()
-        settings.set(SettingKeys.providerModels(profileId), ModelList(discovered, clock()))
+        val discovered = lists.refresh(profile)
         return OfferedModels.rows(catalog, profile.providerId, profile.choiceId, discovered)
     }
 

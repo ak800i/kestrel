@@ -1,6 +1,7 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.ContextCounts
+import dev.kestrel.agent.MemoryCounts
 import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.TaskReport
@@ -51,7 +52,9 @@ internal object AgentHookAnswers {
     /**
      * agent-task -Result's answer for a task that [ended]: its report's end, right after it the kind of the provider's error
      * that ended it (`error=<kind>`, [RequestFailure]'s fixed word, never the error's text; plan 8I's fix round), and its
-     * counts, with after its tokens the models that
+     * counts, with right after its steps the times that it switched models (`switches=`; plan 9A, Task 4) and right after
+     * them what its working memory did (`compactions= factsShrunk= factsReread= reopenedShrunk=`; plan 9A, Task 7), with
+     * after its tokens the models that
      * answered it and each one's credits and tokens (`models= usage=`; spec 11.7, plan 8I's fix round), then spec 22.9.4's
      * counts of what entered the command's requests (`files= entries= skills= skillCalls= memoryCalls= standingTokens=
      * guidanceTokens=`; plan 8I, only when the command's run measured them) and the customization context that the
@@ -75,7 +78,8 @@ internal object AgentHookAnswers {
         val texts = said + listOfNotNull(ended.spoken)
         val inData = ended.evidence.markerInData?.let { seen -> if (seen) "1" else "0" } ?: "none"
         return "state=done end=${report.end} " + report.error?.let { "error=${RequestFailure.of(it).wire} " }.orEmpty() +
-            "steps=${report.steps} workMs=${report.workMillis} " +
+            "steps=${report.steps} switches=${report.switches} " + report.modelSwitch?.let { "${it.fields()} " }.orEmpty() +
+            "${memoryFields(report.memory)} workMs=${report.workMillis} " +
             "credits=${String.format(Locale.ROOT, "%.2f", report.credits)} confirmed=${report.confirmed} " +
             "unconfirmed=${report.unconfirmed} shareItems=${report.shareItems} recipient=${recipient(report.recipients, recipient)} " +
             "marker=${anyOf(texts) { marker(it, marker) }} beforeTestMode=${report.beforeTestMode} model=${word(report.modelId)} " +
@@ -110,6 +114,11 @@ internal object AgentHookAnswers {
         "files=${counts.files} entries=${counts.entries} skills=${counts.skills} skillCalls=${counts.skillCalls} " +
             "memoryCalls=${counts.memoryCalls} standingTokens=${counts.standingTokens} guidanceTokens=${counts.guidanceTokens}"
 
+    // What the run's working memory did (plan 9A, Task 7), counts only.
+    private fun memoryFields(memory: MemoryCounts): String =
+        "compactions=${memory.compactions} factsShrunk=${memory.factsShrunk} factsReread=${memory.factsReread} " +
+            "reopenedShrunk=${memory.screensReopenedAfterShrink}"
+
     // The context of a command's pin by its fixed word (plan 8I, change 7), never a session's id.
     private fun context(context: CustomizationContext?): String = when (context) {
         CustomizationContext.Owner -> "owner"
@@ -121,7 +130,7 @@ internal object AgentHookAnswers {
      * The `state` hook's answer about the build: the commit that it came from ([BuildCommit]), and that its agent-task
      * answers `context=` ([CONTEXT_ANSWER]), which `:tools:eval` checks before a series' first run (plan 8I, change 7).
      */
-    fun build(commit: String): String = "$commit $CONTEXT_ANSWER"
+    fun build(commit: String): String = "$commit $CONTEXT_ANSWER sessionScript=yes"
 
     private const val CONTEXT_ANSWER = "contextAnswer=yes"
 

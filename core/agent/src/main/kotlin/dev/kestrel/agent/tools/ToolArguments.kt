@@ -8,6 +8,7 @@ import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.observe.ObservationTable
+import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
@@ -30,8 +31,8 @@ import java.time.format.DateTimeParseException
  * Checks a tool call's arguments against its schema and the limits of its description (design D4 and D10 of
  * sub-project 5): an unknown tool, a missing or mistyped argument, a value outside its list, a broken limit, a target that
  * the newest observation does not have, a placeholder that the task's vault does not hold, and a placeholder of the vault
- * anywhere but `type_text`'s text (typed after the owner's yes) and the texts that Kestrel speaks as its kind (`say`'s
- * text, `finish`'s summary and `fail`'s reason; design D17) give [ParsedCall.Invalid] with one of Kestrel's fixed
+ * anywhere but the one argument of each tool where it may stand ([RuleStatements.PLACEHOLDER_ARGUMENTS]; design D17)
+ * give [ParsedCall.Invalid] with one of Kestrel's fixed
  * sentences, which names the argument but never repeats the model's text, and with the rule that the call broke and the
  * argument that it names ([CallFault]; a nested argument as `evidence.target`, and an argument that the schema does not
  * have as `other`), which the evaluation's record keeps. A null
@@ -51,7 +52,11 @@ object ToolArguments {
 
         fun bad(reason: String, rule: CallRule, name: String): Nothing = throw Bad(reason, rule, named(name))
 
-        fun missing(name: String): Nothing = bad("The argument $name is missing.", CallRule.MISSING_ARGUMENT, name)
+        /** A missing argument; one with a fixed list of [values] is refused with that list (spec 11.4, plan 9A). */
+        fun missing(name: String, values: Collection<String> = emptyList()): Nothing {
+            val list = if (values.isEmpty()) "" else "; give one of: ${values.joinToString(", ")}"
+            bad("The argument $name is missing$list.", CallRule.MISSING_ARGUMENT, name)
+        }
 
         fun string(name: String, limit: Int? = null): String = optionalString(name, limit, blank = false) ?: missing(name)
 
@@ -86,7 +91,7 @@ object ToolArguments {
             return (element as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: bad("The argument $name must be true or false.", CallRule.NOT_BOOLEAN, name)
         }
 
-        fun <T> choice(name: String, values: Map<String, T>): T = optionalChoice(name, values) ?: missing(name)
+        fun <T> choice(name: String, values: Map<String, T>): T = optionalChoice(name, values) ?: missing(name, values.keys)
 
         fun <T> optionalChoice(name: String, values: Map<String, T>): T? {
             val text = optionalString(name) ?: return null
@@ -144,7 +149,7 @@ object ToolArguments {
 
     /**
      * Refuses a placeholder in [arguments] that cannot stand there: one that [vault] does not hold, which the model made up,
-     * or one that it holds outside the argument of [PLACEHOLDER_ARGUMENTS] where Kestrel can type or speak it.
+     * or one that it holds outside the argument of [RuleStatements.PLACEHOLDER_ARGUMENTS] where Kestrel can use it.
      */
     private fun placeholder(name: String, arguments: JsonObject, vault: Vault) {
         fun strings(element: JsonElement): List<String> = when (element) {
@@ -157,15 +162,10 @@ object ToolArguments {
                 Vault.PLACEHOLDER.findAll(text).map { it.value }.firstOrNull { vault.valueOf(it) == null }?.let {
                     throw Bad("Kestrel has no $it in this task.", CallRule.PLACEHOLDER_UNKNOWN, key)
                 }
-                if (PLACEHOLDER_ARGUMENTS[name] != key) vault.placeholdersIn(text).firstOrNull()?.let { throw Bad("Kestrel can't use $it there.", CallRule.PLACEHOLDER_MISPLACED, key) }
+                if (RuleStatements.PLACEHOLDER_ARGUMENTS[name] != key) vault.placeholdersIn(text).firstOrNull()?.let { throw Bad("Kestrel can't use $it there.", CallRule.PLACEHOLDER_MISPLACED, key) }
             }
         }
     }
-
-    /** The one argument of each tool where a placeholder may stand: typed after the owner's yes, or spoken as its kind. */
-    private val PLACEHOLDER_ARGUMENTS = mapOf(
-        Tools.TYPE_TEXT to "text", Tools.SAY to "text", Tools.FINISH to "summary", Tools.FAIL to "reason", Tools.UPDATE_CHECKLIST to "items",
-    )
 
     private fun read(name: String, r: Reader): AgentCall = when (name) {
         Tools.TAP -> AgentCall.Tap(r.target(), reason(r), category(r))
@@ -184,15 +184,16 @@ object ToolArguments {
         Tools.FIND_CONTACT -> AgentCall.FindContact(r.string("name"))
         Tools.FIND_MEDIA -> AgentCall.FindMedia(day(r, "day")!!, day(r, "until"), r.optionalChoice("kinds", KINDS) ?: MediaKinds.BOTH)
         Tools.SHARE_MEDIA -> AgentCall.ShareMedia(r.string("app"), items(r))
-        Tools.LIST_EVENTS -> AgentCall.ListEvents(day(r, "from")!!, day(r, "to")!!)
+        Tools.LIST_EVENTS -> AgentCall.ListEvents(day(r, "from")!!, day(r, "to")!!, r.optionalString("calendar", ScreenText.VALUE_LIMIT), r.optionalInt("page", 1..Int.MAX_VALUE) ?: 1)
         Tools.CREATE_EVENT -> AgentCall.CreateEvent(r.string("title"), dateTime(r, "start")!!, dateTime(r, "end"), r.optionalString("location"))
-        Tools.SET_ALARM -> AgentCall.SetAlarm(r.int("hour", 0..23), r.int("minute", 0..59), r.optionalString("label"), days(r))
+        Tools.SET_ALARM -> alarm(r)
         Tools.SET_TIMER -> AgentCall.SetTimer(r.int("seconds", 1..Tools.TIMER_MAX), r.optionalString("label"))
         Tools.LIST_NOTIFICATIONS -> AgentCall.ListNotifications
         Tools.LIST_SMS -> AgentCall.ListSms(r.optionalString("from"), r.optionalInt("limit", 1..Tools.LIST_MAX) ?: Tools.LIST_MAX)
         Tools.COMPOSE_SMS -> AgentCall.ComposeSms(r.string("number"), r.string("text"))
         Tools.LIST_CALLS -> AgentCall.ListCalls(r.optionalInt("limit", 1..Tools.LIST_MAX) ?: Tools.LIST_MAX)
         Tools.GET_LOCATION -> AgentCall.GetLocation
+        Tools.LIST_ALARMS -> AgentCall.ListAlarms
         Tools.MEDIA_CONTROL -> AgentCall.MediaControl(r.choice("action", MEDIA))
         Tools.NAVIGATE -> AgentCall.Navigate(r.choice("app", NAVIGATION), r.string("to"), r.optionalChoice("mode", MODES))
         Tools.ASK_USER -> AgentCall.AskUser(r.string("question", Tools.QUESTION_LIMIT))
@@ -266,14 +267,28 @@ object ToolArguments {
         DAYS[text] ?: r.bad("The argument days must hold: ${Tools.DAYS.joinToString(", ")}.", CallRule.NOT_IN_LIST, "days")
     }
 
+    // set_alarm (plan 9A, the alarm's date): an alarm repeats on its days or rings once on its date, never both.
+    private fun alarm(r: Reader): AgentCall.SetAlarm {
+        val hour = r.int("hour", 0..23)
+        val minute = r.int("minute", 0..59)
+        val label = r.optionalString("label")
+        val days = days(r)
+        val date = r.optionalString("date")
+        if (date != null && Dates.alarmDay(date, ANY_DAY) == null) r.bad("The argument date must be today, tomorrow or YYYY-MM-DD.", CallRule.BAD_FORMAT, "date")
+        if (date != null && days.isNotEmpty()) r.bad(RuleStatements.DAYS_OR_DATE, CallRule.DAYS_OR_DATE, "date")
+        return AgentCall.SetAlarm(hour, minute, label, days, date)
+    }
+
     private fun evidence(r: Reader): List<Evidence> {
         val items = r.array("evidence") ?: r.missing("evidence")
         return items.map { item ->
             val fields = Reader(item as? JsonObject ?: r.bad("Each item of evidence must be an object.", CallRule.NOT_OBJECT, "evidence"), r.table, "evidence")
             val target = fields.optionalTarget()
             val step = fields.optionalInt("step", 1..Int.MAX_VALUE)
+            val command = fields.optionalInt("command", 1..Int.MAX_VALUE)
             if ((target == null) == (step == null)) r.bad("Each item of evidence needs a target or a step.", CallRule.TARGET_OR_STEP, "evidence")
-            Evidence(target, step, fields.optionalBoolean("checked"), fields.optionalInt("percent", 0..100))
+            if (command != null && step == null) r.bad("An item of evidence gives a command only with its step.", CallRule.TARGET_OR_STEP, "evidence")
+            Evidence(target, step, fields.optionalBoolean("checked"), fields.optionalInt("percent", 0..100), command)
         }
     }
 

@@ -1,9 +1,11 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.ModelSwitch
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.guidance.GuidanceReference
+import dev.kestrel.agent.observe.Observation
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.RoleModel
@@ -58,6 +60,10 @@ internal class RunEvents(
         var credits = 0.0
         var usage = TokenUsage.NONE
         val models = mutableListOf<String>()
+        private val appScreens = mutableMapOf<String, Int>()
+
+        /** Replay needs equality within this run, not a persistent hash of what was on screen. */
+        fun appScreen(observation: Observation): Int = observation.fingerprint?.let { appScreens.getOrPut(it) { appScreens.size + 1 } } ?: 0
     }
 
     // The call whose result has not been sent: its id, its tool, its response's request (null for a routine's step), its
@@ -89,7 +95,8 @@ internal class RunEvents(
     }
 
     /** The agent's run's first request after the system prompt, in its [parts], with the owner's files that it holds. */
-    suspend fun input(parts: List<InputPart>, references: List<GuidanceReference>) = within { emit(TurnEvent.RunInput(it.id, parts, references)) }
+    suspend fun input(parts: List<InputPart>, references: List<GuidanceReference>, first: Observation) =
+        within { emit(TurnEvent.RunInput(it.id, parts, references, it.appScreen(first))) }
 
     /** The owner's instructions that entered after step [afterStep], as the request carried them (spec 22.5.3; plan 8C). */
     suspend fun guidanceArrived(afterStep: Int, text: String, references: List<GuidanceReference>) =
@@ -97,15 +104,21 @@ internal class RunEvents(
 
     /**
      * The run's next request goes to [model] in [role], for step [step]; [shrunk] and [leftOut] say what of the history it
-     * carried shrunk or left out ([Conversation.shrunkSteps], [Conversation.leftOutSteps]).
+     * carried shrunk or left out ([Conversation.shrunkSteps], [Conversation.leftOutSteps]), within [budget], after the
+     * compaction at [compactedAt] when it needed one ([Conversation.compactedAt]).
      */
-    suspend fun requestSent(step: Int, role: ModelRole, model: RoleModel, shrunk: List<Int>, leftOut: Int) = within { open ->
-        open.requests++
-        request = open.requests
-        requestAt = clock.elapsedMillis()
-        if (model.name !in open.models) open.models += model.name
-        emit(TurnEvent.RequestSent(open.id, open.requests, step, role, model.id, shrunk, leftOut, model.name))
-    }
+    suspend fun requestSent(step: Int, role: ModelRole, model: RoleModel, shrunk: List<Int>, leftOut: List<Int>, budget: HistoryBudget, compactedAt: Int?) =
+        within { open ->
+            open.requests++
+            request = open.requests
+            requestAt = clock.elapsedMillis()
+            if (model.name !in open.models) open.models += model.name
+            emit(
+                TurnEvent.RequestSent(
+                    open.id, open.requests, step, role, model.id, shrunk, leftOut.size, model.name, leftOut, budget.tokens, budget.chosen, compactedAt,
+                ),
+            )
+        }
 
     /** The request that waits got no response: [failure] names why, by its fixed word ([RequestFailure]). */
     suspend fun requestFailed(failure: RequestFailure) = within { open ->
@@ -158,17 +171,18 @@ internal class RunEvents(
     }
 
     /**
-     * The result of the call that ran, as the request carries it: its [line], the observation or data lines in [body], and
+     * The result of the call that ran, as the request carries it: its [line], the [observation] or [data] below it, and
      * the [screenshot] that went with it, whose bytes the event carries in memory only (plan 8B); the other calls of its
      * reply follow it, not run.
      */
-    suspend fun resultSent(status: CallStatus, line: String, body: String?, screenshot: Part.Image?, actionMillis: Long) = within { open ->
+    suspend fun resultSent(status: CallStatus, line: String, data: String?, screenshot: Part.Image?, actionMillis: Long, observation: Observation? = null) = within { open ->
         val current = call ?: return@within
         call = null
         open.steps++
         emit(
             TurnEvent.ResultSent(
-                open.id, current.id, current.request, current.step, current.tool, status, line, body, screenshot != null, actionMillis, image = screenshot,
+                open.id, current.id, current.request, current.step, current.tool, status, line, observation?.text ?: data, screenshot != null,
+                actionMillis, image = screenshot, appScreen = observation?.let(open::appScreen),
             ),
         )
         for (other in current.others) emit(other(open, other, current.request, current.step))
@@ -184,12 +198,12 @@ internal class RunEvents(
     suspend fun handedToAgent() = close(end = null)
 
     /** The task ended with [report]: the open run ends, and its open call and its open request with it. */
-    suspend fun ended(report: TaskReport) = close(report.end)
+    suspend fun ended(report: TaskReport) = close(report.end, report.modelSwitch)
 
     // The run's closing events are queued without waiting for the store (GoalPort.lastEvents), so that "stop" or a touch
     // ends the goal as fast as before; nothing of the run acts after them. Their order: the open question's answer, the
     // open call's result and its reply's other calls, the open request's failure, and the run's end.
-    private suspend fun close(end: EndReason?) {
+    private suspend fun close(end: EndReason?, modelSwitch: ModelSwitch? = null) {
         val open = run ?: return
         val closing = buildList {
             call?.let { current ->
@@ -208,6 +222,7 @@ internal class RunEvents(
                     open.id, end, handedToAgent = end == null, open.requests, open.steps,
                     workMillis = work() - open.workAt, elapsedMillis = clock.elapsedMillis() - open.startedAt, open.credits, open.usage,
                     models = open.models.toList(),
+                    modelSwitch = modelSwitch,
                 ),
             )
         }

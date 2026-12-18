@@ -112,6 +112,7 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
 
             override fun forget() = reader.forget()
         },
+        loading = LiveSnapshot::loading,
     ) {
         val started = SystemClock.elapsedRealtime()
         withContext(Dispatchers.IO) { reader.read() }.also {
@@ -136,7 +137,7 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
     val actions = ScreenActions(service, snapshots, gestures, tracker, ownActions) { cardCover() }
 
     /** Edits text fields through Kestrel's input method (design spec, section 9.7). */
-    val text = TextEditor(service, snapshots, tracker)
+    val text = TextEditor(service, snapshots)
 
     /** Starts activities and system actions, switches apps and pans the magnification (design spec, section 9.3). */
     val system = SystemControls(service, snapshots, tracker)

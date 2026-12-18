@@ -30,6 +30,7 @@ class FakeNode(
     override val phone: Boolean = false,
     override val dataSensitive: Boolean = false,
     override val slider: Boolean = false,
+    override val hasRange: Boolean = slider,
     override val actions: Set<ElementAction> = emptySet(),
     override val tooltip: String? = null,
     override val scrollAxis: ScrollAxis? = null,

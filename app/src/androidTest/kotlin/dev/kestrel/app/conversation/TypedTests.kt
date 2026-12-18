@@ -13,6 +13,7 @@ import dev.kestrel.app.R
 import dev.kestrel.app.agent.AgentTests
 import dev.kestrel.app.conversation.screen.ConversationActivity
 import dev.kestrel.app.conversation.screen.FIELD_TAG
+import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.debug.HeldTimers
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.voice.VoiceTests
@@ -43,6 +44,9 @@ internal object TypedTests {
 
     private var heldTimers: HeldTimers? = null
 
+    /** The space in which [prepare] installed the rounds' model, which [finish] clears. */
+    private var scripted: CustomizationSpace? = null
+
     /**
      * The past conversations as the first [prepare] since the last [finish] found them, after it closed the owner's open
      * one; null outside the tests. Every conversation that is not among them at [finish] was opened by the tests, because
@@ -63,15 +67,19 @@ internal object TypedTests {
     fun own(id: ConversationId) = synchronized(made) { made += id }
 
     /**
-     * No goal and no conversation open, and [model] as the next rounds' model. A conversation that was open before, such as
-     * the owner's own, closes into his list and stays there. The first call since the last [finish] notes the past
-     * conversations, so that [finish] finds every conversation that the tests opened.
+     * No goal and no conversation open, and [model] as the next rounds' model in [space], the space whose rounds the test
+     * types: the owner's, or an evaluation session's for a test that types in that session, because a round takes only the
+     * model installed in its own space. A conversation that was open before, such as the owner's own, closes into his list
+     * and stays there. The first call since the last [finish] notes the past conversations, so that [finish] finds every
+     * conversation that the tests opened.
      */
-    fun prepare(model: ModelPort) {
+    fun prepare(model: ModelPort, space: CustomizationSpace = graph.roundCustomizations.owner) {
         endGoal()
         closeConversation()
         if (pastBefore == null) pastBefore = conversationIds()
-        graph.roundModels.modelOverride = model
+        scripted?.scriptedModel = null
+        space.scriptedModel = model
+        scripted = space
     }
 
     /** Ends what a test left open, puts back the model and the conversation's timers, and deletes the tests' conversations. */
@@ -80,7 +88,8 @@ internal object TypedTests {
             endGoal()
             closeConversation()
         } finally {
-            graph.roundModels.modelOverride = null
+            scripted?.scriptedModel = null
+            scripted = null
             graph.conversationTimers = TimerSource.REAL
             heldTimers?.release()
             heldTimers = null

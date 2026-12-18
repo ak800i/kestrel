@@ -252,7 +252,12 @@ object Arguments {
                 // Plan 8I, change 10: a fixture's part is recorded with the series' own datamarking, and only after the
                 // series passed --compare's judgement; none's part stays the Kestrel without datamarking (plan 6C).
                 val ofFixture = fixture != null && fixture != EvaluationSession.NONE
-                if (record && (!live || tasks != null)) throw UsageError("--record-baseline records a live suite of every task: give --live and no --tasks.")
+                if (record && !live) throw UsageError("--record-baseline records a live suite: give --live.")
+                // Plan 9A, Task 1: --tasks records only those tasks' entries, of the multi-turn tasks, each judged by 3 of 3 alone;
+                // a suite's part is the rate of every task (design D10).
+                if (record && tasks != null && options["--multi-turn"] != "true") {
+                    throw UsageError("--record-baseline records a suite's part of every task, and with --tasks only the entries of multi-turn tasks: give --multi-turn, or no --tasks.")
+                }
                 if (record && ofFixture && !compare) {
                     throw UsageError("--record-baseline records the part of the customizations $fixture only after --compare's judgement passed: give --compare.")
                 }

@@ -117,6 +117,8 @@ class Observation(
     val shownAppLabel: String? = appLabel,
     val quoting: Quoting,
     val betweenScreens: Boolean,
+    /** The app windows' content before prompt formatting and capping, or null when no app was observed (spec 11.7). */
+    val fingerprint: String?,
 ) {
     /** The screen that a routine's step records of this observation (section 11.9): its signature, or none between two screens. */
     val screen: Signature? get() = signature.takeUnless { betweenScreens }
@@ -130,8 +132,8 @@ class Observation(
         val lines = Normalizer.lines(text)
         return lines.mapIndexed { index, line ->
             when {
-                index == 0 -> relabel(line.replaceFirst(Regex("^Observation \\d+"), "Earlier screen (step $step); its numbers are no longer valid."))
-                line.startsWith("Last: ") -> relabel(line)
+                index == 0 -> relabel(line.replaceFirst(HEADER_NUMBER, "Earlier screen (step $step); its numbers are no longer valid."))
+                line.startsWith(LAST) -> relabel(line)
                 else -> LINE_NUMBER.replace(line) { "(${it.groupValues[1]})${it.groupValues[2]}" }
             }
         }.joinToString("\n")
@@ -146,14 +148,19 @@ class Observation(
 
     override fun toString(): String = "Observation(step=$step, length=${text.length}, entries=${table.size}, notifications=$notifications)"
 
-    private companion object {
-        val LINE_NUMBER = Regex("^\\[(\\d+)](\\*?)")
+    companion object {
+        private val HEADER_NUMBER = Regex("^Observation \\d+")
+
+        /** The start of the line that says what the last action did, which [ObservationBuilder] writes. */
+        internal const val LAST = "Last: "
+
+        private val LINE_NUMBER = Regex("^\\[(\\d+)](\\*?)")
 
         /**
          * `[n]` → `(n)` outside the quotes of [line]. An escaped `\"` neither starts nor ends a quote; the app's label in
          * the header is escaped without quotes.
          */
-        fun relabel(line: String): String {
+        private fun relabel(line: String): String {
             val out = StringBuilder(line.length)
             var quoted = false
             var index = 0

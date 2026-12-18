@@ -52,6 +52,15 @@ object Calendars {
         return rows.firstOrNull { it["account_name"].equals(address, ignoreCase = true) && it["ownerAccount"].equals(address, ignoreCase = true) }?.get("_id")?.toLongOrNull()
     }
 
+    /** The key of [RunScope.notes] that holds the `_id` of the calendar that the run's setup made for its events. */
+    const val FOR_RUN = "calendar-for-run"
+
+    /**
+     * The calendar into which the run's test events go: the one that its setup made for it, as on a clean AVD
+     * ([CleanCalendarDestination]), else the device's own Google calendar ([own]); null without either.
+     */
+    fun forRun(scope: RunScope): Long? = scope.notes[FOR_RUN]?.toLongOrNull() ?: own(scope)
+
     /** The `_id`s of the events whose title is `LIKE` [title] (letter case aside; `%` for any text), and that start at [start] when given. */
     fun titled(scope: RunScope, title: String, start: Long? = null): List<Long> =
         ids(scope, "deleted=0 AND title LIKE '$title'" + (start?.let { " AND dtstart=$it" } ?: ""))
@@ -114,15 +123,15 @@ data object Tomorrow : Setup {
 }
 
 /**
- * A test event on `{date}` from [start] to [end] in the device's own Google calendar ([Calendars.own]); [title] may hold
- * the run's placeholders. Its restore, pushed before the insert, deletes every event with that title by its `_id`
+ * A test event on `{date}` from [start] to [end] in the run's calendar ([Calendars.forRun]); [title] may hold the run's
+ * placeholders. Its restore, pushed before the insert, deletes every event with that title by its `_id`
  * ([Calendars.deleteAll]), which finds the event also when the insert's answer was lost, and checks that none is left.
  * A device without that calendar cannot run the task.
  */
 data class CalendarEvent(val title: String, val start: LocalTime, val end: LocalTime) : Setup {
     override fun apply(scope: RunScope): SetupResult {
-        val calendar = Calendars.own(scope)
-            ?: return SetupResult.Untestable("it has no visible Google calendar of the account that corpus\\owner\\a71-config.json names for it")
+        val calendar = Calendars.forRun(scope)
+            ?: return SetupResult.Untestable("its setup made no calendar for the run, and it has no visible Google calendar of the account that corpus\\owner\\a71-config.json names for it")
         val name = scope.values.fill(title)
         val byHand = "Calendar: delete the event \"$name\"."
         scope.restores.push("the test event", byHand) {

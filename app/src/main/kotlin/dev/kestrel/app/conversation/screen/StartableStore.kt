@@ -4,8 +4,7 @@ import dev.kestrel.customization.store.CustomizationStore
 
 /**
  * The store whose skills the conversation field's `/` list offers (spec 22.6.3; plan 8F): the owner's ([owner]), whose
- * typed commands start them. A release build ([debuggable] false) always gives the owner's, as RoundModels ignores its
- * modelOverride there.
+ * typed commands start them. A release build ([debuggable] false) always gives the owner's.
  */
 internal class StartableStore(private val debuggable: Boolean, private val owner: () -> CustomizationStore) {
     /** Debug builds only: the store of a device test, which stands in for the owner's so that the test never writes his. */

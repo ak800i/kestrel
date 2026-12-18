@@ -3,6 +3,7 @@ package dev.kestrel.agent
 import dev.kestrel.agent.loop.Redacted
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
+import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.safety.Redactor
 
@@ -19,14 +20,19 @@ object DataResultText {
 
     fun of(result: DataResult.Ok, redactor: Redactor, quoting: Quoting): Redacted {
         val lines = result.lines.map { line ->
-            val fields = line.fields.mapIndexed { index, field ->
-                val neighbours = line.fields.filterIndexed { other, _ -> other != index }.map { quoting.clean(it.value) }
-                val value = redactor.redact(quoting.clean(field.value), neighbours)
-                "${field.name}: ${quoting.quote(value, ScreenText.VALUE_LIMIT)}"
-            }
+            val fields = values(line, redactor, quoting).mapIndexed { index, value -> "${line.fields[index].name}: ${quoting.quote(value, ScreenText.VALUE_LIMIT)}" }
             (listOf(line.fixed).filter { it.isNotBlank() } + fields).joinToString(" · ")
         }
         val body = lines.ifEmpty { listOf(NO_ITEMS) } + listOfNotNull(result.note)
         return Redacted.kestrel(body.joinToString("\n"))
+    }
+
+    /** Each field's value of [line] as the result's text holds it before the quoting: cleaned and redacted ([value]). */
+    fun values(line: DataLine, redactor: Redactor, quoting: Quoting): List<String> = line.fields.indices.map { value(line, it, redactor, quoting) }
+
+    /** The value of [line]'s field [index], cleaned and redacted with the line's other cleaned values as its neighbours. */
+    fun value(line: DataLine, index: Int, redactor: Redactor, quoting: Quoting): String {
+        val neighbours = line.fields.filterIndexed { other, _ -> other != index }.map { quoting.clean(it.value) }
+        return redactor.redact(quoting.clean(line.fields[index].value), neighbours)
     }
 }

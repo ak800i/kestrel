@@ -176,7 +176,7 @@ object ConversationTasks {
         devices = EMULATOR,
         answers = Answers.NONE,
         verdict = VerdictRule.Finished,
-        setup = listOf(NoOwnerAlarms, HomeScreen, ClockFree),
+        setup = listOf(ClockFree, HomeScreen),
         check = listOf(OnlyAlarmAt(7, 30)),
         dryRun = DryRun("steer-while-running.json", fixtures = mapOf("assist" to listOf("steer-while-running-assist.json"))),
         rehearsal = Rehearsal.SetupOnly("the alarm's time comes from the owner's steering, which only a task gets"),

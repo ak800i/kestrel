@@ -62,4 +62,41 @@ class ComparisonTest {
         assertEquals(listOf("waze-home"), judgement.onlyBaseline)
         assertTrue(judgement.lines().containsAll(listOf("compare=a71 onlyResults=timer", "compare=a71 onlyBaseline=waze-home")))
     }
+
+    // Behaviour 5 of plan 9A, Task 1: in a multi-turn folder, a task that its part does not hold is judged by 3 of 3 alone, on
+    // a line of its own, and does not change the judgement of the others.
+    @Test
+    fun aMultiTurnTaskWithoutAnEntryIsJudgedByThreeOfThreeAloneAndTheOthersAsBefore() {
+        val label = "kestrel-api37-multi-turn"
+        val passed = Comparison.judge(label, results("j" to 2) + ("new" to Rate(3, 3)), part, emptySet(), judgeUnrecorded = true)
+        assertTrue(passed.passed)
+        assertEquals(mapOf("new" to true), passed.noBaseline)
+        assertEquals(emptyList<String>(), passed.onlyResults)
+        assertEquals(
+            listOf("compare=$label result=pass rate=96.7 baseline=100.0 tasks=10", "compare=$label fell=j", "compare=$label no-baseline=new result=pass"),
+            passed.lines(),
+        )
+
+        val failed = Comparison.judge(label, results("j" to 2) + ("new" to Rate(2, 3)), part, emptySet(), judgeUnrecorded = true)
+        assertFalse(failed.passed)
+        assertTrue(failed.ratePassed)
+        assertEquals(10, failed.shared.size)
+        assertEquals(
+            listOf("compare=$label result=pass rate=96.7 baseline=100.0 tasks=10", "compare=$label fell=j", "compare=$label no-baseline=new result=fail"),
+            failed.lines(),
+        )
+        // A skipped run is no pass of 3.
+        assertEquals(mapOf("new" to false), Comparison.judge(label, results() + ("new" to Rate(2, 2)), part, emptySet(), judgeUnrecorded = true).noBaseline)
+
+        // A folder of only unrecorded tasks has no rate to judge, and passes by theirs.
+        val alone = Comparison.judge(label, mapOf("new" to Rate(3, 3)), part, emptySet(), judgeUnrecorded = true)
+        assertTrue(alone.passed)
+        assertEquals(listOf("compare=$label onlyBaseline=${('a'..'j').joinToString(",")}", "compare=$label no-baseline=new result=pass"), alone.lines())
+
+        // The suite's tasks are judged by D10's rate only: one without an entry is listed apart and decides nothing.
+        val suite = Comparison.judge("a71", results() + ("new" to Rate(0, 3)), part, emptySet())
+        assertTrue(suite.passed)
+        assertEquals(listOf("new"), suite.onlyResults)
+        assertEquals(emptyMap<String, Boolean>(), suite.noBaseline)
+    }
 }

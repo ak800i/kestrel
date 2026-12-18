@@ -1,6 +1,7 @@
 package dev.kestrel.screen.read
 
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.WindowKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -9,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -16,6 +18,49 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SnapshotCacheTest {
+    @Test
+    fun onlyAVisibleIndeterminateProgressBarInTheActiveAppSignalsLoading() {
+        fun loading(vararg windows: FakeWindow) = SnapshotBuilder().build(windows.toList()).loading
+        val bar = "android.widget.ProgressBar"
+        val placeholder = FakeNode(className = bar)
+        assertTrue(loading(FakeWindow(FakeNode(children = listOf(placeholder)))))
+        assertFalse(
+            loading(
+                FakeWindow(FakeNode(children = listOf(FakeNode(className = bar, hasRange = true), FakeNode(className = bar, visible = false)))),
+                FakeWindow(placeholder, id = 2, kind = WindowKind.SYSTEM),
+                FakeWindow(placeholder, id = 3, active = false),
+            ),
+        )
+    }
+
+    @Test
+    fun aQuietLoadingFrameAfterATapSettlesOnlyWhenTheDetailIsDrawn() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val cache = SnapshotCache(tracker, loading = { frame: String -> frame == "loading" }) {
+            if (tracker.now() < 1_300) "loading" else "detail"
+        }
+        launch {
+            delay(450)
+            tracker.onScreenChanged()
+        }
+
+        assertTrue(cache.awaitAfterAction())
+        assertEquals("detail", cache.current())
+    }
+
+    @Test
+    fun aPersistentLoadingFrameSpendsOnlyTheCommandsQuietBudget() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val cache = SnapshotCache(tracker, loading = { frame: String -> frame == "loading" }) { "loading" }
+        val budget = QuietBudget(800)
+        withContext(budget) {
+            assertFalse(cache.awaitAfterAction())
+            assertEquals(800, tracker.now())
+            assertEquals(ScreenChangeTracker.ACTION_QUIET_MILLIS, budget.remainingMillis)
+            assertEquals("loading", cache.current())
+        }
+    }
+
     @Test
     fun reusesTheSnapshotUntilTheScreenChangesAndThenWaitsForAQuietScreen() = runTest {
         val tracker = ScreenChangeTracker { testScheduler.currentTime }

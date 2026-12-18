@@ -1,5 +1,8 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.loop.Conversation
+import dev.kestrel.agent.loop.RequestTokens
+import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.testing.FakeApps
@@ -17,6 +20,7 @@ import dev.kestrel.agent.testing.FakeScreen
 import dev.kestrel.agent.testing.FakeScreenshotConsent
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -100,4 +104,18 @@ class Harness(
     companion object {
         const val ID = "task-1-0a1b2c3d"
     }
+}
+
+/**
+ * A model whose window just holds the task whose first request is [first] (the fixed part and its first observation):
+ * the window is the floor (the fixed part, two full observations and the reply) and the reply, so that Automatic's budget,
+ * the window less the reply, is the floor's (D54).
+ */
+fun floorModel(first: ChatRequest): ModelInfo {
+    val fixed = RequestTokens.of(first) - RequestTokens.of(first.messages[1])
+    val window = fixed + 2 * ObservationBuilder.TOKEN_CAP + 2 * Conversation.MAX_OUTPUT_TOKENS
+    return ScriptedModel.INFO.copy(
+        lightweight = ScriptedModel.INFO.lightweight.copy(contextWindow = window),
+        versatile = ScriptedModel.INFO.versatile.copy(contextWindow = window),
+    )
 }

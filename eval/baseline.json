@@ -229,6 +229,12 @@
                 "continue-past": {
                     "passes": 3,
                     "runs": 3
+                },
+                "meetings-alarms": {
+                    "passes": 3,
+                    "runs": 3,
+                    "commit": "62694902e0672a81db2a8009fba08fe139fec2a6",
+                    "model": "gpt-6-luna"
                 }
             },
             "datamarking": false

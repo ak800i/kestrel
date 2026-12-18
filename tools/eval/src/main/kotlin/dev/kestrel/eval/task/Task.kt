@@ -1,8 +1,10 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.device.TestDevice
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.run.Asked
+import dev.kestrel.testavds.AvdRole
 
 /**
  * The kinds of task: the six tasks of D3 of sub-project 5, the suite's other tasks (plan 6B), their stand-ins, the
@@ -28,6 +30,8 @@ data class DryRun(
      * one for each restart (plan 8C), so that a fixture's run requires what its files bring into each request.
      */
     val fixtures: Map<String, List<String>> = emptyMap(),
+    /** Real-device starting state needed only by the script, after the task's shared setup and before its first turn. */
+    val setup: List<Setup> = emptyList(),
 ) {
     init {
         require(fixtures.values.all { it.size == restarts.size + 1 }) { "A fixture's scripts are a first script and one for each restart" }
@@ -232,10 +236,26 @@ data class Task(
      * Task 5), such as timer's proof that with `assist` only its routine's replay ran.
      */
     val fixtureChecks: Map<String, List<Check>> = emptyMap(),
+    /**
+     * Whether the task needs the owner's data on his AVD kestrel-api37: his Google account, which only syncs his secondary
+     * account's calendar and contacts, or an app that requires his setup, such as Gmail (docs/testing.md, the test AVDs).
+     * False when the task can run signed out using only system settings, public content or its own fixtures, such as the
+     * local calendars and test alarms of `meetings-alarms`. A dry run still checks its required apps and actual outcome
+     * ([dev.kestrel.eval.command.Session.needs]); on a clean AVD the task does not run ([notRunnableOn]).
+     */
+    val ownerData: Boolean = true,
 ) {
     init {
         Turns.problem(turns)?.let { throw IllegalArgumentException("Task $name: $it.") }
     }
+
+    /**
+     * Why the task does not run on [device], or null when it does: a task that needs the owner's data never runs on a clean
+     * AVD, which never holds it. The one rule of every command that runs or rehearses tasks, which skips such a task with
+     * this reason before its setup.
+     */
+    fun notRunnableOn(device: TestDevice): String? =
+        if (ownerData && device.avd?.role == AvdRole.CLEAN) "it needs the owner's data, which only his AVD holds, and ${device.label} is a clean AVD" else null
 
     /** The checks of a run with [fixture]'s customizations, `none` included: [check], then the fixture's own. */
     fun checksFor(fixture: String): List<Check> = check + fixtureChecks[fixture].orEmpty()

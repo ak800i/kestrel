@@ -1,5 +1,5 @@
 # Tests of the helpers in scripts\provider-check.ps1. The script needs a device, so the tests load only its helper
-# functions from the script's syntax tree. scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in
+# functions from the script's syntax tree, and run the script only where it refuses its arguments before any device. scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in
 # PowerShell 7.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
@@ -9,7 +9,7 @@ BeforeAll {
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../provider-check.ps1'), [ref]$tokens, [ref]$errors)
-    $helpers = @('Get-LivePlan', 'ConvertFrom-LiveAnswer', 'Test-LivePassed', 'Test-ModelMissing', 'Format-LiveLine')
+    $helpers = @('Get-LivePlan', 'ConvertFrom-LiveAnswer', 'Test-LivePassed', 'Test-ModelMissing', 'Format-LiveLine', 'Get-LiveTimeout')
     $functions = $tree.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $helpers
@@ -54,6 +54,15 @@ Describe 'The helpers of the live cases of sub-project 4' {
         { ConvertFrom-LiveAnswer 'running' } | Should -Throw 'Not an answer of provider-live*'
     }
 
+    It 'runs exactly one catalogue-only case with no model or generation cases' {
+        . "$PSScriptRoot/../lib/HookCall.ps1"
+        { Assert-ProviderLiveCase 'catalogue' } | Should -Not -Throw
+        $plan = @(Get-LivePlan -Case 'catalogue' -Model '')
+        $plan.Case | Should -Be 'catalogue'
+        $plan[0].Models | Should -BeNullOrEmpty
+        @(Get-LivePlan -Case '' -Model '').Case | Should -Not -Contain 'catalogue'
+    }
+
     It 'tries the next model only when the subscription does not offer one, and writes one line per case' {
         Test-ModelMissing (ConvertFrom-LiveAnswer 'case=text outcome=failed error=the-subscription-does-not-offer-this-model') | Should -BeTrue
         Test-ModelMissing (ConvertFrom-LiveAnswer 'case=text outcome=failed error=Timeout') | Should -BeFalse
@@ -76,5 +85,48 @@ Describe 'The helpers of the live cases of sub-project 4' {
         Test-LivePassed (ConvertFrom-LiveAnswer 'case=allowance outcome=skipped standin=on') -StandIn | Should -BeTrue
         Test-LivePassed (ConvertFrom-LiveAnswer 'case=allowance outcome=ok quotas=2 millis=410') -StandIn | Should -BeFalse
         Format-LiveLine -Case 'text' -Model 'GPT-6 Luna' -Answer $real -StandIn | Should -BeExactly 'text (GPT-6 Luna): failed matched=true priceKnown=true millis=900'
+    }
+
+    It 'runs the agent''s case only with its model, prints its pairs, fails when the request as built failed, and waits longer for it' {
+        { Get-LivePlan -Case 'agent' -Model '' } | Should -Throw '-Case agent needs -Model*'
+        @(Get-LivePlan -Case 'agent' -Model 'Claude Opus 5.5')[0].Models | Should -Be @('Claude Opus 5.5')
+        @(Get-LivePlan -Case '' -Model '').Case | Should -Not -Contain 'agent'
+
+        $refused = ConvertFrom-LiveAnswer 'case=agent outcome=ok asBuilt=bad-request asBuilt.type=invalid_request_error asBuilt.param=tool_choice toolChoiceAuto=ok credits=0.250 millis=9000'
+        Test-LivePassed $refused | Should -BeFalse
+        Format-LiveLine -Case 'agent' -Model 'Claude Opus 5.5' -Answer $refused |
+            Should -BeExactly 'agent (Claude Opus 5.5): failed asBuilt=bad-request asBuilt.type=invalid_request_error asBuilt.param=tool_choice toolChoiceAuto=ok credits=0.250 millis=9000'
+        Test-LivePassed (ConvertFrom-LiveAnswer 'case=agent outcome=ok asBuilt=ok toolChoiceAuto=bad-request credits=0.500 millis=9000') | Should -BeTrue
+        $standIn = ConvertFrom-LiveAnswer 'case=agent outcome=ok asBuilt=ok noAnthropicMarks=ok credits=0.000 millis=40 standin=on'
+        Test-LivePassed $standIn -StandIn | Should -BeTrue
+
+        Get-LiveTimeout -Case 'agent' -TimeoutSeconds 0 | Should -Be 900
+        Get-LiveTimeout -Case 'text' -TimeoutSeconds 0 | Should -Be 240
+        Get-LiveTimeout -Case 'agent' -TimeoutSeconds 60 | Should -Be 60
+    }
+}
+
+Describe 'provider-check.ps1' {
+    It 'refuses a -Case that is not one of provider-live''s cases, by the scripts'' one list, before it reaches a device' {
+        $script = Join-Path $PSScriptRoot '../provider-check.ps1'
+        $runner = Join-Path $PSScriptRoot 'Run-TestScript.ps1'
+        . "$PSScriptRoot/../lib/HookCall.ps1"
+        $saved = [Environment]::GetEnvironmentVariable('KESTREL_WATCH_LOG')
+        # Windows PowerShell 5.1 stops at a native program's error output under 'Stop', which the tests' runner sets.
+        $ErrorActionPreference = 'Continue'
+        try {
+            # The script runs as the watchdog's child (scripts\lib\Watchdog.ps1), where it checks its arguments before it
+            # needs the Android SDK or a device, so the test needs neither.
+            $env:KESTREL_WATCH_LOG = Join-Path $TestDrive 'run.log'
+            New-Item -ItemType Directory -Path "$env:KESTREL_WATCH_LOG.watch" | Out-Null
+
+            $output = (& pwsh -NoProfile -File $runner $script -Serial no-such-device -Case speech -Model 'GPT-6 Luna' 2>&1) -join "`n"
+            $exit = $LASTEXITCODE
+        } finally {
+            [Environment]::SetEnvironmentVariable('KESTREL_WATCH_LOG', $saved)
+        }
+
+        $exit | Should -Not -Be 0
+        $output | Should -BeExactly "-Case speech is not a case of provider-live; give one of $($ProviderLiveCases -join ', ')."
     }
 }
