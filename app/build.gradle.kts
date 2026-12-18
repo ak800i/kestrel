@@ -15,8 +15,8 @@ android {
     defaultConfig {
         applicationId = "dev.kestrel"
         // Design spec, section 17: the tag of a release is v and the version name; each release raises the code.
-        versionCode = 121
-        versionName = "1.2.1"
+        versionCode = 122
+        versionName = "1.2.2"
     }
     buildFeatures {
         compose = true
