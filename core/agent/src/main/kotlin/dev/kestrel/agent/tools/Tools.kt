@@ -137,6 +137,7 @@ object Tools {
     val DATA_AND_INTENT: Set<String> = setOf(
         FIND_CONTACT, FIND_MEDIA, SHARE_MEDIA, LIST_EVENTS, CREATE_EVENT, SET_ALARM, SET_TIMER, LIST_NOTIFICATIONS, LIST_SMS, COMPOSE_SMS,
         LIST_CALLS, GET_LOCATION, MEDIA_CONTROL, NAVIGATE, ADD_CONTACT, DELETE_CONTACT, SEARCH_CONVERSATIONS, OPEN_URL, OPEN_DEEP_LINK, OPEN_SETTINGS,
+        LIST_ALARMS,
     )
 
     // Every tool in its order, each description rendered from [capabilities], without the tools that they do not offer.
@@ -146,7 +147,7 @@ object Tools {
         tool(
             TYPE_TEXT,
             "${RuleStatements.EDITABLE} A placeholder such as [OTP_1] is typed as its real value only after the owner's yes. ${RuleStatements.KNOWN_PLACEHOLDERS} " +
-                RuleStatements.PLACEHOLDER_PLACES,
+                RuleStatements.placeholderPlaces(capabilities),
             listOf(target, "text" to string("The field's whole new text."), reason, category),
             listOf("target", "text", "reason", "category"),
         ),
@@ -308,13 +309,21 @@ object Tools {
             listOf(
                 "summary" to string("What was done; at most $SUMMARY_LIMIT characters."),
                 "evidence" to array(
-                    "What shows that the task is done: elements of the newest observation, or the steps of data tools. ${RuleStatements.TARGET_OR_STEP} " +
-                        "${RuleStatements.STILL_SHOWN} ${RuleStatements.SENT_SHOWN}",
+                    if (capabilities.dataTools) {
+                        "What shows that the task is done: elements of the newest observation, or the steps of data tools. ${RuleStatements.TARGET_OR_STEP} " +
+                            "${RuleStatements.STILL_SHOWN} ${RuleStatements.SENT_SHOWN}"
+                    } else {
+                        "What shows that the task is done: elements of the newest observation, or the steps that the owner did. " +
+                            "${RuleStatements.TARGET_OR_STEP_OWNER} ${RuleStatements.STILL_SHOWN} ${RuleStatements.SENT_SHOWN}"
+                    },
                     objectOf(
-                        listOf(
+                        listOfNotNull(
                             "target" to integer(RuleStatements.TARGET),
-                            "step" to integer("${RuleStatements.EVIDENCE_STEP} A step that acted on the screen is no evidence: cite its element instead."),
-                            "command" to integer(RuleStatements.EVIDENCE_COMMAND),
+                            "step" to integer(
+                                "${if (capabilities.dataTools) RuleStatements.EVIDENCE_STEP else RuleStatements.EVIDENCE_STEP_OWNER} " +
+                                    "A step that acted on the screen is no evidence: cite its element instead.",
+                            ),
+                            ("command" to integer(RuleStatements.EVIDENCE_COMMAND)).takeIf { capabilities.dataTools },
                             "checked" to boolean(RuleStatements.CHECKED),
                             "percent" to integer(RuleStatements.PERCENT),
                         ),

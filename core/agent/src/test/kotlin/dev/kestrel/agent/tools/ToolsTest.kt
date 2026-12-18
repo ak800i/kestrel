@@ -84,11 +84,15 @@ class ToolsTest {
         }
         val golden = javaClass.getResourceAsStream("/golden/tools-screen-only.jsonl")!!.bufferedReader().use { it.readText() }.trimEnd('\n')
 
-        assertEquals(golden, json)
         assertEquals(Tools.ALL.map { it.name }.filter { it !in Tools.DATA_AND_INTENT }, screenOnly.map { it.name })
+        // Plan 9A's list_alarms reads the clock's alarms as data, as list_events reads the calendar's (plan 9B, Task 9M).
+        assertFalse(Tools.LIST_ALARMS in screenOnly.map { it.name })
         assertFalse(json.contains("data tool"))
+        // No description names a tool that the round does not offer, such as list_events in the placeholders' rule (Task 9M).
+        for (tool in Tools.DATA_AND_INTENT) assertFalse(tool, Regex("\\b$tool\\b").containsMatchIn(json))
         assertTrue(Tools.OPEN_APP in screenOnly.map { it.name })
         assertEquals(Tools.ALL, Tools.offered(Capabilities.ALL))
+        assertEquals(golden, json)
     }
 
     // Spec 22.5.5 and 11.4: memory takes remember's place, forget's goes, and every later tool keeps its order.

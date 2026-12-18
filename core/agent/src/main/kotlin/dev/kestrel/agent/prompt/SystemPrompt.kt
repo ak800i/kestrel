@@ -103,6 +103,9 @@ object SystemPrompt {
             "open geo:0,0?q=Kalemegdan with the app Google Maps." to "",
         "\n- Prefer a data tool to reading the same thing off the screen." to "",
         "\n- Add or delete a contact only with ${Tools.ADD_CONTACT} and ${Tools.DELETE_CONTACT}, never on a contacts app's screen." to "",
+        "\n- Create alarms and timers only with ${Tools.SET_ALARM} and ${Tools.SET_TIMER}, never on a clock app's screen, also when the owner names " +
+            "the clock app or its alarm list is open; give ${Tools.SET_ALARM} the owner's day, such as tomorrow." to "",
+        RuleStatements.PLACEHOLDER_PLACES to RuleStatements.placeholderPlaces(Capabilities(dataTools = false)),
         "or the steps of data tools or of the owner that gave it" to "or the steps of the owner that gave it",
         "an action on the screen, a data tool's result or a step that the owner did" to "an action on the screen or a step that the owner did",
     )

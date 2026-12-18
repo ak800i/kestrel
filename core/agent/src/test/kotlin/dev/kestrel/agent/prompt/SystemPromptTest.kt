@@ -57,10 +57,10 @@ class SystemPromptTest {
         val screenOnly = Capabilities(dataTools = false)
         for ((marked, file) in listOf(false to "/golden/system-prompt-screen-only.txt", true to "/golden/system-prompt-screen-only-marked.txt")) {
             val prompt = SystemPrompt.of(screenOnly, marked)
-            assertEquals(SystemPromptTest::class.java.getResource(file)!!.readText(), prompt + "\n")
             for (tool in Tools.DATA_AND_INTENT) assertFalse(tool, Regex("\\b$tool\\b").containsMatchIn(prompt))
             assertFalse(prompt.contains("data tool"))
             assertTrue(prompt.contains("open a browser with ${Tools.OPEN_APP} and type the address into its address bar"))
+            assertEquals(SystemPromptTest::class.java.getResource(file)!!.readText(), prompt + "\n")
         }
         val full = SystemPrompt.of(Capabilities.ALL, marked = false)
         assertTrue(Tools.DATA_AND_INTENT.all { full.contains(it) || it in NOT_NAMED_IN_THE_PROMPT })
@@ -87,6 +87,7 @@ class SystemPromptTest {
         // The data and intent tools that the full prompt does not name, which only their own descriptions describe.
         private val NOT_NAMED_IN_THE_PROMPT = Tools.DATA_AND_INTENT - setOf(
             Tools.LIST_NOTIFICATIONS, Tools.SEARCH_CONVERSATIONS, Tools.OPEN_URL, Tools.OPEN_DEEP_LINK, Tools.OPEN_SETTINGS, Tools.ADD_CONTACT, Tools.DELETE_CONTACT,
+            Tools.SET_ALARM, Tools.SET_TIMER,
         )
     }
 }
