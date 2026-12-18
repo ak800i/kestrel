@@ -48,18 +48,38 @@ internal class ChecklistSteps(private val run: TaskRun) {
     /** Checks [call], the run's current step, against the rules, with [steps] the steps of this run that an item may be done by. */
     suspend fun update(call: AgentCall.UpdateChecklist, steps: Set<Int>): Done {
         if (savedLast) return refused(call, TWICE, CallFault(CallRule.CHECKLIST_RIGHT_AFTER))
-        val drafts = call.items.map { it.copy(text = run.vault.spoken(it.text), why = it.why?.let(run.vault::spoken)) }
-        return when (val check = ChecklistRules.check(drafts, state, steps, run.replies)) {
+        return when (val check = check(call, steps)) {
             is ChecklistCheck.Refused -> refused(call, check.reason, CallFault(check.rule, step = check.step))
             is ChecklistCheck.Saved -> {
-                state = check.state
                 savedLast = true
-                val checklist = check.state.checklist
-                run.trace.checklist(checklist)
-                val saved = "checklist saved, ${checklist.done} of ${checklist.items.size} done (${check.sent.joinToString(", ")})"
+                val saved = save(check)
                 Done(call.tool, result = "$saved.", summary = "Step ${run.replies}: $saved.", last = saved, counted = false)
             }
         }
+    }
+
+    /**
+     * The checklist's update [call] that rides along with the step's own call ([Tools.RIDE]; spec 11.4): checked by the same
+     * rules as update_checklist, except that the step's call stands between it and the last update, and saved before that
+     * call runs. Its sentence goes into that call's result; a refused update leaves the checklist as it was, and the call
+     * still runs.
+     */
+    suspend fun ride(call: AgentCall.UpdateChecklist, steps: Set<Int>): String = when (val check = check(call, steps)) {
+        is ChecklistCheck.Refused -> "Checklist not saved: ${check.reason.trimEnd('.')}."
+        is ChecklistCheck.Saved -> "${save(check).replaceFirstChar(Char::uppercase)}."
+    }
+
+    private fun check(call: AgentCall.UpdateChecklist, steps: Set<Int>): ChecklistCheck {
+        val drafts = call.items.map { it.copy(text = run.vault.spoken(it.text), why = it.why?.let(run.vault::spoken)) }
+        return ChecklistRules.check(drafts, state, steps, run.replies)
+    }
+
+    // Saves the checklist that [check] accepted, reports it to the goal, and says so.
+    private suspend fun save(check: ChecklistCheck.Saved): String {
+        state = check.state
+        val checklist = check.state.checklist
+        run.trace.checklist(checklist)
+        return "checklist saved, ${checklist.done} of ${checklist.items.size} done (${check.sent.joinToString(", ")})"
     }
 
     private fun refused(call: AgentCall.UpdateChecklist, reason: String, fault: CallFault): Done {

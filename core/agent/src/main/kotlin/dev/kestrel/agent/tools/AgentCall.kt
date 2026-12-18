@@ -294,7 +294,8 @@ data class NoteDraft(val app: String, val note: String) {
  * [Invalid.fault] the rule that the call broke.
  */
 sealed interface ParsedCall {
-    data class Valid(val call: AgentCall) : ParsedCall
+    /** [ride] is the checklist's update that rides along with [call] ([Tools.RIDE]), or null. */
+    data class Valid(val call: AgentCall, val ride: AgentCall.UpdateChecklist? = null) : ParsedCall
 
     data class Invalid(val reason: String, val fault: CallFault) : ParsedCall
 }

@@ -313,7 +313,9 @@ class ToolArgumentsTest {
             "memory" to "action" to parse("memory", "{}"),
             "navigate" to "app" to parse("navigate", """{"to": "home"}"""),
             "update_checklist" to "items.state" to parse("update_checklist", """{"items": [{"text": "A"}]}"""),
-        )
+        ) + RIDING.map { (tool, arguments) ->
+            tool to "checklist.state" to parse(tool, """{$arguments, "checklist": [{"text": "A"}]}""", if (tool == "set_slider") sliders else table)
+        }
         val required = Tools.ALL.flatMap { tool -> requiredLists(tool.parameters).map { (path, values) -> (tool.name to path) to values } }.toMap()
         assertEquals(required.keys, withoutIt.keys)
         for ((case, parsed) in withoutIt) {
@@ -376,4 +378,24 @@ class ToolArgumentsTest {
         )
         assertEquals(CallFault(CallRule.TARGET_OR_STEP, "evidence"), fault("finish", """{"summary": "Done.", "evidence": [{"command": 1, "target": 1}]}"""))
     }
+
+    private companion object {
+        // A valid call of each tool that carries a checklist's update ([Tools.RIDES]; plan 9B's fix round 1), without the update.
+        val RIDING = mapOf(
+            "tap" to """"target": 1, "reason": "r", "category": "reading"""",
+            "long_press" to """"target": 1, "reason": "r", "category": "reading"""",
+            "type_text" to """"target": 2, "text": "Hi", "reason": "r", "category": "typing_request"""",
+            "scroll" to """"direction": "down", "reason": "r", "category": "reading"""",
+            "swipe" to """"direction": "left", "reason": "r", "category": "reading"""",
+            "back" to """"reason": "r"""",
+            "home" to """"reason": "r"""",
+            "open_app" to """"name": "Viber", "reason": "r"""",
+            "open_url" to """"url": "https://example.com", "reason": "r"""",
+            "open_deep_link" to """"uri": "geo:0,0?q=Belgrade", "reason": "r"""",
+            "open_settings" to """"page": "wifi", "reason": "r"""",
+            "set_slider" to """"target": 2, "percent": 30, "reason": "r", "category": "ordinary_settings"""",
+            "finish" to """"summary": "Done.", "evidence": [{"target": 1}]""",
+        )
+    }
+
 }

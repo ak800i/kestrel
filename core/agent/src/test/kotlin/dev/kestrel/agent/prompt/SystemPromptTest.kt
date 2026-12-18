@@ -25,9 +25,10 @@ class SystemPromptTest {
         val full = SystemPrompt.of(Capabilities.ALL, marked = false)
         Category.ACTIONS.forEach { assertTrue(it.wire, full.contains(it.wire)) }
         assertFalse(Regex("""\d{1,2}:\d{2}|20\d\d""").containsMatchIn(full))
-        // Plan 8C's section on the owner's instructions took the prompt past 7,500 characters, plan 8F's skills past 8,500, and plan 9A's
-        // alarm rule, which names the clock app that the owner names, past 9,000.
-        assertTrue(full.length in 3_500..9_100)
+        // Plan 8C's section on the owner's instructions took the prompt past 7,500 characters, plan 8F's skills past 8,500, plan 9A's
+        // alarm rule, which names the clock app that the owner names, past 9,000, and plan 9B's checklist that rides along with
+        // an action past 9,100.
+        assertTrue(full.length.toString(), full.length in 3_500..9_400)
     }
 
     // Plan 7A: the prompt names the agent's own markers exactly as the run writes them.

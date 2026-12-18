@@ -534,10 +534,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             typedSecret = true
             trace.secretTyped()
         }
-        val done = TaskScope.ofTool(reply.name)?.let(::held)?.let { Done(reply.name, held = it, executed = false) } ?: execute(reply.call)
+        // The checklist's update that rides along with a call that runs is saved first, so that `finish` sees its closed items.
+        val gated = TaskScope.ofTool(reply.name)?.let(::held)
+        val rode = if (gated == null) reply.ride?.let { checklists.ride(it, actedSteps + okDataSteps + ownerSteps) } else null
+        val done = gated?.let { Done(reply.name, held = it, executed = false) } ?: execute(reply.call)
         done.held?.let { held ->
             path.ended()
-            notYet(message, reply, held, started)
+            notYet(message, reply, held, started, rode)
             return
         }
         path.acted(done.outcome)
@@ -553,6 +556,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val data = done.data?.takeIf { next == null }
         if (next != null) done.data?.let { line += "\n" + it.text }
         done.extra?.let { line += "\n" + it.text }
+        rode?.let { line += "\n" + it }
         if (frontCheck.takeAppStopped()) line += "\n" + APP_STOPPED
         // Spec 22.5.3: an app first in front after this step, or a contact that this data step first names, gets its
         // guidance below the result line, where it never shrinks.
@@ -617,9 +621,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // guidance, and the model calls again with it in view; the call counts neither as progress nor as a step without
     // progress, as update_checklist does not, and its reply's other calls are not run. The step has no observation, so
     // its result never shrinks.
-    private suspend fun notYet(message: ChatMessage.Assistant, reply: Reply.Act, held: Held, started: Long) {
+    private suspend fun notYet(message: ChatMessage.Assistant, reply: Reply.Act, held: Held, started: Long, rode: String? = null) {
         val summary = StepResult.line(replies, GuidanceText.notYet(held.kind))
-        val line = summary + "\n" + held.part.text.text
+        val line = listOfNotNull(summary, rode, held.part.text.text).joinToString("\n")
         conversation.add(Step(replies, message, listOf(ResultText(reply.callId, reply.name, Redacted.kestrel(line))) + reply.notRun, summary = Redacted.kestrel(summary)))
         pendingPrompt = line
         events.resultSent(CallStatus.NOT_RUN, line, null, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started)

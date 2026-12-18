@@ -138,7 +138,10 @@ object ToolArguments {
         if (Tools.offered(capabilities).none { it.name == name }) return ParsedCall.Invalid(NO_SUCH_TOOL, CallFault(CallRule.UNKNOWN_TOOL))
         return try {
             placeholder(name, arguments, vault)
-            ParsedCall.Valid(read(name, Reader(arguments, table)))
+            val reader = Reader(arguments, table)
+            val call = read(name, reader)
+            val ride = if (name in Tools.RIDES) reader.array(Tools.RIDE)?.let { AgentCall.UpdateChecklist(checklist(reader, Tools.RIDE)) } else null
+            ParsedCall.Valid(call, ride)
         } catch (bad: Bad) {
             // A key that the schema does not have is the model's own text, which no fault names (spec 16.5).
             ParsedCall.Invalid(bad.reason, bad.fault.within(Tools.argumentNames(name)))
@@ -204,7 +207,7 @@ object ToolArguments {
         Tools.SET_SLIDER -> AgentCall.SetSlider(r.target(slider = true), r.int("percent", 0..100), reason(r), category(r))
         Tools.ADD_CONTACT -> AgentCall.AddContact(r.string("name", Tools.NAME_LIMIT), number(r))
         Tools.DELETE_CONTACT -> AgentCall.DeleteContact(r.int("contact", 1..Tools.LIST_MAX))
-        Tools.UPDATE_CHECKLIST -> AgentCall.UpdateChecklist(checklist(r))
+        Tools.UPDATE_CHECKLIST -> AgentCall.UpdateChecklist(checklist(r, "items"))
         Tools.SEARCH_CONVERSATIONS -> search(r)
         Tools.SKILL -> skill(r)
         else -> throw Bad(NO_SUCH_TOOL, CallRule.UNKNOWN_TOOL)
@@ -293,13 +296,14 @@ object ToolArguments {
     }
 
     /**
-     * update_checklist's items (design 7.2 of sub-project 7): each with a text, a state and the limits of its description,
-     * and an id only in the form that Kestrel gives; `ChecklistRules` checks the list itself.
+     * update_checklist's items (design 7.2 of sub-project 7), in its argument [name] or in another call's [Tools.RIDE]:
+     * each with a text, a state and the limits of its description, and an id only in the form that Kestrel gives;
+     * `ChecklistRules` checks the list itself.
      */
-    private fun checklist(r: Reader): List<ChecklistDraft> {
-        val items = r.array("items") ?: r.missing("items")
+    private fun checklist(r: Reader, name: String): List<ChecklistDraft> {
+        val items = r.array(name) ?: r.missing(name)
         return items.map { item ->
-            val fields = Reader(item as? JsonObject ?: r.bad("Each item of items must be an object.", CallRule.NOT_OBJECT, "items"), r.table, "items")
+            val fields = Reader(item as? JsonObject ?: r.bad("Each item of $name must be an object.", CallRule.NOT_OBJECT, name), r.table, name)
             val id = fields.optionalString("id")
             if (id != null && !ChecklistItem.isId(id)) fields.bad("An item's id must be an id from the last checklist result, such as c3.", CallRule.BAD_FORMAT, "id")
             ChecklistDraft(

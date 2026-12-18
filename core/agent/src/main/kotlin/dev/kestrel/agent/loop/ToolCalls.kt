@@ -23,10 +23,17 @@ sealed interface Reply {
     /**
      * The reply's first call [call] runs; [notRun] answers each other call of the reply (D32 item 6); [arguments] are the
      * call's arguments as Kestrel read them, without datamarking's marks, which a routine records (design D13 of
-     * sub-project 6).
+     * sub-project 6); [ride] is the checklist's update that the call carries ([Tools.RIDE]), saved before it runs.
      */
-    data class Act(val callId: String, val name: String, val call: AgentCall, val notRun: List<ResultText>, val arguments: JsonObject) : Reply {
-        override fun toString(): String = "Act(call=$call, notRun=${notRun.size})"
+    data class Act(
+        val callId: String,
+        val name: String,
+        val call: AgentCall,
+        val notRun: List<ResultText>,
+        val arguments: JsonObject,
+        val ride: AgentCall.UpdateChecklist? = null,
+    ) : Reply {
+        override fun toString(): String = "Act(call=$call, notRun=${notRun.size}, ride=${ride != null})"
     }
 
     /**
@@ -80,7 +87,7 @@ object ToolCalls {
         // arguments, and Kestrel never types, speaks, compares or stores one (design D13 of sub-project 6).
         val arguments = quoting.unmarkedArguments(first.arguments)
         return when (val parsed = ToolArguments.parse(first.name, arguments, table, vault, capabilities)) {
-            is ParsedCall.Valid -> Reply.Act(first.id, first.name, parsed.call, notRun, arguments)
+            is ParsedCall.Valid -> Reply.Act(first.id, first.name, parsed.call, notRun, arguments, parsed.ride)
             is ParsedCall.Invalid ->
                 Reply.Invalid(listOf(ResultText(first.id, first.name, Redacted.kestrel(parsed.reason), failed = true)) + notRun, null, known, parsed.fault)
         }

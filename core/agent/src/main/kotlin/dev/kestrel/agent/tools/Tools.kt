@@ -74,6 +74,15 @@ object Tools {
      */
     val ACTING: Set<String> = WITH_CATEGORY + setOf(BACK, HOME, OPEN_APP, OPEN_URL, OPEN_DEEP_LINK, OPEN_SETTINGS)
 
+    /** The argument of a checklist's update that rides along with another call of the same reply. */
+    const val RIDE = "checklist"
+
+    /**
+     * The tools whose call may carry the checklist's update in [RIDE] (spec 11.4; plan 9B's fix round 1): the actions and
+     * `finish`, so that keeping the checklist costs no reply of its own.
+     */
+    val RIDES: Set<String> = ACTING + FINISH
+
     internal const val REASON_LIMIT = 120
     internal const val QUESTION_LIMIT = 200
     internal const val SAY_LIMIT = 600
@@ -127,8 +136,20 @@ object Tools {
     )
     private val direction = "direction" to string("Which way to move the content's view: up, down, left or right.", DIRECTIONS)
 
+    // update_checklist's item, as [RIDE] carries it: its fields without their descriptions, which update_checklist's own give.
+    private val ridingItem = objectOf(
+        listOf(
+            "id" to JsonObject(mapOf("type" to JsonPrimitive("string"))),
+            "text" to JsonObject(mapOf("type" to JsonPrimitive("string"))),
+            "state" to JsonObject(mapOf("type" to JsonPrimitive("string"), "enum" to JsonArray(ItemState.entries.map { JsonPrimitive(it.wire) }))),
+            "step" to JsonObject(mapOf("type" to JsonPrimitive("integer"))),
+            "why" to JsonObject(mapOf("type" to JsonPrimitive("string"))),
+        ),
+        listOf("text", "state"),
+    )
+
     private fun tool(name: String, description: String, properties: List<Pair<String, JsonObject>>, required: List<String>) =
-        ToolSpec(name, description, objectOf(properties, required))
+        ToolSpec(name, description, objectOf(if (name in RIDES) properties + (RIDE to array(RuleStatements.RIDE, ridingItem)) else properties, required))
 
     /**
      * The data tools and the intent tools, which a round without data tools neither describes nor accepts (plan 9B,

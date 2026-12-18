@@ -434,6 +434,48 @@ class AgentGoalTest {
         assertEquals(saved, report.checklist)
     }
 
+    // Plan 9B's fix round 1: the checklist's update rides along with the step's own action or with finish, in the same
+    // reply, so that keeping the checklist costs no reply; the update is saved before the call runs.
+    @Test
+    fun aChecklistUpdateRidesAlongWithAnActionAndWithFinishInTheSameReply() = runTest {
+        val open = call(
+            "tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading",
+            "checklist" to listOf(item("Open Ana's chat", "doing"), item("Read her message", "todo")),
+        )
+        val finish = call(
+            "finish", null, null, null, "summary" to "Ana wrote Hi.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
+            "checklist" to listOf(item("Open Ana's chat", "done", "id" to "c1", "step" to 1), item("Read her message", "done", "id" to "c2", "step" to 1)),
+        )
+        val harness = Harness(Screens.chats(), listOf(open, finish))
+        harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
+
+        val report = harness.run("Read Ana's newest message")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(2, report.steps)
+        assertTrue(harness.requestText(1).contains("Checklist saved, 0 of 2 done (c1, c2)."))
+        val done = Checklist(listOf(ChecklistItem("c1", "Open Ana's chat", ItemState.DONE, step = 1), ChecklistItem("c2", "Read her message", ItemState.DONE, step = 1)))
+        assertEquals(done, report.checklist)
+    }
+
+    // A ride that breaks a checklist rule leaves the checklist as it was, and its call still runs.
+    @Test
+    fun aRidingUpdateThatBreaksARuleIsNotSavedAndItsCallStillRuns() = runTest {
+        val open = call(
+            "tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading",
+            "checklist" to listOf(item("Open Ana's chat", "done", "step" to 1)),
+        )
+        val harness = Harness(Screens.chats(), listOf(open, fail()))
+        harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
+
+        harness.run("Read Ana's newest message")
+
+        val result = harness.requestText(1)
+        assertTrue(result, result.contains("Result (step 1): tapped \"Ana Petrović\""))
+        assertTrue(result, result.contains("Checklist not saved: Step 1 cannot mark c1 done"))
+        assertEquals(emptyList<Checklist>(), harness.goal.checklists)
+    }
+
     // An item comes into the checklist at the step of its update, so no earlier step can have done it.
     @Test
     fun aStepBeforeTheUpdateThatAddedAnItemCannotMarkItDone() = runTest {
