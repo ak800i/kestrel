@@ -1023,7 +1023,7 @@ class AgentToolsTest {
     @Test
     fun aDataToolOpensItsIntentPinnedToTheAppThatAndroidResolvesItTo() = runTest {
         // A clock app whose alarm list Kestrel does not read, so that set_alarm sends its alarm intent alone (plan 9A).
-        val clock = "com.sec.android.app.clockpackage"
+        val clock = "com.example.clock"
         val intent = IntentSpec("android.intent.action.SET_ALARM")
         val harness = opening("set_alarm", call("set_alarm", null, null, null, "hour" to 7, "minute" to 30), intent)
         harness.screen.resolver = { clock }

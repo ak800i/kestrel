@@ -1,6 +1,12 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.Screens
+import dev.kestrel.agent.loop.clock.ClockAlarm
+import dev.kestrel.agent.loop.clock.ClockCard
+import dev.kestrel.agent.loop.clock.ClockStep
+import dev.kestrel.agent.loop.clock.ClockText
+import dev.kestrel.agent.loop.clock.ClockWords
+import dev.kestrel.agent.loop.clock.GoogleClock
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
@@ -43,17 +49,17 @@ class GoogleClockTest {
         val card = GoogleClock.step(screen("list-today"), tomorrow) as ClockStep.Press
         assertTrue(card.element.contentDescription.orEmpty().startsWith("Alarm Probe. Today 10:45"))
         // Another label, or an alarm that does not ring today, is no card of this alarm, and the list shows the alarm's time.
-        assertEquals(ClockStep.Lost(GoogleClock.NOT_LISTED), GoogleClock.step(screen("list-today"), tomorrow.copy(label = "Gym")))
-        assertEquals(ClockStep.Lost(GoogleClock.NOT_LISTED), GoogleClock.step(screen("list-today"), tomorrow.copy(label = null)))
-        assertEquals(ClockStep.Lost(GoogleClock.NOT_LISTED), GoogleClock.step(screen("list-today"), tomorrow.copy(next = today.plusDays(1), date = today.plusDays(2))))
+        assertEquals(ClockStep.Lost(ClockWords.NOT_LISTED), GoogleClock.step(screen("list-today"), tomorrow.copy(label = "Gym")))
+        assertEquals(ClockStep.Lost(ClockWords.NOT_LISTED), GoogleClock.step(screen("list-today"), tomorrow.copy(label = null)))
+        assertEquals(ClockStep.Lost(ClockWords.NOT_LISTED), GoogleClock.step(screen("list-today"), tomorrow.copy(next = today.plusDays(1), date = today.plusDays(2))))
     }
 
     @Test
     fun aCardScheduledForTheDateEndsTheMoveAndOneForAnotherDateIsNotTheAlarm() {
         val eighteenth = tomorrow.copy(date = LocalDate.of(2026, 12, 18))
         assertTrue(GoogleClock.step(screen("list-december-18"), eighteenth) is ClockStep.Moved)
-        assertEquals(ClockStep.Lost(GoogleClock.NOT_LISTED), GoogleClock.step(screen("list-december-18"), tomorrow))
-        assertEquals(ClockStep.Lost(GoogleClock.NOT_LISTED), GoogleClock.step(screen("list-tomorrow"), eighteenth))
+        assertEquals(ClockStep.Lost(ClockWords.NOT_LISTED), GoogleClock.step(screen("list-december-18"), tomorrow))
+        assertEquals(ClockStep.Lost(ClockWords.NOT_LISTED), GoogleClock.step(screen("list-tomorrow"), eighteenth))
     }
 
     @Test
@@ -94,7 +100,7 @@ class GoogleClockTest {
             listOf(
                 ClockCard(LocalTime.of(8, 30), label = null, days = WEEKDAYS, on = false),
                 ClockCard(LocalTime.of(9, 0), label = null, days = setOf(DayOfWeek.SUNDAY, DayOfWeek.SATURDAY), on = false),
-                ClockCard(LocalTime.of(22, 45), label = "ProbeB", days = emptySet(), on = true, next = TODAY),
+                ClockCard(LocalTime.of(22, 45), label = "ProbeB", days = emptySet(), on = true, rings = TODAY),
                 ClockCard(LocalTime.of(22, 45), label = "Probe", days = emptySet(), on = false),
             ),
             GoogleClock.alarms(screen("list-two-labels"), TODAY),
@@ -112,7 +118,7 @@ class GoogleClockTest {
         val evening = LocalTime.of(22, 45)
         val morning = LocalTime.of(8, 30)
 
-        assertEquals(listOf(ClockCard(evening, "Probe", days = emptySet(), on = true, next = TODAY)), alike("list-evening", evening, "Probe"))
+        assertEquals(listOf(ClockCard(evening, "Probe", days = emptySet(), on = true, rings = TODAY)), alike("list-evening", evening, "Probe"))
         assertEquals(listOf(ClockCard(evening, "Probe", days = emptySet(), on = false)), alike("list-probe-off", evening, "Probe"))
         assertEquals(emptyList<ClockCard>(), alike("list-two-labels", evening, "Gym"))
         assertEquals(2, alike("list-two-labels", evening, null).size)
@@ -145,7 +151,7 @@ class GoogleClockTest {
 
     @Test
     fun twoCardsOfTheAlarmThatLookAlikeStopTheMove() {
-        assertEquals(ClockStep.Lost(GoogleClock.ALIKE), GoogleClock.step(screen("list-alike"), evening))
+        assertEquals(ClockStep.Lost(ClockWords.ALIKE), GoogleClock.step(screen("list-alike"), evening))
     }
 
     @Test
@@ -162,9 +168,9 @@ class GoogleClockTest {
         assertEquals(LocalDate.of(2027, 1, 5), GoogleClock.scheduledFor("Scheduled for January 5", today))
         assertEquals(LocalDate.of(2027, 12, 18), GoogleClock.scheduledFor("Scheduled for December 18, 2027", today))
         assertEquals(null, GoogleClock.scheduledFor("Upcoming alarm", today))
-        assertEquals(LocalTime.of(15, 55), GoogleClock.time("3:55 PM"))
-        assertEquals(LocalTime.of(15, 55), GoogleClock.time("15:55"))
-        assertEquals(LocalTime.of(0, 5), GoogleClock.time("12:05 AM"))
+        assertEquals(LocalTime.of(15, 55), ClockText.time("3:55 PM"))
+        assertEquals(LocalTime.of(15, 55), ClockText.time("15:55"))
+        assertEquals(LocalTime.of(0, 5), ClockText.time("12:05 AM"))
     }
 
     // A weekly card names its days for TalkBack as Google Clock 9.3 says them; any other words are days that Kestrel cannot read.

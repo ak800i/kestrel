@@ -1,7 +1,9 @@
 package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.AlarmSchedule
-import dev.kestrel.agent.loop.GoogleClock
+import dev.kestrel.agent.loop.clock.ClockWords
+import dev.kestrel.agent.loop.clock.GoogleClock
+import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Direction
@@ -145,8 +147,8 @@ class AlarmDateTest {
         harness.run("set an alarm for 22:45 tomorrow called Gym")
 
         assertEquals(listOf(SHOW_ALARMS, intent.action), harness.screen.sent.map { it.action })
-        // No card after 22:45 is shown, so Kestrel scrolled the list to its end before the intent.
-        assertEquals(listOf("Launch", "Scroll", "Launch"), harness.kinds().take(3))
+        // A read of only the last part would miss a change to an earlier card.
+        assertEquals(listOf("Launch", "Scroll", "Scroll", "Launch"), harness.kinds().take(4))
         assertTrue(harness.lastRequestText(), !harness.lastRequestText().contains("Kestrel set nothing"))
     }
 
@@ -159,12 +161,12 @@ class AlarmDateTest {
 
         assertTrue(harness.kinds().toString(), "Tap" !in harness.kinds())
         val text = harness.lastRequestText()
-        assertTrue(text, text.contains("and could not move it to tomorrow on the clock's screen: ${GoogleClock.ALIKE}."))
+        assertTrue(text, text.contains("and could not move it to tomorrow on the clock's screen: ${ClockWords.ALIKE}."))
     }
 
     @Test
     fun aClockAppWhoseScreenKestrelDoesNotKnowSetsNothingAndSaysSo() = runTest {
-        val harness = harness(clock = "com.sec.android.app.clockpackage")
+        val harness = harness(clock = "com.example.clock")
 
         harness.run("set an alarm for 10:45 tomorrow called Probe")
 
@@ -277,7 +279,7 @@ class AlarmDateTest {
     // Kestrel cannot read the list of a clock app whose screens it does not know: the intent alone runs as Android gives it.
     @Test
     fun aClockAppWhoseScreenKestrelDoesNotKnowTakesTheIntentAlone() = runTest {
-        val harness = alone("hour" to 22, "minute" to 45).intentAlone(clock = "com.sec.android.app.clockpackage")
+        val harness = alone("hour" to 22, "minute" to 45).intentAlone(clock = "com.example.clock")
 
         harness.run("set an alarm for 22:45")
 
@@ -428,7 +430,7 @@ class AlarmDateTest {
 
     @Test
     fun listAlarmsOfAClockAppWhoseScreenKestrelDoesNotKnowReadsNothingAndSaysSo() = runTest {
-        val harness = listing(clock = "com.sec.android.app.clockpackage")
+        val harness = listing(clock = "com.example.clock")
 
         harness.run("which alarms do I have")
 
@@ -436,7 +438,141 @@ class AlarmDateTest {
         assertTrue(harness.lastRequestText(), harness.lastRequestText().contains(AlarmSchedule.NOT_READABLE))
     }
 
+    @Test
+    fun samsungWithoutCapabilitiesNeverReceivesAnAlarmIntent() = runTest {
+        for (h in listOf(
+            alone("hour" to 11, "minute" to 0).intentAlone(SAMSUNG),
+            alone("hour" to 11, "minute" to 0, "days" to listOf("monday")).intentAlone(SAMSUNG),
+            harness(clock = SAMSUNG),
+        )) {
+            h.run("set the alarm")
+            assertTrue(h.screen.sent.isEmpty())
+            assertTrue(h.lastRequestText(), h.lastRequestText().contains("cannot yet check"))
+        }
+    }
+
+    @Test
+    fun aClockThatCannotReadDoesNotOpenTheList() = runTest {
+        val h = listing(SAMSUNG)
+        h.run("list my alarms")
+        assertTrue(h.screen.sent.isEmpty())
+        assertTrue(h.lastRequestText().contains(AlarmSchedule.NOT_READABLE))
+    }
+
+    @Test
+    fun anUnregisteredClockStillReceivesAWeeklyIntent() = runTest {
+        val h = alone("hour" to 11, "minute" to 0, "days" to listOf("monday")).intentAlone("com.example.clock")
+        h.run("set an alarm every Monday")
+        assertEquals(listOf(intent.action), h.screen.sent.map { it.action })
+    }
+
+    @Test
+    fun anotherListHandlerIsNotEvidenceForTheAlarmIntent() = runTest {
+        val h = harness()
+        h.screen.installed += "com.example.clock"
+        h.screen.resolver = { if (it.action == SHOW_ALARMS) "com.example.clock" else GoogleClock.PACKAGE }
+        h.run("set the alarm")
+        assertTrue(h.screen.sent.isEmpty())
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("different clock"))
+    }
+
+    private fun cutList(): ScreenSnapshot = screen("list-before").let { list ->
+        list.copy(elements = list.elements.map { if (ScreenTree.idName(it.viewId) == "onoff") it.copy(viewId = null) else it })
+    }
+
+    @Test
+    fun anUnreadSwitchMakesTheListIncompleteRatherThanEmpty() = runTest {
+        val h = listing()
+        h.screen.onOpen(cutList())
+        h.run("list alarms")
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("incomplete") && h.lastRequestText().contains("switch"))
+    }
+
+    @Test
+    fun anUnreadCardStopsTheIntent() = runTest {
+        val h = harness()
+        h.screen.onOpen(cutList())
+        h.run("set an alarm")
+        assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+        assertTrue(h.lastRequestText().contains("incomplete"))
+    }
+
+    @Test
+    fun anUnknownScreenExplainsWhyTheListIsIncomplete() = runTest {
+        val h = listing()
+        h.clockScreens(before = "editor")
+        h.run("list alarms")
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("incomplete") && h.lastRequestText().contains("did not show"))
+    }
+
+    @Test
+    fun aFailedScrollCannotProveAnEndOfTheList() = runTest {
+        val h = listing()
+        h.clockScreens(before = "list-two-labels")
+        h.screen.outcome = { ActionOutcome(done = it !is ScreenAction.Scroll, method = "fake") }
+        h.run("list alarms")
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("incomplete") && h.lastRequestText().contains("alarm list"))
+    }
+
+    @Test
+    fun aNewCardWithAnotherCardChangedIsNotPressed() = runTest {
+        val h = harness()
+        h.clockScreens(before = "list-evening", after = "list-today")
+        h.run("set an alarm")
+        assertTrue("Tap" !in h.kinds())
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("inventory"))
+    }
+
+    @Test
+    fun noNewCardStopsBeforeAnyPress() = runTest {
+        val h = harness()
+        h.clockScreens(after = "list-before")
+        h.run("set an alarm")
+        assertTrue("Tap" !in h.kinds())
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("inventory"))
+    }
+
+    @Test
+    fun anAlarmAlreadyOnTheRequestedDayPreventsTheIntent() = runTest {
+        val h = harness()
+        h.clockScreens(before = "list-tomorrow")
+        h.run("set an alarm")
+        assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+        assertTrue(h.lastRequestText().contains("Kestrel set nothing"))
+    }
+
+    private fun Harness.afterSave(next: ScreenSnapshot) {
+        screen.on({ action, shown ->
+            val key = (action as? ScreenAction.Tap)?.key
+            key != null && ScreenTree.idName(shown.element(key)?.viewId) == "save_button"
+        }) { next }
+        clockScreens("alarm_card" to "editor-scheduled")
+    }
+
+    @Test
+    fun aChangedOtherCardAfterSaveIsNeverSuccess() = runTest {
+        val h = harness()
+        val saved = screen("list-tomorrow")
+        val other = saved.elements.first { ScreenTree.idName(it.viewId) == "onoff" }
+        h.afterSave(saved.copy(elements = saved.elements.map { if (it === other) it.copy(checked = !it.checked) else it }))
+        h.run("set an alarm")
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("inventory"))
+        assertTrue(!h.lastRequestText().contains("the clock's alarm list shows it there"))
+        assertTrue(h.lastRequestText().contains("could not verify"))
+        assertTrue(!h.lastRequestText().contains("rings once, today"))
+    }
+
+    @Test
+    fun aSaveWithoutTheRequestedAlarmDoesNotPressTheCardAgain() = runTest {
+        val h = harness()
+        h.afterSave(screen("list-today"))
+        h.run("set an alarm")
+        assertEquals(2, h.kinds().count { it == "Tap" })
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("inventory"))
+    }
+
     private companion object {
+        const val SAMSUNG = "com.sec.android.app.clockpackage"
         const val SHOW_ALARMS = "android.intent.action.SHOW_ALARMS"
         val HOME: ScreenSnapshot = Screens.app("com.android.launcher3", "Home")
     }

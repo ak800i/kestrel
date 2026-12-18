@@ -103,7 +103,7 @@ internal class DataSteps(private val run: TaskRun) {
                 // An alarm is set once the clock's list shows none that its intent would take, and moved to its date there; the
                 // clock's alarms are read on its list; both show the app in front again afterwards (plan 9A).
                 var shown = launch.target.takeIf { opens.front }
-                val schedule = AlarmSchedule(run, call.tool)
+                val schedule = AlarmSchedule(run, call.tool, launch.target)
                 val clock = when (call) {
                     is AgentCall.SetAlarm -> schedule.set(call, now, launch, front)
                     AgentCall.ListAlarms -> schedule.list(launch, front, now.toLocalDate())

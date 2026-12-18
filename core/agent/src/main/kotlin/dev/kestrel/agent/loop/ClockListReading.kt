@@ -1,10 +1,12 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.loop.clock.ClockCard
+import dev.kestrel.agent.loop.clock.ClockWords
 import dev.kestrel.agent.port.Direction
 import kotlin.math.abs
 
 /**
- * One window of Google Clock's alarm list: its [cards] from the top to the bottom, and the list's own [top] and [bottom]
+ * One window of a clock's alarm list: its [cards] from the top to the bottom, and the list's own [top] and [bottom]
  * on the screen, which cut the cards at the window's edges.
  */
 internal class ClockWindow(val cards: List<ShownCard>, val top: Int, val bottom: Int)
@@ -14,6 +16,11 @@ internal class ClockWindow(val cards: List<ShownCard>, val top: Int, val bottom:
  * switch, and the part of the card that the window shows, from [top] to [bottom] on the screen.
  */
 internal class ShownCard(val card: ClockCard?, val top: Int, val bottom: Int)
+
+internal sealed interface ListRead {
+    class Complete(val cards: List<ClockCard>) : ListRead
+    class Incomplete(val reason: String) : ListRead
+}
 
 /**
  * The alarm list read window by window as it scrolls (plan 9A's release candidate): each card once by its place in the
@@ -32,16 +39,22 @@ internal class ClockListReading {
     private var coveredTop = 0
     private var coveredBottom = 0
 
-    /** The alarms read so far, from the list's top to its bottom; a card whose time or switch no window showed is left out. */
-    val cards: List<ClockCard> get() = placed.sortedBy { it.top }.mapNotNull { it.card }
+    private var unplaced = false
+
+    fun finish(top: Boolean, bottom: Boolean): ListRead {
+        if (unplaced) return ListRead.Incomplete(ClockWords.UNPLACED)
+        if (!read || !top || !bottom) return ListRead.Incomplete("the list was not read to both ends")
+        return ListRead.Complete(placed.sortedBy { it.top }.map { it.card ?: return ListRead.Incomplete("a card's time or switch was not visible") })
+    }
 
     /**
      * Adds [window], which a scroll in the direction [scrolled] showed after the window added last, or, without one, the
      * list's first window; false when its place in the list cannot be told.
      */
     fun add(window: ClockWindow, scrolled: Direction?): Boolean {
+        if (unplaced) return false
         if (scrolled == null) {
-            if (read) return false
+            if (read) return false.also { unplaced = true }
             place(window, 0)
             return true
         }
@@ -51,7 +64,7 @@ internal class ClockListReading {
             val moved = candidate - offset
             (if (scrolled == Direction.DOWN) moved > 0 else moved < 0) && abs(moved) <= step && fits(window, candidate)
         }
-        if (fitting.size != 1) return false
+        if (fitting.size != 1) return false.also { unplaced = true }
         place(window, fitting.single())
         return true
     }
