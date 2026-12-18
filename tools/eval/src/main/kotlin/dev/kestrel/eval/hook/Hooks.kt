@@ -92,8 +92,10 @@ class Hooks(
      */
     fun benchmarkClock(utc: Long? = null, clear: Boolean = false): HookAnswer =
         read("benchmark-clock", utc?.let { Extra.LongNumber("utc", it) }, Extra.Flag("clear", true).takeIf { clear })
+
     /** benchmark-actions (plan 9B, R3-2): the session's action record, `actions=<n> <attempt>:<kind>:<uptime>:<performed|dropped>,…`. */
     fun benchmarkActions(session: String): HookAnswer = read("benchmark-actions", Extra.Text("session", session))
+
     /** benchmark-attempt (plan 9B, R2-1): `accepted tag=<t>` or `not-accepted commands-since=<n>`, from the session's own record. */
     fun benchmarkAttempt(session: String, attempt: String): HookAnswer = read("benchmark-attempt", Extra.Text("session", session), Extra.Text("attempt", attempt))
 

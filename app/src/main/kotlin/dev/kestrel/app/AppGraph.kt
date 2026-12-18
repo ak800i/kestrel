@@ -158,9 +158,9 @@ import dev.kestrel.privacy.logs.ActivityKind
 import dev.kestrel.privacy.logs.describeWithoutMessagesByCause
 import dev.kestrel.privacy.network.BlockedRequestException
 import dev.kestrel.privacy.network.LogPathTag
+import dev.kestrel.privacy.network.NetworkClock
 import dev.kestrel.privacy.network.NetworkGateway
 import dev.kestrel.privacy.network.NetworkLogWriter
-import dev.kestrel.privacy.network.NetworkClock
 import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.privacy.network.TaskTag
 import dev.kestrel.privacy.settings.SettingKey

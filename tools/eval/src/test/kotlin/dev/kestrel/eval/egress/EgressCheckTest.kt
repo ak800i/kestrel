@@ -85,6 +85,7 @@ class EgressCheckTest {
         val kestrels = EgressCheck.judge(capture("tracker.example.net", "203.0.113.9", "example.org"), kestrel, listOf("api.githubcopilot.com"), emptyList(), OtherUids.Recorded)
         assertEquals(listOf("example.org is not on the allowlist"), kestrels.failures)
     }
+
     @Test
     fun aConnectionWithoutANameOrOutsideTheAllowlistAndAnotherUidFail() {
         val packets = PcapReader.read(

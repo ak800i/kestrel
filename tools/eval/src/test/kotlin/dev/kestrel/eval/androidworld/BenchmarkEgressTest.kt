@@ -64,6 +64,7 @@ class BenchmarkEgressTest {
         BenchmarkEgress.record(trial, KestrelEgress(KESTREL, emptyList(), emptyList()))
         assertThrows(Refusal::class.java) { BenchmarkEgress.judge(trial) }
     }
+
     @Test
     fun aTrialsGateJudgesKestrelsUidAloneAndRecordsEveryOtherUidAndAndroidsOwnInItsReport() {
         BenchmarkEgress.record(trial, KestrelEgress(KESTREL, listOf("api.githubcopilot.com"), emptyList()))

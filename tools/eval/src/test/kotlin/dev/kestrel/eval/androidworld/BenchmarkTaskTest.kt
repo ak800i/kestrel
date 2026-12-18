@@ -127,6 +127,7 @@ class BenchmarkTaskTest {
         assertEquals(3, calls)
         assertTrue(Files.exists(world.trial.resolve("transcripts").resolve("a-1.jsonl")))
     }
+
     @Test
     fun theWaitsLimitStopsTheRunAndRecordsATimeoutAfterTheStart() {
         results = MutableList(10_000) { RUNNING }
