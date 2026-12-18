@@ -52,8 +52,8 @@ internal object AgentHookAnswers {
     /**
      * agent-task -Result's answer for a task that [ended]: its report's end, right after it the kind of the provider's error
      * that ended it (`error=<kind>`, [RequestFailure]'s fixed word, never the error's text; plan 8I's fix round), for an end
- * by Kestrel's own failure where it was thrown (`failure=`, [dev.kestrel.agent.ErrorTrace.wire], classes and frames only;
- * plan 9B's fix round 1), and its
+     * by Kestrel's own failure where it was thrown (`failure=`, [dev.kestrel.agent.ErrorTrace.wire], classes and frames only;
+     * plan 9B's fix round 1), and its
      * counts, with right after its steps the times that it switched models (`switches=`; plan 9A, Task 4) and right after
      * them what its working memory did (`compactions= factsShrunk= factsReread= reopenedShrunk=`; plan 9A, Task 7), with
      * after its tokens the models that

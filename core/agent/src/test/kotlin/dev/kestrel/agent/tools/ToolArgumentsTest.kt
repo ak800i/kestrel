@@ -397,5 +397,4 @@ class ToolArgumentsTest {
             "finish" to """"summary": "Done.", "evidence": [{"target": 1}]""",
         )
     }
-
 }

@@ -1,6 +1,5 @@
 package dev.kestrel.agent
 
-import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.agent.goal.TraceEntry
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemoryCheck
@@ -27,6 +26,7 @@ import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.agent.tools.Tools
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.HandOverKind
