@@ -2359,7 +2359,7 @@ try {
         Assert-TestDevice -Serial $device
     }
     if (-not (Test-OwnerAvdDevice -Serial $EmulatorSerial)) { throw "$EmulatorSerial is not kestrel-api37." }
-    if (-not $DryRun -and $KestrelTestDevices[$Serial].Pattern -ne 'SM-A715F*') { throw "$Serial is not the Galaxy A71." }
+    if (-not $DryRun -and -not $KestrelTestDevices[$Serial].A71) { throw "$Serial is not the Galaxy A71." }
     Add-Result session "sitting $Sitting started$(if ($DryRun) { ' as a dry run on kestrel-api37' })$(if ($Sitting -eq '2') { "; the comparison's model is $CompareModel" })"
     if ($Sitting -eq '2') {
         Add-SittingResults

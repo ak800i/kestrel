@@ -553,22 +553,45 @@ Describe 'The helpers that read and change the device' {
     }
 
     Context 'The owner''s data on kestrel-api37' {
-        It 'knows kestrel-api37 as the device with the owner''s data, and the A71 as another' {
-            Test-OwnerDataDevice -Serial emulator-5554 | Should -BeTrue
+        It 'protects both owner devices but not a clean twin or another phone' {
+            Test-OwnerDevice -Serial emulator-5554 | Should -BeTrue
 
             Set-FakeDevice -A71
             Assert-TestDevice -Serial R58N66RVD7Z
-            Test-OwnerDataDevice -Serial R58N66RVD7Z | Should -BeFalse
+            Test-OwnerDevice -Serial R58N66RVD7Z | Should -BeTrue
+            $KestrelTestDevices['other'] = @{ Pattern = 'SM-S916*' }
+            Test-OwnerDevice -Serial other | Should -BeFalse
+            $KestrelTestDevices['emulator-5560'] = @{ Avd = Get-SharedTestAvd -Name kestrel-api37b }
+            Test-OwnerDevice -Serial emulator-5560 | Should -BeFalse
         }
 
-        It 'refuses provider-delete on kestrel-api37, and nothing else' {
+        It 'checks the folder on the A71 before <_>' -ForEach 'Assert-NoOwnerFolder', 'Assert-InstallOwnerFolder' {
+            Set-FakeDevice -A71 -Packages @{ 'dev.kestrel' = '2026' }
+            Assert-TestDevice -Serial R58N66RVD7Z
+            Mock Read-OwnerFolderAnswer { 'ownerFolder=present' }
+            $guard = $_
+            { & $guard -Serial R58N66RVD7Z } | Should -Throw '*folder chosen*'
+            Should -Invoke Read-OwnerFolderAnswer -Exactly -Times 1
+        }
+
+        It 'reads accounts without starting the old build for the A71 handover' {
+            Set-FakeDevice -A71 -Accounts 2
+            Assert-TestDevice -Serial R58N66RVD7Z
+            Mock Get-InstalledBuildTraits { 'Legacy' }
+            Mock Get-KestrelProcessIds { '' }
+            Mock Get-KestrelProfiles { throw 'must not start' }
+            (Start-InstallHandover -Serial R58N66RVD7Z).OwnerData.GoogleAccounts | Should -Be 2
+            Should -Invoke Get-KestrelProfiles -Times 0
+        }
+
+        It 'refuses provider-delete on both owner devices' {
             { Assert-OwnerDataCommand -Serial emulator-5554 -Command provider-delete } |
                 Should -Throw -ExpectedMessage "provider-delete was refused on emulator-5554: kestrel-api37 keeps Kestrel's Copilot profile and its credential (AGENTS.md)."
             { Assert-OwnerDataCommand -Serial emulator-5554 -Command provider-standin } | Should -Not -Throw
 
             Set-FakeDevice -A71
             Assert-TestDevice -Serial R58N66RVD7Z
-            { Assert-OwnerDataCommand -Serial R58N66RVD7Z -Command provider-delete } | Should -Not -Throw
+            { Assert-OwnerDataCommand -Serial R58N66RVD7Z -Command provider-delete } | Should -Throw '*refused*'
         }
 
         It 'reads the stand-in''s answer with the default profile''s kind and ID, its credential and the number of Copilot profiles' {
@@ -657,7 +680,7 @@ Describe 'The helpers that read and change the device' {
         }
 
         It 'lets a run start only when the owner has no folder, and an install also when Kestrel cannot tell' {
-            Mock Test-OwnerDataDevice { $true }
+            Mock Test-OwnerDevice { $true }
             Mock Get-KestrelPackageNames { @('dev.kestrel') }
             Mock Read-OwnerFolderAnswer { 'store=a1 ownerFolder=present' }
             { Assert-NoOwnerFolder -Serial emulator-5554 } | Should -Throw '*unchosen on kestrel-api37*'

@@ -1,6 +1,7 @@
 # Saves what the screen of the test AVD on -Serial shows into -Folder on this computer: -Name.png, its screenshot, and,
 # unless -NoTree, -Name.xml, its accessibility tree (Save-DeviceScreen in scripts\lib\DeviceScreen.ps1). It reads both
-# through adb's output, so it writes no file on the device, and reads only the test AVDs of scripts\lib\test-avds.json.
+# through adb's output, so it writes no file on the device. On the A71, -Folder is a single run under the session's
+# files\a71-raw. Only the scrubbed XML at -Out survives the run.
 # An investigation reads a test AVD's screen with this script, never with a 'screencap' or 'uiautomator dump' of its own
 # into a file of the device (AGENTS.md). The screen of kestrel-api37 can show the owner's data: keep the files out of
 # the repository and out of every report.
@@ -9,10 +10,29 @@ param(
     [Parameter(Mandatory = $true)][string]$Serial,
     [Parameter(Mandatory = $true)][string]$Folder,
     [string]$Name = 'screen',
-    [switch]$NoTree
+    [switch]$NoTree,
+    [string]$Allowlist,
+    [string]$Marker,
+    [string]$Out
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
+. "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\DeviceScreen.ps1"
 Use-KestrelToolchain
+Assert-TestDevice -Serial $Serial -Needs clean
+Assert-CleanAvd -Serial $Serial
+if ($KestrelTestDevices[$Serial].A71) {
+    if (-not (Test-WatchedRun)) {
+        exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -RawFolder $Folder)
+    }
+    Invoke-RawRecording -Folder $Folder -Record {
+        $null = Save-DeviceScreen -Serial $Serial -Folder $Folder -Name $Name -NoTree:$NoTree
+        if ($Allowlist) {
+            ConvertTo-Fixture -Path (Join-Path $Folder "$Name.xml") -Marker $Marker -Allowlist $Allowlist -Out $Out
+        }
+    }
+    return
+}
 Save-DeviceScreen -Serial $Serial -Folder $Folder -Name $Name -NoTree:$NoTree

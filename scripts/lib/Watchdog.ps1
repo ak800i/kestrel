@@ -702,6 +702,7 @@ function Invoke-WatchedRun {
     param(
         [Parameter(Mandatory = $true)][string]$Script,
         [System.Collections.IDictionary]$Parameters = @{},
+        [string]$RawFolder,
         [string[]]$Serial = @(),
         [Nullable[int]]$WatchIntervalMinutes,
         [switch]$ProofInterval
@@ -712,8 +713,13 @@ function Invoke-WatchedRun {
     # The probes use the SDK's adb.
     Use-KestrelToolchain
     $folder = Join-Path (Split-Path -Parent (Split-Path -Parent $Script)) 'run-logs'
-    $run = Start-WatchedRun -Script $Script -Parameters $Parameters -LogFolder $folder -Timing $timing
-    (Watch-Run -Run $run -Serial @($Serial | Where-Object { $_ } | Select-Object -Unique) -Timing $timing).ExitCode
+    if ($RawFolder) { Assert-RawFolder $RawFolder }
+    try {
+        $run = Start-WatchedRun -Script $Script -Parameters $Parameters -LogFolder $folder -Timing $timing
+        (Watch-Run -Run $run -Serial @($Serial | Where-Object { $_ } | Select-Object -Unique) -Timing $timing).ExitCode
+    } finally {
+        if ($RawFolder) { Remove-RawFolder $RawFolder }
+    }
 }
 
 # The watchdog's side: the probes -------------------------------------------------------------------------------------

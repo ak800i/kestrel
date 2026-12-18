@@ -59,12 +59,42 @@ Describe 'Save-DeviceScreen' {
         @((Get-FakeDevice).calls) | Should -Be @('exec-out screencap -p')
     }
 
-    It 'refuses a device that is not a test AVD, before it reads anything' {
+    It 'refuses the A71 model on a different serial, before it reads anything' {
         Set-FakeDevice -Avd '' -Model 'SM-A715F'
 
-        { Save-DeviceScreen -Serial emulator-5554 -Folder $folder -Name clock } | Should -Throw '*reads only the screens of the test AVDs*'
+        { Save-DeviceScreen -Serial emulator-5554 -Folder $folder -Name clock } | Should -Throw '*Refusing to use*'
 
         @((Get-FakeDevice).calls) | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $folder | Should -BeFalse
+    }
+
+    It 'refuses a different model on the A71 serial' {
+        Set-FakeDevice -Avd '' -Model 'SM-A715FX'
+        { Assert-TestDevice -Serial R58N66RVD7Z } | Should -Throw '*Refusing to use*'
+    }
+
+    It 'refuses A71 recordings in <_>' -ForEach 'the repository', 'another folder' {
+        Set-FakeDevice -Avd '' -Model 'SM-A715F'
+        $target = if ($_ -eq 'the repository') { Join-Path $PSScriptRoot 'files\a71-raw\run' } else { $folder }
+        { Save-DeviceScreen -Serial R58N66RVD7Z -Folder $target -Name clock } | Should -Throw '*private raw folder*'
+        @((Get-FakeDevice).calls) | Should -BeNullOrEmpty
+    }
+
+    It 'saves the A71 screen only for the active recording and deletes it when adb fails' {
+        $tree = 'private malformed output'
+        Set-FakeDevice -Avd '' -Model 'SM-A715F'
+        $root = Join-Path $TestDrive 'a71-raw'
+        $folder = Join-Path $root 'run'
+        Mock Get-RawRoot { $root }
+        $saved = [Collections.Generic.List[string]]::new()
+        { Invoke-RawRecording -Folder $folder -Record {
+            try { Save-DeviceScreen -Serial R58N66RVD7Z -Folder $folder -Name screen }
+            finally {
+                $path = Join-Path $folder 'screen.png'
+                if (Test-Path $path) { $saved.Add([Convert]::ToBase64String([IO.File]::ReadAllBytes($path))) }
+            }
+        } } | Should -Throw 'R58N66RVD7Z gave no valid accessibility tree.'
+        $saved | Should -Be @([Convert]::ToBase64String($png))
         Test-Path -LiteralPath $folder | Should -BeFalse
     }
 

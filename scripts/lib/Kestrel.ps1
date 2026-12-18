@@ -508,8 +508,8 @@ function Assert-TestDevice([string]$Serial, [switch]$AllowDailyPhone, [ValidateS
         if ($testAvd -and -not (Test-AvdServesNeed -Role $testAvd.Role -Needs $Needs)) { break }
         $device = if ($testAvd) {
             @{ Property = 'ro.boot.qemu.avd_name'; Pattern = $testAvd.Name; Avd = $testAvd }
-        } elseif ($model -like 'SM-A715F*') {
-            @{ Property = 'ro.product.model'; Pattern = 'SM-A715F*' }
+        } elseif (-not $avd -and $Serial -ceq 'R58N66RVD7Z' -and $model -ceq 'SM-A715F') {
+            @{ Property = 'ro.product.model'; Pattern = $model; A71 = $true }
         } elseif ($model -like 'SM-S916*' -and $AllowDailyPhone) {
             @{ Property = 'ro.product.model'; Pattern = 'SM-S916*' }
         }

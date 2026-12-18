@@ -640,7 +640,7 @@ try {
     }
     if (-not (Test-OwnerAvdDevice -Serial $EmulatorSerial)) { throw "$EmulatorSerial is not kestrel-api37." }
     # Without -DryRun, the A71's steps must not run on the emulator.
-    if (-not $DryRun -and $KestrelTestDevices[$Serial].Pattern -ne 'SM-A715F*') { throw "$Serial is not the Galaxy A71." }
+    if (-not $DryRun -and -not $KestrelTestDevices[$Serial].A71) { throw "$Serial is not the Galaxy A71." }
     $how = @(if ($DryRun) { 'as a dry run on kestrel-api37' }; if ($Unattended) { 'without the owner' }) -join ', '
     Add-Result session "started$(if ($how) { " $how" })"
     # kestrel-api37's Google accounts and Kestrel's profiles there, which the session only reads, and compares at its end.

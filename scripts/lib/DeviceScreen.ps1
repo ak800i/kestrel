@@ -5,6 +5,8 @@
 # owner's photos, so that the dry suite's messenger-photos refused its setup. scripts\screen.ps1 is the one way to read a
 # test AVD's screen in an investigation (AGENTS.md). Dot-source scripts\lib\Kestrel.ps1 before this file.
 
+. "$PSScriptRoot\Fixture.ps1"
+
 # The longest that one read of the screen may take.
 $DeviceScreenSeconds = 30
 
@@ -50,13 +52,16 @@ function Save-ProcessOutput([string]$FilePath, [string[]]$ArgumentList = @(), [s
 # Saves what the screen of the test AVD on $Serial shows into the folder $Folder, which it makes when it is missing:
 # $Name.png, its screenshot ('screencap -p'), and, unless -NoTree, $Name.xml, its accessibility tree ('uiautomator dump
 # /dev/tty'), each through 'adb exec-out' and the check of Format-TestDeviceCommand, so that it reads only the test AVD
-# that Assert-TestDevice accepted and writes no file on the device. It reads only the test AVDs of
-# scripts\lib\test-avds.json, never a phone. Returns the paths of the files that it saved; throws, and keeps no file of
-# the read that failed, when a read fails or the device is no longer the test AVD.
+# that Assert-TestDevice accepted and writes no file on the device. The A71 requires an active private recording.
 function Save-DeviceScreen([string]$Serial, [string]$Folder, [string]$Name, [switch]$NoTree) {
     # Either test AVD: a screen is no owner's data that a run needs (docs\testing.md, the test AVDs).
     Assert-TestDevice -Serial $Serial -Needs clean
-    if (-not $KestrelTestDevices[$Serial].Avd) { throw "Save-DeviceScreen reads only the screens of the test AVDs of scripts\lib\test-avds.json, and $Serial is none." }
+    if (-not $KestrelTestDevices[$Serial].Avd) {
+        Assert-RawFolder $Folder
+        if (-not $KestrelTestDevices[$Serial].A71 -or $activeRawFolder -cne $Folder -or $Name -cnotmatch '\A[A-Za-z0-9_-]+\z') {
+            throw 'The A71 requires a private raw folder and a plain recording name.'
+        }
+    }
     New-Item -ItemType Directory -Path $Folder -Force | Out-Null
     $adb = Get-Adb
     $png = Join-Path $Folder "$Name.png"
@@ -88,6 +93,6 @@ function Get-ScreenReadProblem([string]$Serial, $Read, [byte[]]$Bytes, [string]$
     if ($text.Trim() -eq 'kestrel-refused') { return "Refusing to read the screen of ${Serial}: it is no longer the test device that Assert-TestDevice accepted." }
     if ($Read.ExitCode -ne 0) { return "adb ended with exit code $($Read.ExitCode) while it read the $What of $Serial." }
     if ($Bytes.Length -lt $Signature.Length -or (Compare-Object $Signature ($Bytes[0..($Signature.Length - 1)]) -SyncWindow 0)) {
-        return "$Serial gave no $What, but: $($text.Trim())"
+        return "$Serial gave no valid $What."
     }
 }
