@@ -73,6 +73,9 @@ class SkillStartDeviceTest {
         id
     }
 
+    // Session [id]'s space, whose rounds take the test's scripted model.
+    private fun space(id: String) = requireNotNull(runBlocking { sessions.open(id) })
+
     // Types [words] with the run's marker in [session]'s context, as the conversation screen reads typed words, and returns
     // the number of the command that they started.
     private fun type(words: String, session: String): Int {
@@ -110,7 +113,7 @@ class SkillStartDeviceTest {
         val id = sessionWith(SKILL_PATH to skill(""))
         screen.open("ViewsActivity", "Views fixture")
         val model = ScriptedModel(listOf(fail))
-        TypedTests.prepare(model)
+        TypedTests.prepare(model, space(id))
 
         AgentTests.ended(type("/$NAME Look at the fixture", id))
 
@@ -129,7 +132,7 @@ class SkillStartDeviceTest {
         val id = sessionWith(SKILL_PATH to skill("disable-model-invocation: true\n"), "skills/$NAME/notes.md" to NOTES)
         screen.open("ViewsActivity", "Views fixture")
         val model = ScriptedModel(listOf(loadNotes, fail, loadNotes, fail))
-        TypedTests.prepare(model)
+        TypedTests.prepare(model, space(id))
 
         AgentTests.ended(type("/$NAME Look at the fixture", id))
         AgentTests.ended(type("Look at the fixture again", id))
