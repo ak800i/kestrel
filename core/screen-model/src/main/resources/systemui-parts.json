@@ -1,5 +1,5 @@
 {
-  "about": "How Kestrel recognises SystemUI's parts (design D9 of sub-project 5). Every source is merged. Plan 5B fills kestrel-api37 from the trees that its device test records; the controller fills a71 after the owner's first sitting. Tiles stay in an observation; notifications are counted; everything else of SystemUI is dropped. shadeRootIds name the root of the window of the notification shade and Quick Settings, which closing the shade waits for (kestrel-api37b on 2026-12-09: legacy_window_root, while the power menu's root has no ID).",
+  "about": "How Kestrel recognises SystemUI's parts (design D9 of sub-project 5). Every source is merged. Plan 5B fills kestrel-api37 from the trees that its device test records; plan 9B fills kestrel-aw (Android 13) from Kestrel's own snapshot of its shade and Quick Settings, whose tiles have no view ID and only their labels do, so a tile is also the element that holds a tile's part; the controller fills a71 after the owner's first sitting. Tiles stay in an observation; notifications are counted; everything else of SystemUI is dropped. shadeRootIds name the root of the window of the notification shade and Quick Settings, which closing the shade waits for (kestrel-api37b on 2026-12-09: legacy_window_root, while the power menu's root has no ID).",
   "sources": {
     "aosp": {
       "tileIds": [],
@@ -14,6 +14,13 @@
       "notificationIds": ["expandableNotificationRow"],
       "notificationClasses": [],
       "shadeRootIds": ["legacy_window_root"]
+    },
+    "kestrel-aw": {
+      "tileIds": ["tile_label", "app_label"],
+      "tileClasses": [],
+      "notificationIds": ["expandableNotificationRow"],
+      "notificationClasses": [],
+      "shadeRootIds": []
     },
     "a71": {
       "tileIds": [],

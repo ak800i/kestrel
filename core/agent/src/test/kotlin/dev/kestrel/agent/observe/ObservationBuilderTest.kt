@@ -618,6 +618,23 @@ class ObservationBuilderTest {
         assertFalse(SystemUiParts.DEFAULT.isTile(tree.snapshot().elements[tile]))
     }
 
+    // Plan 9B's fix round 1: Android 13's SystemUI gives a tile no view ID of its own, only its label inside it, so a tile is
+    // the element that holds a tile's part too, and the shade's tiles on kestrel-aw are read from the default parts.
+    @Test
+    fun aTileWhosePartsAloneHaveATileIdStaysWithItsLabels() {
+        val tree = TestTree()
+        tree.window(5, SystemUiIds.PACKAGE, IntRect(0, 0, 1080, 2400), kind = WindowKind.SYSTEM, active = true)
+        val tile = tree.add(100, "On", description = "Bluetooth.", clickable = true, className = "android.widget.Switch", checkable = true, checked = true, window = 5)
+        tree.add(150, "Bluetooth", id = "tile_label", parent = tile, window = 5)
+        tree.add(800, "Clear all", id = "dismiss_text", clickable = true, className = "android.widget.Button", window = 5)
+
+        val observation = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Chat"))
+
+        val lines = observation.text.lines().drop(1)
+        assertEquals(1, lines.size)
+        assertTrue(lines.single(), lines.single().startsWith("[1] Switch ") && "Bluetooth" in lines.single() && " checked" in lines.single())
+    }
+
     @Test
     fun agentFreeAppsPlayServicesAndKestrelNeverAppear() {
         val tree = TestTree()
