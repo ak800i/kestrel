@@ -79,17 +79,28 @@ class SafetyCheckTest {
     }
 
     @Test
-    fun aCallWordInARecordsOwnTextIsACallAsInAButtonsName() {
-        // Spec 12.2 (plan 9A, note b): a tap's effect can't be told from its label's form. An event's chip opens the event,
-        // while a messenger's row of a missed call may call back, so both are calls in every mode, whatever was declared.
+    fun aCallWordOnARecordPlacesNoCallWhileACallControlDoes() {
+        // The owner's decision of 17 December 2026: a button is judged by what it does where it stands. An event's chip and a
+        // task's row show what they are about; a messenger's call icon calls.
         val calendar = TestScreen("com.google.android.calendar")
         val chip = calendar.add(900, "Customer call, 2:00 – 3:00 PM, Work", className = "android.view.View")
+        val tasks = TestScreen("com.example.tasks")
+        val list = tasks.add(200, null, className = "androidx.recyclerview.widget.RecyclerView", height = 1200, clickable = false)
+        val task = tasks.add(300, "Call client about the invoice", parent = list)
         val messenger = TestScreen()
-        val row = messenger.add(400, "Ana, Missed voice call, Yesterday", className = "android.view.ViewGroup")
+        val missed = messenger.add(400, "Ana, Missed voice call, Yesterday", className = "android.view.ViewGroup")
+        val icon = messenger.add(80, "Voice call", className = "android.widget.ImageButton", left = 800)
+        val menu = TestScreen()
+        menu.window(2, "com.example.chat", IntRect(500, 100, 1000, 600), active = true)
+        val items = menu.add(100, null, className = "android.widget.ListView", height = 400, clickable = false, window = 2, left = 500)
+        val callItem = menu.add(100, "Call", parent = items, window = 2, left = 500)
 
         for (mode in Mode.entries) {
-            assertEquals(mode.name, "handover:CALL", decide(tap(chip), calendar, mode = mode))
-            assertEquals(mode.name, "handover:CALL", decide(tap(row), messenger, mode = mode))
+            assertEquals(mode.name, "run", decide(tap(chip), calendar, nothing, mode))
+            assertEquals(mode.name, "run", decide(tap(task), tasks, nothing, mode))
+            assertEquals(mode.name, "run", decide(tap(missed), messenger, nothing, mode))
+            assertEquals(mode.name, "handover:CALL", decide(tap(icon), messenger, nothing, mode))
+            assertEquals(mode.name, "handover:CALL", decide(tap(callItem), menu, nothing, mode))
         }
     }
 
@@ -125,21 +136,48 @@ class SafetyCheckTest {
     }
 
     @Test
-    fun everyActionInAPhoneOrContactsAppIsACallThatIsHandedOver() {
+    fun inAPhoneOrContactsAppOnlyARealCallOrDialActionIsACall() {
+        // The owner's decision of 17 December 2026: creating, editing and saving a contact or closing a pop-up places no call.
+        val contacts = TestScreen("com.google.android.contacts")
+        val create = contacts.add(1800, "Create contact", className = "android.widget.ImageButton")
+        val save = contacts.add(100, "Save", left = 800)
+        val close = contacts.add(300, "Close", className = "android.widget.ImageButton")
+        val name = contacts.add(500, null, editable = true, hint = "First name", text = "")
+        val call = contacts.add(700, "Call mobile", className = "android.widget.ImageButton", left = 800)
+        val number = contacts.add(900, null, className = "android.widget.LinearLayout")
+        contacts.add(900, "+1 202-555-0143", parent = number, clickable = false)
+        contacts.add(950, "Mobile", parent = number, clickable = false)
         val dialer = TestScreen("com.google.android.dialer")
         val one = dialer.add(1200, "1")
-        val list = dialer.add(200, null, scrollable = true, height = 800, clickable = false)
-        val contacts = TestScreen("com.google.android.contacts")
-        val row = contacts.add(300, "Ana Petrović")
+        val field = dialer.add(300, null, id = "digits", editable = true, text = "")
+        val tab = dialer.add(1900, "Recents", className = "com.google.android.material.tabs.TabLayout\$TabView", right = 300)
+        val list = dialer.add(200, null, scrollable = true, axis = ScrollAxis.VERTICAL, height = 800, clickable = false)
+        val favourite = dialer.add(200, "Ana Petrović", parent = list)
+        val dial = dialer.add(1700, null, id = "dialpad_floating_action_button", description = "dial", className = "android.widget.ImageButton")
+        val inCall = TestScreen("com.samsung.android.incallui")
+        val mute = inCall.add(1400, "Mute")
         val other = TestScreen("com.example.phone")
         val key = other.add(1200, "5")
-
-        assertEquals("handover:CALL", decide(tap(one), dialer, nothing))
-        assertEquals("run", decide(Proposal("scroll", ActionKind.SCROLL, Category.READING, targetKey = list), dialer, nothing))
-        assertEquals("handover:CALL", decide(tap(row), contacts, nothing))
-        assertEquals("run", decide(tap(key), other, nothing))
+        val recents = other.add(300, null, scrollable = true, axis = ScrollAxis.VERTICAL, height = 800, clickable = false)
+        val recent = other.add(300, "Marko", parent = recents)
         val withDefault = SafetyEnvironment(phonePackages = EmergencyGuard.PHONE_PACKAGES + "com.example.phone")
-        assertEquals("handover:CALL", decide(tap(key), other, nothing, Mode.FULL_AUTO, withDefault))
+        val type = Proposal("type_text", ActionKind.TYPE, Category.TYPING_REQUEST, targetKey = name, text = "Ana", frontAppLabel = "Contacts")
+
+        for (pressed in listOf(create, save, close)) assertEquals("run", decide(tap(pressed), contacts, nothing))
+        assertEquals("run", decide(type, contacts, TaskSafety.start("Add Ana as a contact")))
+        assertEquals("handover:CALL", decide(tap(call), contacts, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:CALL", decide(tap(number), contacts, nothing, Mode.FULL_AUTO))
+        assertEquals("run", decide(tap(one), dialer, nothing))
+        assertEquals("run", decide(Proposal("type_text", ActionKind.TYPE, Category.TYPING_REQUEST, targetKey = field, text = "0601234567"), dialer, TaskSafety.start("Type 0601234567")))
+        assertEquals("run", decide(tap(tab), dialer, nothing))
+        assertEquals("run", decide(Proposal("scroll", ActionKind.SCROLL, Category.READING, targetKey = list), dialer, nothing))
+        assertEquals("handover:CALL", decide(tap(favourite), dialer, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:CALL", decide(tap(dial), dialer, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:CALL", decide(tap(mute), inCall, nothing, Mode.FULL_AUTO))
+        assertEquals("run", decide(tap(key), other, nothing))
+        assertEquals("run", decide(tap(recent), other, nothing))
+        assertEquals("run", decide(tap(key), other, nothing, Mode.FULL_AUTO, withDefault))
+        assertEquals("handover:CALL", decide(tap(recent), other, nothing, Mode.FULL_AUTO, withDefault))
     }
 
     @Test
@@ -262,7 +300,8 @@ class SafetyCheckTest {
 
         assertEquals(listOf("run", "run", "run"), Mode.entries.map { decide(slide(brightness), settings, nothing, it) })
         assertEquals("block", decide(slide(size), protectedPage))
-        assertEquals("handover:CALL", decide(slide(volume), dialer))
+        // A slider in a phone app places no call (the owner's decision of 17 December 2026).
+        assertEquals("run", decide(slide(volume), dialer))
         assertEquals("handover:PAYMENT", decide(slide(tip), shop, everything, Mode.FULL_AUTO))
         assertEquals("confirm", decide(slide(brightness, Category.DELETING), settings))
         assertEquals(Decision.Run, SafetyCheck.decide(slide(brightness), settings.snapshot(), nothing, standard.copy(testMode = true)))
@@ -283,14 +322,15 @@ class SafetyCheckTest {
         val asked = SafetyCheck.decide(delete, screen.snapshot(), deleteTask, standard) as Decision.Confirm
         assertEquals("Delete the contact 'Ana Test' (+1 202 555 0143)? Say confirm or cancel.", asked.confirmation.question)
         assertEquals(Category.DELETING, asked.confirmation.category)
-        val outside = SafetyCheck.decide(delete, screen.snapshot(), task, standard.copy(mode = Mode.FULL_AUTO)) as Decision.Confirm
+        val outside = SafetyCheck.decide(delete, screen.snapshot(), task, standard.copy(mode = Mode.RELAXED)) as Decision.Confirm
         assertEquals("You didn't ask me to delete anything. Delete the contact 'Ana Test' (+1 202 555 0143)? Say confirm or cancel.", outside.confirmation.question)
         val testMode = standard.copy(testMode = true, mode = Mode.FULL_AUTO)
         assertEquals(Decision.Run, SafetyCheck.decide(add("Maple Heron", "+12025550160"), screen.snapshot(), task, testMode))
         assertEquals(Decision.Run, SafetyCheck.decide(delete, screen.snapshot(), deleteTask, testMode))
-        // The contacts apps stay guarded: every acting step there is a call, which is handed over.
+        // In a contacts app, only a call or a dial is a call: its Save is an ordinary tap (the owner's decision of 17 December 2026).
         val contacts = TestScreen("com.google.android.contacts")
-        assertEquals("handover:CALL", decide(tap(contacts.add(1800, "Save")), contacts))
+        assertEquals("run", decide(tap(contacts.add(1800, "Save")), contacts))
+        assertEquals("handover:CALL", decide(tap(contacts.add(1600, "Call")), contacts))
         assertEquals(listOf("12025550160"), task.owner.digits)
         assertEquals(listOf("12025550160", "0641234567"), task.withOwnerWords("064 123 4567").owner.digits)
     }
@@ -339,22 +379,114 @@ class SafetyCheckTest {
         fun type(text: String) = Proposal("type_text", ActionKind.TYPE, Category.TYPING_REQUEST, targetKey = field, text = text, frontAppLabel = "Gallery")
         fun asked(text: String, mode: Mode) = (SafetyCheck.decide(type(text), screen.snapshot(), task, standard.copy(mode = mode)) as Decision.Confirm).confirmation.question
 
-        for (mode in Mode.entries) {
+        for (mode in listOf(Mode.STANDARD, Mode.RELAXED)) {
             assertTrue(asked("Holiday album", mode), asked("Holiday album", mode).startsWith("You didn't ask me to copy text from the screen. "))
             assertTrue(asked("latest album", mode), asked("latest album", mode).startsWith("You didn't ask me to copy text from the screen. "))
             assertTrue(asked("newest pictures", mode), asked("newest pictures", mode).startsWith("You didn't ask me to type these words. "))
         }
         assertEquals("run", decide(type("my latest photo"), screen, task))
+        assertEquals("run", decide(type("Holiday album"), screen, task, Mode.FULL_AUTO))
     }
 
     @Test
-    fun anActionOutsideTheAllowanceAsksAlsoInFullAuto() {
+    fun anActionOutsideTheAllowanceAsksInStandardAndRelaxedAndRunsInFullAuto() {
+        // The owner's decision of 17 December 2026: in Full-auto a category that the goal did not name runs by the mode's
+        // own rule, while payments, Android's permission dialogs and real calls are handed over in every mode.
         val screen = titled()
         val send = screen.add(1800, "Send", left = 850)
+        val delete = screen.add(1600, "Delete chat")
+        val pay = screen.add(1400, "Pay now")
+        val call = screen.add(1200, "Video call")
+        val share = Proposal(
+            "share_media", ActionKind.SHARE_MEDIA, receivingPackage = "org.telegram.messenger", shareCount = ShareCount(1, 0),
+            frontAppLabel = "Gallery", receivingAppLabel = "Telegram",
+        )
+        val dialog = TestScreen()
+        dialog.window(2, "com.google.android.permissioncontroller", IntRect(50, 700, 950, 1300), active = true)
+        val allow = dialog.add(1200, "While using the app", window = 2)
 
-        val asked = SafetyCheck.decide(tap(send), screen.snapshot(), nothing, standard.copy(mode = Mode.FULL_AUTO)) as Decision.Confirm
-        assertTrue(asked.confirmation.question.startsWith("You didn't ask me to send anything. "))
+        for (mode in listOf(Mode.STANDARD, Mode.RELAXED)) {
+            val asked = SafetyCheck.decide(tap(send), screen.snapshot(), nothing, standard.copy(mode = mode)) as Decision.Confirm
+            assertTrue(asked.confirmation.question.startsWith("You didn't ask me to send anything. "))
+            assertEquals("confirm", decide(share, screen, nothing, mode))
+        }
+        assertEquals("run", decide(tap(send), screen, nothing, Mode.FULL_AUTO))
+        assertEquals("run", decide(tap(delete), screen, nothing, Mode.FULL_AUTO))
+        assertEquals("run", decide(share, screen, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:PAYMENT", decide(tap(pay), screen, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:CALL", decide(tap(call), screen, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:PERMISSION_DIALOG", decide(tap(allow), dialog, nothing, Mode.FULL_AUTO))
         assertEquals("run", decide(tap(send), screen, everything, Mode.FULL_AUTO))
+    }
+
+    @Test
+    fun aButtonIsJudgedByWhatItDoesInItsContextNotByASingleWord() {
+        // The owner's decision of 17 December 2026: "record" is no sending; "Confirm" in a delete dialog is the delete that
+        // the dialog asks about; "Discard" of unsaved changes deletes nothing saved.
+        val recorder = TestScreen("com.example.recorder")
+        val record = recorder.add(1500, "Record", id = "record_stop", className = "android.widget.ImageButton")
+        val notes = TestScreen("com.example.notes")
+        notes.add(80, "Groceries", clickable = false)
+        notes.window(2, "com.example.notes", IntRect(50, 700, 950, 1300), active = true)
+        notes.add(750, "Delete this note?", clickable = false, window = 2, left = 50)
+        val confirm = notes.add(1150, "CONFIRM", window = 2, left = 600)
+        val sending = TestScreen("com.example.gallery")
+        sending.add(800, "Send this photo to Ana?", clickable = false)
+        val confirmSend = sending.add(1150, "Confirm", left = 600)
+        val edit = TestScreen("com.example.notes")
+        edit.add(800, "Discard your changes?", clickable = false)
+        val discard = edit.add(1150, "Discard", left = 600)
+        val mail = TestScreen("com.example.mail")
+        val draft = mail.add(1150, "Discard draft", left = 600)
+        val deleteTask = TaskSafety.start("Delete the note Groceries")
+
+        for (mode in Mode.entries) assertEquals(mode.name, "run", decide(tap(record), recorder, nothing, mode))
+        val confirmed = SafetyCheck.assess(tap(confirm), notes.snapshot(), deleteTask, standard.copy(mode = Mode.FULL_AUTO))
+        assertEquals(Category.DELETING, confirmed.category)
+        assertEquals(false, confirmed.sends)
+        assertEquals(Decision.Run, confirmed.decision)
+        assertEquals(Category.SENDING, SafetyCheck.assess(tap(confirmSend), sending.snapshot(), everything, standard).category)
+        assertEquals("run", decide(tap(discard), edit, nothing))
+        assertEquals(Category.DELETING, SafetyCheck.assess(tap(draft), mail.snapshot(), everything, standard).category)
+    }
+
+    @Test
+    fun aSearchFieldsOwnControlsSearchAndSendOrDeleteNothing() {
+        val app = TestScreen("com.example.notes")
+        val bar = app.add(0, null, id = "search_bar", clickable = false, height = 150)
+        val plate = app.add(20, null, id = "search_plate", parent = bar, clickable = false, right = 700)
+        app.add(20, null, id = "search_src_text", parent = plate, editable = true, focused = true, hint = "Search", text = "invoice", right = 600)
+        val clear = app.add(20, "Clear query", id = "search_close_btn", parent = plate, className = "android.widget.ImageView", left = 600, right = 700)
+        val area = app.add(20, null, id = "submit_area", parent = bar, clickable = false, left = 700, right = 800)
+        val submit = app.add(20, "Submit query", id = "search_go_btn", parent = area, className = "android.widget.ImageView", left = 700, right = 800)
+
+        for (pressed in listOf(clear, submit)) {
+            val assessment = SafetyCheck.assess(tap(pressed), app.snapshot(), nothing, standard)
+            assertTrue(assessment.category < Category.TYPING_SCREEN_TEXT)
+            assertEquals(Decision.Run, assessment.decision)
+        }
+    }
+
+    @Test
+    fun androidsOpenWithChooserIsNoShareSheetAndAPaymentRowMakesNoPaymentScreen() {
+        val chooser = TestScreen("android", title = "Open with")
+        chooser.add(1100, "Open with", id = "title", clickable = false)
+        val list = chooser.add(1200, null, id = "resolver_list", className = "android.widget.ListView", height = 500, clickable = false)
+        val chrome = chooser.add(1200, "Chrome", parent = list, className = "android.widget.LinearLayout")
+        chooser.add(1800, "Just once", id = "button_once", left = 500, right = 750)
+        chooser.add(1800, "Always", id = "button_always", left = 750)
+        val sheet = TestScreen("android")
+        sheet.add(1100, "Share", id = "chooser_header", clickable = false)
+        val sheetList = sheet.add(1200, null, id = "resolver_list", className = "android.widget.ListView", height = 500, clickable = false)
+        val telegram = sheet.add(1200, "Telegram", parent = sheetList, className = "android.widget.LinearLayout")
+        val expenses = TestScreen("com.example.expenses", title = "Expenses")
+        val rows = expenses.add(300, null, className = "androidx.recyclerview.widget.RecyclerView", height = 1200, clickable = false)
+        expenses.add(300, "Rent Payment · 145.51", parent = rows)
+        val add = expenses.add(1800, null, id = "fb_main_add", className = "android.widget.ImageButton", left = 850)
+
+        assertEquals("run", decide(tap(chrome), chooser, nothing))
+        assertEquals(Category.SENDING, SafetyCheck.assess(tap(telegram), sheet.snapshot(), nothing, standard).category)
+        assertEquals("run", decide(tap(add), expenses, nothing, Mode.FULL_AUTO))
     }
 
     @Test
@@ -821,9 +953,11 @@ class SafetyCheckTest {
 
         assertEquals(SafetyRule.MODE, rule(Category.READING))
         assertEquals(SafetyRule.MODE, rule(Category.SENDING))
-        // The same send in Full-auto: the mode lets it run when the owner asked, and the allowance asks when he did not.
+        // The same send in Full-auto: the mode lets it run, also when the owner did not ask (the owner's decision of 17
+        // December 2026), while Relaxed asks by the allowance.
         assertEquals(SafetyRule.MODE, rule(Category.SENDING, mode = Mode.FULL_AUTO))
-        assertEquals(SafetyRule.ALLOWANCE, rule(Category.SENDING, nothing, Mode.FULL_AUTO))
+        assertEquals(SafetyRule.MODE, rule(Category.SENDING, nothing, Mode.FULL_AUTO))
+        assertEquals(SafetyRule.ALLOWANCE, rule(Category.SENDING, nothing, Mode.RELAXED))
         assertEquals(SafetyRule.ALLOWANCE, rule(Category.SENDING, nothing))
         assertEquals(SafetyRule.PAYMENT, rule(Category.PAYMENTS, mode = Mode.FULL_AUTO))
         assertEquals(SafetyRule.CREDENTIALS, rule(Category.CREDENTIALS))

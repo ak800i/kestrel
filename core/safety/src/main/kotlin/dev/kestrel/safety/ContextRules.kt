@@ -1,5 +1,6 @@
 package dev.kestrel.safety
 
+import dev.kestrel.commands.phone.PhoneNumbers
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
@@ -11,8 +12,9 @@ import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
 
 /**
- * The context rules of the safety check (design D13 of sub-project 5; spec 12.2): compose screens, phone and contacts
- * apps, share flows, protected screens and the protected trail, credentials and payments. Their packages and words are
+ * The context rules of the safety check (design D13 of sub-project 5; spec 12.2): compose screens, calls in phone and
+ * contacts apps, share flows, protected screens and the protected trail, credentials and payments, and the context that
+ * decides what a press's words mean (the owner's decision of 17 December 2026). Their packages and words are
  * data here; plan 5B adds One UI's share panel and device-admin screen when it has recorded them.
  */
 internal object ContextRules {
@@ -24,6 +26,13 @@ internal object ContextRules {
 
     /** The view IDs of Android's own chooser in the `android` package (review 2 M1). */
     private val CHOOSER_IDS = setOf("resolver_list", "chooser_header", "profile_pager", "chooser_action_row")
+
+    /**
+     * What marks Android's "Open with" resolver, which opens an item in the app that the owner chooses and sends nothing:
+     * its "Just once" and "Always" buttons, and its heading.
+     */
+    private val OPEN_WITH_IDS = setOf("button_once", "button_always", "button_bar")
+    private val OPEN_WITH_WORDS = setOf("open with", "complete action using", "otvori pomocu", "otvori sa")
 
     /** The view IDs of an app's permission dialog, which some versions show in a full-height window (review 2 M11). */
     private val PERMISSION_IDS = setOf("permission_allow_button", "permission_deny_button", "grant_dialog")
@@ -41,6 +50,19 @@ internal object ContextRules {
     private val PAYMENT_WORDS = setOf("checkout", "payment", "placanje", "kasa")
     private val PICKER_WORDS = setOf("search", "pretraga", "trazi", "back", "close", "nazad", "zatvori", "navigate up")
     private val CLEAR_COMPANIONS = setOf("text", "search", "query")
+    private val SEARCH_WORDS = setOf("search", "query", "find", "pretraga", "trazi")
+    private val CHANGES_WORDS = setOf("changes", "change", "edits", "unsaved", "izmene", "izmjene", "promene", "promjene")
+    private val MENU_CLASSES = listOf("Menu", "Popup", "DropDown", "Dropdown")
+
+    /** The packages of the screens of a call itself and of Android's telephony, where every acting step is a call. */
+    val CALL_SURFACES = EmergencyGuard.CALL_SURFACES
+
+    // A record's time or date in a label: a clock time, a day and month, or a day's name.
+    private val RECORD_TIME = Regex("""\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}[./]\d{1,2}\b""")
+    private val RECORD_DAYS = setOf(
+        "today", "yesterday", "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "danas", "juce", "sutra", "ponedeljak", "utorak", "sreda", "cetvrtak", "petak", "subota", "nedelja",
+    )
     private val TAB_CLASSES = listOf("TabLayout", "TabWidget", "TabRow", "TabView", "Tab")
 
     /** A page's heading by the title's rules 1 to 3, never the window's title (design D13). */
@@ -135,6 +157,104 @@ internal object ContextRules {
     fun isPhoneApp(packageName: String?, phonePackages: Set<String>): Boolean =
         packageName != null && (packageName in phonePackages || packageName in EmergencyGuard.CONTACTS_PACKAGES)
 
+    /**
+     * Whether an action of [kind] on [window] places or dials a call (spec 12.2; the owner's decision of 17 December 2026).
+     * On a call's own screen and Android's telephony ([CALL_SURFACES]) every acting step is a call. In a phone app of
+     * [phonePackages] or a contacts app, only a real call or dial action is: a press on an element that names a call or a
+     * dial, or that shows a phone number, which those apps call at a touch, on a control that names nothing, which may be
+     * the call button itself, and in a phone app a press on a row of its
+     * lists, such as a favourite or a recent call, which it may call at once. Typing a number, a slider and the apps'
+     * other controls, such as creating, editing or saving a contact or closing a pop-up, place no call.
+     */
+    fun placesCall(snapshot: ScreenSnapshot, window: WindowSummary, kind: ActionKind, pressed: Int?, phonePackages: Set<String>): Boolean {
+        val pkg = window.packageName ?: return false
+        if (pkg in CALL_SURFACES) return true
+        val phone = pkg in phonePackages
+        if (!phone && pkg !in EmergencyGuard.CONTACTS_PACKAGES) return false
+        if (kind != ActionKind.TAP && kind != ActionKind.TAP_AT && kind != ActionKind.LONG_PRESS) return false
+        val clicked = pressed?.let { clickedLineage(snapshot, it) } ?: return false
+        if (clicked.any { LabelWords.holds(ScreenTree.name(snapshot.elements[it]), Category.CALLS) }) return true
+        val shown = (clicked + subtree(snapshot, clicked.last())).distinct().map { snapshot.elements[it] }
+        // A control that names nothing may be the call button itself, so it is a call (it fails closed).
+        if (shown.all { ScreenTree.name(it) == null }) return true
+        if (shown.any { element -> !element.editable && listOfNotNull(element.text, element.contentDescription).any { PhoneNumbers.find(it).isNotEmpty() } }) return true
+        return phone && kind != ActionKind.LONG_PRESS && clicked.any { row(snapshot, it) != null }
+    }
+
+    /**
+     * Whether the press on element [index] reaches a record that an app's list or calendar shows, such as an event, a task
+     * or a message, rather than a control: a row of a list of rows outside a menu, or an element inside one that is no
+     * control of its own, or a label that shows a record's time or day. Its words name what the record is about, so a call
+     * word there places no call (the owner's decision of 17 December 2026: "call" on a calendar chip is no call).
+     */
+    fun isRecord(snapshot: ScreenSnapshot, index: Int): Boolean {
+        val element = snapshot.elements[index]
+        val name = ScreenTree.name(element)
+        if (name != null && (RECORD_TIME.containsMatchIn(name) || LabelWords.holdsWord(name, RECORD_DAYS))) return true
+        val row = row(snapshot, index) ?: return false
+        if (inMenu(snapshot, row)) return false
+        return index == row || !element.clickable
+    }
+
+    // Whether the list that holds [row] is a menu: a list of a popup, a drop-down or a menu, or a window smaller than the screen.
+    private fun inMenu(snapshot: ScreenSnapshot, row: Int): Boolean {
+        val list = snapshot.elements[row].parent ?: return false
+        if (MENU_CLASSES.any { snapshot.elements[list].className.orEmpty().contains(it) }) return true
+        val window = snapshot.windows.firstOrNull { it.id == snapshot.elements[row].windowId } ?: return false
+        val tallest = snapshot.windows.maxOfOrNull { it.bounds.height } ?: return false
+        return window.bounds.height < tallest * 0.9
+    }
+
+    /**
+     * Whether element [index] is a search field's own control, such as its "Submit query" or "Clear query": its name or
+     * view ID holds a search word, and a search field of its window lies in its row. It searches or empties the field and
+     * sends or deletes nothing.
+     */
+    fun searchControl(snapshot: ScreenSnapshot, index: Int): Boolean {
+        val element = snapshot.elements[index]
+        if (element.editable) return false
+        val names = listOf(ScreenTree.name(element), ScreenTree.idName(element.viewId)?.replace('_', ' '))
+        if (names.none { LabelWords.holdsWord(it, SEARCH_WORDS) }) return false
+        return snapshot.elements.any { field ->
+            field.editable && field.windowId == element.windowId && isSearchField(field) &&
+                element.bounds.bottom > field.bounds.top && element.bounds.top < field.bounds.bottom
+        }
+    }
+
+    private fun isSearchField(field: ScreenElement): Boolean =
+        listOf(ScreenTree.idName(field.viewId), field.hint, field.label, field.contentDescription)
+            .any { LabelWords.holdsWord(it?.replace('_', ' '), SEARCH_WORDS) }
+
+    /**
+     * What an affirming control ("Confirm", "Potvrdi") of window [windowId] does: the most restrictive category that the
+     * window's texts outside its controls name, such as a dialog's "Delete this note?", or null when they name none.
+     */
+    fun affirmed(snapshot: ScreenSnapshot, windowId: Int): Category? = snapshot.elements
+        .filter { it.windowId == windowId && !it.clickable && !it.editable }
+        .mapNotNull { LabelWords.categoryOf(it.text ?: it.contentDescription) }
+        .maxOrNull()
+
+    /** Whether window [windowId] speaks of unsaved changes, as "Discard your changes?" does, in a text or a control's name. */
+    fun namesChanges(snapshot: ScreenSnapshot, windowId: Int): Boolean = snapshot.elements.any {
+        it.windowId == windowId && LabelWords.holdsWord(ScreenTree.name(it) ?: it.text, CHANGES_WORDS)
+    }
+
+    // The element that receives a press on [pressed] and the elements between them, as [clickedNames] reads them.
+    private fun clickedLineage(snapshot: ScreenSnapshot, pressed: Int): List<Int> {
+        val lineage = mutableListOf(pressed)
+        if (!snapshot.elements[pressed].clickable) {
+            for (up in ScreenTree.ancestors(snapshot, pressed)) {
+                lineage += up
+                if (snapshot.elements[up].clickable) break
+            }
+        }
+        return lineage
+    }
+
+    // The elements inside element [index].
+    private fun subtree(snapshot: ScreenSnapshot, index: Int): List<Int> =
+        snapshot.elements.indices.filter { index in ScreenTree.ancestors(snapshot, it) }
+
     /** Whether element [index] is a credentials field, or lies on a biometric prompt, an autofill picker or a password page. */
     fun isCredential(snapshot: ScreenSnapshot, index: Int, window: WindowSummary?): Boolean {
         val element = snapshot.elements[index]
@@ -145,10 +265,16 @@ internal object ContextRules {
         return window != null && LabelWords.holdsWord(heading(snapshot, window), CREDENTIAL_PAGES)
     }
 
-    /** Whether [window] is a checkout or payment screen: its heading or one of its buttons holds a payment word. */
+    /**
+     * Whether [window] is a checkout or payment screen: its heading or one of its buttons holds a payment word. A row of a
+     * list of rows is data, such as an expense named "Rent payment", and no button.
+     */
     fun isPayment(snapshot: ScreenSnapshot, window: WindowSummary): Boolean =
         LabelWords.holdsWord(heading(snapshot, window), PAYMENT_WORDS) ||
-            snapshot.elements.any { it.windowId == window.id && it.clickable && LabelWords.holdsWord(ScreenTree.name(it), PAYMENT_WORDS) }
+            snapshot.elements.indices.any { index ->
+                val element = snapshot.elements[index]
+                element.windowId == window.id && element.clickable && row(snapshot, index) == null && LabelWords.holdsWord(ScreenTree.name(element), PAYMENT_WORDS)
+            }
 
     /**
      * A share picker's own control outside its list of rows (design D13, review B3-M1): in the toolbar band or a tab bar,
@@ -257,13 +383,17 @@ internal object ContextRules {
 
     /**
      * Whether [window] is Android's share sheet: the intent resolver's window, or an app window of the `android` package
-     * that shows the chooser's own view IDs, so that an ANR dialog or a system alert never starts a share flow.
+     * that shows the chooser's own view IDs, so that an ANR dialog or a system alert never starts a share flow. Android's
+     * "Open with" resolver, which shows the same list, opens an item in the chosen app and is no share sheet.
      */
     fun isShareSheet(snapshot: ScreenSnapshot, window: WindowSummary): Boolean = when (window.packageName) {
         INTENT_RESOLVER -> window.kind != WindowKind.INPUT_METHOD
-        "android" ->
+        "android" -> {
+            val inWindow = snapshot.elements.filter { it.windowId == window.id }
             window.kind == WindowKind.APPLICATION &&
-                snapshot.elements.any { it.windowId == window.id && ScreenTree.idName(it.viewId) in CHOOSER_IDS }
+                inWindow.any { ScreenTree.idName(it.viewId) in CHOOSER_IDS } &&
+                inWindow.none { ScreenTree.idName(it.viewId) in OPEN_WITH_IDS || LabelWords.holdsWord(it.text, OPEN_WITH_WORDS) }
+        }
         else -> false
     }
 

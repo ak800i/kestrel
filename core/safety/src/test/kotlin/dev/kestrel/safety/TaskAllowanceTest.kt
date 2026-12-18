@@ -89,4 +89,17 @@ class TaskAllowanceTest {
         assertEquals("This task may send messages and delete things after the owner confirms.", TaskAllowance(setOf(Category.SENDING, Category.DELETING)).describe())
         assertEquals("This task may not send, call or delete anything without asking the owner.", none.describe())
     }
+
+    // The owner's decision of 17 December 2026: an imperative verb grants its category wherever it stands in the goal.
+    @Test
+    fun anImperativeVerbGrantsItsCategoryWhereverItStands() {
+        assertEquals(setOf(Category.DELETING), allowed("In Simple Gallery, delete the photo of the cat"))
+        assertEquals(setOf(Category.SENDING), allowed("Open the note about the trip. Share it with Ana on Telegram."))
+        assertEquals(setOf(Category.DELETING), allowed("Go to my expenses and I want you to remove the duplicate ones"))
+        assertEquals(setOf(Category.SENDING), allowed("Resend the last message to Ana"))
+        assertEquals(setOf(Category.SENDING), allowed("Open Simple SMS Messenger and resend the message that failed"))
+        for (request in listOf("What did I delete yesterday?", "Don't delete anything", "Open the photo but never share it", "Which notes can I remove?", "Show my share of the bill")) {
+            assertEquals(request, emptySet<Category>(), allowed(request))
+        }
+    }
 }

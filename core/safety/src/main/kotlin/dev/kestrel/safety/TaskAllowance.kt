@@ -5,8 +5,8 @@ import dev.kestrel.commands.text.Normalizer
 /**
  * Which of sending, calls and deleting the owner's own words ask for (design D13 of sub-project 5; decision 6; research
  * r52's tool filter), and whether they ask Kestrel to remember or forget something ([Category.REMEMBERING]; plan 8H,
- * "Changes to the design" 21). It reads verbs in a command position, never nouns, and never screen text: [from] takes
- * only the owner's request and the names that memory and the contacts know.
+ * "Changes to the design" 21). It reads imperative verbs, never nouns, and never screen text: [from] takes only the
+ * owner's request and the names that memory and the contacts know.
  */
 class TaskAllowance(val categories: Set<Category>) {
     /** Reading, typing the request and ordinary settings always; typing screen text when sending is allowed. */
@@ -54,6 +54,19 @@ class TaskAllowance(val categories: Set<Category>) {
         fun carried(categories: Set<Category>): TaskAllowance = TaskAllowance(categories intersect CARRIES)
 
         private val POSITIONS = setOf("and", "then", "please", "also", "kestrel")
+
+        /**
+         * The words after which a verb of sending, calling or deleting is no imperative (the owner's decision of 17 December
+         * 2026): an article, a determiner or a possessive, which make it a noun ("my share", "the call"); a subject other
+         * than "you", which makes it a statement or a question ("what did I delete"); a negation ("don't delete",
+         * "nemoj"); and "fast", as in "fast forward".
+         */
+        private val NOT_IMPERATIVE_AFTER = setOf(
+            "a", "an", "the", "my", "your", "his", "her", "its", "our", "their", "this", "that", "these", "those", "which", "what", "whose",
+            "i", "we", "he", "she", "they", "it", "ja", "mi", "on", "ona", "oni",
+            "not", "never", "no", "dont", "don", "t", "doesnt", "didnt", "nemoj", "nemojte", "ne",
+            "fast",
+        )
         private val NOT_NAMES = setOf("me", "my", "mi", "meni", "the", "a", "an", "this", "that", "all", "it")
         private val MESSAGE_MARKS = setOf("that", "saying", "about", "da")
         private val DURATIONS = setOf("second", "seconds", "minute", "minutes", "hour", "hours", "sekund", "sekundi", "minut", "minuta", "sat", "sati")
@@ -61,6 +74,7 @@ class TaskAllowance(val categories: Set<Category>) {
             "send" to Category.SENDING, "share" to Category.SENDING, "posalji" to Category.SENDING, "odgovori" to Category.SENDING,
             "podeli" to Category.SENDING, "podijeli" to Category.SENDING, "prosledi" to Category.SENDING, "objavi" to Category.SENDING,
             "dial" to Category.CALLS, "ring" to Category.CALLS, "pozovi" to Category.CALLS, "nazovi" to Category.CALLS,
+            "resend" to Category.SENDING,
             "delete" to Category.DELETING, "remove" to Category.DELETING, "erase" to Category.DELETING,
             "obrisi" to Category.DELETING, "izbrisi" to Category.DELETING,
         )
@@ -80,11 +94,13 @@ class TaskAllowance(val categories: Set<Category>) {
         val NO_KEYS: Set<String> = setOf("it", "that", "this", "everything", "about it")
 
         /**
-         * The allowance of [request]. A verb counts at the start or after "and", "then", "please", "also" or "Kestrel".
-         * "message", "text", "e-mail", "answer", "tell", "javi" and "call" need a name after them that is not "me",
+         * The allowance of [request]. A verb of sending, calling or deleting counts wherever it stands as an imperative,
+         * also inside a sentence ("In Viber, send …") or in a later one, unless the word before it makes it none
+         * ([NOT_IMPERATIVE_AFTER]). "message", "text", "e-mail", "answer", "tell", "javi" and "call" need a name after them that is not "me",
          * "my", "mi", "meni", an article, a determiner or a number, and either a message after it ("that", "saying",
          * "to say", "about", "da", a colon or a quote) or a name of [knownNames]; "forward" and "post" need an object that is
-         * no number or length of time; "reply" needs "to"; "clear" needs a noun. Remembering (plan 8H, decision 21) is
+         * no number or length of time; "reply" needs "to"; "clear" needs a noun. Remembering (plan 8H, decision 21) counts
+         * only at the start or after "and", "then", "please", "also" or "Kestrel", and is
          * "remember", "memorize", "zapamti", "upamti", "zapamtite" or "upamtite" not followed by "to", "when", "how",
          * "what", "where", "who", "if" or "whether"; "note that" or "note down"; "keep in mind"; or "forget" with an
          * object up to the next command position that is not "it", "that", "this", "everything" or "about it".
@@ -95,8 +111,13 @@ class TaskAllowance(val categories: Set<Category>) {
             val known = knownNames.map { Normalizer.words(it) }.filter { it.isNotEmpty() }
             val found = HashSet<Category>()
             for ((index, word) in words.withIndex()) {
-                if (index > 0 && words[index - 1] !in POSITIONS) continue
                 val rest = words.drop(index + 1)
+                // Remembering keeps its command position (plan 8H, decision 21); the verbs of the three categories that the
+                // safety check asks about count wherever they stand as an imperative.
+                if (index == 0 || words[index - 1] in POSITIONS) {
+                    if (remembers(word, rest)) found += Category.REMEMBERING
+                }
+                if (index > 0 && words[index - 1] in NOT_IMPERATIVE_AFTER) continue
                 ANY_OBJECT[word]?.let { found += it }
                 val email = word == "e" && rest.firstOrNull() == "mail"
                 val named = if (email) Category.SENDING else NAMED[word]
@@ -110,7 +131,6 @@ class TaskAllowance(val categories: Set<Category>) {
                     "forward", "post" -> if (isObject(rest)) found += Category.SENDING
                     "clear" -> if (rest.isNotEmpty() && rest.first().none(Char::isDigit)) found += Category.DELETING
                 }
-                if (remembers(word, rest)) found += Category.REMEMBERING
             }
             return TaskAllowance(found)
         }

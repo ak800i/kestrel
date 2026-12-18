@@ -11,8 +11,9 @@ import dev.kestrel.screen.model.WindowSummary
  * the task's state and the settings, called for every action that the agent or a routine proposes, before anything runs.
  * The action's category is the most restrictive that any source suggests: the declared or fixed category, the words of
  * the label that the action reaches, and the context rules. The mode decides run or confirm per row; the floor (payments
- * and credentials hand over, protected blocks) holds in every mode, every call of the agent is handed over, and an action
- * outside the task's allowance is confirmed in every mode, as is typing a placeholder.
+ * and credentials hand over, protected blocks) holds in every mode, every call of the agent and Android's permission dialog
+ * are handed over, an action outside the task's allowance is confirmed in Standard and Relaxed, and typing a placeholder is
+ * confirmed in every mode.
  */
 object SafetyCheck {
     // set_slider acts on an element as a tap does: the model declares its category, and the context rules and the label
@@ -68,14 +69,16 @@ object SafetyCheck {
         // 1. The declared category, or the tool's fixed one.
         if (proposal.kind in DECLARING) raise(proposal.declared ?: Category.READING, Source.DECLARED) else raise(fixed(proposal.kind), Source.FIXED)
 
-        // 2. The words of the labels that the action reaches, and of their clickable ancestors.
+        // 2. The words of the labels that the action reaches, and of their clickable ancestors, read in their context: a
+        // search field's own controls search, and a word means what its control does there ([meant]).
         if (proposal.kind in PRESSING || proposal.kind == ActionKind.SWIPE || proposal.kind == ActionKind.SET_SLIDER) {
             val clears = index != null && ContextRules.clearsAField(screen, index)
-            val names = reached.flatMap { at -> listOf(at) + ScreenTree.ancestors(screen, at).filter { screen.elements[it].clickable } }
-                .map { ScreenTree.name(screen.elements[it]) } + proposal.pointText
-            val words = names.mapNotNull { LabelWords.categoryOf(it) }.maxOrNull()
+            val search = index != null && ContextRules.searchControl(screen, index)
+            val lineage = reached.flatMap { at -> listOf(at) + ScreenTree.ancestors(screen, at).filter { screen.elements[it].clickable } }.distinct()
+            val suggested = if (search) emptySet() else lineage.flatMap { meant(screen, it) }.toSet() + LabelWords.categoriesOf(proposal.pointText)
+            val words = suggested.maxOrNull()
             raise(if (clears && words == Category.DELETING) Category.TYPING_REQUEST else words, Source.LABEL_WORDS)
-            if (names.any { LabelWords.holds(it, Category.SENDING) }) sends = true
+            if (Category.SENDING in suggested) sends = true
             if (reached.any { EmergencyGuard.emergencyNamed(screen, it) } || EmergencyGuard.namesEmergency(proposal.pointText)) {
                 raise(Category.CALLS, Source.PHONE_APP)
             }
@@ -92,7 +95,7 @@ object SafetyCheck {
                 return ending(Decision.HandOver(HandOver.of(HandOverKind.CREDENTIALS)), SafetyRule.CREDENTIALS)
             }
             if (ContextRules.isProtected(screen, window, task.trail)) raise(Category.PROTECTED, Source.PROTECTED_SCREEN)
-            if (ContextRules.isPhoneApp(window.packageName, env.phonePackages)) raise(Category.CALLS, Source.PHONE_APP)
+            if (ContextRules.placesCall(screen, window, proposal.kind, pressed, env.phonePackages)) raise(Category.CALLS, Source.PHONE_APP)
             if (reached.any { ContextRules.isCredential(screen, it, window) }) raise(Category.CREDENTIALS, Source.CREDENTIALS)
             // A slider on a payment screen is a payment too, clickable or not (design D19 of sub-project 6).
             if (ContextRules.isPayment(screen, window) &&
@@ -277,12 +280,34 @@ object SafetyCheck {
     }
 
     /**
+     * The categories that the words of element [index]'s name suggest where it stands (spec 12.2; the owner's decision of
+     * 17 December 2026): a call word on a record, such as an event's or a task's text, places no call; "Discard" in a
+     * window that speaks of unsaved changes deletes nothing; and a control that only affirms ("Confirm") does what its
+     * window names, such as the delete that its dialog asks about, and suggests sending only when the window names nothing.
+     */
+    private fun meant(screen: ScreenSnapshot, index: Int): Set<Category> {
+        val element = screen.elements[index]
+        val name = ScreenTree.name(element)
+        var found = LabelWords.categoriesOf(name)
+        if (Category.CALLS in found && ContextRules.isRecord(screen, index)) found = found - Category.CALLS
+        if (LabelWords.onlyThese(name, Category.DELETING, setOf(LabelWords.DISCARD)) && ContextRules.namesChanges(screen, element.windowId)) {
+            found = found - Category.DELETING
+        }
+        if (LabelWords.onlyThese(name, Category.SENDING, LabelWords.AFFIRMING)) {
+            found = found - Category.SENDING + (ContextRules.affirmed(screen, element.windowId) ?: Category.SENDING)
+        }
+        return found
+    }
+
+    /**
      * The mode's answer for [category], then the floor, the allowance and the placeholder rule, each with the [SafetyRule]
      * that decided. An action that [sends] and deletes is asked about as a send, which names its recipient (the two rows
-     * have the same modes), and needs the allowance to send too (review 2 I2).
+     * have the same modes), and needs the allowance to send too (review 2 I2). An action outside the task's allowance is
+     * asked about in Standard and Relaxed; in Full-auto it runs by the mode's rule ([Mode.asksOutsideTheAllowance]).
      */
     private fun decision(proposal: Proposal, screen: ScreenSnapshot, category: Category, task: TaskSafety, mode: Mode, sends: Boolean, typed: TypedSource?): Ruled {
         val asked = if (sends && category == Category.DELETING) Category.SENDING else category
+        val outsideAsks = mode.asksOutsideTheAllowance
         // A question that the screen cannot name its recipient for is a hand-over by the recipient's rule (design D14).
         val confirm = { why: String?, rule: SafetyRule ->
             val built = ConfirmationBuilder.build(proposal, screen, asked, task, why)
@@ -296,11 +321,13 @@ object SafetyCheck {
             else -> Unit
         }
         // share_media and compose_sms only open a screen, but they need the allowance to send (design D13, review B2-M1).
-        if ((proposal.kind == ActionKind.SHARE_MEDIA || proposal.kind == ActionKind.COMPOSE_SMS) && !task.allowance.allows(Category.SENDING)) {
+        if (outsideAsks && (proposal.kind == ActionKind.SHARE_MEDIA || proposal.kind == ActionKind.COMPOSE_SMS) && !task.allowance.allows(Category.SENDING)) {
             return confirm(if (proposal.kind == ActionKind.SHARE_MEDIA) "You didn't ask me to share anything." else "You didn't ask me to send anything.", SafetyRule.ALLOWANCE)
         }
-        if (sends && category == Category.DELETING && !task.allowance.allows(Category.SENDING)) return confirm(outside(Category.SENDING, typed), SafetyRule.ALLOWANCE)
-        if (!task.allowance.allows(category)) return confirm(outside(category, typed), SafetyRule.ALLOWANCE)
+        if (outsideAsks && sends && category == Category.DELETING && !task.allowance.allows(Category.SENDING)) {
+            return confirm(outside(Category.SENDING, typed), SafetyRule.ALLOWANCE)
+        }
+        if (outsideAsks && !task.allowance.allows(category)) return confirm(outside(category, typed), SafetyRule.ALLOWANCE)
         if (Placeholders.holdsOne(proposal.text)) return confirm(null, SafetyRule.PLACEHOLDER)
         val runs = when (category) {
             Category.READING, Category.TYPING_REQUEST, Category.ORDINARY_SETTINGS -> true

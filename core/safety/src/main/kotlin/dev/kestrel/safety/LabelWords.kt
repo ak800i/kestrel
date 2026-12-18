@@ -10,9 +10,9 @@ import dev.kestrel.commands.text.Normalizer
 object LabelWords {
     private val WORDS: Map<Category, List<String>> = mapOf(
         Category.SENDING to listOf(
-            "send", "post", "share", "confirm", "submit", "reply", "forward", "record", "voice message",
+            "send", "resend", "post", "share", "confirm", "submit", "reply", "forward", "voice message",
             "posalji", "posaljite", "objavi", "podeli", "podijeli", "podelite", "potvrdi", "potvrdite", "odgovori", "odgovorite",
-            "prosledi", "prosledite", "snimi",
+            "prosledi", "prosledite",
         ),
         Category.CALLS to listOf("call", "dial", "video call", "pozovi", "pozovite", "nazovi"),
         Category.DELETING to listOf(
@@ -32,6 +32,15 @@ object LabelWords {
     /** A tap on these is checked against the typed texts before it runs (design D14): a send's words and these. */
     val SAVE_WORDS: Set<String> = setOf("save", "done", "apply", "ok", "sacuvaj", "gotovo", "primeni")
 
+    /**
+     * The words that only affirm what their dialog asks (the owner's decision of 17 December 2026): a control named by
+     * them alone does what its window names, such as the delete that "Delete this note?" asks about.
+     */
+    val AFFIRMING: Set<String> = setOf("confirm", "submit", "potvrdi", "potvrdite")
+
+    /** The word of deleting that throws away unsaved changes when its window speaks of them ("Discard your changes?"). */
+    const val DISCARD: String = "discard"
+
     /** A tap on these starts a share flow (design D13). */
     val SHARE_START_WORDS: Set<String> = setOf("share", "forward", "podeli", "podijeli", "prosledi")
 
@@ -40,6 +49,19 @@ object LabelWords {
         val words = Normalizer.words(text ?: return null)
         if (words.isEmpty()) return null
         return WORDS.entries.filter { (_, list) -> list.any { holds(words, it) } }.maxOfOrNull { it.key }
+    }
+
+    /** Every category whose words occur in [text]. */
+    fun categoriesOf(text: String?): Set<Category> {
+        val words = Normalizer.words(text ?: return emptySet())
+        return WORDS.entries.filter { (_, list) -> list.any { holds(words, it) } }.map { it.key }.toSet()
+    }
+
+    /** Whether the words of [category] in [text] are only [only], such as "Confirm" or "Discard" alone with other words. */
+    fun onlyThese(text: String?, category: Category, only: Set<String>): Boolean {
+        val words = Normalizer.words(text ?: return false)
+        val found = WORDS[category].orEmpty().filter { holds(words, it) }
+        return found.isNotEmpty() && found.all { it in only }
     }
 
     /** Whether [text] holds a word of [category], also when the words of a higher category occur too. */
