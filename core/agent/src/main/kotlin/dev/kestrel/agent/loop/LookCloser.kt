@@ -18,8 +18,10 @@ import dev.kestrel.screen.model.Signature
 import kotlinx.coroutines.delay
 
 /**
- * `look_closer`'s three steps (design D20; spec 11.6), one per call on the same screen: OCR where the tree has no text,
- * then a screenshot for the model after the owner's yes, then the numbers for the owner to pick from. A call with a
+ * `look_closer`'s steps (design D20; spec 11.6), one per call on the same screen: OCR where the tree has no text, then a
+ * screenshot for the model after the owner's yes, and at every later call a fresh screenshot, because the picture can
+ * change while the tree stays the same, as a playing video or a slide does (plan 9B's fix round 1); the numbers for the
+ * owner to pick from come only when no screenshot can be taken. A call with a
  * target limits OCR and the screenshot to that element. When a step cannot run here (no OCR files, a model without
  * images, the owner's no or no answer), the next one runs in the same call. Both questions go through the run's
  * [OwnerTalk], so an interrupted one is asked again. Captures stay in memory and are closed at once.
@@ -39,8 +41,7 @@ internal class LookCloser(private val run: TaskRun) {
         return try {
             when (count) {
                 0 -> ocr(call, target) ?: screenshot(call, target) ?: numbers(call)
-                1 -> screenshot(call, target) ?: numbers(call)
-                else -> numbers(call)
+                else -> screenshot(call, target) ?: numbers(call)
             }
         } catch (e: NoCapture) {
             // A secure screen goes on with the numbers next time; anything else may be tried again.

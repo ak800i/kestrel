@@ -107,6 +107,28 @@ class AgentToolsTest {
         assertTrue(refused.lastRequestText().contains("permission refused"))
     }
 
+    // Plan 9B's fix round 1: a later look at the same screen takes a fresh screenshot, because the picture can change while
+    // the tree stays the same, as a playing video does; the owner's "always" covers each one.
+    @Test
+    fun aLaterLookCloserOnTheSameScreenTakesAFreshScreenshot() = runTest {
+        val screen = ScreenBuilder.screen("com.example.video") {
+            button(null, 900, viewId = "player", suggestedName = "player")
+        }
+        val harness = Harness(screen, listOf(look, look, look, call("fail", null, null, null, "reason" to "Stop.")), model = withImages)
+        harness.eyes.lines = listOf(OcrLine("Slide 1", IntRect(40, 900, 1040, 1020), 0.95))
+        harness.owner.answers += Answer.Text("Always")
+
+        harness.run("Read the slide that the video shows")
+
+        // The first look reads text by OCR; the second and the third send a fresh screenshot each.
+        val requests = harness.model.requests
+        for (request in listOf(requests[2], requests[3])) {
+            assertTrue(request.messages.last() is ChatMessage.User && (request.messages.last() as ChatMessage.User).parts.single() is Part.Image)
+        }
+        assertEquals(1, harness.owner.asked.size)
+        assertTrue(harness.screen.badges.isEmpty())
+    }
+
     @Test
     fun lookCloserReadsTextThenAsksForAScreenshotThenShowsTheNumbers() = runTest {
         val screen = ScreenBuilder.screen("com.example.map") {
@@ -116,7 +138,8 @@ class AgentToolsTest {
         val look = call("look_closer", null, null, null, "reason" to "the button has no label")
         val harness = Harness(screen, listOf(look, look, look, call("fail", null, null, null, "reason" to "Stop.")), model = withImages)
         harness.eyes.lines = listOf(OcrLine("Pay now", IntRect(40, 900, 1040, 1020), 0.95), OcrLine("blur", IntRect(40, 1100, 1040, 1200), 0.4))
-        harness.owner.answers += listOf(Answer.Text("Yes, send it."), Answer.Number(1))
+        // The third look asks for a fresh screenshot, which the owner refuses, so the numbers come.
+        harness.owner.answers += listOf(Answer.Text("Yes, send it."), Answer.Text("No"), Answer.Number(1))
 
         harness.run("Pay the bill")
 
@@ -131,8 +154,8 @@ class AgentToolsTest {
         // Plan 7F: at most 4 numbers are the card's choices, each answering its own number, and the highest is the last.
         val numbers = harness.screen.badges.last().map { it.number.toString() }
         assertTrue(numbers.size <= OwnerPort.MAX_CHOICES)
-        assertEquals(listOf(emptyList(), numbers), harness.owner.choices)
-        assertEquals(listOf(0, numbers.size), harness.owner.highest)
+        assertEquals(listOf(emptyList(), emptyList(), numbers), harness.owner.choices)
+        assertEquals(listOf(0, 0, numbers.size), harness.owner.highest)
     }
 
     // Plan 7F: with more than 4 numbers on the screen, the card offers none; the owner gives the number on its keypad,
@@ -144,7 +167,7 @@ class AgentToolsTest {
         }
         val harness = Harness(screen, listOf(look, look, look, call("fail", null, null, null, "reason" to "Stop.")), model = withImages)
         harness.eyes.lines = listOf(OcrLine("Pay now", IntRect(40, 300, 1040, 420), 0.95))
-        harness.owner.answers += listOf(Answer.Text("Yes."), Answer.Number(1))
+        harness.owner.answers += listOf(Answer.Text("Yes."), Answer.Text("No"), Answer.Number(1))
 
         harness.run("Pay the bill")
 
