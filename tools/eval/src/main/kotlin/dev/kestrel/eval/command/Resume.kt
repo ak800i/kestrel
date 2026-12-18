@@ -3,6 +3,7 @@ package dev.kestrel.eval.command
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.device.TestDevice
+import dev.kestrel.eval.report.Baseline
 import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.KestrelChanges
 import dev.kestrel.eval.report.PlannedRuns
@@ -107,8 +108,14 @@ class Resume private constructor(val folder: SuiteFolder, val call: SuiteCall, v
                 customizations = folder.customizations,
                 plan = PlannedRuns.of(names, runs),
             )
-            if (recordBaseline && (call.runs != Comparison.RUNS || call.tasks.toSet() != names.toSet())) {
-                throw Refusal("--record-baseline records a suite of every task with ${Comparison.RUNS} runs, and ${folder.path} holds ${call.tasks.size} tasks with ${call.runs} runs.")
+            // A suite's part is recorded from every task; the multi-turn tasks' entries from those of the folder (plan 9A, Task 1).
+            val every = call.tasks.toSet() == names.toSet()
+            val entries = names.containsAll(call.tasks) && Baseline.recordsEntries(series == SeriesKind.MULTI_TURN, call.tasks, names)
+            if (recordBaseline && (call.runs != Comparison.RUNS || !(every || entries))) {
+                throw Refusal(
+                    "--record-baseline goes on only with a folder of every task of the suite, or of multi-turn tasks, with ${Comparison.RUNS} runs, and ${folder.path} " +
+                        "holds ${call.tasks.size} tasks with ${call.runs} runs.",
+                )
             }
             return Resume(folder, call, commit, call.plan.filter { it.task in names }.map { it.task to it.runs })
         }

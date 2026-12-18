@@ -4,7 +4,7 @@
     {
       "id": "gpt-6-luna", "name": "GPT-6 Luna", "object": "model", "vendor": "OpenAI", "model_picker_enabled": true,
       "policy": { "state": "enabled" }, "supported_endpoints": ["/responses", "/chat/completions"],
-      "capabilities": { "type": "chat", "limits": { "max_context_window_tokens": 400000, "max_output_tokens": 128000 },
+      "capabilities": { "type": "chat", "limits": { "max_prompt_tokens": 272000, "max_context_window_tokens": 400000, "max_output_tokens": 128000 },
         "supports": { "streaming": true, "tool_calls": true, "vision": true, "reasoning_effort": ["low", "medium", "high"] } }
     },
     {

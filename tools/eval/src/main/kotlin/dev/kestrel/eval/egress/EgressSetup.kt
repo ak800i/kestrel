@@ -6,6 +6,7 @@ import dev.kestrel.eval.device.DeviceChanged
 import dev.kestrel.eval.device.DeviceCommandFailed
 import dev.kestrel.eval.device.Dumps
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.hook.HookLost
 import dev.kestrel.eval.hook.Hooks
@@ -143,11 +144,7 @@ class EgressSetup(
 
     /** The one 32-character key in a node of PCAPdroid's package; every other node is dropped unread, and nothing of the dump is kept. */
     private fun readKey(): String {
-        val dump = device.execOut(listOf("uiautomator", "dump", "/dev/tty"))
-        val found = NODE.findAll(dump).mapNotNull { node ->
-            if (PACKAGE_OF.find(node.value)?.groupValues?.get(1) != Pcapdroid.PACKAGE) return@mapNotNull null
-            TEXT_OF.find(node.value)?.groupValues?.get(1)?.takeIf { KEY.matches(it) }
-        }.toList()
+        val found = UiDump.read(device).nodes.filter { it.packageName == Pcapdroid.PACKAGE }.mapNotNull { node -> node.text?.takeIf { KEY.matches(it) } }
         return found.singleOrNull() ?: throw IllegalStateException("PCAPdroid's API key did not show once on ${device.serial} (${found.size} found).")
     }
 
@@ -212,9 +209,6 @@ class EgressSetup(
         private val CLOSE = listOf("OK", "Close")
         private const val MAX_TAPS = 10
         private const val MAX_SCROLLS = 10
-        private val NODE = Regex("<node\\b[^>]*>")
-        private val PACKAGE_OF = Regex("\\bpackage=\"([^\"]*)\"")
-        private val TEXT_OF = Regex("\\btext=\"([^\"]*)\"")
         private val KEY = Regex("^[A-Za-z0-9]{32}$")
 
         /** Whether PCAPdroid's capture service runs, from `dumpsys activity services`, because its status cannot answer adb. */

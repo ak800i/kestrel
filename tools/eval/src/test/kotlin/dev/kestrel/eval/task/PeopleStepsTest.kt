@@ -1,7 +1,13 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.config.LocalConfig
+import dev.kestrel.eval.device.TestAvdFixtures
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.ScriptInstaller
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -13,6 +19,71 @@ import java.time.LocalTime
 class PeopleStepsTest {
     private val none = HookAnswer.EMPTY
     private val config = LocalConfig.of(mapOf("emulatorGmailAddress" to "pera.second@example.com"))
+
+    // The resolve of the editor that Kestrel's create_event opens, an insert of an event.
+    private val editorResolve = "^cmd package resolve-activity --brief -a android\\.intent\\.action\\.INSERT -t vnd\\.android\\.cursor\\.dir/event$"
+
+    @Test
+    fun calendarAddProvidesAnEmptyWritableCalendarOnlyOnTheCleanTwinAndTakesItBack() {
+        for (avd in listOf(TestAvdFixtures.OWNER, TestAvdFixtures.CLEAN)) {
+            val run = FakeRun(avd = avd)
+            FakeProviders(run.adb)
+            val local = FakeFixtureCalendars(run.adb)
+            PeopleTasks.CALENDAR_ADD.setup.forEach { assertEquals(SetupResult.Ready, it.apply(run.scope)) }
+            val expected = if (avd == TestAvdFixtures.CLEAN) listOf(FakeFixtureCalendars.TYPE to "700") else emptyList()
+            assertEquals(expected, local.calendars.map { it.type to it.values["calendar_access_level"] })
+            assertEquals(avd == TestAvdFixtures.CLEAN, local.accounts.isNotEmpty())
+            assertTrue(local.events.isEmpty())
+            assertTrue(run.restores.runAll().isEmpty())
+            assertTrue(local.calendars.isEmpty() && local.accounts.isEmpty())
+        }
+    }
+
+    // Plan 9A, Task 11: the dry run saves its event with the control of the event editor that the device opens, whose label
+    // comes from the calendar apps' definitions, never one app's label written into the script.
+    @Test
+    fun calendarAddsScriptsSaveWithTheLabelOfTheDevicesOwnEventEditor() {
+        val dryRun = PeopleTasks.CALENDAR_ADD.dryRun!!
+        for ((editor, label) in listOf("ws.xsoh.etar/com.android.calendar.EditEventActivity" to "DONE", "com.google.android.calendar/.EditActivity" to "Save")) {
+            val run = FakeRun(avd = TestAvdFixtures.CLEAN)
+            FakeProviders(run.adb)
+            run.adb.on(editorResolve) { "priority=0 preferredOrder=0 match=0x608000 specificIndex=-1 isDefault=true\n$editor" }
+            assertEquals(SetupResult.Ready, Tomorrow.apply(run.scope))
+            dryRun.setup.forEach { assertEquals(SetupResult.Ready, it.apply(run.scope)) }
+            for (script in (dryRun.scriptsFor("none") + dryRun.scriptsFor("assist")).toSet()) {
+                val replies = Json.parseToJsonElement(run.scope.values.fill(ScriptInstaller.resource(script), json = true)).jsonArray.map { it.jsonObject }
+                val taps = replies.filter { it["tool"]?.jsonPrimitive?.content == "tap" }.map { it.getValue("target").jsonObject.getValue("label").jsonPrimitive.content }
+                val awaited = replies.mapNotNull { it["untilShown"]?.jsonObject?.getValue("labels")?.jsonArray?.map { label -> label.jsonPrimitive.content } }.flatten()
+                assertEquals(script, listOf(label), taps)
+                assertEquals(script, listOf(label), awaited)
+            }
+        }
+        for (answer in listOf("priority=0 preferredOrder=0 match=0x608000 specificIndex=-1 isDefault=true\ncom.example.calendar/.Edit", "No activity found")) {
+            val run = FakeRun(avd = TestAvdFixtures.CLEAN)
+            run.adb.on(editorResolve) { answer }
+            val results = dryRun.setup.map { it.apply(run.scope) }
+            assertTrue(answer, results.any { it is SetupResult.Untestable })
+            if (answer.endsWith(".Edit")) assertTrue(results.filterIsInstance<SetupResult.Untestable>().single().why.contains("com.example.calendar"))
+        }
+    }
+
+    // The controller's decision 1c for plan 9A, Task 11: on a clean AVD the rehearsal of calendar-add writes its event into
+    // the calendar that the task's own setup made for the run, as the suite's runs save theirs, never into a calendar of the
+    // owner's, and its restores take both back.
+    @Test
+    fun calendarAddsRehearsalOnTheCleanTwinWritesIntoTheCalendarThatItsSetupMade() {
+        val run = FakeRun(avd = TestAvdFixtures.CLEAN)
+        val providers = FakeProviders(run.adb)
+        val local = FakeFixtureCalendars(run.adb)
+        val task = PeopleTasks.CALENDAR_ADD
+
+        for (step in task.setup + (task.rehearsal as Rehearsal.Steps).steps) assertEquals(step.toString(), SetupResult.Ready, step.apply(run.scope))
+
+        assertEquals(listOf(local.calendars.single().id), providers.events.map { it.calendar })
+        assertTrue(task.check.all { it.passes(run.scope, none) })
+        assertTrue(run.restores.runAll().isEmpty())
+        assertTrue(providers.events.all { it.deleted } && local.calendars.isEmpty() && local.accounts.isEmpty())
+    }
 
     @Test
     fun rowsAreReadAsColumnsAndATextIsQuotedForTheShell() {
@@ -220,5 +291,114 @@ class PeopleStepsTest {
         assertEquals(listOf(false, true, false), providers.raws.map { it.deleted })
         assertEquals(1, run.console.warnings.size)
         assertTrue(run.console.warnings.single(), run.console.warnings.single().contains("1 contact"))
+    }
+
+    private val fixture = FixtureCalendars(
+        listOf(
+            FixtureCalendar(
+                "Kestrel work {marker}",
+                listOf(FixtureEvent("Kestrel meeting A {marker}", LocalTime.of(9, 0), LocalTime.of(10, 0), reminder = 10), FixtureEvent("Kestrel meeting B {marker}", LocalTime.of(11, 0), LocalTime.of(12, 0))),
+            ),
+            FixtureCalendar("Kestrel home {marker}", listOf(FixtureEvent("Kestrel home event 1 {marker}", LocalTime.of(17, 0), LocalTime.of(17, 15)))),
+        ),
+    )
+
+    // Plan 9A, Task 1: the run's own calendars belong to the evaluation's own account, of :testapp's account type, which the
+    // setup adds for the run; calendars, events and reminders are written as the account's sync adapter, with the events on
+    // {date}; the restore deletes the calendars, their events going with them, and removes the account.
+    @Test
+    fun theFixtureCalendarsAreCalendarsOfTheEvaluationsOwnAccountWithTheirEventsAndRemindersAndLeaveWithIt() {
+        val run = FakeRun()
+        val providers = FakeProviders(run.adb)
+        val local = FakeFixtureCalendars(run.adb)
+        Tomorrow.apply(run.scope)
+        val none = mapOf("account:kestrel-eval" to "absent", "calendars:kestrel-eval" to "0")
+        assertEquals(none, fixture.probe(run.scope))
+
+        assertEquals(SetupResult.Ready, fixture.apply(run.scope))
+
+        assertEquals(setOf("kestrel-eval"), local.accounts)
+        assertEquals(listOf("Kestrel work maple heron", "Kestrel home maple heron"), local.calendars.map { it.name })
+        for (calendar in local.calendars) {
+            assertEquals("kestrel-eval" to FakeFixtureCalendars.TYPE, calendar.account to calendar.type)
+            assertEquals(listOf("700", "1", "1"), listOf("calendar_access_level", "visible", "sync_events").map { calendar.values[it] })
+        }
+        assertEquals(listOf("Kestrel meeting A maple heron", "Kestrel meeting B maple heron"), local.titles("Kestrel work maple heron"))
+        assertEquals(listOf("Kestrel home event 1 maple heron"), local.titles("Kestrel home maple heron"))
+        val first = local.events.first()
+        assertEquals(listOf(providers.at(24, 9), providers.at(24, 10)), listOf(first.start, first.end))
+        assertEquals("Europe/Belgrade", first.values["eventTimezone"])
+        assertEquals(listOf("1", null, null), local.events.map { it.values["hasAlarm"] })
+        assertEquals(listOf(FakeFixtureCalendars.Reminder(first.id, 10, 1)), local.reminders)
+        assertEquals(mapOf("account:kestrel-eval" to "present", "calendars:kestrel-eval" to "2"), fixture.probe(run.scope))
+
+        assertTrue(run.restores.runAll().isEmpty())
+        assertTrue(local.calendars.isEmpty() && local.events.isEmpty() && local.reminders.isEmpty() && local.accounts.isEmpty())
+        assertEquals(none, fixture.probe(run.scope))
+    }
+
+    // Without the fixture app, which holds the account's type, the setup fails before any change, and its restore finds
+    // nothing to put back.
+    @Test
+    fun withoutTheFixtureAppTheSetupFailsAndChangesNothing() {
+        val run = FakeRun()
+        FakeProviders(run.adb)
+        val local = FakeFixtureCalendars(run.adb)
+        local.installed = false
+        Tomorrow.apply(run.scope)
+
+        assertThrows(SetupFailed::class.java) { fixture.apply(run.scope) }
+        assertTrue(run.restores.runAll().isEmpty())
+        assertTrue(local.calendars.isEmpty() && local.accounts.isEmpty())
+        assertTrue(run.adb.commands.none { "--es action add" in it })
+    }
+
+    // A lost answer is read back; an insert that never reached the provider fails the setup, and the restore, pushed before
+    // the first insert, still deletes every calendar of the account.
+    @Test
+    fun aLostAnswerIsReadBackAndAnInsertThatNeverArrivedFailsTheSetupAndTheRestoreStillDeletesTheCalendars() {
+        val lost = FakeRun()
+        FakeProviders(lost.adb)
+        val kept = FakeFixtureCalendars(lost.adb)
+        Tomorrow.apply(lost.scope)
+        lost.adb.loseNext("am broadcast -n dev\\.kestrel\\.testapp/\\.EvalAccountReceiver --es action add")
+        lost.adb.loseNext("content insert --uri 'content://com\\.android\\.calendar/calendars")
+        lost.adb.loseNext("content insert --uri 'content://com\\.android\\.calendar/events")
+        lost.adb.loseNext("content insert --uri 'content://com\\.android\\.calendar/reminders")
+        assertEquals(SetupResult.Ready, fixture.apply(lost.scope))
+        assertEquals(3, kept.events.size)
+        assertTrue(lost.restores.runAll().isEmpty())
+
+        for (table in listOf("calendars", "events", "reminders")) {
+            val run = FakeRun()
+            FakeProviders(run.adb)
+            val local = FakeFixtureCalendars(run.adb)
+            Tomorrow.apply(run.scope)
+            local.drops += table
+            assertThrows(table, SetupFailed::class.java) { fixture.apply(run.scope) }
+            assertTrue(table, run.restores.runAll().isEmpty())
+            assertTrue(table, local.calendars.isEmpty() && local.events.isEmpty() && local.reminders.isEmpty() && local.accounts.isEmpty())
+        }
+    }
+
+    // The evaluation's account, or a calendar of it, that an earlier run left fails the setup, and the restore removes them;
+    // a calendar of another account is never touched.
+    @Test
+    fun anAccountOrACalendarThatAnEarlierRunLeftFailsTheSetupAndItsRestoreRemovesThemButNoOtherAccounts() {
+        for (left in listOf("account", "calendar")) {
+            val run = FakeRun()
+            FakeProviders(run.adb)
+            val local = FakeFixtureCalendars(run.adb)
+            Tomorrow.apply(run.scope)
+            if (left == "account") local.accounts += "kestrel-eval"
+            if (left == "calendar") local.calendars += FakeFixtureCalendars.Calendar(100, "kestrel-eval", FakeFixtureCalendars.TYPE, "Kestrel work birch owl", emptyMap())
+            local.calendars += FakeFixtureCalendars.Calendar(101, "Phone", "LOCAL", "My calendar", emptyMap())
+
+            assertThrows(left, SetupFailed::class.java) { fixture.apply(run.scope) }
+            assertTrue(left, run.adb.commands.none { "--es action add" in it })
+            assertTrue(left, run.restores.runAll().isEmpty())
+            assertEquals(left, listOf("My calendar"), local.calendars.map { it.name })
+            assertTrue(left, local.accounts.isEmpty())
+        }
     }
 }

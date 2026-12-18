@@ -36,6 +36,18 @@ Describe 'hook.ps1' {
         $output | Should -BeLike "*Cannot validate argument on parameter 'Tag'*"
     }
 
+    It 'refuses a -Case that is not one of provider-live''s cases, by the scripts'' one list, before it reaches a device' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        . "$PSScriptRoot/../lib/HookCall.ps1"
+        $ErrorActionPreference = 'Continue'
+
+        $output = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device provider-live -Case speech -Model 'GPT-6 Luna' 2>&1) -join "`n"
+        $exit = $LASTEXITCODE
+
+        $exit | Should -Not -Be 0
+        $output | Should -BeExactly "-Case speech is not a case of provider-live; give one of $($ProviderLiveCases -join ', ')."
+    }
+
     It 'refuses voice-expect without a tag before it reaches a device' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         $ErrorActionPreference = 'Continue'

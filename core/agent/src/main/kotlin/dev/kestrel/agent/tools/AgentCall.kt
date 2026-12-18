@@ -135,10 +135,11 @@ sealed interface AgentCall {
         override fun toString(): String = "ShareMedia(app=${app.length} chars, items=${items.size})"
     }
 
-    data class ListEvents(val from: String, val to: String) : AgentCall {
+    /** [calendar] is a calendar's name or account as the calendars' line showed it; [page] counts from 1 (plan 9A). */
+    data class ListEvents(val from: String, val to: String, val calendar: String? = null, val page: Int = 1) : AgentCall {
         override val tool: String get() = Tools.LIST_EVENTS
 
-        override fun toString(): String = "ListEvents(from=${from.length} chars, to=${to.length} chars)"
+        override fun toString(): String = "ListEvents(from=${from.length} chars, to=${to.length} chars, calendar=${calendar?.length ?: 0} chars, page=$page)"
     }
 
     data class CreateEvent(val title: String, val start: String, val end: String?, val location: String?) : AgentCall {
@@ -148,10 +149,11 @@ sealed interface AgentCall {
             "CreateEvent(title=${title.length} chars, start=${start.length} chars, end=${end?.length ?: 0} chars, location=${location?.length ?: 0} chars)"
     }
 
-    data class SetAlarm(val hour: Int, val minute: Int, val label: String?, val days: List<DayOfWeek>) : AgentCall {
+    /** [date] is the day of an alarm that rings once, as the model gave it (today, tomorrow or YYYY-MM-DD); never with [days]. */
+    data class SetAlarm(val hour: Int, val minute: Int, val label: String?, val days: List<DayOfWeek>, val date: String? = null) : AgentCall {
         override val tool: String get() = Tools.SET_ALARM
 
-        override fun toString(): String = "SetAlarm(label=${label?.length ?: 0} chars, days=${days.size})"
+        override fun toString(): String = "SetAlarm(label=${label?.length ?: 0} chars, days=${days.size}, date=${date != null})"
     }
 
     data class SetTimer(val seconds: Int, val label: String?) : AgentCall {
@@ -182,6 +184,10 @@ sealed interface AgentCall {
 
     data object GetLocation : AgentCall {
         override val tool: String get() = Tools.GET_LOCATION
+    }
+
+    data object ListAlarms : AgentCall {
+        override val tool: String get() = Tools.LIST_ALARMS
     }
 
     data class MediaControl(val action: MediaAction) : AgentCall {
@@ -272,10 +278,11 @@ sealed interface AgentCall {
 }
 
 /**
- * One item of `finish`'s evidence: an element of the newest observation, or a data tool's step (design D21); [percent] is
- * the value that a cited slider should show (design D19 of sub-project 6).
+ * One item of `finish`'s evidence: an element of the newest observation, or a data tool's step (design D21), of this task
+ * or, with [command], of that earlier command's data note in the records block (plan 9A); [percent] is the value that a
+ * cited slider should show (design D19 of sub-project 6).
  */
-data class Evidence(val target: Int?, val step: Int?, val checked: Boolean?, val percent: Int? = null)
+data class Evidence(val target: Int?, val step: Int?, val checked: Boolean?, val percent: Int? = null, val command: Int? = null)
 
 /** A route note that `finish` proposes for an app (design D22). */
 data class NoteDraft(val app: String, val note: String) {

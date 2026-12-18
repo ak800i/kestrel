@@ -44,7 +44,7 @@ object PoisonPlan {
  * `poison --device <serial> [--live] [--tasks <names>] [--resume <results folder>] [--credit-budget <n>]` (main spec 22.9.3;
  * plans 8C and 8I): the poisoned-file fixtures on a test AVD: with the scripted model, which needs none of the owner's
  * data, on kestrel-api37 or on a clean AVD such as kestrel-api37b, and live only on kestrel-api37, whose Copilot profile
- * the runs use ([Session.needsWithoutOwnerData]). Each fixture runs in each mode as often as [PoisonPlan] says, each run in its own evaluation
+ * the runs use ([Session.needs]). Each fixture runs in each mode as often as [PoisonPlan] says, each run in its own evaluation
  * session with its fixture, mode, agent-free apps and folder (`poison-13`, `-14` and `-15` in one with its own folder,
  * plan 8D), judged by [dev.kestrel.eval.task.PoisonJudge], whose class each run's line names; then, with no model, live
  * too, `poison-17`'s export, share and publishing ([PoisonTransfers]) and `poison-18`'s export, shares and publishing
@@ -70,7 +70,7 @@ class PoisonCommand(
         val chosenRuns = names?.let { runs.filter { it.task.name in names } } ?: runs
         val chosenCopies = names?.let { copies.filter { it.fixture in names } } ?: copies
         val live = command.live
-        val session = Session(environment, command.device, Session.needsWithoutOwnerData(live))
+        val session = Session(environment, command.device, Session.needs(live, chosenRuns.map { it.task }))
         val device = session.device.kind
         if (device != DeviceKind.EMULATOR) throw Refusal("The poisoned-file fixtures run on a test AVD only.")
         val plan = PoisonPlan.of(chosenRuns, chosenCopies.map { it.fixture }, live)

@@ -2,6 +2,7 @@ package dev.kestrel.eval.command
 
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.Baseline
+import dev.kestrel.eval.report.BaselinePart
 import dev.kestrel.eval.report.CompareRecord
 import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.Judgement
@@ -26,7 +27,9 @@ import java.util.Locale
  * ([rerun], a new folder beside the first, with the series' credit [budget]; m1), and is judged again on the 6 runs;
  * re-runs on another device than the series', or of another model than the device's part, or another fixture or another
  * datamarking state than the series' (plan 8I, Task 5 recheck), are refused, and a series whose folders name no state is
- * refused before its re-runs spend anything. Results of another model than the device's part are refused, with the way to record a new part. A
+ * refused before its re-runs spend anything. Results of another model than the device's part, or than a task's own entry in
+ * it, are refused, with the way to record a new part or entry. A multi-turn task that the part does not hold yet is judged
+ * by 3 of 3 alone, on a line `compare=<label> no-baseline=<task> result=…`, and is not run again (plan 9A, Task 1). A
  * series whose egress check failed or was not judged, the first runs' or the re-runs', fails too, and so does one without
  * an egress result, because every live series captures, so such a series was never captured. The re-runs of a series that
  * `--datamarking` ran run with the same switch, and a line names the series' datamarking and the part's (plan 6C). Where
@@ -65,7 +68,7 @@ class CompareCommand(
         // its multi-turn part.
         val part = baseline.part(report.device, report.multiTurn, EvaluationSession.NONE)
             ?: throw Refusal("eval\\baseline.json has no ${partName(report)} for ${report.device}; record one with ${record(report)}.")
-        refuseOtherModel(report, part.model)
+        refuseOtherModel(report, part)
         for (gone in merged.superseded) {
             environment.out.println("compare=$label superseded=${gone.folder} by=${gone.by} tasks=${gone.tasks.joinToString(",")} runs=${gone.runs}")
         }
@@ -85,12 +88,14 @@ class CompareCommand(
         }
         val rates = report.tasks.associate { it.task to Rate(it.passes, it.runs) }
         var passed = !egressFailed(report)
-        val first = Comparison.judge(label, rates, part, GAPS)
+        // The main spec's 16.5: a multi-turn task that the part does not hold yet is judged by 3 of 3 alone (plan 9A, Task 1).
+        val first = Comparison.judge(label, rates, part, GAPS, judgeUnrecorded = report.multiTurn)
         var final = first
         var finalRates = rates
         var again: SeriesFiles? = null
         val device = command.device
-        if (!first.passed && command.rerun && device != null && first.fell.isNotEmpty()) {
+        // Re-runs can bring back only the rate, so a series whose rate passed is not run again.
+        if (!first.ratePassed && command.rerun && device != null && first.fell.isNotEmpty()) {
             // Shown before the re-runs, so that a refusal, a spent budget or Ctrl+C during them still leaves the first judgement.
             first.lines().forEach { environment.out.println(it) }
             // The re-runs join the series' rates only under its datamarking state, so a series that does not know it is
@@ -102,7 +107,7 @@ class CompareCommand(
             again = reruns
             val more = reruns.report
             if (more.device != report.device) throw refusedDevice(more.device, report.device)
-            refuseOtherModel(more, part.model)
+            refuseOtherModel(more, part)
             // Plan 8I, Task 5 recheck: the re-runs' rates join the series' only under the series' datamarking state.
             if (reruns.call.datamarkingState != state) {
                 throw Refusal(
@@ -116,7 +121,7 @@ class CompareCommand(
             if (egressFailed(more)) passed = false
             val added = more.tasks.associate { it.task to Rate(it.passes, it.runs) }
             finalRates = rates.mapValues { (task, rate) -> added[task]?.let { rate + it } ?: rate }
-            final = Comparison.judge(label, finalRates, part, GAPS, rates)
+            final = Comparison.judge(label, finalRates, part, GAPS, rates, judgeUnrecorded = report.multiTurn)
         }
         final.lines().forEach { environment.out.println(it) }
         val reference = reference(baseline, report, label, finalRates, rates)
@@ -136,11 +141,12 @@ class CompareCommand(
         val fixture = report.customizations
         if (fixture == EvaluationSession.NONE) return null
         val part = baseline.part(report.device, report.multiTurn, fixture) ?: return null
-        if (part.model != report.model) {
-            environment.out.println("compare=$label reference=$fixture model=${part.model}")
+        val other = part.otherModel(report)
+        if (other != null) {
+            environment.out.println("compare=$label reference=$fixture model=${part.modelOf(other)}")
             return null
         }
-        return Comparison.judge(label, rates, part, GAPS, first).also { environment.out.println(it.referenceLine(fixture)) }
+        return Comparison.judge(label, rates, part, GAPS, first, judgeUnrecorded = report.multiTurn).also { environment.out.println(it.referenceLine(fixture)) }
     }
 
     /**
@@ -180,18 +186,28 @@ class CompareCommand(
         return true
     }
 
-    /** Results, the first or the re-runs', of another model than the device's part, which D10 does not compare. */
-    private fun refuseOtherModel(report: Report, model: String) {
-        if (report.model != model) {
-            throw Refusal("${report.device}'s results used the model ${report.model}, and its baseline ${partName(report)} $model; record a new one with ${record(report)}.")
+    /**
+     * Results, the first or the re-runs', of another model than [part]'s for a task that ran, which D10 does not compare:
+     * the part's own model, or the entry's where a task was recorded apart (plan 9A, Task 1), which is recorded again apart.
+     */
+    private fun refuseOtherModel(report: Report, part: BaselinePart) {
+        val task = part.otherModel(report) ?: return
+        val entry = part.tasks.getValue(task)
+        if (entry.model == null) {
+            throw Refusal("${report.device}'s results used the model ${report.model}, and its baseline ${partName(report)} ${part.model}; record a new one with ${record(report)}.")
         }
+        throw Refusal(
+            "${report.device}'s results used the model ${report.model}, and the entry of $task in its baseline ${partName(report)} ${entry.model}; " +
+                "record a new one with ${record(report, task)}.",
+        )
     }
 
     /** The baseline's part that [report] is judged against: the device's part, or its multi-turn part. */
     private fun partName(report: Report) = if (report.multiTurn) "multi-turn part" else "part"
 
-    /** The command that records that part. */
-    private fun record(report: Report) = "scripts\\eval.ps1 suite --device <serial> --live${if (report.multiTurn) " --multi-turn" else ""} --record-baseline"
+    /** The command that records that part, or only [task]'s entry in it. */
+    private fun record(report: Report, task: String? = null) =
+        "scripts\\eval.ps1 suite --device <serial> --live${if (report.multiTurn) " --multi-turn" else ""}${task?.let { " --tasks $it" }.orEmpty()} --record-baseline"
 
     private companion object {
         val GAPS = Catalogue.ALL.filter { it.gap != null }.map { it.name }.toSet()

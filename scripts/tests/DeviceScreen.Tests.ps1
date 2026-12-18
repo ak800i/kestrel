@@ -1,0 +1,82 @@
+# Tests of scripts\lib\DeviceScreen.ps1, which reads a test AVD's screen through adb's output. adb is the fake adb
+# (fake-adb.cs), which answers 'exec-out screencap -p' with the bytes of its state's screen and 'exec-out uiautomator dump
+# /dev/tty' with its tree, so the tests need no device. scripts\test-scripts.ps1 runs them in Windows PowerShell 5.1 and in
+# PowerShell 7.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
+    Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
+param()
+
+Describe 'Save-DeviceScreen' {
+    BeforeAll {
+        $ErrorActionPreference = 'Stop'
+        . "$PSScriptRoot\..\lib\Kestrel.ps1"
+        . "$PSScriptRoot\..\lib\DeviceScreen.ps1"
+        . "$PSScriptRoot\FakeProgram.ps1"
+        $fakeAdb = New-FakeProgram -Name fake-adb -Folder $TestDrive
+        Mock Get-Adb { $fakeAdb }
+        # A PNG's signature and bytes that a text pipe would change: line breaks of both kinds, a zero byte and the byte
+        # that ends a file for Windows' console.
+        $png = [byte[]](0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x0D, 0x0A, 0x0A, 0xFF, 0x1A, 0x0D)
+        $tree = '<?xml version=''1.0'' encoding=''UTF-8'' standalone=''yes'' ?><hierarchy rotation="0"><node text="Alarms" /></hierarchy>'
+
+        function Set-FakeDevice([string]$Avd = 'kestrel-api37', [string]$Model = 'sdk_gphone64_x86_64') {
+            $state = [ordered]@{ avd = $Avd; model = $Model; screen = [Convert]::ToBase64String($png); tree = $tree; calls = @(); refused = @() }
+            [IO.File]::WriteAllText($env:KESTREL_FAKE_ADB, (ConvertTo-Json -Depth 3 -InputObject $state))
+        }
+
+        function Get-FakeDevice { [IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json }
+    }
+
+    BeforeEach {
+        $env:KESTREL_FAKE_ADB = Join-Path $TestDrive 'device.json'
+        $KestrelTestDevices.Clear()
+        $folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+    }
+
+    AfterAll {
+        Remove-Item Env:\KESTREL_FAKE_ADB -ErrorAction SilentlyContinue
+    }
+
+    It 'saves the screenshot byte for byte and the tree, with commands that write only to adb''s output' {
+        Set-FakeDevice
+
+        $saved = Save-DeviceScreen -Serial emulator-5554 -Folder $folder -Name clock
+
+        $saved | Should -Be @((Join-Path $folder 'clock.png'), (Join-Path $folder 'clock.xml'))
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $folder 'clock.png'))) | Should -BeExactly ([Convert]::ToBase64String($png))
+        [IO.File]::ReadAllText((Join-Path $folder 'clock.xml')) | Should -BeExactly $tree
+        # The device ran exactly these two commands, both through exec-out, and neither names a file of the device.
+        @((Get-FakeDevice).calls) | Should -Be @('exec-out screencap -p', 'exec-out uiautomator dump /dev/tty')
+    }
+
+    It 'saves no tree with -NoTree' {
+        Set-FakeDevice
+
+        $saved = Save-DeviceScreen -Serial emulator-5554 -Folder $folder -Name clock -NoTree
+
+        $saved | Should -Be @((Join-Path $folder 'clock.png'))
+        Test-Path -LiteralPath (Join-Path $folder 'clock.xml') | Should -BeFalse
+        @((Get-FakeDevice).calls) | Should -Be @('exec-out screencap -p')
+    }
+
+    It 'refuses a device that is not a test AVD, before it reads anything' {
+        Set-FakeDevice -Avd '' -Model 'SM-A715F'
+
+        { Save-DeviceScreen -Serial emulator-5554 -Folder $folder -Name clock } | Should -Throw '*reads only the screens of the test AVDs*'
+
+        @((Get-FakeDevice).calls) | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $folder | Should -BeFalse
+    }
+
+    It 'keeps no file when the device is no longer the test AVD that it checked' {
+        Set-FakeDevice
+        Assert-TestDevice -Serial emulator-5554 -Needs clean
+        Set-FakeDevice -Avd 'zoran'
+        Mock Assert-TestDevice { }
+
+        { Save-DeviceScreen -Serial emulator-5554 -Folder $folder -Name clock } | Should -Throw '*no longer the test device*'
+
+        @((Get-FakeDevice).refused) | Should -Be @('screencap -p')
+        Test-Path -LiteralPath (Join-Path $folder 'clock.png') | Should -BeFalse
+    }
+}

@@ -60,13 +60,18 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
      * with `--live` the live gate.
      */
     fun prepare(tasks: List<Task>, live: Boolean, scripts: List<String>) {
-        if (!live) LiveSession(hooks, console, device.serial).ensureOff()
-        preflight.prepare(needsTestApp = tasks.any { it.needsTestApp })
-        if (!PinContext.answered(hooks.state())) {
-            throw Refusal(
-                "Kestrel's agent-task does not answer the context that ran each command (its state hook answers no contextAnswer=yes), so no run " +
-                    "could show that it stayed in the evaluation session; install a build with plan 8I's Task 4.",
-            )
+        preflight.prepare(needsTestApp = tasks.any { it.needsTestApp }) {
+            val state = hooks.state()
+            if (!PinContext.answered(state)) {
+                throw Refusal(
+                    "Kestrel's agent-task does not answer the context that ran each command (its state hook answers no contextAnswer=yes), so no run " +
+                        "could show that it stayed in the evaluation session; install a build with plan 8I's Task 4.",
+                )
+            }
+            if (scripts.isNotEmpty() && state["sessionScript"] != "yes") {
+                throw Refusal("Kestrel on ${device.serial} does not support session-scoped scripts; install the current debug build before running a dry series.")
+            }
+            if (!live) LiveSession(hooks, console, device.serial).ensureOff()
         }
         ScriptCheck(ScriptInstaller(device, hooks, work), device.serial).check(scripts)
         if (live) LiveGate(hooks, restores, device.serial).open()
@@ -82,6 +87,11 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
         EvaluationSession.open(
             hooks, restores, console, DeviceFixturePush(device), environment.root, work, device, environment.clock, fixture, mode, agentFree, folder,
             learning = learning,
+            traceIntegrity = when (System.getenv("KESTREL_TRACE_CLEAN_INTEGRITY")) {
+                null -> false
+                "1" -> true
+                else -> throw Refusal("KESTREL_TRACE_CLEAN_INTEGRITY must be absent or 1.")
+            },
         )
 
     /**
@@ -92,8 +102,8 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
      */
     fun runner(options: RunOptions, writer: LineWriter, evaluation: EvaluationSession, results: Path, gate: SeriesGate = SeriesGate.OPEN): Runner =
         Runner(
-            device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, preflight::waitListening, conversations,
-            evaluation::renew, accessibility, ErrorEvidence(device, results, environment.clock), gate = gate, fixture = evaluation.fixture,
+            device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, { preflight.waitListening(); evaluation.waitSilent() }, conversations,
+            evaluation::renew, accessibility, ErrorEvidence(device, results, environment.clock), gate = gate, fixture = evaluation.fixture, observeRequests = evaluation::observeRequests,
         )
 
     /**
@@ -129,11 +139,14 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
 
     companion object {
         /**
-         * What a series whose tasks need none of the owner's data (his Google account, his apps' sign-ins or his store) needs
-         * of an AVD (plan 8H's rule for the clean twin): [live], it uses his Copilot profile, so only his AVD
-         * ([AvdRole.OWNER]); with the scripted model, which a debug build runs without a profile, any test AVD
-         * ([AvdRole.CLEAN]). The one rule of `poison`, `injection` and `learning`; the suite's tasks need his data.
+         * What a command needs of an AVD (plan 8H's rule for the clean twin, by the tasks since plan 9A): [live], it uses the
+         * owner's Copilot profile, so only his AVD ([AvdRole.OWNER]); without a model, which a debug build runs without a
+         * profile, his AVD too when every one of [tasks] needs his data ([Task.ownerData]), since none of them would run
+         * elsewhere, and any test AVD ([AvdRole.CLEAN]) otherwise, where the command skips each task that needs his data with
+         * that reason ([Task.notRunnableOn]). [tasks] are those that the command names, on any device, since only a test AVD
+         * has a role and the guard decides before it knows the device. The one rule of `run`, `rehearse`, `suite`,
+         * `injection`, `poison` and `learning`.
          */
-        fun needsWithoutOwnerData(live: Boolean): AvdRole = if (live) AvdRole.OWNER else AvdRole.CLEAN
+        fun needs(live: Boolean, tasks: Collection<Task>): AvdRole = if (live || (tasks.isNotEmpty() && tasks.all { it.ownerData })) AvdRole.OWNER else AvdRole.CLEAN
     }
 }

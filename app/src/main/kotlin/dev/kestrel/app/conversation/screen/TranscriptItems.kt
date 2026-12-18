@@ -117,7 +117,7 @@ internal object TranscriptItems {
             ends.sumOf { it.summary?.steps ?: 0 },
             ends.sumOf { it.summary?.millis ?: 0L },
             costs(ends, units(runs)),
-        )
+        ) + ends.mapNotNull { it.summary?.modelSwitch }.joinToString("") { "\n${it.fields()}" }
     }
 
     /** Each run's cost unit, by its start. */
@@ -423,8 +423,9 @@ private class Builder(private val source: TranscriptSource) {
         return out
     }
 
-    // When the model was asked, how long its reply and the action took, the request's tokens and cost, and the steps that
-    // the request carried as their one-line summaries or left out (spec 22.2.1).
+    // When the model was asked, how long its reply and the action took, the request's tokens and cost, the history budget in
+    // force, the compaction that the request needed, and the steps that it carried as their one-line summaries or left out
+    // (spec 22.2.1; plan 9A).
     private fun timing(out: MutableList<TranscriptItem>, key: String, step: StepEvents, result: EventSummary?) {
         val sent = step.sent ?: return
         val request = read(sent, "$key/request", out) as? TurnEvent.RequestSent
@@ -436,6 +437,8 @@ private class Builder(private val source: TranscriptSource) {
             result?.summary?.millis?.let(TranscriptWords::action),
             reply?.let { TranscriptWords.tokens(it.inputTokens ?: 0, it.outputTokens ?: 0, it.cachedTokens ?: 0) },
             reply?.let { cost(it, unitOf(step)) },
+            request?.budget?.let { TranscriptWords.budget(it, request.budgetChosen) },
+            request?.compactedAt?.let { TranscriptWords.compacted(request.shortened, it) },
             request?.shrunk?.takeIf { it.isNotEmpty() }?.let(TranscriptWords::shrunk),
             request?.leftOut?.takeIf { it > 0 }?.let(TranscriptWords::leftOut),
         )

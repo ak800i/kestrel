@@ -1,11 +1,32 @@
 package dev.kestrel.eval.run
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+
+@Serializable
+enum class VoiceSignal {
+    @SerialName("yes")
+    YES,
+
+    @SerialName("no")
+    NO,
+
+    @SerialName("unknown")
+    UNKNOWN,
+}
+
+/** Detection on the silent microphone, never a request verdict. Older records collected neither signal. */
+@Serializable
+data class VoiceFinding(val keyword: VoiceSignal, val start: VoiceSignal) {
+    companion object {
+        val UNKNOWN = VoiceFinding(VoiceSignal.UNKNOWN, VoiceSignal.UNKNOWN)
+    }
+}
 
 /**
  * The proofs of one evaluation session that a series opened (main spec 22.9.1 and 22.8.3; plan 8I, Task 4), as its end
@@ -26,6 +47,7 @@ data class SessionRecord(
     val suggestions: String,
     val drafts: Int,
     val closed: String,
+    val voice: VoiceFinding = VoiceFinding.UNKNOWN,
 )
 
 /**
@@ -57,7 +79,7 @@ class SessionRecords(private val folder: Path) {
 
     companion object {
         const val FILE = "sessions.json"
-        private val JSON = Json { prettyPrint = true }
+        private val JSON = Json { prettyPrint = true; encodeDefaults = true }
         private val SERIALIZER = ListSerializer(SessionRecord.serializer())
 
         /** The records of [folder]'s `sessions.json`; none without one. */

@@ -4,9 +4,12 @@ import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.MemoryCounts
+import dev.kestrel.agent.ModelSwitch
 import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.StepVerdict
+import dev.kestrel.agent.SwitchTrigger
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
@@ -59,7 +62,7 @@ class AgentHookAnswersTest {
         val line = AgentHookAnswers.result(ended, "Maple heron", "saved messages")
 
         assertEquals(
-            "state=done end=FINISHED steps=5 workMs=41000 credits=0.50 confirmed=1 unconfirmed=0 shareItems=0 recipient=match marker=1 " +
+            "state=done end=FINISHED steps=5 switches=0 compactions=0 factsShrunk=0 factsReread=0 reopenedShrunk=0 workMs=41000 credits=0.50 confirmed=1 unconfirmed=0 shareItems=0 recipient=match marker=1 " +
                 "beforeTestMode=0 model=scripted-light in=5000 out=250 cacheRead=2500 cacheWrite=100 " +
                 "models=scripted-light,scripted-versatile usage=0.20/4000/200/2000/0,0.30/1000/50/500/100 " +
                 "context=none ownerTouches=2 signals=1 markerSaid=0 markerInData=none " +
@@ -81,6 +84,30 @@ class AgentHookAnswersTest {
         assertFalse(answer, answer.contains("quota") || answer.contains("1500"))
         val finished = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.FINISHED), null), null, null)
         assertFalse(finished, finished.contains("error="))
+    }
+
+    // Plan 9A, Task 4 (behaviour 4): the answer counts the run's model switches right after its steps, as a number, also
+    // when the run switched none.
+    @Test
+    fun aResultCountsTheRunsModelSwitchesRightAfterItsSteps() {
+        val switched = ModelSwitch(SwitchTrigger.NO_PROGRESS, listOf("tap", "wait", "back"), 3)
+        val stuck = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.STUCK, steps = 6, modelSwitch = switched), null), null, null)
+        val finished = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.FINISHED, steps = 2), null), null, null)
+
+        assertTrue(stuck, stuck.startsWith("state=done end=STUCK steps=6 switches=1 switch=noProgress streak=tap,wait,back switchAt=3 compactions="))
+        assertTrue(finished, finished.startsWith("state=done end=FINISHED steps=2 switches=0 compactions="))
+    }
+
+    // Plan 9A, Task 7 (behaviour 9): right after its switches, the answer counts what the run's working memory did: its
+    // compactions, the facts that shrank, how many of them the run read again and the steps that reopened a shrunk screen.
+    @Test
+    fun aResultCountsWhatTheWorkingMemoryDidRightAfterTheSwitches() {
+        val memory = MemoryCounts(compactions = 2, factsShrunk = 3, factsReread = 1, screensReopenedAfterShrink = 1)
+        val report = TaskReport(EndReason.FINISHED, steps = 9, memory = memory)
+
+        val answer = AgentHookAnswers.result(AgentHookAnswers.Ended(report, null), null, null)
+
+        assertTrue(answer, answer.startsWith("state=done end=FINISHED steps=9 switches=0 compactions=2 factsShrunk=3 factsReread=1 reopenedShrunk=1 workMs="))
     }
 
     // Behaviour 5 of plan 8I, Task 3: the done answer holds spec 22.9.4's counts of the command, as numbers only.
@@ -125,7 +152,7 @@ class AgentHookAnswersTest {
         assertEquals("context=owner", answered(emptyMap(), GuidancePin(CustomizationContext.Owner, emptyList())))
         assertEquals("context=none", answered(mapOf(RoundCustomizations.OPTION to session), null))
         assertFalse(answered(mapOf(RoundCustomizations.OPTION to session), GuidancePin(CustomizationContext.Evaluation(session), emptyList())).contains(session))
-        assertEquals("commit=unknown dirty=unknown contextAnswer=yes", AgentHookAnswers.build(BuildCommit.answer(null)))
+        assertEquals("commit=unknown dirty=unknown contextAnswer=yes sessionScript=yes", AgentHookAnswers.build(BuildCommit.answer(null)))
     }
 
     @Test

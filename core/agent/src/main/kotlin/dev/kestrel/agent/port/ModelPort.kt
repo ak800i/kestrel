@@ -23,7 +23,7 @@ interface ModelPort {
  * What the agent knows of the profile: no key, no token. [choice] is how the conversation's model choice resolved for this
  * round (plan 8B): Auto, a pinned model, whose two roles hold the same model, or Auto because the pinned model can no
  * longer be used. [subscription] is a sign-in whose subscription pays for the requests, which counts tokens and no credits
- * (spec 10.6).
+ * (spec 10.6). [historyBudget] is the owner's history budget of the profile in tokens, or null for Automatic (D54, plan 9A).
  */
 data class ModelInfo(
     val providerName: String,
@@ -34,6 +34,7 @@ data class ModelInfo(
     val versatile: RoleModel,
     val choice: RunChoice = RunChoice.AUTO,
     val subscription: Boolean = false,
+    val historyBudget: Int? = null,
 ) {
     /** The unit in which the transcript shows the profile's cost (spec 10.6 and 22.2.1). */
     val cost: CostUnit
@@ -53,14 +54,17 @@ data class ModelInfo(
 }
 
 /**
- * One role's model: [signedThinking] for the Claude models that keep their signed thinking outside Copilot (design D32
- * item 9), and [unusable] the sentence of design D32 items 36 and 37 when the profile check refuses the role.
+ * One role's model: [promptLimit] the most tokens that a request may hold by the provider's list, apart from the
+ * [contextWindow], or null when it reports none; [signedThinking] for the Claude models that keep their signed thinking
+ * outside Copilot (design D32 item 9), and [unusable] the sentence of design D32 items 36 and 37 when the profile check
+ * refuses the role.
  */
 data class RoleModel(
     val name: String,
     val id: String,
     val style: RequestStyle,
     val contextWindow: Int?,
+    val promptLimit: Int? = null,
     val takesImages: Boolean,
     val signedThinking: Boolean,
     val unusable: String? = null,

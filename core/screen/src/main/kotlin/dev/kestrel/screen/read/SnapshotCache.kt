@@ -64,6 +64,7 @@ interface PlaceCheck<T> {
 class SnapshotCache<T : Any>(
     private val tracker: ScreenChangeTracker,
     private val places: PlaceCheck<T>? = null,
+    private val loading: (T) -> Boolean = { false },
     private val build: suspend () -> T,
 ) {
     /** A snapshot with the tracker's version and the number of [invalidate] calls when its build started. */
@@ -77,13 +78,24 @@ class SnapshotCache<T : Any>(
     // Counts the calls of invalidate(), so that a snapshot whose build was already running is not kept.
     private val invalidations = AtomicLong()
 
+    /** The shared post-action wait: silence in the event stream is not readiness while the app shows a loading frame. */
+    suspend fun awaitAfterAction(): Boolean = tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = tracker.now()) {
+        !loading(afterQuiet())
+    }
+
     suspend fun current(): T {
         fresh()?.let { return it }
         // Callers wait for the quiet screen side by side, outside the lock, instead of one after another.
         tracker.awaitQuiet(ScreenChangeTracker.SNAPSHOT_QUIET_MILLIS)
-        return mutex.withLock {
+        return afterQuiet()
+    }
+
+    private suspend fun afterQuiet(): T =
+        mutex.withLock {
             // Another caller may have built a snapshot of the current screen meanwhile.
             fresh() ?: run {
+                // An app can replace its loading tree without an event. Read past Android's cached nodes too.
+                if (entry?.value?.let(loading) == true) places?.forget()
                 var version = tracker.version.value
                 var invalidated = invalidations.get()
                 var events = tracker.windowEventCount()
@@ -137,7 +149,6 @@ class SnapshotCache<T : Any>(
                 value
             }
         }
-    }
 
     /**
      * The newest snapshot that was built, or null before the first build. It never waits and never builds, so it may be
@@ -164,5 +175,5 @@ class SnapshotCache<T : Any>(
 
     /** The cached snapshot, if the screen has not changed and nobody has called [invalidate] since its build started. */
     private fun fresh(): T? =
-        entry?.takeIf { it.version == tracker.version.value && it.invalidations == invalidations.get() }?.value
+        entry?.takeIf { it.version == tracker.version.value && it.invalidations == invalidations.get() && !loading(it.value) }?.value
 }

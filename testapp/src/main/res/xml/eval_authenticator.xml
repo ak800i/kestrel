@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The evaluation's own calendar account type (EvalAccount.kt). -->
+<account-authenticator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accountType="dev.kestrel.testapp.eval"
+    android:icon="@android:drawable/sym_def_app_icon"
+    android:label="@string/eval_account"
+    android:smallIcon="@android:drawable/sym_def_app_icon" />

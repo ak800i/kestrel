@@ -1,5 +1,6 @@
 package dev.kestrel.conversation.context
 
+import dev.kestrel.agent.RecordedStep
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.loop.Redacted
 import dev.kestrel.agent.observe.Quoting
@@ -43,10 +44,11 @@ object ContextBlock {
     fun budget(model: ModelInfo): Int = model.localShare?.let { minOf(BUDGET, it) } ?: BUDGET
 
     /**
-     * The block of the conversation's [earlier] records, oldest first. Null for a first command without a [note], and
-     * when the budget cannot hold the header, the note and the line that counts every record.
+     * The block of the conversation's [earlier] records, oldest first, with the data notes that it shows in full (plan 9A).
+     * Null for a first command without a [note], and when the budget cannot hold the header, the note and the line that
+     * counts every record.
      */
-    fun build(earlier: List<CommandRecord>, budget: Int, zone: ZoneId, quoting: Quoting, note: String? = null): Redacted? {
+    fun build(earlier: List<CommandRecord>, budget: Int, zone: ZoneId, quoting: Quoting, note: String? = null): RecordsBlock? {
         if (earlier.isEmpty() && note == null) return null
         val fill = Fill(budget)
         val opening = listOfNotNull(TaskRequest.CONVERSATION_HEADER, note)
@@ -55,6 +57,7 @@ object ContextBlock {
         val newest = earlier.lastOrNull() ?: return block(opening)
 
         val items = Part(newest.checklist?.open.orEmpty().map { listOf(RecordLines.item(it, quoting)) }, ::openLeftOut)
+        val notes = newest.data.takeLast(DATA).asReversed()
         val data = newestFirst(newest.data.map { RecordLines.data(it, DATA_CAP, quoting) }, DATA, newest.droppedData) {
             RecordLines.leftOut(it, "data note", "data notes")
         }
@@ -74,13 +77,16 @@ object ContextBlock {
         val shownLines = fill.fill(lines)
         val shownLedger = fill.fill(ledger)
         val shownOlder = fill.fill(older)
+        // The data notes that the block shows in full, which `finish` may cite; a routine's step has a numbering of its own.
+        val cited = notes.take(shownData.count).filterNot { it.routine }.mapTo(mutableSetOf()) { RecordedStep(newest.number, it.step) }
         return block(
             opening + shownOlder.countFirst() + head + shownItems.countLast() + shownData.countFirst() + shownLines.countFirst() +
                 shownLedger.countFirst(),
+            cited,
         )
     }
 
-    private fun block(lines: List<String>): Redacted = Redacted.kestrel(lines.joinToString("\n"))
+    private fun block(lines: List<String>, steps: Set<RecordedStep> = emptySet()): RecordsBlock = RecordsBlock(Redacted.kestrel(lines.joinToString("\n")), steps)
 
     private fun head(record: CommandRecord, zone: ZoneId, cap: Int, quoting: Quoting): List<String> = listOfNotNull(
         RecordLines.head(record, zone),
@@ -118,12 +124,15 @@ object ContextBlock {
     }
 
     /** What a part shows, in the order that it took them, and its count line, if it left something out. */
-    private class Shown(private val taken: List<List<String>>, private val count: String?) {
+    private class Shown(private val taken: List<List<String>>, private val countLine: String?) {
+        /** How many of the part's items it shows. */
+        val count: Int get() = taken.size
+
         // The items in the order the part took them, then the count line.
-        fun countLast(): List<String> = taken.flatten() + listOfNotNull(count)
+        fun countLast(): List<String> = taken.flatten() + listOfNotNull(countLine)
 
         // The count line, then the items oldest first, for the parts that are taken newest first.
-        fun countFirst(): List<String> = listOfNotNull(count) + taken.asReversed().flatten()
+        fun countFirst(): List<String> = listOfNotNull(countLine) + taken.asReversed().flatten()
     }
 
     // The block's budget as it fills. Each line costs the tokens of itself and its line break, so the joined block never
@@ -167,4 +176,11 @@ object ContextBlock {
             return Shown(taken, count)
         }
     }
+}
+
+/** A records block (plan 9A): its [redacted] text, and the [steps] of the data notes that it shows in full. */
+class RecordsBlock(val redacted: Redacted, val steps: Set<RecordedStep>) {
+    val text: String get() = redacted.text
+
+    override fun toString(): String = "RecordsBlock(text=${text.length} chars, steps=${steps.size})"
 }

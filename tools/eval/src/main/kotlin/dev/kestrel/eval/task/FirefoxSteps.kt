@@ -13,6 +13,11 @@ data class Installed(val packages: List<String>) : Setup {
 
     companion object {
         fun enabled(scope: RunScope, packageName: String): Boolean = Dumps.packageListed(scope.device.read("pm list packages -e $packageName"), packageName)
+
+        /** The component of [packageName]'s launcher activity, as `am start -n` takes it, or null when it has none. */
+        fun launcher(scope: RunScope, packageName: String): String? =
+            scope.device.read("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $packageName")
+                .map { it.trim() }.lastOrNull { it.startsWith("$packageName/") }
     }
 }
 

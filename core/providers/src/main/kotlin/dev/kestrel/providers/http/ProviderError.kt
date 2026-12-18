@@ -21,6 +21,9 @@ sealed interface ProviderError {
      */
     data object CredentialUnavailable : ProviderError
 
+    /** The selected model is not offered on a usable route, or Copilot specifically refused the model. */
+    data object ModelUnavailable : ProviderError
+
     data class RateLimited(val retryAfterMillis: Long?, val code: String? = null) : ProviderError
 
     data class ServerError(val status: Int) : ProviderError

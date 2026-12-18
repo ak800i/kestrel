@@ -20,16 +20,20 @@ class ClockTasksTest {
     fun alarmPassesWithTheNewAlarmAndLeavesNoTestAlarm() {
         val bench = TaskBench()
         val phone = ClockPhone(bench.run)
-        var works = true
+        // The day on which the run's alarm rings: tomorrow (the 24th), today (the 23rd), as Android's alarm intent alone sets
+        // an alarm whose time is still ahead today (plan 9A), or none.
+        var rings: Int? = 24
         bench.adb.hook("VOICE") { extras ->
-            if (works && extras["text"] == "Kestrel, set an alarm for 6:45 tomorrow morning") phone.setAlarm(6, 45)
+            if (extras["text"] == "Kestrel, set an alarm for 23:45 tomorrow") rings?.let { phone.alarmAt(23, 45, day = it) }
             "sent"
         }
 
         assertEquals(Reason.OK, bench.run(ClockTasks.ALARM).reason)
         assertTrue(phone.alarms.isEmpty())
         assertEquals(listOf(ClockPhone.CLEAR), bench.adb.commands.filter { it.startsWith("pm ") })
-        works = false
+        rings = 23
+        assertEquals(Reason.CHECK, bench.run(ClockTasks.ALARM).reason)
+        rings = null
         assertEquals(Reason.CHECK, bench.run(ClockTasks.ALARM).reason)
         bench.assertPutBack()
     }
@@ -232,10 +236,6 @@ class ClockTasksTest {
     fun eachRehearsalSetsItsItemThroughAndroidsIntentAndTheRestoreDeletesIt() {
         val bench = TaskBench()
         val phone = ClockPhone(bench.run)
-        bench.adb.on("^am start -W -a android.intent.action.SET_ALARM --ei android.intent.extra.alarm.HOUR (\\d+) --ei android.intent.extra.alarm.MINUTES (\\d+) ") {
-            phone.setAlarm(it.groupValues[1].toInt(), it.groupValues[2].toInt())
-            ""
-        }
         bench.adb.on("^am start -W -a android.intent.action.SET_TIMER --ei android.intent.extra.alarm.LENGTH 300 ") {
             phone.timerIn(299)
             phone.localOnly = true

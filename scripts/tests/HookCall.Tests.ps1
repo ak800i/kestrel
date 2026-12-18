@@ -20,6 +20,12 @@ Describe 'The hooks'' transport' {
         Format-HookCall -Command network-allowlist | Should -BeExactly 'content call --uri content://dev.kestrel.hooks --method NETWORK_ALLOWLIST'
     }
 
+    It 'accepts each of provider-live''s cases in any letter case, as the hook sends it in lower case' {
+        foreach ($case in $ProviderLiveCases) {
+            { Assert-ProviderLiveCase $case.ToUpperInvariant() } | Should -Not -Throw
+        }
+    }
+
     It 'escapes \ and : in a value as content reads them, and quotes '' for the shell' {
         # On kestrel-api37, voice-state with this extra answered 'error: no transcript has the tag it''s a:b\c'.
         Format-HookExtra -Name tag -Type s -Value "it's a:b\c" | Should -BeExactly "--extra 'tag:s:it'\''s a\:b\\c'"

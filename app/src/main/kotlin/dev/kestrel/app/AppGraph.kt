@@ -212,6 +212,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
+import okhttp3.Call
 import java.io.File
 import java.security.SecureRandom
 
@@ -369,10 +370,16 @@ class AppGraph(context: Context) {
      * task and the path for the network log as tags and Kestrel's User-Agent when it names no other, and a request that the
      * allowlist refuses becomes ProviderError.NotAllowed. Built on first use, like the gateway.
      */
-    val providerHttp: ProviderHttp by lazy {
+    val providerHttp: ProviderHttp by lazy { providerHttpOver(network.callFactory) }
+
+    /**
+     * The providers' requests by [providerHttp]'s one rule, over [calls]: the gateway's call factory, or one that wraps it,
+     * as the debug hook provider-live's agent case does to read an error reply's identifiers (plan 9A, Task 2).
+     */
+    internal fun providerHttpOver(calls: Call.Factory): ProviderHttp {
         val version = appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName ?: "0"
-        ProviderHttp(
-            calls = network.callFactory,
+        return ProviderHttp(
+            calls = calls,
             decorator = { builder, meta ->
                 meta.taskId?.let { builder.tag(TaskTag::class.java, TaskTag(it)) }
                 meta.logPath?.let { builder.tag(LogPathTag::class.java, LogPathTag(it)) }
@@ -668,13 +675,16 @@ class AppGraph(context: Context) {
         AppModels(
             { providers },
             appliedProviders,
-            { profileId -> settings.get(SettingKeys.providerModels(profileId)).models },
-            CacheState { settings.get(SettingKeys.AGENT_CACHE_FIELDS) },
+            { profileId -> providers.models(profileId).models },
+            agentCache,
             reportFailure,
         )
     }
 
-    /** How a round's model is chosen (design D28 of sub-project 5); the debug hooks install a test script here. */
+    /** Which of Copilot's cache fields the agent's requests carry (design D5 of sub-project 5): one state for every task. */
+    internal val agentCache: CacheState by lazy { CacheState { settings.get(SettingKeys.AGENT_CACHE_FIELDS) } }
+
+    /** Chooses a round's model, including the debug script of its resolved space. */
     internal val roundModels: RoundModels by lazy {
         RoundModels(debuggable, { settings.get(SettingKeys.AGENT_LIVE_SESSION) }, appModels::port, appModels::runChoice)
     }

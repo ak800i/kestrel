@@ -33,6 +33,7 @@ class ProviderErrorsTest {
         assertEquals(EndReason.FAILED_BY_MODEL, report.end)
         assertEquals(listOf(ModelRole.LIGHTWEIGHT, ModelRole.VERSATILE), harness.model.roles)
         assertEquals(harness.model.requests[0].messages, harness.model.requests[1].messages)
+        assertEquals("switch=providerError streak=none switchAt=0", report.modelSwitch?.fields())
     }
 
     @Test

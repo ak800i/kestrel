@@ -79,6 +79,21 @@ class SafetyCheckTest {
     }
 
     @Test
+    fun aCallWordInARecordsOwnTextIsACallAsInAButtonsName() {
+        // Spec 12.2 (plan 9A, note b): a tap's effect can't be told from its label's form. An event's chip opens the event,
+        // while a messenger's row of a missed call may call back, so both are calls in every mode, whatever was declared.
+        val calendar = TestScreen("com.google.android.calendar")
+        val chip = calendar.add(900, "Customer call, 2:00 – 3:00 PM, Work", className = "android.view.View")
+        val messenger = TestScreen()
+        val row = messenger.add(400, "Ana, Missed voice call, Yesterday", className = "android.view.ViewGroup")
+
+        for (mode in Mode.entries) {
+            assertEquals(mode.name, "handover:CALL", decide(tap(chip), calendar, mode = mode))
+            assertEquals(mode.name, "handover:CALL", decide(tap(row), messenger, mode = mode))
+        }
+    }
+
+    @Test
     fun clearBesideAFieldOnlyEmptiesItAndClearChatDeletes() {
         val screen = TestScreen()
         val field = screen.add(100, null, editable = true, hint = "Search", text = "Ana")

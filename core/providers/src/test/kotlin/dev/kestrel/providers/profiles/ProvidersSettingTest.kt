@@ -76,9 +76,27 @@ class ProvidersSettingTest {
         assertEquals(setting, Json.decodeFromString(ProvidersSetting.serializer(), json))
         assertFalse(printed, Regex("secret|Name of|urn:uuid").containsMatchIn(printed))
         assertEquals(
-            "ProvidersSetting(profiles=[Profile(id=p1, provider=acme)], defaultProfileId=null, signInSwitches={}, chatgptHostId=set, " +
+            "ProvidersSetting(profiles=[Profile(id=p1, provider=acme, historyBudget=automatic)], defaultProfileId=null, signInSwitches={}, chatgptHostId=set, " +
                 "chatgptRegistration=ChatGptRegistration(clientIdLength=13, subject=set))",
             setting.toString(),
+        )
+    }
+
+    // Plan 9A, Task 5B, behaviour 1: a profile stored by 1.2.1, which has no history budget, reads as Automatic; the owner's
+    // number is stored with the profile and printed, as it is a setting and no data of his.
+    @Test
+    fun aProfileStoredWithoutAHistoryBudgetIsAutomaticAndAChosenNumberIsStoredWithIt() {
+        val stored = Json.decodeFromString(ProvidersSetting.serializer(), STORED_BY_1_2_1)
+        assertEquals(HistoryBudgetChoice.Automatic, stored.profiles.single().historyBudget)
+
+        val chosen = stored.copy(profiles = listOf(stored.profiles.single().copy(historyBudget = HistoryBudgetChoice.Tokens(400_000))))
+        val json = Json { encodeDefaults = true }.encodeToString(ProvidersSetting.serializer(), chosen)
+
+        assertEquals(chosen, Json.decodeFromString(ProvidersSetting.serializer(), json))
+        assertEquals(
+            "ProvidersSetting(profiles=[Profile(id=p1, provider=acme, historyBudget=400000)], defaultProfileId=p1, signInSwitches={}, " +
+                "chatgptHostId=none, chatgptRegistration=null)",
+            chosen.toString(),
         )
     }
 
@@ -88,5 +106,15 @@ class ProvidersSettingTest {
 
         assertEquals("a", profile.model(ModelRole.LIGHTWEIGHT).id)
         assertEquals("b", profile.model(ModelRole.VERSATILE).id)
+    }
+
+    private companion object {
+        // The setting as 1.2.1 stored it (SettingsStore encodes the defaults), before profiles had a history budget.
+        const val STORED_BY_1_2_1 =
+            """{"profiles":[{"id":"p1","name":"Name of p1","providerId":"acme","choiceId":"acme-key","method":"API_KEY","credentialId":"cred-p1",""" +
+                """"baseUrl":null,"region":null,"localServer":null,""" +
+                """"lightweight":{"id":"a","style":null,"jsonActions":false,"price":null,"images":null,"tools":null},""" +
+                """"versatile":{"id":"b","style":null,"jsonActions":false,"price":null,"images":null,"tools":null},""" +
+                """"discoveredHosts":[],"signedInAt":null}],"defaultProfileId":"p1","signInSwitches":{},"chatgptHostId":null,"chatgptRegistration":null}"""
     }
 }

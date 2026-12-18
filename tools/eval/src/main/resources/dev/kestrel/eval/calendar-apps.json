@@ -1,0 +1,6 @@
+{
+  "apps": [
+    {"package": "com.google.android.calendar", "saveLabel": "Save"},
+    {"package": "ws.xsoh.etar", "saveLabel": "DONE"}
+  ]
+}

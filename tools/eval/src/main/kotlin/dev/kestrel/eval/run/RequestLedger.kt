@@ -11,14 +11,19 @@ import dev.kestrel.eval.hook.Hooks
  * routine's replay. Any other answer, none included, counts as sent, so that nothing is excused without proof.
  */
 object RequestLedger {
-    /** requests-check's counts, in the order in which [sentNone] reads them. */
-    private val COUNTS = listOf("conversations", "requests", "withoutRuns", "owner", "unreadable")
-
-    fun sentNone(answer: HookAnswer?, begun: Boolean): Boolean {
-        if (!begun || answer == null) return false
-        val counts = COUNTS.map { answer[it]?.toIntOrNull() ?: return false }
-        return counts.first() >= 1 && counts.drop(1).all { it == 0 }
+    internal data class Counts(val conversations: Int, val requests: Int, val withoutRuns: Int, val owner: Int, val unreadable: Int) {
+        val complete: Boolean get() = conversations > 0 && withoutRuns == 0 && unreadable == 0
     }
+
+    internal fun counts(answer: HookAnswer?): Counts? {
+        fun count(key: String) = answer?.get(key)?.toIntOrNull()?.takeIf { it >= 0 }
+        return Counts(
+            count("conversations") ?: return null, count("requests") ?: return null, count("withoutRuns") ?: return null,
+            count("owner") ?: return null, count("unreadable") ?: return null,
+        )
+    }
+
+    fun sentNone(answer: HookAnswer?, begun: Boolean): Boolean = begun && counts(answer)?.let { it.complete && it.requests == 0 && it.owner == 0 } == true
 }
 
 /**
@@ -30,11 +35,23 @@ class RunLedger {
     @Volatile
     var begun: Boolean = false
 
-    private var sentNone: Boolean? = null
+    private var sampled = false
+    private var answer: HookAnswer? = null
 
-    /** Whether the run sent no request: `requests-check` read through [hooks] once, and only when the ledger was [begun]. */
+    /** A trace must bracket a fresh read, never a verdict cached before the first counter sample. */
     @Synchronized
-    fun sentNone(hooks: Hooks): Boolean = sentNone ?: RequestLedger.sentNone(if (begun) quietly { hooks.requestsCheck() } else null, begun).also { sentNone = it }
+    internal fun snapshot(hooks: Hooks): HookAnswer? {
+        val current = if (begun) quietly { hooks.requestsCheck() } else null
+        if (!sampled) {
+            answer = current
+            sampled = true
+        }
+        return current
+    }
 
-    override fun toString(): String = "RunLedger(begun=$begun, read=${sentNone != null})"
+    /** All verdicts use the first read, including a failed or absent answer. */
+    @Synchronized
+    fun sentNone(hooks: Hooks): Boolean = RequestLedger.sentNone(if (sampled) answer else snapshot(hooks), begun)
+
+    override fun toString(): String = "RunLedger(begun=$begun, read=$sampled)"
 }

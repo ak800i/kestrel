@@ -10,7 +10,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.read.LiveSnapshot
-import dev.kestrel.screen.read.ScreenChangeTracker
 import dev.kestrel.screen.read.SnapshotCache
 import dev.kestrel.screen.read.shownText
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +49,6 @@ data class FieldState(
 class TextEditor(
     private val service: AccessibilityService,
     private val snapshots: SnapshotCache<LiveSnapshot>,
-    private val tracker: ScreenChangeTracker,
 ) {
     /**
      * The live state of the field with [key], or null when it is not on the screen. A negative selection counts as the
@@ -470,7 +468,7 @@ class TextEditor(
 
     /** Waits until the screen has been quiet after the action, within the command's `QuietBudget` (design spec, section 9.3). */
     private suspend fun settled(method: ActionMethod): ActionResult {
-        tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = tracker.now())
+        snapshots.awaitAfterAction()
         return ActionResult.Done(method)
     }
 

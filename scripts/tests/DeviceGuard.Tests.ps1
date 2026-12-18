@@ -187,6 +187,62 @@ Describe 'Get-ConnectedTestArguments' {
     }
 }
 
+Describe 'Get-ConnectedTestGroups' {
+    BeforeAll {
+        $app = ':app:connectedDebugAndroidTest'
+        $arg = '-Pandroid.testInstrumentationRunnerArguments'
+        $flow = 'dev.kestrel.app.agent.PermissionFlowTest'
+        $gps = 'dev.kestrel.app.agent.GpsLocationTest'
+        $media = @('READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_VISUAL_USER_SELECTED' | ForEach-Object { "android.permission.$_" })
+        $location = @('android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_COARSE_LOCATION')
+    }
+
+    It 'runs the classes that need permissions off first, alone, and then the rest of the agent package without them' {
+        $groups = @(Get-ConnectedTestGroups -Arguments @($app, "$arg.package=dev.kestrel.app.agent", '--info'))
+
+        $groups.Count | Should -Be 2
+        $groups[0].Arguments | Should -BeExactly @($app, '--info', "$arg.class=$flow,$gps")
+        $groups[0].Off | Should -BeExactly @($media + $location)
+        $groups[1].Arguments | Should -BeExactly @($app, "$arg.package=dev.kestrel.app.agent", '--info', "$arg.notClass=$flow,$gps")
+        @($groups[1].Off) | Should -BeNullOrEmpty
+    }
+
+    It 'splits a run of all of :app and a list of classes in the same way, and adds them to the caller''s notClass' {
+        $whole = @(Get-ConnectedTestGroups -Arguments @($app, "$arg.notClass=dev.kestrel.app.InstallTest"))
+        $whole[0].Arguments | Should -BeExactly @($app, "$arg.class=$flow,$gps")
+        $whole[1].Arguments | Should -BeExactly @($app, "$arg.notClass=dev.kestrel.app.InstallTest,$flow,$gps")
+
+        $listed = @(Get-ConnectedTestGroups -Arguments @($app, "$arg.class=dev.kestrel.app.agent.AgentLocationTest,$gps#getsAFreshFix"))
+        $listed.Count | Should -Be 2
+        $listed[0].Arguments | Should -BeExactly @($app, "$arg.class=$gps#getsAFreshFix")
+        $listed[0].Off | Should -BeExactly $location
+        $listed[1].Arguments | Should -BeExactly @($app, "$arg.class=dev.kestrel.app.agent.AgentLocationTest")
+    }
+
+    It 'runs the first group on :app alone, with the caller''s other arguments' {
+        $groups = @(Get-ConnectedTestGroups -Arguments @($app, ':core:privacy:connectedDebugAndroidTest', '-x', ':app:lint', "$arg.kestrelRunId=0123"))
+
+        $groups[0].Arguments | Should -BeExactly @($app, '-x', ':app:lint', "$arg.kestrelRunId=0123", "$arg.class=$flow,$gps")
+        $groups[1].Arguments | Should -BeExactly @($app, ':core:privacy:connectedDebugAndroidTest', '-x', ':app:lint', "$arg.kestrelRunId=0123", "$arg.notClass=$flow,$gps")
+    }
+
+    It 'keeps one group when the run has no such class, or only such classes' {
+        foreach ($run in @(
+                @($app, "$arg.class=dev.kestrel.app.InstallTest"),
+                @($app, "$arg.package=dev.kestrel.app.conversation"),
+                @(':core:privacy:connectedDebugAndroidTest'),
+                @($app, "$arg.package=dev.kestrel.app.agent", "$arg.notClass=$flow,$gps"))) {
+            $groups = @(Get-ConnectedTestGroups -Arguments $run)
+            $groups.Count | Should -Be 1
+            $groups[0].Arguments | Should -BeExactly $run
+            @($groups[0].Off) | Should -BeNullOrEmpty
+        }
+        $alone = @(Get-ConnectedTestGroups -Arguments @($app, "$arg.class=$flow"))
+        $alone.Count | Should -Be 1
+        $alone[0].Arguments | Should -BeExactly @($app, "$arg.class=$flow")
+        $alone[0].Off | Should -BeExactly $media
+    }
+}
 Describe 'Get-FirstInstallTime' {
     It 'reads the time of each user that has the package, and not of a user without it, as Android 14 and newer show them' {
         $dump = @(

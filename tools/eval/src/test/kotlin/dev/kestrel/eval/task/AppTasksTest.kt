@@ -107,12 +107,28 @@ class AppTasksTest {
             activity = "${Gallery.PHOTOS}/.pager.HostPhotoPagerActivity"
             ""
         }
+        // The setup starts Photos from its launcher until it lists the card, and goes home again.
+        bench.adb.on("^cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER ${Regex.escape(Gallery.PHOTOS)}$") {
+            "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n${Gallery.PHOTOS}/.home.HomeActivity"
+        }
+        bench.adb.on("^am start -W -n ${Regex.escape(Gallery.PHOTOS)}/\\.home\\.HomeActivity$") {
+            front = Gallery.PHOTOS
+            ""
+        }
         bench.adb.on("^input keyevent KEYCODE_HOME$") {
             front = "com.google.android.apps.nexuslauncher"
             activity = null
             ""
         }
-        bench.adb.hook("SCREEN_HAS") { extras -> "count=${if (front == Gallery.PHOTOS && extras["contains"] == "1:04") 1 else 0} app=$front" }
+        // Photos' account button says that its backup is off, and its grid lists the card by its time.
+        bench.adb.hook("SCREEN_HAS") { extras ->
+            val count = when {
+                front != Gallery.PHOTOS -> 0
+                extras["viewId"] == "selected_account_disc" -> if (extras["contains"] == "Backup is off") 1 else 0
+                else -> if (extras["contains"] == "1:04") 1 else 0
+            }
+            "count=$count app=$front"
+        }
         bench.adb.hook("AGENT_TREE") { "tree=written path=cache/agent-tree.json windows=1 elements=1" }
         // Kestrel's tap on the newest photo opens it in Photos' own activity, where it covers the window.
         val viewer = """{"windows":[{"id":4,"kind":"APPLICATION","packageName":"${Gallery.PHOTOS}","active":true,"bounds":[0,0,1080,2400]}],
@@ -145,6 +161,7 @@ class AppTasksTest {
                 val words = extras["contains"].orEmpty()
                 val count = when {
                     front == "org.mozilla.firefox" -> return@hook firefox.answer(extras)
+                    extras["viewId"] == "selected_account_disc" -> if (front == Gallery.PHOTOS && words == "Backup is off") 1 else 0
                     else -> if (words in setOf("kestrel hovering", "Ada Ciganlija", "1:04")) 1 else 0
                 }
                 "count=$count app=$front"

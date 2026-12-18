@@ -31,7 +31,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** The targets of a provider whose requests need more than the catalog, such as Copilot's (design D12). */
 fun interface ProviderTargets {
-    suspend fun target(profile: Profile, role: ModelRole, entry: ModelEntry): ModelTarget
+    suspend fun target(profile: Profile, entry: ModelEntry, listed: DiscoveredModel?): ModelTarget
 }
 
 /**
@@ -50,8 +50,9 @@ class TargetResolver(
     suspend fun resolve(profile: Profile, role: ModelRole): ModelTarget {
         val chosen = profile.model(role)
         val provider = catalog.provider(profile.providerId)
-        val entry = ModelEntries.withOwnerChoices(ModelEntries.entryFor(provider, chosen.id, models(profile.id)), chosen)
-        special[profile.providerId]?.let { return it.target(profile, role, entry) }
+        val discovered = models(profile.id)
+        val entry = ModelEntries.withOwnerChoices(ModelEntries.entryFor(provider, chosen.id, discovered), chosen)
+        special[profile.providerId]?.let { return it.target(profile, entry, discovered.firstOrNull { row -> row.id == chosen.id }) }
         return when {
             profile.localServer != null -> localServer(profile, entry)
             profile.providerId == MANTLE -> mantle(profile, entry)
@@ -153,16 +154,23 @@ class TargetResolver(
 /** A profile's model as the catalog row that the adapters read (design D7 and D13). */
 object ModelEntries {
     /**
-     * The catalog's row of [modelId], with its price, capabilities and compat, and the style and the lack of tool support
-     * that the provider's list reports (Copilot's per-model style); else the row that the list gives, with the input kinds,
-     * reasoning, efforts, limits and tool support that it reports; else a row with only the ID, text input and the style's
-     * defaults.
+     * The catalog's row of [modelId], with its price, capabilities and compat, and the style, the limits and the lack of
+     * tool support that the provider's list reports (Copilot's per-model style); else the row that the list gives, with
+     * the input kinds, reasoning, efforts, limits and tool support that it reports; else a row with only the ID, text input
+     * and the style's defaults. The limits that the list reports are what the provider's endpoint enforces, so they win
+     * over the catalog's; the catalog's limits apply only where the list reports none (plan 9A, decision 1).
      */
     fun entryFor(provider: ProviderEntry?, modelId: String, discovered: List<DiscoveredModel>): ModelEntry {
         val row = provider?.models?.firstOrNull { it.id == modelId }
         val found = discovered.firstOrNull { it.id == modelId }
         return when {
-            row != null -> row.copy(style = found?.style ?: row.style, toolMode = if (found?.tools == false) ToolMode.JSON else row.toolMode)
+            row != null -> row.copy(
+                style = found?.style ?: row.style,
+                contextWindow = found?.contextWindow ?: row.contextWindow,
+                maxTokens = found?.maxTokens ?: row.maxTokens,
+                promptLimit = found?.promptLimit ?: row.promptLimit,
+                toolMode = if (found?.tools == false) ToolMode.JSON else row.toolMode,
+            )
             found != null -> fromDiscovered(found)
             else -> ModelEntry(modelId, modelId)
         }
@@ -178,6 +186,7 @@ object ModelEntries {
             reasoning = found.reasoning,
             contextWindow = found.contextWindow,
             maxTokens = found.maxTokens,
+            promptLimit = found.promptLimit,
             compat = CompatFlags(supportsTools = found.tools, supportedReasoningEfforts = found.reasoningEfforts),
             toolMode = if (found.tools == false) ToolMode.JSON else ToolMode.NATIVE,
         )
@@ -203,6 +212,10 @@ data class ModelDefaults(val lightweight: String?, val versatile: String?) {
 object OfferedModels {
     private val LISTED_ONLY = setOf(SignInKind.GITHUB, SignInKind.GITHUB_TENANT, SignInKind.CHATGPT_PLAN, SignInKind.XAI)
 
+    /** A loaded but empty Copilot list offers nothing. A null list is still loading. */
+    fun unavailable(providerId: String, modelId: String, rows: List<ModelEntry>?): Boolean =
+        rows != null && (rows.isNotEmpty() || providerId == CatalogLoader.COPILOT) && rows.none { it.id == modelId }
+
     /**
      * The rows that a profile of [providerId] with [choiceId] offers: for the sign-ins whose list is the account's own
      * (Copilot, the ChatGPT plan and xAI's sign-in) only the listed rows, each with the catalog's price, capabilities and
@@ -222,7 +235,11 @@ object OfferedModels {
      * rows have them; else the first row for both.
      */
     fun defaults(catalog: Catalog, providerId: String, rows: List<ModelEntry>): ModelDefaults {
-        val first = rows.firstOrNull()?.id ?: return ModelDefaults(null, null)
+        if (rows.isEmpty()) {
+            if (providerId == CatalogLoader.COPILOT) throw ProviderException(ProviderError.ModelUnavailable)
+            return ModelDefaults(null, null)
+        }
+        val first = rows.first().id
         val provider = catalog.provider(providerId)
         val copilot = catalog.overrides.copilot
         val light = if (providerId == CatalogLoader.COPILOT) byName(copilot.lightweight, rows) else rows.firstOrNull { it.id == provider?.utilityModel }?.id

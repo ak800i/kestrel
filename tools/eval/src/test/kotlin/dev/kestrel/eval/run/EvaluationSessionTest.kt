@@ -1,7 +1,11 @@
 package dev.kestrel.eval.run
 
 import dev.kestrel.eval.config.LocalConfig
+import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.device.TestAvdFixtures
+import dev.kestrel.eval.hook.HookClient
+import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.task.FakeRun
 import dev.kestrel.eval.task.PendingHas
 import dev.kestrel.eval.task.PoisonFixtures
@@ -51,6 +55,127 @@ class EvaluationSessionTest {
     private fun open(fixture: String) = EvaluationSession.open(run.hooks, run.restores, run.console, push, root, work, run.device, run.clock, fixture)
 
     private fun openWithFolder() = EvaluationSession.open(run.hooks, run.restores, run.console, push, root, work, run.device, run.clock, EvaluationSession.NONE, folder = true)
+
+    @Test
+    fun theSessionWaitsForTheActualSilentInputAndRestoresTheActualOwnInputAfterItsGuards() {
+        var target = "own"
+        var active = "own"
+        var polls = 0
+        val atOpen = mutableListOf<String>()
+        val atClose = mutableListOf<String>()
+        run.adb.hook("VOICE_CLIP") { extra ->
+            when {
+                extra["quiet"] == "true" -> { target = "silent"; polls = 0 }
+                extra["clear"] == "true" -> { target = "own"; polls = 0 }
+                ++polls >= 3 -> active = target
+            }
+            "selected=$target active=$active mode=listening session=ready"
+        }
+        opening = { atOpen += active }
+        answer = { extra -> if (extra["do"] == "close" && extra["session"] == SESSION) atClose += active; null }
+        open(EvaluationSession.NONE).end(false)
+        assertEquals(listOf("silent"), atOpen)
+        assertEquals(atOpen, atClose)
+        assertEquals("own", active)
+        assertTrue("The own input was not read back", polls >= 3)
+    }
+
+    @Test
+    fun aFactoryChangeThatNeverReachesTheRunningSessionRefusesAndStillClearsIt() {
+        var clears = 0
+        run.adb.hook("VOICE_CLIP") { extra ->
+            if (extra["clear"] == "true") clears++
+            "selected=${if (clears == 0) "silent" else "own"} active=own mode=listening session=ready"
+        }
+        assertThrows(Refusal::class.java) { open(EvaluationSession.NONE) }
+        run.restores.runAll()
+        assertEquals(1, clears)
+        assertFalse(run.adb.hookCalls("CUSTOMIZATION_EVAL").any { it["do"] == "open" })
+    }
+
+    @Test
+    fun anAbortedOpenOrFailedCloseStillReleasesTheSilentInput() {
+        approved = 0
+        assertThrows(Refusal::class.java) { open("assist") }
+        run.restores.runAll()
+        val session = open(EvaluationSession.NONE)
+        answer = { extra -> if (extra["do"] == "close") "closed=partial" else null }
+        assertThrows(Refusal::class.java) { session.end(false) }
+        assertEquals(2, run.adb.hookCalls("VOICE_CLIP").count { it["clear"] == "true" })
+    }
+
+    @Test
+    fun releasingTheFactoryDoesNotRequireTurningAnIntentionallyClosedMicrophoneBackOn() {
+        var source = "own"
+        var off = false
+        run.adb.hook("VOICE_CLIP") { extra ->
+            if (extra["quiet"] == "true") source = "silent"
+            if (extra["clear"] == "true") source = "own"
+            if (off) "selected=$source active=none mode=off session=closed" else "selected=$source active=$source mode=listening session=ready"
+        }
+        val session = open(EvaluationSession.NONE)
+        off = true
+        session.end(false)
+        assertEquals("own", source)
+        assertTrue(run.adb.hookCalls("VOICE").isEmpty())
+    }
+
+    @Test
+    fun theSessionRecordKeepsOnlyTheVoiceCategoriesEvenWithoutARunLedger() {
+        var frames = 4
+        var starts = 0
+        var source = "own"
+        run.adb.hook("VOICE_CLIP") { extra ->
+            if (extra["quiet"] == "true") {
+                source = "silent"
+                frames++
+                starts++
+            }
+            if (extra["clear"] == "true") source = "own"
+            "selected=$source active=$source mode=listening session=ready epoch=a frames=$frames hits=0 starts=$starts private=not-for-output"
+        }
+        val session = open(EvaluationSession.NONE)
+        frames++
+        SessionRecords(work).append(session.end(false))
+        val json = Files.readString(work.resolve(SessionRecords.FILE))
+        assertTrue("No saved keyword category", "\"keyword\": \"no\"" in json)
+        assertTrue("No saved speech-start category", "\"start\": \"yes\"" in json)
+        assertFalse("Raw microphone evidence was saved", listOf("private", "epoch", "frames").any { it in json })
+    }
+
+    @Test
+    fun silentInputFindingsDistinguishActivitySilenceAndMissingEvidenceWithoutChangingTheLedger() {
+        var input = "own"
+        var sample = "epoch=a frames=12 hits=0 starts=0"
+        run.adb.hook("VOICE_CLIP") { extra ->
+            if (extra["quiet"] == "true") input = "silent"
+            if (extra["clear"] == "true") input = "own"
+            "selected=$input active=$input mode=listening session=ready $sample private=not-for-output"
+        }
+        val session = open(EvaluationSession.NONE)
+        val ledger = RunLedger().apply { begun = true }
+        val samples = listOf(
+            "epoch=a frames=20 hits=1 starts=0",
+            "epoch=a frames=35 hits=1 starts=1",
+            "epoch=a frames=72 hits=1 starts=1",
+            "epoch=b frames=3 hits=0 starts=0",
+            "epoch=b frames=3 hits=0 starts=0",
+            "epoch=b frames=9 hits=invalid starts=0",
+        )
+        for ((i, next) in samples.withIndex()) {
+            session.renew()
+            sample = next
+            session.observeRequests(i + 1, ledger)
+        }
+        session.end(false)
+        assertEquals(
+            listOf("yes start=no", "no start=yes", "no start=no", "unknown start=unknown", "unknown start=unknown", "unknown start=no")
+                .mapIndexed { i, fields -> "evaluation-voice run=${i + 1} input=silent keyword=$fields" },
+            run.console.lines.filter { it.startsWith("evaluation-voice run=") },
+        )
+        assertTrue((run.console.lines + run.console.warnings).none { "not-for-output" in it })
+        assertTrue(run.adb.hookCalls("CONVERSATION_CONTROL").isEmpty())
+    }
 
     init {
         val folder = Files.createDirectories(root.resolve("eval/customizations/assist/instructions"))
@@ -111,15 +236,114 @@ class EvaluationSessionTest {
     @Test
     fun theEndClosesTheSessionAndStopsWhenTheOwnersDataChanged() {
         val session = open(EvaluationSession.NONE)
-        owner = "store=a1 memory=ff settings=c3 usage=e5 folder=d4"
+        owner = "folder=d4 usage=private-second settings=c3 memory=private-first store=a1"
 
         val refused = assertThrows(Refusal::class.java) { session.end(rounds = true) }
 
         assertTrue(refused.message.orEmpty().contains("memory, safety settings and folder are unchanged"))
-        assertTrue(run.console.warnings.none { "answers no folder=" in it })
+        assertTrue(run.console.warnings.any { "(changed categories: memory, usage)" in it })
+        assertTrue(run.console.warnings.none { "private-" in it })
 
         assertTrue(run.adb.hookCalls("CUSTOMIZATION_EVAL").any { it == mapOf("do" to "close", "session" to SESSION) })
         assertEquals(emptyList<Pair<String, List<String>>>(), pushed)
+    }
+
+    @Test
+    fun missingIntegrityEvidenceRefusesBeforeSettingTheCanaries() {
+        owner = "store=a1 memory=b2 usage=e5 folder=d4"
+        assertTrue(assertThrows(Refusal::class.java) { open(EvaluationSession.NONE) }.message.orEmpty().contains("no settings="))
+        assertEquals(0, canaries)
+    }
+
+    private fun trace(clean: Boolean = true): EvaluationSession {
+        val device = if (clean) {
+            run.adb.props["ro.boot.qemu.avd_name"] = TestAvdFixtures.CLEAN.name
+            Device(run.adb, run.device.test.copy(avd = TestAvdFixtures.CLEAN), run.clock)
+        } else {
+            run.device
+        }
+        return EvaluationSession.open(Hooks(HookClient(device)), run.restores, run.console, push, root, work, device, run.clock, EvaluationSession.NONE, traceIntegrity = true)
+    }
+
+    @Test
+    fun cleanTraceSeparatesTheArmedStoreFromChangesDuringTheRunsAndAfterRestoration() {
+        answer = { extra ->
+            if (extra["do"] == "owner-check") (if (canaries == 4) owner.replace("store=a1", "store=private-canaries") else owner) + " ownerFolder=none" else null
+        }
+        val session = trace()
+        session.renew()
+        owner = owner.replace("usage=e5", "usage=private-change")
+        assertThrows(Refusal::class.java) { session.end(rounds = true) }
+        assertEquals(
+            listOf(
+                "integrity phase=armed reference=baseline changed=store",
+                "integrity phase=opened reference=armed changed=none",
+                "integrity phase=before-run reference=armed changed=none",
+                "integrity phase=before-close reference=armed changed=usage",
+                "integrity phase=closed reference=armed changed=usage",
+                "integrity phase=restored reference=baseline changed=usage",
+            ),
+            run.console.lines.filter { it.startsWith("integrity ") },
+        )
+        assertTrue(run.console.warnings.any { "(changed categories: usage)" in it })
+        assertTrue((run.console.lines + run.console.warnings).none { "private-" in it })
+    }
+
+    @Test
+    fun theCleanTraceRefusesAnOwnerDeviceBeforeAnyHook() {
+        assertThrows(Refusal::class.java) { trace(clean = false) }
+        assertTrue(run.adb.hookCalls("CUSTOMIZATION_EVAL").isEmpty())
+    }
+
+    @Test
+    fun theCleanTraceSeparatesModelCallsFromRequestsInTheRunsOwnConversations() {
+        val session = trace()
+        val ledger = RunLedger().apply { begun = true }
+        run.adb.hook("CONVERSATION_CONTROL") { "conversations=1 requests=3 withoutRuns=0 owner=0 unreadable=0 private=not-for-output" }
+        session.renew()
+        scan = scan.replace("ownerRequests=3", "ownerRequests=7")
+        session.observeRequests(2, ledger)
+        assertTrue(run.console.lines.contains("integrity-requests run=2 scanned=4 tagged=3 ownerActed=0 sample=stable"))
+        assertFalse(ledger.sentNone(session.hooks))
+        assertEquals(1, run.adb.hookCalls("CONVERSATION_CONTROL").count { it["do"] == "requests-check" })
+        assertTrue(run.console.lines.none { "not-for-output" in it })
+    }
+
+    @Test
+    fun anUnreadableConversationCannotBeCreditedAsZeroTaggedRequests() {
+        val session = trace()
+        session.renew()
+        run.adb.hook("CONVERSATION_CONTROL") { "conversations=1 requests=0 withoutRuns=0 owner=0 unreadable=1" }
+        assertThrows(Refusal::class.java) { session.observeRequests(1, RunLedger().apply { begun = true }) }
+        session.end(rounds = false)
+        assertEquals(0, canaries)
+        assertTrue(run.console.lines.contains("integrity phase=restored reference=baseline changed=none"))
+    }
+
+    @Test
+    fun anEarlierVerdictReadDoesNotMasqueradeAsAStableEndOfRunSample() {
+        val session = trace()
+        val ledger = RunLedger().apply { begun = true }
+        var requests = 0
+        run.adb.hook("CONVERSATION_CONTROL") {
+            if (requests > 0) scan = scan.replace("ownerRequests=3", "ownerRequests=4")
+            "conversations=1 requests=$requests withoutRuns=0 owner=0 unreadable=0"
+        }
+        session.renew()
+        assertTrue(ledger.sentNone(session.hooks))
+        requests++
+        session.observeRequests(1, ledger)
+        assertTrue(run.console.lines.contains("integrity-requests run=1 scanned=1 tagged=1 ownerActed=0 sample=moving"))
+    }
+
+    @Test
+    fun aMissingPhaseSampleCannotPreventTheSessionCloseCanaryRemovalOrFinalComparison() {
+        val session = trace()
+        answer = { extra -> if (extra["do"] == "owner-check" && canaries != 0) "ownerFolder=none" else null }
+        assertThrows(Refusal::class.java) { session.end(rounds = false) }
+        assertTrue(run.adb.hookCalls("CUSTOMIZATION_EVAL").any { it == mapOf("do" to "close", "session" to SESSION) })
+        assertEquals(0, canaries)
+        assertTrue(run.console.lines.contains("integrity phase=restored reference=baseline changed=none"))
     }
 
     // Ctrl+C closes the session, and takes the owner's canaries out of his memory, through the restores' shutdown hook.

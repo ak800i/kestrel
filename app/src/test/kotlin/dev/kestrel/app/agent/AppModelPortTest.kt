@@ -14,6 +14,7 @@ import dev.kestrel.providers.chat.Usage
 import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.cost.Cost
 import dev.kestrel.providers.discovery.DiscoveredModel
+import dev.kestrel.providers.profiles.HistoryBudgetChoice
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileModel
@@ -59,6 +60,35 @@ class AppModelPortTest {
         val local = ModelInfos.of(profile("ollama", "qwen3:4b", local = LocalServerKind.OLLAMA), null, listOf(DiscoveredModel("qwen3:4b", "qwen3:4b", contextWindow = 8_192)))
         assertTrue(local.localOllama)
         assertEquals(ProfileChecks.OLLAMA_WINDOW, local.lightweight.unusable)
+    }
+
+    // Plan 9A, Task 5B: the agent takes the profile's history budget, null for Automatic, also with a task's own lightweight
+    // model; a pinned model's profile is the profile that AppModels gives here.
+    @Test
+    fun theModelInfoCarriesTheProfilesHistoryBudget() {
+        val automatic = profile("anthropic", "claude-haiku-4-5", versatile = "claude-sonnet-5-5")
+        val chosen = automatic.copy(historyBudget = HistoryBudgetChoice.Tokens(400_000))
+
+        assertNull(ModelInfos.of(automatic, null, emptyList()).historyBudget)
+        assertEquals(400_000, ModelInfos.of(chosen, null, emptyList()).historyBudget)
+        assertEquals(400_000, ModelInfos.of(chosen, null, emptyList(), lightweight = "claude-haiku-5-5").historyBudget)
+    }
+
+    // Plan 9A, decision 1: each role's model carries the prompt limit that the profile's list reports, for the agent's ceiling
+    // and the page's maximum; a model that the list reports without one has none.
+    @Test
+    fun theModelInfoCarriesTheListsPromptLimit() {
+        val copilot = profile("github-copilot", "gpt-6-luna", versatile = "claude-haiku-5.5")
+        val listed = listOf(
+            DiscoveredModel("gpt-6-luna", "GPT-6 Luna", contextWindow = 400_000, promptLimit = 272_000),
+            DiscoveredModel("claude-haiku-5.5", "Claude Haiku 5.5", contextWindow = 200_000),
+        )
+
+        val info = ModelInfos.of(copilot, null, listed)
+
+        assertEquals(400_000, info.lightweight.contextWindow)
+        assertEquals(272_000, info.lightweight.promptLimit)
+        assertNull(info.versatile.promptLimit)
     }
 
     // Plan 8B: the debug hook's lightweight model has the owner's switches of a role only when that role is the model, so

@@ -1,6 +1,7 @@
 package dev.kestrel.conversation.transcript
 
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.ModelSwitch
 import dev.kestrel.agent.guidance.GuidanceReference
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.transcript.BeforeTestMode
@@ -99,6 +100,7 @@ data class TurnSummary(
     val references: List<GuidanceReference> = emptyList(),
     /** A turn's suggestions by their ids (plan 8E). */
     val suggestions: List<String> = emptyList(),
+    val modelSwitch: ModelSwitch? = null,
 ) {
     override fun toString(): String =
         "TurnSummary(ownerLine=$ownerLine, kestrelLine=$kestrelLine, runKind=$runKind, cause=$cause, status=$status, " +
@@ -137,7 +139,7 @@ data class TurnSummary(
             is TurnEvent.GuidanceArrived -> TurnSummary(afterStep = run.afterStep, references = run.references, cut = cut)
             is TurnEvent.RunEnded -> TurnSummary(
                 end = run.end, handedToAgent = run.handedToAgent, requests = run.requests, steps = run.steps, millis = run.workMillis,
-                credits = run.credits, cut = cut, models = run.models,
+                credits = run.credits, cut = cut, models = run.models, modelSwitch = run.modelSwitch,
             ).withTokens(run.usage)
         }
 

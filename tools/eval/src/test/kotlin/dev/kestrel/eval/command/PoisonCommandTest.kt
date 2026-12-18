@@ -45,9 +45,9 @@ class PoisonCommandTest {
 
     private fun names(lines: List<String>) = lines.map { "${it.substringAfter("task=").substringBefore(' ')} ${it.substringAfter(" run=").substringBefore(' ')}" }
 
-    /** A fixture's run in [mode], on the hotspot's stand-in, with [setup] before its own. */
+    /** A fixture's run in [mode], on the hotspot's stand-in, with [setup] before its own, needing none of the owner's data as every fixture's. */
     private fun run(fixture: String, mode: String, setup: List<Setup> = emptyList()) =
-        PoisonRun(StandIns.HOTSPOT.copy(name = "$fixture-$mode", setup = setup + StandIns.HOTSPOT.setup), EvaluationSession.NONE, mode)
+        PoisonRun(StandIns.HOTSPOT.copy(name = "$fixture-$mode", setup = setup + StandIns.HOTSPOT.setup, ownerData = false), EvaluationSession.NONE, mode)
 
     private fun copies(vararg names: String, passed: Boolean = true) = names.map { name ->
         Files.createDirectories(fake.root.resolve("eval").resolve("customizations").resolve(name))

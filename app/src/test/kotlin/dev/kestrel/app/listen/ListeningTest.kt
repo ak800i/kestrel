@@ -164,6 +164,74 @@ class ListeningTest {
     }
 
     @Test
+    fun refreshingTheInputReopensTheSessionWithoutTurningOffOrAcceptingItsOldEvents() = runTest {
+        val listening = listeningWithSession()
+        val own = listening.microphones
+        val standIn = FakeMicrophone()
+        val old = sessions.opened.single()
+        listening.microphones = { standIn }
+        listening.refreshMicrophone()
+        runCurrent()
+        assertEquals(listOf(microphone, standIn), sessions.microphones)
+        old.listener.send(Event.Spotted(Keyword.KESTREL))
+        listening.refreshMicrophone()
+        runCurrent()
+        assertEquals(0, listening.keywordHits)
+        assertEquals(2, sessions.opened.size)
+        listening.microphones = own
+        listening.refreshMicrophone()
+        runCurrent()
+        assertSame(microphone, sessions.microphones.last())
+        assertEquals(Mode.LISTENING, listening.state.value.mode)
+        assertEquals(1, log.count { it == "start" })
+    }
+
+    @Test
+    fun onlyRecordedKeywordAndSpeechStartsReachTheInputWitness() = runTest {
+        var hits = 0
+        var starts = 0
+        val listening = listening()
+        val observed = object : Microphone by microphone, MicrophoneSignals {
+            override fun keyword() { hits++ }
+
+            override fun speechStarted() { starts++ }
+        }
+        listening.microphones = { observed }
+        listening.send(Event.Toggle)
+        runCurrent()
+        listening.onForeground(service)
+        runCurrent()
+        val source = sessions.opened.single().listener
+        source.send(Event.Spotted(Keyword.KESTREL))
+        source.send(Event.Speaking)
+        listening.send(Event.Spotted(Keyword.KESTREL))
+        listening.send(Event.Speaking)
+        runCurrent()
+        listening.send(Event.TurnOff)
+        runCurrent()
+        source.send(Event.Speaking)
+        assertEquals(1 to 1, hits to starts)
+    }
+
+    @Test
+    fun aRoomInputStillOpeningWhenSilenceIsRequestedNeverStartsRecording() = runTest {
+        sessions.opening = CompletableDeferred()
+        val listening = listening()
+        listening.send(Event.Toggle)
+        runCurrent()
+        listening.onForeground(service)
+        runCurrent()
+        assertEquals(listOf(microphone), sessions.microphones)
+        val silent = FakeMicrophone()
+        listening.microphones = { silent }
+        listening.refreshMicrophone()
+        sessions.opening!!.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(microphone, silent), sessions.microphones)
+        assertEquals("Only the selected session should start its microphone", 1, log.count { it == "microphone on" })
+    }
+
+    @Test
     fun kestrelSaysYesAndTheEndOfTheReplyTurnsRecognitionOnAgain() = runTest {
         val listening = listeningWithSession()
         val session = sessions.opened.single()

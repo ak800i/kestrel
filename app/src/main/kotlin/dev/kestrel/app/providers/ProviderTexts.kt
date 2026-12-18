@@ -27,6 +27,7 @@ internal object ProviderTexts {
         is ProviderError.SignInExpired -> "Your sign-in to $provider expired. Open Kestrel to sign in again."
         is ProviderError.SignInSwitchedOff -> "The sign-in to $provider is switched off in Kestrel's settings."
         ProviderError.CredentialUnavailable -> "Kestrel could not read or store the sign-in or key for $provider just now. Try again."
+        ProviderError.ModelUnavailable -> "$provider does not offer a usable route for the selected model. Refresh models or choose another model."
         is ProviderError.RateLimited -> "$provider is busy. Try again in a moment."
         is ProviderError.ServerError -> "$provider has a problem. Try again later."
         ProviderError.Timeout -> "$provider did not answer in time."
@@ -38,7 +39,11 @@ internal object ProviderTexts {
             "subscription_sharing_user_not_eligible" -> NOT_ELIGIBLE
             else -> if (error.status == 429) PLAN_LIMIT else "$provider refused the request: the credits are used up, or a policy blocks the model."
         }
-        is ProviderError.BadRequest -> "$provider could not use the request."
+        is ProviderError.BadRequest -> if (provider == "Copilot" && error.status == 404) {
+            "$provider could not find the requested endpoint or model. Refresh models or choose another model."
+        } else {
+            "$provider could not use the request."
+        }
         ProviderError.BadCredential -> "The key for $provider has a character that keys do not have. Open Kestrel to change it."
         ProviderError.Malformed -> "$provider gave an answer that Kestrel cannot read."
     }

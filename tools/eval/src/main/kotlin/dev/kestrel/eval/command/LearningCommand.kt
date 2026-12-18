@@ -27,7 +27,7 @@ class LearningCommand(
     private val runs: List<LearningRun> = LearningTasks.RUNS,
 ) {
     fun execute(lines: (LineWriter) -> Unit): Int {
-        val session = Session(environment, command.device, Session.needsWithoutOwnerData(live = false))
+        val session = Session(environment, command.device, Session.needs(live = false, runs.map { it.task }))
         if (session.device.kind != DeviceKind.EMULATOR) throw Refusal("The learning series runs on a test AVD only.")
         val folder = environment.resultsFolder(session.device.test.folder, "learning")
         val writer = LineWriter(

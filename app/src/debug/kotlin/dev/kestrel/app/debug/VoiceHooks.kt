@@ -22,9 +22,9 @@ import dev.kestrel.voice.ModelsNotReadyException
 import dev.kestrel.voice.SAMPLE_RATE
 import dev.kestrel.voice.VoiceChoice
 import dev.kestrel.voice.VoiceOptions
-import dev.kestrel.voice.listen.Microphone
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.File
 import java.util.Locale
 
 /**
@@ -37,6 +37,13 @@ internal class VoiceHooks(private val graph: AppGraph) {
         "VOICE" -> event(extras)
         "VOICE_STATE" -> extras.getString(EXTRA_TAG)?.let { tagState(it) } ?: state(extras)
         "VOICE_CLIP" -> when {
+            extras.getBoolean("evaluation", false) -> clipInputs.evaluation(
+                when {
+                    extras.getBoolean(EXTRA_CLEAR, false) -> false
+                    extras.getBoolean(EXTRA_QUIET, false) -> true
+                    else -> null
+                },
+            )
             extras.getBoolean(EXTRA_CLEAR, false) -> clear()
             extras.getBoolean(EXTRA_QUIET, false) -> quiet()
             else -> clip(extras)
@@ -114,21 +121,10 @@ internal class VoiceHooks(private val graph: AppGraph) {
     private fun hashes(list: List<String>): String = list.joinToString(",").ifEmpty { "none" }
 
     // Plan 4D: the silent clip microphone, so that no sound of the room reaches Kestrel during the checks' text pass.
-    private fun quiet(): String {
-        microphone.clear()
-        val recording = synchronized(lock) {
-            val listening = graph.listening
-            if (listening.microphones !== clipFactory) {
-                replaced = listening.microphones
-                listening.microphones = clipFactory
-            }
-            microphone.recording
-        }
-        return if (recording) {
-            "quiet: Kestrel hears only the silent clip microphone, until voice-clip -Clear or the end of its process"
-        } else {
-            "quiet: Kestrel hears only the silent clip microphone from its next start, until voice-clip -Clear or the end of its process"
-        }
+    private fun quiet(): String = if (clipInputs.quiet()) {
+        "quiet: Kestrel hears only the silent clip microphone, until voice-clip -Clear or the end of its process"
+    } else {
+        "quiet: Kestrel hears only the silent clip microphone from its next start, until voice-clip -Clear or the end of its process"
     }
 
     // The latest instant command, or with --ei number the command with that number, as long as it is one of the newest 16:
@@ -139,7 +135,7 @@ internal class VoiceHooks(private val graph: AppGraph) {
         val state = graph.listening.state.value
         // The session's phase (design spec, section 8.5): closed, loading, ready or closing.
         val session = graph.listening.sessionPhase.value.name.lowercase()
-        val clips = if (graph.listening.microphones === clipFactory) "on" else "off"
+        val clips = if (clipInputs.selected()) "on" else "off"
         val asked = extras.getInt(EXTRA_NUMBER, 0)
         val number = if (asked > 0) asked else state.command
         val recent = graph.listening.recentCommand(number)
@@ -176,17 +172,8 @@ internal class VoiceHooks(private val graph: AppGraph) {
         if (samples.size == PADDING) throw HookError("the voice said nothing for the text")
         // The hook call's time limit cannot stop a synthesis, so a hook that ran out of time changes nothing.
         currentCoroutineContext().ensureActive()
-        val clips = microphone
-        synchronized(lock) {
-            val listening = graph.listening
-            if (listening.microphones !== clipFactory) {
-                replaced = listening.microphones
-                listening.microphones = clipFactory
-            }
-            clips.play(samples)
-        }
         val seconds = String.format(Locale.ROOT, "%.1f", samples.size / SAMPLE_RATE.toFloat())
-        return if (clips.recording) {
+        return if (clipInputs.play(samples)) {
             "playing $seconds s of speech through the clip microphone"
         } else {
             "queued $seconds s of speech: Kestrel hears it when the clip microphone records, which is from Kestrel's " +
@@ -195,25 +182,10 @@ internal class VoiceHooks(private val graph: AppGraph) {
         }
     }
 
-    private fun clear(): String {
-        microphone.clear()
-        val restored = synchronized(lock) {
-            val previous = replaced
-            replaced = null
-            val listening = graph.listening
-            // Only a factory that VOICE_CLIP set is undone; one that someone set since then stays.
-            if (previous != null && listening.microphones === clipFactory) {
-                listening.microphones = previous
-                true
-            } else {
-                false
-            }
-        }
-        return if (restored) {
-            "dropped the waiting clips; Kestrel uses its own microphone again from its next start"
-        } else {
-            "dropped the waiting clips; Kestrel's next start does not use the clip microphone"
-        }
+    private fun clear(): String = if (clipInputs.clear()) {
+        "dropped the waiting clips; Kestrel uses its own microphone again from its next start"
+    } else {
+        "dropped the waiting clips; Kestrel's next start does not use the clip microphone"
     }
 
     // Reads the stored choice "Commands during a call", or stores it first with --ez on, so that listen-check.ps1 can
@@ -260,7 +232,13 @@ internal class VoiceHooks(private val graph: AppGraph) {
         val COMMANDS = setOf("VOICE", "VOICE_STATE", "VOICE_CLIP", "VOICE_CALL_COMMANDS", "VOICE_CHOICE", "VOICE_RESTORE")
 
         /** The microphone that VOICE_CLIP says its texts into, one for the whole process. */
-        val microphone: ClipMicrophone by lazy { ClipMicrophone() }
+        val microphone: ClipMicrophone get() = clipInputs.clips
+
+        private lateinit var clipInputs: ClipInputs
+
+        fun installMicrophones(graph: AppGraph, marker: File) {
+            clipInputs = ClipInputs(marker) { graph.listening }.also { it.recover() }
+        }
 
         /** The tags of plan 4D's checks, one record for the whole process. */
         val tags: CommandTags by lazy { CommandTags() }
@@ -399,14 +377,6 @@ internal class VoiceHooks(private val graph: AppGraph) {
             }
             return kind to outcome
         }
-
-        // One factory object, so that VOICE_STATE and VOICE_CLIP can tell whether Kestrel's next start uses the clips.
-        private val clipFactory: () -> Microphone = { microphone }
-
-        private val lock = Any()
-
-        // The factory that VOICE_CLIP replaced with clipFactory, which VOICE_CLIP --ez clear true puts back.
-        private var replaced: (() -> Microphone)? = null
 
         // ClipMicrophone.speech's silence before and after the text.
         private const val PADDING = SAMPLE_RATE / 2 + SAMPLE_RATE

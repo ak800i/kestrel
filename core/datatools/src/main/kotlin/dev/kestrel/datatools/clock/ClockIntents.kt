@@ -7,20 +7,30 @@ import java.time.DayOfWeek
 
 /**
  * `set_alarm` and `set_timer` (design D12 of sub-project 5): Android's clock intents with `EXTRA_SKIP_UI`, so that the
- * clock app sets them without showing its screen. They need the normal permission `SET_ALARM`.
+ * clock app sets them without showing its screen. They need the normal permission `SET_ALARM`. An alarm that Kestrel moves
+ * to a later day on the clock's screen is set with the screen shown ([showClock], plan 9A), as the alarm intent has no date.
  */
 object ClockIntents {
-    fun alarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>): IntentSpec {
+    fun alarm(hour: Int, minute: Int, label: String?, days: List<DayOfWeek>, showClock: Boolean): IntentSpec {
         val extras = mapOf(
             AlarmClock.EXTRA_HOUR to IntentExtra.Number(hour),
             AlarmClock.EXTRA_MINUTES to IntentExtra.Number(minute),
-            AlarmClock.EXTRA_SKIP_UI to IntentExtra.Flag(true),
+            AlarmClock.EXTRA_SKIP_UI to IntentExtra.Flag(!showClock),
         ) + listOfNotNull(
             label?.let { AlarmClock.EXTRA_MESSAGE to IntentExtra.Text(it) },
             days.takeIf { it.isNotEmpty() }?.let { AlarmClock.EXTRA_DAYS to IntentExtra.Numbers(calendarDays(it)) },
         )
         return IntentSpec(AlarmClock.ACTION_SET_ALARM, extras = extras)
     }
+
+    /** The clock app's list of alarms, which Kestrel reads before it sets an alarm that it moves to a later day (plan 9A). */
+    fun showAlarms(): IntentSpec = IntentSpec(AlarmClock.ACTION_SHOW_ALARMS)
+
+    /**
+     * The sentence of the alarm intent once it opened. The agent's result says when the alarm rings instead, by the phone's
+     * time when the intent fires (`AlarmPlan.Asked.line`, plan 9A's fix round).
+     */
+    const val ALARM_ASKED = "Kestrel asked the clock app to set an alarm."
 
     fun timer(seconds: Int, label: String?): IntentSpec {
         val extras = mapOf(AlarmClock.EXTRA_LENGTH to IntentExtra.Number(seconds), AlarmClock.EXTRA_SKIP_UI to IntentExtra.Flag(true)) +

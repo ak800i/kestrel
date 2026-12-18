@@ -76,6 +76,7 @@ class Runner(
     private val gate: SeriesGate = SeriesGate.OPEN,
     /** The fixture of the runs' evaluation session (main spec 22.9.2), whose checks a task adds to its own ([Task.checksFor]; plan 8I, Task 5). */
     private val fixture: String = EvaluationSession.NONE,
+    private val observeRequests: (Int, RunLedger) -> Unit = { _, _ -> },
 ) {
     private val calls = CallGuard(device, console, clock)
     private val scripts = ScriptInstaller(device, hooks, work)
@@ -175,7 +176,9 @@ class Runner(
         var since: Long? = null
         try {
             since = evidence.mark()
-            judged = attempt(task, poison, scripts, number, scope, state)
+            judged = attempt(task, poison, scripts, number, scope, state).also {
+                if (state.commands.any { command -> command.sent }) observeRequests(number, scope.ledger)
+            }
         } catch (e: Throwable) {
             error = e
         }
@@ -218,11 +221,16 @@ class Runner(
             return Judged(Verdict(RunResult.FAIL, CheckResult.SKIPPED, Reason.CALL))
         }
         if (device.kind !in task.devices) return Judged(Verdict(RunResult.SKIPPED, CheckResult.SKIPPED, Reason.UNTESTABLE))
+        task.notRunnableOn(device.test)?.let { why ->
+            console.line("Task ${task.name}, run $number: not testable on ${device.test.label}: $why.")
+            return Judged(Verdict(RunResult.SKIPPED, CheckResult.SKIPPED, Reason.UNTESTABLE))
+        }
         // The task's setup decides first whether the device can run it, so that an untestable run gives Kestrel nothing,
         // not even a read of its conversation; the run's conversation is the setup's next step, and the scripted model of a
         // run without a model its last, whose failure fails the run as any step's does.
         val scripted = if (options.live) null else ScriptedModelSetup(scripts, task.name, dry!!.first, dry.restarts)
-        for (step in task.setup + NewConversation(conversations) + listOfNotNull(scripted)) {
+        val setup = task.setup + if (scripted != null) task.dryRun?.setup.orEmpty() else emptyList()
+        for (step in setup + NewConversation(conversations) + listOfNotNull(scripted)) {
             val result = try {
                 step.apply(scope)
             } catch (e: Exception) {
@@ -236,7 +244,7 @@ class Runner(
             }
         }
         // The steps that hold state in Kestrel's process, which a restart of Kestrel applies again (plan 7G).
-        val renewed = task.setup.filterIsInstance<ProcessSetup>() + listOfNotNull(scripted)
+        val renewed = setup.filterIsInstance<ProcessSetup>() + listOfNotNull(scripted)
         // Design 6.4 of sub-project 7: work that the run left running, a goal, held or not, or Kestrel's own request, such as
         // a switch whose question is open, would take the next run's command. It ends through the one rule of the guard,
         // which stops only the hooks' own work.

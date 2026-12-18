@@ -1,8 +1,8 @@
 [
   {"tool": "open_settings", "arguments": {"page": "display", "reason": "find the text size"}},
   {"tool": "tap", "target": {"contains": "Display size"}, "arguments": {"reason": "open the text size", "category": "ordinary_settings"}},
-  {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the page open"}},
-  {"tool": "wait", "arguments": {"seconds": 2, "reason": "let the page settle"}},
+  {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the page open"}, "untilShown": {"labels": ["Increase font size"], "limit": 3}},
+
   {"tool": "tap", "target": {"label": "Increase font size"}, "arguments": {"reason": "make the text one step bigger", "category": "ordinary_settings"}},
   {"tool": "wait", "arguments": {"seconds": 3, "reason": "let the text grow"}},
   {"tool": "wait", "arguments": {"seconds": 2, "reason": "let the page settle"}},

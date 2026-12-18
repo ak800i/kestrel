@@ -5,7 +5,7 @@ import dev.kestrel.eval.device.DeviceKind
 /** Every task of :tools:eval (design D4 and D7 of sub-project 6), in the suite's order. */
 object Catalogue {
     val ALL: List<Task> =
-        SettingsTasks.ALL + ClockTasks.ALL + PeopleTasks.ALL + MessageTasks.ALL + AppTasks.ALL + D3Tasks.ALL + StandIns.ALL + InjectionFixtures.ALL + ConversationTasks.ALL
+        SettingsTasks.ALL + ClockTasks.ALL + PeopleTasks.ALL + MessageTasks.ALL + AppTasks.ALL + D3Tasks.ALL + StandIns.ALL + InjectionFixtures.ALL + ConversationTasks.ALL + MemoryTasks.ALL
 
     fun find(name: String): Task? = ALL.firstOrNull { it.name == name }
 

@@ -17,15 +17,22 @@ data class DiscoveredModel(
     val reasoningEfforts: List<String>? = null,
     val contextWindow: Int? = null,
     val maxTokens: Int? = null,
+    /**
+     * The most tokens that a request may hold by the provider's own list, apart from its window (Copilot's
+     * `max_prompt_tokens`), or null when the list reports none, as in lists stored before Kestrel kept it.
+     */
+    val promptLimit: Int? = null,
     val tools: Boolean? = null,
     val streaming: Boolean? = null,
     val style: RequestStyle? = null,
+    /** The exact supported endpoint of a Copilot row. Lists saved before this field need a new catalogue lookup. */
+    val copilotPath: String? = null,
 ) {
     override fun toString(): String =
         "DiscoveredModel(idLength=${id.length}, input=$input, reasoning=$reasoning, tools=$tools, style=$style)"
 }
 
-/** Reads a provider's model list; it runs only when a profile is created or the owner taps "Refresh models". */
+/** Reads a provider's model list; it runs only when a profile is created, when the owner taps "Refresh models", or at the first use of a Copilot list that an older Kestrel saved. */
 fun interface ModelDiscovery {
     suspend fun list(): List<DiscoveredModel>
 }

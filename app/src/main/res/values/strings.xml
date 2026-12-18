@@ -298,6 +298,10 @@
     <string name="providers_make_default">Make default</string>
     <string name="providers_save">Save</string>
     <string name="providers_save_price">Save the price</string>
+    <string name="providers_history_budget">History budget</string>
+    <string name="providers_history_automatic">Automatic</string>
+    <string name="providers_history_tokens">Tokens</string>
+    <string name="providers_history_save">Save the history budget</string>
     <string name="providers_plan_dialog_title">You\'re using your ChatGPT plan</string>
     <string name="providers_plan_dialog_text">Kestrel\'s requests count against your ChatGPT plan\'s usage limits, and Kestrel\'s cost cap does not cover the plan. In \"Manage usage\" you set Kestrel\'s weekly limit and whether Kestrel may use your ChatGPT credits.</string>
     <string name="providers_manage_usage">Manage usage</string>

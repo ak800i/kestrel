@@ -203,40 +203,26 @@ function Invoke-FrozenConnected {
     }
 
     $package = 'dev.kestrel.app.agent'
-    # These cases must run before the share and location cases that require or grant their permissions.
-    $first = "$package.PermissionFlowTest","$package.GpsLocationTest"
-    $location = 'android.permission.ACCESS_FINE_LOCATION','android.permission.ACCESS_COARSE_LOCATION'
-    $read = { Get-PermissionStates @(Invoke-SettingsCommand $serial 'dumpsys package dev.kestrel') $location }
-    $before = & $read
-    if ($before.Values.Granted -contains $true) { throw 'The fresh instrumentation twin already has location access.' }
-    try {
-        try {
-            Invoke-GateScript 'connected-test.ps1' @('-Serial', $serial, ':app:connectedDebugAndroidTest', "$arg.class=$($first -join ',')")
-            $initialCount = Assert-CleanClassResults $report $first
-        } finally {
-            if (Test-Path $report) { Copy-Item -Recurse $report (Join-Path $Evidence 'initial-class-results') }
-            Assert-GateDevice
-            $kept = @('READ_MEDIA_IMAGES','READ_MEDIA_VIDEO','READ_CONTACTS','WRITE_CONTACTS' | ForEach-Object { "android.permission.$_" })
-            foreach ($permission in $kept) {
-                Invoke-SettingsCommand $serial "pm grant dev.kestrel $permission" | Out-Null
-            }
-            if (@(Get-GrantedPermissions @(Invoke-SettingsCommand $serial 'dumpsys package dev.kestrel') $kept).Count -ne $kept.Count) { throw 'Could not verify the required kept grants.' }
-        }
-        Invoke-GateScript 'connected-test.ps1' @('-Serial', $serial, ':app:connectedDebugAndroidTest', "$arg.package=$package", "$arg.notClass=$($first -join ',')")
-        $dir = Join-Path $root 'app/src/androidTest/kotlin/dev/kestrel/app/agent'
-        $classes = @(foreach ($file in Get-ChildItem $dir -Recurse -File -Filter '*Test.kt') {
-            $relative = [IO.Path]::GetRelativePath($dir,$file.FullName)
-            $name = $package + '.' + $relative.Substring(0,$relative.Length - $file.Extension.Length).Replace([IO.Path]::DirectorySeparatorChar,'.')
-            if ($name -cnotin $first) { $name }
-        })
-        "passed=$($initialCount + (Assert-CleanClassResults $report $classes))" | Set-Content (Join-Path $Evidence 'connected.txt')
-    } finally {
-        Assert-GateDevice
-        foreach ($command in Get-PermissionRestoreCommands 'dev.kestrel' $before (& $read)) {
-            Invoke-SettingsCommand $serial $command | Out-Null
-        }
-        if (@(Get-PermissionRestoreCommands 'dev.kestrel' $before (& $read)).Count) { throw 'Location permission state did not restore.' }
+    # A fresh twin has none of the evaluation's kept set, which the share cases need, as both test AVDs keep it (AGENTS.md).
+    # connected-test.ps1 runs the classes that need some of these permissions off first, with them off, and the rest after
+    # them, and puts the permissions back as they were (Get-ConnectedTestGroups in scripts\lib\DeviceGuard.ps1), as on the PC.
+    $kept = @('READ_MEDIA_IMAGES','READ_MEDIA_VIDEO','READ_CONTACTS','WRITE_CONTACTS' | ForEach-Object { "android.permission.$_" })
+    foreach ($permission in $kept) {
+        Invoke-SettingsCommand $serial "pm grant dev.kestrel $permission" | Out-Null
     }
+    if (@(Get-GrantedPermissions @(Invoke-SettingsCommand $serial 'dumpsys package dev.kestrel') $kept).Count -ne $kept.Count) { throw 'Could not verify the required kept grants.' }
+    try {
+        Invoke-GateScript 'connected-test.ps1' @('-Serial', $serial, ':app:connectedDebugAndroidTest', "$arg.package=$package")
+    } finally {
+        if (Test-Path $report) { Copy-Item -Recurse $report (Join-Path $Evidence 'class-results') }
+        Assert-GateDevice
+    }
+    $dir = Join-Path $root 'app/src/androidTest/kotlin/dev/kestrel/app/agent'
+    $classes = @(foreach ($file in Get-ChildItem $dir -Recurse -File -Filter '*Test.kt') {
+        $relative = [IO.Path]::GetRelativePath($dir,$file.FullName)
+        $package + '.' + $relative.Substring(0,$relative.Length - $file.Extension.Length).Replace([IO.Path]::DirectorySeparatorChar,'.')
+    })
+    "passed=$(Assert-CleanClassResults $report $classes)" | Set-Content (Join-Path $Evidence 'connected.txt')
 }
 
 if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Linux') { throw 'This gate needs a fresh GitHub-hosted Linux runner.' }
@@ -264,7 +250,7 @@ $devices = @(& $adb devices)
 if ($LASTEXITCODE -ne 0 -or @($devices | Where-Object { $_.Trim() -and $_ -notmatch '^List of devices attached\s*$' }).Count) { throw 'The runner must start with no attached devices.' }
 if (Test-Path (Join-Path (Get-AvdHome) "$($avd.Name).avd")) { throw 'The runner already has the clean AVD; refusing to reuse its data.' }
 New-Item -ItemType Directory -Force -Path (Get-AvdHome) | Out-Null
-$locks = Join-Path $root '.superpowers/sdd'
+$locks = Get-LockFolder
 if (-not (Enter-AvdLock $avd.Name $locks "Actions $env:GITHUB_RUN_ID")) { throw 'The clean twin is locked.' }
 $gradleLock = Join-Path $locks 'gradle.lock'
 $held = $false

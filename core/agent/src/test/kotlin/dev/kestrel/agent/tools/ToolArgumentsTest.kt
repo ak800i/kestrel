@@ -17,7 +17,10 @@ import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.Vault
 import dev.kestrel.screen.model.IntRect
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -38,7 +41,16 @@ class ToolArgumentsTest {
         ObservationBuilder(Redactor(vault), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Chat", ocr = ocr)).table
     }
 
-    private fun parse(name: String, json: String): ParsedCall = ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, table, vault)
+    /** [1] a button and [2] a slider. */
+    private val sliders: ObservationTable = run {
+        val tree = TestTree("com.android.settings")
+        tree.add(200, "Done", clickable = true, className = "android.widget.Button")
+        tree.add(600, description = "Display brightness", className = "android.widget.SeekBar", slider = true, sliderPercent = 40)
+        ObservationBuilder(Redactor(vault), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Settings")).table
+    }
+
+    private fun parse(name: String, json: String, table: ObservationTable = this.table): ParsedCall =
+        ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, table, vault)
 
     private fun valid(name: String, json: String): AgentCall = (parse(name, json) as ParsedCall.Valid).call
 
@@ -86,6 +98,22 @@ class ToolArgumentsTest {
         assertEquals(other.copy(rule = CallRule.PLACEHOLDER_MISPLACED), fault("tap", """{"target": 1, "reason": "r", "category": "reading", "x|y": "[OTP_1]"}"""))
         assertEquals("tap!placeholder-unknown/other", StepNote(Tools.TAP, fault = other).wire)
         assertEquals(CallFault(CallRule.PLACEHOLDER_MISPLACED, "evidence"), fault("finish", """{"summary": "Done.", "evidence": [{"target": 1, "note": "[OTP_1]"}]}"""))
+    }
+
+    // list_events names a calendar as its line showed it, an account that the redaction replaced by its placeholder too,
+    // and a page from 1 (plan 9A).
+    @Test
+    fun listEventsReadsACalendarThatMayBeAPlaceholderAndAPageFromOne() {
+        assertEquals(AgentCall.ListEvents("2026-11-20", "2026-11-21"), valid("list_events", """{"from": "2026-11-20", "to": "2026-11-21"}"""))
+        assertEquals(AgentCall.ListEvents("2026-11-20", "2026-11-20", "Work", 3), valid("list_events", """{"from": "2026-11-20", "to": "2026-11-20", "calendar": "Work", "page": 3}"""))
+        assertEquals("The argument page must be from 1 to 2147483647.", invalid("list_events", """{"from": "2026-11-20", "to": "2026-11-20", "page": 0}"""))
+        assertEquals(CallFault(CallRule.OUT_OF_RANGE, "page"), fault("list_events", """{"from": "2026-11-20", "to": "2026-11-20", "page": 0}"""))
+
+        Redactor(vault).redact("ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789")
+        assertEquals(AgentCall.ListEvents("2026-11-20", "2026-11-20", "[TOKEN_1]"), valid("list_events", """{"from": "2026-11-20", "to": "2026-11-20", "calendar": "[TOKEN_1]"}"""))
+        // Only in the calendar: a placeholder in a day is still misplaced, and one that the vault does not hold is unknown.
+        assertEquals(CallFault(CallRule.PLACEHOLDER_MISPLACED, "from"), fault("list_events", """{"from": "[TOKEN_1]", "to": "2026-11-20"}"""))
+        assertEquals(CallFault(CallRule.PLACEHOLDER_UNKNOWN, "calendar"), fault("list_events", """{"from": "2026-11-20", "to": "2026-11-20", "calendar": "[TOKEN_2]"}"""))
     }
 
     @Test
@@ -207,10 +235,6 @@ class ToolArgumentsTest {
 
     @Test
     fun aSlidersTargetMustBeASliderAndItsPercentFrom0To100() {
-        val tree = TestTree("com.android.settings")
-        tree.add(200, "Done", clickable = true, className = "android.widget.Button")
-        tree.add(600, description = "Display brightness", className = "android.widget.SeekBar", slider = true, sliderPercent = 40)
-        val sliders = ObservationBuilder(Redactor(vault), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Settings")).table
         fun parse(name: String, json: String) = ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, sliders, vault)
 
         assertEquals(
@@ -256,8 +280,59 @@ class ToolArgumentsTest {
             AgentCall.UpdateChecklist(listOf(ChecklistDraft("c1234567", "Reply to Mila", ItemState.DOING))),
             valid("update_checklist", """{"items": [{"id": "c1234567", "text": "Reply to Mila", "state": "doing"}]}"""),
         )
-        assertEquals("The argument state is missing.", invalid("update_checklist", """{"items": [{"text": "A"}]}"""))
+        assertEquals("The argument state is missing; give one of: todo, doing, done, skipped, failed.", invalid("update_checklist", """{"items": [{"text": "A"}]}"""))
         assertEquals("The argument text is longer than 120 characters.", invalid("update_checklist", """{"items": [{"text": "${"a".repeat(121)}", "state": "todo"}]}"""))
+    }
+
+    // Spec 11.4 (plan 9A, C4): an action on an element without its category stays an invalid call, which names the categories.
+    @Test
+    fun aTapWithoutItsCategoryIsRefusedWithTheListOfCategories() {
+        assertEquals(
+            ParsedCall.Invalid(
+                "The argument category is missing; give one of: ${Category.ACTIONS.joinToString(", ") { it.wire }}.",
+                CallFault(CallRule.MISSING_ARGUMENT, "category"),
+            ),
+            parse("tap", """{"target": 1, "reason": "r"}"""),
+        )
+    }
+
+    // Spec 11.4 (plan 9A, C4): every required argument whose schema has a fixed list is refused, when it is missing, with that list.
+    @Test
+    fun everyRequiredArgumentWithAFixedListIsRefusedWithItsListWhenItIsMissing() {
+        val withoutIt = mapOf(
+            "tap" to "category" to parse("tap", """{"target": 1, "reason": "r"}"""),
+            "long_press" to "category" to parse("long_press", """{"target": 1, "reason": "r"}"""),
+            "type_text" to "category" to parse("type_text", """{"target": 2, "text": "Hi", "reason": "r"}"""),
+            "scroll" to "direction" to parse("scroll", """{"reason": "r", "category": "reading"}"""),
+            "scroll" to "category" to parse("scroll", """{"direction": "down", "reason": "r"}"""),
+            "swipe" to "direction" to parse("swipe", """{"reason": "r", "category": "reading"}"""),
+            "swipe" to "category" to parse("swipe", """{"direction": "left", "reason": "r"}"""),
+            "set_slider" to "category" to parse("set_slider", """{"target": 2, "percent": 30, "reason": "r"}""", sliders),
+            "open_settings" to "page" to parse("open_settings", """{"reason": "r"}"""),
+            "media_control" to "action" to parse("media_control", "{}"),
+            "memory" to "action" to parse("memory", "{}"),
+            "navigate" to "app" to parse("navigate", """{"to": "home"}"""),
+            "update_checklist" to "items.state" to parse("update_checklist", """{"items": [{"text": "A"}]}"""),
+        )
+        val required = Tools.ALL.flatMap { tool -> requiredLists(tool.parameters).map { (path, values) -> (tool.name to path) to values } }.toMap()
+        assertEquals(required.keys, withoutIt.keys)
+        for ((case, parsed) in withoutIt) {
+            val name = case.second.substringAfterLast('.')
+            val list = required.getValue(case).joinToString(", ")
+            assertEquals(case.toString(), ParsedCall.Invalid("The argument $name is missing; give one of: $list.", CallFault(CallRule.MISSING_ARGUMENT, case.second)), parsed)
+        }
+    }
+
+    /** The required arguments of [schema] that have a fixed list, with the list: each property, and each of an array's items below the array's name. */
+    private fun requiredLists(schema: JsonObject, path: String? = null): List<Pair<String, List<String>>> {
+        val properties = schema["properties"] as? JsonObject ?: return emptyList()
+        val required = (schema["required"] as? JsonArray).orEmpty().map { it.jsonPrimitive.content }.toSet()
+        return properties.flatMap { (name, property) ->
+            val named = path?.let { "$it.$name" } ?: name
+            val values = (property.jsonObject["enum"] as? JsonArray)?.map { it.jsonPrimitive.content }
+            val own = if (name in required && values != null) listOf(named to values) else emptyList()
+            own + ((property.jsonObject["items"] as? JsonObject)?.let { requiredLists(it, named) } ?: emptyList())
+        }
     }
 
     // Design 9.4 of sub-project 7: the words, and two days as YYYY-MM-DD in their order.
@@ -281,5 +356,24 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.QUERY_OR_NAME, "query"), fault("skill", """{"query": "trips", "name": "travel"}"""))
         assertEquals(CallFault(CallRule.QUERY_OR_NAME, "query"), fault("skill", """{}"""))
         assertEquals(CallFault(CallRule.QUERY_OR_NAME, "file"), fault("skill", """{"query": "trips", "file": "notes.md"}"""))
+    }
+
+    // Plan 9A: set_alarm's date is the day of an alarm that rings once, never with days.
+    @Test
+    fun anAlarmTakesADateOrDaysNotBoth() {
+        assertEquals(AgentCall.SetAlarm(10, 45, null, emptyList(), "tomorrow"), valid("set_alarm", """{"hour": 10, "minute": 45, "date": "tomorrow"}"""))
+        assertEquals(AgentCall.SetAlarm(10, 45, null, emptyList(), "2026-12-17"), valid("set_alarm", """{"hour": 10, "minute": 45, "date": "2026-12-17"}"""))
+        assertEquals(CallFault(CallRule.DAYS_OR_DATE, "date"), fault("set_alarm", """{"hour": 10, "minute": 45, "date": "tomorrow", "days": ["thursday"]}"""))
+        assertEquals(CallFault(CallRule.BAD_FORMAT, "date"), fault("set_alarm", """{"hour": 10, "minute": 45, "date": "next week"}"""))
+    }
+
+    // Plan 9A: finish cites an earlier command's data note by its command and step, and a command only with its step.
+    @Test
+    fun evidenceGivesACommandOnlyWithItsStep() {
+        assertEquals(
+            AgentCall.Finish("It is maple.", listOf(Evidence(null, 1, null, command = 1)), null, emptyList(), emptyList()),
+            valid("finish", """{"summary": "It is maple.", "evidence": [{"command": 1, "step": 1}]}"""),
+        )
+        assertEquals(CallFault(CallRule.TARGET_OR_STEP, "evidence"), fault("finish", """{"summary": "Done.", "evidence": [{"command": 1, "target": 1}]}"""))
     }
 }

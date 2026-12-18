@@ -1,6 +1,7 @@
 package dev.kestrel.agent.transcript
 
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.ModelSwitch
 import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.goal.ResumeNote
 import dev.kestrel.agent.guidance.GuidanceReference
@@ -59,7 +60,13 @@ sealed interface TurnEvent {
      */
     @Serializable
     @SerialName("run-input")
-    data class RunInput(override val run: String, val parts: List<InputPart>, val references: List<GuidanceReference> = emptyList()) : TurnEvent {
+    data class RunInput(
+        override val run: String,
+        val parts: List<InputPart>,
+        val references: List<GuidanceReference> = emptyList(),
+        /** The first observation's run-local app-screen number; 0 means no app window, null predates the recording. */
+        val appScreen: Int? = null,
+    ) : TurnEvent {
         /** The first request's `ChatRequest.context`: the context's parts in their order, or null when there is none. */
         val context: String?
             get() = InputPart.context(parts)
@@ -76,8 +83,11 @@ sealed interface TurnEvent {
     /**
      * Request number [request] of the run goes to [model] in [role], for the run's step [step]. [shrunk] names the steps
      * whose observation, data lines or screenshot it carried as their one-line summary (0 is the run's first observation),
-     * and [leftOut] how many earlier steps it left out (a local model's budget), as the request really was (spec 22.2.1).
-     * [name] is the model's name as the owner reads it, for the turn's footer (plan 8B).
+     * and [leftOut] how many earlier steps it left out (a compaction's last stage, D54), as the request really was (spec
+     * 22.2.1). [name] is the model's name as the owner reads it, for the turn's footer (plan 8B). [leftOutSteps] names the
+     * steps that it left out, [budget] is the history budget in force, the owner's number when [budgetChosen] and else
+     * Automatic's, and [compactedAt] the budget of the compaction that this request needed, or null when it needed none (plan
+     * 9A, Task 6); an event that an older build stored reads them as empty, null and false.
      */
     @Serializable
     @SerialName("request-sent")
@@ -90,8 +100,17 @@ sealed interface TurnEvent {
         val shrunk: List<Int> = emptyList(),
         val leftOut: Int = 0,
         val name: String? = null,
+        val leftOutSteps: List<Int> = emptyList(),
+        val budget: Int? = null,
+        val budgetChosen: Boolean = false,
+        val compactedAt: Int? = null,
     ) : TurnEvent {
-        override fun toString(): String = "RequestSent(run=$run, request=$request, step=$step, role=$role, shrunk=${shrunk.size}, leftOut=$leftOut)"
+        /** The steps that the request carried shrunk or left out, in their order. */
+        val shortened: List<Int>
+            get() = (shrunk + leftOutSteps).distinct().sorted()
+
+        override fun toString(): String =
+            "RequestSent(run=$run, request=$request, step=$step, role=$role, shrunk=${shrunk.size}, leftOut=$leftOut, budget=$budget, compactedAt=$compactedAt)"
     }
 
     /**
@@ -174,13 +193,15 @@ sealed interface TurnEvent {
         val screenshot: Boolean,
         val actionMillis: Long?,
         @Transient val image: Part.Image? = null,
+        /** As in [RunInput], only when the result brought an observation. Neither its hash nor window data is stored. */
+        val appScreen: Int? = null,
     ) : TurnEvent {
         override fun equals(other: Any?): Boolean =
             this === other || (other is ResultSent && stored() == other.stored())
 
         override fun hashCode(): Int = stored().hashCode()
 
-        private fun stored(): List<Any?> = listOf(run, call, request, step, tool, status, line, body, screenshot, actionMillis)
+        private fun stored(): List<Any?> = listOf(run, call, request, step, tool, status, line, body, screenshot, actionMillis, appScreen)
 
         override fun toString(): String =
             "ResultSent(run=$run, call=$call, request=$request, step=$step, status=$status, line=${line?.length}, body=${body?.length}, screenshot=$screenshot)"
@@ -224,6 +245,7 @@ sealed interface TurnEvent {
         val credits: Double,
         val usage: TokenUsage,
         val models: List<String> = emptyList(),
+        val modelSwitch: ModelSwitch? = null,
     ) : TurnEvent {
         override fun toString(): String =
             "RunEnded(run=$run, end=$end, handedToAgent=$handedToAgent, requests=$requests, steps=$steps, models=${models.size})"
@@ -469,13 +491,15 @@ enum class CallStatus(val wire: String) {
 
 /**
  * A message that Kestrel adds to a run's history without a call (spec 11.2): the owner's steering as the model gets it,
- * the screen after a pause, or the re-prompt after a reply without a usable call.
+ * the screen after a pause, the re-prompt after a reply without a usable call, or Kestrel's message at a switch of models
+ * for steps without progress (spec 11.7; plan 9A).
  */
 @Serializable(with = MessageKind.Words::class)
 enum class MessageKind(val wire: String) {
     STEERING("steering"),
     RESUMED("resumed"),
     REPROMPT("reprompt"),
+    STUCK_SWITCH("stuck-switch"),
     ;
 
     object Words : FixedWords<MessageKind>("MessageKind", MessageKind.entries, MessageKind::wire)
@@ -499,6 +523,7 @@ enum class RequestFailure(val wire: String) {
     LOCAL_NETWORK_NOT_ALLOWED("local-network-not-allowed"),
     QUOTA_OR_POLICY("quota-or-policy"),
     BAD_REQUEST("bad-request"),
+    MODEL_UNAVAILABLE("model-unavailable"),
     BAD_CREDENTIAL("bad-credential"),
     MALFORMED("malformed"),
 
@@ -522,6 +547,7 @@ enum class RequestFailure(val wire: String) {
             ProviderError.LocalNetworkNotAllowed -> LOCAL_NETWORK_NOT_ALLOWED
             is ProviderError.QuotaOrPolicy -> QUOTA_OR_POLICY
             is ProviderError.BadRequest -> BAD_REQUEST
+            ProviderError.ModelUnavailable -> MODEL_UNAVAILABLE
             ProviderError.BadCredential -> BAD_CREDENTIAL
             ProviderError.Malformed -> MALFORMED
         }

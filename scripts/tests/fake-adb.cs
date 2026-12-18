@@ -6,7 +6,7 @@
 // It understands 'adb -s <serial> get-state', 'adb -s <serial> install -r <apk>', 'adb -s <serial> shell getprop
 // <property>' for the properties that Assert-TestDevice reads, and 'adb -s <serial> shell "<command>"' for the settings
 // commands, the 'cmd statusbar set-tiles', the package commands ('pm list packages', 'pm path', 'dumpsys package', 'pm uninstall',
-// 'pm grant', 'pm revoke' and 'am force-stop'), 'unzip -p' of an installed APK, 'sync', 'dumpsys account', 'pidof dev.kestrel ||
+// 'pm grant', 'pm revoke', 'pm clear-permission-flags', which changes nothing here, and 'am force-stop'), 'unzip -p' of an installed APK, 'sync', 'dumpsys account', 'pidof dev.kestrel ||
 // true', and the 'content call' and other 'am' commands that start Kestrel's process, that the helpers send, also inside the check
 // of Format-TestDeviceCommand. It keeps the device's state in the JSON file whose path is in the environment variable
 // KESTREL_FAKE_ADB:
@@ -48,6 +48,10 @@
 //   calls       every settings command that it received and did not refuse, in order, without the check, and each
 //               install as 'install -r <apk>'
 //   refused     every settings command that the check kept from running, in order
+//   screen      the bytes, in Base64, that 'adb -s <serial> exec-out screencap -p' writes to its output
+//   tree        the text that 'adb -s <serial> exec-out uiautomator dump /dev/tty' writes before uiautomator's own line
+// An 'exec-out' command goes through the same check as a settings command, and 'calls' and 'refused' name it with
+// 'exec-out ' before it in 'calls'.
 // The serial 'missing' stands for a device that adb cannot find. Error lines go to standard error, as adb's do. Names and
 // commands compare regardless of case, and components with their case, as in PowerShell.
 using System;
@@ -84,6 +88,8 @@ public static class FakeAdb {
     private static List<string> damagedRows;
     private static List<string> calls;
     private static List<string> refused;
+    private static string screen;
+    private static string tree;
 
     public static int Main(string[] args) {
         statePath = Environment.GetEnvironmentVariable("KESTREL_FAKE_ADB");
@@ -93,7 +99,8 @@ public static class FakeAdb {
         }
         bool getState = args.Length == 3 && Same(args[0], "-s") && Same(args[2], "get-state");
         bool install = args.Length == 5 && Same(args[0], "-s") && Same(args[2], "install") && Same(args[3], "-r");
-        if (!getState && !install && (args.Length < 4 || !Same(args[0], "-s") || !Same(args[2], "shell"))) {
+        bool execOut = args.Length >= 4 && Same(args[0], "-s") && Same(args[2], "exec-out");
+        if (!getState && !install && !execOut && (args.Length < 4 || !Same(args[0], "-s") || !Same(args[2], "shell"))) {
             Console.Error.WriteLine("fake adb: unsupported arguments: " + string.Join(" ", args));
             return 1;
         }
@@ -151,6 +158,8 @@ public static class FakeAdb {
         damagedRows = FakeJson.Texts(state["damagedRows"], true);
         calls = FakeJson.Texts(state["calls"], false);
         refused = FakeJson.Texts(state["refused"], false);
+        screen = FakeJson.Text(state["screen"]);
+        tree = FakeJson.Text(state["tree"]);
 
         // 'adb install -r <apk>', as adb prints it; with 'installFails' it fails as on a full device.
         if (install) {
@@ -189,6 +198,22 @@ public static class FakeAdb {
             refused.Add(command);
             SaveState();
             Console.Out.WriteLine("kestrel-refused");
+            return 0;
+        }
+        // 'exec-out' writes the command's output to adb's output as it is, byte for byte.
+        if (execOut) {
+            calls.Add("exec-out " + command);
+            SaveState();
+            byte[] bytes;
+            if (Same(command, "screencap -p")) {
+                bytes = Convert.FromBase64String(screen ?? "");
+            } else if (Same(command, "uiautomator dump /dev/tty")) {
+                bytes = System.Text.Encoding.UTF8.GetBytes((tree ?? "") + "UI hierchary dumped to: /dev/tty\n");
+            } else {
+                Console.Error.WriteLine("fake adb: unsupported exec-out command: " + command);
+                return 1;
+            }
+            using (Stream output = Console.OpenStandardOutput()) output.Write(bytes, 0, bytes.Length);
             return 0;
         }
         calls.Add(command);
@@ -266,6 +291,9 @@ public static class FakeAdb {
             List<string> held = Granted(package).Where(p => !Same(p, permission)).ToList();
             if (Same(verb, "grant")) held.Add(permission);
             granted[package] = held;
+        } else if ((match = Matches(deviceCommand, @"^pm clear-permission-flags (\S+) (\S+)( \S+)+$")).Success) {
+            // The fake keeps no permission flags, so clearing them changes nothing.
+            if (!packages.Contains(match.Groups[1].Value)) return Fail("java.lang.IllegalArgumentException: Unknown package: " + match.Groups[1].Value, 255);
         } else if ((match = Matches(deviceCommand, @"^pm uninstall (\S+)$")).Success) {
             string package = match.Groups[1].Value;
             if (!packages.Contains(package)) {
@@ -388,6 +416,8 @@ public static class FakeAdb {
         state["damagedRows"] = damagedRows;
         state["calls"] = calls;
         state["refused"] = refused;
+        state["screen"] = screen;
+        state["tree"] = tree;
         File.WriteAllText(statePath, FakeJson.Write(state));
     }
 

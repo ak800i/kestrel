@@ -107,7 +107,13 @@ class FakeAdb(
     // (design 14.4 of sub-project 7; plan 7G). The evaluation's sessions (plan 8C) open and close, no earlier series left
     // one, the owner's hashes stay, his canaries go in and out of his memory, his routine matches only for him, and the
     // rounds' requests held no canary of his. Each run's ledger begins (plan 8F's fix 91).
+    private var microphone = "own"
     private val hooks = mutableMapOf<String, (Map<String, String>) -> Pair<Int, String>>(
+        "VOICE_CLIP" to { extras ->
+            if (extras["quiet"] == "true") microphone = "silent"
+            if (extras["clear"] == "true") microphone = "own"
+            ANSWERED to "selected=$microphone active=$microphone mode=listening session=ready"
+        },
         "CONVERSATION_STATE" to { _ -> ANSWERED to NO_CONVERSATION },
         "CONVERSATION_CONTROL" to { extras -> ANSWERED to if (extras["do"] == "requests-begin") LEDGER_BEGUN else NOTHING_DELETED },
         "GOAL_CONTROL" to { extras -> ANSWERED to if (extras["do"] == "stop-typed") "stop=none" else "${extras["do"]}=sent" },

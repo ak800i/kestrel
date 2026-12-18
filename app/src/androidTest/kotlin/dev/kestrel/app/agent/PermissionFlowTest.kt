@@ -4,18 +4,21 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.KESTREL
 import dev.kestrel.app.voice.VoiceTests
+import dev.kestrel.datatools.media.MediaQuery
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -33,8 +36,9 @@ import org.junit.runner.RunWith
  * hand-over ends a few seconds after the answer, and the task goes on to the share screen. A request before it that ends
  * without an answer ("Kestrel, continue") closes Android's dialog and PermissionActivity within 5 s. The test puts back
  * the flags that the dialog set on the media permissions. A test cannot take a permission back without ending Kestrel's
- * process, so Task 19's step revokes the media permissions before the run and after it; the test skips itself when they
- * are granted.
+ * process, so Task 19's step revokes the media permissions before the run and after it; the test skips itself when Kestrel
+ * may read all the photos, and fails at once when it may still read the photos that the owner selected
+ * (READ_MEDIA_VISUAL_USER_SELECTED, which the dialog's "Allow all" grants), because find_media then asks nothing.
  */
 @RunWith(AndroidJUnit4::class)
 class PermissionFlowTest {
@@ -49,10 +53,17 @@ class PermissionFlowTest {
 
     @Before
     fun start() {
-        assumeTrue(
-            "Revoke Kestrel's media permissions before this test, as plan 5B's Task 19 does",
-            context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED,
-        )
+        // find_media asks Android only when Kestrel may read none of the photos, by the same rule as here: the photos that
+        // the owner selected count too, and this test's "Allow all" grants that partial access, which the kept set's
+        // grants leave as it is.
+        val access = MediaQuery.access(MediaKinds.PHOTOS, Build.VERSION.SDK_INT) {
+            context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+        }
+        assumeTrue("Revoke Kestrel's media permissions before this test, as plan 5B's Task 19 does", access != MediaQuery.Access.FULL)
+        check(access == MediaQuery.Access.NONE) {
+            "Kestrel still holds ${MEDIA.filter { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }}, so " +
+                "find_media reads the selected photos and asks nothing: revoke all of $MEDIA before this test"
+        }
         flagsBefore = flags()
         AgentTests.clearPresses(screen)
         AgentTests.start()

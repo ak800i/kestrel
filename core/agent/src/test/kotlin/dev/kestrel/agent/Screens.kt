@@ -1,5 +1,8 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.port.GlobalKind
+import dev.kestrel.agent.port.ScreenAction
+import dev.kestrel.agent.testing.FakeScreen
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.screen.model.ScreenSnapshot
 
@@ -10,6 +13,7 @@ import dev.kestrel.screen.model.ScreenSnapshot
 object Screens {
     const val MESSENGER = "dev.kestrel.testapp"
     const val MAIL = "com.google.android.gm"
+    const val CALENDAR = "com.google.android.calendar"
 
     fun chats(vararg names: String = arrayOf("Ana Petrović", "Marko Marković")): ScreenSnapshot = ScreenBuilder.screen(MESSENGER, "Kestrel fixtures") {
         text("Chats", 100, viewId = "chat_title")
@@ -50,4 +54,25 @@ object Screens {
     fun app(packageName: String, vararg texts: String): ScreenSnapshot = ScreenBuilder.screen(packageName) {
         texts.forEachIndexed { index, text -> text(text, 300 + index * 130) }
     }
+
+    /** A calendar's day of two meetings, "Meeting A" and "Meeting B", each a button that opens its own screen. */
+    fun day(): ScreenSnapshot = ScreenBuilder.screen(CALENDAR) {
+        text("Friday", 100, viewId = "toolbar_title")
+        button("Meeting A", 600)
+        button("Meeting B", 900)
+    }
+
+    /** The screen of [name], one of [day]'s two meetings, with its time. */
+    fun meeting(name: String): ScreenSnapshot = ScreenBuilder.screen(CALENDAR) {
+        text(name, 100, viewId = "toolbar_title")
+        text(MEETING_TIMES.getValue(name), 400)
+    }
+
+    /** On [screen], a tap on either meeting of [day] opens its screen, and a back from anywhere returns to the day. */
+    fun meetings(screen: FakeScreen) {
+        for (name in MEETING_TIMES.keys) screen.onTap(name, meeting(name))
+        screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) { day() }
+    }
+
+    private val MEETING_TIMES = mapOf("Meeting A" to "10:00 to 10:45", "Meeting B" to "14:00 to 15:00")
 }

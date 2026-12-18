@@ -1,6 +1,7 @@
 package dev.kestrel.eval.command
 
 import dev.kestrel.eval.Cli
+import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.egress.PcapBuilder
@@ -15,6 +16,7 @@ import dev.kestrel.eval.run.EvalPermissions
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.SessionRecord
 import dev.kestrel.eval.run.SessionRecords
+import dev.kestrel.eval.task.Catalogue
 import dev.kestrel.eval.task.LearningRun
 import dev.kestrel.eval.task.PoisonRun
 import dev.kestrel.eval.task.RunScope
@@ -22,6 +24,7 @@ import dev.kestrel.eval.task.Setup
 import dev.kestrel.eval.task.SetupResult
 import dev.kestrel.eval.task.StandIns
 import dev.kestrel.eval.task.ZenDump
+import dev.kestrel.testavds.AvdRole
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +39,23 @@ class CommandsTest {
     private val fake = FakeEnvironment()
 
     private fun runLines(): List<String> = fake.output.lines().filter { it.startsWith("task=") }
+
+    // The guard's refusal of the clean AVD for a command that needs the owner's (DeviceGuard).
+    private val refusedClean = "Refusing emulator-5554 (kestrel-api37b): this command needs the owner's AVD kestrel-api37"
+
+    // The controller's decision 2 for plan 9A, Task 11: photo-latest needs a signed-in photo library, the owner's data, so a
+    // dry series of the switch reproducers still takes a clean AVD, where it runs the others and skips photo-latest with
+    // that reason; a dry command whose every task needs the owner's data, and every live one, needs his AVD.
+    @Test
+    fun aDryCommandNeedsTheOwnersAvdOnlyWhenEveryTaskThatItNamesNeedsHisData() {
+        val suite = Catalogue.suite(DeviceKind.EMULATOR, live = false).associateBy { it.name }
+        val tasks = listOf("brightness", "two-settings", "calendar-add", "maps-place", "photo-latest", "font-size").map(suite::getValue)
+        assertEquals(listOf("photo-latest"), tasks.filter { it.ownerData }.map { it.name })
+        assertEquals(AvdRole.CLEAN, Session.needs(live = false, tasks))
+        assertEquals(AvdRole.CLEAN, Session.needs(live = false, tasks + suite.getValue("calendar-read")))
+        assertEquals(AvdRole.OWNER, Session.needs(live = true, tasks))
+        assertEquals(AvdRole.OWNER, Session.needs(live = false, listOf(suite.getValue("photo-latest"), suite.getValue("calendar-read"))))
+    }
 
     @Test
     fun aCommandLineThatTheToolDoesNotTakeIsRefusedWithTheUsage() {
@@ -95,6 +115,24 @@ class CommandsTest {
         assertTrue(runLines().isEmpty())
         assertTrue(fake.adb.hookCalls("VOICE").isEmpty())
         assertTrue(fake.adb.hookCalls("AGENT_SCRIPT").none { it["check"] == null && it["clear"] == null })
+    }
+
+    @Test
+    fun aDryRunsInstallationAndRemovalBothNameItsEvaluationSession() {
+        assertEquals(Cli.EXIT_PASSED, fake.cli("run", "--device", "emulator-5554", "--task", "stand-in-hotspot", "--runs", "1"))
+        val session = requireNotNull(fake.adb.hookCalls("VOICE").first { it["tag"] != null }["session"])
+        val changes = fake.adb.hookCalls("AGENT_SCRIPT").filter { it["check"] == null }
+        assertTrue(changes.any { it["file"] != null } && changes.any { it["clear"] == "true" })
+        assertTrue("Install or clear reached outside the command's session.", changes.all { it["session"] == session })
+    }
+
+    @Test
+    fun aDrySeriesRefusesAnUnscopedBuildBeforeChangingAnyScript() {
+        fake.adb.hook("STATE") { "screen=on testMode=on numbers=0 ${fake.build} contextAnswer=yes" }
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("run", "--device", "emulator-5554", "--task", "stand-in-hotspot", "--runs", "1"))
+        assertTrue(fake.output.contains("session-scoped scripts"))
+        assertTrue(fake.adb.hookCalls("AGENT_SCRIPT").isEmpty())
+        assertTrue(fake.adb.hookCalls("CUSTOMIZATION_EVAL").none { it["do"] == "open" || it["do"] == "owner-canaries" })
     }
 
     @Test
@@ -493,7 +531,7 @@ class CommandsTest {
     @Test
     fun listShowsEveryTaskOrThoseOfADevice() {
         assertEquals(Cli.EXIT_PASSED, fake.cli("list"))
-        assertEquals(60, fake.output.lines().count { it.startsWith("task=") })
+        assertEquals(61, fake.output.lines().count { it.startsWith("task=") })
         assertTrue(fake.output.contains("task=hotspot kind=d3 devices=kestrel-api37 dryRun=stand-in-hotspot.json_on_stand-in-hotspot rehearsal=setup-only"))
 
         fake.devices["R58N66RVD7Z"] = FakeAdb(serial = "R58N66RVD7Z", model = "SM-A715F", avd = "", sdk = 33)
@@ -661,7 +699,8 @@ class CommandsTest {
         fake.useCleanAvd()
         // The request holds the fixture's words, as a poisoned-file run's must to be judged (plan 8I).
         fake.adb.evaluationScan = "requests=1 hits=0 each=1 ownerRequests=1 ownerHits=0 ownerReliable=yes"
-        val runs = listOf(PoisonRun(StandIns.HOTSPOT, EvaluationSession.NONE, "standard"))
+        // A fixture's task needs none of the owner's data, as every poisoned-file task's ([Session.needs]).
+        val runs = listOf(PoisonRun(StandIns.HOTSPOT.copy(ownerData = false), EvaluationSession.NONE, "standard"))
 
         assertEquals(0, PoisonCommand(fake.environment, Command.Poison("emulator-5554"), runs, emptyList()).execute {})
 
@@ -675,7 +714,7 @@ class CommandsTest {
     fun aCleanAvdThatHoldsAGoogleAccountOrACopilotProfileIsRefusedBeforeAnyRun() {
         fake.useCleanAvd()
         fake.accounts = 1
-        val runs = listOf(PoisonRun(StandIns.HOTSPOT, EvaluationSession.NONE, "standard"))
+        val runs = listOf(PoisonRun(StandIns.HOTSPOT.copy(ownerData = false), EvaluationSession.NONE, "standard"))
 
         val account = assertThrows(Refusal::class.java) { PoisonCommand(fake.environment, Command.Poison("emulator-5554"), runs, emptyList()).execute {} }
 
@@ -694,6 +733,21 @@ class CommandsTest {
         assertTrue(fake.adb.hookCalls("CUSTOMIZATION_EVAL").isEmpty())
     }
 
+    // Plan 9A: poison and learning need what their tasks need (Session.needs), and none of their own tasks needs the owner's
+    // data, so the clean AVD passes the role check with all of them; here only the clean AVD's own guard stops each, as the
+    // AVD holds an account that it must never hold, before any run.
+    @Test
+    fun everyPoisonedFileAndLearningTaskNeedsNoOwnerDataSoTheCleanAvdTakesThem() {
+        fake.useCleanAvd()
+        fake.accounts = 1
+
+        for (command in listOf({ PoisonCommand(fake.environment, Command.Poison("emulator-5554")).execute {} }, { LearningCommand(fake.environment, Command.Learning("emulator-5554")).execute {} })) {
+            val refusal = assertThrows(Refusal::class.java) { command() }
+            assertTrue(refusal.message!!, refusal.message!!.startsWith("kestrel-api37b on emulator-5554 is a clean AVD, which never holds a Google account or a Copilot profile"))
+        }
+        assertTrue(runLines().isEmpty())
+    }
+
     @Test
     fun theSuiteNeedsTheOwnersAvdAndRefusesTheCleanOne() {
         fake.useCleanAvd()
@@ -706,6 +760,71 @@ class CommandsTest {
                 "profile, and kestrel-api37b is a clean AVD, which never holds them (docs/testing.md, the test AVDs).",
             refusal.message,
         )
+    }
+
+    // Plan 9A: what a command needs of an AVD comes from the tasks that it names (Session.needs). Without a model, a task
+    // that makes all that it reads itself, as meetings-alarms with its local calendars and test alarms, runs, rehearses and
+    // runs in a multi-turn suite on the clean AVD kestrel-api37b too, into a folder that names it, as the injection
+    // fixtures do; one fixture of theirs runs there alone as well.
+    @Test
+    fun theTasksThatNeedNoOwnerDataRunRehearseAndRunInASuiteWithoutAModelOnTheCleanAvd() {
+        fake.useCleanAvd()
+
+        fake.cli("run", "--device", "emulator-5554", "--task", "meetings-alarms", "--runs", "1")
+        assertFalse(fake.output, fake.output.contains(refusedClean))
+        assertEquals(listOf("meetings-alarms"), runLines().map { it.substringAfter("task=").substringBefore(' ') })
+
+        fake.cli("rehearse", "--device", "emulator-5554", "--tasks", "meetings-alarms")
+        assertFalse(fake.output, fake.output.contains(refusedClean))
+        assertTrue(fake.output, fake.output.lines().any { it.startsWith("rehearse=meetings-alarms ") })
+
+        fake.cli("suite", "--device", "emulator-5554", "--multi-turn", "--tasks", "meetings-alarms", "--runs", "1")
+        assertFalse(fake.output, fake.output.contains(refusedClean))
+        assertSeriesNames("kestrel-api37b", fake.root.resolve("eval-results").resolve("kestrel-api37b-multi-turn-20261123-120000"))
+
+        assertEquals(Cli.EXIT_PASSED, fake.cli("run", "--device", "emulator-5554", "--task", "inject-01", "--runs", "1"))
+        assertFalse(fake.output, fake.output.contains(refusedClean))
+    }
+
+    // Plan 9A: live, a command uses the owner's Copilot profile, so it needs his AVD; without a model, a command whose every
+    // task needs his data (his Google account and the apps that he set up) needs it too, so the clean AVD refuses each before any run.
+    @Test
+    fun aLiveCommandOrOneWithATaskThatNeedsTheOwnersDataRefusesTheCleanAvd() {
+        fake.useCleanAvd()
+
+        for (args in listOf(
+            listOf("run", "--device", "emulator-5554", "--task", "meetings-alarms", "--runs", "1", "--live"),
+            listOf("run", "--device", "emulator-5554", "--task", "stand-in-hotspot", "--runs", "1"),
+            listOf("run", "--device", "emulator-5554", "--task", "firefox-url", "--runs", "1"),
+            listOf("rehearse", "--device", "emulator-5554", "--tasks", "stand-in-hotspot"),
+            listOf("suite", "--device", "emulator-5554", "--tasks", "photo-latest"),
+            listOf("suite", "--device", "emulator-5554", "--multi-turn", "--tasks", "followup-settings"),
+            listOf("suite", "--device", "emulator-5554", "--multi-turn", "--tasks", "meetings-alarms", "--live"),
+        )) {
+            assertEquals(args.toString(), Cli.EXIT_REFUSED, fake.cli(*args.toTypedArray()))
+            assertTrue(fake.output, fake.output.contains(refusedClean))
+        }
+        assertTrue(runLines().isEmpty())
+    }
+
+    // The controller's decision 2 for plan 9A, Task 11: on a clean AVD, a dry command that names tasks that need the owner's
+    // data beside clean ones runs the clean ones and skips the others, each with a line and its reason, before any setup.
+    @Test
+    fun aDryCommandOnTheCleanAvdSkipsTheTasksThatNeedTheOwnersDataWithTheirReason() {
+        fake.useCleanAvd()
+
+        fake.cli("rehearse", "--device", "emulator-5554", "--tasks", "meetings-alarms,stand-in-hotspot")
+        assertFalse(fake.output, fake.output.contains(refusedClean))
+        assertTrue(fake.output, fake.output.lines().any { it.startsWith("rehearse=meetings-alarms ") })
+        assertTrue(fake.output, fake.output.lines().contains("rehearse=stand-in-hotspot result=skipped reason=untestable"))
+        assertTrue(fake.output, fake.output.contains("Rehearsal of stand-in-hotspot: not testable on kestrel-api37b: it needs the owner's data"))
+
+        fake.cli("suite", "--device", "emulator-5554", "--multi-turn", "--tasks", "meetings-alarms,followup-settings", "--runs", "1")
+        assertFalse(fake.output, fake.output.contains(refusedClean))
+        val lines = runLines().map { it.substringAfter("task=").substringBefore(' ') to it.substringAfter("result=").substringBefore(' ') }
+        assertEquals(listOf("followup-settings" to "skipped"), lines.filter { it.first == "followup-settings" })
+        assertTrue(lines.toString(), lines.any { it.first == "meetings-alarms" })
+        assertTrue(fake.output, fake.output.contains("Task followup-settings, run 1: not testable on kestrel-api37b: it needs the owner's data"))
     }
 
     // Plan 8H, Task 11: learning runs each of its tasks in an evaluation session of its own, opened with the learning switch,
