@@ -658,6 +658,20 @@ class AgentGoalTest {
         assertTrue(harness.goal.traces.none { it is TraceEntry.Requested })
     }
 
+    // The owner's decision of 17 December 2026: the task message's allowance sentence follows the mode, so a Full-auto run
+    // is told that a delete runs without asking, also one that its words named.
+    @Test
+    fun theTaskMessagesAllowanceSentenceFollowsTheMode() = runTest {
+        val full = Harness(Screens.chats(), listOf(fail()), settings = AgentSettings(safety = SafetySettings(testMode = false, mode = Mode.FULL_AUTO), datamarking = false))
+        val standard = Harness(Screens.chats(), listOf(fail()), settings = AgentSettings(safety = SafetySettings(testMode = false), datamarking = false))
+
+        full.run("Delete the chat with Mila")
+        standard.run("Delete the chat with Mila")
+
+        assertTrue(firstMessage(full).endsWith("\nThis task may send messages and delete things without asking the owner."))
+        assertTrue(firstMessage(standard).endsWith("\nThis task may delete things after the owner confirms."))
+    }
+
     // Plan 6C: with datamarking a resumed goal's checklist and Kestrel's notes are marked as data, and the owner's goal is not.
     @Test
     fun withDatamarkingAResumedGoalsChecklistAndNotesAreMarkedAndItsGoalIsNot() = runTest {

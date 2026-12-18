@@ -16,13 +16,19 @@ class TaskAllowance(val categories: Set<Category>) {
         else -> category in categories
     }
 
-    /** The task message's sentence about the allowance (design D3). */
-    fun describe(): String {
+    /**
+     * The task message's sentence about the allowance in [mode] (design D3), which says what the safety check does: in
+     * Standard and Relaxed, a send or a delete runs after the owner confirms, and one that the task did not ask for is
+     * asked about as such; in Full-auto, both run without asking, also when the task did not ask for them (spec 12.3,
+     * the owner's decision of 17 December 2026). Every call is the owner's to place, in every mode.
+     */
+    fun describe(mode: Mode): String {
+        val calls = if (Category.CALLS in categories) " It may open a call for the owner to place himself." else ""
+        if (!mode.asksOutsideTheAllowance) return "This task may send messages and delete things without asking the owner." + calls
         val parts = listOfNotNull(
             "send messages".takeIf { Category.SENDING in categories },
             "delete things".takeIf { Category.DELETING in categories },
         )
-        val calls = if (Category.CALLS in categories) " It may open a call for the owner to place himself." else ""
         if (parts.isEmpty()) return "This task may not send, call or delete anything without asking the owner." + calls
         return "This task may ${parts.joinToString(" and ")} after the owner confirms." + calls
     }

@@ -15,7 +15,6 @@ import dev.kestrel.agent.transcript.InputPart
 import dev.kestrel.agent.transcript.InputPartKind
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.safety.Redactor
-import dev.kestrel.safety.TaskAllowance
 
 /**
  * A run's context in its parts, each as it entered the run (spec 22.2.1; plan 8A): the standing block of the owner's
@@ -77,19 +76,19 @@ internal object TaskText {
 
     /**
      * The task message of [task], whose owner's words are [request], at [date]. His words are on their own line, quoted
-     * and escaped and never cut; the [allowance]'s sentence and a routine's [note] are built from parts that were redacted
-     * already. A resumed goal's message starts with Kestrel's own lines instead (design 7.6 of sub-project 7), whose data
+     * and escaped and never cut; the [allowance] sentence (`TaskAllowance.describe` in the run's mode) and a routine's
+     * [note] are built from parts that were redacted already. A resumed goal's message starts with Kestrel's own lines instead (design 7.6 of sub-project 7), whose data
      * [quoting] marks with datamarking (design D13 of sub-project 6). A command that the owner [started] with a skill's `/`
      * holds that skill in its context; his words are only the task after its name ([owner]).
      */
-    fun message(task: TaskRequest, request: Redacted, date: String, allowance: TaskAllowance, note: String?, quoting: Quoting, started: Boolean): Redacted {
+    fun message(task: TaskRequest, request: Redacted, date: String, allowance: String, note: String?, quoting: Quoting, started: Boolean): Redacted {
         val resume = task.resume
         val opening = when {
             resume != null -> resumed(task, request, resume, quoting, started)
             task.conversation == null -> owner(task, request.text, started, OwnerLines::task)
             else -> owner(task, request.text, started, OwnerLines::newCommand)
         }
-        return Redacted.kestrel((opening + listOfNotNull("Today is $date.", allowance.describe(), note)).joinToString("\n"))
+        return Redacted.kestrel((opening + listOfNotNull("Today is $date.", allowance, note)).joinToString("\n"))
     }
 
     // The owner's [words] on the line that [line] builds (spec 22.6.3 and 22.5.4; plan 8F, fix 93). A skill's name is its
