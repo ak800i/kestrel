@@ -210,7 +210,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         return "store=${CustomizationHookAnswers.hash(files + pending)} memory=${CustomizationHookAnswers.hash(memory)} " +
             "settings=${CustomizationHookAnswers.hash(settings)} usage=${CustomizationHookAnswers.usage(graph.customizationRows)} " +
             "ownerFolder=${OwnerFolderPrecondition.word(OwnerFolderPrecondition.read(graph.settings))} " +
-            "folder=${folderPart?.let(CustomizationHookAnswers::hash) ?: "incomplete"}"
+            "folder=${folderPart?.let(CustomizationHookAnswers::hash) ?: "incomplete"} " +
+            OwnerDiagnostics.ownerConversion(store, graph.settings)
     }
 
     // A setting's stored form, by its name, read strictly, so that owner-check never deletes a damaged key's row (plan 8E).
