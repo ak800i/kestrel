@@ -687,11 +687,14 @@ class CustomizationHookAnswersTest {
     fun ownerCheckAddsConversionCountsWithoutReplacingTheStoreHashOrPrintingValues() = runTest {
         val table = MemorySettings.table()
         val settings = table.store
-        settings.set(SettingKeys.CUSTOMIZATION_CONVERTED, listOf(
-            ConvertedDomain("facts", mapOf("facts" to 1)),
-            ConvertedDomain("route-notes", mapOf("notes" to 2)),
-            ConvertedDomain("routines", mapOf("routines" to 3)),
-        ))
+        settings.set(
+            SettingKeys.CUSTOMIZATION_CONVERTED,
+            listOf(
+                ConvertedDomain("facts", mapOf("facts" to 1)),
+                ConvertedDomain("route-notes", mapOf("notes" to 2)),
+                ConvertedDomain("routines", mapOf("routines" to 3)),
+            ),
+        )
         settings.set(LegacyKeys.SIGNATURES, mapOf("not-for-output" to 4))
         val store = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
         val answer = OwnerDiagnostics.ownerConversion(store, settings)

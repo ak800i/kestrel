@@ -185,8 +185,11 @@ internal object GoogleClock : ClockApp {
 
             // The alarm that the card shows, with the day on which it rings from [today] when it rings once.
             fun alarm(today: LocalDate): ClockCard =
-                if (repeats) ClockCard(time, label, spoken?.let(::days), enabled)
-                else ClockCard(time, label, emptySet(), enabled, rings(today), specificDate = upcoming?.startsWith(SCHEDULED, ignoreCase = true) == true)
+                if (repeats) {
+                    ClockCard(time, label, spoken?.let(::days), enabled)
+                } else {
+                    ClockCard(time, label, emptySet(), enabled, rings(today), specificDate = upcoming?.startsWith(SCHEDULED, ignoreCase = true) == true)
+                }
         }
 
         // A card's time, switch, label, next ring and days; null for a card cut by the list's edge, which shows no time.

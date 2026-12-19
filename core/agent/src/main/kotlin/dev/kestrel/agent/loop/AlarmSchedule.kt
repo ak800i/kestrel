@@ -67,6 +67,7 @@ import java.util.Locale
 internal class AlarmSchedule(private val run: TaskRun, private val tool: String, private val target: String?) {
     private val registered = ClockApps.of(target)
     private val app get() = checkNotNull(registered).app
+
     /**
      * What the tool did: [Set] with its result and the app in [front] afterwards; or [NotSet] with the step's outcome.
      */
@@ -301,9 +302,13 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
 
     private fun inventoryProblem(before: List<ClockCard>, read: Read, alarm: ClockAlarm, expected: LocalDate): Move? {
         fun problem(why: String): Move {
-            val result = if (expected == alarm.next) stopped(alarm, why) else line(
-                "Kestrel could not verify the alarm after Save: $why. Check the time and date in the clock app.",
-            )
+            val result = if (expected == alarm.next) {
+                stopped(alarm, why)
+            } else {
+                line(
+                    "Kestrel could not verify the alarm after Save: $why. Check the time and date in the clock app.",
+                )
+            }
             return Move(result, paused = read == Read.Paused)
         }
         if (read == Read.Paused) return problem(PAUSED)
