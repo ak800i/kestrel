@@ -68,6 +68,8 @@ object ActionMapper {
             is AgentCall.OpenDeepLink -> of(ActionKind.OPEN_DEEP_LINK)
                 .copy(link = call.uri, linkTargetPackage = linkTargetPackage, receivingAppLabel = receivingAppLabel)
             is AgentCall.OpenSettings -> of(ActionKind.OPEN_SETTINGS)
+            // Plan 9B, Task 15: the loop itself acts on nothing; each of its actions is a tap that the safety check decides.
+            is AgentCall.Repeat -> of(ActionKind.KESTREL_RECORDS)
             is AgentCall.FindContact, is AgentCall.FindMedia, is AgentCall.ListEvents, AgentCall.ListNotifications,
             is AgentCall.ListSms, is AgentCall.ListCalls, AgentCall.GetLocation, AgentCall.ListAlarms,
             -> of(ActionKind.READ_DATA)

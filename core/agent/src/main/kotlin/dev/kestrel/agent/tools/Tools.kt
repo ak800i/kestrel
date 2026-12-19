@@ -3,6 +3,7 @@ package dev.kestrel.agent.tools
 import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.HistoryPort
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.loop.RowEffect
 import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.providers.chat.ToolSpec
@@ -58,9 +59,10 @@ object Tools {
     const val SEARCH_CONVERSATIONS = "search_conversations"
     const val SKILL = "skill"
     const val LIST_ALARMS = "list_alarms"
+    const val REPEAT = "repeat"
 
     /** The tools whose call declares a category: those that act on an element. */
-    val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER)
+    val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER, REPEAT)
 
     /**
      * The tools that act on the screen in an app's window, on an element or the screen before them: a routine's step of one
@@ -473,6 +475,29 @@ object Tools {
                 "alarm list and then shows again the screen that was in front.",
             emptyList(),
             emptyList(),
+        ),
+        // Plan 9B, Task 15 (Coati 3.4): one action over many rows of a list, which Kestrel runs and checks row by row.
+        tool(
+            REPEAT,
+            "Do the same action on many rows of a list, which Kestrel runs and checks row by row: it acts on the control in each row " +
+                "that holds match (every row when left out), scrolls the list when no such row is visible, and stops at count, at a row that " +
+                "holds stop_text, at the list's end, or when it cannot tell which row changed. Every action passes the same safety checks as a " +
+                "tap, and each counts as a step. The result names the rows done, why it stopped and whether it reached the list's end.",
+            listOf(
+                "list" to integer("The number of the list in the newest observation."),
+                "effect" to string(
+                    "What the action does to a row: remove (the row leaves the list), state (a state such as checked or starred changes), " +
+                        "edit (a text of the row changes) or open-and-return (it opens the row and Kestrel goes back).",
+                    RowEffect.entries.map { it.wire },
+                ),
+                "control" to string("The label of the control within each row, such as Delete; leave it out to tap the row itself."),
+                "match" to string("A text that a row must hold to be done; leave it out for every row."),
+                "count" to integer("At most this many rows; leave it out for every matching row."),
+                "stop_text" to string("Stop when a row holding this text shows."),
+                reason,
+                category,
+            ),
+            listOf("list", "effect", "reason", "category"),
         ),
     ).filter { capabilities.dataTools || it.name !in DATA_AND_INTENT }
 

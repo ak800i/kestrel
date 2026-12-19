@@ -328,6 +328,8 @@ class ToolArgumentsTest {
             "memory" to "action" to parse("memory", "{}"),
             "navigate" to "app" to parse("navigate", """{"to": "home"}"""),
             "update_checklist" to "items.state" to parse("update_checklist", """{"items": [{"text": "A"}]}"""),
+            "repeat" to "effect" to parse("repeat", """{"list": 1, "reason": "r", "category": "deleting"}"""),
+            "repeat" to "category" to parse("repeat", """{"list": 1, "effect": "remove", "reason": "r"}"""),
         ) + RIDING.map { (tool, arguments) ->
             tool to "checklist.state" to parse(tool, """{$arguments, "checklist": [{"text": "A"}]}""", if (tool == "set_slider") sliders else table)
         }
@@ -410,6 +412,7 @@ class ToolArgumentsTest {
             "open_settings" to """"page": "wifi", "reason": "r"""",
             "set_slider" to """"target": 2, "percent": 30, "reason": "r", "category": "ordinary_settings"""",
             "finish" to """"summary": "Done.", "evidence": [{"target": 1}]""",
+            "repeat" to """"list": 1, "effect": "remove", "reason": "r", "category": "deleting"""",
         )
     }
 }

@@ -223,6 +223,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val dataSteps = DataSteps(this)
     private val looks = LookCloser(this)
     private val audits = AuditSteps(this)
+    private val repeats = RepeatSteps(this)
     private val dialogue = DialogueSteps(this)
     private val checklists = ChecklistSteps(this)
     private val searches = HistorySteps(this)
@@ -729,6 +730,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.UpdateChecklist -> checklists.update(call, actedSteps + okDataSteps + ownerSteps)
         is AgentCall.SearchConversations -> searches.search(call)
         is AgentCall.Skill -> skills.step(call)
+        is AgentCall.Repeat -> repeats.step(call)
         else -> dataSteps.run(call)
     }
 
@@ -783,6 +785,20 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         usage.add(ModelUsage(model.id, priced.cost.credits, tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite))
         return CompletionAudits.verdict(priced.response)
     }
+
+    /** One step of `repeat`'s loop on the screen (plan 9B, Task 15), as the model's own call of [call] runs. */
+    suspend fun screenStep(call: AgentCall): Done = screenSteps.element(call)
+
+    /** Counts one of `repeat`'s actions as a step of its own (plan 9B, Task 15), so that a loop never runs past the steps. */
+    fun loopStep() {
+        replies++
+    }
+
+    /** Whether the round's limits are reached at [step] (plan 9B, Task 15: each of a loop's actions is a step). */
+    fun limitReached(step: Int): Boolean = limits.reached(step) != null
+
+    /** A result that the completion audit reads beside the data tools' (plan 9B, Task 15: a loop's record). */
+    fun auditNote(tool: String, text: String) = audits.data(replies, tool, text)
 
     /** The run's checklist as the audit reads it, one item a line, or null without one. */
     fun checklistText(): String? = checklists.checklist?.items?.joinToString("\n") { "${it.id} ${it.state.wire}: ${it.text}" }
@@ -1025,8 +1041,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     events.decided(assessment.category, DecisionKind.CONFIRM, decision.confirmation.question, DecisionAnswer.COVERED, assessment.rule)
                     return Clearance.Go(assessment.category, decision.confirmation, covered = true)
                 }
+                // Plan 9B, Task 15: a loop's deletes are confirmed once, by a question that says that it repeats.
+                if (repeats.covers(decision.confirmation)) {
+                    events.decided(assessment.category, DecisionKind.CONFIRM, decision.confirmation.question, DecisionAnswer.COVERED, assessment.rule)
+                    return Clearance.Go(assessment.category, decision.confirmation, covered = true)
+                }
                 if (gate()) return Clearance.Again
-                if (confirm(decision.confirmation, assessment.rule) != ConfirmEnd.YES) {
+                if (confirm(repeats.question(decision.confirmation), assessment.rule) != ConfirmEnd.YES) {
                     if (!talk.interrupted()) return Clearance.Again
                     declined = true
                     throw Ended(EndReason.DECLINED, RunCourse.OUTSIDE)
@@ -1034,6 +1055,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 talk.countAgain()
                 confirmed++
                 sends.confirmed(shareTap, decision.confirmation)
+                repeats.confirmed(decision.confirmation)
                 Clearance.Go(assessment.category, decision.confirmation)
             }
         }

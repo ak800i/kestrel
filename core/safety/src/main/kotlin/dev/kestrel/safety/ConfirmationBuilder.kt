@@ -115,8 +115,13 @@ object ConfirmationBuilder {
             val title = window?.let { ScreenTitle.of(screen, it, label, withRule3 = false) }
                 ?.takeIf { !sameName(it, label) }
                 ?.let { Placeholders.forConfirmation(task.hide(it)) }
+            // A control inside a row of a list deletes that row, which the question names (plan 9B, fix round 2).
+            val row = pressed?.let { ContextRules.row(screen, it) }?.takeIf { it != pressed }
+                ?.let { ContextRules.rowName(screen, it) }
+                ?.let { Placeholders.forConfirmation(task.hide(it)) }
             return when {
                 selected > 0 -> ask("Delete $selected ${if (selected == 1) "item" else "items"} in $app?", "$selected")
+                row != null -> ask("Delete '$row' in $app?", row)
                 title != null -> ask("Delete '$title' in $app?", title)
                 else -> Decision.HandOver(
                     HandOver(HandOverKind.RECIPIENT, "I can't see what this deletes. Please check it and do it yourself, then say 'Kestrel, continue'."),

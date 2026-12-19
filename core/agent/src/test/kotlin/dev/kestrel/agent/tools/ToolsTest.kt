@@ -26,6 +26,7 @@ class ToolsTest {
                 "finish", "fail", "memory", "set_slider", "add_contact", "delete_contact", "update_checklist", "search_conversations",
                 "skill",
                 "list_alarms",
+                "repeat",
             ),
             Tools.ALL.map { it.name },
         )
@@ -42,7 +43,7 @@ class ToolsTest {
             assertEquals(tool.name, tool.name in Tools.WITH_CATEGORY, "category" in properties)
             assertEquals(tool.name, tool.name in Tools.WITH_CATEGORY, "category" in required)
             // set_slider acts on an element but comes last, because a new tool goes at the end of the list (spec 11.4).
-            assertEquals(tool.name, tool.name in screenTools || tool.name == Tools.FAIL || tool.name == Tools.SET_SLIDER, "reason" in required)
+            assertEquals(tool.name, tool.name in screenTools || tool.name in setOf(Tools.FAIL, Tools.SET_SLIDER, Tools.REPEAT), "reason" in required)
         }
     }
 

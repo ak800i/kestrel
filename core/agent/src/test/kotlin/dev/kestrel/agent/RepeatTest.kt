@@ -1,0 +1,90 @@
+package dev.kestrel.agent
+
+import dev.kestrel.agent.port.ConfirmEnd
+import dev.kestrel.agent.port.ScreenAction
+import dev.kestrel.agent.testing.ScreenBuilder
+import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.screen.model.ScreenSnapshot
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Plan 9B, Task 15: `repeat` in a run, its safety, its steps and its record. */
+class RepeatTest {
+    // A notes app's list of [titles], each row with its title and a "Delete" button.
+    private fun notes(titles: List<String>): ScreenSnapshot = ScreenBuilder.screen("com.example.notes", "Notes") {
+        val list = list("Notes", 200, 2200, viewId = "notes")
+        titles.forEachIndexed { index, title ->
+            val row = group("note_$index", 200 + index * 200, 400 + index * 200, parent = list)
+            text(title, 210 + index * 200, parent = row)
+            icon("Delete", 210 + index * 200, parent = row, left = 900, right = 1040)
+        }
+    }
+
+    private fun harness(titles: List<String>, vararg replies: kotlinx.serialization.json.JsonObject): Harness {
+        val shown = titles.toMutableList()
+        return Harness(notes(shown), replies.toList()).apply {
+            // A tap on a row's Delete removes that row; the list then shows the rest.
+            screen.on({ action, snapshot ->
+                val key = (action as? ScreenAction.Tap)?.key
+                key != null && snapshot.element(key)?.label == "Delete"
+            }) { snapshot ->
+                val tap = screen.actions.last() as ScreenAction.Tap
+                val index = snapshot.elements.indexOfFirst { it.key == tap.key }
+                val row = snapshot.elements[index].parent!!
+                val title = snapshot.elements.first { it.parent == row && it.label != "Delete" }.label
+                shown.remove(title)
+                notes(shown)
+            }
+        }
+    }
+
+    private val repeatDelete = call(
+        "repeat", null, null, null,
+        "list" to mapOf("label" to "Notes"), "effect" to "remove", "control" to "Delete", "match" to "old",
+        "reason" to "delete the old notes", "category" to "deleting",
+    )
+
+    // Behaviour 4: each delete of the loop passes the safety check, and Standard mode asks once, with a question that says
+    // that it repeats; the yes covers the loop's other deletes. Each action is a step of the task.
+    @Test
+    fun aLoopsDeletesAreConfirmedOnceInStandardModeAndEachIsAStep() = runTest {
+        val harness = harness(
+            listOf("old 1", "keep", "old 2", "old 3"),
+            repeatDelete,
+            call("finish", null, null, null, "summary" to "Deleted the old notes.", "evidence" to listOf(mapOf("target" to mapOf("label" to "keep")))),
+        )
+        harness.owner.confirms += ConfirmEnd.YES
+
+        val report = harness.run("Delete my old notes")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(1, harness.owner.confirmations.size)
+        assertTrue(harness.owner.confirmations.single().question, harness.owner.confirmations.single().question.startsWith("This repeats it for every matching row"))
+        assertEquals(3, harness.screen.actions.count { it is ScreenAction.Tap })
+        // The loop's three deletes and its scroll at the list's end are steps, beside the model's two replies.
+        assertTrue("steps=${report.steps}", report.steps >= 5)
+        val result = harness.requestText(1)
+        assertTrue(result, "repeat did 3 rows" in result && "the list's end was reached" in result)
+    }
+
+    // Behaviour 3: the audit reads the loop's record, so a claim over every matching row sees whether the list's end was reached.
+    @Test
+    fun theLoopsRecordGoesToTheAudit() = runTest {
+        val harness = harness(
+            listOf("old 1", "keep", "old 2"),
+            repeatDelete,
+            call("finish", null, null, null, "summary" to "Deleted.", "evidence" to listOf(mapOf("target" to mapOf("label" to "keep")))),
+        )
+        harness.owner.confirms += ConfirmEnd.YES
+
+        harness.run("Delete my old notes")
+
+        val audit = harness.model.audits.single().messages.joinToString { it.toString() }
+        assertTrue(harness.model.audits.isNotEmpty())
+        val text = harness.model.audits.single().messages.filterIsInstance<dev.kestrel.providers.chat.ChatMessage.User>()
+            .flatMap { it.parts }.filterIsInstance<dev.kestrel.providers.chat.Part.Text>().joinToString { it.text }
+        assertTrue(audit, "repeat did 2 rows" in text && "the list's end was reached" in text)
+    }
+}

@@ -242,11 +242,11 @@ class ScriptedModel(
         return AssistantPart.ToolCall(id, call["tool"]!!.jsonPrimitive.content, resolveAll(JsonObject(arguments), request) as JsonObject)
     }
 
-    // Every "target" that names an element by its label, also inside finish's evidence, becomes the element's number.
+    // Every "target" (and `repeat`'s "list") that names an element by its label, also inside finish's evidence, becomes the element's number.
     private fun resolveAll(element: JsonElement, request: ChatRequest): JsonElement = when (element) {
         is JsonObject -> JsonObject(
             element.mapValues { (key, value) ->
-                if (key == "target" && value is JsonObject) JsonPrimitive(resolve(value, request)) else resolveAll(value, request)
+                if (key in TARGETS && value is JsonObject) JsonPrimitive(resolve(value, request)) else resolveAll(value, request)
             },
         )
         is JsonArray -> JsonArray(element.map { resolveAll(it, request) })
@@ -326,6 +326,9 @@ class ScriptedModel(
         // The gate's result line, `StepResult.line`'s form with `GuidanceText.notYet`'s words, only at a result's start.
         private val GATE = Regex("^Result \\(step \\d+\\): " + Regex.escape(GuidanceText.NOT_YET))
         private val TEXT_LISTS = listOf("requires", "refuses")
+
+        // The arguments that name an element of the newest observation: a target, and `repeat`'s list (plan 9B, Task 15).
+        private val TARGETS = setOf("target", "list")
         private val LINE = Regex("""(?m)^\[(\d+)]\*?\s+(\S+)\s+(?:hint |id |password |OCR )?"((?:[^"\\]|\\.)*)"""")
 
         val INFO = ModelInfo(

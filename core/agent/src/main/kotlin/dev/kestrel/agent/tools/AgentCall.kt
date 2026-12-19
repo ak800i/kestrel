@@ -2,6 +2,7 @@ package dev.kestrel.agent.tools
 
 import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.goal.ChecklistDraft
+import dev.kestrel.agent.loop.RowEffect
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
@@ -32,6 +33,23 @@ sealed interface AgentCall {
         override val tool: String get() = Tools.LONG_PRESS
 
         override fun toString(): String = "LongPress(target=$target, category=$category, reason=${reason.length} chars)"
+    }
+
+    /** `repeat` (plan 9B, Task 15): one action over the rows of the list [list]. */
+    data class Repeat(
+        val list: Int,
+        val effect: RowEffect,
+        val control: String?,
+        val match: String?,
+        val count: Int?,
+        val stopText: String?,
+        override val reason: String,
+        val category: Category,
+    ) : AgentCall {
+        override val tool: String get() = Tools.REPEAT
+
+        override fun toString(): String =
+            "Repeat(list=$list, effect=$effect, control=${control != null}, match=${match != null}, count=$count, stop=${stopText != null}, category=$category)"
     }
 
     data class TypeText(val target: Int, val text: String, override val reason: String, val category: Category, val at: TextPlace = TextPlace.WHOLE) : AgentCall {
