@@ -3,6 +3,8 @@
 # centre of the one node that a rule names, and a skeleton of a tree for its allowlist. None of them returns a value or a state
 # of an alarm: the signature is a hash, and the skeleton names kinds of texts. Trees are uiautomator dumps.
 
+. "$PSScriptRoot\Fixture.ps1"
+
 # Samsung Clock's fixed words, which the skeleton names as they are: none of them says anything about an alarm. Every
 # other text is a kind, because a time, a label, a ring day, a repetition, a switch's state and the next alarm are the
 # owner's.
@@ -90,12 +92,13 @@ function Get-ClockTextKind([string]$Value) {
 # once, in the order of the tree. The fixture's allowlist (scripts\lib\Fixture.ps1) is written from these lines.
 function Get-ClockSkeleton([xml]$Tree) {
     $seen = [Collections.Generic.HashSet[string]]::new()
-    foreach ($node in $Tree.SelectNodes('//node')) {
+    foreach ($node in $Tree.SelectNodes("//node[not(ancestor::node[@resource-id='$ClockCardId'])]")) {
         $parent = if ($node.ParentNode -is [Xml.XmlElement]) { $node.ParentNode.GetAttribute('resource-id') } else { '' }
         # A weekly card shows a dot only for the days on which it rings, so every day's dot has one name here.
         $id = $node.GetAttribute('resource-id') -replace ':id/dot_(?:sun|mon|tues|wednes|thurs|fri|satur)day$', ':id/dot_{day}'
         $line = '{0}|{1}|{2}|{3}|text={4}|desc={5}' -f $node.GetAttribute('package'), $node.GetAttribute('class'), $id, $parent,
-            (Get-ClockTextKind $node.GetAttribute('text')), (Get-ClockTextKind $node.GetAttribute('content-desc'))
+            $(if ($id -cne $ClockCardId) { Get-ClockTextKind $node.GetAttribute('text') }),
+            $(if ($id -cne $ClockCardId) { Get-ClockTextKind $node.GetAttribute('content-desc') })
         if ($seen.Add($line)) { $line }
     }
 }

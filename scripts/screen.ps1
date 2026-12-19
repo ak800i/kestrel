@@ -10,6 +10,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Serial,
     [Parameter(Mandatory = $true, ParameterSetName = 'Save')][string]$Folder,
     [Parameter(Mandatory = $true, ParameterSetName = 'Structure')][switch]$Structure,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Clock')][ref]$ClockWindow,
     [string]$Name = 'screen',
     [switch]$NoTree,
     [string]$Allowlist,
@@ -25,6 +26,15 @@ Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial -Needs clean
 Assert-CleanAvd -Serial $Serial
 if ($Structure) { return Get-DeviceStructure -Serial $Serial }
+if ($PSCmdlet.ParameterSetName -eq 'Clock') {
+    if (-not $KestrelTestDevices[$Serial].A71 -or -not (Test-WatchedRun)) { throw 'Clock windows require a watched A71 run.' }
+    try { $tree = [xml](Read-DeviceTree $Serial) } catch { throw 'Cannot read the clock window.' }
+    if ($tree.DocumentElement.SelectSingleNode('node').GetAttribute('package') -cne 'com.sec.android.app.clockpackage') {
+        throw 'Samsung Clock is not the current screen.'
+    }
+    $ClockWindow.Value = $tree
+    return
+}
 if ($KestrelTestDevices[$Serial].A71) {
     if (-not (Test-WatchedRun)) {
         exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -RawFolder $Folder)

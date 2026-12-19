@@ -57,6 +57,32 @@ Describe 'Converting an A71 recording' {
         ([xml][IO.File]::ReadAllText($out)).hierarchy.node.node[0].text | Should -BeExactly 'Example'
     }
 
+    It 'keeps only the existence of an unmarked alarm even when its fields are allowed' {
+        $app = 'com.sec.android.app.clockpackage'
+        $id = "$app`:id/alarm_list_cardView"
+        $json = [IO.File]::ReadAllText($rules).Replace('example.clock', $app).Replace('"card"', "`"$id`"")
+        [IO.File]::WriteAllText($rules, $json)
+        $sample = $source.Replace('example.clock', $app).Replace('"card"', "`"$id`"").Replace('run-7', 'Kabcdef1').Replace('clickable="true"', 'checked="true"')
+        $null = Convert-Sample $sample
+        [IO.File]::ReadAllText($out).Trim() | Should -BeExactly "<hierarchy><node resource-id=`"$id`" /></hierarchy>"
+    }
+
+    It 'drops an opaque subtree including the next alarm summary and its bounds' {
+        [IO.File]::WriteAllText($rules, [IO.File]::ReadAllText($rules).Replace('"id":"card"', '"id":"card","opaque":true'))
+        $null = Convert-Sample $source
+        [IO.File]::ReadAllText($out).Trim() | Should -BeExactly '<hierarchy><node resource-id="card" /></hierarchy>'
+    }
+
+    It 'keeps launcher tab names without keeping the current timer' {
+        $tree = [xml]@'
+<hierarchy><node class="android.widget.RelativeLayout" package="com.sec.android.app.clockpackage">
+ <node class="android.widget.LinearLayout" package="com.sec.android.app.clockpackage" content-desc="Timer"/>
+</node></hierarchy>
+'@
+        $null = ConvertTo-Fixture -Tree $tree -Allowlist "$PSScriptRoot\..\lib\fixtures\samsung-clock.json" -Out $out
+        ([xml][IO.File]::ReadAllText($out)).hierarchy.node.node.'content-desc' | Should -BeExactly 'Timer'
+    }
+
     It 'rejects <Old> outside its rule and writes nothing' -ForEach @(
         @{ Old = 'text="Alarm"'; New = 'text="Alarm private"' }
         @{ Old = '16:25, Mon Tue'; New = 'private time' }

@@ -30,6 +30,12 @@ BeforeAll {
 }
 
 Describe 'Samsung Clock''s recordings' {
+    It 'omits the whole alarm card from diagnostics except for its existence' {
+        $tree = [xml]( (New-ClockTree).OuterXml.Replace(':id/alarm_item"', ':id/alarm_list_cardView"') )
+        $lines = @(Get-ClockSkeleton $tree)
+        ($lines -join "`n") | Should -Not -Match 'alarm_name|alarm_time|alarm_repeat'
+        $lines | Should -Contain "$package|android.widget.LinearLayout|$package`:id/alarm_list_cardView|$package`:id/alarm_list|text=|desc="
+    }
     It 'finds the alarm list as the largest scrollable node or list of Samsung Clock, also when it does not scroll, and none on another screen' {
         $list = Get-ClockListNode (New-ClockTree) $package
         $list.GetAttribute('resource-id') | Should -Be "$package`:id/alarm_list"

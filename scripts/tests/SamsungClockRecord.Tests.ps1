@@ -1,5 +1,5 @@
 # Tests of scripts\samsung-clock-record.ps1, Samsung Clock's read-only recordings on the A71 (plan 9C, Task 7), with the
-# device faked: a list of three windows whose swipes move it, and the menu with "Edit". The tests load the script's
+# device faked: a list of three windows whose swipes move it. The tests load the script's
 # functions from its syntax tree. scripts\test-scripts.ps1 runs these tests in Windows PowerShell 5.1 and in PowerShell 7.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the variables of BeforeAll with the It blocks.')]
@@ -12,7 +12,7 @@ BeforeAll {
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../samsung-clock-record.ps1'), [ref]$tokens, [ref]$errors)
-    $helpers = @('Get-FrontPackage', 'Test-ClockInFront', 'Wait-ClockInFront', 'Save-ClockScreen', 'Invoke-ClockTap', 'Invoke-ClockScroll', 'Invoke-ClockReadRecording')
+    $helpers = @('Get-FrontPackage', 'Test-ClockInFront', 'Wait-ClockInFront', 'Save-ClockScreen', 'Read-ClockWindow', 'Invoke-ClockScroll', 'Invoke-ClockReadRecording')
     foreach ($function in $tree.FindAll({ param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -in $helpers }, $true)) {
         . ([scriptblock]::Create($function.Extent.Text))
     }
@@ -40,7 +40,7 @@ Describe 'Samsung Clock''s read-only recordings' {
     BeforeEach {
         Mock Start-Sleep { }
         Mock Write-Host { }
-        $Folder = $TestDrive
+        $script:windows = @{}
         $script:screens = [Collections.Generic.List[string]]::new()
         $script:problems = [Collections.Generic.List[string]]::new()
         $script:commands = [Collections.Generic.List[string]]::new()
@@ -59,18 +59,14 @@ Describe 'Samsung Clock''s read-only recordings' {
                 'KEYCODE_BACK' { $script:shown = 'list' }
             }
         }
-        Mock Save-DeviceScreen {
-            $path = Join-Path $Folder "$Name.xml"
-            [IO.File]::WriteAllText($path, (Get-FakeTree))
-            Join-Path $Folder "$Name.png"
-            $path
-        }
+        Mock Save-DeviceScreen { throw 'No raw files.' }
+        Mock Read-ClockWindow { [xml](Get-FakeTree) }
     }
 
     It 'saves the list down to its end and back up to its top, and finds its top as it was' {
         Invoke-ClockReadRecording
 
-        $script:screens | Should -Be @('show-alarms-top', 'show-alarms-down-01', 'show-alarms-down-02', 'show-alarms-down-03', 'show-alarms-up-01', 'show-alarms-up-02', 'show-alarms-up-03', 'menu', 'select-none', 'after-select', 'launcher')
+        $script:screens | Should -Be @('show-alarms-top', 'show-alarms-down-01', 'show-alarms-down-02', 'show-alarms-down-03', 'show-alarms-up-01', 'show-alarms-up-02', 'show-alarms-up-03', 'launcher')
         $script:problems | Should -BeNullOrEmpty
         $script:commands | Should -Contain 'am start -W -a android.intent.action.SHOW_ALARMS'
         $script:commands | Should -Contain 'am start -W -n com.sec.android.app.clockpackage/.ClockPackage'
@@ -80,7 +76,7 @@ Describe 'Samsung Clock''s read-only recordings' {
         Invoke-ClockReadRecording
 
         @($script:commands | Where-Object { $_ -match 'SET_ALARM|DISMISS_ALARM|pm clear|force-stop|keyevent .*DEL|draganddrop|input swipe (\d+) (\d+) \1 \2 ' }) | Should -BeNullOrEmpty
-        @($script:commands | Where-Object { $_ -like 'input tap *' }) | Should -Be @('input tap 1020 150', 'input tap 850 250')
+        @($script:commands | Where-Object { $_ -like 'input tap *' }) | Should -BeNullOrEmpty
         @($script:commands | Where-Object { $_ -like 'input swipe *' } | Where-Object { $_ -notmatch '^input swipe 540 (1650|750) 540 (750|1650) 600$' }) | Should -BeNullOrEmpty
     }
 
@@ -103,16 +99,8 @@ Describe 'Samsung Clock''s read-only recordings' {
         Get-FrontPackage @('  mFocusedApp=ActivityRecord{cd6 u0 x/.Y} t1}') | Should -BeNullOrEmpty
     }
 
-    It 'records a selection mode that shows a selected card as a problem, and an alarm''s switch that is on as none' {
-        $script:selected = $false
+    It 'does not write a raw screen to disk' {
         Invoke-ClockReadRecording
-        $script:problems | Should -BeNullOrEmpty
-
-        $script:position = 0
-        $script:shown = 'list'
-        $script:screens.Clear()
-        $script:selected = $true
-        Invoke-ClockReadRecording
-        $script:problems | Should -Be @('the selection mode showed a selected card')
+        Should -Invoke Save-DeviceScreen -Times 0 -Exactly
     }
 }

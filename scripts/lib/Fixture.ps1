@@ -87,6 +87,8 @@ function ConvertTo-FixtureText([string]$Value, $Templates, [string]$Marker, $Cou
     throw 'No fixture rule for this text.'
 }
 
+$ClockCardId = 'com.sec.android.app.clockpackage:id/alarm_list_cardView'
+
 function Add-FixtureNode($Source, $Parent, $Rules, [string]$Marker, $Counts) {
     if ($Source.Name -cne 'node') { throw 'No fixture rule for this element.' }
     $node = $Parent.OwnerDocument.CreateElement('node')
@@ -98,6 +100,10 @@ function Add-FixtureNode($Source, $Parent, $Rules, [string]$Marker, $Counts) {
     $matchesForNode = @($Rules.nodes | Where-Object { $_.id -ceq $id -and $_.class -ceq $class -and $_.parent -ceq $ancestor })
     if ($matchesForNode.Count -ne 1) { throw 'No unique fixture rule for this node.' }
     $rule = $matchesForNode[0]
+    if ($id -ceq $ClockCardId -or $rule.opaque) {
+        $node.SetAttribute('resource-id', $rule.id)
+        return
+    }
     $known = $Rules.packages -ccontains $package
     if ($known) { $node.SetAttribute('package', $package) }
     $node.SetAttribute('class', $rule.class)
@@ -127,11 +133,11 @@ function Add-FixtureNode($Source, $Parent, $Rules, [string]$Marker, $Counts) {
     foreach ($child in $Source.SelectNodes('*')) { Add-FixtureNode $child $node $Rules $Marker $Counts }
 }
 
-function ConvertTo-Fixture([string]$Path, [string]$Marker, [string]$Allowlist, [string]$Out) {
+function ConvertTo-Fixture([string]$Path, [string]$Marker, [string]$Allowlist, [string]$Out, [xml]$Tree) {
     $rules = [IO.File]::ReadAllText($Allowlist) | ConvertFrom-Json
     $counts = [pscustomobject]@{ Kept = 0; Replaced = 0; Emptied = 0 }
     try {
-        $source = [xml][IO.File]::ReadAllText($Path)
+        $source = if ($Tree) { $Tree } else { [xml][IO.File]::ReadAllText($Path) }
         if ($source.DocumentElement.Name -cne 'hierarchy') { throw 'Missing hierarchy.' }
         $clean = [xml]'<hierarchy/>'
         foreach ($node in $source.DocumentElement.SelectNodes('*')) {
