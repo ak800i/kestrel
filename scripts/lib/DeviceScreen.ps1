@@ -73,16 +73,41 @@ function Save-DeviceScreen([string]$Serial, [string]$Folder, [string]$Name, [swi
         throw $problem
     }
     if ($NoTree) { return $png }
+    $tree = Read-DeviceTree $Serial
+    $xml = Join-Path $Folder "$Name.xml"
+    [IO.File]::WriteAllText($xml, $tree)
+    $png
+    $xml
+}
+
+function Read-DeviceTree([string]$Serial) {
+    $adb = Get-Adb
     $read = Invoke-TimedProcess -FilePath $adb -ArgumentList @('-s', $Serial, 'exec-out', (Format-TestDeviceCommand -Serial $Serial -Command 'uiautomator dump /dev/tty')) `
         -TimeoutSeconds $DeviceScreenSeconds
     # uiautomator writes its own line after the tree.
     $tree = ("$($read.Output)" -replace 'UI hier\w+ dumped to: /dev/tty\s*$', '')
     $problem = Get-ScreenReadProblem -Serial $Serial -Read $read -Bytes ([Text.Encoding]::UTF8.GetBytes($tree)) -What 'accessibility tree' -Signature ([Text.Encoding]::ASCII.GetBytes('<?xml'))
     if ($problem) { throw $problem }
-    $xml = Join-Path $Folder "$Name.xml"
-    [IO.File]::WriteAllText($xml, $tree)
-    $png
-    $xml
+    $tree
+}
+
+# For the session's structural probes keep no XML, label, identifier or package. Nodes are numbered in tree order.
+function Get-DeviceStructure([string]$Serial) {
+    $tree = Read-DeviceTree $Serial
+    try {
+        $xml = [xml]$tree
+        $positions = @{ $xml.DocumentElement = -1 }
+        foreach ($node in $xml.SelectNodes('/hierarchy//node')) {
+            $positions[$node] = $positions.Count - 1
+            [pscustomobject]@{
+                Parent = $positions[$node.ParentNode]
+                Clickable = $node.GetAttribute('clickable') -ceq 'true'
+                Scrollable = $node.GetAttribute('scrollable') -ceq 'true'
+                Checkable = $node.GetAttribute('checkable') -ceq 'true'
+                Editable = $node.GetAttribute('class') -ceq 'android.widget.EditText'
+            }
+        }
+    } catch { throw 'The device did not return a readable screen structure.' }
 }
 
 # Why a read of the screen of $Serial failed, or nothing when $Read ended in time with exit code 0 and its $Bytes start

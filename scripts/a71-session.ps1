@@ -71,7 +71,7 @@
 # counts as restricted), Kestrel's voice, the accessibility settings, Quick Settings' tiles, Bluetooth, the assistant
 # volume (stream 11), the screen's timeout, the battery's state, the fixture app when it was not installed before, and,
 # through the debug hooks owner-options and notices, the setting "Use the earbud microphone" and Kestrel's notices about
-# problems. It cannot put back the battery statistics, which the battery measures reset; every warning at its end says
+# problems. The battery measures use differences between samples, without clearing history. Every warning at its end says
 # how to put a thing back by hand. It refuses every device but the A71 and kestrel-api37. -Unattended runs without the
 # owner and skips the step earbuds. -DryRun runs the session on kestrel-api37 without the owner: it
 # sends each clip's text through the voice hook in place of the speaker, plays no sound, runs listen-check.ps1 without
@@ -93,6 +93,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Corpus.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
 . "$PSScriptRoot\lib\Speaker.ps1"
 . "$PSScriptRoot\lib\Oracle.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
@@ -147,6 +148,7 @@ function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'go') {
 # never passes.
 Assert-TestDevice -Serial $Serial
 $isEmulator = Test-OwnerAvdDevice -Serial $Serial
+$ownerBefore = Get-SessionOwnerState $Serial
 if ($DryRun -and -not $isEmulator) { throw 'A dry run runs only on the emulator kestrel-api37.' }
 $adb = Get-Adb
 # The script and listen-check.ps1 unlock the A71 with the owner's test PIN; a missing file or key stops the session here,
@@ -260,7 +262,7 @@ function Wait-State([scriptblock]$Condition, [double]$TimeoutSeconds) {
 # Waits until Kestrel is in the mode, with its voice session ready, every engine loaded, or closed for 'off'
 # (Test-VoiceStateSettled).
 function Wait-Mode([string]$Mode, [double]$TimeoutSeconds) {
-    Wait-State ({ param($State) Test-VoiceStateSettled $State $Mode }.GetNewClosure()) $TimeoutSeconds
+    Wait-State { param($State) Test-VoiceStateSettled $State $Mode } $TimeoutSeconds
 }
 
 function Format-Wait([double]$Seconds) { if ($Seconds -lt 0) { 'failed' } else { 'ok' } }
@@ -1177,14 +1179,17 @@ function Measure-FalseHits([string]$Setting, [object[]]$Clips) {
     [pscustomobject]@{ Minutes = $seconds / 60; ByKeyword = $byKeyword }
 }
 
-# "Hey Kestrel" with three settings of the keyword spotter (analysis, item 8): Kestrel's settings since plan 2A, and two
-# that hear more. Each setting counts for every keyword spotter that loads after the hook, so the step starts Kestrel
-# again for each one; the default comes back at the end.
-function Invoke-SpotterStep {
-    $default = Invoke-Hook voice-spotter
-    $tuningRestore = Register-Restore "the keyword spotter's setting" "Run: scripts\hook.ps1 -Serial $Serial voice-spotter -Boost 2 -Threshold 0.15" $null {
-        Invoke-Hook voice-spotter @{ Boost = 2; Threshold = 0.15 } | Out-Null
+function Register-SpotterRestore {
+    $before = ConvertFrom-HookPairs (Invoke-Hook voice-spotter)
+    if ($before.boost -notmatch '^\d+(\.\d+)?$' -or $before.threshold -notmatch '^\d+(\.\d+)?$') { throw 'Cannot read spotter tuning.' }
+    Register-Restore "the keyword spotter's setting" 'Restart Kestrel.' $before {
+        param($Data)
+        Invoke-Hook voice-spotter @{ Boost = [double]$Data.boost; Threshold = [double]$Data.threshold } | Out-Null
     }
+}
+
+function Invoke-SpotterStep {
+    $tuningRestore = Register-SpotterRestore
     $rounds = [System.Collections.Generic.List[object]]::new()
     try {
         if (-not (Initialize-Air spotter)) { return }
@@ -1217,7 +1222,6 @@ function Invoke-SpotterStep {
         Complete-Restore $tuningRestore
         Stop-Kestrel
     }
-    Add-Result spotter "the setting before the step: $default"
     $winner = Select-SpotterWinner @($rounds)
     Add-Result spotter $(if ($winner.Setting) { "the setting that the rule keeps: $($winner.Setting) ($($winner.Reason))" } else { $winner.Reason })
 }
@@ -1374,8 +1378,7 @@ function Measure-ReplyTail([int]$Try) {
 # The step barge-in (plan 4E; the owner's decision 6): see the script's header. A failed try costs only its own line.
 function Invoke-BargeInStep {
     if (-not (Initialize-Air barge-in)) { return }
-    # The A71 run of plan 4D may have left another setting in Kestrel's process; it counts from the next start.
-    Add-Result barge-in "the keyword spotter's setting: $(Invoke-Hook voice-spotter @{ Boost = 2; Threshold = 0.15 })"
+    Add-Result barge-in "the keyword spotter's setting: $(Invoke-Hook voice-spotter)"
     $volume = Get-AssistantVolume
     $indices = Get-BargeInVolumes $volume.Index
     Add-Result barge-in ("the assistant volume (stream 11), which Kestrel's replies use, is $($volume.Index) of $($volume.Max) (the owner's), " +
@@ -1600,10 +1603,10 @@ function Measure-Battery([string]$Name, [double]$Minutes, [string]$Uid, [scriptb
     try {
         Start-Kestrel
         $before = Get-Counts
-        # Research r10: first on battery, because Android resets the statistics itself when a phone at 90 % or more goes on
-        # battery, and only then the reset. The battery's level stays frozen until the battery's state is put back.
+        # Android may reset the counters when the phone goes on battery. Sample after unplugging.
         Invoke-Checked 'dumpsys battery unplug' | Out-Null
-        Invoke-Checked 'dumpsys batterystats --reset' | Out-Null
+        $initial = @(Invoke-Checked 'dumpsys batterystats --charged')
+        $baseline = if ($Uid) { Get-BatteryUse -Dump $initial -Uid $Uid -Hours 1 }
         $restarts = 0
         $played = 0
         $script:callStopped = $false
@@ -1627,7 +1630,6 @@ function Measure-Battery([string]$Name, [double]$Minutes, [string]$Uid, [scriptb
             # The room's talk could hold a call command; the A71 has no SIM card, but the measure stops and ends any call.
             if ($state -and $state['kind'] -eq 'Call' -and [long]$state['command'] -gt $firstCommand) {
                 $script:callStopped = $true
-                Stop-DeviceCall -Serial $Serial | Out-Null
                 break
             }
             if ($state -and $state['screenOn'] -eq 'false') { $screenOff = $true }
@@ -1642,9 +1644,9 @@ function Measure-Battery([string]$Name, [double]$Minutes, [string]$Uid, [scriptb
         # Kestrel turns off for the dump.
         Stop-Kestrel
         $charged = @(Invoke-Checked 'dumpsys batterystats --charged')
-        $hours = Get-BatteryHours -Dump $charged
+        $hours = (Get-BatteryHours -Dump $charged) - (Get-BatteryHours -Dump $initial)
         $timedBy = 'batterystats'
-        if (-not $hours) { $hours = $watch.Elapsed.TotalHours; $timedBy = 'this computer, because batterystats printed no time on battery' }
+        if ($hours -le 0) { $hours = $watch.Elapsed.TotalHours; $timedBy = 'this computer, because batterystats printed no time on battery' }
         $onBattery = Test-OnBattery -Dump $charged
         Complete-Restore $batteryRestore
         $use = if ($Uid) { Get-BatteryUse -Dump $charged -Uid $Uid -Hours $hours }
@@ -1659,8 +1661,11 @@ function Measure-Battery([string]$Name, [double]$Minutes, [string]$Uid, [scriptb
             Add-Result battery "${Name}: no estimate: $(Get-BatteryUseGap -Dump $charged -Uid $Uid); $counted"
             return $null
         }
-        Add-Result battery "${Name}: Kestrel (UID $Uid) used $($use.MilliampHours) mAh, with a capacity of $($use.Capacity) mAh: $($use.PercentPerHour) % per hour; its parts in mAh: $(if ($use.Breakdown) { $use.Breakdown } else { 'not printed' }); $counted"
-        [pscustomobject]@{ PercentPerHour = $use.PercentPerHour; MinutesPerHour = $minutesPerHour }
+        $used = $use.MilliampHours - $baseline.MilliampHours
+        if ($used -lt 0) { throw 'Android reset the battery counters during the measurement.' }
+        $rate = [math]::Round($used / $hours / $use.Capacity * 100, 2)
+        Add-Result battery "${Name}: Kestrel used $used mAh: $rate % per hour; $counted"
+        [pscustomobject]@{ PercentPerHour = $rate; MinutesPerHour = $minutesPerHour }
     } finally {
         Complete-Restore $batteryRestore
     }
@@ -1795,6 +1800,7 @@ try {
         foreach ($restore in $pending) { Write-Warning "Could not put back $($restore.What) on $Serial ($($restore.Reason)). $($restore.ByHand)" }
         # install.ps1 and voice-test.ps1 build through Gradle, which keeps a daemon running.
         if ($gradleUsed) { & "$PSScriptRoot\gradle.ps1" --stop | Out-Null }
+        Assert-SessionOwnerState $Serial $ownerBefore
         Write-Host "The results are in $((Resolve-Path -LiteralPath $resultsFile).Path)."
         # After a stop, such as Ctrl+C, PowerShell would end the script with exit code 0. pwsh -File ends a stopped script
         # that declares parameters with exit code 0, even after 'exit 1', unless the script gives the host its exit code;

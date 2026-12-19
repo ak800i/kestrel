@@ -567,6 +567,29 @@ function Test-OwnerDevice([string]$Serial) {
     (Test-OwnerAvdDevice -Serial $Serial) -or $KestrelTestDevices[$Serial].A71
 }
 
+function Get-SessionOwnerState([string]$Serial) {
+    if (-not (Test-OwnerDevice $Serial)) { throw 'The session needs an owner device.' }
+    $data = Get-OwnerDataState -Serial $Serial
+    if (-not $data.Profiles) { throw 'Could not read the owner profiles before the session.' }
+    $answer = Read-OwnerFolderAnswer -Serial $Serial
+    if ((ConvertTo-OwnerFolderState $answer) -ne 'None') { throw 'The owner folder must be unchosen.' }
+    $pairs = ConvertFrom-HookPairs $answer
+    $hashes = @{}
+    foreach ($key in 'store','memory','usage','settings','folder') {
+        if ($pairs[$key] -notmatch '^[a-f0-9]{12}$') { throw "Missing owner evidence for $key." }
+        $hashes[$key] = $pairs[$key]
+    }
+    [pscustomobject]@{ Data = $data; Hashes = $hashes }
+}
+
+function Assert-SessionOwnerState([string]$Serial, $Before) {
+    $after = Get-SessionOwnerState $Serial
+    if (@(Get-OwnerDataChange $Before.Data $after.Data $Serial 'the session').Count) { throw 'Owner accounts or profiles changed during the session.' }
+    foreach ($key in $Before.Hashes.Keys) {
+        if ($Before.Hashes[$key] -cne $after.Hashes[$key]) { throw "Owner $key changed during the session." }
+    }
+}
+
 # Whether the serial is a clean test AVD, such as kestrel-api37b, which never holds a Google account or a Copilot profile
 # (scripts\lib\TestAvds.ps1). Assert-TestDevice must have accepted the serial.
 function Test-CleanAvdDevice([string]$Serial) {

@@ -65,8 +65,8 @@
 # installed before, and the setting "Stay awake"; every warning at its end says how to put a thing back by hand. It
 # refuses every device but the A71 and kestrel-api37. -Unattended runs without the owner and records his items as
 # skipped. -DryRun runs the session on
-# kestrel-api37: it unlocks with 'wm dismiss-keyguard' and needs no PIN, taps the clock in place of the owner's finger, deletes
-# the rows of its calls in the call log, and plays no sound: its air pass and corpus pass say each
+# kestrel-api37: it unlocks with 'wm dismiss-keyguard' and needs no PIN, taps the clock in place of the owner's finger,
+# leaves the call log alone and plays no sound: its air pass and corpus pass say each
 # clip's text into Kestrel's stand-in microphone (voice-clip -Text), through the same speech path on the phone, and its
 # host audio input is off, and back as the emulator started with it at its end. -Step runs only the named steps, also as
 # one text separated by commas.
@@ -85,6 +85,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Corpus.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
+. "$PSScriptRoot\lib\DeviceGuard.ps1"
 . "$PSScriptRoot\lib\Speaker.ps1"
 . "$PSScriptRoot\lib\Oracle.ps1"
 . "$PSScriptRoot\lib\AutoCheck.ps1"
@@ -281,6 +282,7 @@ $play = if ($DryRun) {
 # never passes.
 Assert-TestDevice -Serial $Serial
 $isEmulator = Test-OwnerAvdDevice -Serial $Serial
+$ownerBefore = Get-SessionOwnerState $Serial
 if ($DryRun -and -not $isEmulator) { throw 'A dry run runs only on the emulator kestrel-api37.' }
 $adb = Get-Adb
 # The owner's configuration with the A71's test PIN, only on the A71: a missing file or key stops the session here,
@@ -302,7 +304,7 @@ function Add-Result([string]$StepName, [string]$Text) {
 }
 
 # Runs a command on the device and fails when it fails; it runs only on the device that Assert-TestDevice accepted.
-function Invoke-Checked([string]$Command) { Invoke-SettingsCommand -Serial $Serial -Command $Command }
+function Invoke-Checked([string]$Command, [switch]$Once) { Invoke-SettingsCommand -Serial $Serial -Command $Command -Once:$Once }
 
 # Reads one line of the device's answer, without spaces around it.
 function Read-DeviceValue([string]$Command) { ((Invoke-Checked $Command) -join "`n").Trim() }
@@ -332,7 +334,7 @@ function Wait-State([scriptblock]$Condition, [double]$TimeoutSeconds) {
 # Waits until Kestrel is in the mode, with its voice session ready, every engine loaded, or closed for 'off'
 # (Test-VoiceStateSettled).
 function Wait-Mode([string]$Mode, [double]$TimeoutSeconds) {
-    Wait-State ({ param($State) Test-VoiceStateSettled $State $Mode }.GetNewClosure()) $TimeoutSeconds
+    Wait-State { param($State) Test-VoiceStateSettled $State $Mode } $TimeoutSeconds
 }
 
 # Turns Kestrel off, which it also stores, and waits until its voice session has closed.
@@ -439,12 +441,9 @@ function Initialize-Session {
     } | Out-Null
     # Second, so that it comes back just before the notices and after Kestrel's mode Off, because revoking a permission
     # ends Kestrel's process; the notices' hook then starts the process again, which is harmless.
-    Register-Restore "Kestrel's contacts permission" 'Settings > Apps > Kestrel > Permissions > Contacts' (Test-ContactsGranted) {
-        param($Data)
+    Register-Restore "Kestrel's kept contacts permission" 'Grant Contacts in Settings > Apps > Kestrel > Permissions.' $null {
         Assert-TestDevice -Serial $Serial
-        $now = Test-ContactsGranted
-        if ($now -and -not $Data) { Invoke-Checked 'pm revoke dev.kestrel android.permission.READ_CONTACTS' | Out-Null }
-        if ($Data -and -not $now) { Invoke-Checked 'pm grant dev.kestrel android.permission.READ_CONTACTS' | Out-Null }
+        if (-not (Test-ContactsGranted)) { Invoke-Checked 'pm grant dev.kestrel android.permission.READ_CONTACTS' | Out-Null }
     } | Out-Null
     Register-Restore "Kestrel's mode Off" "Run: scripts\hook.ps1 -Serial $Serial voice -Send off" $null { Stop-Kestrel } | Out-Null
     Register-Restore "Kestrel's own microphone" "Run: scripts\hook.ps1 -Serial $Serial voice-clip -Clear" $null {
@@ -878,7 +877,7 @@ $testFirstName = 'Kestreltest'
 # test contacts' first name (projection account_name): a contact that is not the session's own would answer "call
 # Kestreltest" itself, or be offered with them. $null when no such contact is there. It never reads a contact's name.
 function Get-ContactClash([string[]]$Rows) {
-    $others = @($Rows | Where-Object { $_ -match '^Row: \d+ ' -and $_ -notmatch '\baccount_name=kestrel-test(,|\s*$)' })
+    $others = @($Rows | Where-Object { $_ -match '^Row: \d+ ' })
     if ($others.Count -gt 0) { "$($others.Count) of the phone's other contacts have a name that starts with ""$testFirstName""" }
 }
 
@@ -886,34 +885,55 @@ function Read-ContactClash {
     Get-ContactClash @(Invoke-Checked "content query --uri content://com.android.contacts/raw_contacts --projection account_name --where deleted=0\ AND\ display_name\ LIKE\ \'$testFirstName%\'")
 }
 
-# Adds the test contacts "Kestreltest One" and "Kestreltest Two", both with the owner's number, to the local account
-# kestrel-test, which has no sync adapter, so that they never leave the phone, and registers their deletion;
-# command-test.ps1 deletes the same account on the emulator. Returns the contact ID of "Kestreltest One". The owner's own
-# contacts are never used.
+function Get-TaggedContacts([string]$Tag) {
+    $rows = @(Invoke-Checked "content query --uri content://com.android.contacts/raw_contacts --projection _id:contact_id --where `"sync1='$Tag' AND deleted=0`"")
+    foreach ($row in $rows) {
+        if ($row -match '^Row: \d+ _id=(\d+), contact_id=(\d+|NULL)$') {
+            [pscustomobject]@{ Raw = [long]$Matches[1]; Contact = $(if ($Matches[2] -ne 'NULL') { [long]$Matches[2] }) }
+        } elseif ($row -notmatch '^No result found') { throw 'Could not identify the tagged test contacts.' }
+    }
+}
+
 function Add-TestContacts {
     if ($script:contactsRestore -and $pending.Contains($script:contactsRestore)) { return $script:testContact }
-    $where = "account_name=\'kestrel-test\'"
-    $script:contactsRestore = Register-Restore 'the deletion of the test contacts' "Run: & '$adb' -s $Serial shell content delete --uri 'content://com.android.contacts/raw_contacts?caller_is_syncadapter=true' --where ""account_name='kestrel-test'""" $where {
-        # The filter comes as the restore's data: a restore runs where this function's variables are gone.
+    $account = ''
+    if (-not $DryRun) {
+        $address = "$($config.gmailAddress)".Trim()
+        $accounts = @(Invoke-Checked 'dumpsys account' | ForEach-Object { "$_".Trim() })
+        if ($address -notmatch '^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$' -or $accounts -notcontains "Account {name=$address, type=com.google}") {
+            throw 'The configured secondary Google account is not on this phone.'
+        }
+        $account = "--bind account_type:s:com.google --bind account_name:s:'$address'"
+    }
+    $batch = @{ Tag = "kestrel-$([guid]::NewGuid().ToString('N'))"; Ids = [Collections.Generic.List[long]]::new() }
+    $script:contactsRestore = Register-Restore 'the deletion of the test contacts' 'Check the two Kestreltest contacts in Contacts.' $batch {
         param($Data)
         Assert-TestDevice -Serial $Serial
-        if (-not $Data) { throw 'the restore has no filter for the test contacts' }
-        Invoke-Checked "content delete --uri 'content://com.android.contacts/raw_contacts?caller_is_syncadapter=true' --where $Data" | Out-Null
+        # A cancelled insert may have committed without returning its answer.
+        foreach ($row in Get-TaggedContacts $Data.Tag) {
+            if (-not $Data.Ids.Contains($row.Raw)) { $Data.Ids.Add($row.Raw) }
+        }
+        foreach ($id in $Data.Ids) {
+            Invoke-Checked "content delete --uri content://com.android.contacts/raw_contacts/$id" | Out-Null
+        }
+        if (@(Get-TaggedContacts $Data.Tag).Count) { throw 'A test contact is still present.' }
     }
     try {
         foreach ($name in "$testFirstName One", "$testFirstName Two") {
-            Invoke-Checked 'content insert --uri content://com.android.contacts/raw_contacts --bind account_type:s:kestrel-test --bind account_name:s:kestrel-test' | Out-Null
-            $id = Get-LargestRowId -Rows (Invoke-Checked "content query --uri content://com.android.contacts/raw_contacts --projection _id --where $where")
-            Invoke-Checked "content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$id --bind mimetype:s:vnd.android.cursor.item/name --bind data1:s:'$name'" | Out-Null
-            Invoke-Checked "content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$id --bind mimetype:s:vnd.android.cursor.item/phone_v2 --bind data1:s:$($config.CallNumber) --bind data2:i:2" | Out-Null
+            Invoke-Checked "content insert --uri content://com.android.contacts/raw_contacts $account --bind sync1:s:$($batch.Tag)" -Once | Out-Null
+            $new = @(Get-TaggedContacts $batch.Tag | Where-Object { -not $batch.Ids.Contains($_.Raw) })
+            if ($new.Count -ne 1) { throw 'Expected one new test row.' }
+            $id = $new[0].Raw
+            $batch.Ids.Add($id)
+            Invoke-Checked "content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$id --bind mimetype:s:vnd.android.cursor.item/name --bind data1:s:'$name'" -Once | Out-Null
+            Invoke-Checked "content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$id --bind mimetype:s:vnd.android.cursor.item/phone_v2 --bind data1:s:$($config.CallNumber) --bind data2:i:2" -Once | Out-Null
         }
-        $rows = @(Invoke-Checked "content query --uri content://com.android.contacts/raw_contacts --projection _id:contact_id --where $where")
+        $first = Get-TaggedContacts $batch.Tag | Where-Object { $_.Raw -eq $batch.Ids[0] }
     } catch {
         # The device's error repeats the command, which holds the owner's number, so the session says only what failed.
         throw 'Could not add the test contacts.'
     }
-    $first = @($rows | Where-Object { $_ -match '\b_id=(\d+), contact_id=(\d+)' } | ForEach-Object { [pscustomobject]@{ Raw = [long]$Matches[1]; Contact = [long]$Matches[2] } } | Sort-Object Raw) | Select-Object -First 1
-    if (-not $first) { throw 'Android did not list the test contacts.' }
+    if (-not $first.Contact) { throw 'Android did not list the test contacts.' }
     $script:testContact = $first.Contact
     $script:testContact
 }
@@ -973,12 +993,7 @@ function Invoke-OwnerStep {
     } else {
         Add-TestContacts | Out-Null
         Invoke-Checked 'pm grant dev.kestrel android.permission.READ_CONTACTS' | Out-Null
-        # Only the dry run deletes the call-log rows of its calls, so only it reads where the call log ends.
-        $callLog = if ($DryRun) { Get-LargestRowId -Rows (Invoke-Checked 'content query --uri content://call_log/calls --projection _id') }
-        $call = Register-Restore 'the end of the call that the session placed' 'End the call on the phone app''s screen.' $null {
-            Assert-TestDevice -Serial $Serial
-            if (-not (Stop-DeviceCall -Serial $Serial)) { throw 'a call is still active' }
-        }
+        if (-not (Test-NoCall)) { throw 'The countdown check requires an idle phone.' }
         # On the A71 the response waits up to 1.2 s after the beep for the owner's touch to end the countdown, and cancels
         # it itself when it still runs: with the runner's reads and the beep, his touch must end the countdown about 1.5 to
         # 2.5 s after it shows, so the prompt asks for it at once, within about 2 s, and the cancel still comes before Kestrel's 4 s run out. The response runs inside the runner
@@ -1001,8 +1016,7 @@ function Invoke-OwnerStep {
         Invoke-Home
         # The dry run has these in the step calls.
         if (-not $DryRun) { Invoke-CountdownChecks owner }
-        Complete-Restore $call
-        if ($DryRun) { Invoke-Checked "content delete --uri content://call_log/calls --where _id\>$callLog" | Out-Null }
+        Complete-Restore $script:contactsRestore
         Invoke-Home
     }
     if (-not $DryRun -and -not $Unattended) {
@@ -1411,8 +1425,7 @@ function Invoke-CallStep {
     }
     Start-Kestrel
     Initialize-TestApp
-    # Only the dry run deletes the call-log rows of its calls, so only it reads where the call log ends.
-    $callLog = if ($DryRun) { Get-LargestRowId -Rows (Invoke-Checked 'content query --uri content://call_log/calls --projection _id') }
+    if (-not (Test-NoCall)) { throw 'The countdown check requires an idle phone.' }
     # Kestrel never presses Call on purpose (process rules 10 and 13), and the check runner cancels every countdown that a
     # check did not plan, so a check that lets the countdown run out could never pass.
     Add-Result calls 'call the confirmed number: skipped: the runner cancels countdowns, so Kestrel never presses Call here; scripts\command-test.ps1 checks its press of Call on the emulator'
@@ -1469,10 +1482,6 @@ function Invoke-CallStep {
     # permission back as it was.
     if (-not (Test-ContactsGranted)) { Invoke-Checked 'pm grant dev.kestrel android.permission.READ_CONTACTS' | Out-Null }
     Invoke-Home
-    $call = Register-Restore 'the end of the call that the session placed' 'End the call on the phone app''s screen.' $null {
-        Assert-TestDevice -Serial $Serial
-        if (-not (Stop-DeviceCall -Serial $Serial)) { throw 'a call is still active' }
-    }
     if ($DryRun) {
         Invoke-CountdownChecks calls
     } else {
@@ -1483,7 +1492,6 @@ function Invoke-CallStep {
         param($State)
         Add-ClockTarget (New-Verdict ($State['outcome'] -eq 'cancelled' -and (Test-NoCall)) 'the question ended, and no call')
     }
-    Complete-Restore $call
     Invoke-Home
     # The test contact's page in the phone's contacts app, and the number pasted into the fixture's field "Paste here".
     $clipboard = Save-Clipboard calls
@@ -1501,8 +1509,6 @@ function Invoke-CallStep {
     Invoke-Home
     Complete-Restore $clipboard
     Complete-Restore $script:contactsRestore
-    # The emulator's calls of this step ended through Android; their rows in the call log go.
-    if ($DryRun) { Invoke-Checked "content delete --uri content://call_log/calls --where _id\>$callLog" | Out-Null }
 }
 
 function Invoke-TimingStep {
@@ -1860,6 +1866,7 @@ try {
         foreach ($restore in $pending) { Write-Warning "Could not put back $($restore.What) on $Serial ($($restore.Reason)). $($restore.ByHand)" }
         # install.ps1 builds through Gradle, which keeps a daemon running.
         if ($gradleUsed) { & "$PSScriptRoot\gradle.ps1" --stop | Out-Null }
+        Assert-SessionOwnerState $Serial $ownerBefore
         Write-Host "The results are in $((Resolve-Path -LiteralPath $resultsFile).Path)."
         # After a stop, such as Ctrl+C, PowerShell would end the script with exit code 0. pwsh -File ends a stopped script
         # that declares parameters with exit code 0, even after 'exit 1', unless the script gives the host its exit code;

@@ -59,6 +59,18 @@ Describe 'Save-DeviceScreen' {
         @((Get-FakeDevice).calls) | Should -Be @('exec-out screencap -p')
     }
 
+    It 'reports structure only, with no raw files or device text' {
+        $tree = '<?xml version="1.0"?><hierarchy><node class="private" resource-id="private"><node text="private" content-desc="private" clickable="true"/></node></hierarchy>'
+        Set-FakeDevice -Avd '' -Model 'SM-A715F'
+        Assert-TestDevice -Serial R58N66RVD7Z
+        $structure = Get-DeviceStructure -Serial R58N66RVD7Z
+        $structure.Count | Should -Be 2
+        $structure[1].Parent | Should -Be 0
+        $structure[1].Clickable | Should -BeTrue
+        ($structure | ConvertTo-Json) | Should -Not -Match 'private'
+        @((Get-FakeDevice).calls) | Should -Be @('exec-out uiautomator dump /dev/tty')
+    }
+
     It 'refuses the A71 model on a different serial, before it reads anything' {
         Set-FakeDevice -Avd '' -Model 'SM-A715F'
 

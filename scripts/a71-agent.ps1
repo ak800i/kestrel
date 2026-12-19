@@ -3,10 +3,10 @@
 # him anything; kestrel-api37 holds his own Google account and Kestrel's Copilot profile, which the script never signs in,
 # removes or clears there, in any step, a stop or a dry run; Telegram runs only on the A71; WhatsApp is skipped on both
 # devices. Sitting 1 records and needs no model: before the owner's step the script installs Kestrel and the fixture app,
-# copies the models with the OCR files, turns test mode on (with no WhatsApp name) and checks which accounts and apps the
-# A71 has; the owner then installs the missing apps from Play while he watches, signs in to Telegram, and sets Waze's
-# Home, each only when it is not done yet, and touches the A71's screen once (about 2 minutes of his hands when the rest
-# is done, up to about 15 more when it is not); then, without him, the script prepares the devices, runs the A71's device
+# copies the models with the OCR files and turns test mode on temporarily. With -Step prepare,owner and -Items, the
+# sitting works only on the A71: 1 installs missing suite apps from Play, 2 asks only for a missing Telegram sign-in,
+# and 5 needs a real touch (about two minutes). Items 3 and 4 never change accounts, Play, location or Waze.
+# After the owner's step, the script prepares the devices and runs the A71's device
 # tests, probes the hotspot, records the structure of Telegram's self-chat, its picker, Gmail's compose screen and
 # SystemUI, and plays the speech checks of scripts\lib\AgentChecks.ps1 through this computer's speakers. Sitting 2 calls
 # the owner's Copilot: the owner signs Kestrel in to Copilot only on a device whose default profile is not a Copilot
@@ -26,15 +26,12 @@
 # (owner-busy, its exit code 3), because kestrel-api37 has degraded (its exit code 4, with the advice to cold-boot it with
 # scripts\cold-boot.ps1), or because kestrel-api37 stayed busy with another job (its exit code 5, with the advice to wait
 # for that job), or because kestrel-api37 is not set up for a run or its setup could not be read (its exit code 6, with
-# the advice to follow scripts\eval.ps1's warning and set it up), and names the call that runs that step's tasks again. Only the step end enables the emulator's Play Store again, turns Gmail's
-# notifications on there again and removes a test account (one whose address is not gmailAddress) and the apps that
-# sitting 1 installed there, never Gmail; -Step end alone ends a sitting 2 that will not go on. A new sitting 2
-# is a call without -Step. Before and after each step the script reads both devices' call state, and ends a call with
-# the end-call key.
+# the advice to follow scripts\eval.ps1's warning and set it up). A partial sitting 2 starts its own credit record
+# with -NewRecord -CreditCeiling <n>. A later call without -NewRecord keeps that ceiling and the earlier costs.
+# The script checks for calls around each step without ending a call.
 # The A71's test PIN is typed only by Unlock-TestPhone (scripts\lib\Session.ps1), which alone reads the key "pin" of
 # corpus\owner\a71-config.json; this script reads the file only through Read-A71Config, which leaves the key out. The
-# script also needs the keys gmailAddress, homePlace, testLocation ("<latitude>,<longitude>") and testStreet;
-# whatsappOwnName may be empty or missing. emulatorGmailAddress is the address of kestrel-api37's Google account, for the
+# script also needs gmailAddress. emulatorGmailAddress is the address of kestrel-api37's Google account, for the
 # e-mail task there, which is skipped without it; when it equals gmailAddress, the account is the owner's own, which the
 # script never signs in or out. It refuses every device but the A71 and kestrel-api37, keeps its results in
 # corpus\owner (which git
@@ -65,6 +62,9 @@ param(
     [switch]$DryRun,
     [switch]$LockHeld,
     [Parameter(Position = 4)][string[]]$Step,
+    [string[]]$Items,
+    [switch]$NewRecord,
+    [ValidateScript({ $_ -gt 0 -and $_ -le 150 })][double]$CreditCeiling = 150,
     # A call of sitting 2 with -Step after a stop at a run whose AI Credits are unknown: each such run of the earlier calls
     # counts as this many AI Credits, which the owner approves, and the ceiling of 150 applies to the sum.
     [Parameter(Position = 5)][ValidateScript({ $_ -gt 0 })][double]$AssumeUnknownCredits = 0,
@@ -82,7 +82,16 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\AutoCheck.ps1"
 . "$PSScriptRoot\lib\AgentChecks.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
-if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $(if ($DryRun) { $EmulatorSerial } else { @($Serial, $EmulatorSerial) }) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
+function Get-SittingDevices {
+    if ($DryRun) { return $EmulatorSerial }
+    $Serial
+    if ($Sitting -ne '1' -or -not $Items -or -not $Step -or @(($Step -split ',') | Where-Object { $_.Trim() -notin 'prepare','owner' }).Count) {
+        $EmulatorSerial
+    }
+}
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial (Get-SittingDevices) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
+$devices = @(Get-SittingDevices)
+$phoneOnly = -not $DryRun -and $devices.Count -eq 1
 Use-KestrelToolchain
 
 $stepNames = @{
@@ -98,20 +107,9 @@ function Get-SessionSteps([string[]]$Step, [string[]]$Names) {
     $chosen
 }
 
-# The owner's answers that the sittings need, from corpus\owner\a71-config.json through Read-A71Config, which leaves out
-# the key "pin": the address of Gmail's account on the A71, the public place that Waze's Home is, the test location of
-# the A71 ("<latitude>,<longitude>", a public place a few kilometres from Home) and the street that Waze shows there; and
-# the name that WhatsApp shows with "(You)", which may be empty or missing, because WhatsApp is skipped (the owner's
-# choice), and is then empty, so that test mode has no WhatsApp name. A missing key, or a test location of another form,
-# throws a message that names only the keys; no value reaches a message.
 function Get-AgentConfig([string]$Path) {
     $config = Read-A71Config -Path $Path
-    $missing = @(foreach ($key in 'gmailAddress', 'homePlace', 'testLocation', 'testStreet') {
-            if (-not $config.PSObject.Properties[$key] -or -not "$($config.$key)".Trim()) { $key }
-        })
-    if ($missing) { throw "corpus\owner\a71-config.json lacks the keys $($missing -join ', '), which the sittings of sub-project 5 need." }
-    if ("$($config.testLocation)" -notmatch '^-?\d{1,2}\.\d+,-?\d{1,3}\.\d+$') { throw 'The key testLocation of corpus\owner\a71-config.json must be "<latitude>,<longitude>", such as "44.8100,20.4600".' }
-    $config | Add-Member -NotePropertyName whatsappOwnName -NotePropertyValue "$($config.whatsappOwnName)".Trim() -Force
+    if (-not "$($config.gmailAddress)".Trim()) { throw 'corpus\owner\a71-config.json lacks gmailAddress.' }
     $config
 }
 
@@ -277,6 +275,11 @@ function Get-RunSummary([object[]]$Runs) {
 }
 
 $Step = @(Get-SessionSteps -Step $Step -Names $stepNames[$Sitting])
+if ($Items -and $Sitting -ne '1') { throw '-Items is for sitting 1.' }
+$Items = if ($Items) { @(Get-SessionSteps -Step $Items -Names @('1','2','3','4','5')) } else { @('1','2','5') }
+if (-not $Items) { throw 'Select at least one sitting item.' }
+if ($NewRecord -and ($Sitting -ne '2' -or -not $Step)) { throw '-NewRecord needs sitting 2 with -Step.' }
+if ($PSBoundParameters.ContainsKey('CreditCeiling') -and -not $NewRecord) { throw 'Set -CreditCeiling only with -NewRecord.' }
 if ($PSBoundParameters.ContainsKey('AssumeUnknownCredits') -and ($Sitting -ne '2' -or -not $Step)) { throw '-AssumeUnknownCredits applies only to a call of sitting 2 with -Step.' }
 if ($DryRun -and $Serial -and $Serial -notlike 'emulator-*') { throw 'A dry run runs only on the emulator kestrel-api37.' }
 if (-not $DryRun -and -not $Serial) { throw 'Give the A71''s serial with -Serial.' }
@@ -284,7 +287,7 @@ if (-not $DryRun -and -not $Serial) { throw 'Give the A71''s serial with -Serial
 if ($DryRun) { $Serial = $EmulatorSerial }
 $owner = Join-Path $PSScriptRoot '..\corpus\owner'
 New-Item -ItemType Directory -Force -Path $owner | Out-Null
-$stamp = Get-Date -Format 'yyyyMMdd-HHmm'
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $resultsFile = Join-Path $owner "agent-sitting$Sitting-$(if ($DryRun) { 'dry-run-' })$stamp.txt"
 $recordFile = Join-Path $owner "a71-agent-record$(if ($DryRun) { '-dry-run' }).json"
 $generated = Join-Path $PSScriptRoot '..\corpus\generated'
@@ -301,7 +304,7 @@ $config = if ($DryRun) {
 if ($pinConfig) { Send-TestPin -ConfigPath $pinConfig -CheckOnly }
 # kestrel-api37's lock (Enter-AvdLock in scripts\lib\Session.ps1), in the main worktree's .superpowers\sdd (Get-LockFolder);
 # a dry run runs inside the controller's lock and never touches it.
-$lockFolder = if ($DryRun) { $null } else { Get-LockFolder }
+$lockFolder = if ($DryRun -or $phoneOnly) { $null } else { Get-LockFolder }
 $lockAvd = (Get-OwnerAvd).Name
 $lockTaken = $false
 # "Stay awake" of each device as it was before the sitting changed it.
@@ -309,11 +312,10 @@ $stayOn = [ordered]@{}
 # Sitting 2: the AI Credits that its runs spent, and its ceiling (Q5), at which the sitting stops; the first names of
 # the test variants (design D30 step 16); and whether Gmail on the A71 shows the address of gmailAddress.
 $credits = 0.0
-$creditCeiling = 150
-$ceilingMessage = 'The runs reached the sitting''s ceiling of 150 AI Credits.'
+$ceilingMessage = 'The runs reached the sitting''s credit ceiling.'
 # The stops that, as the ceiling does, leave only the step end (fix-5c-ceiling-review M1 and M2): a run whose AI Credits
 # are unknown, and a call with -Step whose earlier calls' credits cannot be read, which are never counted as 0.
-$unknownMessage = 'A run''s AI Credits are unknown, because the script did not read its end, so the sitting stops as at its ceiling of 150 AI Credits.'
+$unknownMessage = 'A run''s AI Credits are unknown, so the sitting stops at its credit ceiling.'
 $resultsGoneMessage = 'A results file of an earlier call of this sitting 2, which the record lists, is gone, so the sitting''s AI Credits are unknown and no run starts.'
 $noRecordMessage = 'The record lists no results of an earlier call of this sitting 2, so the sitting''s AI Credits are unknown and no run starts; a new sitting 2 is a call without -Step.'
 # Whether this call has -Step but the record lists no results of an earlier call of sitting 2 (Add-SittingResults).
@@ -536,18 +538,16 @@ function Enable-NotificationAccess([string]$Device) {
     Invoke-Device $Device 'cmd notification allow_listener dev.kestrel/dev.kestrel.datatools.notifications.KestrelNotificationListener' | Out-Null
 }
 
-# The owner's names for test mode's self-chat rules (design D18), through agent-settings; ownerEmails stays empty, so
-# that test mode blocks every e-mail of the agent's (review B3-N2). WhatsApp is skipped (the owner's choice), so an empty
-# whatsappOwnName clears test mode's WhatsApp name, and WhatsApp's own chat is then no self-chat.
-function Set-OwnerNames([string]$Device) {
-    $name = "$($config.whatsappOwnName)".Trim()
-    $answer = ConvertFrom-HookPairs (Invoke-DeviceHook $Device agent-settings @{ WhatsappOwnName = $name })
-    $expected = if ($name) { 'set' } else { 'unset' }
-    if ($answer['whatsappOwnName'] -ne $expected -or $answer['ownerEmails'] -ne '0') { throw "agent-settings did not take the owner's name on $(Get-DeviceName $Device)." }
-}
-
 # Test mode on (design D18; process rule 10), checked through the hook state.
 function Enable-TestMode([string]$Device) {
+    $before = (ConvertFrom-HookPairs (Invoke-DeviceHook $Device state))['testMode']
+    if ($before -eq 'on') { return }
+    if ($before -ne 'off') { throw 'Cannot read test mode.' }
+    Register-Restore "test mode on $(Get-DeviceName $Device)" 'Turn off test mode.' $Device {
+        param($Device)
+        Invoke-DeviceHook $Device test-mode @{ On = 'false' } | Out-Null
+        if ((ConvertFrom-HookPairs (Invoke-DeviceHook $Device state))['testMode'] -ne 'off') { throw 'Test mode was not restored.' }
+    } | Out-Null
     Invoke-DeviceHook $Device test-mode @{ On = 'true' } | Out-Null
     if ((Invoke-DeviceHook $Device state) -notmatch '(^|\s)testMode=on(\s|$)') { throw "Test mode is not on on $(Get-DeviceName $Device)." }
 }
@@ -564,7 +564,7 @@ function Close-LiveSession([string]$Device) {
 # Kestrel. An installed build that does not know the hook agent-live never opened one, so that is no error; any other
 # failure is replaced by the step prepare, which installs the fix and closes the session again after its install.
 function Close-LiveSessionsAtStart {
-    foreach ($device in @($EmulatorSerial, $Serial) | Select-Object -Unique) {
+    foreach ($device in $devices) {
         try {
             Close-LiveSession $device
         } catch {
@@ -609,9 +609,12 @@ function Get-ScreenCount([string]$Device, [hashtable]$With) { [int](ConvertFrom-
 # Installs an app from its Play page on the device: the script opens the page and taps Install (the script's own tap),
 # and waits up to 5 minutes for the package. Returns whether it is installed.
 function Install-FromPlay([string]$Device, [string]$Package) {
-    Invoke-Device $Device "am start -a android.intent.action.VIEW -d market://details?id=$Package" | Out-Null
+    if ($DryRun -or $Device -ne $Serial -or $Package -cnotin (Get-PlayPackages)) { throw 'Not a suite app on the A71.' }
+    Invoke-Device $Device "am start -W -a android.intent.action.VIEW -d market://details?id=$Package -p com.android.vending" | Out-Null
     Start-Sleep -Seconds 5
-    Invoke-ScreenTap $Device 'Install' 20 | Out-Null
+    if (-not (Test-PlayPage $Device $Package)) { throw 'The Play page does not identify the requested app.' }
+    $tap = ConvertFrom-HookPairs (Invoke-DeviceHook $Device screen-tap @{ Package = 'com.android.vending'; Label = 'Install' })
+    if ($tap.tapped -ne 'true') { throw 'Play did not accept Install.' }
     $watch = [Diagnostics.Stopwatch]::StartNew()
     while ($watch.Elapsed.TotalMinutes -lt 5) {
         if (Test-Installed $Device $Package) { return $true }
@@ -620,33 +623,24 @@ function Install-FromPlay([string]$Device, [string]$Package) {
     $false
 }
 
-# The shell as the A71's mock-location app (as scripts\spike-s1.ps1 does), with test providers for gps, network and
-# fused at the test location, and a background job that sends a fresh fix every second (design D30 step 8; Q4). The
-# restore stops the job, removes the providers and puts back the shell's mock-location mode and the location switch.
-function Start-TestLocation([string]$Device) {
-    $mode = 'default'
-    if ("$((Invoke-Device $Device 'appops get com.android.shell android:mock_location') -join "`n")" -match '(?m)MOCK_LOCATION: (\w+)') { $mode = $Matches[1] }
-    $enabled = ((Invoke-Device $Device 'cmd location is-location-enabled') -join '').Trim()
-    $providers = 'gps network fused'
-    $undo = "appops set com.android.shell android:mock_location allow; for p in $providers; do cmd location providers remove-test-provider `$p; done; appops set com.android.shell android:mock_location $mode; cmd location set-location-enabled $enabled"
-    $restore = Register-Restore "the test location on $(Get-DeviceName $Device)" "Run: & '$adb' -s $Device shell '$undo'" @{ Device = $Device; Undo = $undo } {
-        param($Data)
-        if ($script:locationJob) {
-            Stop-Job $script:locationJob
-            Remove-Job $script:locationJob -Force
-            $script:locationJob = $null
-        }
-        Invoke-Device $Data.Device $Data.Undo | Out-Null
-    }
-    Invoke-Device $Device "appops set com.android.shell android:mock_location allow; cmd location set-location-enabled true; for p in $providers; do cmd location providers add-test-provider `$p; cmd location providers set-test-provider-enabled `$p true; done" | Out-Null
-    $fix = Format-TestDeviceCommand -Serial $Device -Command "for p in $providers; do cmd location providers set-test-provider-location `$p --location $($config.testLocation) --accuracy 5; done"
-    $script:locationJob = Start-Job -ScriptBlock {
-        while ($true) {
-            & $using:adb -s $using:Device shell $using:fix 2>&1 | Out-Null
-            Start-Sleep -Seconds 1
-        }
-    }
-    $restore
+function Test-PlayPage([string]$Device, [string]$Package) {
+    $play = 'com.android.vending'
+    $button = ConvertFrom-HookPairs (Invoke-DeviceHook $Device screen-has @{ Package = $play; Label = 'Install' })
+    if ($button.app -cne $play -or $button.count -ne '1') { return $false }
+    $top = Invoke-Device $Device 'dumpsys activity top' | Where-Object { $_ -match '^\s*intent=\{' } | Select-Object -Last 1
+    $top -cmatch " dat=market://details\?id=$([regex]::Escape($Package))(?=[\s}])" -and $top -cmatch ' (pkg|cmp)=com\.android\.vending(?=[\s}/])'
+}
+
+function Close-FirefoxCrashQuestion([string]$Device) {
+    $firefox = 'org.mozilla.firefox'
+    $button = @{ Package = $firefox; Label = "Don't send" }
+    $found = ConvertFrom-HookPairs (Invoke-DeviceHook $Device screen-has $button)
+    if ($found.app -cne $firefox -or $found.count -ne '1') { return }
+    $question = ConvertFrom-HookPairs (Invoke-DeviceHook $Device screen-has @{ Package = $firefox; Contains = 'crash report' })
+    if ($question.app -cne $firefox -or [int]$question.count -lt 1) { return }
+    $tap = ConvertFrom-HookPairs (Invoke-DeviceHook $Device screen-tap $button)
+    if ($tap.tapped -ne 'true') { throw 'Firefox did not dismiss the crash question.' }
+    Add-Result prepare 'Firefox crash dialog dismissed without sending.'
 }
 
 # Whether kestrel-api37's Google account is the owner's own (emulatorGmailAddress equals gmailAddress), which the script
@@ -704,39 +698,14 @@ function Get-TelegramPackage([string]$Device) {
 
 # The apps that the owner's step installs from Play on the A71 when they are missing: Telegram, Waze and Gmail. WhatsApp
 # is skipped on both devices (the owner's choice).
+function Get-PlayPackages {
+    'org.telegram.messenger', 'com.google.android.gm', 'org.mozilla.firefox', 'com.google.android.apps.maps', 'com.google.android.youtube'
+}
+
 function Get-MissingApps([string]$Device) {
-    @(foreach ($package in (Get-TelegramPackage $Device), 'com.waze', 'com.google.android.gm') { if (-not (Test-Installed $Device $package)) { $package } })
-}
-
-# The emulator's location at the test location (adb emu geo fix takes the longitude first), sent only when the
-# emulator's console names kestrel-api37.
-function Set-EmulatorFix([string]$Device) {
-    # Read before the if, because PSScriptAnalyzer takes a 2> in an if's condition for a comparison.
-    $answer = @(& $adb -s $Device emu avd name 2>$null)
-    if (-not (Test-AvdNameAnswer $answer (Get-OwnerAvd).Name)) { throw "$Device is not the emulator kestrel-api37." }
-    $latitude, $longitude = "$($config.testLocation)" -split ','
-    & $adb -s $Device emu geo fix $longitude $latitude | Out-Null
-}
-
-# Whether Waze's Home is set on the device: Waze's deep link to the favourite Home starts a navigation, whose ongoing
-# notification shows within 30 s, only when Home is set and Waze is past its first screens. The device is at the test
-# location meanwhile, and Waze is stopped afterwards, which ends the navigation. Home's place cannot be read; it must be
-# the public place of homePlace.
-function Test-WazeHome([string]$Device) {
-    if (-not (Test-Installed $Device 'com.waze')) { return $false }
-    $restore = $null
-    if ($Device -eq $EmulatorSerial) { Set-EmulatorFix $Device } else { $restore = Start-TestLocation $Device }
-    try {
-        Invoke-Device $Device 'am force-stop com.waze' | Out-Null
-        Invoke-Device $Device "am start -a android.intent.action.VIEW -d 'waze://?favorite=home&navigate=yes' -p com.waze" | Out-Null
-        for ($try = 0; $try -lt 15; $try++) {
-            Start-Sleep -Seconds 2
-            if (Test-WazeNavigating @(Invoke-Device $Device 'dumpsys notification')) { return $true }
-        }
-        $false
-    } finally {
-        Invoke-Device $Device 'am force-stop com.waze' | Out-Null
-        if ($restore) { Complete-Restore $restore }
+    foreach ($package in Get-PlayPackages) {
+        if ($package -eq 'org.telegram.messenger' -and (Test-Installed $Device 'org.telegram.messenger.web')) { continue }
+        if (-not (Test-Installed $Device $package)) { $package }
     }
 }
 
@@ -748,31 +717,19 @@ function Get-DefaultProfileKind([string]$Device) {
     } catch { $null }
 }
 
-# Runs a command on the device and reads its output as UTF-8, as scripts\hook.ps1 does: kotlinx.serialization writes a
-# label with a letter outside ASCII, such as a Serbian name, as UTF-8, and PowerShell would otherwise read adb's output
-# with the console's code page (task-5c-9-review M2).
-function Read-DeviceText([string]$Device, [string]$Command) {
-    $consoleEncoding = [Console]::OutputEncoding
-    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-    try {
-        Invoke-Device $Device $Command
-    } finally {
-        [Console]::OutputEncoding = $consoleEncoding
-    }
+function Read-AgentStructure([string]$Device) {
+    & "$PSScriptRoot\screen.ps1" -Serial $Device -Structure
 }
 
-# Saves the structure that the hook agent-tree recorded on the device (design D28: classes, view IDs, bounds, flags and
-# states, and only safe labels) into corpus\owner\trees, and deletes it on the device.
 function Save-AgentTree([string]$Device, [string]$Name) {
-    $answer = ConvertFrom-HookPairs (Invoke-DeviceHook $Device agent-tree)
-    if ($answer['tree'] -ne 'written') { throw "agent-tree wrote nothing for $Name." }
+    $nodes = @(Read-AgentStructure $Device)
+    if (-not $nodes) { throw "No screen structure for $Name." }
     $folder = Join-Path $owner "trees\$stamp"
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
-    $json = (Read-DeviceText $Device 'run-as dev.kestrel cat cache/agent-tree.json') -join "`n"
-    Invoke-Device $Device 'run-as dev.kestrel rm -f cache/agent-tree.json' | Out-Null
+    $json = ConvertTo-Json -InputObject $nodes -Compress
     $file = Join-Path $folder "$(if ($Device -eq $EmulatorSerial) { 'emulator' } else { 'a71' })-$Name.json"
     [IO.File]::WriteAllText($file, $json, [Text.UTF8Encoding]::new($false))
-    "$Name recorded ($($answer['windows']) windows, $($answer['elements']) elements)"
+    "$Name recorded ($($nodes.Count) elements)"
 }
 
 # Deletes an earlier run's results of the connected tests, so that they never count as this run's.
@@ -796,6 +753,13 @@ function Get-A71 { $Serial }
 # Before sitting 1, without the owner (design D30): both builds, the models with the OCR files, test mode, the owner's
 # names, and what the owner's step needs to know.
 function Invoke-PrepareStep {
+    if (-not $DryRun -and '1' -in $Items -and (Test-Installed $Serial 'org.mozilla.firefox')) {
+        Open-App $Serial 'org.mozilla.firefox'
+        Start-Sleep -Seconds 5
+        Close-FirefoxCrashQuestion $Serial
+        Invoke-Device $Serial 'input keyevent KEYCODE_HOME' | Out-Null
+    }
+    if ($phoneOnly) { return }
     $script:gradleUsed = $true
     foreach ($device in @($EmulatorSerial, (Get-A71)) | Select-Object -Unique) {
         & "$PSScriptRoot\install.ps1" -Serial $device
@@ -816,8 +780,7 @@ function Invoke-PrepareStep {
         & "$PSScriptRoot\push-models.ps1" -Serial $device
         if ($LASTEXITCODE -ne 0) { throw "scripts\push-models.ps1 failed on $(Get-DeviceName $device)." }
         Enable-TestMode $device
-        Set-OwnerNames $device
-        Add-Result prepare "$(Get-DeviceName $device): Kestrel and the fixture app installed, the models with the OCR files copied, test mode on, $(if ("$($config.whatsappOwnName)".Trim()) { 'the owner''s name set' } else { 'no WhatsApp name' })"
+        Add-Result prepare "$(Get-DeviceName $device): Kestrel and the fixture app installed, the models with the OCR files copied, test mode on"
     }
     $a71 = Get-A71
     $accounts = Get-GoogleAccountCount @(Invoke-Device $a71 'dumpsys account')
@@ -833,10 +796,9 @@ function Invoke-PrepareStep {
     Add-Result prepare "kestrel-api37: the Play Store $(if ($play) { 'is there' } else { 'is missing or disabled, so the script installs nothing there from Play' }); $(Get-GoogleAccountCount @(Invoke-Device $EmulatorSerial 'dumpsys account')) Google accounts$(if (Test-EmulatorOwnAccount) { ' (emulatorGmailAddress is the owner''s own address, which the sittings never sign in or out there)' }); Chrome $chrome, Android System WebView $webView"
 }
 
-# A real sitting keeps the A71's touch rule and branch for sitting 2; a dry run sets them on kestrel-api37 only for its
-# own run, so it registers, once, the restore of the rule and branch that the emulator had.
+# The record, not the device setting, carries the result to a later sitting.
 function Register-TouchSourceRestore([string]$Device) {
-    if (-not $DryRun -or $script:touchSourceSaved) { return }
+    if ($script:touchSourceSaved) { return }
     $before = ConvertFrom-HookPairs (Invoke-DeviceHook $Device agent-touch-source)
     $script:touchSourceSaved = $true
     Register-Restore "the touch rule and branch of $(Get-DeviceName $Device)" "Run: scripts\hook.ps1 -Serial $Device agent-touch-source -Rule $($before['rule']) -Branch $($before['branch'])" @{ Device = $Device; Rule = $before['rule']; Branch = $before['branch'] } {
@@ -964,87 +926,27 @@ function Invoke-EmulatorWindowItem([string]$StepName, [scriptblock]$Body) {
         }
     }
 }
-# kestrel-api37's Google account and its apps for the owner's step of sitting 1. The emulator holds the owner's own
-# account (emulatorGmailAddress equals gmailAddress), which the script never signs in or out, so he is asked for nothing
-# there; only for a test account of another address, when the emulator has no Google account, does he sign it in, as
-# before (it then leaves at the end of sitting 2). With an account, and without the owner, the script installs Gmail
-# from Play when it is missing (not Waze, which does not work there), turns Gmail's notifications off and disables the Play Store, so that no mail
-# shows in the shade and Play updates neither Chrome nor WebView, until the end of sitting 2, which puts both back. A
-# dry run changes nothing there.
-function Invoke-EmulatorAccountItem {
-    $record = Read-AgentRecord $recordFile
-    $own = Test-EmulatorOwnAccount
-    $accounts = Get-GoogleAccountCount @(Invoke-Device $EmulatorSerial 'dumpsys account')
-    if ($DryRun) {
-        Add-Result owner "kestrel-api37 has $accounts Google accounts; a dry run signs in, installs and turns off nothing there"
-        return
-    }
-    if ($accounts -lt 1) {
-        if ($own -or -not $record.emulatorPlay) {
-            Add-Result owner 'kestrel-api37 has no Google account, so Waze''s install and the e-mail task there are skipped'
-            return
-        }
-        $item = Invoke-EmulatorWindowItem owner {
-            $answer = Request-OwnerItem 'Item 3, 2 to 5 minutes: in the emulator''s window on this computer, use the mouse: Settings > Passwords and accounts > Add account > Google, and sign in with the test Google account. Then open the Play Store, tap your profile picture, Settings > Network preferences > Auto-update apps, choose "Don''t auto-update apps" and tap Done. Press Enter when that is done (s skips).' 'skip'
-            $signed = $answer -eq 'go' -and (Get-GoogleAccountCount @(Invoke-Device $EmulatorSerial 'dumpsys account')) -ge 1
-            # Recorded at once, so that sitting 2 removes the test account also when the restart or an install below fails.
-            if ($signed) { Set-AgentRecord $recordFile 'emulatorAccount' $true }
-            [pscustomobject]@{ Answer = $answer; Signed = $signed }
-        }
-        if ($item.Answer -ne 'go') { return }
-        if (-not $item.Signed) {
-            Add-Result owner 'kestrel-api37 has no Google account, so Waze and the e-mail task run on the A71 only'
-            return
-        }
-    } else {
-        Add-Result owner "kestrel-api37 already has a Google account$(if ($own) { ', the owner''s own, which the sittings never sign in or out' }), so the owner is not asked"
-    }
-    if (-not $record.emulatorPlay) {
-        Add-Result owner 'kestrel-api37: the Play Store is missing or disabled, so the script installs nothing there'
-        return
-    }
-    # Waze does not work on kestrel-api37 (the owner's choice), so only Gmail is installed there.
-    $installedEmulator = @(foreach ($package in @('com.google.android.gm')) {
-            if (-not (Test-Installed $EmulatorSerial $package) -and (Install-FromPlay $EmulatorSerial $package)) { $package }
-        })
-    Set-AgentRecord $recordFile 'installedEmulator' $installedEmulator
-    $notify = 'android.permission.POST_NOTIFICATIONS'
-    if ((Test-Installed $EmulatorSerial 'com.google.android.gm') -and @(Get-GrantedPermissions -Dump (Invoke-Device $EmulatorSerial 'dumpsys package com.google.android.gm') -Permissions $notify)) {
-        Set-AgentRecord $recordFile 'gmailNotificationsOff' $true
-        Invoke-Device $EmulatorSerial "pm revoke com.google.android.gm $notify" | Out-Null
-        # Without the user-fixed flag, Gmail asks for the permission again when it starts, and Android's dialog covers its
-        # list, where screen-tap and screen-has look (inv-5c-sitting2 item 5); the end of sitting 2 clears the flag again.
-        Invoke-Device $EmulatorSerial "pm set-permission-flags com.google.android.gm $notify user-fixed" | Out-Null
-    }
-    Set-AgentRecord $recordFile 'playDisabled' $true
-    Invoke-Device $EmulatorSerial 'pm disable-user --user 0 com.android.vending' | Out-Null
-    Add-Result owner "kestrel-api37: installed $(if ($installedEmulator) { $installedEmulator -join ', ' } else { 'nothing' }); Gmail's notifications off and the Play Store disabled until the end of sitting 2"
-}
-
-# The owner's step at the start of sitting 1 (design D30 steps 2 to 7, with the owner's decisions of 2026-11-22): the
-# A71 unlocked and awake; then each item only when it is not done yet: the missing apps from Play while he watches,
-# Telegram's sign-in on the A71 (never on kestrel-api37), kestrel-api37's account and apps (Invoke-EmulatorAccountItem),
-# and Waze's Home on the A71 when Waze's deep link to Home starts no navigation (never on kestrel-api37, where Waze does
-# not work); WhatsApp is skipped. The real finger
-# touch always comes, because only a finger can make it.
+# Select before running an item's prerequisites. Items 3 and 4 are outside plan 9C.
 function Invoke-OwnerStep {
     $a71 = Get-A71
     if (-not (Unlock-Device $a71)) { throw 'the A71 is locked, and the sitting could not unlock it' }
-    Invoke-OwnerItem 'Item 1' {
+    if ('1' -in $Items) { Invoke-OwnerItem 'Item 1' {
         $missing = @(Get-MissingApps $a71)
         Set-AgentRecord $recordFile 'missingA71' $missing
         $installed = @()
         if (-not $missing) {
-            Add-Result owner 'the A71 has Telegram, Waze and Gmail, so the owner installs nothing'
-        } elseif ((Request-OwnerItem "Item 1, 0 to 6 minutes: the script now installs $($missing -join ', ') on the A71 from Play with your account; watch the A71, and press Enter to start (s skips)." 'skip') -eq 'go') {
+            Add-Result owner 'All suite apps are installed.'
+        } elseif (-not $DryRun) {
             foreach ($package in $missing) {
-                if (Install-FromPlay $a71 $package) { $installed += $package }
+                if (-not (Install-FromPlay $a71 $package)) { throw 'Play did not finish the install.' }
+                $installed += $package
+                Set-AgentRecord $recordFile 'installedA71' $installed
             }
             Add-Result owner "installed from Play on the A71: $(if ($installed) { $installed -join ', ' } else { 'none' })"
         }
         Set-AgentRecord $recordFile 'installedA71' $installed
-    }
-    Invoke-OwnerItem 'Item 2' {
+    } }
+    if ('2' -in $Items) { Invoke-OwnerItem 'Item 2' {
         if (-not (Test-TelegramDevice $a71 owner 'Telegram''s sign-in')) { return }
         $telegram = Get-TelegramPackage $a71
         if (-not (Test-Installed $a71 $telegram)) {
@@ -1062,24 +964,10 @@ function Invoke-OwnerStep {
             $login = Get-ScreenCount $a71 @{ Package = $telegram; Contains = 'phone number' }
             Add-Result owner "Telegram on the A71: $(if ((Test-TelegramSignedIn $a71) -or ($front -and $login -eq 0)) { 'signed in' } else { 'not signed in' })"
         }
-    }
-    Invoke-OwnerItem 'Item 3' { Invoke-EmulatorAccountItem }
-    Invoke-OwnerItem 'Item 4' {
-        $unset = @(foreach ($device in @($a71, $EmulatorSerial) | Select-Object -Unique) {
-                if (-not (Test-WazeDevice $device owner 'Waze''s Home') -or -not (Test-Installed $device 'com.waze')) { continue }
-                if (Test-WazeHome $device) {
-                    Add-Result owner "Waze's Home on $(Get-DeviceName $device): already set, so the owner is not asked (the script cannot read its place, which must be the public place of homePlace)"
-                } else {
-                    $device
-                }
-            })
-        if (-not $unset) { return }
-        if ((Request-OwnerItem "Item 4, about 2 minutes: open Waze on the A71, pass its first screens, allow the location, and set Home to $($config.homePlace). Press Enter when Waze shows its map (s skips)." 'skip') -eq 'go') {
-            Add-Result owner "Waze's Home set by the owner on the A71"
-            foreach ($device in $unset) { Invoke-Device $device 'am force-stop com.waze' | Out-Null }
-        }
-    }
-    Add-Result owner 'WhatsApp: skipped on both devices (the owner''s choice)'
+    } }
+    if ('3' -in $Items) { Add-Result owner 'Item 3: skipped; the emulator account stays as it is.' }
+    if ('4' -in $Items) { Add-Result owner 'Item 4: skipped; Waze Home is not part of this sitting.' }
+    if ('5' -notin $Items) { return }
     Start-Listening $a71 'quiet'
     $branch = Invoke-FingerCheck $a71
     Add-Result owner "the real finger: $(switch ($branch) { 'A' { 'branch A, the touch watcher saw it' } 'B' { 'branch B, the watcher did not see it, and OwnerSignal cancelled the task' } 'skipped' { 'skipped' } default { 'neither the watcher nor OwnerSignal cancelled the task; branch A kept, a finding for the controller' } })"
@@ -1089,7 +977,7 @@ function Invoke-OwnerStep {
     }
 }
 
-# Design D30 step 8: the runtime permissions, notification access, the Waze check of the A71's test location, and
+# Design D30 step 8: the runtime permissions, notification access and
 # Firefox past its first screens.
 function Invoke-SetupStep {
     $a71 = Get-A71
@@ -1102,35 +990,14 @@ function Invoke-SetupStep {
         Invoke-Device $device 'am force-stop org.mozilla.firefox' | Out-Null
         Add-Result setup "$(Get-DeviceName $device): runtime permissions granted, notification access on, Firefox $(if ($toolbar -gt 0) { 'shows its toolbar' } else { 'shows no toolbar, maybe its first screens; finish them by hand before sitting 2' })"
     }
-    if (-not (Test-WazeDevice $a71 setup 'the test location in Waze')) {
-        Set-AgentRecord $recordFile 'wazeA71' 'skipped'
-        return
-    }
-    if ($DryRun -or -not (Test-Installed $a71 'com.waze')) {
-        Set-AgentRecord $recordFile 'wazeA71' 'skipped'
-        Add-Result setup "the A71's test location: $(if ($DryRun) { 'not checked in a dry run' } else { 'Waze is not installed, so the A71''s Waze runs are skipped' })"
-        return
-    }
-    $restore = Start-TestLocation $a71
-    try {
-        Open-App $a71 'com.waze'
-        Start-Sleep -Seconds 20
-        $shown = Get-ScreenCount $a71 @{ Package = 'com.waze'; Contains = "$($config.testStreet)" }
-    } finally {
-        Invoke-Device $a71 'am force-stop com.waze' | Out-Null
-        Complete-Restore $restore
-    }
-    Set-AgentRecord $recordFile 'wazeA71' $(if ($shown -gt 0) { 'ok' } else { 'skipped' })
-    Add-Result setup "the A71's test location: $(if ($shown -gt 0) { 'Waze shows it' } else { 'Waze does not show it (it may read Play services'' own location), so the A71''s Waze runs are skipped; the controller asks the owner' })"
+    Set-AgentRecord $recordFile 'wazeA71' 'skipped'
 }
 
-# Design D30 step 9: the A71's device tests that may run there (D27), which may delete Kestrel's data there (Q6); then
-# what a run may have deleted is set again.
+# The connected tests protect the owner's store and profile. The sitting checks them again after restoration.
 function Invoke-DeviceTestsStep {
     $script:gradleUsed = $true
     $a71 = Get-A71
     if (-not (Unlock-Device $a71)) { throw 'the A71 is locked, and the sitting could not unlock it' }
-    Add-Result device-tests 'the device tests may delete Kestrel''s profile, memory and routines on the A71 (the owner agreed, Q6)'
     $classes = 'dev.kestrel.app.agent.eyes.OcrDeviceTest', 'dev.kestrel.app.screen.ScreenCaptureTest', 'dev.kestrel.app.screen.OwnActionsTest',
     'dev.kestrel.app.screen.SystemUiFilterTest', 'dev.kestrel.app.agent.AgentLocationTest', 'dev.kestrel.app.agent.NotificationListenerTest'
     $folder = Join-Path $PSScriptRoot '..\app\build\outputs\androidTest-results\connected'
@@ -1139,7 +1006,7 @@ function Invoke-DeviceTestsStep {
     # not have before the sitting.
     Grant-AgentPermissions $a71
     Register-TouchSourceRestore $a71
-    Invoke-Device $a71 'logcat -c' | Out-Null
+    $since = (Invoke-Device $a71 "date '+%m-%d %H:%M:%S.000'") -join ''
     & "$PSScriptRoot\connected-test.ps1" -Serial $a71 ':app:connectedDebugAndroidTest' "-Pandroid.testInstrumentationRunnerArguments.class=$($classes -join ',')"
     $failed = @(Get-UnpassedTests $folder)
     foreach ($class in $classes) {
@@ -1152,8 +1019,7 @@ function Invoke-DeviceTestsStep {
     $probeRan = (Test-ClassPassed $folder 'OwnActionsTest') -or @($failed | Where-Object { $_ -like 'OwnActionsTest#*' })
     $probePassed = $probeRan -and -not $probeFailed
     Clear-TestResults $folder
-    $log = @(Invoke-Device $a71 'logcat -d -s KestrelOcr:I KestrelProbe:I KestrelSystemUi:I')
-    [IO.File]::WriteAllLines((Join-Path $owner "agent-logcat-$(if ($DryRun) { 'dry-run-' })$stamp.txt"), [string[]]$log, [Text.UTF8Encoding]::new($false))
+    $log = @(Invoke-Device $a71 "logcat -d -T '$since' -s KestrelOcr:I KestrelProbe:I KestrelSystemUi:I")
     foreach ($measure in Get-OcrMeasures $log) { Add-Result device-tests "OCR: $measure" }
     $probeLines = @($log | Where-Object { $_ -match 'KestrelProbe' })
     $rule = Get-TouchRuleFromProbe $probeLines $probePassed
@@ -1164,7 +1030,6 @@ function Invoke-DeviceTestsStep {
     $branch = if ($record.touchBranch) { $record.touchBranch } else { 'A' }
     Invoke-DeviceHook $a71 agent-touch-source @{ Rule = $touchRule; Branch = $branch } | Out-Null
     Enable-TestMode $a71
-    Set-OwnerNames $a71
     # The clip microphone ended with Kestrel's process, so Kestrel listens again with the silent one (design D30).
     $listening[$a71] = $null
     Start-Listening $a71 'quiet'
@@ -1172,7 +1037,8 @@ function Invoke-DeviceTestsStep {
     if ($LASTEXITCODE -ne 0) { throw 'scripts\push-models.ps1 failed on the A71.' }
     $copilot = (ConvertFrom-HookPairs (Invoke-DeviceHook $a71 provider-standin))['copilot']
     Set-AgentRecord $recordFile 'copilotA71' ($copilot -ne '0')
-    Add-Result device-tests "the probe's touch rule: $ruleNote; set again: rule $touchRule, branch $branch, test mode, the owner's name, the models; Kestrel's Copilot profile on the A71: $(if ($copilot -ne '0') { 'kept' } else { 'gone, so sitting 2''s owner step signs in again' })"
+    if ($copilot -eq '0') { throw (New-SittingStop 'Copilot profile missing after device tests.') }
+    Add-Result device-tests "the probe's touch rule: $ruleNote; temporary rule $touchRule, branch $branch; Copilot profile kept"
 }
 
 # Turns the hotspot switch of the page in front on or off with an input tap at its bounds (the script's own tap): the
@@ -1342,7 +1208,7 @@ function Open-TelegramSavedMessages([string]$Device, [string]$Package) {
     $null
 }
 
-# Telegram's chat list, its Saved Messages chat (Open-TelegramSavedMessages) and its share picker, through agent-tree.
+# Telegram's chat list, its Saved Messages chat (Open-TelegramSavedMessages) and its share picker, through screen.ps1.
 # Telegram starts in a new task, and the record's telegramSelfChat says whether Saved Messages was recorded, from which
 # the controller pins Telegram's self-chat rule (task-5c-9-review M1). Returns the lines for the results.
 function Invoke-TelegramRecording([string]$Device) {
@@ -1438,7 +1304,7 @@ function Invoke-GmailCompose([string]$Device, [scriptblock]$Inside, [switch]$Own
 
 # Design D30 step 11: the structure of Telegram's self-chat, chat list and picker on the A71 (never an ordinary chat; not
 # on kestrel-api37, whose Telegram is not signed in, and WhatsApp on neither device: the owner's choices), Gmail's
-# compose screen, and SystemUI's shade and a heads-up notification, recorded through agent-tree into corpus\owner\trees.
+# compose screen, and SystemUI's shade and a heads-up notification, recorded through screen.ps1 into corpus\owner\trees.
 function Invoke-RecordingsStep {
     $a71 = Get-A71
     if (-not (Unlock-Device $a71)) { throw 'the A71 is locked, and the sitting could not unlock it' }
@@ -1695,14 +1561,20 @@ function Invoke-TaskRuns([string]$StepName, [string]$Device, [string]$Task, [int
 # (fix-5c-ceiling-review M1).
 function Add-SittingResults {
     $file = Split-Path -Leaf $resultsFile
-    if (-not $Step) {
+    if (-not $Step -or $NewRecord) {
         $script:sittingRecordMissing = $false
         $script:credits = 0.0
+        Set-AgentRecord $recordFile 'sitting2CreditCeiling' $CreditCeiling
         Set-AgentRecord $recordFile 'sitting2Credits' $script:credits
         Set-AgentRecord $recordFile 'sitting2Results' @($file)
         return
     }
-    $earlier = @((Read-AgentRecord $recordFile).sitting2Results | Where-Object { $_ })
+    $saved = Read-AgentRecord $recordFile
+    if ($null -ne $saved.sitting2CreditCeiling) {
+        $script:CreditCeiling = [double]$saved.sitting2CreditCeiling
+        if (-not ($script:CreditCeiling -gt 0 -and $script:CreditCeiling -le 150)) { throw 'Invalid saved credit ceiling.' }
+    }
+    $earlier = @($saved.sitting2Results | Where-Object { $_ })
     if (-not $earlier) {
         $script:sittingRecordMissing = $true
         return
@@ -1897,59 +1769,6 @@ function Revoke-ScreenshotApprovals([string]$Device, [int]$Before) {
     [int]$answer['approvals'] -le $Before
 }
 
-# The restores of sitting 2's end on kestrel-api37 (design D30 step 23, with the owner's decisions of 2026-11-22): the
-# Play Store enabled again, Gmail's notifications turned on again, the apps that sitting 1 installed there uninstalled
-# (never Gmail), and a test Google account that sitting 1 signed in removed, but never the owner's own account
-# (emulatorGmailAddress equals gmailAddress) and never Kestrel's Copilot profile, which stay on the emulator. Only the
-# step end registers them, so that a stop before it (q, Ctrl+C, an error) keeps them for a resume (fix-5c-scripts-review
-# M1); the session's last line then says so. A dry run removes no account and no app. The account's restore is
-# registered last, so that it runs first, before the Play Store's, and after the accessibility settings', which
-# screen-tap needs.
-function Register-SittingEndRestores {
-    $record = Read-AgentRecord $recordFile
-    if ($record.playDisabled) {
-        Register-Restore 'the Play Store on kestrel-api37' "Run: & '$adb' -s $EmulatorSerial shell pm enable com.android.vending" $EmulatorSerial {
-            param($Device)
-            Invoke-Device $Device 'pm enable com.android.vending' | Out-Null
-            Set-AgentRecord $recordFile 'playDisabled' $false
-        } | Out-Null
-    }
-    if ($record.gmailNotificationsOff) {
-        Register-Restore 'Gmail''s notifications on kestrel-api37' "Run: & '$adb' -s $EmulatorSerial shell pm clear-permission-flags com.google.android.gm android.permission.POST_NOTIFICATIONS user-fixed; then: & '$adb' -s $EmulatorSerial shell pm grant com.google.android.gm android.permission.POST_NOTIFICATIONS" $EmulatorSerial {
-            param($Device)
-            Invoke-Device $Device 'pm clear-permission-flags com.google.android.gm android.permission.POST_NOTIFICATIONS user-fixed' | Out-Null
-            Invoke-Device $Device 'pm grant com.google.android.gm android.permission.POST_NOTIFICATIONS' | Out-Null
-            Set-AgentRecord $recordFile 'gmailNotificationsOff' $false
-        } | Out-Null
-    }
-    if ($DryRun) { return }
-    $apps = @($record.installedEmulator | Where-Object { $_ -and $_ -ne 'com.google.android.gm' })
-    if ($apps) {
-        Register-Restore 'the apps that sitting 1 installed on kestrel-api37' "Run: & '$adb' -s $EmulatorSerial uninstall $($apps -join ', then the same with ')" $apps {
-            param($Apps)
-            foreach ($package in $Apps) {
-                if (Test-Installed $EmulatorSerial $package) { Invoke-Device $EmulatorSerial "pm uninstall $package" | Out-Null }
-            }
-            Set-AgentRecord $recordFile 'installedEmulator' @()
-            Add-Result end "the apps that sitting 1 installed on kestrel-api37 are uninstalled: $($Apps -join ', ')"
-        } | Out-Null
-    }
-    if ($record.emulatorAccount -and -not (Test-EmulatorOwnAccount)) {
-        Register-Restore 'the test Google account on kestrel-api37' 'On kestrel-api37, the emulator''s window: Settings > Passwords and accounts > the test account > Remove account.' $EmulatorSerial {
-            param($Device)
-            $address = if ($config.PSObject.Properties['emulatorGmailAddress']) { "$($config.emulatorGmailAddress)" } else { '' }
-            Invoke-Device $Device 'am start -a android.settings.SYNC_SETTINGS' | Out-Null
-            Start-Sleep -Seconds 3
-            if ($address -and (Invoke-ScreenTap $Device $address) -and (Invoke-ScreenTap $Device 'Remove account') -and (Invoke-ScreenTap $Device 'Remove account')) { Start-Sleep -Seconds 5 }
-            $left = Get-GoogleAccountCount @(Invoke-Device $Device 'dumpsys account')
-            Add-Result end "kestrel-api37 has $left Google accounts"
-            if ($left -gt 0) { throw "$left Google accounts are left" }
-            # The emulator's e-mail runs need the account, so a later call no longer runs them.
-            Set-AgentRecord $recordFile 'emulatorAccount' $false
-        } | Out-Null
-    }
-}
-
 # Design D30 step 14, with the owner's decisions of 2026-11-22: the owner signs Kestrel in to Copilot only on a device
 # whose default profile is not a Copilot profile, so that he is asked nothing when both devices have one; kestrel-api37
 # keeps its profile after the sitting. The comparison's model is checked here, and asked about only when the owner is
@@ -2045,7 +1864,6 @@ function Invoke-PrepareStep2 {
         Invoke-Device $device 'am start -n dev.kestrel/.app.MainActivity' | Out-Null
         Start-Sleep -Seconds 3
         Enable-TestMode $device
-        Set-OwnerNames $device
         Grant-AgentPermissions $device
         Enable-NotificationAccess $device
         Start-Listening $device 'quiet'
@@ -2092,12 +1910,7 @@ function Invoke-A71RunsStep {
     }
     if ($gmailChecked -or $DryRun) { Invoke-TaskRuns a71-runs $a71 'read-email' | Out-Null } else { Add-Result a71-runs 'read-email: skipped, because Gmail on the A71 does not show the address of gmailAddress' }
     if ($record.hotspot -eq 'ok' -or $DryRun) { Invoke-TaskRuns a71-runs $a71 'hotspot' | Out-Null } else { Add-Result a71-runs 'hotspot: skipped, a limit of the device (sitting 1''s probe)' }
-    if (-not (Test-WazeDevice $a71 a71-runs 'waze-home')) {
-        Write-Verbose 'Waze does not run on kestrel-api37.'
-    } elseif ($record.wazeA71 -eq 'ok') {
-        # :tools:eval's waze-home sets the A71's test location itself (design D4 of sub-project 6).
-        Invoke-TaskRuns a71-runs $a71 'waze-home' | Out-Null
-    } else {
+    if (Test-WazeDevice $a71 a71-runs 'waze-home') {
         Add-Result a71-runs 'waze-home: skipped, because Waze did not show the test location in sitting 1'
     }
     Invoke-TaskRuns a71-runs $a71 'firefox-wiki' | Out-Null
@@ -2141,12 +1954,27 @@ function Invoke-CompareStep {
 # Design D30 step 20: look_closer live on the OCR fixture of both devices, the screenshot question answered "yes" once
 # and "always for this app" once, and the fixture's approvals revoked again.
 function Invoke-LookCloserStep {
+    Assert-CreditsLeft
     foreach ($device in @($EmulatorSerial, (Get-A71)) | Select-Object -Unique) {
         $name = Get-DeviceName $device
         if (-not (Unlock-Device $device)) { throw "$name is locked, and the sitting could not unlock it" }
         Invoke-Device $device 'am start -n dev.kestrel/.app.MainActivity' | Out-Null
         Start-Sleep -Seconds 2
         $approvals = [int](ConvertFrom-HookPairs (Invoke-DeviceHook $device agent-approvals))['approvals']
+        if (-not $DryRun) {
+            $state = ConvertFrom-HookPairs (Invoke-DeviceHook $device state)
+            if ($state.contextAnswer -ne 'yes') { throw 'The installed build cannot verify evaluation context.' }
+            if ($state.testMode -ne 'on') { Enable-TestMode $device }
+            Start-Listening $device 'quiet'
+            if ((Invoke-DeviceHook $device agent-live @{ On = 'true' }) -notmatch '(^|\s)live=on(\s|$)') { throw 'No live session.' }
+            $opened = ConvertFrom-HookPairs (Invoke-DeviceHook $device customization-eval @{ Do = 'open'; Fixture = 'none' })
+            if ($opened.session -cnotmatch '^[a-z0-9]{16,32}$') { throw 'No evaluation session.' }
+            Register-Restore "the look-closer evaluation on $name" 'Close the evaluation.' @{ Device = $device; Session = $opened.session } {
+                param($Data)
+                Invoke-DeviceHook $Data.Device customization-eval @{ Do = 'close'; Session = $Data.Session } | Out-Null
+            } | Out-Null
+            if ($opened.fixture -ne 'none' -or $opened.approved -ne '0') { throw 'Unexpected evaluation fixture.' }
+        }
         $restore = Register-Restore "the screenshot approvals on $name" "Kestrel's settings > Safety > Screenshot approvals: tap Revoke on the row of Kestrel's test fixtures." @{ Device = $device; Before = $approvals } {
             param($Data)
             if (-not (Revoke-ScreenshotApprovals $Data.Device $Data.Before)) { throw 'an approval is left' }
@@ -2161,6 +1989,7 @@ function Invoke-LookCloserStep {
                 Install-AgentScriptOn $device 'look-closer.json' @(@{ tool = 'look_closer'; arguments = @{ reason = 'The dry run looks closer.' } }, @{ tool = 'fail'; arguments = @{ reason = 'The dry run ends here.' } })
             } else {
                 $with.Live = $true
+                $with.Session = $opened.session
             }
             Invoke-DeviceHook $device voice $with | Out-Null
             $end = $null
@@ -2182,6 +2011,7 @@ function Invoke-LookCloserStep {
             Add-Result look-closer "${name}, the answer $(($answer -replace '^text:', '')): $result; the screenshot question came $($end.Asked) times, another app's free question $($end.Other) times (answered no); ""Details shown"" shows $paid times ($(if ($end.Result -and $end.Result['end'] -eq 'FINISHED' -and $paid -eq 1) { 'pass' } else { 'fail' })); spent=$(if ($unknown) { 'unknown' } else { Format-Number $spent 2 })"
             if ($DryRun) { Invoke-DeviceHook $device agent-script @{ Clear = $true } | Out-Null }
             if ($unknown) { throw $unknownMessage }
+            if (-not $DryRun -and $read[0]['context'] -ne 'evaluation') { throw (New-SittingStop 'The command did not prove its evaluation context.') }
             if ($script:credits -ge $creditCeiling) { throw $ceilingMessage }
         }
         Complete-Restore $restore
@@ -2250,7 +2080,6 @@ function Invoke-CacheStep {
 function Invoke-EndStep2 {
     $record = Read-AgentRecord $recordFile
     $script:endReached = $true
-    Register-SittingEndRestores
     $reversed = @($pending)
     [array]::Reverse($reversed)
     Invoke-Restore $reversed
@@ -2264,7 +2093,7 @@ $plans = @{
     '1' = @(
         @{ Name = 'prepare'; Minutes = 20; Title = 'the builds, the models, test mode and the owner''s names on both devices, and what the owner''s step needs'; Run = 'Invoke-PrepareStep' }
         @{ Name = 'owner'; Minutes = 20; Title = 'the owner''s step: of the installs, Telegram''s sign-in, the emulator''s account and Waze''s Home what is not done yet, and one real touch'; Run = 'Invoke-OwnerStep' }
-        @{ Name = 'setup'; Minutes = 20; Title = 'the permissions, notification access, the A71''s test location in Waze and Firefox'; Run = 'Invoke-SetupStep' }
+        @{ Name = 'setup'; Minutes = 20; Title = 'the permissions, notification access and Firefox'; Run = 'Invoke-SetupStep' }
         @{ Name = 'device-tests'; Minutes = 25; Title = 'the A71''s device tests, then what they may have deleted set again'; Run = 'Invoke-DeviceTestsStep' }
         @{ Name = 'hotspot'; Minutes = 5; Title = 'the hotspot probe on the A71'; Run = 'Invoke-HotspotStep' }
         @{ Name = 'recordings'; Minutes = 20; Title = 'the structure of the self-chats, the pickers, Gmail''s compose screen and SystemUI'; Run = 'Invoke-RecordingsStep' }
@@ -2285,11 +2114,10 @@ $plans = @{
 }
 
 # Whether a call shows on either device before or after a step (design D27 and D30: Oracle's mCallState, from 'dumpsys
-# telephony.registry'; final-5c-review-b M5). A call is ended at once with the end-call key (Stop-DeviceCall), never
-# answered or confirmed (process rule 10), and fails the step with a line of its own. Returns whether a call showed.
+# telephony.registry'). A call blocks the step without any interaction with the call.
 function Test-StepCalls([string]$StepName, [string]$When) {
     $found = $false
-    foreach ($device in @($EmulatorSerial, $Serial) | Select-Object -Unique) {
+    foreach ($device in $devices) {
         $registry = try { @(Invoke-Device $device 'dumpsys telephony.registry') } catch { $null }
         if ($null -eq $registry) {
             Add-Result $StepName "the call state of $(Get-DeviceName $device) could not be read $When the step"
@@ -2297,8 +2125,7 @@ function Test-StepCalls([string]$StepName, [string]$When) {
         }
         if (-not (Test-CallActive -Registry $registry)) { continue }
         $found = $true
-        $ended = Stop-DeviceCall -Serial $device
-        Add-Result $StepName "failed: a call showed on $(Get-DeviceName $device) $When the step; $(if ($ended) { 'the script ended it with the end-call key' } else { 'it is still active; end it on the phone app''s screen' })"
+        Add-Result $StepName "failed: a call showed on $(Get-DeviceName $device) $When the step; the script left it alone"
     }
     $found
 }
@@ -2337,10 +2164,11 @@ $completed = $false
 $stopped = $false
 # Whether this call reached sitting 2's step end, which puts back the emulator's Play Store (Invoke-EndStep2).
 $endReached = $false
+$ownerStates = @{}
 try {
     # The emulator's lock first, before any command reaches a device (process rule 9); a dry run runs inside the
     # controller's lock and never touches it.
-    if (-not $DryRun) {
+    if (-not $DryRun -and -not $phoneOnly) {
         if ($LockHeld) {
             if (-not (Test-AvdLockHeld -AvdName $lockAvd -Folder $lockFolder)) { throw "-LockHeld says that the controller holds the emulator's lock, but neither $(Format-AvdLockNames $lockAvd) exists." }
         } else {
@@ -2353,24 +2181,25 @@ try {
             $lockTaken = $true
         }
     }
-    foreach ($device in @($EmulatorSerial, $Serial) | Select-Object -Unique) {
+    foreach ($device in $devices) {
         # Refuses every device but the A71 and kestrel-api37; the daily phone would need -AllowDailyPhone, which this
         # script never passes.
         Assert-TestDevice -Serial $device
+        $ownerStates[$device] = Get-SessionOwnerState $device
     }
-    if (-not (Test-OwnerAvdDevice -Serial $EmulatorSerial)) { throw "$EmulatorSerial is not kestrel-api37." }
+    if (-not $phoneOnly -and -not (Test-OwnerAvdDevice -Serial $EmulatorSerial)) { throw "$EmulatorSerial is not kestrel-api37." }
     if (-not $DryRun -and -not $KestrelTestDevices[$Serial].A71) { throw "$Serial is not the Galaxy A71." }
     Add-Result session "sitting $Sitting started$(if ($DryRun) { ' as a dry run on kestrel-api37' })$(if ($Sitting -eq '2') { "; the comparison's model is $CompareModel" })"
     if ($Sitting -eq '2') {
         Add-SittingResults
         Add-AssumedCreditsResult
     }
-    foreach ($device in @($EmulatorSerial, $Serial) | Select-Object -Unique) {
+    foreach ($device in $devices) {
         Enable-StayAwake $device
         Enable-KestrelService $device
-        Register-ListeningRestore $device
+        if (-not $phoneOnly -or '5' -in $Items) { Register-ListeningRestore $device }
     }
-    if (-not (Unlock-Device $Serial)) { Add-Result session 'the A71 stays locked' }
+    if (-not (Unlock-Device $Serial)) { throw 'The device stays locked. No more unlock attempts.' }
     Close-LiveSessionsAtStart
     Invoke-SittingSteps $plans[$Sitting]
     $completed = $true
@@ -2403,13 +2232,17 @@ try {
             if (-not $DryRun) {
                 try { Invoke-Device $Serial 'input keyevent KEYCODE_SLEEP' | Out-Null } catch { Write-Warning "Could not lock $Serial. Press its power button." }
             }
-            if ($lockTaken) { Exit-AvdLock -AvdName $lockAvd -Folder $lockFolder }
+            try {
+                foreach ($device in $ownerStates.Keys) { Assert-SessionOwnerState $device $ownerStates[$device] }
+            } finally {
+                if ($lockTaken) { Exit-AvdLock -AvdName $lockAvd -Folder $lockFolder }
+            }
             foreach ($restore in $pending) { Write-Warning "Could not put back $($restore.What) ($($restore.Reason)). $($restore.ByHand)" }
         }
     }
     if (-not ($completed -or $stopped)) { Add-SessionResult -Path $resultsFile -Step session -Text 'stopped, as by Ctrl+C' }
     if ($Sitting -eq '2' -and -not $endReached) {
-        $kept = 'kestrel-api37 always keeps the owner''s own Google account and Kestrel''s Copilot profile; its disabled Play Store, Gmail''s notifications off, and a test account and apps of sitting 1 stay until a call of sitting 2 that runs the step end: to go on, call with -Step and the steps that remain, prepare first; to end sitting 2 without more runs, call with -Step end'
+        $kept = 'The sitting keeps its credit record. To resume, use -Step without -NewRecord.'
         Add-SessionResult -Path $resultsFile -Step session -Text $kept
         Write-Host "$kept."
     }
@@ -2420,4 +2253,4 @@ try {
         exit 1
     }
 }
-if ($stopped) { exit 1 }
+if ($stopped -or $pending.Count) { exit 1 }

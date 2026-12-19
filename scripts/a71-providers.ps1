@@ -469,6 +469,13 @@ function Complete-SignIn([string]$StepName, [string]$Device, [switch]$CustomTab)
 }
 
 function Invoke-A71SignInStep {
+    if (-not $DryRun) {
+        $current = Get-StandIn $Serial
+        if ($current['profile'] -eq 'copilot' -and $current['credential'] -eq 'present') {
+            Add-Result a71-signin 'The default Copilot profile already has its credential.'
+            return
+        }
+    }
     if ((Request-OwnerItem 'Your one item, about 3 minutes: the Copilot sign-in on the A71, which the script unlocks itself. When you press Enter, the script taps through Kestrel''s page to its sign-in and taps "Copy" and "Open the page": Chrome opens github.com/login/device inside Kestrel. Sign in to GitHub if it asks, touch and hold the code field, tap "Paste", and tap Continue and Authorize. A few seconds after GitHub accepts, Kestrel''s page should come back by itself and show "Checking' + [char]0x2026 + '" and the lists of models. If Chrome offers to save your password, answer it yourself; the script never taps Chrome''s buttons. Do not tap Chrome''s X. You have 10 minutes from when Chrome opens: if Kestrel''s page has not come back by then, the script brings it back. The script saves the profile itself. Afterwards the live cases spend about 4 to 8 of your GitHub AI Credits, about half of them with the Copilot profile that kestrel-api37 keeps. Press Enter to start, or s to skip.' 'go') -eq 'skip') {
         Add-Result a71-signin 'skipped, because it needs the owner''s GitHub account'
         return
@@ -574,7 +581,8 @@ function Invoke-A71RestartStep {
         return
     }
     $before = Get-KestrelPid $Serial
-    Invoke-SettingsCommand -Serial $Serial -Command 'am crash dev.kestrel' | Out-Null
+    Enable-KestrelService $Serial
+    Invoke-SettingsCommand -Serial $Serial -Command 'cmd activity stop-app dev.kestrel' | Out-Null
     Start-Sleep -Seconds 3
     Open-Providers $Serial
     Start-Sleep -Seconds 3
@@ -583,7 +591,7 @@ function Invoke-A71RestartStep {
         Add-Result a71-restart 'failed: Kestrel''s process did not end and start again'
         return
     }
-    Add-Result a71-restart 'Kestrel''s process ended with am crash and started again with another process ID'
+    Add-Result a71-restart 'Kestrel restarted after Task Manager Stop with another process ID'
     # As in the other live steps, Claude Haiku 5.5 stands in when the subscription does not offer GPT-6 Luna.
     $first = @(Invoke-Live a71-restart $Serial 'text' 'GPT-6 Luna')
     if ($first.Count -gt 0 -and $first[0].Answer['error'] -eq 'the-subscription-does-not-offer-this-model') {
@@ -616,6 +624,7 @@ $plan = @(
 $completed = $false
 $stopped = $false
 $ownerBefore = $null
+$phoneBefore = $null
 $ownerChanged = $false
 try {
     # The emulator's lock first, before any command reaches a device: other work shares the emulator, so the real session
@@ -645,6 +654,7 @@ try {
     Add-Result session "started$(if ($how) { " $how" })"
     # kestrel-api37's Google accounts and Kestrel's profiles there, which the session only reads, and compares at its end.
     $ownerBefore = Get-OwnerDataState -Serial $EmulatorSerial
+    if (-not $DryRun -and 'a71-signin' -notin $Step) { $phoneBefore = Get-SessionOwnerState $Serial }
     Add-Result session (Format-OwnerDataState $ownerBefore 'kestrel-api37')
     foreach ($device in @($EmulatorSerial, $Serial) | Select-Object -Unique) { Enable-StayAwake $device }
     foreach ($entry in $plan) {
@@ -690,6 +700,7 @@ try {
         try { Invoke-SettingsCommand -Serial $Serial -Command 'input keyevent KEYCODE_SLEEP' | Out-Null } catch { Write-Warning "Could not lock $Serial. Press its power button." }
     }
     if ($lockTaken) { Exit-AvdLock -AvdName $lockAvd -Folder $lockFolder }
+    if ($phoneBefore) { Assert-SessionOwnerState $Serial $phoneBefore }
     if (-not ($completed -or $stopped)) { Add-SessionResult -Path $resultsFile -Step session -Text 'stopped, as by Ctrl+C' }
     if ($gradleUsed) { & "$PSScriptRoot\gradle.ps1" --stop | Out-Null }
     if (Test-Path -LiteralPath $resultsFile) { Write-Host "The results are in $((Resolve-Path -LiteralPath $resultsFile).Path)." }

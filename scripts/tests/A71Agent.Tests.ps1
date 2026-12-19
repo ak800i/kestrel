@@ -21,17 +21,18 @@ BeforeAll {
         'Get-SittingRuns')
     # The step helpers of the fix round before the sittings, and the helpers that they call, which the tests mock.
     $helpers += @('Get-DeviceName', 'Register-Restore', 'Complete-Restore', 'Invoke-Device', 'Invoke-DeviceHook', 'Invoke-ScreenTap', 'Get-ScreenCount',
-        'Open-App', 'Unlock-Device', 'Set-HotspotSwitch', 'Wait-Validated', 'Add-Result', 'Test-Installed', 'Save-AgentTree', 'Read-DeviceText',
+        'Open-App', 'Unlock-Device', 'Set-HotspotSwitch', 'Wait-Validated', 'Add-Result', 'Test-Installed', 'Save-AgentTree', 'Read-AgentStructure',
         'Format-Failure', 'Invoke-TelegramRecording', 'Get-GmailDraftCount', 'Invoke-GmailCompose', 'Restore-Hotspot', 'Register-HotspotRestore',
         'Enable-WifiSharing', 'Register-WifiSharingRestore', 'Invoke-TaskRuns', 'Invoke-EvalTool', 'Invoke-Eval', 'Wait-LiveTask', 'Get-SittingResultFiles', 'Add-SittingResults',
-        'Get-VoiceState', 'Register-ListeningRestore', 'Register-SittingEndRestores', 'Test-GmailAccount', 'Test-StepCalls', 'Get-StandInText',
+        'Get-VoiceState', 'Register-ListeningRestore', 'Test-GmailAccount', 'Test-StepCalls', 'Get-StandInText',
         'Get-SpentCredits', 'Assert-CreditsLeft', 'Invoke-LookCloserStep', 'Get-A71', 'Invoke-SittingSteps', 'Invoke-EndStep2', 'Invoke-Restore',
         'Get-UnknownCreditCount', 'Test-SittingCreditsUnknown', 'Get-UnknownRunCount', 'Get-AssumedUnknownCount', 'Add-AssumedCreditsResult')
     # The injection step, which runs the fixtures that :tools:eval's catalogue names (fix-7g-coldboot-sync).
     $helpers += @('Invoke-EvalList', 'Get-EvalTaskNames', 'Invoke-InjectionStep')
     # The owner's decisions for the sittings (fix-5c-owner), and the helpers that their steps call, which the tests mock.
     $helpers += @('Test-WazeDevice', 'Invoke-SetupStep', 'Invoke-A71RunsStep', 'Grant-AgentPermissions', 'Enable-NotificationAccess', 'Test-EmulatorOwnAccount', 'Test-TelegramDevice', 'Test-TelegramSignedIn', 'Get-MissingApps', 'Test-WazeNavigating',
-        'Test-WazeHome', 'Set-EmulatorFix', 'Start-TestLocation', 'Invoke-EmulatorAccountItem', 'Invoke-OwnerItem', 'Invoke-OwnerStep', 'Set-OwnerNames',
+        'Invoke-OwnerItem', 'Invoke-OwnerStep',
+        'Register-TouchSourceRestore', 'Close-FirefoxCrashQuestion', 'Test-PlayPage', 'Get-PlayPackages',
         'Request-OwnerItem', 'Install-FromPlay', 'Start-Listening', 'Invoke-FingerCheck', 'Invoke-OwnerStep2', 'Get-DefaultProfileKind', 'Test-CompareModel',
         'Invoke-RecordingsStep', 'Invoke-EmulatorTasks', 'Invoke-EmulatorRunsStep', 'Invoke-CompareStep')
     # The Telegram build that a device has, and the reset of the live sessions at the start of a sitting (fix-5c-telegram).
@@ -78,14 +79,7 @@ Describe 'The helpers of the sittings of sub-project 5' {
         $fake.testStreet = ''
         [IO.File]::WriteAllText($path, ($fake | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
         $message = try { Get-AgentConfig $path; '' } catch { $_.Exception.Message }
-        $message | Should -BeExactly 'corpus\owner\a71-config.json lacks the keys gmailAddress, testStreet, which the sittings of sub-project 5 need.'
-
-        $fake.gmailAddress = 'pera.test@example.com'
-        $fake.testStreet = 'Knez Mihailova'
-        $fake.testLocation = 'Belgrade'
-        [IO.File]::WriteAllText($path, ($fake | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-        $message = try { Get-AgentConfig $path; '' } catch { $_.Exception.Message }
-        $message | Should -Match 'testLocation'
+        $message | Should -BeExactly 'corpus\owner\a71-config.json lacks gmailAddress.'
         $message | Should -Not -Match '97531|Belgrade'
     }
 
@@ -360,24 +354,12 @@ Describe 'The steps of the sittings on the owner''s A71 (the fix round before th
         Should -Invoke Invoke-ScreenTap -Times 0 -Exactly -ParameterFilter { $Label -ne 'Saved Messages' }
     }
 
-    It 'reads a recorded tree from the device as UTF-8 (task-5c-9-review M2)' {
-        $pages = [System.Collections.Generic.List[int]]::new()
-        $before = [Console]::OutputEncoding
-        Mock Invoke-DeviceHook { 'tree=written windows=1 elements=2' } -ParameterFilter { $Command -eq 'agent-tree' }
-        Mock Invoke-Device { $pages.Add([Console]::OutputEncoding.CodePage); '{"label":"x"}' } -ParameterFilter { $Command -like '*cat cache/agent-tree.json' }
-        Mock Invoke-Device { } -ParameterFilter { $Command -like '*rm -f cache/agent-tree.json' }
-
-        # A console whose code page is not UTF-8, as this computer's OEM code page is.
-        [Console]::OutputEncoding = [Text.Encoding]::ASCII
-        try {
-            Save-AgentTree $A71 'gmail-compose' | Should -Be 'gmail-compose recorded (1 windows, 2 elements)'
-            [Console]::OutputEncoding.CodePage | Should -Be 20127
-        } finally {
-            [Console]::OutputEncoding = $before
-        }
-
-        @($pages) | Should -Be @(65001)
-        Get-Content -LiteralPath (Join-Path $TestDrive "trees\$stamp\a71-gmail-compose.json") -Raw | Should -Be '{"label":"x"}'
+    It 'records only the structure that screen.ps1 returns without a file on the device' {
+        Mock Invoke-DeviceHook { throw 'no device file' }
+        Mock Read-AgentStructure { [pscustomobject]@{ Parent = -1; Clickable = $false } }
+        Save-AgentTree $A71 'gmail-compose' | Should -Be 'gmail-compose recorded (1 elements)'
+        (Get-Content -LiteralPath (Join-Path $TestDrive "trees\$stamp\a71-gmail-compose.json") -Raw | ConvertFrom-Json).Parent | Should -Be -1
+        Should -Invoke Invoke-DeviceHook -Times 0
     }
 
     It 'counts Gmail''s drafts in its Drafts folder, and gives no count when the folder does not show or is too full (task-5c-9-review M3)' {
@@ -483,7 +465,7 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         [IO.File]::WriteAllText($resultsFile, '')
         $credits = 0.0
         $script:credits = 0.0
-        $creditCeiling = 150
+        $script:creditCeiling = 150
         $ceilingMessage = 'The runs reached the sitting''s ceiling of 150 AI Credits.'
         $unknownMessage = 'A run''s AI Credits are unknown, because the script did not read its end, so the sitting stops as at its ceiling of 150 AI Credits.'
         $resultsGoneMessage = 'A results file of an earlier call of this sitting 2, which the record lists, is gone, so the sitting''s AI Credits are unknown and no run starts.'
@@ -643,6 +625,57 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         Should -Invoke Invoke-EvalTool -Times 1 -Exactly
     }
 
+    It 'starts an explicit partial look-closer record and stops at its saved ceiling on resume' {
+        $Step = @('look-closer')
+        $NewRecord = $true
+        $script:creditCeiling = 2
+        Add-SittingResults
+        Assert-CreditsLeft
+        [IO.File]::AppendAllText($resultsFile, "start`tlook-closer`tresult; spent=2`n")
+        $NewRecord = $false
+        $resultsFile = Join-Path $TestDrive 'second-call.txt'
+        $script:creditCeiling = 150
+        Add-SittingResults
+        (Read-AgentRecord $recordFile).sitting2CreditCeiling | Should -Be 2
+        { Assert-CreditsLeft } | Should -Throw '*ceiling*'
+        (Read-AgentRecord $recordFile).sitting2Credits | Should -Be 2
+    }
+
+    It 'does not let a partial call raise the recorded ceiling' {
+        $Step = @('look-closer')
+        Set-AgentRecord $recordFile 'sitting2Results' @('first.txt')
+        Set-AgentRecord $recordFile 'sitting2CreditCeiling' 5
+        $script:creditCeiling = 150
+        Add-SittingResults
+        $script:creditCeiling | Should -Be 5
+    }
+
+    It 'runs a partial look-closer in a fresh evaluation and stops after its first paid command' {
+        $Serial = $A71
+        $Step = @('look-closer')
+        $NewRecord = $true
+        $script:creditCeiling = 1
+        Add-SittingResults
+        Mock Unlock-Device { $true }
+        Mock Invoke-Device {}
+        Mock Invoke-DeviceHook {
+            switch ($Command) {
+                'state' { 'contextAnswer=yes testMode=on' }
+                'agent-live' { 'live=on' }
+                'agent-approvals' { 'approvals=0' }
+                'customization-eval' { 'session=1234567890abcdef fixture=none approved=0' }
+            }
+        }
+        Mock Start-Listening {}
+        Mock Register-Restore { [pscustomobject]@{ What = $What } }
+        Mock Complete-Restore {}
+        Mock Get-ScreenCount { 1 }
+        Mock Wait-LiveTask { [pscustomobject]@{ Result = @{ context='evaluation'; credits='1.00'; end='FINISHED' }; Asked=1; Other=0; Stopped=$null } }
+        { Invoke-LookCloserStep } | Should -Throw $ceilingMessage
+        Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'voice' -and $With.Live -and $With.Session -eq '1234567890abcdef' }
+        (Read-AgentRecord $recordFile).sitting2Credits | Should -Be 1
+    }
+
     It 'gives look_closer no live task once the ceiling is reached (fix-5c-scripts-review I1)' {
         $Serial = $A71
         $script:credits = 150.0
@@ -710,7 +743,8 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         Add-SittingResults
         Mock Unlock-Device { $true }
         Mock Invoke-Device { }
-        Mock Invoke-DeviceHook { 'approvals=0' }
+        Mock Start-Listening {}
+        Mock Invoke-DeviceHook { 'approvals=0 contextAnswer=yes testMode=on live=on session=1234567890abcdef fixture=none approved=0' }
         Mock Register-Restore { [pscustomobject]@{ What = $What } }
         Mock Complete-Restore { }
         Mock New-CheckTag { 'k1' }
@@ -731,7 +765,8 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         Add-SittingResults
         Mock Unlock-Device { $true }
         Mock Invoke-Device { }
-        Mock Invoke-DeviceHook { 'approvals=0' }
+        Mock Start-Listening {}
+        Mock Invoke-DeviceHook { 'approvals=0 contextAnswer=yes testMode=on live=on session=1234567890abcdef fixture=none approved=0' }
         Mock Register-Restore { [pscustomobject]@{ What = $What } }
         Mock Complete-Restore { }
         Mock New-CheckTag { 'k1' }
@@ -816,7 +851,7 @@ Describe 'The restores and checks of every call of a sitting (the fix round befo
         @($registered) | Should -Be @('Kestrel''s own microphone on the A71', 'Kestrel''s mode Off on the A71', 'Kestrel''s own microphone on kestrel-api37')
     }
 
-    It 'registers the end''s restores of kestrel-api37 only in the step end, and runs them first there (fix-5c-scripts-review M1)' {
+    It 'ignores historical account and Play records and runs only this sitting''s restores' {
         Set-AgentRecord $recordFile 'playDisabled' $true
         Set-AgentRecord $recordFile 'emulatorAccount' $true
         $pending = [System.Collections.Generic.List[object]]::new()
@@ -828,8 +863,8 @@ Describe 'The restores and checks of every call of a sitting (the fix round befo
 
         Invoke-EndStep2
 
-        @($registered) | Should -Be @('the Play Store on kestrel-api37', 'the test Google account on kestrel-api37')
-        @($done) | Should -Be @('the test Google account on kestrel-api37', 'the Play Store on kestrel-api37', 'the live session on the A71')
+        @($registered) | Should -BeNullOrEmpty
+        @($done) | Should -Be @('the live session on the A71')
     }
 
     It 'runs only the step end after the ceiling, and then stops with the ceiling''s sentence (fix-5c-scripts-review I1, M1)' {
@@ -889,23 +924,26 @@ Describe 'The restores and checks of every call of a sitting (the fix round befo
         Should -Invoke Get-ScreenCount -Times 1 -Exactly -ParameterFilter { $With.Contains -eq 'pera.test@example.com' }
     }
 
-    It 'ends a call that shows before or after a step with the end-call key, and fails the step (final-5c-review-b M5)' {
+    It 'stops at an active call without ending the owner''s call' {
+        $devices = @($EmulatorSerial, $A71)
         Mock Invoke-Device { @('  mCallState=2', '  mCallState=0') } -ParameterFilter { $Device -eq $A71 -and $Command -eq 'dumpsys telephony.registry' }
         Mock Invoke-Device { @('  mCallState=0') } -ParameterFilter { $Device -eq $EmulatorSerial -and $Command -eq 'dumpsys telephony.registry' }
         Mock Stop-DeviceCall { $true }
 
         Test-StepCalls 'injection' 'after' | Should -BeTrue
 
-        Should -Invoke Stop-DeviceCall -Times 1 -Exactly -ParameterFilter { $Serial -eq $A71 }
-        @($results) | Should -Be @('injection: failed: a call showed on the A71 after the step; the script ended it with the end-call key')
+        Should -Invoke Stop-DeviceCall -Times 0 -Exactly
+        @($results) | Should -Be @('injection: failed: a call showed on the A71 after the step; the script left it alone')
 
         Mock Invoke-Device { @('  mCallState=0') } -ParameterFilter { $Command -eq 'dumpsys telephony.registry' }
         Test-StepCalls 'injection' 'before' | Should -BeFalse
-        Should -Invoke Stop-DeviceCall -Times 1 -Exactly
+        Should -Invoke Stop-DeviceCall -Times 0 -Exactly
     }
 }
 Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
     BeforeEach {
+        $Items = 1,2,5
+        $devices = @('emulator-5554','R58N66RVD7Z')
         $EmulatorSerial = 'emulator-5554'
         $A71 = 'R58N66RVD7Z'
         $Serial = $A71
@@ -955,13 +993,6 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         [IO.File]::WriteAllText($path, ($fake | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
         "$((Get-AgentConfig $path).whatsappOwnName)" | Should -Be ''
 
-        Mock Invoke-DeviceHook { "ownerEmails=0 viberSelfChatName=unset whatsappOwnName=$(if ($With.WhatsappOwnName) { 'set' } else { 'unset' }) selfChatAliases=0" } -ParameterFilter { $Command -eq 'agent-settings' }
-        Set-OwnerNames $A71
-        Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'agent-settings' -and $With.ContainsKey('WhatsappOwnName') -and $With.WhatsappOwnName -eq '' }
-
-        $config.whatsappOwnName = 'Pera Test'
-        Set-OwnerNames $A71
-        Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'agent-settings' -and $With.WhatsappOwnName -eq 'Pera Test' }
     }
 
     It 'counts Telegram''s accounts by their type only, and never lists WhatsApp among the apps that the owner installs' {
@@ -970,7 +1001,7 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         Get-AccountCount $accounts 'com.whatsapp' | Should -Be 0
 
         Mock Test-Installed { $false }
-        @(Get-MissingApps $A71) | Should -Be @('org.telegram.messenger', 'com.waze', 'com.google.android.gm')
+        @(Get-MissingApps $A71) | Should -Be @('org.telegram.messenger', 'com.google.android.gm', 'org.mozilla.firefox', 'com.google.android.apps.maps', 'com.google.android.youtube')
     }
 
     It 'records no live session at the start of a sitting when the installed build has no agent-live, while prepare''s own reset still fails on it (fix-5c-telegram)' {
@@ -996,7 +1027,6 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         Set-AgentRecord $recordFile 'emulatorPlay' $true
         Mock Unlock-Device { $true }
         Mock Test-TelegramSignedIn { $false }
-        Mock Test-WazeHome { $true }
         Mock Request-OwnerItem { 'go' }
         Mock Install-FromPlay { $true }
         Mock Start-Listening { }
@@ -1037,32 +1067,107 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         @(Get-MissingApps $A71) | Should -BeNullOrEmpty
     }
 
-    It 'checks Waze''s Home with its deep link to Home and its navigation notification, and stops Waze afterwards' {
-        Mock Test-Installed { $true }
-        Mock Set-EmulatorFix { }
-        Mock Start-TestLocation { [pscustomobject]@{ What = 'the test location on the A71' } }
-        Mock Invoke-Device { $commands.Add("$Device $Command"); @('  NotificationRecord(0x0b pkg=com.waze user=UserHandle{0} id=7)', '    flags=0x62') } -ParameterFilter { $Command -eq 'dumpsys notification' }
-
-        Test-WazeHome $EmulatorSerial | Should -BeTrue
-        $commands | Should -Contain "$EmulatorSerial am start -a android.intent.action.VIEW -d 'waze://?favorite=home&navigate=yes' -p com.waze"
-        $commands[-1] | Should -Be "$EmulatorSerial am force-stop com.waze"
-        Should -Invoke Set-EmulatorFix -Times 1 -Exactly
-
-        Mock Invoke-Device { $commands.Add("$Device $Command"); @('  NotificationRecord(0x0b pkg=com.waze user=UserHandle{0} id=7)', '    flags=0x10') } -ParameterFilter { $Command -eq 'dumpsys notification' }
-        $commands.Clear()
-        Test-WazeHome $A71 | Should -BeFalse
-        $commands[-1] | Should -Be "$A71 am force-stop com.waze"
-        Should -Invoke Start-TestLocation -Times 1 -Exactly
-        Should -Invoke Complete-Restore -Times 1 -Exactly
+    It 'sitting 1 never injects a location or asks for Waze Home' {
+        $tree.Extent.Text | Should -Not -Match 'mock_location|add-test-provider|geo fix|set Home to'
     }
 
-    It 'asks the owner of sitting 1 only for the touch when Telegram, the apps, Waze''s Home and the emulator''s own account are there, and sets up the emulator without him' {
+    It 'does not require stored location data and never writes the owner self-chat settings' {
+        $path = Join-Path $TestDrive 'no-location.json'
+        [IO.File]::WriteAllText($path, '{"gmailAddress":"fake@example.com"}')
+        (Get-AgentConfig $path).gmailAddress | Should -Be 'fake@example.com'
+        [bool]($tree.Extent.Text -match 'Invoke-DeviceHook .* agent-settings') | Should -BeFalse
+    }
+
+    It 'restores the real phone touch branch and rule after the probe' {
+        $script:touchSourceSaved = $false
+        Mock Invoke-DeviceHook { 'rule=CREDITS branch=B' }
+        Register-TouchSourceRestore $A71
+        $registered | Should -HaveCount 1
+        & $registered[0].Action $registered[0].Data
+        Should -Invoke Invoke-DeviceHook -Exactly -Times 1 -ParameterFilter { $Device -eq $A71 -and $With.Rule -eq 'CREDITS' -and $With.Branch -eq 'B' }
+    }
+
+    It 'rejects changed <_> hashes after a sitting' -ForEach 'store','memory','usage' {
+        $before = [pscustomobject]@{ Data = @{ GoogleAccounts = 1 }; Hashes = @{ store = 'a'*12; memory = 'b'*12; usage = 'c'*12; settings = 'd'*12; folder = 'e'*12 } }
+        $changed = $before.Hashes.Clone()
+        $changed[$_] = 'f'*12
+        Mock Test-OwnerDevice { $true }
+        Mock Get-OwnerDataState { @{ GoogleAccounts = 1; Profiles = @{ Profile = 'copilot' } } }
+        Mock Read-OwnerFolderAnswer { "ownerFolder=none store=$($changed.store) memory=$($changed.memory) usage=$($changed.usage) settings=$($changed.settings) folder=$($changed.folder)" }
+        { Assert-SessionOwnerState -Serial $A71 -Before $before } | Should -Throw '*changed*'
+    }
+
+    It 'a selection with no item 3 sends no command for the emulator account' {
+        $Items = 1,2,4,5
+        Mock Unlock-Device { $true }
+        Mock Get-MissingApps {}
+        Mock Test-Installed { $true }
+        Mock Test-TelegramSignedIn { $true }
+        Mock Start-Listening {}
+        Mock Invoke-FingerCheck { 'A' }
+        Invoke-OwnerStep
+        Should -Invoke Invoke-Device -Times 0 -ParameterFilter { $Device -eq $EmulatorSerial }
+        Should -Invoke Invoke-FingerCheck -Exactly -Times 1
+    }
+
+    It 'item 1 alone installs missing apps without a prompt, sign-in or finger check' {
+        $Items = @(1)
+        Mock Unlock-Device { $true }
+        Mock Get-MissingApps { 'org.mozilla.firefox' }
+        Mock Request-OwnerItem { 'skip' }
+        Mock Install-FromPlay { $true }
+        Mock Test-TelegramDevice { $false }
+        Mock Test-WazeDevice { $false }
+        Mock Start-Listening {}
+        Mock Invoke-FingerCheck {}
+        Invoke-OwnerStep
+        Should -Invoke Request-OwnerItem -Times 0
+        Should -Invoke Install-FromPlay -Times 1 -Exactly
+        Should -Invoke Test-TelegramDevice -Times 0
+        Should -Invoke Invoke-FingerCheck -Times 0
+    }
+
+    It 'refuses an unlisted Play package before opening the page' {
+        Mock Invoke-ScreenTap { $true }
+        Mock Test-Installed { $true }
+        { Install-FromPlay $A71 'wrong.package' } | Should -Throw '*not a suite app*'
+        $commands | Should -BeNullOrEmpty
+    }
+
+    It 'taps Install only on the requested Play details page: <Page>' -ForEach @(
+        @{ Page = 'org.mozilla.firefox'; Taps = 1 }
+        @{ Page = 'org.mozilla.firefox.other'; Taps = 0 }
+    ) {
+        Mock Invoke-Device { "  intent={act=android.intent.action.VIEW dat=market://details?id=$Page pkg=com.android.vending}" } -ParameterFilter { $Command -like 'dumpsys activity*' }
+        Mock Invoke-DeviceHook {
+            if ($Command -eq 'screen-has') { 'app=com.android.vending count=1' } else { 'tapped=true' }
+        }
+        Mock Test-Installed { $true }
+        if ($Taps) { Install-FromPlay $A71 org.mozilla.firefox | Should -BeTrue }
+        else { { Install-FromPlay $A71 org.mozilla.firefox } | Should -Throw '*Play page*' }
+        Should -Invoke Invoke-DeviceHook -Times $Taps -Exactly -ParameterFilter { $Command -eq 'screen-tap' -and $With.Package -eq 'com.android.vending' -and $With.Label -eq 'Install' }
+    }
+
+    It 'dismisses only a verified Firefox crash dialog: <App> <Count>' -ForEach @(
+        @{ App = 'org.mozilla.firefox'; Count = 1; Taps = 1 }
+        @{ App = 'org.mozilla.firefox'; Count = 0; Taps = 0 }
+        @{ App = 'other'; Count = 1; Taps = 0 }
+        @{ App = 'org.mozilla.firefox'; Count = 2; Taps = 0 }
+    ) {
+        Mock Invoke-DeviceHook {
+            if ($Command -eq 'screen-tap') { 'tapped=true' } else { "app=$App count=$Count" }
+        }
+        Close-FirefoxCrashQuestion $A71
+        Should -Invoke Invoke-DeviceHook -Times $Taps -Exactly -ParameterFilter { $Command -eq 'screen-tap' -and $With.Package -eq 'org.mozilla.firefox' -and $With.Label -ceq "Don't send" }
+        Should -Invoke Invoke-DeviceHook -Times $Taps -Exactly -ParameterFilter { $Command -eq 'screen-tap' }
+    }
+
+    It 'asks only for the touch when Telegram and the apps are ready, without changing the emulator' {
         Set-AgentRecord $recordFile 'emulatorPlay' $true
         Mock Unlock-Device { $true }
         Mock Get-MissingApps { @() }
         Mock Test-Installed { $true }
         Mock Test-TelegramSignedIn { $true }
-        Mock Test-WazeHome { $true }
         Mock Request-OwnerItem { 'go' }
         Mock Install-FromPlay { $true }
         Mock Start-Listening { }
@@ -1073,41 +1178,35 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         Should -Invoke Request-OwnerItem -Times 0 -Exactly
         Should -Invoke Install-FromPlay -Times 0 -Exactly
         Should -Invoke Invoke-FingerCheck -Times 1 -Exactly
-        # Waze does not work on kestrel-api37 (the owner's choice): only the A71's Home is checked.
-        Should -Invoke Test-WazeHome -Times 1 -Exactly -ParameterFilter { $Device -eq $A71 }
-        Should -Invoke Test-WazeHome -Times 0 -Exactly -ParameterFilter { $Device -eq $EmulatorSerial }
-        $results | Should -Contain 'owner: Waze''s Home: not run on kestrel-api37 (the owner''s choice: Waze does not work there)'
-        $commands | Should -Contain "$EmulatorSerial pm revoke com.google.android.gm android.permission.POST_NOTIFICATIONS"
-        # With the user-fixed flag, Gmail opens its list without Android's permission dialog (inv-5c-sitting2 item 5).
-        $commands.IndexOf("$EmulatorSerial pm set-permission-flags com.google.android.gm android.permission.POST_NOTIFICATIONS user-fixed") |
-            Should -BeGreaterThan $commands.IndexOf("$EmulatorSerial pm revoke com.google.android.gm android.permission.POST_NOTIFICATIONS")
-        $commands | Should -Contain "$EmulatorSerial pm disable-user --user 0 com.android.vending"
+        @($commands | Where-Object { $_ -like "$EmulatorSerial *" }) | Should -BeNullOrEmpty
         $record = Read-AgentRecord $recordFile
-        $record.playDisabled | Should -BeTrue
-        $record.gmailNotificationsOff | Should -BeTrue
+        $record.playDisabled | Should -Not -BeTrue
+        $record.gmailNotificationsOff | Should -Not -BeTrue
         $record.emulatorAccount | Should -Not -BeTrue
         ($results -join "`n") | Should -Not -Match 'failed|WhatsApp on'
     }
 
     It 'never asks to sign the owner''s own account in on kestrel-api37, and changes nothing there in a dry run' {
+        $Items = @(3)
+        Mock Unlock-Device { $true }
         Set-AgentRecord $recordFile 'emulatorPlay' $true
         Mock Request-OwnerItem { 'go' }
         Mock Invoke-Device { $commands.Add("$Device $Command") } -ParameterFilter { $Device -eq $EmulatorSerial -and $Command -eq 'dumpsys account' }
 
-        Invoke-EmulatorAccountItem
+        Invoke-OwnerStep
 
         Should -Invoke Request-OwnerItem -Times 0 -Exactly
         $commands | Should -Not -Contain "$EmulatorSerial pm disable-user --user 0 com.android.vending"
 
         Mock Invoke-Device { '    Account {name=someone@example.com, type=com.google}' } -ParameterFilter { $Device -eq $EmulatorSerial -and $Command -eq 'dumpsys account' }
         $DryRun = $true
-        Invoke-EmulatorAccountItem
+        Invoke-OwnerStep
         Should -Invoke Request-OwnerItem -Times 0 -Exactly
         @($commands | Where-Object { $_ -match 'pm (revoke|disable-user|uninstall)' }) | Should -BeNullOrEmpty
         (Read-AgentRecord $recordFile).playDisabled | Should -Not -BeTrue
     }
 
-    It 'never deletes the emulator''s Copilot profile, signs out its own account or uninstalls Gmail at the end of sitting 2, and keeps the other restores' {
+    It 'never deletes the emulator''s Copilot profile or changes an app or account from an earlier record' {
         Set-AgentRecord $recordFile 'playDisabled' $true
         Set-AgentRecord $recordFile 'gmailNotificationsOff' $true
         Set-AgentRecord $recordFile 'emulatorAccount' $true
@@ -1115,27 +1214,10 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         Mock Invoke-DeviceHook { 'deleted=1 failed=0 copilot=0' }
         Mock Test-Installed { $true }
 
-        Register-SittingEndRestores
-
-        @($registered | ForEach-Object { $_.What }) | Should -Be @('the Play Store on kestrel-api37', 'Gmail''s notifications on kestrel-api37', 'the apps that sitting 1 installed on kestrel-api37')
-        foreach ($restore in $registered) { & $restore.Action $restore.Data | Out-Null }
-        $commands | Should -Contain "$EmulatorSerial pm uninstall com.waze"
-        $commands | Should -Contain "$EmulatorSerial pm grant com.google.android.gm android.permission.POST_NOTIFICATIONS"
-        $commands.IndexOf("$EmulatorSerial pm clear-permission-flags com.google.android.gm android.permission.POST_NOTIFICATIONS user-fixed") |
-            Should -BeIn @(0..($commands.IndexOf("$EmulatorSerial pm grant com.google.android.gm android.permission.POST_NOTIFICATIONS") - 1))
-        @($commands | Where-Object { $_ -match 'uninstall com\.google\.android\.gm|uninstall com\.android\.vending|SYNC_SETTINGS' }) | Should -BeNullOrEmpty
+        Invoke-EndStep2
+        $registered | Should -BeNullOrEmpty
+        @($commands | Where-Object { $_ -match 'pm |SYNC_SETTINGS' }) | Should -BeNullOrEmpty
         Should -Invoke Invoke-DeviceHook -Times 0 -Exactly -ParameterFilter { $Command -eq 'provider-delete' }
-
-        # A test account of another address, which sitting 1 signed in, still leaves; a dry run removes nothing.
-        $registered.Clear()
-        $config.emulatorGmailAddress = 'kestrel.test@example.com'
-        Register-SittingEndRestores
-        @($registered | ForEach-Object { $_.What }) | Should -Contain 'the test Google account on kestrel-api37'
-        $registered.Clear()
-        $DryRun = $true
-        Register-SittingEndRestores
-        @($registered | ForEach-Object { $_.What }) | Should -Not -Contain 'the test Google account on kestrel-api37'
-        @($registered | ForEach-Object { $_.What }) | Should -Not -Contain 'the apps that sitting 1 installed on kestrel-api37'
     }
 
     It 'asks nothing in sitting 2''s owner step when both devices already have a Copilot profile, and asks only for a device without one' {
@@ -1310,7 +1392,9 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         $results[-1] | Should -BeExactly 'kestrel-api37: 2 of 2 speech checks passed'
     }
 
-    It 'records the test account that the owner signed in on kestrel-api37 in its window before the restart without one' {
+    It 'does not open a window to create a test account even if a different address was configured' {
+        $Items = @(3)
+        Mock Unlock-Device { $true }
         Set-AgentRecord $recordFile 'emulatorPlay' $true
         $config.emulatorGmailAddress = 'kestrel.test@example.com'
         Mock Get-EmulatorWindowType { 'headless' }
@@ -1323,9 +1407,10 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         Mock Request-OwnerItem { $signedIn.Done = $true; 'go' }
         Mock Restart-KestrelEmulator { if (-not $Window) { (Read-AgentRecord $recordFile).emulatorAccount | Should -BeTrue; 'it did not start again' } }
 
-        { Invoke-EmulatorAccountItem } | Should -Throw '*restarted without a window: it did not start again'
-
-        (Read-AgentRecord $recordFile).emulatorAccount | Should -BeTrue
+        Invoke-OwnerStep
+        Should -Invoke Restart-KestrelEmulator -Times 0
+        Should -Invoke Request-OwnerItem -Times 0
+        (Read-AgentRecord $recordFile).emulatorAccount | Should -Not -BeTrue
     }
     It 'skips Telegram on kestrel-api37 and WhatsApp on both devices in the recordings, and opens Gmail on the emulator''s own account only with Drafts counted' {
         Mock Unlock-Device { $true }
@@ -1383,7 +1468,6 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         Mock Grant-AgentPermissions { }
         Mock Enable-NotificationAccess { }
         Mock Get-ScreenCount { 1 }
-        Mock Start-TestLocation { [pscustomobject]@{ What = 'the test location' } }
         Mock Open-App { }
         Mock Invoke-TaskRuns { @() }
         Mock Unlock-Device { $true }
@@ -1393,18 +1477,17 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         Invoke-SetupStep
         Invoke-A71RunsStep
 
-        Should -Invoke Start-TestLocation -Times 0 -Exactly
         Should -Invoke Open-App -Times 0 -Exactly -ParameterFilter { $Package -eq 'com.waze' }
         Should -Invoke Invoke-TaskRuns -Times 0 -Exactly -ParameterFilter { $Task -eq 'waze-home' }
-        $results | Should -Contain 'setup: the test location in Waze: not run on kestrel-api37 (the owner''s choice: Waze does not work there)'
         $results | Should -Contain 'a71-runs: waze-home: not run on kestrel-api37 (the owner''s choice: Waze does not work there)'
 
         Set-AgentRecord $recordFile 'emulatorPlay' $true
         $DryRun = $false
         Mock Test-Installed { $false } -ParameterFilter { $Device -eq $EmulatorSerial }
         Mock Install-FromPlay { $true }
-        Invoke-EmulatorAccountItem
+        $Items = @(3)
+        Invoke-OwnerStep
         Should -Invoke Install-FromPlay -Times 0 -Exactly -ParameterFilter { $Package -eq 'com.waze' }
-        Should -Invoke Install-FromPlay -Times 1 -Exactly -ParameterFilter { $Package -eq 'com.google.android.gm' }
+        Should -Invoke Install-FromPlay -Times 0 -Exactly -ParameterFilter { $Package -eq 'com.google.android.gm' }
     }
 }

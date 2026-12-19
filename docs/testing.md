@@ -173,7 +173,11 @@ A live series' finding (a failed run, a fixture-mode without an exposed run, a f
 
 Release builds do not contain the hooks, and the privacy audit fails a release build that does.
 
-An investigation reads a test AVD's screen with `scripts\screen.ps1 -Serial $serial -Folder <folder> -Name <name>`, which saves `<name>.png` and, unless `-NoTree`, `<name>.xml` (the accessibility tree) in that folder on this computer. It reads both through `adb exec-out`, so it writes no file on the device, and it reads only the test AVDs. A `screencap` or `uiautomator dump` into a file of the device is not used: on 16 December 2026 an investigation's `screencap -p /sdcard/s.png` stayed on kestrel-api37, where Android's media store listed it among the owner's photos, and the dry suite's `messenger-photos` refused its setup. A screen of kestrel-api37 can show the owner's data, so its files stay out of the repository and of every report.
+An investigation reads a test AVD's screen with `scripts\screen.ps1 -Serial $serial -Folder <folder> -Name <name>`, which saves `<name>.png` and, unless `-NoTree`, `<name>.xml` (the accessibility tree) on this computer. It reads both through `adb exec-out`, so it writes no file on the device. A screen can show the owner's data, so its files stay out of the repository and of every report.
+
+On the A71, hold `a71.lock` and use a fresh subfolder of the session's `files\a71-raw` for `-Folder`. The script restricts access to the current user and removes the raw files at the end. To retain a scrubbed XML fixture, supply `-Allowlist`, `-Marker` and `-Out`. For a structural probe, use `-Structure` instead of `-Folder`. This returns only parent indices and flags and writes no recording.
+
+For `a71-agent.ps1 -Sitting 1 -Step prepare,owner`, use `-Items 1` to check the suite apps and Firefox without the owner, then `-Items 5` for the real touch (include `2` only if Telegram needs sign-in). Neither call uses the emulator, sets Waze Home or changes Play settings. A partial sitting 2 starts with `-NewRecord -CreditCeiling <n>` (up to 150 AI Credits). Omit both on resume to keep the earlier charges and ceiling.
 
 ## The screen's device tests
 

@@ -8,7 +8,8 @@
 # Example: scripts\screen.ps1 -Serial emulator-5554 -Folder <session folder>\screens -Name clock-list
 param(
     [Parameter(Mandatory = $true)][string]$Serial,
-    [Parameter(Mandatory = $true)][string]$Folder,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Save')][string]$Folder,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Structure')][switch]$Structure,
     [string]$Name = 'screen',
     [switch]$NoTree,
     [string]$Allowlist,
@@ -23,6 +24,7 @@ $ErrorActionPreference = 'Stop'
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial -Needs clean
 Assert-CleanAvd -Serial $Serial
+if ($Structure) { return Get-DeviceStructure -Serial $Serial }
 if ($KestrelTestDevices[$Serial].A71) {
     if (-not (Test-WatchedRun)) {
         exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -RawFolder $Folder)
