@@ -34,7 +34,7 @@ BeforeAll {
         'Invoke-OwnerItem', 'Invoke-OwnerStep',
         'Register-TouchSourceRestore', 'Close-FirefoxCrashQuestion', 'Test-PlayPage', 'Get-PlayPackages',
         'Request-OwnerItem', 'Install-FromPlay', 'Start-Listening', 'Invoke-FingerCheck', 'Invoke-OwnerStep2', 'Get-DefaultProfileKind', 'Test-CompareModel',
-        'Open-AgentEvaluation', 'Install-AgentScriptOn',
+        'Open-AgentEvaluation', 'Install-AgentScriptOn', 'Revoke-ScreenshotApprovals', 'Invoke-LookCloserChecks',
         'Invoke-RecordingsStep', 'Invoke-EmulatorTasks', 'Invoke-EmulatorRunsStep', 'Invoke-CompareStep')
     # The Telegram build that a device has, and the reset of the live sessions at the start of a sitting (fix-5c-telegram).
     $helpers += @('Get-TelegramPackage', 'Get-AuthenticatorPackage', 'Close-LiveSession', 'Close-LiveSessionsAtStart')
@@ -689,10 +689,10 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         Mock Invoke-DeviceHook { 'approvals=0' } -ParameterFilter { $Command -eq 'agent-approvals' }
         Mock Invoke-DeviceHook { 'sent heard' } -ParameterFilter { $Command -eq 'voice' }
         Mock Invoke-DeviceHook { 'script=none' } -ParameterFilter { $Command -eq 'agent-script' }
-        Mock Open-AgentEvaluation { 'abcdef0123456789' }
+        $pending = [System.Collections.Generic.List[object]]::new()
+        Mock Invoke-DeviceHook { 'session=abcdef0123456789 fixture=none approved=0' } -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'open' }
+        Mock Invoke-DeviceHook { 'closed=yes' } -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'close' }
         Mock Install-AgentScriptOn {}
-        Mock Register-Restore { [pscustomobject]@{ What = $What } }
-        Mock Complete-Restore {}
         Mock Get-ScreenCount { 1 }
         Mock Wait-LiveTask { [pscustomobject]@{ Result = @{ context = 'evaluation'; credits = '0.00'; end = 'FINISHED' }; Asked = 1; Other = 0; Stopped = $null } }
 
@@ -701,9 +701,12 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         Should -Invoke Install-AgentScriptOn -Times 4 -Exactly -ParameterFilter { $Name -eq 'look-closer.json' -and $Session -eq 'abcdef0123456789' }
         Should -Invoke Invoke-DeviceHook -Times 4 -Exactly -ParameterFilter { $Command -eq 'voice' -and -not $With.Live -and $With.Session -eq 'abcdef0123456789' }
         Should -Invoke Invoke-DeviceHook -Times 4 -Exactly -ParameterFilter { $Command -eq 'agent-script' -and $With.Clear -and $With.Session -eq 'abcdef0123456789' }
+        Should -Invoke Invoke-DeviceHook -Times 2 -Exactly -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'close' -and $With.Session -eq 'abcdef0123456789' }
+        $pending.Count | Should -Be 0
 
         Mock Wait-LiveTask { [pscustomobject]@{ Result = @{ context = 'owner'; credits = '0.00'; end = 'FINISHED' }; Asked = 1; Other = 0; Stopped = $null } }
         { Invoke-LookCloserStep } | Should -Throw '*did not prove its evaluation context*'
+        Should -Invoke Invoke-DeviceHook -Times 3 -Exactly -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'close' }
     }
 
     It 'gives look_closer no live task once the ceiling is reached (fix-5c-scripts-review I1)' {

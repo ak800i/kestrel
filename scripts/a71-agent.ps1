@@ -411,17 +411,20 @@ function Complete-Restore($Restore) {
 # gives a hook's task in the owner's context no model, because such a task records its run in his store's usage and
 # memory. A session holds its own store, memory and usage, so the owner's stay as they were.
 function Open-AgentEvaluation([string]$Device) {
-    if ($script:agentEvaluations.ContainsKey($Device)) { return $script:agentEvaluations[$Device] }
+    if ($script:agentEvaluations.ContainsKey($Device)) { return $script:agentEvaluations[$Device].Data.Session }
+    # Plan 9C, Task 14: open A71 sessions with ownerPhone=true and no clock authorizations.
+    # Require clockPolicy=installed before returning a session and check it again before every turn.
     $opened = ConvertFrom-HookPairs (Invoke-DeviceHook $Device customization-eval @{ Do = 'open'; Fixture = 'none' })
     $session = "$($opened['session'])"
     if ($session -cnotmatch '^[a-z0-9]{16,32}$') { throw "No evaluation session opened on $(Get-DeviceName $Device)." }
-    Register-Restore "the evaluation session on $(Get-DeviceName $Device)" "Run: scripts\hook.ps1 -Serial $Device customization-eval -Do close -Session $session" @{ Device = $Device; Session = $session } {
+    $restore = Register-Restore "the evaluation session on $(Get-DeviceName $Device)" "Run: scripts\hook.ps1 -Serial $Device customization-eval -Do close -Session $session" @{ Device = $Device; Session = $session } {
         param($Data)
         $closed = ConvertFrom-HookPairs (Invoke-DeviceHook $Data.Device customization-eval @{ Do = 'close'; Session = $Data.Session })
         if ($closed['closed'] -ne 'yes') { throw 'the evaluation session did not close' }
-    } | Out-Null
+        $script:agentEvaluations.Remove($Data.Device)
+    }
     if ($opened['fixture'] -ne 'none' -or $opened['approved'] -ne '0') { throw 'Unexpected evaluation fixture.' }
-    $script:agentEvaluations[$Device] = $session
+    $script:agentEvaluations[$Device] = $restore
     $session
 }
 
@@ -1978,6 +1981,18 @@ function Invoke-CompareStep {
 # Design D30 step 20: look_closer live on the OCR fixture of both devices, the screenshot question answered "yes" once
 # and "always for this app" once, and the fixture's approvals revoked again.
 function Invoke-LookCloserStep {
+    try {
+        Invoke-LookCloserChecks
+    } finally {
+        # The next :tools:eval series closes any sessions it finds as stale. End ours before it starts.
+        foreach ($restore in @($script:agentEvaluations.Values)) {
+            Complete-Restore $restore
+            if ($pending -contains $restore) { throw (New-SittingStop 'The evaluation session did not close after look_closer.') }
+        }
+    }
+}
+
+function Invoke-LookCloserChecks {
     Assert-CreditsLeft
     foreach ($device in @($EmulatorSerial, (Get-A71)) | Select-Object -Unique) {
         $name = Get-DeviceName $device
