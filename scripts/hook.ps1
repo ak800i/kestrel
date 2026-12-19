@@ -834,9 +834,8 @@ if ($ReadOnly) { $extras += Format-HookExtra readOnly b true }
 # plan 8I: offer-counts' instant
 if ($Since) { $extras += Format-HookExtra since s $Since }
 
-$call = Format-HookCall -Command $Command -Extras $extras
 if ($PrintCall) {
-    $call
+    Format-HookCall -Command $Command -Extras $extras
     return
 }
 
@@ -848,6 +847,7 @@ Use-KestrelToolchain
 # Each hook states what it needs: those that call a provider or change profiles or accounts run only on kestrel-api37
 # and the A71, the others on every test AVD (Get-HookNeeds).
 Assert-TestDevice -Serial $Serial -Needs (Get-HookNeeds -Command $Command -On $On -Live $Live.IsPresent)
+$call = Format-HookCall -Command $Command -Extras $extras -OwnerPhone:([bool]$KestrelTestDevices[$Serial].A71)
 if ($Command -eq 'clipboard' -and $Clear -and $KestrelTestDevices[$Serial].Property -ne 'ro.boot.qemu.avd_name') { throw $clipboardClearRefused }
 # kestrel-api37 keeps Kestrel's Copilot profile, so provider-delete never runs there.
 Assert-OwnerDataCommand -Serial $Serial -Command $Command

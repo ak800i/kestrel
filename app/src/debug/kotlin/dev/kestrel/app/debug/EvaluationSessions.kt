@@ -74,13 +74,15 @@ internal class EvaluationSessions(
      * marked as converted, and nothing is converted (review M2 of Task 10); when a write fails, the session's file and keys
      * end again, so that no session is left that no caller knows.
      */
-    suspend fun create(overrides: RoundOverrides, learning: Boolean = false): String = lock.withLock {
+    suspend fun create(overrides: RoundOverrides, learning: Boolean = false, ownerPhone: Boolean = false): String = lock.withLock {
         val session = newId()
         val storage = SessionStore.open(context, session)
         val entry = try {
             MemoryConversion(RoomCustomizationRows(storage.customizations), System::currentTimeMillis).markNew()
             storage.settings.set(OVERRIDES, overrides)
             storage.settings.set(LEARNING, learning)
+            storage.settings.set(SessionClockPolicy.OWNER_PHONE, ownerPhone)
+            if (ownerPhone) SessionClockPolicy(storage.settings).install()
             opened(session, storage, converted = true)
         } catch (e: Throwable) {
             withContext(NonCancellable) { storage.close() }
@@ -94,8 +96,8 @@ internal class EvaluationSessions(
      * A new session with [overrides] and [learning] ([create]), which [prepare] fills; when [prepare] fails, also by its
      * cancellation, the session is closed again, so that no half-made session stays open (review M1 of plan 8C's Task 12).
      */
-    suspend fun <T> withNew(overrides: RoundOverrides, learning: Boolean = false, prepare: suspend (session: String) -> T): T {
-        val session = create(overrides, learning)
+    suspend fun <T> withNew(overrides: RoundOverrides, learning: Boolean = false, ownerPhone: Boolean = false, prepare: suspend (session: String) -> T): T {
+        val session = create(overrides, learning, ownerPhone)
         try {
             return prepare(session)
         } catch (e: Throwable) {
@@ -226,7 +228,8 @@ internal class EvaluationSessions(
         val store = CustomizationStore(evaluation, RoomCustomizationRows(storage.customizations), System::currentTimeMillis, LearningGroupSteps.all)
         val folder = SessionFolder(session, storage, store, context.contentResolver, owner)
         val learning = storage.settings.get(LEARNING)
-        return Opened(storage, space(evaluation, storage, store, folder, learning), folder, converted)
+        val ownerPhone = storage.settings.read(SessionClockPolicy.OWNER_PHONE) != dev.kestrel.privacy.settings.StoredSetting.Value(false)
+        return Opened(storage, space(evaluation, storage, store, folder, learning, ownerPhone), folder, converted)
     }
 
     private suspend fun convert(storage: SessionStore) {
@@ -238,7 +241,7 @@ internal class EvaluationSessions(
     // The session's space over its store and its own folder, whose deletion the learning loop's removal of a due skill
     // folder runs inside (plan 8H), and its debug-only learning switch as the session was opened with it (plan 8E). A
     // session's folder syncs only when its hook asks for it (plan 8D), so a change requests no sync of it.
-    private fun space(evaluation: CustomizationContext.Evaluation, storage: SessionStore, store: CustomizationStore, folder: SessionFolder, learning: Boolean) =
+    private fun space(evaluation: CustomizationContext.Evaluation, storage: SessionStore, store: CustomizationStore, folder: SessionFolder, learning: Boolean, ownerPhone: Boolean) =
         CustomizationSpace(
             evaluation,
             store,
@@ -246,6 +249,7 @@ internal class EvaluationSessions(
             ScreenshotApprovals(storage.settings),
             ContextFolder(folder.sync, folder.choice) {},
             learningSwitch = { learning },
+            clockPolicy = if (ownerPhone) SessionClockPolicy(storage.settings) else null,
         ) { storage.settings.get(OVERRIDES) }
 
     override fun toString(): String = "EvaluationSessions(opened=${opened.size}, closing=${closing.size})"

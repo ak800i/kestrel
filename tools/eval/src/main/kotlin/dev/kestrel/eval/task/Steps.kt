@@ -103,6 +103,8 @@ class RunScope(
     /** The run's ledger of requests, which Kestrel begins before the run's first command (plan 8F's fix 91; plan 8I, Task 5). */
     val ledger: RunLedger = RunLedger(),
 ) {
+    val runId = java.util.UUID.randomUUID().toString()
+    internal var policyActive = false
     /** The tag of the task that the run gave, once it gave one. */
     var tag: String? = null
 

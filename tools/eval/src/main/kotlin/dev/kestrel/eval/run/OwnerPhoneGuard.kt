@@ -19,6 +19,9 @@ internal fun requireNoOwnerFolder(answer: HookAnswer) {
 internal class OwnerPhoneState(val accounts: AccountGuard.Snapshot, val store: String, val folder: String)
 
 internal class OwnerPhoneGuard(device: Device, private val hooks: Hooks) {
+    companion object {
+        fun required(device: Device) = device.kind == dev.kestrel.eval.device.DeviceKind.A71
+    }
     private val accounts = AccountGuard(device, hooks)
 
     fun read(live: Boolean = false): OwnerPhoneState {

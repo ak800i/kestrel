@@ -2,6 +2,7 @@ package dev.kestrel.app.debug
 
 import android.content.Context
 import android.os.Bundle
+import dev.kestrel.agent.port.AlarmIdentity
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
@@ -12,12 +13,16 @@ import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.transfer.ZipExport
 import dev.kestrel.customization.transfer.ZipImport
 import dev.kestrel.privacy.settings.SettingKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.utils.SeekableInMemoryByteChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
 
 /**
  * The evaluation's hook `customization-eval` (main spec 22.9.1 and 22.9.3; plan 8C). Its answers hold ids, counts and
@@ -120,6 +125,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     suspend fun run(command: String, extras: Bundle): String = when (command) {
         "CUSTOMIZATION_EVAL" -> when (Eval.CHOICE.of(extras.getString(EXTRA_DO))) {
             Eval.OPEN -> open(extras)
+            Eval.CLOCK_POLICY -> clockPolicy(extras)
             Eval.STATE -> state(session(extras))
             Eval.CLOSE -> CustomizationHookAnswers.closed(sessions.close(session(extras)))
             Eval.LIST -> sessions.sessions().let { "sessions=${it.size} ids=${it.joinToString(",").ifEmpty { "none" }}" }
@@ -161,10 +167,43 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val bytes = fixture?.let { pushed(it) }
         val overrides = CustomizationHookAnswers.overrides(extras.getString(EXTRA_MODE), extras.getString(EXTRA_AGENT_FREE))
         val learning = extras.getBoolean(EXTRA_LEARNING, false)
-        return sessions.withNew(overrides, learning) { session ->
+        val ownerPhone = extras.getBoolean("ownerPhone", false)
+        return sessions.withNew(overrides, learning, ownerPhone) { session ->
             val approved = if (fixture == null || bytes == null) 0 else load(session, fixture, bytes)
-            "session=$session fixture=${fixture ?: "none"} approved=$approved"
+            val policy = if (ownerPhone) " " + clock(session).status() else ""
+            "session=$session fixture=${fixture ?: "none"} approved=$approved$policy"
         }
+    }
+
+    private suspend fun clock(session: String) =
+        sessions.open(session)?.clockPolicy as? SessionClockPolicy ?: throw HookError("No owner-phone evaluation clock policy.")
+
+    private suspend fun clockPolicy(extras: Bundle): String {
+        val policy = clock(session(extras))
+        fun field(name: String) = extras.getString(name) ?: throw HookError("Missing clock-policy field.")
+        val action = field("action")
+        if (action == "state") return policy.status()
+        val run = field(EXTRA_RUN)
+        try {
+            when (action) {
+                "start" -> policy.start(run)
+                "end", "revoke" -> policy.revoke(run)
+                "grant" -> {
+                    val days = extras.getString("days")?.split(',')?.map { DayOfWeek.of(it.toInt()) }?.toSet().orEmpty()
+                    val alarm = AlarmIdentity(
+                        field("label"), LocalTime.parse(field("time")), days, LocalDate.parse(field("first")),
+                        extras.getString("date")?.let { LocalDate.parse(it) },
+                    )
+                    policy.grant(run, field("id"), alarm)
+                }
+                else -> throw HookError("Unknown clock-policy operation.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw HookError("Clock-policy change refused.")
+        }
+        return policy.status()
     }
 
     // The fixture that the script pushed, read within its limit; the file goes on every path, also when the read or the
@@ -357,6 +396,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     /** customization-eval's `--es do`, by its words. */
     enum class Eval(val word: String) {
         OPEN("open"),
+        CLOCK_POLICY("clock-policy"),
         STATE("state"),
         CLOSE("close"),
         LIST("list"),

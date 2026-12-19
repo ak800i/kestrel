@@ -60,6 +60,7 @@ internal class TurnRunner(
     fun run(): TurnsEnd {
         for ((index, turn) in task.turns.withIndex()) {
             stopIfStopping()
+            EvaluationClockRun.check(scope)
             val end = when (turn) {
                 is Turn.Say -> say(turn)
                 is Turn.Steer -> steer(index, turn)

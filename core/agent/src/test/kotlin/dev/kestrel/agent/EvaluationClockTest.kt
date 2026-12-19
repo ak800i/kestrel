@@ -1,0 +1,95 @@
+package dev.kestrel.agent
+
+import dev.kestrel.agent.loop.samsung
+import dev.kestrel.agent.port.AlarmIdentity
+import dev.kestrel.agent.port.CheckedLaunch
+import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.EvaluationClockPolicy
+import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.OperationState
+import dev.kestrel.agent.port.ScreenAction
+import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.screen.model.ScreenTree
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+
+class EvaluationClockTest {
+    private val stop = call("fail", null, null, null, "reason" to "Stop.")
+    private val home = Screens.app("com.example.home", "Home")
+    private val app = "com.sec.android.app.clockpackage"
+    private val now = LocalDateTime.of(2031, 2, 2, 7, 0)
+    private val identity = AlarmIdentity("K123abcd", LocalTime.NOON, emptySet(), now.toLocalDate(), null)
+    private var used = false
+    private val states = mutableListOf<OperationState>()
+    private val policy = object : EvaluationClockPolicy {
+        override suspend fun authorize(plan: AlarmIdentity, now: LocalDateTime): String? {
+            if (used || plan != identity || plan.firstRing.atTime(plan.time) < now.plusHours(3)) return null
+            used = true
+            states += OperationState.LAUNCHING
+            return "id"
+        }
+        override suspend fun advance(id: String, state: OperationState): Boolean = states.add(state)
+        override suspend fun moving(id: String) = false
+    }
+
+    private suspend fun alarm(label: String? = identity.label, hour: Int = 12, day: String? = null, weekly: Boolean = false, delay: Boolean = false): Harness {
+        val arguments = listOfNotNull("hour" to hour, "minute" to 0, label?.let { "label" to it }, day?.let { "date" to it },
+            if (weekly) "days" to listOf("monday") else null)
+        val h = Harness(home, listOf(call("set_alarm", null, null, null, *arguments.toTypedArray()), stop))
+        h.clockPolicy = policy
+        h.clock.time = now.atZone(ZoneId.of("UTC"))
+        h.screen.resolver = { app }
+        h.screen.installed += app
+        h.data.answer("set_alarm", DataResult.Opens(IntentSpec("android.intent.action.SET_ALARM"), "set", front = false))
+        h.screen.on({ action, _ -> ((action as? ScreenAction.Launch)?.launch?.opens as? CheckedLaunch.Opens.Activity)?.intent?.action == "android.intent.action.SHOW_ALARMS" }) {
+            if (delay) h.clock.time = h.clock.time.plusHours(3)
+            samsung("weekly")
+        }
+        h.run("set a test alarm")
+        return h
+    }
+
+    private fun refused(h: Harness) {
+        assertFalse(h.screen.sent.any { it.action == "android.intent.action.SET_ALARM" })
+        assertTrue(h.lastRequestText().contains(EvaluationClockPolicy.REFUSAL))
+    }
+
+    @Test fun aDifferentTimeIsNotAuthorized() = runTest { refused(alarm(hour = 13)) }
+    @Test fun aMissingLabelIsNotAuthorized() = runTest { refused(alarm(label = null)) }
+    @Test fun theMarkerMustStartTheLabel() = runTest { refused(alarm(label = "xK123abcd")) }
+    @Test fun aDifferentRecurrenceIsNotAuthorized() = runTest { refused(alarm(weekly = true)) }
+    @Test fun aDifferentFinalDateIsNotAuthorized() = runTest { refused(alarm(day = "tomorrow")) }
+    @Test fun theAuthorizationUsesTheTimeAfterTheInventoryRead() = runTest { refused(alarm(delay = true)) }
+
+    @Test fun authorizationIsConsumedBeforeTheFirstLaunchAndCannotBeReused() = runTest {
+        val first = alarm()
+        assertTrue(first.screen.sent.any { it.action == "android.intent.action.SET_ALARM" })
+        assertTrue(states.take(2) == listOf(OperationState.LAUNCHING, OperationState.LAUNCHED))
+        refused(alarm())
+    }
+
+    @Test fun directTapsCannotBypassThePolicy() = runTest {
+        val add = call("tap", "Add alarm", null, null, "reason" to "create an alarm", "category" to "ordinary_settings")
+        val h = Harness(samsung("bootstrap-on"), listOf(add, stop))
+        h.clockPolicy = policy
+        h.screen.resolver = { app }
+        h.run("create an alarm")
+        assertTrue(h.screen.actions.isEmpty())
+        assertTrue(h.lastRequestText().contains("evaluation"))
+    }
+
+    @Test fun typingIntoTheClockEditorIsRefusedBeforeAQuestion() = runTest {
+        val screen = Screens.app(app, "Clock")
+        val label = ScreenTree.frontWindow(screen)!!.packageName
+        assertTrue(label == app)
+        assertFalse(policy.allowsScreenAction("type_text", app, app))
+        assertFalse(policy.allowsScreenAction("future_mutation", app, app))
+        assertTrue(policy.allowsScreenAction("scroll", app, app))
+        assertTrue(policy.allowsScreenAction("back", app, app))
+    }
+}

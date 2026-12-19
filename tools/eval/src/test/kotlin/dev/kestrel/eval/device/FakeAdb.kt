@@ -389,9 +389,19 @@ class FakeAdb(
         java.util.zip.ZipInputStream(java.nio.file.Files.newInputStream(java.nio.file.Paths.get(zip))).use { input -> generateSequence { input.nextEntry }.count() }
 
     // customization-eval's default answers (plan 8C), by its action.
+    private var clockRun: String? = null
     private fun evaluation(extras: Map<String, String>): String = when (extras["do"]) {
+        "clock-policy" -> {
+            check(extras["session"] != null)
+            when (extras["action"]) {
+                "start" -> clockRun = extras["run"]
+                "revoke" -> clockRun = null
+            }
+            "clockPolicy=installed active=${clockRun ?: "none"} operation=none"
+        }
         "list" -> "sessions=0 ids=none"
-        "open" -> "session=$EVALUATION_SESSION fixture=${extras["fixture"]} approved=${if (extras["fixture"] == "none") 0 else fixtureFiles}"
+        "open" -> "session=$EVALUATION_SESSION fixture=${extras["fixture"]} approved=${if (extras["fixture"] == "none") 0 else fixtureFiles}" +
+            if (extras["ownerPhone"] == "true") " clockPolicy=installed" else ""
         "close" -> "closed=yes"
         "owner-check" -> "store=0 memory=0 settings=0 usage=0 folder=0 ownerFolder=none"
         "owner-canaries" -> "present=4"

@@ -1,0 +1,35 @@
+package dev.kestrel.agent.port
+
+import dev.kestrel.agent.tools.Tools
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+
+data class AlarmIdentity(
+    val label: String?,
+    val time: LocalTime,
+    val days: Set<DayOfWeek>,
+    val firstRing: LocalDate,
+    val finalDate: LocalDate?,
+) {
+    override fun toString() = "AlarmIdentity(days=${days.size})"
+}
+
+enum class OperationState { LAUNCHING, LAUNCHED, MOVING, SAVED, DONE }
+
+interface EvaluationClockPolicy {
+    fun allowsScreenAction(tool: String, front: String?, clock: String?): Boolean =
+        front != clock || tool in SAFE
+    suspend fun authorize(plan: AlarmIdentity, now: LocalDateTime): String?
+    suspend fun advance(id: String, state: OperationState): Boolean
+    suspend fun moving(id: String): Boolean
+
+    companion object {
+        const val REFUSAL = "Kestrel set nothing: this evaluation allows only its own test alarms."
+        internal val SAFE = setOf(
+            Tools.SCROLL, Tools.BACK, Tools.HOME, Tools.WAIT, Tools.LOOK_CLOSER, Tools.OPEN_APP, Tools.LIST_ALARMS,
+            Tools.FINISH, Tools.FAIL, Tools.SAY, Tools.ASK_USER, Tools.UPDATE_CHECKLIST,
+        )
+    }
+}

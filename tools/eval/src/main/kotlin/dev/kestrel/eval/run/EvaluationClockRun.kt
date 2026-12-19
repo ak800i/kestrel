@@ -1,0 +1,35 @@
+package dev.kestrel.eval.run
+
+import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.task.RunScope
+
+internal object EvaluationClockRun {
+    fun start(scope: RunScope) {
+        if (!OwnerPhoneGuard.required(scope.device)) return
+        if (scope.hooks.session == null) throw Refusal("Clock policy requires an evaluation session.")
+        armRestore(scope)
+        scope.restores.change("clock policy", "Close the evaluation session.") {
+            scope.policyActive = true
+            val answer = scope.hooks.clockPolicy("start", scope.runId)
+            if (answer["clockPolicy"] != "installed" || answer["active"] != scope.runId) throw Refusal("Missing evaluation clock policy.")
+        }
+    }
+
+    fun check(scope: RunScope) {
+        if (!OwnerPhoneGuard.required(scope.device)) return
+        if (!scope.policyActive) throw Refusal("Missing active clock policy.")
+        val answer = scope.hooks.clockPolicy("state", scope.runId)
+        if (answer["clockPolicy"] != "installed" || answer["active"] != scope.runId) throw Refusal("Evaluation clock policy lost.")
+    }
+
+    fun armRestore(scope: RunScope) {
+        if (!OwnerPhoneGuard.required(scope.device)) return
+        scope.restores.push("evaluation clock grants revoked", "Close the evaluation session.") {
+            if (scope.policyActive) {
+                val answer = scope.hooks.clockPolicy("revoke", scope.runId)
+                if (answer["clockPolicy"] != "installed" || answer["active"] != "none") throw Refusal("Could not revoke clock grants.")
+                scope.policyActive = false
+            }
+        }
+    }
+}

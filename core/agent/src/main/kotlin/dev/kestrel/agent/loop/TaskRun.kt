@@ -1,5 +1,8 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.loop.clock.ClockApps
+import dev.kestrel.agent.port.IntentSpec
+
 import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.CallFault
@@ -934,8 +937,20 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     /** The safety check of one proposal (D13), logged with the decision before test mode and the final one (D25, D27). */
-    suspend fun assess(proposal: Proposal, screen: ScreenSnapshot): Assessment =
-        SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment).also { noted(proposal, it) }
+    suspend fun assess(proposal: Proposal, screen: ScreenSnapshot, operation: String? = null): Assessment =
+        assessment(proposal, screen, operation).also { noted(proposal, it) }
+
+    suspend fun assessment(proposal: Proposal, screen: ScreenSnapshot, operation: String? = null): Assessment {
+        val normal = SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment)
+        val policy = ports.clockPolicy ?: return normal
+        val front = ScreenTree.frontWindow(screen)?.packageName
+        val clock = if (ClockApps.of(front) != null) front else ports.screen.resolve(IntentSpec("android.intent.action.SET_ALARM"))
+        if (proposal.tool == Tools.SET_ALARM && proposal.kind == ActionKind.SETTINGS_DATA) return normal
+        if (policy.allowsScreenAction(proposal.tool, front, clock)) return normal
+        if (operation != null && policy.moving(operation)) return normal
+        val denied = Decision.Block("This evaluation cannot change the clock through a screen action.")
+        return normal.copy(beforeTestMode = denied, decision = denied, rule = SafetyRule.ALLOWANCE, beforeTestModeRule = null)
+    }
 
     // The safety check's [assessment] of [proposal] in the activity log and the count of test mode (D25, D27).
     private suspend fun noted(proposal: Proposal, assessment: Assessment) {
@@ -953,7 +968,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** The safety check and its question or hand-over; a confirmation that the owner declines ends the task (D13, D14). */
     suspend fun decide(proposal: Proposal, screen: ScreenSnapshot, tool: String, target: TableEntry?): Clearance {
-        val assessment = SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment)
+        val assessment = assessment(proposal, screen)
         // Spec 22.5.3: the gate keys on the category that the check rates, whatever the model declared, so the owner's
         // instructions for sending, calling or deleting come before the decision; a held call is decided on its next call.
         TaskScope.ofCategory(assessment.category)?.let(::held)?.let { return Clearance.Stop(Done(tool, held = it, executed = false)) }

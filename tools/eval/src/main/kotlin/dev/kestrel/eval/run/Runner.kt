@@ -176,6 +176,7 @@ class Runner(
         var since: Long? = null
         try {
             since = evidence.mark()
+            EvaluationClockRun.start(scope)
             judged = attempt(task, poison, scripts, number, scope, state).also {
                 if (state.commands.any { command -> command.sent }) observeRequests(number, scope.ledger)
             }
@@ -260,6 +261,7 @@ class Runner(
         }
         stopIfStopping()
         // The run's ledger, which requests-check reads after it, holds only the conversations that its own work reaches.
+        EvaluationClockRun.armRestore(scope)
         scope.ledger.begun = quietly { hooks.requestsBegin() }?.get("ledger") == "begun"
         val turns = TurnRunner(task, number, scope, state, options, tags, ::stopIfStopping, conversations, restarter, renewed) { gate.spent }.run()
         // From here on the run's checks read what its turns left, each shared read once (plan 8I's fix round).

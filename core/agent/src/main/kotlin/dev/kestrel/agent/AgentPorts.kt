@@ -7,6 +7,7 @@ import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.AppsPort
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.EyesPort
+import dev.kestrel.agent.port.EvaluationClockPolicy
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.RecentContacts
@@ -35,6 +36,7 @@ class AgentPorts(
     val goal: GoalPort,
     val history: HistoryPort,
     val guidance: GuidancePort,
+    val clockPolicy: EvaluationClockPolicy? = null,
 ) {
     /** These ports with [owner] in the owner's place: a run's own owner port, which traces its dialogue (plan 7A). */
     internal fun withOwner(owner: OwnerPort): AgentPorts = AgentPorts(
@@ -51,6 +53,7 @@ class AgentPorts(
         goal,
         history,
         guidance,
+        clockPolicy,
     )
 
     override fun toString(): String = "AgentPorts"

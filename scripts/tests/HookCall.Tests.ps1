@@ -7,6 +7,13 @@ Describe 'The hooks'' transport' {
         . "$PSScriptRoot\..\lib\HookCall.ps1"
     }
 
+    It 'installs the policy on a standalone owner-phone evaluation but never on an AVD or a read' {
+        $open = @(Format-HookExtra do s open)
+        Format-HookCall customization-eval $open -OwnerPhone | Should -Match 'ownerPhone:b:true'
+        Format-HookCall customization-eval $open | Should -Not -Match 'ownerPhone'
+        Format-HookCall customization-eval @(Format-HookExtra do s state) -OwnerPhone | Should -Not -Match 'ownerPhone'
+    }
+
     It 'writes a hook as content call with its typed extras, quoted for the device''s shell' {
         $extras = @(
             (Format-HookExtra -Name do -Type s -Value tap),

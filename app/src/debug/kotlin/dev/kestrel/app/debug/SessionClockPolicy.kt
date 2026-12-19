@@ -1,0 +1,115 @@
+package dev.kestrel.app.debug
+
+import dev.kestrel.agent.port.AlarmIdentity
+import dev.kestrel.agent.port.EvaluationClockPolicy
+import dev.kestrel.agent.port.OperationState
+import dev.kestrel.privacy.settings.SettingKey
+import dev.kestrel.privacy.settings.SettingsStore
+import dev.kestrel.privacy.settings.StoredSetting
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
+import java.time.LocalDateTime
+
+internal class SessionClockPolicy(private val store: SettingsStore) : EvaluationClockPolicy {
+    @Serializable
+    internal data class Grant(
+        val run: String,
+        val id: String,
+        val label: String,
+        val time: String,
+        val days: Set<Int>,
+        val first: String,
+        val final: String?,
+        val state: String? = null,
+    ) {
+        fun matches(plan: AlarmIdentity) = label == plan.label && time == plan.time.toString() &&
+            days == plan.days.map { it.value }.toSet() && first == plan.firstRing.toString() && final == plan.finalDate?.toString()
+
+        override fun toString() = "Grant(state=$state)"
+    }
+
+    @Serializable
+    internal data class State(val active: String?, val grants: List<Grant>)
+
+    private val lock = Mutex()
+    private suspend fun read() = (store.read(KEY) as? StoredSetting.Value)?.value
+    private suspend fun current() = checkNotNull(read()) { "Missing evaluation clock policy." }
+
+    suspend fun installed() = read() != null
+    suspend fun install() = lock.withLock {
+        check(store.read(KEY) == StoredSetting.Absent)
+        store.set(KEY, State(null, emptyList()))
+    }
+
+    suspend fun start(run: String) = lock.withLock {
+        require(ID.matches(run))
+        val state = current()
+        check(state.active == null && state.grants.isEmpty())
+        store.set(KEY, state.copy(active = run))
+    }
+
+    suspend fun grant(run: String, id: String, alarm: AlarmIdentity) = lock.withLock {
+        val state = current()
+        check(state.active == run && state.grants.none { it.id == id || it.matches(alarm) })
+        require(ID.matches(id))
+        val label = requireNotNull(alarm.label)
+        require(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}").matches(label))
+        require(alarm.finalDate == null || alarm.days.isEmpty() && alarm.finalDate!! >= alarm.firstRing)
+        val grant = Grant(run, id, label, alarm.time.toString(), alarm.days.map { it.value }.toSet(), alarm.firstRing.toString(), alarm.finalDate?.toString())
+        store.set(KEY, state.copy(grants = state.grants + grant))
+    }
+
+    suspend fun operation(run: String): OperationState? =
+        current().grants.lastOrNull { it.run == run }?.state?.let(OperationState::valueOf)
+
+    suspend fun status(): String {
+        val state = read() ?: return "clockPolicy=missing"
+        return "clockPolicy=installed active=${state.active ?: "none"} operation=${state.grants.lastOrNull()?.state?.lowercase() ?: "none"}"
+    }
+
+    suspend fun revoke(run: String) = lock.withLock {
+        val state = current()
+        check(state.active == null || state.active == run)
+        store.set(KEY, State(null, state.grants.filterNot { it.run == run }))
+    }
+
+    override suspend fun authorize(plan: AlarmIdentity, now: LocalDateTime): String? = lock.withLock {
+        val state = read() ?: return null
+        val grant = state.grants.singleOrNull { it.run == state.active && it.state == null && it.matches(plan) } ?: return null
+        if (plan.firstRing.atTime(plan.time) < now.plusHours(3)) return null
+        persist(state, grant, OperationState.LAUNCHING)
+        grant.id
+    }
+
+    override suspend fun advance(id: String, state: OperationState): Boolean = lock.withLock {
+        val record = read() ?: return false
+        val grant = record.grants.singleOrNull { it.run == record.active && it.id == id } ?: return false
+        val previous = grant.state?.let(OperationState::valueOf) ?: return false
+        val valid = when (state) {
+            OperationState.LAUNCHING -> false
+            OperationState.LAUNCHED -> previous == OperationState.LAUNCHING
+            OperationState.MOVING -> previous == OperationState.LAUNCHED && grant.final != null
+            OperationState.SAVED -> previous == OperationState.MOVING
+            OperationState.DONE -> previous in setOf(OperationState.LAUNCHED, OperationState.MOVING, OperationState.SAVED)
+        }
+        if (valid) persist(record, grant, state)
+        valid
+    }
+
+    private suspend fun persist(state: State, grant: Grant, next: OperationState) {
+        store.set(KEY, state.copy(grants = state.grants.map { if (it.id == grant.id) grant.copy(state = next.name) else it }))
+    }
+
+    override suspend fun moving(id: String): Boolean {
+        val state = read() ?: return false
+        return state.grants.any { it.run == state.active && it.id == id && it.state == OperationState.MOVING.name }
+    }
+
+    companion object {
+        val KEY = SettingKey("evaluation-clock", State.serializer(), State(null, emptyList()))
+        val OWNER_PHONE = SettingKey("evaluation-owner-phone", Boolean.serializer(), true)
+        private val ID = Regex("[A-Za-z0-9_-]{1,80}")
+    }
+}

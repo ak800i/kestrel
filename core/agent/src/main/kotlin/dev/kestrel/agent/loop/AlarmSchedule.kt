@@ -10,6 +10,9 @@ import dev.kestrel.agent.loop.clock.ClockText
 import dev.kestrel.agent.loop.clock.ClockWords
 import dev.kestrel.agent.loop.clock.FiringPlan
 import dev.kestrel.agent.port.AlarmDay
+import dev.kestrel.agent.port.AlarmIdentity
+import dev.kestrel.agent.port.EvaluationClockPolicy
+import dev.kestrel.agent.port.OperationState
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -67,6 +70,12 @@ import java.util.Locale
 internal class AlarmSchedule(private val run: TaskRun, private val tool: String, private val target: String?) {
     private val registered = ClockApps.of(target)
     private val app get() = checkNotNull(registered).app
+    private var operation: String? = null
+
+    private suspend fun advance(state: OperationState): Boolean {
+        val policy = run.ports.clockPolicy ?: return true
+        return operation?.let { policy.advance(it, state) } == true
+    }
 
     /**
      * What the tool did: [Set] with its result and the app in [front] afterwards; or [NotSet] with the step's outcome.
@@ -121,6 +130,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         // The intent that the call's time chose shows the clock's screen only for a move to a later day.
         val initial = asked.plan(now)
         if (registered == null) {
+            if (run.ports.clockPolicy != null) return Result.NotSet(Outcome.Failed(EvaluationClockPolicy.REFUSAL))
             val at = firing()
             return when (val plan = asked.plan(at)) {
                 is AlarmPlan.Passed -> Result.NotSet(Outcome.Failed(AlarmPlan.passed(call, plan, at.toLocalDate())))
@@ -163,7 +173,16 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             putBack(front, launch.target)
             return Result.NotSet(Outcome.Failed(refusal))
         }
-        if (!run.launches.open(launch).done) return Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED)).also { putBack(front, launch.target) }
+        run.ports.clockPolicy?.let { policy ->
+            val requested = AlarmIdentity(firing.label, firing.time, firing.days, firing.next, firing.date)
+            operation = if (call.label == firing.label) policy.authorize(requested, at) else null
+            if (operation == null) {
+                putBack(front, launch.target)
+                return Result.NotSet(Outcome.Failed(EvaluationClockPolicy.REFUSAL))
+            }
+        }
+        if (!run.launches.open(launch, operation).done) return Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED)).also { putBack(front, launch.target) }
+        if (!advance(OperationState.LAUNCHED)) return Result.Set(line("The evaluation lost the alarm operation after launch."), null)
         if (plan is AlarmPlan.Intent) {
             val result = if (app.verifyIntent) {
                 if (run.gate()) return Result.Set(line("Kestrel could not verify the alarm: $PAUSED."), null)
@@ -176,14 +195,18 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                     "Kestrel could not verify the alarm after the intent. Check the clock's alarm list before trying again."
                 } else asked.line(plan, at)
             } else asked.line(plan, at)
+            advance(OperationState.DONE)
             return Result.Set(line(result), front = putBack(front, launch.target))
         }
         run.ports.screen.waitForFront(launch.target, ScreenSteps.FRONT_WAIT_MILLIS)
         // The clock's screen shows the alarm for its next time as the intent fired; the move takes it to its date.
         val existed = listed.cards.filter { !it.repeats && it.time == asked.time }
         val alarm = ClockAlarm(asked.time, firing.label, checkNotNull(asked.date), firing.next, at.toLocalDate(), existed)
+        if (!advance(OperationState.MOVING)) return Result.Set(stopped(alarm, "the authorization was lost"), null)
         val moved = move(alarm, listed)
-        return Result.Set(moved.ok, front = if (moved.paused) null else putBack(front, launch.target))
+        val shown = if (moved.paused) null else putBack(front, launch.target)
+        if (!moved.paused) advance(OperationState.DONE)
+        return Result.Set(moved.ok, front = shown)
     }
 
     // The phone's time as the alarm intent fires.
@@ -294,6 +317,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 is ClockStep.Lost -> return Move(stopped(alarm, step.why))
                 is ClockStep.Press -> {
                     press(screen, step)?.let { return Move(stopped(alarm, it)) }
+                    if (step.saves && !advance(OperationState.SAVED)) return Move(line("The alarm could not be verified after Save."))
                     val next = settled(before, settles = 1)
                     if (step.saves) {
                         val saved = scan(alarm.today, next)
@@ -361,7 +385,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
     private suspend fun act(screen: ScreenSnapshot, element: ScreenElement, kind: ActionKind, what: String, action: (ScreenElement) -> ScreenAction): String? {
         val proposed = if (kind == ActionKind.SCROLL) Tools.SCROLL else Tools.TAP
         val proposal = Proposal(proposed, kind, Category.ORDINARY_SETTINGS, targetKey = element.key, frontAppLabel = run.label(target))
-        if (run.assess(proposal, screen).decision != Decision.Run) return "the safety check did not let Kestrel press $what"
+        if (run.assess(proposal, screen, operation).decision != Decision.Run) return "the safety check did not let Kestrel press $what"
         val outcome = run.ports.screen.act(action(element))
         run.log(TaskLog.Kind.ACTION, "$tool: ${if (kind == ActionKind.SCROLL) "scrolled" else "pressed"} $what in the clock app (${if (outcome.done) "done" else "failed"})")
         if (!outcome.done) return "Kestrel could not press $what"

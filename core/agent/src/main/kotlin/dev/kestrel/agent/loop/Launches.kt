@@ -1,6 +1,7 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.observe.ScreenText
+import dev.kestrel.agent.loop.clock.ClockApps
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.IntentSpec
@@ -35,7 +36,17 @@ internal class Launches(private val run: TaskRun) {
      * Opens [launch], as every tool and the return to the task's app do. The app that opened is one that the run used,
      * which the command's record names, also when no later step acts in it (design 8.1 of sub-project 7).
      */
-    suspend fun open(launch: CheckedLaunch): ActionOutcome {
+    suspend fun open(launch: CheckedLaunch, alarmOperation: String? = null): ActionOutcome {
+        val activity = launch.opens as? CheckedLaunch.Opens.Activity
+        if (run.ports.clockPolicy != null && activity != null) {
+            val target = launch.target
+            val clock = run.ports.screen.resolve(IntentSpec("android.intent.action.SET_ALARM"))
+            if (target == clock || ClockApps.of(target) != null) {
+                val allowed = activity.intent.action == "android.intent.action.SHOW_ALARMS" ||
+                    (activity.intent.action == "android.intent.action.SET_ALARM" && alarmOperation != null && target == clock)
+                if (!allowed) return ActionOutcome(false, reason = "This evaluation cannot change the clock.")
+            }
+        }
         val outcome = run.ports.screen.act(ScreenAction.Launch(launch))
         if (outcome.done) launch.target?.let { run.trace.acted(it) }
         return outcome
