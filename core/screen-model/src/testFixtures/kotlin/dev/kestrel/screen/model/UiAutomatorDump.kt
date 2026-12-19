@@ -14,11 +14,12 @@ object UiAutomatorDump {
     fun settingsApi37(page: String): ScreenSnapshot = read("settings-api37/$page.xml")
 
     /** The recording at [resource], relative to this package's resources. */
-    fun read(resource: String): ScreenSnapshot {
+    fun read(resource: String, omitRedacted: Boolean = false): ScreenSnapshot {
         val stream = UiAutomatorDump::class.java.getResourceAsStream(resource) ?: throw IllegalArgumentException("No recording $resource")
         val document = stream.use { DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(it) }
         val elements = mutableListOf<ScreenElement>()
         fun walk(node: Element, parent: Int?) {
+            if (omitRedacted && node.attributes.length == 1 && node.hasAttribute("resource-id") && !node.hasChildNodes()) return
             val index = elements.size
             elements += element(node, index, parent)
             children(node).forEach { walk(it, index) }

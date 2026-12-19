@@ -9,13 +9,13 @@ import kotlin.math.abs
  * One window of a clock's alarm list: its [cards] from the top to the bottom, and the list's own [top] and [bottom]
  * on the screen, which cut the cards at the window's edges.
  */
-internal class ClockWindow(val cards: List<ShownCard>, val top: Int, val bottom: Int)
+internal class ClockWindow(val cards: List<ShownCard>, val top: Int, val bottom: Int, val hidden: List<String> = emptyList())
 
 /**
  * A card of the alarm list as one window shows it: its alarm, or null when the window cuts off the card's time or its
  * switch, and the part of the card that the window shows, from [top] to [bottom] on the screen.
  */
-internal class ShownCard(val card: ClockCard?, val top: Int, val bottom: Int)
+internal class ShownCard(val card: ClockCard?, val top: Int, val bottom: Int, val summary: String? = null)
 
 internal sealed interface ListRead {
     class Complete(val cards: List<ClockCard>) : ListRead
@@ -40,9 +40,12 @@ internal class ClockListReading {
     private var coveredBottom = 0
 
     private var unplaced = false
+    private val required = mutableMapOf<String, Int>()
+    private val visible = mutableMapOf<String, Int>()
 
     fun finish(top: Boolean, bottom: Boolean): ListRead {
         if (unplaced) return ListRead.Incomplete(ClockWords.UNPLACED)
+        if (required.any { (key, count) -> visible.getOrDefault(key, 0) < count }) return ListRead.Incomplete(ClockWords.UNPLACED)
         if (!read || !top || !bottom) return ListRead.Incomplete("the list was not read to both ends")
         return ListRead.Complete(placed.sortedBy { it.top }.map { it.card ?: return ListRead.Incomplete("a card's time or switch was not visible") })
     }
@@ -53,13 +56,23 @@ internal class ClockListReading {
      */
     fun add(window: ClockWindow, scrolled: Direction?): Boolean {
         if (unplaced) return false
+        val summaries = window.cards.mapNotNull { it.summary }
+        if (window.hidden.isNotEmpty()) {
+            for ((key, count) in (summaries + window.hidden).groupingBy { it }.eachCount()) {
+                required[key] = maxOf(count, required.getOrDefault(key, 0))
+            }
+        }
+        for ((key, count) in summaries.groupingBy { it }.eachCount()) visible[key] = maxOf(count, visible.getOrDefault(key, 0))
         if (scrolled == null) {
             if (read) return false.also { unplaced = true }
             place(window, 0)
             return true
         }
         val step = window.bottom - window.top
-        val distances = window.cards.flatMap { shown -> placed.flatMap { anchors(it, shown, window) } } + (if (scrolled == Direction.DOWN) step else -step)
+        val distances = window.cards.flatMap { shown -> placed.flatMap { anchors(it, shown, window) } }.toMutableList()
+        val crossesEdge = if (scrolled == Direction.DOWN) placed.any { !it.bottomWhole && it.card == null }
+        else placed.any { !it.topWhole && it.card == null }
+        if (required.isEmpty() && !crossesEdge) distances += if (scrolled == Direction.DOWN) step else -step
         val fitting = distances.map { offset + it }.distinct().filter { candidate ->
             val moved = candidate - offset
             (if (scrolled == Direction.DOWN) moved > 0 else moved < 0) && abs(moved) <= step && fits(window, candidate)

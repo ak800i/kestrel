@@ -1,6 +1,7 @@
 package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.AlarmSchedule
+import dev.kestrel.agent.loop.samsung
 import dev.kestrel.agent.loop.clock.ClockWords
 import dev.kestrel.agent.loop.clock.GoogleClock
 import dev.kestrel.agent.port.ActionOutcome
@@ -453,10 +454,30 @@ class AlarmDateTest {
 
     @Test
     fun aClockThatCannotReadDoesNotOpenTheList() = runTest {
-        val h = listing(SAMSUNG)
+        val h = listing("com.example.clock")
         h.run("list my alarms")
         assertTrue(h.screen.sent.isEmpty())
         assertTrue(h.lastRequestText().contains(AlarmSchedule.NOT_READABLE))
+    }
+
+    @Test fun samsungListsEachAlarmAndReturnsToTheOriginalApp() = runTest {
+        val h = listing(SAMSUNG)
+        h.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { samsung("same-time") }
+        h.screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) { HOME }
+        h.run("list alarms")
+        assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+        assertEquals(HOME, h.screen.current)
+        assertEquals(2, Regex("alarm · 08:00 · on").findAll(h.lastRequestText()).count())
+        assertTrue(h.lastRequestText().contains("2 alarms. Set a missing alarm with set_alarm."))
+    }
+
+    @Test fun aPauseOnTheSamsungListMakesNoFurtherPress() = runTest {
+        val h = listing(SAMSUNG)
+        h.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { samsung("weekly") }
+        h.owner.gates += listOf(Gate.GO, Gate.GO, Gate.RESUMED)
+        h.run("list alarms")
+        assertEquals(listOf("Launch"), h.kinds())
+        assertTrue(h.lastRequestText().contains("the task was paused"))
     }
 
     @Test

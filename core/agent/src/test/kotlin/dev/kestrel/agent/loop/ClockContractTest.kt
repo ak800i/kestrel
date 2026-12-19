@@ -25,9 +25,9 @@ class ClockContractTest {
     private val asked = AlarmPlan.Asked(time, emptySet(), date.plusDays(2))
 
     @Test
-    fun registeredAndUnknownAreDifferentEvenWithNoCapabilities() {
+    fun samsungStartsWithReadAndUnknownClocksAreNotRegistered() {
         assertEquals(ClockCapability.entries.toSet(), ClockApps.of("com.google.android.deskclock")?.capabilities)
-        assertEquals(emptySet<ClockCapability>(), ClockApps.of("com.sec.android.app.clockpackage")?.capabilities)
+        assertEquals(setOf(ClockCapability.READ), ClockApps.of("com.sec.android.app.clockpackage")?.capabilities)
         assertNull(ClockApps.of("com.example.clock"))
     }
 

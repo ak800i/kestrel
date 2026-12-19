@@ -38,24 +38,10 @@ internal class RegisteredClock(val app: ClockApp, val capabilities: Set<ClockCap
 internal object ClockApps {
     private val registered = listOf(
         RegisteredClock(GoogleClock, ClockCapability.entries.toSet()),
-        RegisteredClock(SamsungClock, emptySet()),
+        RegisteredClock(SamsungClock, setOf(ClockCapability.READ)),
     ).associateBy { it.app.packageName }
 
     fun of(packageName: String?): RegisteredClock? = registered[packageName]
-}
-
-/** No Samsung operation is permitted until the corresponding screen rules have been verified. */
-internal object SamsungClock : ClockApp {
-    override val packageName = "com.sec.android.app.clockpackage"
-    override val order = ListOrder.AS_ARRANGED
-    override val maxAlarms = 50
-    override val maxSteps = 0
-    override fun window(screen: ScreenSnapshot, today: LocalDate): ClockWindow? = null
-    override fun alarmList(screen: ScreenSnapshot): ScreenElement? = null
-    override fun storedLabel(label: String?): String? = error("The alarm label rule is not verified")
-    override fun takes(cards: Collection<ClockCard>, plan: FiringPlan): List<ClockCard> = error("The alarm intent rule is not verified")
-    override fun step(screen: ScreenSnapshot, alarm: ClockAlarm) = ClockStep.Lost(ClockWords.NOT_LISTED)
-    override fun leave(screen: ScreenSnapshot): ClockStep.Press? = null
 }
 
 internal data class FiringPlan(val time: LocalTime, val label: String?, val days: Set<DayOfWeek>, val next: LocalDate, val date: LocalDate?) {
