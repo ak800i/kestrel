@@ -4,6 +4,7 @@ import dev.kestrel.agent.port.Expect
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
 
@@ -36,7 +37,11 @@ internal object AgentScreenChecks {
         return snapshot.elements.any { it.windowId == window.id && it.isActionable }
     }
 
-    /** Where a swipe goes: across the element that [key] names, or across the app window in front, or the whole [screen]. */
+    /**
+     * Where a swipe goes: across the element that [key] names; with the shade open, across its tiles, where a downward
+     * stroke opens all of Quick Settings (plan 9B's fix round 2, [SystemUiIds.quickSettingsArea]); or across the app window
+     * in front, or the whole [screen].
+     */
     fun swipeArea(snapshot: ScreenSnapshot, key: String?, screen: IntRect): IntRect? =
-        if (key != null) snapshot.element(key)?.bounds else front(snapshot)?.bounds ?: screen
+        if (key != null) snapshot.element(key)?.bounds else SystemUiIds.DEFAULT.quickSettingsArea(snapshot) ?: front(snapshot)?.bounds ?: screen
 }

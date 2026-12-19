@@ -95,17 +95,18 @@ class ObservationBuilder(
             .map { it.id }.toSet()
 
         val visible = BooleanArray(elements.size)
-        // A tile whose own view has no ID is known by a part inside it, such as Android 13's tile_label (plan 9B).
-        val holdsTilePart = BooleanArray(elements.size)
-        for (element in elements) element.parent?.let { if (parts.isTile(element)) holdsTilePart[it] = true }
+        // A tile whose own view has no ID is known by a part inside it, such as Android 13's tile_label (plan 9B); a SystemUI
+        // panel, such as Android 13's Internet panel, shows its controls as an app does (plan 9B's fix round 2).
+        val tiles = parts.tiles(snapshot)
+        val panels = parts.panels(snapshot)
         var notifications = 0
         for ((index, element) in elements.withIndex()) {
             val window = snapshot.windows.firstOrNull { it.id == element.windowId }
             if (window == null || window.id !in shownIds || hidden(element.packageName)) continue
-            if (isSystemUi(window)) {
+            if (isSystemUi(window) && window.id !in panels) {
                 val chain = listOf(index) + ScreenTree.ancestors(snapshot, index)
                 if (parts.isNotification(element) && ScreenTree.ancestors(snapshot, index).none { parts.isNotification(elements[it]) }) notifications++
-                val tile = chain.any { parts.isTile(elements[it]) || holdsTilePart[it] }
+                val tile = chain.any { it in tiles }
                 if (tile && chain.none { parts.isNotification(elements[it]) }) visible[index] = true
                 // SystemUI's sliders, such as the brightness dialog's and the shade's, stay too (design D19 of sub-project 6).
                 if (element.slider && element.enabled && chain.none { parts.isNotification(elements[it]) }) visible[index] = true

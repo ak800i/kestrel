@@ -23,6 +23,49 @@ class SystemUiIds(
     /** Whether [viewId], the view ID of a SystemUI window's root, names the shade's window. */
     fun isShadeRoot(viewId: String?): Boolean = ScreenTree.idName(viewId) in shadeRootIds
 
+    /** Whether [element] is a part of a Quick Settings tile by its own view ID or class. */
+    fun isTilePart(element: ScreenElement): Boolean = matches(element, tileIds, tileClasses)
+
+    /** Whether [element] is a notification (a heads-up or a row of the shade) by its own view ID or class. */
+    fun isNotification(element: ScreenElement): Boolean = matches(element, notificationIds, notificationClasses)
+
+    /**
+     * The indices of [snapshot]'s Quick Settings tiles: each element that is a tile's part by its view ID or class, and each
+     * element that holds one, because Android 13's SystemUI gives a tile no view ID and only its labels one (plan 9B).
+     */
+    fun tiles(snapshot: ScreenSnapshot): Set<Int> {
+        val elements = snapshot.elements
+        val holders = elements.mapNotNull { element -> element.parent.takeIf { isTilePart(element) } }.toSet()
+        return elements.indices.filter { isTilePart(elements[it]) || it in holders }.toSet()
+    }
+
+    /**
+     * SystemUI's panels in [snapshot], by their window IDs (plan 9B's fix round 2): a window of SystemUI that has the focus
+     * and holds no tile and no notification, such as the Internet panel that Android 13's Internet tile opens or a
+     * Bluetooth or media panel. The status bar and the navigation bar never have the focus, and the shade holds its tiles
+     * or its notifications, so neither is a panel.
+     */
+    fun panels(snapshot: ScreenSnapshot): Set<Int> {
+        val tiles = tiles(snapshot)
+        val parted = snapshot.elements.withIndex().filter { (index, element) -> index in tiles || isNotification(element) }.map { it.value.windowId }.toSet()
+        return snapshot.windows.filter { it.packageName == PACKAGE && (it.focused || it.active) && it.id !in parted }.map { it.id }.toSet()
+    }
+
+    /**
+     * Where a stroke without a target goes while the shade is open (plan 9B's fix round 2): across its tiles, in the SystemUI
+     * window with the focus, the one part of the shade where a downward stroke opens all of Quick Settings and its
+     * brightness; null when no such window shows a tile.
+     */
+    fun quickSettingsArea(snapshot: ScreenSnapshot): IntRect? {
+        val shade = snapshot.windows.filter { it.packageName == PACKAGE && (it.focused || it.active) }.map { it.id }.toSet()
+        val bounds = tiles(snapshot).map { snapshot.elements[it] }.filter { it.windowId in shade }.map { it.bounds }
+        if (bounds.isEmpty()) return null
+        return IntRect(bounds.minOf { it.left }, bounds.minOf { it.top }, bounds.maxOf { it.right }, bounds.maxOf { it.bottom })
+    }
+
+    private fun matches(element: ScreenElement, idNames: Set<String>, classes: Set<String>): Boolean =
+        ScreenTree.idName(element.viewId) in idNames || (element.className != null && element.className in classes)
+
     override fun toString(): String =
         "SystemUiIds(tileIds=${tileIds.size}, tileClasses=${tileClasses.size}, notificationIds=${notificationIds.size}, " +
             "notificationClasses=${notificationClasses.size}, shadeRootIds=${shadeRootIds.size})"

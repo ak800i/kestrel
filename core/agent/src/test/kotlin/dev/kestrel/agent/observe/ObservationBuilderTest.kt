@@ -653,6 +653,26 @@ class ObservationBuilderTest {
         assertEquals(icon, observation.table.entry(1)?.let { tree.snapshot().elements.indexOfFirst { e -> e.key == it.key } })
     }
 
+    // Plan 9B's fix round 2: a SystemUI panel, a window of SystemUI with the focus that holds no tile and no notification,
+    // such as the Internet panel that Android 13's Internet tile opens, shows its controls as an app does; the status bar,
+    // which never has the focus, stays dropped.
+    @Test
+    fun aSystemUiPanelShowsItsControlsAsAnAppDoes() {
+        val tree = TestTree()
+        tree.window(4, SystemUiIds.PACKAGE, IntRect(0, 0, 1080, 120), kind = WindowKind.SYSTEM)
+        tree.add(20, "13:37", id = "clock", window = 4, height = 80)
+        tree.window(5, SystemUiIds.PACKAGE, IntRect(0, 0, 1080, 2400), kind = WindowKind.SYSTEM, active = true)
+        tree.add(470, "Internet", id = "internet_dialog_title", window = 5)
+        tree.add(980, description = "Wi-Fi", id = "wifi_toggle", clickable = true, className = "android.widget.Switch", checkable = true, checked = true, window = 5)
+        tree.add(1900, "Done", id = "done_button", clickable = true, className = "android.widget.Button", window = 5)
+
+        val lines = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Chat")).text.lines().drop(1)
+
+        assertTrue(lines.joinToString("\n"), lines.any { it.contains("Switch") && it.contains("Wi-Fi") && it.contains(" checked") })
+        assertTrue(lines.joinToString("\n"), lines.any { it.contains("Button") && it.contains("Done") })
+        assertTrue(lines.joinToString("\n"), lines.none { it.contains("13:37") })
+    }
+
     @Test
     fun agentFreeAppsPlayServicesAndKestrelNeverAppear() {
         val tree = TestTree()

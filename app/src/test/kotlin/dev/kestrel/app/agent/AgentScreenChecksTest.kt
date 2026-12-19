@@ -5,6 +5,11 @@ import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.ScreenElement
+import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.SystemUiIds
+import dev.kestrel.screen.model.WindowKind
+import dev.kestrel.screen.model.WindowSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -47,6 +52,31 @@ class AgentScreenChecksTest {
         assertEquals(field.bounds, AgentScreenChecks.swipeArea(chat, field.key, screen))
         assertEquals(IntRect(0, 0, 1080, 2400), AgentScreenChecks.swipeArea(chat, null, IntRect(0, 0, 10, 10)))
         assertNull(AgentScreenChecks.swipeArea(chat, "gone", screen))
+    }
+
+    // Plan 9B's fix round 2: on the open shade a stroke without a target goes across its tiles, where a downward stroke opens
+    // all of Quick Settings with its brightness; from the screen's middle, below the tiles, it opened nothing.
+    @Test
+    fun aSwipeOnTheOpenShadeGoesAcrossItsTiles() {
+        val screen = IntRect(0, 0, 1080, 2400)
+        val shade = ScreenSnapshot(
+            0,
+            listOf(WindowSummary(9, WindowKind.SYSTEM, SystemUiIds.PACKAGE, null, screen, layer = 3, active = true, focused = true)),
+            listOf(
+                ScreenElement("tile", 9, packageName = SystemUiIds.PACKAGE, className = "android.widget.Switch", label = "On", bounds = IntRect(42, 525, 529, 735)),
+                ScreenElement(
+                    "label", 9, parent = 0, packageName = SystemUiIds.PACKAGE, viewId = "${SystemUiIds.PACKAGE}:id/tile_label", label = "Internet",
+                    bounds = IntRect(163, 579, 418, 630),
+                ),
+                ScreenElement("tile2", 9, packageName = SystemUiIds.PACKAGE, className = "android.widget.Switch", label = "Off", bounds = IntRect(550, 525, 1037, 735)),
+                ScreenElement(
+                    "label2", 9, parent = 2, packageName = SystemUiIds.PACKAGE, viewId = "${SystemUiIds.PACKAGE}:id/tile_label", label = "Flashlight",
+                    bounds = IntRect(671, 579, 979, 630),
+                ),
+            ),
+        )
+
+        assertEquals(IntRect(42, 525, 1037, 735), AgentScreenChecks.swipeArea(shade, null, screen))
     }
 
     @Test
