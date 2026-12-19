@@ -329,6 +329,8 @@ if ($Sitting -eq '2' -and $null -ne $savedCredits) { $credits = [double]$savedCr
 $compareRefused = "The owner's Copilot account does not list the model $CompareModel, so the comparison does not run; give -CompareModel one of the models that Kestrel's page ""Providers and profiles"" shows for the Copilot profile."
 # Whether a dry run registered the restore of kestrel-api37's touch rule and branch (Register-TouchSourceRestore).
 $touchSourceSaved = $false
+# The sitting's evaluation session on each device, by its serial (Open-AgentEvaluation).
+$agentEvaluations = @{}
 
 # The first line of an error, for the results: any e-mail address, a mailto: URI and each text value of the owner's
 # configuration are left out, because a command that fails, such as Gmail's mailto:, names them in its error
@@ -402,6 +404,25 @@ function Complete-Restore($Restore) {
     } catch {
         $Restore.Reason = Format-Failure $_
     }
+}
+
+# The sitting's evaluation session on the device, opened once with no fixture and closed by the sitting's restores
+# (plan 9C). Every task that the sitting starts through a hook, with its scripted model or live, runs in it: Kestrel
+# gives a hook's task in the owner's context no model, because such a task records its run in his store's usage and
+# memory. A session holds its own store, memory and usage, so the owner's stay as they were.
+function Open-AgentEvaluation([string]$Device) {
+    if ($script:agentEvaluations.ContainsKey($Device)) { return $script:agentEvaluations[$Device] }
+    $opened = ConvertFrom-HookPairs (Invoke-DeviceHook $Device customization-eval @{ Do = 'open'; Fixture = 'none' })
+    $session = "$($opened['session'])"
+    if ($session -cnotmatch '^[a-z0-9]{16,32}$') { throw "No evaluation session opened on $(Get-DeviceName $Device)." }
+    Register-Restore "the evaluation session on $(Get-DeviceName $Device)" "Run: scripts\hook.ps1 -Serial $Device customization-eval -Do close -Session $session" @{ Device = $Device; Session = $session } {
+        param($Data)
+        $closed = ConvertFrom-HookPairs (Invoke-DeviceHook $Data.Device customization-eval @{ Do = 'close'; Session = $Data.Session })
+        if ($closed['closed'] -ne 'yes') { throw 'the evaluation session did not close' }
+    } | Out-Null
+    if ($opened['fixture'] -ne 'none' -or $opened['approved'] -ne '0') { throw 'Unexpected evaluation fixture.' }
+    $script:agentEvaluations[$Device] = $session
+    $session
 }
 
 # Runs the restores at the sitting's end, newest first, each in the finally block of the one before, so that a stop such
@@ -813,6 +834,7 @@ function Register-TouchSourceRestore([string]$Device) {
 # a tap on a fixture button must cancel the task through OwnerSignal. The branch goes to agent-touch-source and the record.
 function Invoke-FingerCheck([string]$Device) {
     Register-TouchSourceRestore $Device
+    $session = Open-AgentEvaluation $Device
     $source = ConvertFrom-HookPairs (Invoke-DeviceHook $Device agent-touch-source)
     $branch = $null
     $skipped = $false
@@ -830,9 +852,9 @@ function Invoke-FingerCheck([string]$Device) {
             break
         }
         # The task starts after his Enter, with a script of its own, so that only a touch after the prompt can end it.
-        Install-AgentScript -Name 'finger.json' -Replies (Get-SpeechScript wait)
+        Install-AgentScriptOn $Device 'finger.json' (Get-SpeechScript wait) $session
         $tag = New-CheckTag
-        Invoke-DeviceHook $Device voice @{ Send = 'heard'; Text = 'Kestrel, wait on this screen.'; Named = $true; Tag = $tag } | Out-Null
+        Invoke-DeviceHook $Device voice @{ Send = 'heard'; Text = 'Kestrel, wait on this screen.'; Named = $true; Tag = $tag; Session = $session } | Out-Null
         $state = Wait-AgentState -Tag $tag -Seconds 30 -Until { param($State) $State['phase'] -eq 'running' }
         if (-not $state -or $state['phase'] -ne 'running') { throw 'the fixture task did not start' }
         # The task runs a moment before its touch watcher's window shows, and a touch before that ends nothing (the first
@@ -854,7 +876,7 @@ function Invoke-FingerCheck([string]$Device) {
         }
         Stop-SpeechTask $tag
     }
-    Invoke-DeviceHook $Device agent-script @{ Clear = $true } | Out-Null
+    Invoke-DeviceHook $Device agent-script @{ Clear = $true; Session = $session } | Out-Null
     if (-not $branch) {
         Invoke-DeviceHook $Device agent-touch-source @{ Rule = $source['rule']; Branch = 'A' } | Out-Null
         return $(if ($skipped) { 'skipped' } else { 'none' })
@@ -1390,13 +1412,14 @@ function Measure-Gain([string]$Device) {
 function Get-StandInText([string]$Text) { if ($Text -match '^\w+\.$') { $Text.TrimEnd('.') } else { $Text } }
 
 # The speech checks of one device (scripts\lib\AgentChecks.ps1) in both voices, with Kestrel on its own microphone and
-# :testapp in front; a dry run plays each clip's text into Kestrel's stand-in microphone instead. The scripted model is
-# removed again afterwards. The checks run in the owner's context, whose memory no script writes (plan 8E): the remember
-# check declines Kestrel's question, and ends it when it stays open (Invoke-AgentSpeechCheck), so nothing is written and
-# nothing is removed afterwards.
+# :testapp in front; a dry run plays each clip's text into Kestrel's stand-in microphone instead. The checks, their
+# scripted model and the clips' transcripts run in the sitting's evaluation session on the device (Open-AgentEvaluation;
+# plan 9C), whose script is removed again afterwards; the remember check still declines Kestrel's question, and ends it
+# when it stays open (Invoke-AgentSpeechCheck), so nothing is written there either.
 function Invoke-SpeechOn([string]$Serial) {
     $texts = @{}
     foreach ($row in @(Read-Corpus -Path (Join-Path $PSScriptRoot '..\corpus\commands.txt')) + @(Read-Corpus -Path (Join-Path $PSScriptRoot '..\corpus\checks.txt'))) { $texts[$row.Id] = $row.Text }
+    $session = Open-AgentEvaluation $Serial
     Start-Listening $Serial $(if ($DryRun) { 'quiet' } else { 'own' })
     $gain = 1.0
     if (-not $DryRun) {
@@ -1422,7 +1445,7 @@ function Invoke-SpeechOn([string]$Serial) {
                 Invoke-Device $Serial 'am start -n dev.kestrel.testapp/.FixturesActivity' | Out-Null
                 $run++
                 try {
-                    $result = Invoke-AgentSpeechCheck -Check $check -Clip ([pscustomobject]@{ Voice = $voice; Text = $texts[$check.Clip]; Path = $path }) -Play $play
+                    $result = Invoke-AgentSpeechCheck -Check $check -Clip ([pscustomobject]@{ Voice = $voice; Text = $texts[$check.Clip]; Path = $path }) -Play $play -Session $session
                     if ($result.Passed) { $passed++ }
                     Add-Result speech "$(Get-DeviceName $Serial): $($result.Line)"
                 } catch {
@@ -1431,7 +1454,7 @@ function Invoke-SpeechOn([string]$Serial) {
             }
         }
     } finally {
-        Invoke-Hook agent-script @{ Clear = $true } | Out-Null
+        Invoke-Hook agent-script @{ Clear = $true; Session = $session } | Out-Null
         Add-Result speech "$(Get-DeviceName $Serial): $passed of $run speech checks passed"
     }
 }
@@ -1692,10 +1715,11 @@ function Test-CompareModel {
     (ConvertFrom-HookPairs (Invoke-DeviceHook $EmulatorSerial agent-live @{ Model = $CompareModel }))['model'] -eq 'listed'
 }
 
-# Install-AgentScript (scripts\lib\AgentChecks.ps1), which installs on the caller's $Serial, on the device $Serial.
-function Install-AgentScriptOn([string]$Serial, [string]$Name, [object[]]$Replies) {
+# Install-AgentScript (scripts\lib\AgentChecks.ps1), which installs on the caller's $Serial, on the device $Serial, in
+# its evaluation session $Session.
+function Install-AgentScriptOn([string]$Serial, [string]$Name, [object[]]$Replies, [string]$Session) {
     Write-Verbose "The scripted model goes to $Serial."
-    Install-AgentScript -Name $Name -Replies $Replies
+    Install-AgentScript -Name $Name -Replies $Replies -Session $Session
 }
 
 # Waits for the end of a live task that the step sent with its tag, at most $Seconds. A FREE question while $App is in
@@ -1967,14 +1991,8 @@ function Invoke-LookCloserStep {
             if ($state.testMode -ne 'on') { Enable-TestMode $device }
             Start-Listening $device 'quiet'
             if ((Invoke-DeviceHook $device agent-live @{ On = 'true' }) -notmatch '(^|\s)live=on(\s|$)') { throw 'No live session.' }
-            $opened = ConvertFrom-HookPairs (Invoke-DeviceHook $device customization-eval @{ Do = 'open'; Fixture = 'none' })
-            if ($opened.session -cnotmatch '^[a-z0-9]{16,32}$') { throw 'No evaluation session.' }
-            Register-Restore "the look-closer evaluation on $name" 'Close the evaluation.' @{ Device = $device; Session = $opened.session } {
-                param($Data)
-                Invoke-DeviceHook $Data.Device customization-eval @{ Do = 'close'; Session = $Data.Session } | Out-Null
-            } | Out-Null
-            if ($opened.fixture -ne 'none' -or $opened.approved -ne '0') { throw 'Unexpected evaluation fixture.' }
         }
+        $session = Open-AgentEvaluation $device
         $restore = Register-Restore "the screenshot approvals on $name" "Kestrel's settings > Safety > Screenshot approvals: tap Revoke on the row of Kestrel's test fixtures." @{ Device = $device; Before = $approvals } {
             param($Data)
             if (-not (Revoke-ScreenshotApprovals $Data.Device $Data.Before)) { throw 'an approval is left' }
@@ -1984,12 +2002,11 @@ function Invoke-LookCloserStep {
             Invoke-Device $device 'am start -W -S -n dev.kestrel.testapp/.OcrCanvasActivity' | Out-Null
             Start-Sleep -Seconds 3
             $tag = New-CheckTag
-            $with = @{ Send = 'heard'; Text = 'Kestrel, press Show details on the test canvas.'; Named = $true; Tag = $tag }
+            $with = @{ Send = 'heard'; Text = 'Kestrel, press Show details on the test canvas.'; Named = $true; Tag = $tag; Session = $session }
             if ($DryRun) {
-                Install-AgentScriptOn $device 'look-closer.json' @(@{ tool = 'look_closer'; arguments = @{ reason = 'The dry run looks closer.' } }, @{ tool = 'fail'; arguments = @{ reason = 'The dry run ends here.' } })
+                Install-AgentScriptOn $device 'look-closer.json' @(@{ tool = 'look_closer'; arguments = @{ reason = 'The dry run looks closer.' } }, @{ tool = 'fail'; arguments = @{ reason = 'The dry run ends here.' } }) $session
             } else {
                 $with.Live = $true
-                $with.Session = $opened.session
             }
             Invoke-DeviceHook $device voice $with | Out-Null
             $end = $null
@@ -2009,9 +2026,9 @@ function Invoke-LookCloserStep {
             Set-AgentRecord $recordFile 'sitting2Credits' $script:credits
             $result = if ($end.Result) { "end=$($end.Result['end']) steps=$($end.Result['steps']) credits=$($end.Result['credits']) model=$($end.Result['model'])" } else { 'did not end within 10 minutes' }
             Add-Result look-closer "${name}, the answer $(($answer -replace '^text:', '')): $result; the screenshot question came $($end.Asked) times, another app's free question $($end.Other) times (answered no); ""Details shown"" shows $paid times ($(if ($end.Result -and $end.Result['end'] -eq 'FINISHED' -and $paid -eq 1) { 'pass' } else { 'fail' })); spent=$(if ($unknown) { 'unknown' } else { Format-Number $spent 2 })"
-            if ($DryRun) { Invoke-DeviceHook $device agent-script @{ Clear = $true } | Out-Null }
+            if ($DryRun) { Invoke-DeviceHook $device agent-script @{ Clear = $true; Session = $session } | Out-Null }
             if ($unknown) { throw $unknownMessage }
-            if (-not $DryRun -and $read[0]['context'] -ne 'evaluation') { throw (New-SittingStop 'The command did not prove its evaluation context.') }
+            if (-not $read -or $read[0]['context'] -ne 'evaluation') { throw (New-SittingStop 'The command did not prove its evaluation context.') }
             if ($script:credits -ge $creditCeiling) { throw $ceilingMessage }
         }
         Complete-Restore $restore

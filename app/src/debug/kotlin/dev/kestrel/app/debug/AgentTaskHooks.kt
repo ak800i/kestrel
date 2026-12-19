@@ -154,17 +154,14 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         return "answered tag=$tag asking=$kind channel=card"
     }
 
-    // agent-script [--es session <id>] --es file <name> [--ez check true] | --ez clear true
-    // With check, the script is read by the scripted model's rules and not installed (plan 7G).
+    // agent-script --es session <id> --es file <name> [--ez check true] | --es session <id> --ez clear true
+    // With check, the script is read by the scripted model's rules and not installed (plan 7G). A script is installed in
+    // and cleared from an evaluation session's space only, never the owner's (VoiceHooks.modelSession; plan 9C).
     suspend fun script(extras: Bundle): String {
         val model = if (extras.getBoolean(EXTRA_CLEAR, false)) null else AgentScripts.load(EXTRA_FILE, extras.getString(EXTRA_FILE), AgentScripts.files(context.filesDir))
         if (model != null && extras.getBoolean(EXTRA_CHECK, false)) return "script=valid replies=${model.left}"
-        val space = if (extras.containsKey(EXTRA_SESSION)) {
-            val id = CustomizationHookAnswers.session(extras.getString(EXTRA_SESSION))
-            EvaluationSessions.of(graph).open(id) ?: throw HookError("the evaluation session is not open")
-        } else {
-            graph.roundCustomizations.owner
-        }
+        val id = VoiceHooks.modelSession(extras.getString(EXTRA_SESSION))
+        val space = EvaluationSessions.of(graph).open(id) ?: throw HookError("the evaluation session is not open")
         space.scriptedModel = model
         return if (model == null) "script=none" else "script=installed replies=${model.left}"
     }

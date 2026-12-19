@@ -14,7 +14,8 @@ import dev.kestrel.commands.Commands
 /**
  * Hook H2 of plan 4D, voice-expect: the phone compares the next transcripts of Kestrel's voice session with the text of a
  * clip that the PC plays, so that an air check reads the result of its own clip and never of a stray utterance
- * (2026-11-20-a71-checks-4d-interfaces.md, section 4). The match runs with its tag, as a tagged `voice -Send heard` does, or with `noRun`
+ * (2026-11-20-a71-checks-4d-interfaces.md, section 4). The match runs with its tag, as a tagged `voice -Send heard` does,
+ * in the evaluation session that `session` names (plan 9C), or with `noRun`
  * is only resolved; every other transcript while the expectation holds is dropped. With a corpus line's group (`group`),
  * its scene's labels (`labels`) and the corpus's contacts (`contacts`), a match with `noRun` is judged as voice-eval
  * judges the line, with CorpusVerdict (plan 4E), and without a match the closest stray is. The answers hold counts, times
@@ -36,6 +37,8 @@ internal class ExpectHooks(private val graph: AppGraph) {
         if (seconds !in 1..MAX_SECONDS) throw HookError("add --ei seconds with 1 to $MAX_SECONDS")
         val noRun = extras.getBoolean(EXTRA_NO_RUN, false)
         if (!noRun && VoiceHooks.refused(text, Build.HARDWARE)) throw HookError(VoiceHooks.YES_CALL_REFUSED)
+        // A match runs in the evaluation session that --es session names, as a tagged `voice -Send heard -Session` does.
+        val options = VoiceHooks.taskOptions(model = null, live = null, session = extras.getString(EXTRA_SESSION))
         // As voice-eval reads them: without contacts, the labels are the contacts too.
         val corpus = extras.getString(EXTRA_GROUP)?.let { group ->
             val labels = names(extras.getString(EXTRA_LABELS))
@@ -56,6 +59,7 @@ internal class ExpectHooks(private val graph: AppGraph) {
             if (next.words == 0) throw HookError("add -Text with words")
             expectation = next
             line = corpus
+            matchOptions = options
             listening.transcripts = { event -> check(graph, event) }
         }
         return "expecting tag=$tag seconds=$seconds"
@@ -97,6 +101,9 @@ internal class ExpectHooks(private val graph: AppGraph) {
         // The corpus line of the newest expectation, or null when voice-expect named no group (plan 4E).
         private var line: CorpusLine? = null
 
+        // The options of the newest expectation's match: the evaluation session that it names, or none.
+        private var matchOptions: Map<String, String> = emptyMap()
+
         private val TAG = Regex("[A-Za-z0-9_-]{1,32}")
         private const val DEFAULT_SECONDS = 15
         private const val MAX_SECONDS = 60
@@ -108,6 +115,7 @@ internal class ExpectHooks(private val graph: AppGraph) {
         private const val EXTRA_GROUP = "group"
         private const val EXTRA_LABELS = "labels"
         private const val EXTRA_CONTACTS = "contacts"
+        private const val EXTRA_SESSION = "session"
 
         // Decides for each transcript of a voice session whether it goes on to the Orchestrator, on the session's thread.
         private fun check(graph: AppGraph, event: Event.Heard): Boolean {
@@ -122,7 +130,7 @@ internal class ExpectHooks(private val graph: AppGraph) {
                 if (!current.offer(event.text, event.endedAt, event.closedAt, now, verdict)) return false
                 if (noRun) return false
                 try {
-                    VoiceHooks.tag(graph, current.tag, event)
+                    VoiceHooks.tag(graph, current.tag, event, matchOptions)
                 } catch (e: HookError) {
                     // A tagged text with the same tag came meanwhile; the match runs untagged, and its answer says command=0.
                 }

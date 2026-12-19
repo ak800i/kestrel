@@ -102,10 +102,11 @@
 #                                           from the screen in front, which never leave the device
 #   voice-eval -Close                       closes that recogniser
 # Speech through the air (plan 4D; the PC plays a clip through its speakers):
-#   voice-expect -Text 'text' -Tag k [-Seconds n] [-NoRun] [-Group group [-Labels 'label;label'] [-Contacts 'name;name']]
+#   voice-expect -Text 'text' -Tag k [-Seconds n] [-NoRun] [-Group group [-Labels 'label;label'] [-Contacts 'name;name']] [-Session <id>]
 #                                           for n seconds (15 by default, at most 60) compares each transcript of
 #                                           Kestrel's voice session with the text on the phone: the first with at most
-#                                           half its words wrong runs with the tag k (with -NoRun it is only resolved and
+#                                           half its words wrong runs with the tag k, in the context of the evaluation
+#                                           session <id> when -Session names one (with -NoRun it is only resolved and
 #                                           never runs); the others are dropped and counted; needs an open voice session.
 #                                           With -Group, -Result's right= judges a corpus line of that group as voice-eval's
 #                                           command= does, with the labels and contacts given, and without a match judges
@@ -242,8 +243,10 @@
 #                                           every other device, so that it never empties the owner's clipboard
 # sub-project 5B: agent hooks
 # The agent's checks (sub-project 5's design D28; :tools:eval, which scripts\eval.ps1 starts, runs these). A tagged task
-# is given with voice -Send heard -Text 'Kestrel, <task>' -Tag k [-Model id] [-Live]; in a debug build it runs only with
-# a script from agent-script, or live while the device's live session is open. No answer holds screen text, a prompt, a
+# is given with voice -Send heard -Text 'Kestrel, <task>' -Tag k -Session <id> [-Model id] [-Live]; in a debug build it
+# runs only in the evaluation session <id> (customization-eval -Do open), with that session's script from agent-script,
+# or live while the device's live session is open; Kestrel gives a hook's task in the owner's context no model, so that
+# no hook's task changes his store, memory or usage (plan 9C). No answer holds screen text, a prompt, a
 # reply or a name:
 #   agent-task -Result -Tag k [-Marker 'words'] [-Recipient 'name'] [-Digits 'digits']
 #                                           state=running, or state=done with the task's end (and error=<kind>, the kind
@@ -288,9 +291,12 @@
 #                                           answered ... channel=card, or held ... channel=card until=unlock for a Continue
 #                                           pressed on the lock screen, which answers by itself at the unlock within that
 #                                           lock; an error leaves the question open
-#   agent-script -File name.json [-Check] | -Clear
+#   agent-script -File name.json [-Check] -Session <id> | -Clear -Session <id>
 #                                           installs plan 5A's scripted model from files/agent-scripts/name.json in
-#                                           Kestrel's files folder (:tools:eval copies it there), or removes it; with
+#                                           Kestrel's files folder (:tools:eval copies it there) in the space of the
+#                                           evaluation session <id>, or removes it from there; Kestrel refuses both
+#                                           without a session, because a hook's task gets a model only in an evaluation
+#                                           session, never in the owner's context (plan 9C); with
 #                                           -Check (plan 7G) only reads the script by the scripted model's rules and
 #                                           installs nothing: script=valid replies=<n>, or an error that names the fault
 #   agent-state -Tag k                      the task's phase, its open question's kind, Kestrel's work, the hand-over, the
@@ -699,8 +705,8 @@ if ($Remove -and $Command -eq 'customization-eval' -and $Do -ne 'owner-canaries'
 if ($ItemPath -and -not ($Command -eq 'customization-eval' -and $Do -eq 'share')) { throw '-ItemPath needs customization-eval -Do share.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'share' -and -not $ItemPath) { throw 'customization-eval -Do share needs -ItemPath.' }
 if (($Command -eq 'customization-eval' -and $Do -eq 'owner-store-restore') -ne [bool]$Run) { throw '-Run goes with customization-eval -Do owner-store-restore, which needs it.' }
-if ($Session -and $Command -ne 'customization-eval' -and -not ($Command -eq 'agent-memory' -or ($Command -in @('conversation-type', 'voice') -and $Tag))) {
-    throw '-Session needs customization-eval, agent-memory, or conversation-type or voice with -Tag.'
+if ($Session -and $Command -ne 'customization-eval' -and -not ($Command -in @('agent-memory', 'agent-script') -or ($Command -eq 'voice-expect' -and -not $Result) -or ($Command -in @('conversation-type', 'voice') -and $Tag))) {
+    throw '-Session needs customization-eval, agent-memory, agent-script, voice-expect without -Result, or conversation-type or voice with -Tag.'
 }
 if ($Channel -and $Command -ne 'agent-answer') { throw '-Channel needs agent-answer.' }
 if ($Datamarking -and $Command -ne 'agent-settings') { throw '-Datamarking needs agent-settings.' }

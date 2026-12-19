@@ -374,7 +374,7 @@ Describe 'hook.ps1' {
         $noSession | Should -BeLike '*customization-eval needs -Session with -Do state, close, export, share, holds, suggestion-accept, learning-state, skill-draft, draft-approve, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.*'
         $noToken | Should -BeLike '*customization-eval -Do owner-canaries needs -Text.*'
         $badSession | Should -BeLike "*Cannot validate argument on parameter 'Session'*"
-        $untagged | Should -BeLike '*-Session needs customization-eval, agent-memory, or conversation-type or voice with -Tag.*'
+        $untagged | Should -BeLike '*-Session needs customization-eval, agent-memory, agent-script, voice-expect without -Result, or conversation-type or voice with -Tag.*'
     }
 
     It 'accepts customization-eval, its clear-canaries, its owner-lease and a session''s tagged input, passes every argument check and prints the content call' {
@@ -397,6 +397,28 @@ Describe 'hook.ps1' {
         $match | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'text:s:turn on dark mode' --extra 'do:s:routine-match' --extra 'session:s:0123456789abcdef'"
         $clear | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:clear-canaries'"
         $lease | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'text:s:kestrelowner0123456789abcdef' --extra 'do:s:owner-lease'"
+    }
+
+    It 'sends agent-script and voice-expect with an evaluation session, in whose context alone a hook''s task gets a model (plan 9C)' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $ErrorActionPreference = 'Continue'
+        $hookCall = 'content call --uri content://dev.kestrel.hooks --method '
+
+        $script = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-script -File task.json -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $scriptExit = $LASTEXITCODE
+        $clear = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device agent-script -Clear -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $clearExit = $LASTEXITCODE
+        $expect = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device voice-expect -Text 'Kestrel, open Waze.' -Tag t1 -Session 0123456789abcdef -PrintCall 2>&1) -join "`n"
+        $expectExit = $LASTEXITCODE
+        $result = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device voice-expect -Result -Tag t1 -Session 0123456789abcdef 2>&1) -join "`n"
+
+        $scriptExit | Should -Be 0
+        $script | Should -BeExactly "${hookCall}AGENT_SCRIPT --extra 'file:s:task.json' --extra 'session:s:0123456789abcdef'"
+        $clearExit | Should -Be 0
+        $clear | Should -BeExactly "${hookCall}AGENT_SCRIPT --extra 'clear:b:true' --extra 'session:s:0123456789abcdef'"
+        $expectExit | Should -Be 0
+        $expect | Should -BeLike "${hookCall}VOICE_EXPECT --extra 'text:s:Kestrel, open Waze.' --extra 'tag:s:t1'*--extra 'session:s:0123456789abcdef'"
+        $result | Should -BeLike '*-Session needs customization-eval, agent-memory, agent-script, voice-expect without -Result, or conversation-type or voice with -Tag.*'
     }
 
     It 'sends customization-eval -Do holds and suggestion-accept for a session, and refuses them without one (plan 8E''s final fix round)' {

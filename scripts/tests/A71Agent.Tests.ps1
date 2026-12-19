@@ -34,6 +34,7 @@ BeforeAll {
         'Invoke-OwnerItem', 'Invoke-OwnerStep',
         'Register-TouchSourceRestore', 'Close-FirefoxCrashQuestion', 'Test-PlayPage', 'Get-PlayPackages',
         'Request-OwnerItem', 'Install-FromPlay', 'Start-Listening', 'Invoke-FingerCheck', 'Invoke-OwnerStep2', 'Get-DefaultProfileKind', 'Test-CompareModel',
+        'Open-AgentEvaluation', 'Install-AgentScriptOn',
         'Invoke-RecordingsStep', 'Invoke-EmulatorTasks', 'Invoke-EmulatorRunsStep', 'Invoke-CompareStep')
     # The Telegram build that a device has, and the reset of the live sessions at the start of a sitting (fix-5c-telegram).
     $helpers += @('Get-TelegramPackage', 'Get-AuthenticatorPackage', 'Close-LiveSession', 'Close-LiveSessionsAtStart')
@@ -46,6 +47,8 @@ BeforeAll {
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $helpers
         }, $true)
     foreach ($function in $functions) { . ([scriptblock]::Create($function.Extent.Text)) }
+    # The sitting's evaluation sessions, empty as at the start of the script; a test that opens one empties them first.
+    $script:agentEvaluations = @{}
 }
 
 Describe 'The helpers of the sittings of sub-project 5' {
@@ -464,6 +467,7 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         $resultsFile = Join-Path $TestDrive "agent-sitting2-$([guid]::NewGuid().ToString('N')).txt"
         [IO.File]::WriteAllText($resultsFile, '')
         $credits = 0.0
+        $script:agentEvaluations = @{}
         $script:credits = 0.0
         $script:creditCeiling = 150
         $ceilingMessage = 'The runs reached the sitting''s ceiling of 150 AI Credits.'
@@ -674,6 +678,32 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         { Invoke-LookCloserStep } | Should -Throw $ceilingMessage
         Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'voice' -and $With.Live -and $With.Session -eq '1234567890abcdef' }
         (Read-AgentRecord $recordFile).sitting2Credits | Should -Be 1
+    }
+
+    It 'runs the dry look-closer with its script in the sitting''s evaluation session, and refuses an end without its context (plan 9C)' {
+        $Serial = $A71
+        $DryRun = $true
+        $script:credits = 0.0
+        Mock Unlock-Device { $true }
+        Mock Invoke-Device {}
+        Mock Invoke-DeviceHook { 'approvals=0' } -ParameterFilter { $Command -eq 'agent-approvals' }
+        Mock Invoke-DeviceHook { 'sent heard' } -ParameterFilter { $Command -eq 'voice' }
+        Mock Invoke-DeviceHook { 'script=none' } -ParameterFilter { $Command -eq 'agent-script' }
+        Mock Open-AgentEvaluation { 'abcdef0123456789' }
+        Mock Install-AgentScriptOn {}
+        Mock Register-Restore { [pscustomobject]@{ What = $What } }
+        Mock Complete-Restore {}
+        Mock Get-ScreenCount { 1 }
+        Mock Wait-LiveTask { [pscustomobject]@{ Result = @{ context = 'evaluation'; credits = '0.00'; end = 'FINISHED' }; Asked = 1; Other = 0; Stopped = $null } }
+
+        Invoke-LookCloserStep
+
+        Should -Invoke Install-AgentScriptOn -Times 4 -Exactly -ParameterFilter { $Name -eq 'look-closer.json' -and $Session -eq 'abcdef0123456789' }
+        Should -Invoke Invoke-DeviceHook -Times 4 -Exactly -ParameterFilter { $Command -eq 'voice' -and -not $With.Live -and $With.Session -eq 'abcdef0123456789' }
+        Should -Invoke Invoke-DeviceHook -Times 4 -Exactly -ParameterFilter { $Command -eq 'agent-script' -and $With.Clear -and $With.Session -eq 'abcdef0123456789' }
+
+        Mock Wait-LiveTask { [pscustomobject]@{ Result = @{ context = 'owner'; credits = '0.00'; end = 'FINISHED' }; Asked = 1; Other = 0; Stopped = $null } }
+        { Invoke-LookCloserStep } | Should -Throw '*did not prove its evaluation context*'
     }
 
     It 'gives look_closer no live task once the ceiling is reached (fix-5c-scripts-review I1)' {
@@ -1368,7 +1398,7 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         @($mic) | Should -Be @('False', 'False')
     }
 
-    It 'ends the speech checks without a call of agent-memory: they run in the owner''s context, whose memory no script writes (plan 8E)' {
+    It 'runs the speech checks in the sitting''s evaluation session, never in the owner''s context, and clears its script there (plan 9C)' {
         $EmulatorSerial = 'emulator-5554'
         $DryRun = $true
         $generated = $TestDrive
@@ -1377,8 +1407,9 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         Mock Start-Listening { }
         Mock Get-AgentSpeechChecks { [pscustomobject]@{ Name = 'Kestrel''s phrase: remember'; Clip = 'k032' } }
         Mock Invoke-Device { }
+        Mock Open-AgentEvaluation { 'abcdef0123456789' } -ParameterFilter { $Device -eq 'emulator-5554' }
         Mock Invoke-AgentSpeechCheck { [pscustomobject]@{ Passed = $true; Line = 'Kestrel''s phrase: remember: pass' } }
-        Mock Invoke-Hook { 'script=cleared' }
+        Mock Invoke-Hook { 'script=none' }
         Mock Add-Result { $results.Add($Text) }
         # From a file, so that the function has a $PSScriptRoot for its corpus paths, which Read-Corpus's mock ignores.
         $file = Join-Path $TestDrive 'Invoke-SpeechOn.ps1'
@@ -1387,9 +1418,53 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
 
         Invoke-SpeechOn $EmulatorSerial
 
+        Should -Invoke Invoke-AgentSpeechCheck -Times 2 -Exactly -ParameterFilter { $Session -eq 'abcdef0123456789' }
         Should -Invoke Invoke-Hook -Times 0 -Exactly -ParameterFilter { $Command -eq 'agent-memory' }
-        Should -Invoke Invoke-Hook -Times 1 -Exactly -ParameterFilter { $Command -eq 'agent-script' -and $With.Clear }
+        Should -Invoke Invoke-Hook -Times 1 -Exactly -ParameterFilter { $Command -eq 'agent-script' -and $With.Clear -and $With.Session -eq 'abcdef0123456789' }
+        Should -Invoke Invoke-Hook -Times 1 -Exactly -ParameterFilter { $Command -eq 'agent-script' }
         $results[-1] | Should -BeExactly 'kestrel-api37: 2 of 2 speech checks passed'
+    }
+
+    It 'opens one evaluation session per device for the sitting, checks that it holds nothing, and closes it with the restores (plan 9C)' {
+        $script:agentEvaluations = @{}
+        $restores = [System.Collections.Generic.List[object]]::new()
+        Mock Invoke-DeviceHook { 'session=abcdef0123456789 fixture=none approved=0' } -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'open' -and $With.Fixture -eq 'none' }
+        Mock Invoke-DeviceHook { 'closed=yes' } -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'close' }
+        Mock Register-Restore { $restores.Add([pscustomobject]@{ What = $What; Data = $Data; Action = $Action }); $restores[-1] }
+
+        Open-AgentEvaluation 'emulator-5554' | Should -BeExactly 'abcdef0123456789'
+        Open-AgentEvaluation 'emulator-5554' | Should -BeExactly 'abcdef0123456789'
+
+        Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $With.Do -eq 'open' }
+        $restores.Count | Should -Be 1
+        & $restores[0].Action $restores[0].Data
+        Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $Device -eq 'emulator-5554' -and $With.Do -eq 'close' -and $With.Session -eq 'abcdef0123456789' }
+
+        $script:agentEvaluations = @{}
+        Mock Invoke-DeviceHook { 'session=abcdef0123456789 fixture=assist approved=2' } -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'open' }
+        { Open-AgentEvaluation 'emulator-5554' } | Should -Throw 'Unexpected evaluation fixture.'
+        $restores.Count | Should -Be 2
+    }
+
+    It 'runs the finger check''s task with its script in the sitting''s evaluation session (plan 9C)' {
+        $DryRun = $true
+        $recordFile = Join-Path $TestDrive 'finger-record.json'
+        Mock Register-TouchSourceRestore { }
+        Mock Open-AgentEvaluation { 'abcdef0123456789' }
+        Mock Invoke-DeviceHook { 'rule=CREDITS branch=A' } -ParameterFilter { $Command -eq 'agent-touch-source' }
+        Mock Invoke-DeviceHook { 'sent heard' } -ParameterFilter { $Command -eq 'voice' }
+        Mock Invoke-DeviceHook { 'script=none' } -ParameterFilter { $Command -eq 'agent-script' }
+        Mock Invoke-Device { 'Physical size: 1080x2400' }
+        Mock Request-OwnerItem { '' }
+        Mock Install-AgentScriptOn { }
+        Mock Wait-AgentState { @{ phase = 'running' } }
+        Mock Wait-AgentTask { @{ state = 'done'; end = 'CANCELLED' } }
+
+        Invoke-FingerCheck 'emulator-5554' | Should -Be 'A'
+
+        Should -Invoke Install-AgentScriptOn -Times 1 -Exactly -ParameterFilter { $Serial -eq 'emulator-5554' -and $Name -eq 'finger.json' -and $Session -eq 'abcdef0123456789' }
+        Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'voice' -and $With.Tag -and $With.Session -eq 'abcdef0123456789' }
+        Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'agent-script' -and $With.Clear -and $With.Session -eq 'abcdef0123456789' }
     }
 
     It 'does not open a window to create a test account even if a different address was configured' {
