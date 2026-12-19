@@ -7,6 +7,7 @@ import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.OwnerPort
+import dev.kestrel.agent.port.RoleModel
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.providers.chat.Part
@@ -68,6 +69,23 @@ internal class LookCloser(private val run: TaskRun) {
             summary = "Step ${run.replies}: look_closer read ${kept.size} lines.",
             last = "look_closer read ${kept.size} lines",
         )
+    }
+
+    /**
+     * A screenshot of the newest screen for the completion audit (plan 9B, Task 11), prepared as step 2 prepares one, only
+     * where Kestrel may take it without asking: [model] takes images, the screen may be captured, and the owner approved
+     * screenshots of the app in front for the profile's provider already. Null otherwise, or when the capture fails.
+     */
+    suspend fun approvedShot(model: RoleModel): Part.Image? {
+        val now = run.fresh()
+        val front = ScreenTree.frontWindow(now)?.packageName ?: return null
+        if (!model.takesImages || !run.frontCheck.capturable(now)) return null
+        if (!run.recalled(false) { run.ports.screenshots.approved(front, run.ports.model.model.providerId) }) return null
+        return try {
+            (withCapture { capture -> shot(capture, now, null) } as? Shot.Sent)?.image
+        } catch (e: NoCapture) {
+            null
+        }
     }
 
     // Step 2 (D20): a screenshot for a model that takes images, after the owner's yes, with every secret masked. The

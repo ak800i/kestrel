@@ -192,6 +192,8 @@ data class TaskReport(
     val claim: Claim = Claim.NONE,
     val said: List<String> = emptyList(),
     val failure: ErrorTrace? = null,
+    /** The completion audit's outcome (plan 9B, Task 11; decision 25), kept apart from the end and the claim. */
+    val audit: AuditOutcome = AuditOutcome.NotRun,
 ) {
     init {
         require((end == EndReason.INTERRUPTED) == (interruption != null)) { "An interruption has a cause, and only it has one." }
@@ -212,7 +214,7 @@ data class TaskReport(
             "tokens=${inputTokens + outputTokens}, cacheRead=$cacheRead, models=${usage.size}, confirmed=$confirmed, unconfirmed=$unconfirmed, " +
             "beforeTestMode=$beforeTestMode, shareItems=$shareItems, recording=${recording != null}, " +
             "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size}, context=$context, " +
-            "switches=$switches, memory=$memory, claim=$claim, said=${said.size}, failure=${failure?.exceptions?.firstOrNull()})"
+            "switches=$switches, memory=$memory, claim=$claim, audit=${audit.wire}, said=${said.size}, failure=${failure?.exceptions?.firstOrNull()})"
 }
 
 /**
@@ -224,4 +226,28 @@ enum class Claim(val wire: String) {
     COMPLETE("complete"),
     IMPOSSIBLE("impossible"),
     NONE("none"),
+}
+
+/**
+ * A run's audit outcome as its report and its line name it (plan 9B, decision 25): `not-run` when no claim reached the
+ * audit, `accepted`, `rejected:<n>` after n rejections without an accepted claim, or `unavailable`.
+ */
+sealed interface AuditOutcome {
+    val wire: String
+
+    data object NotRun : AuditOutcome {
+        override val wire: String get() = "not-run"
+    }
+
+    data object Accepted : AuditOutcome {
+        override val wire: String get() = "accepted"
+    }
+
+    data class Rejected(val times: Int) : AuditOutcome {
+        override val wire: String get() = "rejected:$times"
+    }
+
+    data object Unavailable : AuditOutcome {
+        override val wire: String get() = "unavailable"
+    }
 }

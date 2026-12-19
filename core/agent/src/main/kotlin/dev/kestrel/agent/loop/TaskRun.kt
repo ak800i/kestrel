@@ -65,10 +65,12 @@ import dev.kestrel.agent.transcript.RunKind
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.http.ProviderException
+import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.safety.ActionKind
 import dev.kestrel.safety.Assessment
 import dev.kestrel.safety.Category
@@ -90,6 +92,7 @@ import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.Signature
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -219,6 +222,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val screenSteps = ScreenSteps(this)
     private val dataSteps = DataSteps(this)
     private val looks = LookCloser(this)
+    private val audits = AuditSteps(this)
     private val dialogue = DialogueSteps(this)
     private val checklists = ChecklistSteps(this)
     private val searches = HistorySteps(this)
@@ -587,6 +591,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // The owner reads the activity log, so its line has no marks; the PROMPT entry keeps what the model got.
         log(TaskLog.Kind.ACTION, "${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, replies, it, done.items) }
+        done.data?.let { audits.data(replies, done.tool, it.text) }
         if (done.outcome is Outcome.DataOk) okDataSteps += replies
         if (done.result == OWNER_DID_IT_RESULT) ownerSteps += replies
         if (done.executed && !failed && done.tool in Tools.ACTING) actedSteps += replies
@@ -762,6 +767,29 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
     }
 
+    /**
+     * The completion audit's one request to the lightweight model (plan 9B, Task 11), whose cost counts as the run's; a
+     * provider's error, a timeout or a reply that is no verdict gives [Audit.Unavailable].
+     */
+    suspend fun audited(request: ChatRequest): Audit {
+        val model = ports.model.model.lightweight
+        val priced = try {
+            withTimeoutOrNull(AUDIT_MILLIS) { ports.model.call(ModelRole.LIGHTWEIGHT, request, replies) } ?: return Audit.Unavailable
+        } catch (e: ProviderException) {
+            log(TaskLog.Kind.ERROR, "audit: ${e.error}")
+            return Audit.Unavailable
+        }
+        val tokens = priced.response.usage
+        usage.add(ModelUsage(model.id, priced.cost.credits, tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite))
+        return CompletionAudits.verdict(priced.response)
+    }
+
+    /** The run's checklist as the audit reads it, one item a line, or null without one. */
+    fun checklistText(): String? = checklists.checklist?.items?.joinToString("\n") { "${it.id} ${it.state.wire}: ${it.text}" }
+
+    /** A screenshot of the newest screen for the audit, only where Kestrel may take one without asking (spec 11.6). */
+    suspend fun auditImage(): Part.Image? = looks.approvedShot(ports.model.model.lightweight)
+
     // [priced] came from the model that the task uses now, which a switch changes only before the next call.
     private suspend fun account(priced: PricedResponse) {
         val tokens = priced.response.usage
@@ -832,6 +860,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val next = builder.build(ObservationInput(replies + 1, checked, label(front), last, previous, targetKey, ocr, maskedOcr, ocrCopies))
         snapshot = checked
         observation = next
+        front?.let { audits.read(label(it) ?: it, replies, next.text) }
         resumePending = false
         return next
     }
@@ -1052,6 +1081,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             Verdict.Unverifiable -> throw Ended(EndReason.UNVERIFIED, RunCourse.AGENT_FAILED, summary = spoken(call.summary), claim = Claim.COMPLETE)
             is Verdict.Missing -> return finishFailed(call, verdict.what, CallFault(verdict.rule, step = verdict.step), after = fresh)
         }
+        // Plan 9B, Task 11: the host's check passed; the audit judges whether the evidence shows what the owner asked for.
+        audits.check(call, spoken(call.summary))?.let { return it }
         // Spec 22.5.7 and 22.8.1: the verified task's memory entries of the owner's own words and its routes go to the
         // context's learning, which returns the suggestions that they made, memory entries first (plan 8H, "Changes to the
         // design" 16); a command that typed a vault value, in this round or an earlier one of its goal, learns nothing
@@ -1184,6 +1215,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         claim = claim,
         said = said.toList(),
         failure = failure,
+        audit = audits.outcome,
     ).also { ending = it to course }
 
     /** Writes [text] to the activity log; a failure of the log never ends the task. */
@@ -1258,6 +1290,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         const val CALL_PLACED = "You placed the call."
         private val PRESSING = setOf(ActionKind.TAP, ActionKind.LONG_PRESS, ActionKind.TAP_AT)
         private const val OFFER_AT = 2
+
+        // How long the completion audit's one request may take before it counts as unavailable (plan 9B, Task 11).
+        private const val AUDIT_MILLIS = 90_000L
         private val WATCHED = setOf(Category.SENDING, Category.CALLS, Category.DELETING)
         private val UNRECORDED = setOf(
             Tools.ASK_USER, Tools.SAY, Tools.FINISH, Tools.FAIL, Tools.MEMORY, Tools.LOOK_CLOSER, Tools.UPDATE_CHECKLIST,

@@ -1,0 +1,155 @@
+package dev.kestrel.agent
+
+import dev.kestrel.agent.loop.CompletionAudits
+import dev.kestrel.agent.port.DataField
+import dev.kestrel.agent.port.DataLine
+import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.providers.chat.ChatRequest
+import dev.kestrel.providers.chat.Part
+import dev.kestrel.providers.profiles.ModelRole
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Plan 9B, Task 11: the audit of each claim of completion against the run's evidence (spec 11.8). */
+class CompletionAuditTest {
+    private fun finish(summary: String, vararg evidence: String) =
+        call("finish", null, null, null, "summary" to summary, "evidence" to evidence.map { mapOf("target" to mapOf("label" to it)) })
+
+    private fun rejected(vararg missing: String): JsonObject = buildJsonObject {
+        put("audit", "rejected")
+        put("reason", "The note lacks a line.")
+        putJsonArray("missing") { missing.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+    }
+
+    private val accepted = buildJsonObject { put("audit", "accepted") }
+    private val tap = call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading")
+
+    private fun harness(vararg replies: JsonObject): Harness = Harness(Screens.chats(), listOf(tap) + replies).apply {
+        screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "See you tomorrow!"))
+    }
+
+    private fun audits(harness: Harness): List<ChatRequest> = harness.model.audits
+
+    private fun text(request: ChatRequest): String =
+        request.messages.filterIsInstance<ChatMessage.User>().flatMap { it.parts }.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
+
+    // Behaviour 1: a finish whose evidence lacks a value that the task names is rejected with that value, the run goes on,
+    // and the next, correct finish is accepted; a rejection is no invalid call.
+    @Test
+    fun aRejectedClaimNamesWhatIsMissingAndTheNextClaimIsAccepted() = runTest {
+        val harness = harness(
+            finish("Read it.", "See you tomorrow!"),
+            rejected("the time of the meeting"),
+            finish("Ana wrote: See you tomorrow!", "See you tomorrow!"),
+            accepted,
+        )
+
+        val report = harness.run("Read Ana's last message")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(Claim.COMPLETE, report.claim)
+        assertEquals(AuditOutcome.Accepted, report.audit)
+        assertEquals(2, audits(harness).size)
+        assertEquals(listOf(ModelRole.LIGHTWEIGHT, ModelRole.LIGHTWEIGHT), harness.model.auditRoles)
+        val after = harness.requestText(harness.model.requests.lastIndex)
+        assertTrue(after, "the time of the meeting" in after && "not accepted" in after)
+        assertTrue(report.path.none { it.fault != null })
+    }
+
+    // Behaviour 2: a 4th claim after three rejections ends as unverified with rejected:3 and the claim complete, without a
+    // 4th audit; an audit that times out ends as unverified with unavailable; a fail claims impossible and runs no audit.
+    @Test
+    fun threeRejectionsATimeoutAndAFailEndAsTheirOutcomesSay() = runTest {
+        val wrong = finish("Read it.", "See you tomorrow!")
+        val tired = harness(wrong, rejected("a"), wrong, rejected("b"), wrong, rejected("c"), wrong)
+
+        val report = tired.run("Read Ana's last message")
+
+        assertEquals(EndReason.UNVERIFIED, report.end)
+        assertEquals(Claim.COMPLETE, report.claim)
+        assertEquals(AuditOutcome.Rejected(3), report.audit)
+        assertEquals(CompletionAudits.MAX_REJECTIONS, audits(tired).size)
+
+        val timeout = harness(wrong, buildJsonObject { put("audit", "error"); put("error", "Timeout") }).run("Read Ana's last message")
+        assertEquals(EndReason.UNVERIFIED to AuditOutcome.Unavailable, timeout.end to timeout.audit)
+        assertEquals(Claim.COMPLETE, timeout.claim)
+
+        val failed = harness(call("fail", null, null, null, "reason" to "No way.")).run("Read Ana's last message")
+        assertEquals(Claim.IMPOSSIBLE to AuditOutcome.NotRun, failed.claim to failed.audit)
+    }
+
+    // Behaviour 3: the audit's request holds the result screen of an earlier app and the data results, and no screenshot
+    // where none is allowed (the scripted lightweight model takes no images, and no app's screenshot was approved).
+    @Test
+    fun theAuditHoldsTheEarlierAppsScreenAndTheDataResultsAndNoScreenshot() = runTest {
+        val harness = Harness(
+            Screens.app("com.example.notes", "Shopping list", "Milk"),
+            listOf(
+                call("list_sms", null, null, null, "limit" to 5),
+                call("tap", "Milk", null, null, "reason" to "go on", "category" to "reading"),
+                finish("Done.", "Ana Petrović"),
+            ),
+        )
+        harness.data.answer("list_sms", DataResult.Ok(listOf(DataLine("SMS 1", listOf(DataField("from", "Ana Test"), DataField("body", "Running late"))))))
+        harness.screen.onTap("Milk", Screens.chats())
+
+        harness.run("Read my notes and my messages")
+
+        val request = audits(harness).single()
+        val text = text(request)
+        assertTrue(text, "Shopping list" in text && "Milk" in text)
+        assertTrue(text, "Running late" in text)
+        assertTrue(text, "Read my notes and my messages" in text)
+        assertFalse(request.messages.filterIsInstance<ChatMessage.User>().any { message -> message.parts.any { it is Part.Image } })
+    }
+
+    // Behaviour 4: the run's answer, its say before finish, goes to the audit, which judges whether the evidence holds it.
+    @Test
+    fun theRunsAnswerGoesToTheAudit() = runTest {
+        val harness = harness(
+            call("say", null, null, null, "text" to "Ana wrote that she comes at five."),
+            finish("Answered.", "See you tomorrow!"),
+            rejected("the answer's time is not on the screen"),
+            finish("Answered.", "See you tomorrow!"),
+            accepted,
+        )
+
+        val report = harness.run("When does Ana come?")
+
+        assertTrue(text(audits(harness).first()), "she comes at five" in text(audits(harness).first()))
+        assertEquals(AuditOutcome.Accepted, report.audit)
+    }
+
+    // The reply is read strictly: one call of the audit's tool with a known verdict; anything else is no verdict.
+    @Test
+    fun theVerdictIsReadStrictly() {
+        fun response(arguments: String?, name: String = CompletionAudits.TOOL) = dev.kestrel.providers.chat.ChatResponse(
+            ChatMessage.Assistant(
+                listOfNotNull(
+                    arguments?.let {
+                        dev.kestrel.providers.chat.AssistantPart.ToolCall("c", name, kotlinx.serialization.json.Json.parseToJsonElement(it) as JsonObject)
+                    },
+                ),
+            ),
+            dev.kestrel.providers.chat.StopReason.TOOL_CALL, dev.kestrel.providers.chat.Usage(0, 0), "m", null,
+        )
+
+        assertEquals(dev.kestrel.agent.loop.Audit.Accepted, CompletionAudits.verdict(response("""{"verdict": "accepted", "reason": "ok"}""")))
+        assertEquals(
+            dev.kestrel.agent.loop.Audit.Rejected("No date.", listOf("the date")),
+            CompletionAudits.verdict(response("""{"verdict": "rejected", "reason": "No date.", "missing": ["the date", 5, " "]}""")),
+        )
+        assertEquals(dev.kestrel.agent.loop.Audit.Unavailable, CompletionAudits.verdict(response("""{"verdict": "maybe"}""")))
+        assertEquals(dev.kestrel.agent.loop.Audit.Unavailable, CompletionAudits.verdict(response("""{"verdict": "accepted"}""", name = "tap")))
+        assertEquals(dev.kestrel.agent.loop.Audit.Unavailable, CompletionAudits.verdict(response(null)))
+    }
+}

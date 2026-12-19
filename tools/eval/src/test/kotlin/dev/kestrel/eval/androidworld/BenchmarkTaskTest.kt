@@ -56,6 +56,8 @@ class BenchmarkTaskTest {
         assertEquals("ended", line.phase)
         assertEquals("FINISHED", line.termination)
         assertEquals("complete", line.claim)
+        // Plan 9B, Task 11: the audit's outcome, kept apart from the claim.
+        assertEquals("rejected:1", line.audit)
         assertTrue(line.done)
         assertEquals("Ana was added.", line.answer)
         assertEquals("summary", line.answerFrom)
@@ -250,7 +252,7 @@ class BenchmarkTaskTest {
         const val QUIET = "phase=running asking=none work=idle handOver=none confirming=none question=none"
         val DONE = "state=done end=FINISHED steps=7 workMs=42000 credits=1.50 confirmed=0 unconfirmed=0 shareItems=0 recipient=none marker=0 beforeTestMode=0 " +
             "model=gpt-5 in=1 out=2 cacheRead=0 cacheWrite=0 models=gpt-5 usage=1.50/1/2/0/0 context=evaluation ownerTouches=0 signals=0 mode=full-auto " +
-            "switches=0 claim=complete fronts=com.android.contacts@2 path=1:open_app,2:tap~refused/agent-free answerFrom=summary answer=" +
+            "switches=0 claim=complete audit=rejected:1 fronts=com.android.contacts@2 path=1:open_app,2:tap~refused/agent-free answerFrom=summary answer=" +
             Base64.getEncoder().encodeToString("Ana was added.".toByteArray())
     }
 }
