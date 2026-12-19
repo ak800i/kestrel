@@ -9,6 +9,14 @@ Describe 'The helpers of the A71 session' {
         . "$PSScriptRoot\..\lib\Session.ps1"
     }
 
+    It 'loads the dump readers that its unlock needs itself, so that a caller of Unlock-TestPhone needs only Kestrel.ps1 and Session.ps1 (plan 9C)' {
+        $lib = (Resolve-Path "$PSScriptRoot\..\lib").Path
+        $shell = (Get-Process -Id $PID).Path
+        $found = & $shell -NoProfile -Command ". '$lib\Kestrel.ps1'; . '$lib\Session.ps1'; [bool](Get-Command Test-KeyguardShowing, Get-Wakefulness -ErrorAction SilentlyContinue | Measure-Object | Where-Object Count -eq 2)"
+
+        "$found" | Should -BeExactly 'True'
+    }
+
     It 'appends the time, the step and the text to the results, and creates their folder' {
         $path = Join-Path $TestDrive 'owner\session.txt'
 

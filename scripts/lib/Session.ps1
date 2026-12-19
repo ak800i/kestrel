@@ -3,6 +3,10 @@
 # numbers, intent actions, the short names of exception classes and Kestrel's own fixed descriptions, never what the
 # owner said or other apps' text.
 
+# The dump readers of the unlock (Unlock-TestPhone and the wake below it), which this file loads itself, so that no
+# caller has to know them (plan 9C).
+. "$PSScriptRoot\Oracle.ps1"
+
 # Appends a line to the session's results: the time, the step and the text, separated by tabs, and creates the file's
 # folder. The text must hold no private data, such as what Kestrel heard.
 function Add-SessionResult([string]$Path, [string]$Step, [string]$Text) {
@@ -782,7 +786,7 @@ function Test-KeyguardOccluded([string[]]$Dump) { @($Dump | Where-Object { $_ -m
 # later unlock of the run, which then throws at once: One UI locks the phone for a while after 5 wrong PINs, and can
 # reset it after 15 when that is switched on. Every other failure on the phone throws "the unlock failed" too, and the
 # records of $Error that the call added are removed, so the PIN never reaches a result, a log, $Error or the console.
-# Needs scripts\lib\Kestrel.ps1 and scripts\lib\Oracle.ps1.
+# Needs scripts\lib\Kestrel.ps1.
 function Unlock-TestPhone([string]$Serial, [string]$ConfigPath) {
     # A missing file or key stops here, before a command reaches the phone.
     Send-TestPin -ConfigPath $ConfigPath -CheckOnly
@@ -842,7 +846,7 @@ function Unlock-TestPhone([string]$Serial, [string]$ConfigPath) {
 # hierarchy is read as the PIN pad's is (Send-TestPin): 'uiautomator dump' to /data/local/tmp, of which only the
 # button's bounds leave the phone. That dump unbinds every accessibility service for up to 10 s, so after a tap the
 # function waits 10 s. Returns $null when no such dialog has the focus, or else the text of a result line that says what
-# it did. Needs scripts\lib\Kestrel.ps1 and scripts\lib\Oracle.ps1.
+# it did. Needs scripts\lib\Kestrel.ps1.
 function Close-AnrDialog([string]$Serial) {
     $package = Get-AnrPackage @(Invoke-SettingsCommand -Serial $Serial -Command 'dumpsys window')
     if (-not $package) { return $null }
