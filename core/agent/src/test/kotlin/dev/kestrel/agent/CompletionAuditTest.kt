@@ -121,7 +121,7 @@ class CompletionAuditTest {
         harness.run("Open Ana's chat")
 
         val text = text(audits(harness).single())
-        assertTrue(text, "The steps that the agent did" in text && "opened \"Ana Petrović\"" in text)
+        assertTrue(text, "The steps that the agent did" in text && "Result (step 1): tapped" in text)
     }
 
     // Behaviour 4: the run's answer, its say before finish, goes to the audit, which judges whether the evidence holds it.

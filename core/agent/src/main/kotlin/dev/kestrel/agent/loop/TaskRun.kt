@@ -577,6 +577,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             done.data?.takeIf { done.tool in CONTACT_TOOLS }?.let { quoting.unmarked(it.text) },
         )
         val sentLine = listOfNotNull(line, arrival?.text?.text).joinToString("\n")
+        audits.stepped(line.lineSequence().first())
         val failed = done.failed
         conversation.add(
             Step(
