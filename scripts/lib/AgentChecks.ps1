@@ -48,6 +48,20 @@ function ConvertFrom-AgentTaskResult([string]$Text) {
     $result
 }
 
+# What ended a task that a real touch of the owner's should stop, from one answer of 'agent-task -Result -Tag'
+# ($Result), or $null while it runs or before Kestrel linked the tag. Since sub-project 7 (D13) the owner's touch
+# interrupts a goal (end INTERRUPTED, which holds it) instead of cancelling it, so Kestrel acted when the task ended
+# INTERRUPTED with at least one touch of the owner's that the watcher reported (ownerTouches; signals counts those that
+# OwnerSignal found, branch B of D19). Detail holds only the end and the counts.
+function Get-TouchEnd($Result) {
+    if (-not $Result -or $Result['state'] -ne 'done') { return $null }
+    $touches = [int]"$($Result['ownerTouches'])"
+    [pscustomobject]@{
+        Acted = $Result['end'] -eq 'INTERRUPTED' -and $touches -ge 1
+        Detail = "end=$($Result['end']) ownerTouches=$touches signals=$([int]"$($Result['signals'])")"
+    }
+}
+
 # Reads 'agent-task -Result -Tag' until the task with the tag has ended, at most $Seconds, and returns its last answer, or
 # $null when no task has the tag yet. A hook call that fails, as before Kestrel has linked the tag to its task, counts as
 # no answer.

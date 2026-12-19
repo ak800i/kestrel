@@ -81,6 +81,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Speaker.ps1"
 . "$PSScriptRoot\lib\AutoCheck.ps1"
 . "$PSScriptRoot\lib\AgentChecks.ps1"
+. "$PSScriptRoot\lib\RealTouch.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 function Get-SittingDevices {
     if ($DryRun) { return $EmulatorSerial }
@@ -832,57 +833,83 @@ function Register-TouchSourceRestore([string]$Device) {
     } | Out-Null
 }
 
-# The real finger touch of design D19 (step 7): a task whose scripted model only waits runs on :testapp's fixtures, and
-# only a cancel that comes after the prompt counts. Branch A: the touch watcher saw the finger. Otherwise branch B, where
-# a tap on a fixture button must cancel the task through OwnerSignal. The branch goes to agent-touch-source and the record.
+# The real finger touch of design D19 (step 7): a task whose scripted model only waits runs on :testapp's real-touch
+# screen (scripts\lib\RealTouch.ps1), which tells the owner on the phone when to touch and whether a touch came. Try A
+# asks for a touch of the screen's middle, on branch A: Kestrel acted when the task ended INTERRUPTED by the owner's touch
+# (Get-TouchEnd). After a touch that reached the screen but that Kestrel did not act on, try B asks for a tap of the
+# screen's button on branch B, where OwnerSignal may find it; after no touch in the window, the same try is offered once
+# more. The branch on which Kestrel acted goes to agent-touch-source and the record.
 function Invoke-FingerCheck([string]$Device) {
     Register-TouchSourceRestore $Device
     $session = Open-AgentEvaluation $Device
     $source = ConvertFrom-HookPairs (Invoke-DeviceHook $Device agent-touch-source)
+    $seconds = Get-RealTouchSeconds
+    $try = 'A'
+    $again = $false
     $branch = $null
-    $skipped = $false
-    foreach ($try in 'A', 'B') {
-        # Each try runs on its own branch, so that a cancel by OwnerSignal (branch B) never counts as the watcher's.
-        Invoke-DeviceHook $Device agent-touch-source @{ Rule = $source['rule']; Branch = $try } | Out-Null
-        Invoke-Device $Device 'am start -n dev.kestrel.testapp/.FixturesActivity' | Out-Null
-        $prompt = if ($try -eq 'A') {
-            'Item 5, about 2 minutes: press Enter when you are at the A71. A few seconds later this computer beeps; then touch the middle of the A71''s screen once. The bar shows "Cancelled" within a second.'
+    $verdict = $null
+    while (-not $branch -and -not $verdict) {
+        $target = if ($try -eq 'A') { 'screen' } else { 'button' }
+        $preview = Get-RealTouchPreview -Target $target -Seconds $seconds -Device 'the A71'
+        $prompt = if ($again) {
+            "No touch reached the A71's screen in that window. Item 5 once more: $preview Press Enter when you are at the A71 and look at its screen (s skips)."
+        } elseif ($try -eq 'A') {
+            "Item 5, about 2 minutes: Kestrel starts a test task on the A71 that only waits. $preview Press Enter when you are at the A71 and look at its screen (s skips)."
         } else {
-            'The watcher did not see that touch. Press Enter; when this computer beeps, tap the button "Views" on the A71''s screen once. The bar shows "Cancelled" within a second.'
+            "Kestrel did not act on that touch, so Item 5 tries the other way: $preview Press Enter when you are at the A71 and look at its screen (s skips)."
         }
         if ((Request-OwnerItem $prompt) -eq 'skip') {
-            $skipped = $true
+            $verdict = 'skipped'
             break
         }
+        # Each try runs on its own branch, so that OwnerSignal (branch B) never acts in try A.
+        Invoke-DeviceHook $Device agent-touch-source @{ Rule = $source['rule']; Branch = $try } | Out-Null
+        Open-RealTouchScreen $Device
         # The task starts after his Enter, with a script of its own, so that only a touch after the prompt can end it.
         Install-AgentScriptOn $Device 'finger.json' (Get-SpeechScript wait) $session
         $tag = New-CheckTag
         Invoke-DeviceHook $Device voice @{ Send = 'heard'; Text = 'Kestrel, wait on this screen.'; Named = $true; Tag = $tag; Session = $session } | Out-Null
         $state = Wait-AgentState -Tag $tag -Seconds 30 -Until { param($State) $State['phase'] -eq 'running' }
-        if (-not $state -or $state['phase'] -ne 'running') { throw 'the fixture task did not start' }
-        # The task runs a moment before its touch watcher's window shows, and a touch before that ends nothing (the first
-        # dry run lost branch A so, right after the install); only the window's title is compared, nothing is printed.
-        $watch = [Diagnostics.Stopwatch]::StartNew()
-        while (-not @(Invoke-Device $Device 'dumpsys window windows' | Where-Object { $_ -match 'Kestrel touch watcher' }) -and $watch.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 500 }
-        Start-Sleep -Seconds 1
-        if ($DryRun) {
-            # The emulator's touch through Android's input system stands in for the finger.
-            $size = "$(Invoke-Device $Device 'wm size')"
-            if ($size -match '(\d+)x(\d+)') { Invoke-Device $Device "input tap $([int]$Matches[1] / 2) $([int]$Matches[2] / 2)" | Out-Null }
-        } else {
-            try { [console]::Beep(1320, 400) } catch { Write-Verbose 'This console cannot beep.' }
+        if (-not $state -or $state['phase'] -ne 'running') { throw 'the finger check''s task did not start' }
+        # The task runs a moment before its touch watcher's window shows, and a touch before that ends nothing, so the phone
+        # says TOUCH NOW only once both are there; only the window's title is compared, nothing is printed.
+        $ready = {
+            $watching = @(Invoke-Device $Device 'dumpsys window windows' | Where-Object { $_ -match 'Kestrel touch watcher' }).Count -gt 0
+            $now = Wait-AgentState -Tag $tag -Seconds 0 -Until { $true }
+            $watching -and $now -and $now['phase'] -eq 'running'
         }
-        $result = Wait-AgentTask -Tag $tag -Seconds 15
-        if ($result -and $result['state'] -eq 'done' -and $result['end'] -eq 'CANCELLED') {
-            $branch = $try
-            break
+        $watch = { Get-TouchEnd (Wait-AgentTask -Tag $tag -Seconds 0) }
+        # The dry run's stand-in for the finger: a touch through Android's input system at the screen's middle.
+        $standIn = if ($DryRun) {
+            {
+                $size = "$(Invoke-Device $Device 'wm size')"
+                if ($size -match '(\d+)x(\d+)') { Invoke-Device $Device "input tap $([int]$Matches[1] / 2) $([int]$Matches[2] / 2)" | Out-Null }
+            }
         }
+        $window = Invoke-RealTouch -Device $Device -Target $target -Seconds $seconds -Ready $ready -Watch $watch -Touch $standIn
+        # A touch holds the goal as interrupted; ending it, or the task that still runs, leaves no task of the check open.
         Stop-SpeechTask $tag
+        $before = "$($window.Early) $(if ($window.Early -eq 1) { 'touch' } else { 'touches' }) before TOUCH NOW, $($window.Late) after it"
+        switch ($window.Outcome) {
+            'acted' {
+                $by = if ($window.Detail -match 'signals=([1-9]\d*)') { 'OwnerSignal' } else { 'the watcher' }
+                Add-Result owner "try ${try}: Touch registered, and Kestrel acted on it through $by ($($window.Detail))"
+                $branch = $try
+            }
+            'not-acted' {
+                Add-Result owner "try ${try}: Touch registered, but Kestrel did not act on it ($(if ($window.Detail) { $window.Detail } else { 'its task still ran' }); $before)"
+                if ($try -eq 'A') { $try = 'B'; $again = $false } else { $verdict = 'not-acted' }
+            }
+            default {
+                Add-Result owner "try ${try}: No touch was detected in the window ($before)"
+                if ($again) { $verdict = 'no-touch' } else { $again = $true }
+            }
+        }
     }
     Invoke-DeviceHook $Device agent-script @{ Clear = $true; Session = $session } | Out-Null
     if (-not $branch) {
         Invoke-DeviceHook $Device agent-touch-source @{ Rule = $source['rule']; Branch = 'A' } | Out-Null
-        return $(if ($skipped) { 'skipped' } else { 'none' })
+        return $verdict
     }
     Set-AgentRecord $recordFile 'touchBranch' $branch
     $branch
@@ -995,7 +1022,7 @@ function Invoke-OwnerStep {
     if ('5' -notin $Items) { return }
     Start-Listening $a71 'quiet'
     $branch = Invoke-FingerCheck $a71
-    Add-Result owner "the real finger: $(switch ($branch) { 'A' { 'branch A, the touch watcher saw it' } 'B' { 'branch B, the watcher did not see it, and OwnerSignal cancelled the task' } 'skipped' { 'skipped' } default { 'neither the watcher nor OwnerSignal cancelled the task; branch A kept, a finding for the controller' } })"
+    Add-Result owner "the real finger: $(switch ($branch) { 'A' { 'branch A, the touch watcher saw it' } 'B' { 'branch B, Kestrel acted on the tap of the button' } 'skipped' { 'skipped' } 'no-touch' { 'no touch reached the A71''s screen in either window, so Kestrel''s detection was not tested; branch A kept' } default { 'a touch reached the A71''s screen in both tries, and Kestrel acted on neither; branch A kept, a finding for the controller' } })"
     if (-not $DryRun) {
         try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' }
         Write-Host 'You may leave now. The rest of sitting 1 runs without you for about 1 3/4 hours; please do not touch the A71 or the emulator.'

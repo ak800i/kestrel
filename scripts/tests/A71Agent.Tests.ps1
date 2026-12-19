@@ -11,6 +11,7 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\DeviceGuard.ps1"
     . "$PSScriptRoot\..\lib\AutoCheck.ps1"
     . "$PSScriptRoot\..\lib\AgentChecks.ps1"
+    . "$PSScriptRoot\..\lib\RealTouch.ps1"
     . "$PSScriptRoot\..\lib\Corpus.ps1"
     $tokens = $null
     $errors = $null
@@ -1449,7 +1450,7 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         $restores.Count | Should -Be 2
     }
 
-    It 'runs the finger check''s task with its script in the sitting''s evaluation session (plan 9C)' {
+    It 'runs the finger check''s task with its script in the sitting''s evaluation session, on the real-touch screen (plan 9C)' {
         $DryRun = $true
         $recordFile = Join-Path $TestDrive 'finger-record.json'
         Mock Register-TouchSourceRestore { }
@@ -1460,14 +1461,62 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         Mock Invoke-Device { 'Physical size: 1080x2400' }
         Mock Request-OwnerItem { '' }
         Mock Install-AgentScriptOn { }
+        Mock Open-RealTouchScreen { }
         Mock Wait-AgentState { @{ phase = 'running' } }
-        Mock Wait-AgentTask { @{ state = 'done'; end = 'CANCELLED' } }
+        Mock Stop-SpeechTask { }
+        Mock Add-Result { }
+        Mock Invoke-RealTouch { [pscustomobject]@{ Outcome = 'acted'; Touches = 1; Early = 0; Late = 0; Detail = 'end=INTERRUPTED ownerTouches=1 signals=0' } }
 
         Invoke-FingerCheck 'emulator-5554' | Should -Be 'A'
 
+        Should -Invoke Open-RealTouchScreen -Times 1 -Exactly -ParameterFilter { $Device -eq 'emulator-5554' }
+        Should -Invoke Invoke-RealTouch -Times 1 -Exactly -ParameterFilter { $Device -eq 'emulator-5554' -and $Target -eq 'screen' -and $Touch }
         Should -Invoke Install-AgentScriptOn -Times 1 -Exactly -ParameterFilter { $Serial -eq 'emulator-5554' -and $Name -eq 'finger.json' -and $Session -eq 'abcdef0123456789' }
         Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'voice' -and $With.Tag -and $With.Session -eq 'abcdef0123456789' }
         Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'agent-script' -and $With.Clear -and $With.Session -eq 'abcdef0123456789' }
+        # The held goal that the touch interrupted is ended, so that no task of the check stays open.
+        Should -Invoke Stop-SpeechTask -Times 1 -Exactly
+        Should -Invoke Add-Result -Times 1 -Exactly -ParameterFilter { $Text -match 'try A: Touch registered, and Kestrel acted .*end=INTERRUPTED ownerTouches=1 signals=0' }
+    }
+
+    It 'goes to branch B only after a touch that reached the screen without Kestrel acting, and asks for the same try again after no touch' {
+        $DryRun = $false
+        $recordFile = Join-Path $TestDrive 'finger-record-b.json'
+        Mock Register-TouchSourceRestore { }
+        Mock Open-AgentEvaluation { 'abcdef0123456789' }
+        Mock Invoke-DeviceHook { 'rule=CREDITS branch=A' } -ParameterFilter { $Command -eq 'agent-touch-source' }
+        Mock Invoke-DeviceHook { 'sent heard' } -ParameterFilter { $Command -eq 'voice' }
+        Mock Invoke-DeviceHook { 'script=none' } -ParameterFilter { $Command -eq 'agent-script' }
+        Mock Request-OwnerItem { 'go' }
+        Mock Install-AgentScriptOn { }
+        Mock Open-RealTouchScreen { }
+        Mock Wait-AgentState { @{ phase = 'running' } }
+        Mock Stop-SpeechTask { }
+        Mock Add-Result { }
+        $script:windows = [Collections.Generic.List[object]]@(
+            [pscustomobject]@{ Outcome = 'no-touch'; Touches = 0; Early = 1; Late = 0; Detail = '' },
+            [pscustomobject]@{ Outcome = 'not-acted'; Touches = 1; Early = 0; Late = 0; Detail = '' },
+            [pscustomobject]@{ Outcome = 'acted'; Touches = 1; Early = 0; Late = 0; Detail = 'end=INTERRUPTED ownerTouches=1 signals=1' })
+        Mock Invoke-RealTouch { $next = $script:windows[0]; $script:windows.RemoveAt(0); $next }
+
+        Invoke-FingerCheck $A71 | Should -Be 'B'
+
+        Should -Invoke Invoke-RealTouch -Times 2 -Exactly -ParameterFilter { $Target -eq 'screen' -and -not $Touch }
+        Should -Invoke Invoke-RealTouch -Times 1 -Exactly -ParameterFilter { $Target -eq 'button' }
+        Should -Invoke Request-OwnerItem -Times 3 -Exactly
+        Should -Invoke Add-Result -Times 1 -Exactly -ParameterFilter { $Text -match 'try A: No touch was detected in the window \(1 touch before TOUCH NOW, 0 after it\)' }
+        Should -Invoke Add-Result -Times 1 -Exactly -ParameterFilter { $Text -match 'try A: Touch registered, but Kestrel did not act' }
+        (Read-AgentRecord $recordFile).touchBranch | Should -Be 'B'
+    }
+
+    It 'reads the end of the finger check''s task: Kestrel acted only when a touch of the owner''s interrupted it' {
+        Get-TouchEnd @{ state = 'running' } | Should -BeNullOrEmpty
+        Get-TouchEnd $null | Should -BeNullOrEmpty
+        $acted = Get-TouchEnd @{ state = 'done'; end = 'INTERRUPTED'; ownerTouches = '1'; signals = '0' }
+        $acted.Acted | Should -BeTrue
+        $acted.Detail | Should -Be 'end=INTERRUPTED ownerTouches=1 signals=0'
+        (Get-TouchEnd @{ state = 'done'; end = 'INTERRUPTED'; ownerTouches = '0'; signals = '0' }).Acted | Should -BeFalse
+        (Get-TouchEnd @{ state = 'done'; end = 'CANCELLED'; ownerTouches = '0'; signals = '0' }).Acted | Should -BeFalse
     }
 
     It 'does not open a window to create a test account even if a different address was configured' {

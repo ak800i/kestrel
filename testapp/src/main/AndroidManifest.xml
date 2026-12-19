@@ -207,5 +207,13 @@
             android:name=".EvalAccountReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+        <!-- The screen of a real-touch step (plan 9C) and its driver, which only adb's shell reaches, as the account's. -->
+        <activity
+            android:name=".TouchPromptActivity"
+            android:exported="true" />
+        <receiver
+            android:name=".TouchPromptReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>
