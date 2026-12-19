@@ -100,6 +100,60 @@ Describe 'Converting an A71 recording' {
         ([xml][IO.File]::ReadAllText($out)).hierarchy.node.node.'content-desc' | Should -BeExactly 'Timer'
     }
 
+    It 'scrubs the recorded one-time alarm and leaves another card as existence only' {
+        $app = 'com.sec.android.app.clockpackage'
+        $tree = [xml]@"
+<hierarchy><node package="$app" class="android.widget.FrameLayout" resource-id="$app`:id/alarm_list_cardView">
+ <node package="$app" class="android.view.ViewGroup" resource-id="$app`:id/alarm_list_item" content-desc="K123abcdA, 13 , Tomorrow, 4 February, on, Double tap to edit.">
+  <node package="$app" class="android.widget.TextView" resource-id="$app`:id/alarm_list_alarm_name" text="K123abcdA"/>
+  <node package="$app" class="android.widget.TextView" resource-id="$app`:id/alarm_item_time" text="13:00" content-desc="13 "/>
+  <node package="$app" class="android.widget.Switch" resource-id="$app`:id/alarm_onoff_switch" checked="true" content-desc="K123abcdA, 13 , Tomorrow, 4 February"/>
+ </node>
+</node><node package="$app" class="android.widget.FrameLayout" resource-id="$app`:id/alarm_list_cardView" checked="true" text="private"/></hierarchy>
+"@
+        $null = ConvertTo-Fixture -Tree $tree -Marker K123abcdA -Allowlist "$PSScriptRoot\..\lib\fixtures\samsung-clock.json" -Out $out
+        $fixture = [IO.File]::ReadAllText($out)
+        $fixture | Should -Not -Match 'private|13:00|4 February'
+        $fixture | Should -Match 'K123abcdA'
+        ([xml]$fixture).hierarchy.node[1].Attributes.Count | Should -Be 1
+    }
+
+    It 'normalizes the recorded uppercase switch and the check box suffix without copying the ring date' {
+        $rulesPath = "$PSScriptRoot\..\lib\fixtures\samsung-clock.json"
+        $app = 'com.sec.android.app.clockpackage'
+        $tree = [xml]@"
+<hierarchy><node package="$app" class="android.widget.FrameLayout" resource-id="$app`:id/alarm_list_cardView">
+ <node package="$app" class="android.view.ViewGroup" resource-id="$app`:id/alarm_list_item" content-desc="K123abcdA, 13 , Tomorrow, 4 February, ON, Double tap to edit.">
+  <node package="$app" class="android.widget.TextView" resource-id="$app`:id/alarm_list_alarm_name" text="K123abcdA"/>
+  <node package="$app" class="android.widget.CheckBox" resource-id="$app`:id/alarmListCheckBox" checked="true" content-desc="K123abcdA, 13 , Tomorrow, 4 February Off"/>
+ </node>
+</node></hierarchy>
+"@
+        $null = ConvertTo-Fixture -Tree $tree -Marker K123abcdA -Allowlist $rulesPath -Out $out
+        $fixture = [IO.File]::ReadAllText($out)
+        $fixture | Should -Not -Match '4 February'
+        $fixture | Should -Match '3 February Off'
+    }
+
+    It 'keeps the selection count instead of a next-alarm heading only on the verified selection screen' {
+        $rulesPath = "$PSScriptRoot\..\lib\fixtures\samsung-clock.json"
+        $app = 'com.sec.android.app.clockpackage'
+        $xml = @"
+<hierarchy><node package="$app" class="android.widget.LinearLayout" resource-id="$app`:id/collapsing_appbar_title_layout">
+ <node package="$app" class="android.widget.LinearLayout" resource-id="$app`:id/alarm_app_bar_text">
+  <node package="$app" class="android.widget.TextView" resource-id="$app`:id/alarm_app_bar_title" text="1 selected"/>
+ </node>
+</node></hierarchy>
+"@
+        $config = Get-Content $rulesPath -Raw | ConvertFrom-Json
+        $config.nodes | Where-Object id -eq "$app`:id/collapsing_appbar_title_layout" | ForEach-Object { $_.parent = '' }
+        [IO.File]::WriteAllText($rules, ($config | ConvertTo-Json -Depth 8))
+        $null = ConvertTo-Fixture -Tree ([xml]$xml) -Marker K123abcdA -Allowlist $rules -Out $out
+        [IO.File]::ReadAllText($out) | Should -Match '1 selected'
+        $null = ConvertTo-Fixture -Tree ([xml]$xml.Replace('1 selected', 'private')) -Marker K123abcdA -Allowlist $rules -Out $out
+        [IO.File]::ReadAllText($out) | Should -Not -Match 'private|alarm_app_bar_title'
+    }
+
     It 'rejects <Old> outside its rule and writes nothing' -ForEach @(
         @{ Old = 'text="Alarm"'; New = 'text="Alarm private"' }
         @{ Old = '16:25, Mon Tue'; New = 'private time' }

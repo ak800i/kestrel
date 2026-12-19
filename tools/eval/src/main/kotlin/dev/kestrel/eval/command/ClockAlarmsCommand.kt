@@ -34,6 +34,7 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
             is AlarmAction.Recover -> {
                 val store = PhoneAlarmStore(environment.root, action.run)
                 val record = store.read()
+                record.operations.singleOrNull()?.let { clock.recordRecovery(it.alarm) }
                 PhoneAlarmRun(store, clock).recover()
                 record.inventory
             }
@@ -78,13 +79,19 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
     private val scripts = HostScripts(environment.root, environment.processes)
     private var expected: PhoneAlarm? = null
     private var button: UiBounds? = null
+    private var recording = emptyList<String>()
+
+    fun recordRecovery(alarm: PhoneAlarm) {
+        recording = listOf("-Marker", alarm.label, "-Name", "on")
+    }
 
     override fun inFront() = device.read("dumpsys window displays").any {
         Regex("""mCurrentFocus=Window\{\S+ \S+ ${Regex.escape(ClockApp.SAMSUNG)}/""").containsMatchIn(it)
     }
 
     private fun screen(): UiDump {
-        val result = scripts.run("screen.ps1", listOf("-Serial", device.serial, "-ClockReader", ProcessHandle.current().pid().toString()), 60.seconds)
+        val source = listOf("-Serial", device.serial, "-ClockReader", ProcessHandle.current().pid().toString())
+        val result = scripts.run("screen.ps1", source + recording, 60.seconds)
         if (result.exitCode != 0) incomplete("screen reader")
         if (!ScreenBinding.bound(session.hooks, environment.clock)) incomplete("accessibility binding")
         return UiDump.parse(result.out)
@@ -95,7 +102,12 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
         if (!inFront()) incomplete("focus")
         val day = now().toLocalDate()
         fun page(): PhoneAlarmPage {
-            return PhoneAlarmPage.read(screen(), day) { incomplete(it) } ?: incomplete("list structure")
+            var window = screen()
+            if (expected == null && recording.isNotEmpty() && PhoneAlarmPage.selecting(window)) {
+                if (!inFront() || device.once("input keyevent KEYCODE_BACK") == null) incomplete("exit selection")
+                window = screen()
+            }
+            return PhoneAlarmPage.read(window, day) { incomplete(it) } ?: incomplete("list structure")
         }
         var current = page()
         if (!current.scrollable) return current.cards
@@ -125,6 +137,7 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
 
     override fun create(alarm: PhoneAlarm, skipUi: Boolean, sentLabel: String) {
         check(alarm.days.isEmpty() && inFront())
+        recording = listOf("-Marker", alarm.label, "-Name", "on")
         val extra = "android.intent.extra.alarm"
         device.once(
             "am start -W -a android.intent.action.SET_ALARM -p ${ClockApp.SAMSUNG} " +
@@ -147,12 +160,14 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
 
     override fun disable(alarm: PhoneAlarm) {
         val (x, y) = target(alarm, switch = true)
+        recording = listOf("-Marker", alarm.label, "-Name", "off")
         device.once("input tap $x $y")
     }
 
     override fun select(alarm: PhoneAlarm) {
         val (x, y) = target(alarm, switch = false)
         expected = alarm
+        recording = listOf("-Marker", alarm.label, "-Name", "selected")
         device.once("input swipe $x $y $x $y 800")
     }
 
@@ -166,6 +181,7 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
         val (x, y) = checkNotNull(button).centre
         button = null
         expected = null
+        recording = emptyList()
         device.once("input tap $x $y")
     }
 

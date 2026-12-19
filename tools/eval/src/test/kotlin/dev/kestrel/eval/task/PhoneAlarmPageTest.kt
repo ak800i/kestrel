@@ -2,6 +2,7 @@ package dev.kestrel.eval.task
 
 import dev.kestrel.eval.device.UiDump
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.nio.file.Files
@@ -27,6 +28,28 @@ class PhoneAlarmPageTest {
     }
 
     private fun read(xml: String) = PhoneAlarmPage.read(UiDump.parse(xml), today)?.cards?.singleOrNull()
+
+    @Test fun theRecordedProbeIsTheOnlyCardWithContentAndTheOnlyDeletionTarget() {
+        val day = LocalDate.of(2031, 2, 2)
+        fun probe(state: String): UiDump {
+            val xml = Files.readString(fixtures.resolve("bootstrap-$state.xml"))
+            assertEquals(2, xml.split(placeholder).size)
+            assertNull(PhoneAlarmPage.read(UiDump.parse(xml), day))
+            val masked = xml.indexOf(placeholder)
+            val row = xml.lastIndexOf("<node ", masked)
+            val end = xml.indexOf("</node>", masked)
+            val probeOnly = xml.removeRange(row, end + "</node>".length)
+            // The scrubber reduces the reorder handle to an ID too. Neither placeholder is a real device node.
+            return UiDump.parse(probeOnly.replace("""<node resource-id="$app:id/list_reorder_layout" />""", ""))
+        }
+        val on = PhoneAlarmPage.read(probe("on"), day)!!.cards.single()
+        val off = PhoneAlarmPage.read(probe("off"), day)!!.cards.single()
+        assertEquals(on.copy(on = false), off)
+        assertEquals(day.plusDays(1), on.rings)
+        val selected = probe("selected")
+        assertNotNull(PhoneAlarmPage.deletion(selected, off, day))
+        assertNull(PhoneAlarmPage.deletion(selected, on, day))
+    }
 
     @Test fun todayAndTomorrowFollowTheDayOfTheRead() {
         assertEquals(today, read(screen("Today"))?.rings)
@@ -68,6 +91,33 @@ class PhoneAlarmPageTest {
         val xml = screen("Tomorrow", time = "13:00").replace("13:00, Tomorrow", "13, Tomorrow")
         assertEquals(LocalTime.of(13, 0), read(xml)?.time)
         assertNull(read(xml.replace("13:00", "13:42")))
+    }
+
+    @Test fun aNamedOneTimeAlarmUsesItsDateNodeAndSpokenDateWithAnIndependentSwitch() {
+        val date = node("alarm_list_alert_date", """text="Tue, 4 Feb" content-desc="Tomorrow, 4 February, """")
+        val xml = screen("Tomorrow", time = "13:00").replace("alarm_name", "alarm_list_alarm_name")
+            .replace("13:00, Tomorrow, K123abcd, On,", "K123abcd, 13 , Tomorrow, 4 February, on,")
+            .replace("""<node package="$app" resource-id="$app:id/alarm_onoff_switch"""", date + """<node package="$app" resource-id="$app:id/alarm_onoff_switch"""")
+        assertEquals(PhoneAlarm(LocalTime.of(13, 0), "K123abcd", rings = today.plusDays(1), on = true), read(xml))
+        assertNull(read(xml.replace("4 February", "5 February")))
+        assertNull(read(xml.replace("Tue, 4 Feb", "Wed, 5 Feb")))
+    }
+
+    @Test fun oneUiSelectionMovesTheSummaryToTheCheckBoxButStillRequiresAllVisibleFields() {
+        val expected = PhoneAlarm(LocalTime.of(13, 0), "K123abcd", rings = today.plusDays(1), on = true)
+        val controls = node("alarm_app_bar_title", """text="1 selected"""") + node("action_mode_bar") +
+            node("turn_off", """enabled="true" content-desc="Turn off"""") + node("delete", """enabled="true" clickable="true" content-desc="Delete"""")
+        val item = node("alarm_list_alarm_name", """text="K123abcd"""") + node("alarm_item_time", """text="13:00"""") +
+            node("alarm_list_alert_date", """text="Tue, 4 Feb" content-desc="Tomorrow, 4 February, """") +
+            node("alarmListCheckBox", """class="android.widget.CheckBox" checkable="true" checked="true" content-desc="K123abcd, 13 , Tomorrow, 4 February, """")
+        val xml = list.replace(placeholder, node("alarm_list_cardView", children = node("alarm_list_item", children = item)))
+            .replace("</hierarchy>", "$controls</hierarchy>")
+        fun button(page: String) = PhoneAlarmPage.deletion(UiDump.parse(page), expected, today)
+        assertEquals(450 to 1200, button(xml)?.centre)
+        assertNull(button(xml.replace("K123abcd", "K123abc1")))
+        assertNull(button(xml.replace("13:00", "12:00")))
+        assertNull(button(xml.replace("4 February", "5 February")))
+        assertNull(button(xml.replace("turn_off", "turn_on")))
     }
 
     @Test fun missingOrContradictoryFieldsNeverCountAsComplete() {

@@ -63,8 +63,20 @@ function ConvertTo-FixtureText([string]$Value, $Templates, [string]$Marker, $Cou
         date = '[0-9]{4}-[0-9]{2}-[0-9]{2}'
         label = '.+'
         marker = [regex]::Escape($Marker)
+        spoken = '(?:[01]?[0-9]|2[0-3])\s*(?:[0-5][0-9])?\s*'
+        alert = '(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:\d{1,2} [A-Z][a-z]{2}|[A-Z][a-z]{2} \d{1,2})'
+        ring = '(?:Today|Tomorrow|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day), (?:\d{1,2} [A-Z][a-z]{2,8}|[A-Z][a-z]{2,8} \d{1,2})'
+        separator = '[,\s.]*'
+        enabled = '(?i:on)'
+        disabled = '(?i:off)'
     }
     $examples = @{ time = '08:00'; days = 'Wed'; date = '2030-01-01'; label = 'Example'; marker = $Marker }
+    $examples.spoken = '8 '
+    $examples.alert = 'Mon, 3 Feb'
+    $examples.ring = 'Tomorrow, 3 February'
+    $examples.separator = ''
+    $examples.enabled = 'On'
+    $examples.disabled = 'Off'
     foreach ($template in $Templates) {
         $pattern = ''
         $example = ''
@@ -92,7 +104,7 @@ $ClockCardId = 'com.sec.android.app.clockpackage:id/alarm_list_cardView'
 function Test-RecordedAlarm($Card, [string]$Marker) {
     if ($Marker -cnotmatch '\AK[0-9a-f]{7}[A-Za-z0-9_-]{0,12}\z') { return $false }
     $app = $ClockCardId.Split(':')[0]
-    $labels = $Card.SelectNodes(".//node[@package='$app' and (@resource-id='$app`:id/alarm_item_name' or @resource-id='$app`:id/alarm_name' or @resource-id='$app`:id/alarm_list_name')]")
+    $labels = $Card.SelectNodes(".//node[@package='$app' and (@resource-id='$app`:id/alarm_list_alarm_name' or @resource-id='$app`:id/alarm_item_name' or @resource-id='$app`:id/alarm_name' or @resource-id='$app`:id/alarm_list_name')]")
     $Card.GetAttribute('package') -ceq $app -and $labels.Count -eq 1 -and $labels[0].GetAttribute('text') -ceq $Marker
 }
 
@@ -107,7 +119,9 @@ function Add-FixtureNode($Source, $Parent, $Rules, [string]$Marker, $Counts) {
     $matchesForNode = @($Rules.nodes | Where-Object { $_.id -ceq $id -and $_.class -ceq $class -and $_.parent -ceq $ancestor })
     if ($matchesForNode.Count -ne 1) { throw 'No unique fixture rule for this node.' }
     $rule = $matchesForNode[0]
-    if (($id -ceq $ClockCardId -and -not (Test-RecordedAlarm $Source $Marker)) -or $rule.opaque) {
+    $opaque = $rule.opaque -or ($rule.onlyTitle -and (-not $Marker -or $Source.SelectNodes('node').Count -ne 1 -or
+        $Source.SelectSingleNode('node').GetAttribute('text') -cne $rule.onlyTitle))
+    if (($id -ceq $ClockCardId -and -not (Test-RecordedAlarm $Source $Marker)) -or $opaque) {
         $node.SetAttribute('resource-id', $rule.id)
         return
     }

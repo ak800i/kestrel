@@ -30,6 +30,28 @@ BeforeAll {
 }
 
 Describe 'Samsung Clock''s recordings' {
+    It 'includes the marked card layout in the allowlist review but never another card or its label' {
+        $tree = [xml]((New-ClockTree -Cards @(@('07:30','K123abcdA'), @('12:15','PrivateExample'))).OuterXml.Replace(':id/alarm_item"', ':id/alarm_list_cardView"'))
+        $other = $tree.SelectSingleNode('//node[@text="PrivateExample"]')
+        $other.SetAttribute('resource-id', "$package`:id/only_on_other_card")
+        $lines = @(Get-ClockSkeleton $tree -Marker 'K123abcdA')
+        ($lines -join "`n") | Should -Match 'alarm_name'
+        ($lines -join "`n") | Should -Not -Match 'only_on_other_card|K123abcdA|PrivateExample|12:15'
+    }
+    It 'saves only a review of kinds for an unknown layout with a verified marker' {
+        $tree = [xml]((New-ClockTree -Cards @(@('07:30','K123abcdA'), @('12:15','PrivateExample'))).OuterXml.Replace(':id/alarm_item"', ':id/alarm_list_cardView"'))
+        Save-ClockFixture $tree K123abcdA on $TestDrive
+        Test-Path (Join-Path $TestDrive 'on.xml') | Should -BeFalse
+        [IO.File]::ReadAllText((Join-Path $TestDrive 'on.kinds')) | Should -Not -Match '07:30|12:15|PrivateExample'
+    }
+    It 'identifies a new label control for review from the exact probe text without revealing any other card' {
+        $tree = [xml]((New-ClockTree -Cards @(@('07:30','K123abcdA'), @('12:15','PrivateExample'))).OuterXml.Replace(':id/alarm_item"', ':id/alarm_list_cardView"'))
+        $tree.SelectSingleNode('//node[@text="K123abcdA"]').SetAttribute('resource-id', "$package`:id/new_name_control")
+        Save-ClockFixture $tree K123abcdA off $TestDrive
+        $lines = [IO.File]::ReadAllText((Join-Path $TestDrive 'off.kinds'))
+        $lines | Should -Match 'new_name_control'
+        $lines | Should -Not -Match 'alarm_name|PrivateExample'
+    }
     It 'omits the whole alarm card from diagnostics except for its existence' {
         $tree = [xml]( (New-ClockTree).OuterXml.Replace(':id/alarm_item"', ':id/alarm_list_cardView"') )
         $lines = @(Get-ClockSkeleton $tree)

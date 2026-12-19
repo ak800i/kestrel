@@ -35,6 +35,10 @@ if ($PSCmdlet.ParameterSetName -in 'Clock','Evaluation') {
         throw 'Samsung Clock is not the current screen.'
     }
     if ($PSCmdlet.ParameterSetName -eq 'Evaluation') {
+        if ($Marker) {
+            . "$PSScriptRoot\lib\ClockScreens.ps1"
+            Save-ClockFixture $tree $Marker $Name (Join-Path $PSScriptRoot "..\build\clock-recordings\$Marker")
+        }
         $bytes = [Text.Encoding]::UTF8.GetBytes($tree.OuterXml)
         [Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)
     } else { $ClockWindow.Value = $tree }

@@ -12,7 +12,7 @@ BeforeAll {
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../samsung-clock-record.ps1'), [ref]$tokens, [ref]$errors)
-    $helpers = @('Get-FrontPackage', 'Test-ClockInFront', 'Wait-ClockInFront', 'Save-ClockScreen', 'Read-ClockWindow', 'Invoke-ClockScroll', 'Invoke-ClockReadRecording', 'Write-ClockOutput')
+    $helpers = @('Get-FrontPackage', 'Test-ClockInFront', 'Wait-ClockInFront', 'Save-ClockScreen', 'Read-ClockWindow', 'Invoke-ClockScroll', 'Invoke-ClockReadRecording', 'Write-ClockOutput', 'Invoke-ClockAwake', 'Complete-ClockProbe')
     foreach ($function in $tree.FindAll({ param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -in $helpers }, $true)) {
         . ([scriptblock]::Create($function.Extent.Text))
     }
@@ -129,5 +129,25 @@ Describe 'Samsung Clock''s read-only recordings' {
             "clock-alarms recover --device $Serial --run $Run"
             "clock-alarms count --device $Serial"
         )
+    }
+
+    It 'restores the previous stay-awake setting even when a probe fails' {
+        $Output = 'bootstrap'
+        Mock Invoke-SettingsCommand {
+            $script:commands.Add($Command)
+            if ($Command -eq 'settings get global stay_on_while_plugged_in') { '4' }
+        }
+        { Invoke-ClockAwake { throw 'Synthetic stop' } } | Should -Throw '*Synthetic stop*'
+        $script:commands | Should -Contain 'svc power stayon true'
+        $script:commands[-1] | Should -BeExactly 'settings put global stay_on_while_plugged_in 4'
+    }
+
+    It 'recovery uses the existing record only, checks its removal and never probes' {
+        $Output = 'recover'
+        $Run = 'unit-test'
+        $HasRecord = { $script:commands.Count -eq 0 }
+        $Evaluate = { $script:commands.Add($args -join ' '); 0 }
+        Write-ClockOutput
+        $script:commands | Should -Be @("clock-alarms recover --device $Serial --run $Run", "clock-alarms count --device $Serial")
     }
 }

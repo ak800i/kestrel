@@ -6,6 +6,7 @@ import dev.kestrel.eval.device.UiNode
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -56,15 +57,26 @@ internal class PhoneAlarmPage private constructor(
             if (ancestors(selected).none { nodes[it].hasId("alarm_list") }) return null
             val contents = nodes.indices.filter { root(it) == selected }.map(nodes::get)
             if (contents.any { it.packageName != ClockApp.SAMSUNG }) return null
-            val summary = contents.singleOrNull { it.hasId("alarm_list_item") }?.description ?: return null
-            if (card(summary, contents, today, {}, expected.on) != expected) return null
+            val item = contents.singleOrNull { it.hasId("alarm_list_item") } ?: return null
+            if (nodes[checked].hasId("alarmListCheckBox")) {
+                val toggle = if (expected.on) "turn_off" else "turn_on"
+                if (outside.none { nodes[it].hasId(toggle) && nodes[it].enabled }) return null
+                val label = contents.singleOrNull { it.hasId("alarm_list_alarm_name") }?.text
+                if (label != expected.label || nodes[checked].description?.startsWith("$label, ") != true) return null
+                val date = contents.singleOrNull { it.hasId("alarm_list_alert_date") } ?: return null
+                val time = contents.singleOrNull { it.hasId("alarm_item_time") }?.text ?: return null
+                if (parseTime(time) != expected.time || expected.specificDate || expected.rings == null || ringDate(date, today) != expected.rings) return null
+            } else if (card(item.description ?: return null, contents, today, {}, expected.on) != expected) return null
             val buttons = outside.filter { nodes[it].text == "Delete" || nodes[it].description == "Delete" }.mapNotNull { index ->
                 ancestors(index).firstOrNull { it in outside && nodes[it].clickable && nodes[it].enabled }
             }.distinct()
             return buttons.singleOrNull()?.let { nodes[it].bounds }
         }
 
+        fun selecting(screen: UiDump) = screen.complete && screen.nodes.any { it.packageName == ClockApp.SAMSUNG && it.hasId("action_mode_bar") }
+
         fun read(screen: UiDump, today: LocalDate, rejected: (String) -> Unit = {}): PhoneAlarmPage? {
+            if (selecting(screen)) return null
             if (!screen.complete || screen.nodes.firstOrNull()?.packageName != ClockApp.SAMSUNG) return null
             val nodes = screen.nodes
             val list = nodes.indices.singleOrNull { nodes[it].hasId("alarm_list") } ?: return null
@@ -104,6 +116,18 @@ internal class PhoneAlarmPage private constructor(
         }
         private val week = DayOfWeek.entries.associateBy { "Every " + it.getDisplayName(TextStyle.FULL, Locale.ENGLISH) }
 
+        private fun ringDate(date: UiNode, today: LocalDate): LocalDate? {
+            val spoken = date.description?.trimEnd(' ', ',') ?: return null
+            return (0L..1L).map(today::plusDays).singleOrNull { candidate ->
+                val relative = if (candidate == today) "Today" else "Tomorrow"
+                val weekday = candidate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+                val prefix = spoken.substringBefore(", ")
+                val full = spoken.substringAfter(", ")
+                fun matches(text: String?, vararg patterns: String) = patterns.any { text == candidate.format(DateTimeFormatter.ofPattern(it, Locale.ENGLISH)) }
+                prefix in setOf(relative, weekday) && matches(full, "d MMMM", "MMMM d") && matches(date.text, "EEE, d MMM", "EEE, MMM d")
+            }
+        }
+
         private fun card(description: String, contents: List<UiNode>, today: LocalDate, rejected: (String) -> Unit, selectedState: Boolean? = null): PhoneAlarm? {
             fun reject(step: String): PhoneAlarm? {
                 rejected(step)
@@ -112,15 +136,20 @@ internal class PhoneAlarmPage private constructor(
             val time = contents.singleOrNull { it.hasId("alarm_item_time") }?.text?.trim() ?: return reject("time node")
             val at = parseTime(time) ?: return reject("time format")
             val on = contents.singleOrNull { it.hasId("alarm_onoff_switch") }?.checked ?: selectedState ?: return reject("switch node")
-            val suffix = if (selectedState != null && description.endsWith(", Selected")) ", Selected"
-            else ", ${if (on) "On" else "Off"}, Double tap to edit."
-            val labels = contents.filter { it.hasId("alarm_name") || it.hasId("alarm_item_name") || it.hasId("alarm_list_name") }
+            val labels = contents.filter { it.hasId("alarm_name") || it.hasId("alarm_item_name") || it.hasId("alarm_list_name") || it.hasId("alarm_list_alarm_name") }
             if (labels.size > 1) return null
             val label = labels.firstOrNull()?.text.orEmpty()
             val labelled = label.isNotEmpty() && description.startsWith("$label, ")
             val summary = if (labelled) description.removePrefix("$label, ") else description
-            if (!summary.trimEnd().endsWith(suffix)) return reject("summary suffix")
-            val body = summary.trimEnd().removeSuffix(suffix)
+            val body = if (selectedState != null && summary.endsWith(", Selected")) {
+                summary.removeSuffix(", Selected")
+            } else {
+                val edit = ", Double tap to edit."
+                if (!summary.trimEnd().endsWith(edit)) return reject("summary edit action")
+                val state = summary.trimEnd().removeSuffix(edit)
+                if (!state.substringAfterLast(',').trim().equals(if (on) "On" else "Off", ignoreCase = true)) return reject("summary state")
+                state.substringBeforeLast(',').trimEnd()
+            }
             val spoken = spokenTime.find(body) ?: numericTime.find(body)
             val words = when {
                 spoken != null -> {
@@ -136,6 +165,13 @@ internal class PhoneAlarmPage private constructor(
                 words.endsWith(", $label") -> words.removeSuffix(", $label")
                 words.startsWith("$label, ") -> words.removePrefix("$label, ")
                 else -> return null
+            }
+            val date = contents.singleOrNull { it.hasId("alarm_list_alert_date") }
+            if (date != null) {
+                val spoken = date.description?.trimEnd(' ', ',') ?: return reject("missing date summary")
+                if (spoken != schedule) return reject("date summary")
+                val day = ringDate(date, today) ?: return reject("date cross-check")
+                return PhoneAlarm(at, label, rings = day, on = on)
             }
             val rings = when (schedule) {
                 "Today", "Once, Today" -> today
