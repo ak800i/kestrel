@@ -3,6 +3,7 @@ package dev.kestrel.agent.testing
 import dev.kestrel.agent.guidance.GuidanceText
 import dev.kestrel.agent.loop.CompletionAudits
 import dev.kestrel.agent.loop.RequestTokens
+import dev.kestrel.agent.loop.VisionParses
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.ModelPort
@@ -55,6 +56,9 @@ import kotlinx.serialization.json.put
  * - `{"audit": "rejected", "reason": "…", "missing": ["…"]}`, `{"audit": "accepted"}` or `{"audit": "error", "error": "Timeout"}`:
  *   the verdict of the next completion audit (plan 9B, Task 11), which answers an audit's request only; an audit's request
  *   that the script does not name is accepted at no cost and takes no reply.
+ * - `{"parse": [{"text": "…", "role": "button", "box": [l, t, r, b]}]}` or `{"parse": "error", "error": "Timeout"}`: the next vision
+ *   parse's elements (plan 9B, Task 10), which answer a parse's request only; a parse that the script does not name finds
+ *   no element at no cost and takes no reply.
  * Any reply may carry `"credits": 0.5` (the default is 0.1), and `"requires": ["…"]` or `"refuses": ["…"]`: texts that its
  * request must hold, or must not hold, in its context, the owner's messages or the tools' results, so that a dry run
  * checks what reached the model (plan 7G; design 15.3 of sub-project 7). A reply whose request does not match fails the
@@ -94,9 +98,14 @@ class ScriptedModel(
     // Each role's last answered request, whose cached prefix its next request reads.
     private val answered = mutableMapOf<ModelRole, ChatRequest>()
 
-    /** The run's requests for its steps, in order; the completion audits' requests are [audits]. */
-    val requests: List<ChatRequest> get() = recorded.filterNot { CompletionAudits.isAudit(it.second) }.map { it.second }
-    val roles: List<ModelRole> get() = recorded.filterNot { CompletionAudits.isAudit(it.second) }.map { it.first }
+    /** The run's requests for its steps, in order; the completion audits' are [audits] and the vision parses' [parses]. */
+    val requests: List<ChatRequest> get() = recorded.filterNot { aside(it.second) }.map { it.second }
+    val roles: List<ModelRole> get() = recorded.filterNot { aside(it.second) }.map { it.first }
+
+    /** The vision parses' requests (plan 9B, Task 10), in order. */
+    val parses: List<ChatRequest> get() = recorded.filter { VisionParses.isParse(it.second) }.map { it.second }
+
+    private fun aside(request: ChatRequest): Boolean = CompletionAudits.isAudit(request) || VisionParses.isParse(request)
 
     /** The completion audits' requests (plan 9B, Task 11), in order, and the roles that answered them. */
     val audits: List<ChatRequest> get() = recorded.filter { CompletionAudits.isAudit(it.second) }.map { it.second }
@@ -106,6 +115,7 @@ class ScriptedModel(
     override suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse {
         recorded += role to request
         if (CompletionAudits.isAudit(request)) return audit(role, request)
+        if (VisionParses.isParse(request)) return parse(role, request)
         val again = !repeated && gated(request)
         val reply = last?.takeIf { again } ?: next(request)
         repeated = again && last != null
@@ -147,6 +157,19 @@ class ScriptedModel(
         return PricedResponse(response, Cost(credits / 100, credits, estimated = false, priceKnown = true, planUsage = false), RequestStyle.CHAT_COMPLETIONS)
     }
 
+    // The vision parse's request (plan 9B, Task 10): the script's next reply when it is a parse's, with its elements or the
+    // provider's error that it throws, else no element at no cost.
+    private fun parse(role: ModelRole, request: ChatRequest): PricedResponse {
+        val scripted = script.firstOrNull()?.takeIf { PARSE in it }?.also { script.removeFirst() }
+        if (scripted?.get(PARSE) is JsonPrimitive) throw ProviderException(error(scripted["error"]!!.jsonPrimitive.content, scripted))
+        val arguments = buildJsonObject { put("elements", scripted?.get(PARSE) ?: JsonArray(emptyList())) }
+        val message = ChatMessage.Assistant(listOf(AssistantPart.ToolCall("parse-${recorded.size}", VisionParses.TOOL, arguments)))
+        val credits = if (scripted == null) 0.0 else scripted["credits"]?.jsonPrimitive?.doubleOrNull ?: DEFAULT_CREDITS
+        val id = if (role == ModelRole.LIGHTWEIGHT) model.lightweight.id else model.versatile.id
+        val usage = Usage(input = RequestTokens.of(request).toLong(), output = RequestTokens.of(message).toLong())
+        return PricedResponse(ChatResponse(message, StopReason.TOOL_CALL, usage, id, null), Cost(credits / 100, credits, estimated = false, priceKnown = true, planUsage = false), RequestStyle.CHAT_COMPLETIONS)
+    }
+
     /** [reply] when [request] holds each of its `requires` and none of its `refuses`, else a fail call with [MISMATCH]. */
     private fun matching(reply: JsonObject, request: ChatRequest): JsonObject {
         val texts = (listOfNotNull(request.context) + texts(request)).map { read(it) }
@@ -165,8 +188,8 @@ class ScriptedModel(
     private fun next(request: ChatRequest): JsonObject {
         while (script.isNotEmpty()) {
             val reply = script.first()
-            // An audit's verdict answers only an audit's request.
-            if (AUDIT in reply) return fail(MISMATCH)
+            // An audit's verdict and a parse's elements answer only their own requests.
+            if (AUDIT in reply || PARSE in reply) return fail(MISMATCH)
             val seek = reply["untilShown"]?.jsonObject ?: return matching(script.removeFirst(), request)
             val recent = request.messages.takeLastWhile { it !is ChatMessage.Assistant }
             val newest = texts(request.copy(messages = recent)).lastOrNull().orEmpty()
@@ -313,8 +336,11 @@ class ScriptedModel(
         // The keys of a reply that [call] and [matching] read.
         private val KEYS = setOf(
             "tool", "target", "arguments", "calls", "text", "invalid", "raw", "stop", "error", "status", "toolChoice", "credits", "requires", "refuses", "untilShown",
-            "audit", "reason", "missing",
+            "audit", "reason", "missing", "parse",
         )
+
+        // A vision parse's scripted elements (plan 9B, Task 10), each `{"text", "role", "box"}`, or "error" with an "error".
+        private const val PARSE = "parse"
 
         // A completion audit's scripted verdict (plan 9B, Task 11): accepted, rejected with its reason and missing values, or
         // error with the provider's error that the audit's call throws.

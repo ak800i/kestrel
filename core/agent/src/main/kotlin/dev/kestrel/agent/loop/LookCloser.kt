@@ -1,6 +1,7 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.observe.TableEntry
+import dev.kestrel.agent.observe.TreeQuality
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.Badge
@@ -69,6 +70,28 @@ internal class LookCloser(private val run: TaskRun) {
             summary = "Step ${run.replies}: look_closer read ${kept.size} lines.",
             last = "look_closer read ${kept.size} lines",
         )
+    }
+
+    /** A picture for the vision parse, its OCR lines and its place on the screen (plan 9B, Task 10). */
+    class ParseShot(val image: Part.Image, val ocr: List<OcrLine>, val area: IntRect)
+
+    /**
+     * A screenshot of [now] for the vision parse (plan 9B, Task 10), prepared as step 2 prepares one, with the OCR lines of
+     * the regions that the tree does not read, only where Kestrel may take it without asking, as [approvedShot] says.
+     */
+    suspend fun parseShot(model: RoleModel, now: ScreenSnapshot): ParseShot? {
+        val front = ScreenTree.frontWindow(now)?.packageName ?: return null
+        if (!model.takesImages || !run.frontCheck.capturable(now)) return null
+        if (!run.recalled(false) { run.ports.screenshots.approved(front, run.ports.model.model.providerId) }) return null
+        return try {
+            withCapture { capture ->
+                val lines = read(capture, now, null).orEmpty()
+                val area = IntRect(capture.originX, capture.originY, capture.originX + capture.image.width, capture.originY + capture.image.height)
+                ParseShot(run.ports.eyes.encode(capture, masks(now, lines), emptyList()), lines, area)
+            }
+        } catch (e: NoCapture) {
+            null
+        }
     }
 
     /**
@@ -176,25 +199,11 @@ internal class LookCloser(private val run: TaskRun) {
 
     private suspend fun read(capture: Capture.Captured, snapshot: ScreenSnapshot, target: TableEntry?): List<OcrLine>? {
         val window = ScreenTree.frontWindow(snapshot) ?: return emptyList()
-        val regions = if (target != null) listOf(target.bounds) else textless(snapshot, window.id, window.bounds)
+        val regions = if (target != null) listOf(target.bounds) else TreeQuality.textless(snapshot, window.id, window.bounds)
         val exclude = snapshot.elements.filter { it.password || it.dataSensitive }.map { it.bounds }
         val lines = run.ports.eyes.read(capture, regions, exclude)
         if (lines == null) ocrMissing = true
         return lines
-    }
-
-    // Actionable elements without a label, and large elements (1/16 of the window) whose subtree has no text (D20).
-    private fun textless(snapshot: ScreenSnapshot, windowId: Int, area: IntRect): List<IntRect> {
-        val elements = snapshot.elements
-        val large = area.width.toLong() * area.height / LARGE_SHARE
-        return elements.indices.filter { index ->
-            val element = elements[index]
-            if (element.windowId != windowId || element.password || element.dataSensitive) return@filter false
-            val subtreeText = elements.indices.any { other ->
-                !elements[other].label.isNullOrBlank() && (other == index || index in ScreenTree.ancestors(snapshot, other))
-            }
-            (element.isActionable && element.label.isNullOrBlank()) || (element.bounds.width.toLong() * element.bounds.height >= large && !subtreeText)
-        }.map { elements[it].bounds }
     }
 
     // A line whose centre lies in an element with text, or that covers more than half of its area with it, is dropped.
@@ -275,8 +284,6 @@ internal class LookCloser(private val run: TaskRun) {
         // Android delivers them 50 ms later (the service's notificationTimeout). Once the event is in, the snapshot cache
         // itself waits for a quiet screen before it builds the next tree.
         private const val MOVE_SEEN_MILLIS = 250L
-
-        private const val LARGE_SHARE = 16
         private val YES = setOf("yes", "yes send it", "ok", "yes please", "sure")
         private val ALWAYS = setOf("always", "always for this app", "yes always")
         private val REFUSALS = setOf("no", "not", "never", "dont", "ne")

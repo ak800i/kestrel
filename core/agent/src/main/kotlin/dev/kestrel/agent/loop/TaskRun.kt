@@ -39,6 +39,7 @@ import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.QuotedTexts
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.observe.TableEntry
+import dev.kestrel.agent.observe.TreeQuality
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.ConfirmEnd
@@ -390,7 +391,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val facts = memory.context(task.text)
         names = task.knownNames + memory.aliasKeys
         safety = OwnerWords.seeded(task, names, memory.usedValues)
-        observation = observe(first, last = null, targetKey = null)
+        // Plan 9B, Task 10: a first screen that the tree cannot show gets the vision parse's lines.
+        observation = observe(first, last = null, targetKey = null, ocr = vision(first))
         // A resumed goal replays no routine: it continues from its checklist (design 7.6 of sub-project 7). The routines are
         // the command's pinned ones (spec 22.5.2 and 22.6.4; plan 8F): one approved after the pin, or pending, never matches.
         if (task.resume == null) {
@@ -554,7 +556,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         done.fault?.let(path::broke)
         path.ended()
         val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
-        val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr, done.maskedOcr, done.ocrCopies) }
+        // Plan 9B, Task 10: a screen that the tree cannot show gets the vision parse's lines, unless look_closer read it.
+        val next = done.after?.let {
+            observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr.ifEmpty { vision(it) }, done.maskedOcr, done.ocrCopies)
+        }
         // `Changes` leaves another screen's title to the loop, which takes it from the new observation, redacted there.
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val result = first.copy(outcome = outcome ?: Outcome.Answered)
@@ -773,17 +778,40 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * The completion audit's one request to the lightweight model (plan 9B, Task 11), whose cost counts as the run's; a
      * provider's error, a timeout or a reply that is no verdict gives [Audit.Unavailable].
      */
-    suspend fun audited(request: ChatRequest): Audit {
+    suspend fun audited(request: ChatRequest): Audit =
+        aside(request, "audit")?.let { CompletionAudits.verdict(it.response) } ?: Audit.Unavailable
+
+    // One request beside the run's steps to the lightweight model (plan 9B, Tasks 10 and 11), whose cost counts as the run's;
+    // null after a provider's error or a timeout.
+    private suspend fun aside(request: ChatRequest, what: String): PricedResponse? {
         val model = ports.model.model.lightweight
         val priced = try {
-            withTimeoutOrNull(AUDIT_MILLIS) { ports.model.call(ModelRole.LIGHTWEIGHT, request, replies) } ?: return Audit.Unavailable
+            withTimeoutOrNull(ASIDE_MILLIS) { ports.model.call(ModelRole.LIGHTWEIGHT, request, replies) } ?: return null
         } catch (e: ProviderException) {
-            log(TaskLog.Kind.ERROR, "audit: ${e.error}")
-            return Audit.Unavailable
+            log(TaskLog.Kind.ERROR, "$what: ${e.error}")
+            return null
         }
         val tokens = priced.response.usage
         usage.add(ModelUsage(model.id, priced.cost.credits, tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite))
-        return CompletionAudits.verdict(priced.response)
+        return priced
+    }
+
+    /**
+     * The vision parse's lines for [after] (plan 9B, Task 10): on a screen that the tree cannot show ([TreeQuality.poor]),
+     * where Kestrel may take a screenshot without asking and the lightweight model takes images, the parse of the picture,
+     * repaired with OCR on the same picture and requested once more when too few of its texts agree with OCR; the elements
+     * that the tree already has are left out. None otherwise, after a failed or malformed parse, or when it disagrees twice.
+     */
+    private suspend fun vision(after: ScreenSnapshot): List<OcrLine> {
+        if (!TreeQuality.poor(after)) return emptyList()
+        val shot = looks.parseShot(ports.model.model.lightweight, after) ?: return emptyList()
+        repeat(PARSES) {
+            val response = aside(VisionParses.request(shot.image), "parse") ?: return emptyList()
+            val parsed = VisionParses.elements(response.response, shot.area) ?: return emptyList()
+            if (OcrRepair.agrees(parsed, shot.ocr)) return VisionLines.of(OcrRepair.repair(parsed, shot.ocr), after)
+        }
+        log(TaskLog.Kind.ACTION, "parse: dropped, it disagreed with OCR twice")
+        return emptyList()
     }
 
     /** One step of `repeat`'s loop on the screen (plan 9B, Task 15), as the model's own call of [call] runs. */
@@ -1313,8 +1341,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         private val PRESSING = setOf(ActionKind.TAP, ActionKind.LONG_PRESS, ActionKind.TAP_AT)
         private const val OFFER_AT = 2
 
-        // How long the completion audit's one request may take before it counts as unavailable (plan 9B, Task 11).
-        private const val AUDIT_MILLIS = 90_000L
+        // How long a request beside the steps may take: the audit's counts as unavailable after it (plan 9B, Tasks 10 and 11).
+        private const val ASIDE_MILLIS = 90_000L
+
+        // A vision parse that disagrees with OCR is requested once more (plan 9B, Task 10).
+        private const val PARSES = 2
         private val WATCHED = setOf(Category.SENDING, Category.CALLS, Category.DELETING)
         private val UNRECORDED = setOf(
             Tools.ASK_USER, Tools.SAY, Tools.FINISH, Tools.FAIL, Tools.MEMORY, Tools.LOOK_CLOSER, Tools.UPDATE_CHECKLIST,

@@ -212,7 +212,7 @@ class ObservationBuilder(
             }
             lines += Line(null, front?.id ?: -1, ocrLine.bounds, true, ocrLine.text, ocrLine.text, Region.of(ocrLine.bounds, ocrArea), false, lines.size).apply {
                 val quoted = quoting.quote(redaction.lines[position].single(), ScreenText.LABEL_LIMIT)
-                body = "OCR $quoted"
+                body = ocrLine.vision?.let { role -> if (ocrLine.text.isEmpty()) "VISION $role" else "VISION $role $quoted" } ?: "OCR $quoted"
                 this.shown = quoted
                 ocrText = ocrLine.text
                 redacted = redaction.changed(position)

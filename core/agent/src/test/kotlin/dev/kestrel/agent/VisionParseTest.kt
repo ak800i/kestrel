@@ -1,0 +1,179 @@
+package dev.kestrel.agent
+
+import dev.kestrel.agent.loop.OcrRepair
+import dev.kestrel.agent.loop.ParsedElement
+import dev.kestrel.agent.loop.VisionParses
+import dev.kestrel.agent.observe.TreeQuality
+import dev.kestrel.agent.port.OcrLine
+import dev.kestrel.agent.testing.ScreenBuilder
+import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.providers.chat.AssistantPart
+import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.providers.chat.ChatResponse
+import dev.kestrel.providers.chat.StopReason
+import dev.kestrel.providers.chat.Usage
+import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.ScreenSnapshot
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Plan 9B, Task 10: the vision parse with a conservative OCR repair when the tree cannot show the screen. */
+class VisionParseTest {
+    private val canvas: ScreenSnapshot = ScreenBuilder.screen("com.example.draw", "Draw") {
+        button("Undo", 100)
+        image(400)
+    }.let { screen ->
+        // The drawing area: a picture of most of the screen, without text and without children.
+        screen.copy(elements = screen.elements.mapIndexed { index, element -> if (index == 1) element.copy(bounds = IntRect(0, 300, 1080, 2000)) else element })
+    }
+
+    private val form: ScreenSnapshot = ScreenBuilder.screen("com.example.form", "Form") {
+        field("Name", "", 200)
+        field("Email", "", 400)
+        button("Save", 600)
+        switch("Remember me", false, 800)
+    }
+
+    // Behaviour 1: the poor-tree rule marks a canvas, a web view without children and unlabelled icons as poor, and a
+    // labelled list, a form and a settings page as not poor.
+    @Test
+    fun thePoorTreeRuleTellsTheScreensApart() {
+        val web = ScreenBuilder.screen("com.android.chrome", "Chrome") {
+            button("Back", 100)
+            text("page", 300, className = "android.webkit.WebView")
+        }.let { it.copy(elements = it.elements.mapIndexed { index, element -> if (index == 1) element.copy(label = null, text = null, bounds = IntRect(0, 300, 1080, 2000)) else element }) }
+        val icons = ScreenBuilder.screen("com.example.player", "Player") {
+            (0 until 5).forEach { button(null, 200 + it * 200) }
+            button("Menu", 1400)
+        }
+        val list = ScreenBuilder.screen("com.example.chat", "Chats") {
+            val chats = list("Chats", 200, 2000)
+            row("Ana", 200, chats)
+            row("Marko", 400, chats)
+        }
+
+        assertTrue(TreeQuality.poor(canvas))
+        assertTrue(TreeQuality.poor(web))
+        assertTrue(TreeQuality.poor(icons))
+        assertFalse(TreeQuality.poor(list))
+        assertFalse(TreeQuality.poor(form))
+        assertFalse(TreeQuality.poor(Screens.settingsPage("Wi-Fi", "Wi-Fi", true)))
+    }
+
+    private val parsed = buildJsonObject {
+        put("parse", Json.parseToJsonElement("""[{"text": "Circle", "role": "button", "box": [100, 500, 300, 550]}, {"role": "image", "box": [0, 600, 1000, 900]}]"""))
+    }
+
+    private fun drawing(vararg replies: JsonObject, images: Boolean = true, approved: Boolean = true): Harness {
+        val model = ScriptedModel.INFO.copy(lightweight = ScriptedModel.INFO.lightweight.copy(takesImages = images))
+        return Harness(canvas, replies.toList() + call("fail", null, null, null, "reason" to "stop"), model = model).apply {
+            if (approved) screenshots.approvals += "com.example.draw" to model.providerId
+            eyes.lines = listOf(OcrLine("Circle", IntRect(108, 1200, 324, 1320), 0.95))
+        }
+    }
+
+    // Behaviour 2: with consent and a model that takes images, a poor screen's observation holds VISION lines that can be
+    // tapped; without consent or without images it holds none and no screenshot is taken.
+    @Test
+    fun aPoorScreensObservationHoldsVisionLinesOnlyWithConsentAndImages() = runTest {
+        val shown = drawing(parsed)
+        shown.run("Draw a circle")
+
+        val text = shown.requestText(0)
+        assertTrue(text, text.contains("VISION button \"Circle\""))
+        assertTrue(text, text.contains("VISION image"))
+        assertEquals(1, shown.model.parses.size)
+
+        for (harness in listOf(drawing(images = false), drawing(approved = false))) {
+            harness.run("Draw a circle")
+            assertFalse(harness.requestText(0).contains("VISION"))
+            assertEquals(0, harness.eyes.captures)
+            assertTrue(harness.model.parses.isEmpty())
+        }
+        val notPoor = Harness(form, listOf(call("fail", null, null, null, "reason" to "stop")), model = ScriptedModel.INFO.copy(lightweight = ScriptedModel.INFO.lightweight.copy(takesImages = true)))
+        notPoor.screenshots.approvals += "com.example.form" to ScriptedModel.INFO.providerId
+        notPoor.run("Fill the form")
+        assertEquals(0, notPoor.eyes.captures)
+    }
+
+    // Behaviour 4 (A, as a JVM test): a parsed text holding a card number is redacted as screen text is.
+    @Test
+    fun aParsedCardNumberIsRedacted() = runTest {
+        val card = buildJsonObject { put("parse", Json.parseToJsonElement("""[{"text": "4111 1111 1111 1111", "role": "text", "box": [100, 500, 600, 550]}]""")) }
+        val harness = drawing(card)
+        harness.eyes.lines = listOf(OcrLine("4111 1111 1111 1111", IntRect(108, 1200, 648, 1320), 0.95))
+
+        harness.run("Read the card")
+
+        assertFalse(harness.requestText(0), harness.requestText(0).contains("4111 1111 1111 1111"))
+        assertTrue(harness.requestText(0), harness.requestText(0).contains("VISION text"))
+    }
+
+    // Behaviour 3: the repair adds, fills and snaps as specified, never overwrites, moves only on a unique match; a parse with
+    // 2 of 10 texts confirmed is requested again and then dropped.
+    @Test
+    fun theRepairAddsFillsAndSnapsAndAParseThatDisagreesIsDropped() = runTest {
+        val save = ParsedElement("Save", "button", IntRect(0, 0, 100, 50))
+        val blank = ParsedElement(null, "icon", IntRect(200, 0, 300, 50))
+        val title = ParsedElement("Title", "text", IntRect(400, 0, 600, 50))
+        val ocr = listOf(
+            OcrLine("Save", IntRect(10, 5, 90, 45), 0.9),
+            OcrLine("Gear", IntRect(210, 5, 290, 45), 0.9),
+            OcrLine("Titel", IntRect(400, 0, 600, 50), 0.9),
+            OcrLine("Footer", IntRect(0, 900, 300, 950), 0.95),
+            OcrLine("x", IntRect(0, 1000, 20, 1020), 0.99),
+            OcrLine("Faint", IntRect(500, 900, 700, 950), 0.5),
+        )
+
+        val repaired = OcrRepair.repair(listOf(save, blank, title), ocr)
+
+        assertEquals(IntRect(10, 5, 90, 45), repaired[0].bounds)
+        assertEquals("Gear", repaired[1].text)
+        assertEquals("Title", repaired[2].text)
+        assertEquals(listOf("Footer"), repaired.drop(3).map { it.text })
+        val twice = OcrRepair.repair(listOf(save), ocr + OcrLine("Save", IntRect(0, 600, 80, 640), 0.9))
+        assertEquals(save.bounds, twice.first().bounds)
+
+        val ten = (1..10).map { ParsedElement("Word $it", "text", IntRect(0, it * 100, 200, it * 100 + 50)) }
+        val two = listOf(OcrLine("Word 1", IntRect(0, 100, 200, 150), 0.9), OcrLine("Word 2", IntRect(0, 200, 200, 250), 0.9))
+        assertFalse(OcrRepair.agrees(ten, two))
+        assertTrue(OcrRepair.agrees(ten, two + OcrLine("Word 3", IntRect(0, 300, 200, 350), 0.9)))
+
+        val disagreeing = buildJsonObject {
+            put("parse", Json.parseToJsonElement((1..10).joinToString(",", "[", "]") { """{"text": "Word $it", "role": "text", "box": [0, ${it * 50}, 200, ${it * 50 + 20}]}""" }))
+        }
+        val harness = drawing(disagreeing, disagreeing)
+        harness.eyes.lines = two
+        harness.run("Draw a circle")
+        assertEquals(2, harness.model.parses.size)
+        assertFalse(harness.requestText(0).contains("VISION"))
+    }
+
+    // Behaviour 4: a recorded reply becomes elements in screen coordinates, and a malformed one is refused.
+    @Test
+    fun aReplyIsParsedStrictly() {
+        fun response(arguments: String) = ChatResponse(
+            ChatMessage.Assistant(listOf(AssistantPart.ToolCall("c", VisionParses.TOOL, Json.parseToJsonElement(arguments) as JsonObject))),
+            StopReason.TOOL_CALL, Usage(0, 0), "m", null,
+        )
+        val area = IntRect(0, 100, 1000, 2100)
+
+        assertEquals(
+            listOf(ParsedElement("Save", "button", IntRect(100, 300, 300, 400))),
+            VisionParses.elements(response("""{"elements": [{"text": "Save", "role": "button", "box": [100, 100, 300, 150]}]}"""), area),
+        )
+        assertNull(VisionParses.elements(response("""{"elements": [{"text": "Save", "role": "button", "box": [100, 100, 50, 150]}]}"""), area))
+        assertNull(VisionParses.elements(response("""{"elements": [{"text": "Save", "role": "robot", "box": [100, 100, 300, 150]}]}"""), area))
+        assertNull(VisionParses.elements(response("""{"elements": [{"text": "Save", "role": "button", "box": [100, 100, 300]}]}"""), area))
+        assertNull(VisionParses.elements(response("""{"items": []}"""), area))
+    }
+}

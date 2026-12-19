@@ -58,7 +58,11 @@ sealed interface Capture {
     data class NotNow(val reason: String) : Capture
 }
 
-/** A line that OCR read, in screen coordinates, with its mean character score. */
-data class OcrLine(val text: String, val bounds: IntRect, val score: Double) {
-    override fun toString(): String = "OcrLine(text=${text.length} chars, score=$score)"
+/**
+ * A line that OCR read, in screen coordinates, with its mean character score; or, with its [vision] role, an element that
+ * the vision parse found and the tree lacks (plan 9B, Task 10), which the observation shows as `VISION <role>` and which
+ * the model can tap at its centre, as an OCR line.
+ */
+data class OcrLine(val text: String, val bounds: IntRect, val score: Double, val vision: String? = null) {
+    override fun toString(): String = "OcrLine(text=${text.length} chars, score=$score, vision=$vision)"
 }
