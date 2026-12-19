@@ -24,8 +24,8 @@ sealed interface AppPick {
  *    app labelled "Google Maps" too;
  * 3. else a name in the form of a package names no app: it is no app's name, so it never comes near a label;
  * 4. else the apps whose launcher name holds a word of the name, and whose launcher name and package together hold all of
- *    its words, each as a word of the name or inside a part of the package ([namedWithItsMaker]), count the same: "Simple
- *    Calendar Pro" finds the app "Calendar" of com.simplemobiletools.calendar.pro, whose maker's name the package holds;
+ *    its words, each as a word of the name or inside a part of the package ([namedWithItsMaker]), count the same: "Samsung
+ *    Calendar" finds the app "Calendar" of com.samsung.android.calendar, whose maker's name the package holds;
  * 5. else the launcher's matcher of the instant command "open <app>" ([NamePick]) looks among the launcher names; package
  *    words never match near.
  * Android keeps no publisher of an app on the phone, so the package, whose words name its maker, is what tells two apps of
