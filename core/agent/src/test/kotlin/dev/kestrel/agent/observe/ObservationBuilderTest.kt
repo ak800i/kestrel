@@ -635,6 +635,24 @@ class ObservationBuilderTest {
         assertTrue(lines.single(), lines.single().startsWith("[1] Switch ") && "Bluetooth" in lines.single() && " checked" in lines.single())
     }
 
+    // Plan 9B's fix round 1: an icon font's glyph (a character of Unicode's private use area, as a notes app draws its icons)
+    // is a label that the screen text's cleaning removes whole; the line then has no label, and the observation is built.
+    @Test
+    fun aLabelThatTheCleaningEmptiesIsNoLabel() {
+        val tree = TestTree()
+        val icon = tree.add(100, "\uE900", clickable = true, className = "android.view.ViewGroup")
+        tree.add(300, "\u200B", parent = null)
+        val row = tree.add(500, clickable = true, className = "android.view.ViewGroup")
+        tree.add(500, "\uE901", parent = row)
+        tree.add(550, "Shopping list", parent = row)
+
+        val observation = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Joplin"))
+
+        val lines = observation.text.lines().drop(1)
+        assertEquals(listOf("[1] ViewGroup @top", "[2] ViewGroup \"Shopping list\" @top"), lines.filter { it.startsWith("[") })
+        assertEquals(icon, observation.table.entry(1)?.let { tree.snapshot().elements.indexOfFirst { e -> e.key == it.key } })
+    }
+
     @Test
     fun agentFreeAppsPlayServicesAndKestrelNeverAppear() {
         val tree = TestTree()

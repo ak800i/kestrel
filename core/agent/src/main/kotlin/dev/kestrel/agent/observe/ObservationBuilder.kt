@@ -1,5 +1,6 @@
 package dev.kestrel.agent.observe
 
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.LabelWords
 import dev.kestrel.safety.Redactor
@@ -571,17 +572,24 @@ class ObservationBuilder(
         private fun actionable(element: ScreenElement): Boolean =
             element.clickable || element.longClickable || element.editable || element.checkable || element.scrollable || element.slider
 
-        /** The label's sources in spec 9.2's order, with the tooltip last. */
+        /**
+         * The label's sources in spec 9.2's order, with the tooltip last. A text that shows nothing once the screen text's
+         * cleaning removed its hidden characters ([Normalizer.visible]), such as an icon font's glyph or a zero-width space,
+         * is no label (plan 9B's fix round 1: a notes app's icons made every observation of it fail).
+         */
         private fun ownLabel(element: ScreenElement): String? =
             listOf(element.text, element.contentDescription, element.supplementalDescription, element.hint, element.tooltip)
-                .firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
+                .firstNotNullOfOrNull { it?.trim()?.takeIf(::named) }
+
+        // Whether [text] shows anything once the screen text's cleaning removed its hidden characters.
+        private fun named(text: String): Boolean = Normalizer.visible(text).isNotBlank()
 
         /** A field's name and whether it is its hint: its own description, supplemental description, else its hint. */
         private fun fieldName(element: ScreenElement): Pair<String, Boolean>? {
-            listOf(element.contentDescription, element.supplementalDescription).firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
+            listOf(element.contentDescription, element.supplementalDescription).firstNotNullOfOrNull { it?.trim()?.takeIf(::named) }
                 ?.let { return it to false }
-            element.hint?.trim()?.takeIf { it.isNotEmpty() }?.let { return it to true }
-            return element.tooltip?.trim()?.takeIf { it.isNotEmpty() }?.let { it to false }
+            element.hint?.trim()?.takeIf(::named)?.let { return it to true }
+            return element.tooltip?.trim()?.takeIf(::named)?.let { it to false }
         }
 
         /** A field's value apart from its hint: a field that shows only its hint is empty (spec 9.2). */
