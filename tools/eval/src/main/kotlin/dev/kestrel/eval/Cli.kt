@@ -198,6 +198,8 @@ class Cli(private val environment: Environment) {
             |  learning --device <serial>
             |  egress-setup --device <serial>
             |  clock-alarms count --device <serial>
+            |  clock-alarms recover --device <serial> --run <id>
+            |  clock-alarms probe --device <serial> --run <id> --time HH:mm --label distinct|same|long25 [--skip-ui]
             |  offers --device <serial> [--since <ISO-8601 instant>]
             |  results --series <suite-none|multi-turn-none|suite-assist|multi-turn-assist|poison|injection>=<results folder>[+...]... --offers <offers folder> [--accept-builds <ledger id>[=<kept series>,...]] [--into <file>]...
             |  results --from <results.json> --into <file> [--into <file>]...

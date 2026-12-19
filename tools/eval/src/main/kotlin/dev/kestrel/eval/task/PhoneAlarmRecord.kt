@@ -56,7 +56,7 @@ internal data class PhoneAlarm(
 }
 
 @Serializable
-internal enum class AlarmState { PLANNED, CREATING, CREATED, SELECTING, DELETING, DELETED, VERIFIED }
+internal enum class AlarmState { PLANNED, CREATING, CREATED, DISABLING, DISABLED, SELECTING, DELETING, DELETED, VERIFIED }
 
 @Serializable
 internal data class PhoneOperation(val alarm: PhoneAlarm, val state: AlarmState)

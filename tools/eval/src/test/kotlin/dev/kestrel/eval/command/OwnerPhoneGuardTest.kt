@@ -3,13 +3,21 @@ package dev.kestrel.eval.command
 import dev.kestrel.eval.Cli
 import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.device.Processes
+import dev.kestrel.eval.device.ShellResult
 import dev.kestrel.eval.run.AccountsChanged
+import dev.kestrel.eval.task.ClockApp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
 
 class OwnerPhoneGuardTest {
     private val fake = FakeEnvironment()
@@ -27,6 +35,84 @@ class OwnerPhoneGuardTest {
     }
 
     private val session = Session(fake.environment, phone.serial)
+
+    @Test fun theProbeDisablesItsOwnCardThenVerifiesSelectionAndRemoval() {
+        val app = ClockApp.SAMSUNG
+        val root = Path.of("").toAbsolutePath().parent.parent
+        val run = "unit-${UUID.randomUUID()}"
+        val record = root.resolve("eval/local/recovery/$run.json")
+        val output = ByteArrayOutputStream()
+        var label: String? = null
+        var selected = false
+        var on = true
+        fun node(id: String, extra: String = "", children: String = "") = """<node package="$app" resource-id="$app:id/$id" $extra>$children</node>"""
+        fun row(name: String, time: String, top: Int, test: Boolean): String {
+            val end = top + 200
+            val box = """bounds="[0,$top][1000,$end]" enabled="true" long-clickable="true""""
+            val state = when {
+                selected && test -> "Selected"
+                test && !on -> "Off, Double tap to edit."
+                else -> "On, Double tap to edit."
+            }
+            val item = node(
+                "alarm_list_item", """$box content-desc="$time, Today, $name, $state"""",
+                node("alarm_item_time", """text="$time"""") + node("alarm_name", """text="$name"""") +
+                    if (selected) node("alarm_list_checkbox", """checkable="true" checked="$test"""")
+                    else node("alarm_onoff_switch", """checkable="true" checked="${!test || on}" enabled="true" clickable="true" bounds="[800,$top][1000,$end]""""),
+            )
+            return node("alarm_list_cardView", children = item)
+        }
+        val env = Environment(
+            root, { phone }, Processes { command, _ ->
+                check(command.any { it.endsWith("screen.ps1") })
+                val rows = row("synthetic-private", "12:00", 100, false) + (label?.let { row(it, "15:00", 400, true) } ?: "")
+                val controls = if (selected) node("title", """text="1 selected"""") +
+                    node("delete", """text="Delete" enabled="true" clickable="true" bounds="[0,900][1000,1000]"""") else ""
+                ShellResult(0, "<hierarchy>" + node("alarm_list", """bounds="[0,0][1000,800]"""", rows) + controls + "</hierarchy>", "")
+            },
+            fake.clock, PrintStream(output), {}, { fake.environment.avds },
+        )
+        phone.hook("STATE") { "screen=on" }
+        phone.on("^dumpsys activity activities$") { "mKeyguardShowing=false" }
+        phone.on("^am start .*SHOW_ALARMS.*") { "Status: ok" }
+        phone.on("^dumpsys window displays$") { "mCurrentFocus=Window{123 u0 $app/.Main}" }
+        phone.on("^date .*") { "2031-02-03T09:00:00" }
+        phone.on("^am start .*SET_ALARM.*MESSAGE (K[0-9a-f]{7}A) .*") {
+            check(Files.exists(record))
+            label = it.groupValues[1]
+            "Status: ok"
+        }
+        phone.on("^input tap 900 500$") { on = false; "" }
+        phone.on("^input swipe 500 500 500 500 800$") { selected = true; "" }
+        phone.on("^input tap 500 950$") { check(selected); label = null; selected = false; "" }
+        try {
+            val result = Cli(env).run(listOf("clock-alarms", "probe", "--device", phone.serial, "--run", run, "--time", "15:00", "--label", "distinct"))
+            assertEquals(0, result)
+            assertFalse(on)
+            assertEquals(null, label)
+            assertTrue(Files.notExists(record))
+            assertFalse(output.toString().contains("synthetic-private"))
+            assertTrue(phone.commands.none { "force-stop" in it || "pm clear" in it })
+        } finally {
+            Files.deleteIfExists(record)
+        }
+    }
+
+    @Test fun recoveryOfAMissingRecordDoesNotEvenLaunchClock() {
+        phone.on("^dumpsys activity activities$") { "mKeyguardShowing=false" }
+        assertEquals(Cli.EXIT_FAILED, fake.cli("clock-alarms", "recover", "--device", phone.serial, "--run", "missing"))
+        assertTrue(fake.output.contains("Missing alarm recovery record"))
+        assertTrue(phone.commands.none { it.startsWith("am ") || it.startsWith("input ") })
+    }
+
+    @Test fun aProbeCannotSupplyAnArbitraryLabelOrRunOnTheEmulator() {
+        val fixed = arrayOf("clock-alarms", "probe", "--run", "unit", "--time", "15:00")
+        assertEquals(Cli.EXIT_REFUSED, fake.cli(*fixed, "--device", phone.serial, "--label", "other"))
+        assertTrue(fake.output.contains("distinct"))
+        assertEquals(Cli.EXIT_REFUSED, fake.cli(*fixed, "--device", fake.adb.serial, "--label", "distinct"))
+        assertTrue(fake.output.contains("requires the A71"))
+        assertTrue((phone.commands + fake.adb.commands).none { it.startsWith("am ") || it.startsWith("input ") })
+    }
 
     @Test fun aLockedPhoneStopsTheInventoryBeforeLaunchingClock() {
         phone.on("^dumpsys activity activities$") { "mKeyguardShowing=true" }

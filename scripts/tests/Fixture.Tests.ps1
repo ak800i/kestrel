@@ -73,6 +73,23 @@ Describe 'Converting an A71 recording' {
         [IO.File]::ReadAllText($out).Trim() | Should -BeExactly '<hierarchy><node resource-id="card" /></hierarchy>'
     }
 
+    It 'retains allowed fields for just the one card with the exact run label in its own name node' {
+        $app = 'com.sec.android.app.clockpackage'
+        $id = "$app`:id/alarm_list_cardView"
+        $label = "$app`:id/alarm_item_name"
+        $json = [IO.File]::ReadAllText($rules).Replace('example.clock', $app).Replace('"card"', "`"$id`"").Replace('"id":"label"', "`"id`":`"$label`"")
+        [IO.File]::WriteAllText($rules, $json)
+        $body = "<node package=`"$app`" resource-id=`"$id`" class=`"Card`" checked=`"true`"><node package=`"$app`" class=`"Name`" resource-id=`"$label`" text=`"K123abcdA`"/></node>"
+        $xml = [xml]("<hierarchy>" + $body + $body.Replace('K123abcdA','xK123abcdA') + $body.Replace('K123abcdA','K123abcdB') + '</hierarchy>')
+        $null = ConvertTo-Fixture -Tree $xml -Marker K123abcdA -Allowlist $rules -Out $out
+        $cards = ([xml][IO.File]::ReadAllText($out)).hierarchy.node
+        $cards[0].node.text | Should -BeExactly 'K123abcdA'
+        foreach ($i in 1,2) {
+            $cards[$i].HasChildNodes | Should -BeFalse
+            $cards[$i].Attributes.Count | Should -Be 1
+        }
+    }
+
     It 'keeps launcher tab names without keeping the current timer' {
         $tree = [xml]@'
 <hierarchy><node class="android.widget.RelativeLayout" package="com.sec.android.app.clockpackage">

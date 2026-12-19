@@ -53,7 +53,7 @@ internal object PhoneAlarms {
         return missing.size
     }
 
-    fun join(windows: List<List<PhoneAlarm>>): List<PhoneAlarm>? {
+    fun <T> join(windows: List<List<T>>): List<T>? {
         val joined = windows.firstOrNull()?.toMutableList() ?: return null
         if (windows.distinct().size != windows.size) return null
         for (window in windows.drop(1)) {

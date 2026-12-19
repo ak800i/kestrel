@@ -111,4 +111,23 @@ Describe 'Samsung Clock''s read-only recordings' {
         { Write-ClockOutput } | Should -Throw '*incomplete*'
         $script:commands | Should -Contain "clock-alarms count --device $Serial"
     }
+
+    It 'uses the same run ID for recovery after a failed probe and never creates an alarm itself' {
+        $Output = 'bootstrap'
+        $Run = 'unit-test'
+        $Time = '15:00'
+        $Evaluate = {
+            $script:commands.Add($args -join ' ')
+            if ($args[1] -eq 'probe') { throw 'Probe interrupted' }
+            0
+        }
+        $HasRecord = { $script:commands.Count -eq 2 }
+        { Write-ClockOutput } | Should -Throw '*Probe interrupted*'
+        $script:commands | Should -Be @(
+            "clock-alarms count --device $Serial"
+            "clock-alarms probe --device $Serial --run $Run --time $Time --label distinct"
+            "clock-alarms recover --device $Serial --run $Run"
+            "clock-alarms count --device $Serial"
+        )
+    }
 }

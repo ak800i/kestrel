@@ -19,6 +19,10 @@ data class UiNode(
     val bounds: UiBounds?,
     val parent: Int?,
     val checked: Boolean?,
+    val className: String? = null,
+    val clickable: Boolean = false,
+    val longClickable: Boolean = false,
+    val enabled: Boolean = false,
 )
 
 /**
@@ -53,6 +57,10 @@ class UiDump(val complete: Boolean, val nodes: List<UiNode>) {
                     bounds = attributes["bounds"]?.let(::bounds),
                     parent = parents.lastOrNull(),
                     checked = attributes["checked"]?.toBooleanStrictOrNull()?.takeIf { attributes["checkable"] == "true" },
+                    className = attributes["class"],
+                    clickable = attributes["clickable"] == "true",
+                    longClickable = attributes["long-clickable"] == "true",
+                    enabled = attributes["enabled"] == "true",
                 )
                 if (!node.value.endsWith("/>")) parents.addLast(nodes.lastIndex)
             }

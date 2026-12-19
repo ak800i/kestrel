@@ -29,12 +29,16 @@ class PhoneAlarmRunTest {
         override fun now() = current
         override fun read() = if (complete) cards.toList() else null
         override fun inFront() = front
-        override fun create(alarm: PhoneAlarm, skipUi: Boolean) {
+        override fun create(alarm: PhoneAlarm, skipUi: Boolean, sentLabel: String) {
             states += store.read().operations.last().state
             cards += alarm
         }
         override fun select(alarm: PhoneAlarm) {
             states += store.read().operations.last().state
+        }
+        override fun disable(alarm: PhoneAlarm) {
+            states += store.read().operations.last().state
+            cards[cards.indexOf(alarm)] = alarm.copy(on = false)
         }
         override fun selected() = selected
         override fun delete() {
