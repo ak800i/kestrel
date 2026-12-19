@@ -14,6 +14,7 @@ import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Redactor
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.safety.Vault
 import dev.kestrel.screen.model.IntRect
 import kotlinx.serialization.json.Json
@@ -66,6 +67,7 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.NOT_INTEGER, "target"), fault("tap", """{"target": "1", "reason": "r", "category": "reading"}"""))
         assertEquals(CallFault(CallRule.NOT_IN_LIST, "category"), fault("tap", """{"target": 1, "reason": "r", "category": "harmless"}"""))
         assertEquals(CallFault(CallRule.NOT_STRING, "text"), fault("type_text", """{"target": 2, "text": 5, "reason": "r", "category": "typing_request"}"""))
+        assertEquals(CallFault(CallRule.NOT_IN_LIST, "at"), fault("type_text", """{"target": 2, "text": "x", "at": "middle", "reason": "r", "category": "typing_request"}"""))
         assertEquals(CallFault(CallRule.EMPTY, "question"), fault("ask_user", """{"question": " "}"""))
         assertEquals(CallFault(CallRule.TOO_LONG, "reason"), fault("back", """{"reason": "${"x".repeat(121)}"}"""))
         assertEquals(CallFault(CallRule.OUT_OF_RANGE, "seconds"), fault("wait", """{"seconds": 11, "reason": "r"}"""))
@@ -123,6 +125,19 @@ class ToolArgumentsTest {
         assertEquals(
             AgentCall.TypeText(2, "", "clear it", Category.TYPING_REQUEST),
             valid("type_text", """{"target": 2, "text": "", "reason": "clear it", "category": "typing_request"}"""),
+        )
+        // Plan 9B, fix round 2: where the text goes is said explicitly; left out, it is the whole field.
+        assertEquals(
+            AgentCall.TypeText(2, "\nMilk", "add a line", Category.TYPING_REQUEST, TextPlace.END),
+            valid("type_text", """{"target": 2, "text": "\nMilk", "at": "end", "reason": "add a line", "category": "typing_request"}"""),
+        )
+        assertEquals(
+            AgentCall.TypeText(2, "Title\n\n", "add a header", Category.TYPING_REQUEST, TextPlace.START),
+            valid("type_text", """{"target": 2, "text": "Title\n\n", "at": "start", "reason": "add a header", "category": "typing_request"}"""),
+        )
+        assertEquals(
+            AgentCall.TypeText(2, "Hi", "type", Category.TYPING_REQUEST, TextPlace.WHOLE),
+            valid("type_text", """{"target": 2, "text": "Hi", "at": "whole", "reason": "type", "category": "typing_request"}"""),
         )
         assertEquals(AgentCall.OpenUrl("https://example.com", Browser.DEFAULT, "read"), valid("open_url", """{"url": "https://example.com", "reason": "read"}"""))
         assertEquals(

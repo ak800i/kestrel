@@ -7,6 +7,7 @@ import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.providers.chat.ToolSpec
 import dev.kestrel.safety.Category
+import dev.kestrel.safety.TextPlace
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -169,7 +170,17 @@ object Tools {
             TYPE_TEXT,
             "${RuleStatements.EDITABLE} A placeholder such as [OTP_1] is typed as its real value only after the owner's yes. ${RuleStatements.KNOWN_PLACEHOLDERS} " +
                 RuleStatements.placeholderPlaces(capabilities),
-            listOf(target, "text" to string("The field's whole new text."), reason, category),
+            listOf(
+                target,
+                "text" to string("The text to type: the field's whole new text, or with at start or end, only the text to add."),
+                "at" to string(
+                    "Where the text goes: whole, the default, replaces the field's whole text; start adds it before the text that the field holds, " +
+                        "and end after it, keeping that text. Put any space or line break between them into text.",
+                    TextPlace.entries.map { it.wire },
+                ),
+                reason,
+                category,
+            ),
             listOf("target", "text", "reason", "category"),
         ),
         tool(

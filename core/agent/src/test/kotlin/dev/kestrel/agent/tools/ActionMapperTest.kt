@@ -23,6 +23,7 @@ import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Point
 import dev.kestrel.safety.Redactor
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.safety.Vault
 import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
@@ -71,6 +72,10 @@ class ActionMapperTest {
         assertEquals("Code 483920", (typed as ScreenAction.SetText).text)
         assertEquals(tree.key(3), typed.key)
         assertEquals("Code [OTP_1]", ActionMapper.proposal(AgentCall.TypeText(4, "Code [OTP_1]", "type", Category.TYPING_SCREEN_TEXT), table, "Chat").text)
+        // Plan 9B, fix round 2: the place of an added text reaches the screen and the safety check.
+        val added = AgentCall.TypeText(4, " later", "add", Category.TYPING_REQUEST, TextPlace.END)
+        assertEquals(TextPlace.END, (ActionMapper.screenAction(added, table, null, Press.ONCE) as ScreenAction.SetText).place)
+        assertEquals(TextPlace.END, ActionMapper.proposal(added, table, "Chat").place)
 
         val scroll = ActionMapper.screenAction(AgentCall.Scroll(Direction.DOWN, null, "more", Category.READING), table, press = Press.VERIFIED)
         assertEquals(tree.key(1), (scroll as ScreenAction.Scroll).key)

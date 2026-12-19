@@ -15,6 +15,7 @@ import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
 import dev.kestrel.agent.port.TravelMode
 import dev.kestrel.safety.Category
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.safety.Vault
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -123,6 +124,7 @@ object ToolArguments {
     private val CATEGORIES = Category.ACTIONS.associateBy { it.wire }
     private val DIRECTIONS = mapOf("up" to Direction.UP, "down" to Direction.DOWN, "left" to Direction.LEFT, "right" to Direction.RIGHT)
     private val BROWSERS = Browser.entries.associateBy { it.wire }
+    private val PLACES = TextPlace.entries.associateBy { it.wire }
     private val PAGES = SettingsPage.entries.associateBy { it.wire }
     private val KINDS = mapOf("photos" to MediaKinds.PHOTOS, "videos" to MediaKinds.VIDEOS, "both" to MediaKinds.BOTH)
     private val MEDIA = mapOf("play" to MediaAction.PLAY, "pause" to MediaAction.PAUSE, "next" to MediaAction.NEXT, "previous" to MediaAction.PREVIOUS)
@@ -173,7 +175,7 @@ object ToolArguments {
     private fun read(name: String, r: Reader): AgentCall = when (name) {
         Tools.TAP -> AgentCall.Tap(r.target(), reason(r), category(r))
         Tools.LONG_PRESS -> AgentCall.LongPress(r.target(pressed = true), reason(r), category(r))
-        Tools.TYPE_TEXT -> AgentCall.TypeText(r.target(typed = true), textOf(r), reason(r), category(r))
+        Tools.TYPE_TEXT -> AgentCall.TypeText(r.target(typed = true), textOf(r), reason(r), category(r), r.optionalChoice("at", PLACES) ?: TextPlace.WHOLE)
         Tools.SCROLL -> AgentCall.Scroll(r.choice("direction", DIRECTIONS), r.optionalTarget(pressed = true), reason(r), category(r))
         Tools.SWIPE -> AgentCall.Swipe(r.choice("direction", DIRECTIONS), r.optionalTarget(pressed = true), reason(r), category(r))
         Tools.BACK -> AgentCall.Back(reason(r))

@@ -114,6 +114,20 @@ class TextEditor(
     }
 
     /**
+     * Adds [text] at the start ([atStart]) or the end of the field with [key] and keeps the text that the field holds (the
+     * agent's `type_text` with `at`, plan 9B's fix round 2). The offset comes from the field's own text at this moment, and
+     * [replace] makes the edit and reads it back, so a field whose text changed meanwhile gets nothing ([CHANGED]). It acts
+     * only on an editable element that [expected] accepts, as [focusField] does, and gives [ActionResult.CHANGED] otherwise.
+     */
+    suspend fun insert(key: String, atStart: Boolean, text: String, expected: (ScreenElement) -> Boolean): ActionResult {
+        val field = field(key) ?: return NOT_ON_SCREEN
+        if (!expected(field.element)) return ActionResult.CHANGED
+        val offset = if (atStart) 0 else field.node.shownText().orEmpty().length
+        val cursor = offset + text.length
+        return replace(key, offset, offset, text, cursor, cursor)
+    }
+
+    /**
      * Starts a new line at the cursor with the Enter key, which every kind of multi-line field takes as a line break
      * (P4). A field with one line gets nothing, because the Enter key would submit it. The field is read after it has
      * connected, so that the set-text fallback never writes over a change that the app made meanwhile.

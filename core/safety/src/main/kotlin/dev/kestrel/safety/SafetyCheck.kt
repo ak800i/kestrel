@@ -201,7 +201,7 @@ object SafetyCheck {
         val index = proposal.targetKey?.let { key -> before.elements.indexOfFirst { it.key == key }.takeIf { it >= 0 } }
         val element = index?.let { before.elements[it] }
         if (proposal.kind == ActionKind.TYPE && element != null) {
-            val typed = TypedText(element.key, element.hint ?: element.contentDescription ?: element.label, element.packageName, proposal.text.orEmpty())
+            val typed = TypedText(element.key, element.hint ?: element.contentDescription ?: element.label, element.packageName, proposal.place.result(element.text.orEmpty(), proposal.text.orEmpty()))
             next = next.copy(typed = next.typed.filterNot { it.fieldKey == element.key } + typed)
         }
         val flow = flowAfter(proposal, before, after, index, next.shareFlow, next.flows + 1)

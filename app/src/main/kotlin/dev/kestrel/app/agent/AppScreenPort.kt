@@ -11,6 +11,7 @@ import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.ScreenPort
 import dev.kestrel.datatools.IntentSpecs
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.act.GesturePaths
@@ -87,7 +88,12 @@ internal class AppScreenPort private constructor(
             is ScreenAction.Tap -> actions.tap(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard)
             is ScreenAction.LongPress -> actions.longPress(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard)
             is ScreenAction.TapAt -> actions.tapAt(action.x, action.y)
-            is ScreenAction.SetText -> actions.setText(action.key, action.text, AgentScreenChecks.expected(action.expect))
+            is ScreenAction.SetText -> when (action.place) {
+                TextPlace.WHOLE -> actions.setText(action.key, action.text, AgentScreenChecks.expected(action.expect))
+                TextPlace.START, TextPlace.END -> withContext(Dispatchers.IO) {
+                    screen.text.insert(action.key, action.place == TextPlace.START, action.text, AgentScreenChecks.expected(action.expect))
+                }
+            }
             is ScreenAction.Scroll -> actions.scroll(direction(action.direction), action.key, action.expect?.let(AgentScreenChecks::expected))
             is ScreenAction.Swipe -> swipe(screen, action)
             is ScreenAction.SetSlider -> actions.setSlider(action.key, action.percent, AgentScreenChecks.expected(action.expect))

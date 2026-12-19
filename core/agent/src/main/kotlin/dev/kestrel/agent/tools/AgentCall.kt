@@ -8,6 +8,7 @@ import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
 import dev.kestrel.agent.port.TravelMode
 import dev.kestrel.safety.Category
+import dev.kestrel.safety.TextPlace
 import java.time.DayOfWeek
 import java.time.LocalDate
 
@@ -33,10 +34,10 @@ sealed interface AgentCall {
         override fun toString(): String = "LongPress(target=$target, category=$category, reason=${reason.length} chars)"
     }
 
-    data class TypeText(val target: Int, val text: String, override val reason: String, val category: Category) : AgentCall {
+    data class TypeText(val target: Int, val text: String, override val reason: String, val category: Category, val at: TextPlace = TextPlace.WHOLE) : AgentCall {
         override val tool: String get() = Tools.TYPE_TEXT
 
-        override fun toString(): String = "TypeText(target=$target, text=${text.length} chars, category=$category, reason=${reason.length} chars)"
+        override fun toString(): String = "TypeText(target=$target, text=${text.length} chars, at=$at, category=$category, reason=${reason.length} chars)"
     }
 
     data class Scroll(val direction: Direction, val target: Int?, override val reason: String, val category: Category) : AgentCall {

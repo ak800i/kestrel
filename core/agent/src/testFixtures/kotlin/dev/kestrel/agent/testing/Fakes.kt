@@ -70,6 +70,7 @@ import dev.kestrel.providers.chat.ImageType
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 import java.time.DayOfWeek
@@ -130,7 +131,7 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
         val rule = rules.firstOrNull { it.matches(action, screen) }
         current = when {
             rule != null -> rule.next(screen)
-            action is ScreenAction.SetText -> typed(screen, action.key, action.text)
+            action is ScreenAction.SetText -> typed(screen, action.key, action.text, action.place)
             action is ScreenAction.SetSlider -> screen.copy(elements = screen.elements.map { if (it.key == action.key) it.copy(sliderPercent = action.percent) else it })
             else -> screen
         }
@@ -169,8 +170,12 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
 
     companion object {
         /** [screen] with [text] in the field with [key], as Android shows a typed field. */
-        fun typed(screen: ScreenSnapshot, key: String, text: String): ScreenSnapshot = screen.copy(
-            elements = screen.elements.map { if (it.key == key) it.copy(text = text, label = text.ifEmpty { it.hint }) else it },
+        fun typed(screen: ScreenSnapshot, key: String, text: String, place: TextPlace = TextPlace.WHOLE): ScreenSnapshot = screen.copy(
+            elements = screen.elements.map { field ->
+                if (field.key != key) return@map field
+                val whole = place.result(field.text.orEmpty(), text)
+                field.copy(text = whole, label = whole.ifEmpty { field.hint })
+            },
         )
     }
 }

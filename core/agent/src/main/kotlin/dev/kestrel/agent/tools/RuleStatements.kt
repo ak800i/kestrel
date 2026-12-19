@@ -33,7 +33,7 @@ object RuleStatements {
     internal const val OCR_LINE = "An OCR line can only be tapped, at its centre, or looked at closer."
 
     // type_text and the placeholders.
-    internal const val EDITABLE = "Replace the whole text of an editable field with the given text."
+    internal const val EDITABLE = "Type into an editable field: replace its whole text, or add text at its start or its end."
     internal const val KNOWN_PLACEHOLDERS = "Use only the placeholders that Kestrel showed in this task, exactly as written."
 
     /**

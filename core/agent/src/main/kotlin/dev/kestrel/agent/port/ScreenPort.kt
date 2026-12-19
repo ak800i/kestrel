@@ -1,5 +1,6 @@
 package dev.kestrel.agent.port
 
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 
@@ -138,9 +139,12 @@ sealed interface ScreenAction {
     /** A tap at a point, for an OCR line (design D20). */
     data class TapAt(val x: Int, val y: Int) : ScreenAction
 
-    /** Sets the whole field to [text], a vault value only after the owner's yes (design D17). */
-    data class SetText(val key: String, val expect: Expect, val text: String) : ScreenAction {
-        override fun toString(): String = "SetText(key=${key.length} chars, text=${text.length} chars)"
+    /**
+     * Sets the field's text to [text] at [place]: the whole field, or added before or after what it holds; a vault value only
+     * after the owner's yes (design D17).
+     */
+    data class SetText(val key: String, val expect: Expect, val text: String, val place: TextPlace = TextPlace.WHOLE) : ScreenAction {
+        override fun toString(): String = "SetText(key=${key.length} chars, text=${text.length} chars, place=$place)"
     }
 
     data class Scroll(val key: String?, val direction: Direction, val expect: Expect?) : ScreenAction {

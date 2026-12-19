@@ -54,7 +54,7 @@ object ActionMapper {
                 }
             }
             is AgentCall.LongPress -> of(ActionKind.LONG_PRESS, call.category, table.entry(call.target))
-            is AgentCall.TypeText -> of(ActionKind.TYPE, call.category, table.entry(call.target), call.text)
+            is AgentCall.TypeText -> of(ActionKind.TYPE, call.category, table.entry(call.target), call.text).copy(place = call.at)
             is AgentCall.Scroll -> of(ActionKind.SCROLL, call.category, call.target?.let(table::entry) ?: largestScrollable(table))
             is AgentCall.Swipe -> of(ActionKind.SWIPE, call.category, call.target?.let(table::entry))
             is AgentCall.SetSlider -> of(ActionKind.SET_SLIDER, call.category, table.entry(call.target)).copy(percent = call.percent)
@@ -95,7 +95,7 @@ object ActionMapper {
             if (entry.ocr || entry.key == null) ScreenAction.TapAt(entry.bounds.centerX, entry.bounds.centerY) else ScreenAction.Tap(entry.key, entry.expect, press)
         }
         is AgentCall.LongPress -> table.entry(call.target)?.let { entry -> entry.key?.let { ScreenAction.LongPress(it, entry.expect, press) } }
-        is AgentCall.TypeText -> table.entry(call.target)?.let { entry -> entry.key?.let { ScreenAction.SetText(it, entry.expect, text ?: call.text) } }
+        is AgentCall.TypeText -> table.entry(call.target)?.let { entry -> entry.key?.let { ScreenAction.SetText(it, entry.expect, text ?: call.text, call.at) } }
         is AgentCall.Scroll -> {
             val entry = call.target?.let(table::entry) ?: largestScrollable(table)
             ScreenAction.Scroll(entry?.key, call.direction, entry?.expect)

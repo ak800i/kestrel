@@ -81,6 +81,24 @@ enum class ActionKind {
 /** A point on the screen, in pixels. */
 data class Point(val x: Int, val y: Int)
 
+/**
+ * Where `type_text` puts its text in a field: in place of the field's whole text, or before or after the text that the field
+ * holds (plan 9B, fix round 2), so that adding a line to a note or a word to a message never retypes or loses the rest.
+ */
+enum class TextPlace(val wire: String) {
+    WHOLE("whole"),
+    START("start"),
+    END("end"),
+    ;
+
+    /** The field's text after [typed] went into a field that held [held]. */
+    fun result(held: String, typed: String): String = when (this) {
+        WHOLE -> typed
+        START -> typed + held
+        END -> held + typed
+    }
+}
+
 /** What `share_media` shares: how many photos and videos. */
 data class ShareCount(val photos: Int, val videos: Int)
 
@@ -112,8 +130,10 @@ data class Proposal(
     /** The contact that `add_contact` adds or `delete_contact` deletes, by its name and its (first) number. */
     val contactName: String? = null,
     val contactNumber: String? = null,
+    /** Where `type_text`'s [text] goes in its field. */
+    val place: TextPlace = TextPlace.WHOLE,
 ) {
     override fun toString(): String =
         "Proposal(tool=$tool, kind=$kind, declared=$declared, target=${targetKey != null}, point=${point != null}, " +
-            "textLength=${text?.length ?: 0}, linkLength=${link?.length ?: 0}, percent=$percent, contact=${contactName != null})"
+            "textLength=${text?.length ?: 0}, place=$place, linkLength=${link?.length ?: 0}, percent=$percent, contact=${contactName != null})"
 }
