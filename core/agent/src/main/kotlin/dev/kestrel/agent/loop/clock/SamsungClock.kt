@@ -19,8 +19,17 @@ internal object SamsungClock : ClockApp {
     // Ten list windows each way, twelve months, eight presses and room for transitions.
     override val maxSteps = 50
 
-    override fun storedLabel(label: String?) = label
-    override fun takes(cards: Collection<ClockCard>, plan: FiringPlan): List<ClockCard> = error("No CHECK capability")
+    override val verifyIntent = true
+    override fun storedLabel(label: String?) = label?.let(::words)?.takeIf(String::isNotEmpty)
+    override fun takes(cards: Collection<ClockCard>, plan: FiringPlan): List<ClockCard> = cards.filter { card ->
+        when {
+            card.time != plan.time || card.label != plan.label -> false
+            card.days == null -> true
+            card.days != plan.days -> false
+            plan.days.isNotEmpty() || plan.label == null -> true
+            else -> !card.specificDate || card.rings == null || card.rings == plan.next
+        }
+    }
     override fun step(screen: ScreenSnapshot, alarm: ClockAlarm): ClockStep = ClockStep.Lost(ClockWords.NOT_LISTED)
     override fun leave(screen: ScreenSnapshot): ClockStep.Press? = null
 

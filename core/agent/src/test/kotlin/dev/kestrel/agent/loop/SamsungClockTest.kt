@@ -1,6 +1,7 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.loop.clock.ClockCard
+import dev.kestrel.agent.loop.clock.FiringPlan
 import dev.kestrel.agent.loop.clock.SamsungClock
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.screen.model.ScreenElement
@@ -22,6 +23,43 @@ internal fun ScreenSnapshot.change(id: String, change: (ScreenElement) -> Screen
     copy(elements = elements.map { if (it.viewId?.endsWith(":id/$id") == true) change(it) else it })
 
 class SamsungClockTest {
+    private fun taken(card: ClockCard, label: String? = card.label, days: Set<DayOfWeek> = emptySet(), next: LocalDate = today) =
+        SamsungClock.takes(listOf(card), FiringPlan(eight, label, days, next, null)).isNotEmpty()
+
+    @Test fun sameLabelTakesADisabledCardButAnotherLabelDoesNot() {
+        val off = card("bootstrap-off")
+        assertTrue(taken(off))
+        assertFalse(taken(off, "Different"))
+    }
+
+    @Test fun aOneTimeIntentDoesNotTakeAWeeklyCard() {
+        assertFalse(taken(card("weekly")))
+    }
+
+    @Test fun weeklyTakesOnlyItsOwnRecurrenceOrAnUnreadableOne() {
+        val weekly = card("weekly")
+        assertTrue(taken(weekly, days = weekly.days!!))
+        assertFalse(taken(weekly, days = setOf(DayOfWeek.SUNDAY)))
+        assertTrue(taken(weekly.copy(days = null), days = setOf(DayOfWeek.SUNDAY)))
+    }
+
+    @Test fun aSpecificDateMatchesOnlyTheFiringPlansNextDate() {
+        val dated = card("dated")
+        assertFalse(taken(dated))
+        assertTrue(taken(dated, next = dated.rings!!))
+        assertTrue(taken(dated.copy(rings = null)))
+    }
+
+    @Test fun anUnlabelledIntentConservativelyTakesUnlabelledDatedCards() {
+        assertTrue(taken(card("dated").copy(label = null)))
+        assertFalse(taken(card("dated"), label = null))
+    }
+
+    @Test fun labelsThatDifferOnlyAfterTwentyCharactersAreDistinct() {
+        val long = card("long25")
+        assertTrue(taken(long))
+        assertFalse(taken(long, long.label!!.take(20) + "other"))
+    }
     @Test fun aMissingCardContainerIsNotEvidenceOfAnEmptyList() {
         val damaged = samsung("bootstrap-on").change("alarm_list_cardView") { it.copy(viewId = null) }
         assertNull(SamsungClock.window(damaged, today))

@@ -155,7 +155,8 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             existing.isNotEmpty() -> taken(firing.time, firing.label, firing.days, existing)
             firing.date != null && listed.cards.any { it.matches(firing.time, firing.label, firing.date) } ->
                 "Kestrel set nothing: the clock already has that alarm on the requested date."
-            app.maxAlarms?.let { listed.cards.size >= it } == true -> "Kestrel set nothing: the clock's alarm list is full."
+            app.maxAlarms?.let { listed.cards.size >= it } == true ->
+                "Kestrel set nothing: the clock already holds ${app.maxAlarms} alarms, the most that it keeps. Ask the owner which alarm to delete."
             else -> null
         }
         if (refusal != null) {
@@ -163,7 +164,20 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             return Result.NotSet(Outcome.Failed(refusal))
         }
         if (!run.launches.open(launch).done) return Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED)).also { putBack(front, launch.target) }
-        if (plan is AlarmPlan.Intent) return Result.Set(line(asked.line(plan, at)), front = putBack(front, launch.target))
+        if (plan is AlarmPlan.Intent) {
+            val result = if (app.verifyIntent) {
+                if (run.gate()) return Result.Set(line("Kestrel could not verify the alarm: $PAUSED."), null)
+                val after = read(front, at.toLocalDate())
+                if (after == Read.Paused) return Result.Set(line("Kestrel could not verify the alarm: $PAUSED."), null)
+                val added = addedCards(listed.cards, after)?.singleOrNull()
+                if (added == null || !added.on || added.time != firing.time || added.label != firing.label ||
+                    added.days != firing.days || added.rings != plan.rings
+                ) {
+                    "Kestrel could not verify the alarm after the intent. Check the clock's alarm list before trying again."
+                } else asked.line(plan, at)
+            } else asked.line(plan, at)
+            return Result.Set(line(result), front = putBack(front, launch.target))
+        }
         run.ports.screen.waitForFront(launch.target, ScreenSteps.FRONT_WAIT_MILLIS)
         // The clock's screen shows the alarm for its next time as the intent fired; the move takes it to its date.
         val existed = listed.cards.filter { !it.repeats && it.time == asked.time }
@@ -300,6 +314,12 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         return Move(stopped(alarm, TOO_MANY))
     }
 
+    private fun addedCards(before: List<ClockCard>, read: Read): List<ClockCard>? {
+        if (read !is Read.Listed) return null
+        val remaining = read.cards.toMutableList()
+        return remaining.takeIf { before.all(remaining::remove) }
+    }
+
     private fun inventoryProblem(before: List<ClockCard>, read: Read, alarm: ClockAlarm, expected: LocalDate): Move? {
         fun problem(why: String): Move {
             val result = if (expected == alarm.next) {
@@ -313,9 +333,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         }
         if (read == Read.Paused) return problem(PAUSED)
         if (read is Read.Unread) return problem(read.why)
-        if (read !is Read.Listed) return problem(ClockWords.INVENTORY)
-        val remaining = read.cards.toMutableList()
-        if (before.any { !remaining.remove(it) }) return problem(ClockWords.INVENTORY)
+        val remaining = addedCards(before, read) ?: return problem(ClockWords.INVENTORY)
         val matches = remaining.filter { it.on && it.matches(alarm.time, alarm.label, expected) }
         return when {
             matches.size > 1 -> problem(ClockWords.ALIKE)

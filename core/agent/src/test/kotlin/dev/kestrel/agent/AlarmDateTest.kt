@@ -2,6 +2,7 @@ package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.AlarmSchedule
 import dev.kestrel.agent.loop.samsung
+import dev.kestrel.agent.loop.change
 import dev.kestrel.agent.loop.clock.ClockWords
 import dev.kestrel.agent.loop.clock.GoogleClock
 import dev.kestrel.agent.port.ActionOutcome
@@ -440,16 +441,71 @@ class AlarmDateTest {
     }
 
     @Test
-    fun samsungWithoutCapabilitiesNeverReceivesAnAlarmIntent() = runTest {
+    fun samsungRefusesAnUnreadableListBeforeSendingTheAlarm() = runTest {
         for (h in listOf(
             alone("hour" to 11, "minute" to 0).intentAlone(SAMSUNG),
             alone("hour" to 11, "minute" to 0, "days" to listOf("monday")).intentAlone(SAMSUNG),
-            harness(clock = SAMSUNG),
         )) {
+            h.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { samsung("bootstrap-selected") }
             h.run("set the alarm")
-            assertTrue(h.screen.sent.isEmpty())
-            assertTrue(h.lastRequestText(), h.lastRequestText().contains("cannot yet check"))
+            assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+            assertTrue(h.lastRequestText().contains("could not read"))
         }
+    }
+
+    private fun Harness.samsungList(before: ScreenSnapshot, after: ScreenSnapshot = before) {
+        var first = true
+        screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) {
+            if (first) before.also { first = false } else after
+        }
+        screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) { HOME }
+    }
+
+    @Test fun samsungConflictStopsAtTheListAndPutsTheAppBack() = runTest {
+        val h = alone("hour" to 8, "minute" to 0, "label" to "Probe").intentAlone(SAMSUNG)
+        h.samsungList(samsung("bootstrap-off").change("alarm_list_alarm_name") { it.copy(text = "Probe") })
+        h.run("set an alarm")
+        assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+        assertTrue(h.lastRequestText().contains("would change it"))
+        assertEquals(HOME, h.screen.current)
+    }
+
+    @Test fun samsungVerifiesAnIntentByReadingTheResultAndRejectsAnUnchangedInventory() = runTest {
+        val before = samsung("bootstrap-off")
+        val after = samsung("same-time")
+        for (unchanged in listOf(true, false)) {
+            val h = alone("hour" to 8, "minute" to 0, "label" to "Probe").intentAlone(SAMSUNG)
+            var first = true
+            val added = after.change("alarm_list_alarm_name") {
+                it.copy(text = if (first) "Other".also { first = false } else "Probe")
+            }
+            val existing = samsung("bootstrap-on").change("alarm_list_alarm_name") { it.copy(text = "Other") }
+            h.samsungList(if (unchanged) before else existing, if (unchanged) before else added)
+            h.run("set an alarm")
+            assertEquals(listOf(SHOW_ALARMS, intent.action, SHOW_ALARMS), h.screen.sent.map { it.action })
+            assertEquals(unchanged, h.lastRequestText().contains("could not verify"))
+            assertEquals(HOME, h.screen.current)
+        }
+    }
+
+    @Test fun aSamsungClockWithFiftyCardsDoesNotReceiveTheIntent() = runTest {
+        val source = samsung("bootstrap-on")
+        val row = source.elements.indexOfFirst { ScreenTree.idName(it.viewId) == "alarm_list_cardView" }
+        val children = source.elements.indices.filter { it == row || row in ScreenTree.ancestors(source, it) }
+        val list = source.elements.toMutableList()
+        repeat(49) { number ->
+            val shift = list.size - row
+            for (index in children) {
+                val node = source.elements[index]
+                val bounds = node.bounds.copy(top = 1600 + number * 10, bottom = 1605 + number * 10)
+                list += node.copy(key = "row-$number-$index", parent = node.parent?.let { if (it in children) it + shift else it }, bounds = bounds)
+            }
+        }
+        val h = alone("hour" to 9, "minute" to 0).intentAlone(SAMSUNG)
+        h.samsungList(source.copy(elements = list))
+        h.run("set an alarm")
+        assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+        assertTrue(h.lastRequestText().contains("already holds 50 alarms"))
     }
 
     @Test

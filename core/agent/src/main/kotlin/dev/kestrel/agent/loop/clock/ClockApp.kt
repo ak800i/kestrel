@@ -16,6 +16,7 @@ internal interface ClockApp {
     val order: ListOrder
     val maxAlarms: Int?
     val maxSteps: Int
+    val verifyIntent: Boolean get() = false
     fun window(screen: ScreenSnapshot, today: LocalDate): ClockWindow?
     fun alarmList(screen: ScreenSnapshot): ScreenElement?
     fun storedLabel(label: String?): String?
@@ -38,7 +39,7 @@ internal class RegisteredClock(val app: ClockApp, val capabilities: Set<ClockCap
 internal object ClockApps {
     private val registered = listOf(
         RegisteredClock(GoogleClock, ClockCapability.entries.toSet()),
-        RegisteredClock(SamsungClock, setOf(ClockCapability.READ)),
+        RegisteredClock(SamsungClock, setOf(ClockCapability.READ, ClockCapability.CHECK)),
     ).associateBy { it.app.packageName }
 
     fun of(packageName: String?): RegisteredClock? = registered[packageName]
