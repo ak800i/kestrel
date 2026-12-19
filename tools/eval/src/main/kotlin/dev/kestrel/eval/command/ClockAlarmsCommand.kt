@@ -7,6 +7,8 @@ import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.run.HostScripts
 import dev.kestrel.eval.run.ScreenBinding
 import dev.kestrel.eval.task.ClockApp
+import dev.kestrel.eval.task.AlarmState
+import dev.kestrel.eval.task.PhoneAlarmRecord
 import dev.kestrel.eval.task.PhoneAlarm
 import dev.kestrel.eval.task.PhoneAlarmPage
 import dev.kestrel.eval.task.PhoneAlarmRun
@@ -15,6 +17,8 @@ import dev.kestrel.eval.task.PhoneAlarmUi
 import dev.kestrel.eval.task.PhoneAlarms
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlin.time.Duration.Companion.seconds
 
@@ -34,7 +38,7 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
             is AlarmAction.Recover -> {
                 val store = PhoneAlarmStore(environment.root, action.run)
                 val record = store.read()
-                record.operations.singleOrNull()?.let { clock.recordRecovery(it.alarm) }
+                clock.recordRecovery(record)
                 PhoneAlarmRun(store, clock).recover()
                 record.inventory
             }
@@ -46,15 +50,54 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
                 val run = PhoneAlarmRun(store, clock)
                 store.create(record)
                 try {
-                    val label = record.marker + when (action.label) {
-                        "distinct" -> "A"
-                        "same" -> ""
-                        "long25" -> "12345678901234567"
+                    val label = when (action.label) {
+                        "distinct" -> record.marker + "A"
+                        "same" -> record.marker
+                        "long25" -> PhoneAlarms.longProbeLabel(record.marker)
                         else -> error("Invalid probe label.")
                     }
-                    val alarm = PhoneAlarm(action.time, label.take(20), rings = PhoneAlarms.firstRing(action.time, now), on = true)
-                    run.create(alarm, action.skipUi, label)
-                    run.disable(alarm)
+                    val alarm = PhoneAlarm(action.time, label, rings = PhoneAlarms.firstRing(action.time, now), on = true)
+                    val weekly = action.scenario in setOf("weekly", "weekly-same")
+                    val base = if (weekly) alarm.copy(rings = null, days = setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY)) else alarm
+                    run.create(base, action.skipUi, interrupt = action.scenario == "interrupted")
+                    val taken = when (action.scenario) {
+                        "edges" -> {
+                            check(inventory.size <= 40)
+                            for (suffix in 'B'..'J') {
+                                if (clock.scrolled) break
+                                run.create(alarm.copy(label = record.marker + suffix), action.skipUi)
+                                session.console.line("probe=edges verified=${suffix - 'A' + 1}")
+                            }
+                            check(clock.scrolled) { "No scrolling list within the probe bound." }
+                            null
+                        }
+                        "interrupted" -> null
+                        "distinct" -> {
+                            run.disable(base)
+                            run.create(alarm.copy(label = record.marker + "B"), action.skipUi)
+                            false
+                        }
+                        "same", "weekly", "weekly-same" -> {
+                            run.disable(base)
+                            run.probe(if (action.scenario == "weekly-same") base else alarm, action.skipUi)
+                        }
+                        "dated" -> {
+                            val target = now.toLocalDate().plusMonths(1).withDayOfMonth(5)
+                            val dated = alarm.copy(rings = target, specificDate = true)
+                            run.move(alarm, dated) { clock.editor(alarm, target, "dated") }
+                            run.disable(dated)
+                            run.probe(alarm, action.skipUi)
+                        }
+                        else -> {
+                            if (action.scenario != null) {
+                                val target = now.toLocalDate().plusMonths(1).withDayOfMonth(5)
+                                run.inspectEditor(alarm) { clock.editor(alarm, target, action.scenario) }
+                            }
+                            run.disable(alarm)
+                            null
+                        }
+                    }
+                    session.console.line("probe=${action.scenario ?: action.label} skipUi=${action.skipUi} taken=${taken ?: "n/a"}")
                 } finally {
                     run.recover()
                 }
@@ -80,9 +123,17 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
     private var expected: PhoneAlarm? = null
     private var button: UiBounds? = null
     private var recording = emptyList<String>()
+    private var ringDay = "tomorrow"
+    private var editing: PhoneAlarm? = null
+    private val sentLabels = mutableSetOf<String>()
+    var scrolled = false
+        private set
 
-    fun recordRecovery(alarm: PhoneAlarm) {
-        recording = listOf("-Marker", alarm.label, "-Name", "on")
+    fun recordRecovery(record: PhoneAlarmRecord) {
+        editing = record.operations.singleOrNull { it.state == AlarmState.EDITING }?.alarm
+        sentLabels += record.operations.map { it.alarm.label }
+        val pending = record.operations.lastOrNull { it.state != AlarmState.DELETED } ?: return
+        recording = listOf("-Marker", pending.alarm.label, "-Name", "on")
     }
 
     override fun inFront() = device.read("dumpsys window displays").any {
@@ -91,7 +142,8 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
 
     private fun screen(): UiDump {
         val source = listOf("-Serial", device.serial, "-ClockReader", ProcessHandle.current().pid().toString())
-        val result = scripts.run("screen.ps1", source + recording, 60.seconds)
+        val related = if (sentLabels.size > 1) listOf("-Related", sentLabels.joinToString(",")) else emptyList()
+        val result = scripts.run("screen.ps1", source + recording + related + listOf("-RingDay", ringDay), 60.seconds)
         if (result.exitCode != 0) incomplete("screen reader")
         if (!ScreenBinding.bound(session.hooks, environment.clock)) incomplete("accessibility binding")
         return UiDump.parse(result.out)
@@ -103,6 +155,14 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
         val day = now().toLocalDate()
         fun page(): PhoneAlarmPage {
             var window = screen()
+            editing?.let { alarm ->
+                for (attempt in 1..2) {
+                    val cancel = PhoneAlarmPage.cancel(window, alarm.label) ?: break
+                    if (!inFront() || device.once("input tap ${cancel.centre.first} ${cancel.centre.second}") == null) incomplete("cancel editor")
+                    window = screen()
+                }
+                editing = null
+            }
             if (expected == null && recording.isNotEmpty() && PhoneAlarmPage.selecting(window)) {
                 if (!inFront() || device.once("input keyevent KEYCODE_BACK") == null) incomplete("exit selection")
                 window = screen()
@@ -114,17 +174,14 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
         fun scan(down: Boolean, establishTop: Boolean = false): List<PhoneAlarm> {
             val windows = mutableListOf(current)
             repeat(20) {
-                val box = current.bounds
-                val (x, y) = box.centre
-                val delta = (box.bottom - box.top) / 4 * if (down) 1 else -1
-                if (delta == 0 || !inFront()) incomplete()
-                device.once("input swipe $x ${y + delta} $x ${y - delta} 600") ?: incomplete()
+                swipe(current.bounds, down)
                 val next = page()
                 if (next.unchanged(current)) {
                     if (establishTop) return emptyList()
                     return PhoneAlarmPage.complete(if (down) windows else windows.reversed()) ?: incomplete()
                 }
                 windows += next
+                if (next.rowsChanged(current)) scrolled = true
                 current = next
             }
             incomplete()
@@ -135,20 +192,95 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
         return cards
     }
 
-    override fun create(alarm: PhoneAlarm, skipUi: Boolean, sentLabel: String) {
-        check(alarm.days.isEmpty() && inFront())
+    override fun create(alarm: PhoneAlarm, skipUi: Boolean) {
+        check(inFront())
+        sentLabels += alarm.label
+        ringDay = if (alarm.rings == now().toLocalDate()) "today" else "tomorrow"
         recording = listOf("-Marker", alarm.label, "-Name", "on")
         val extra = "android.intent.extra.alarm"
+        val days = if (alarm.days.isEmpty()) "" else " --eial $extra.DAYS " + alarm.days.joinToString(",") { (it.value % 7 + 1).toString() }
         device.once(
             "am start -W -a android.intent.action.SET_ALARM -p ${ClockApp.SAMSUNG} " +
                 "--ei $extra.HOUR ${alarm.time.hour} --ei $extra.MINUTES ${alarm.time.minute} " +
-                "--es $extra.MESSAGE $sentLabel --ez $extra.SKIP_UI $skipUi",
+                "--es $extra.MESSAGE ${alarm.label} --ez $extra.SKIP_UI $skipUi$days",
         )
+        if (!skipUi && inFront()) {
+            recording = listOf("-Marker", alarm.label, "-Name", "launched")
+            screen()
+            recording = listOf("-Marker", alarm.label, "-Name", "on")
+        }
+    }
+
+    fun editor(alarm: PhoneAlarm, target: LocalDate, scenario: String) {
+        val (x, y) = target(alarm, switch = false)
+        editing = alarm
+        recording = listOf("-Marker", alarm.label, "-Name", "editor")
+        device.once("input tap $x $y")
+        val editor = screen()
+        val date = PhoneAlarmPage.dateButton(editor, alarm)
+        check(date != null && inFront()) { "The marked editor could not be verified." }
+        recording = listOf("-Marker", alarm.label, "-Name", "picker")
+        device.once("input tap ${date.centre.first} ${date.centre.second}")
+        val next = PhoneAlarmPage.pick(screen(), target)
+        check(next != null && inFront()) { "The next month could not be verified." }
+        recording = listOf("-Marker", alarm.label, "-Name", "picker-next")
+        device.once("input tap ${next.centre.first} ${next.centre.second}")
+        val day = PhoneAlarmPage.pick(screen(), target)
+        check(day != null && inFront()) { "The requested day could not be verified." }
+        recording = listOf("-Marker", alarm.label, "-Name", "picker-chosen")
+        device.once("input tap ${day.centre.first} ${day.centre.second}")
+        val done = PhoneAlarmPage.confirm(screen(), target)
+        check(done != null && inFront()) { "Date selection was not confirmed." }
+        if (scenario == "editor") {
+            device.once("input keyevent KEYCODE_BACK")
+            recording = listOf("-Marker", alarm.label, "-Name", "editor")
+            check(PhoneAlarmPage.dateButton(screen(), alarm) != null && inFront())
+            device.once("input keyevent KEYCODE_BACK")
+        } else {
+            device.once("input tap ${done.centre.first} ${done.centre.second}")
+            recording = listOf("-Marker", alarm.label, "-Name", "dated-editor")
+            val changed = screen()
+            check(PhoneAlarmPage.dateButton(changed, alarm) != null && inFront())
+            if (scenario == "dated") {
+                val save = checkNotNull(PhoneAlarmPage.save(changed, target)) { "The editor does not prove the requested date." }
+                check(inFront())
+                device.once("input tap ${save.centre.first} ${save.centre.second}")
+                recording = listOf("-Marker", alarm.label, "-Name", "dated")
+                return
+            }
+            device.once("input keyevent KEYCODE_BACK")
+            recording = listOf("-Marker", alarm.label, "-Name", "discard")
+            val dialog = screen()
+            if (dialog.nodes.none { it.resourceId == "${ClockApp.SAMSUNG}:id/alarm_list" }) {
+                val discard = checkNotNull(dialog.nodes.singleOrNull {
+                    it.packageName == ClockApp.SAMSUNG && it.text == "Discard" && it.enabled && it.clickable
+                }?.bounds)
+                check(inFront())
+                device.once("input tap ${discard.centre.first} ${discard.centre.second}")
+            }
+        }
+        recording = emptyList()
+    }
+
+    private fun swipe(box: UiBounds, down: Boolean) {
+        val (x, y) = box.centre
+        val delta = (box.bottom - box.top) / 4 * if (down) 1 else -1
+        if (delta == 0 || !inFront()) incomplete()
+        device.once("input swipe $x ${y + delta} $x ${y - delta} 600") ?: incomplete()
     }
 
     private fun target(alarm: PhoneAlarm, switch: Boolean): Pair<Int, Int> {
-        val tree = screen()
-        val page = PhoneAlarmPage.read(tree, now().toLocalDate()) ?: incomplete("selection list")
+        recording = listOf("-Marker", alarm.label, "-Name", if (alarm.on) "on" else "off")
+        var tree = screen()
+        var page = PhoneAlarmPage.read(tree, now().toLocalDate()) ?: incomplete("selection list")
+        for (step in 1..20) {
+            if (page.indexOf(alarm) != null || !page.scrollable) break
+            swipe(page.bounds, down = true)
+            tree = screen()
+            val next = PhoneAlarmPage.read(tree, now().toLocalDate()) ?: incomplete("selection list")
+            if (next.unchanged(page)) break
+            page = next
+        }
         val index = page.indexOf(alarm) ?: incomplete("selection identity")
         val target = if (switch) page.switches[index] ?: incomplete("switch") else page.targets[index]
         check(target.left >= page.bounds.left && target.right <= page.bounds.right && target.top >= page.bounds.top && target.bottom <= page.bounds.bottom)
@@ -183,6 +315,7 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
         expected = null
         recording = emptyList()
         device.once("input tap $x $y")
+        session.console.line("Recovery: checking removal against the full inventory.")
     }
 
     override fun now(): LocalDateTime {

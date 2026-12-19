@@ -51,8 +51,23 @@ function Invoke-RawRecording([string]$Folder, [scriptblock]$Record) {
     } finally { Remove-RawFolder $Folder }
 }
 
-function ConvertTo-FixtureText([string]$Value, $Templates, [string]$Marker, $Counts) {
+function ConvertTo-FixtureText([string]$Value, $Templates, [string]$Marker, $Counts, [string]$RingDay) {
     if (-not $Value) { return '' }
+    $datedEditor = ($Templates -ccontains '{editdate}' -or $Templates -ccontains '{editspoken}' -or $Templates -ccontains '{alert}') -and $Value -cmatch ', \d{4}$'
+    if ($Templates -ccontains '{calendar}' -or $Templates -ccontains '{month}' -or $datedEditor) {
+        $calendar = $Templates -ccontains '{calendar}'
+        $formats = if ($Templates -ccontains '{editdate}' -or $Templates -ccontains '{alert}') { @('ddd, MMM d, yyyy','ddd, d MMM, yyyy') }
+        elseif ($calendar -or $datedEditor) { @('dddd, MMMM d, yyyy','dddd, d MMMM, yyyy') } else { @('MMMM yyyy') }
+        $inputValue = if ($calendar -or $datedEditor) { $Value } else { ($Value -split ', ')[0] }
+        foreach ($format in $formats) {
+            $date = [datetime]::MinValue
+            if ([datetime]::TryParseExact($inputValue, $format, [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$date)) {
+                $Counts.Replaced++
+                return $date.AddYears(28).ToString($format, [Globalization.CultureInfo]::InvariantCulture)
+            }
+        }
+        throw 'Invalid calendar text for fixture rule.'
+    }
     if ($Value -ceq $Marker -and $Templates -ccontains '{marker}') {
         $Counts.Kept++
         return $Marker
@@ -69,11 +84,30 @@ function ConvertTo-FixtureText([string]$Value, $Templates, [string]$Marker, $Cou
         separator = '[,\s.]*'
         enabled = '(?i:on)'
         disabled = '(?i:off)'
+        hour = '(?:[01]\d|2[0-3]), (?:hour|Hour)'
+        minute = '[0-5]\d, (?:minute|Minute)'
+        number = '[0-5]\d'
+        editdate = '(?i:(?:(?:Today|Tomorrow)[\s\p{Cf}\p{P}]+)?(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+(?:\d{1,2}\s+[A-Z]{3}|[A-Z]{3}\s+\d{1,2})\)?)'
+        editspoken = '(?i:(?:(?:Today|Tomorrow)[\s\p{Cf}\p{P}]+)?(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,\s+(?:\d{1,2}\s+[A-Z]{3,9}|[A-Z]{3,9}\s+\d{1,2})\)?)'
     }
     $examples = @{ time = '08:00'; days = 'Wed'; date = '2030-01-01'; label = 'Example'; marker = $Marker }
     $examples.spoken = '8 '
     $examples.alert = 'Mon, 3 Feb'
-    $examples.ring = 'Tomorrow, 3 February'
+    $examples.ring = if ($RingDay -eq 'today' -or $Value -cmatch '(?:^|, )Today, ') { 'Today, 3 February' } else { 'Tomorrow, 3 February' }
+    if ($Marker -and $Value.StartsWith("$Marker, ", [StringComparison]::Ordinal) -and $Value.Contains('Every Monday, Every Friday')) {
+        $patterns.ring = 'Every Monday, Every Friday'
+        $examples.ring = 'Every Monday, Every Friday'
+    }
+    if ($Value -cmatch '(?:^|, )((?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, (?:\d{1,2} [A-Z][a-z]{2,8}|[A-Z][a-z]{2,8} \d{1,2}), \d{4})(?=[,\s]|$)') {
+        $fullDate = $Matches[1]
+        $patterns.ring = [regex]::Escape($fullDate)
+        $examples.ring = ConvertTo-FixtureText $fullDate @('{calendar}') '' ([pscustomobject]@{ Replaced = 0 })
+    }
+    $examples.hour = '08, hour'
+    $examples.minute = '00, minute'
+    $examples.number = '00'
+    $examples.editdate = 'Mon, 3 Feb'
+    $examples.editspoken = 'Monday, 3 February'
     $examples.separator = ''
     $examples.enabled = 'On'
     $examples.disabled = 'Off'
@@ -101,9 +135,12 @@ function ConvertTo-FixtureText([string]$Value, $Templates, [string]$Marker, $Cou
 
 $ClockCardId = 'com.sec.android.app.clockpackage:id/alarm_list_cardView'
 
-function Test-RecordedAlarm($Card, [string]$Marker) {
-    if ($Marker -cnotmatch '\AK[0-9a-f]{7}[A-Za-z0-9_-]{0,12}\z') { return $false }
+function Test-RecordedAlarm($Card, [string]$Marker, [switch]$Review) {
+    if ($Marker -cnotmatch '\AK[0-9a-f]{7}[A-Za-z0-9_-]{0,17}\z') { return $false }
     $app = $ClockCardId.Split(':')[0]
+    if ($Review) {
+        return $Card.GetAttribute('package') -ceq $app -and $Card.SelectNodes(".//node[@package='$app' and @text='$Marker']").Count -eq 1
+    }
     $labels = $Card.SelectNodes(".//node[@package='$app' and (@resource-id='$app`:id/alarm_list_alarm_name' or @resource-id='$app`:id/alarm_item_name' or @resource-id='$app`:id/alarm_name' or @resource-id='$app`:id/alarm_list_name')]")
     $Card.GetAttribute('package') -ceq $app -and $labels.Count -eq 1 -and $labels[0].GetAttribute('text') -ceq $Marker
 }
@@ -119,9 +156,17 @@ function Add-FixtureNode($Source, $Parent, $Rules, [string]$Marker, $Counts) {
     $matchesForNode = @($Rules.nodes | Where-Object { $_.id -ceq $id -and $_.class -ceq $class -and $_.parent -ceq $ancestor })
     if ($matchesForNode.Count -ne 1) { throw 'No unique fixture rule for this node.' }
     $rule = $matchesForNode[0]
+    if ($id -ceq $ClockCardId) {
+        $approved = @($Rules.alarmLabels | Where-Object { Test-RecordedAlarm $Source $_ })
+        if ($approved.Count -ne 1) {
+            $node.SetAttribute('resource-id', $rule.id)
+            return
+        }
+        $Marker = $approved[0]
+    }
     $opaque = $rule.opaque -or ($rule.onlyTitle -and (-not $Marker -or $Source.SelectNodes('node').Count -ne 1 -or
         $Source.SelectSingleNode('node').GetAttribute('text') -cne $rule.onlyTitle))
-    if (($id -ceq $ClockCardId -and -not (Test-RecordedAlarm $Source $Marker)) -or $opaque) {
+    if ($opaque) {
         $node.SetAttribute('resource-id', $rule.id)
         return
     }
@@ -142,9 +187,14 @@ function Add-FixtureNode($Source, $Parent, $Rules, [string]$Marker, $Counts) {
     foreach ($name in 'text','content-desc') {
         if (-not $Source.HasAttribute($name)) { continue }
         $value = $Source.GetAttribute($name)
-        if ($known) {
+        if ($known -and -not ($name -eq 'content-desc' -and $rule.dropDescription)) {
             $templates = if ($name -eq 'text') { $rule.text } else { $rule.description }
-            $value = ConvertTo-FixtureText $value $templates $Marker $Counts
+            try {
+                $value = ConvertTo-FixtureText $value $templates $Marker $Counts $Rules.ringDay
+            } catch {
+                $Counts.Rejected = "rule=$($rule.id) attribute=$name"
+                throw
+            }
         } else {
             if ($value) { $Counts.Emptied++ }
             $value = ''
@@ -154,9 +204,14 @@ function Add-FixtureNode($Source, $Parent, $Rules, [string]$Marker, $Counts) {
     foreach ($child in $Source.SelectNodes('*')) { Add-FixtureNode $child $node $Rules $Marker $Counts }
 }
 
-function ConvertTo-Fixture([string]$Path, [string]$Marker, [string]$Allowlist, [string]$Out, [xml]$Tree) {
+function ConvertTo-Fixture([string]$Path, [string]$Marker, [string]$Allowlist, [string]$Out, [xml]$Tree, [string]$RingDay, [ref]$Review, [string[]]$OtherLabels = @()) {
     $rules = [IO.File]::ReadAllText($Allowlist) | ConvertFrom-Json
-    $counts = [pscustomobject]@{ Kept = 0; Replaced = 0; Emptied = 0 }
+    $rules | Add-Member -NotePropertyName ringDay -NotePropertyValue $RingDay
+    foreach ($label in $OtherLabels) {
+        if ($Marker.Length -lt 8 -or -not $label.StartsWith($Marker.Substring(0,8), [StringComparison]::Ordinal)) { throw 'Unrelated recording label.' }
+    }
+    $rules | Add-Member -NotePropertyName alarmLabels -NotePropertyValue @(@($Marker) + $OtherLabels | Select-Object -Unique)
+    $counts = [pscustomobject]@{ Kept = 0; Replaced = 0; Emptied = 0; Rejected = 'unknown node' }
     try {
         $source = if ($Tree) { $Tree } else { [xml][IO.File]::ReadAllText($Path) }
         if ($source.DocumentElement.Name -cne 'hierarchy') { throw 'Missing hierarchy.' }
@@ -164,7 +219,10 @@ function ConvertTo-Fixture([string]$Path, [string]$Marker, [string]$Allowlist, [
         foreach ($node in $source.DocumentElement.SelectNodes('*')) {
             Add-FixtureNode $node $clean.DocumentElement $rules $Marker $counts
         }
-    } catch { throw 'The recording does not match a fixture rule.' }
+    } catch {
+        if ($Review) { $Review.Value = $counts.Rejected }
+        throw 'The recording does not match a fixture rule.'
+    }
     [IO.File]::WriteAllText($Out, $clean.OuterXml + "`n")
     $counts
 }

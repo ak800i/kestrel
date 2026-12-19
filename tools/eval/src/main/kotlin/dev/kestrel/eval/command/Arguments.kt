@@ -113,7 +113,7 @@ sealed interface Command {
 sealed interface AlarmAction {
     data object Count : AlarmAction
     data class Recover(val run: String) : AlarmAction
-    data class Probe(val run: String, val time: LocalTime, val label: String, val skipUi: Boolean) : AlarmAction
+    data class Probe(val run: String, val time: LocalTime, val label: String, val skipUi: Boolean, val scenario: String?) : AlarmAction
 }
 
 /**
@@ -132,7 +132,7 @@ object Arguments {
     private val REPEATED = setOf("--series", "--into")
     private val VALUES = setOf(
         "--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations", "--credit-budget", "--since",
-        "--offers", "--accept-builds", "--from", "--run", "--time", "--label",
+        "--offers", "--accept-builds", "--from", "--run", "--time", "--label", "--case",
     ) + REPEATED
     private val ALLOWED = mapOf(
         "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations"),
@@ -147,7 +147,7 @@ object Arguments {
         "poison" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
         "learning" to setOf("--device"),
         "egress-setup" to setOf("--device"),
-        "clock-alarms" to setOf("--device", "--run", "--time", "--label", "--skip-ui"),
+        "clock-alarms" to setOf("--device", "--run", "--time", "--label", "--skip-ui", "--case"),
         "offers" to setOf("--device", "--since"),
         "results" to setOf("--series", "--offers", "--accept-builds", "--into", "--from"),
         "list" to setOf("--device"),
@@ -259,7 +259,11 @@ object Arguments {
                     ?: throw UsageError("A clock probe requires --time HH:mm.")
                 val label = options["--label"]?.takeIf { it in setOf("distinct", "same", "long25") }
                     ?: throw UsageError("A clock probe requires --label distinct|same|long25.")
-                AlarmAction.Probe(run, LocalTime.parse(time), label, "--skip-ui" in options)
+                val scenario = options["--case"]
+                if (scenario != null && scenario !in setOf("editor", "same", "distinct", "weekly", "weekly-same", "dated", "discard", "interrupted", "edges")) {
+                    throw UsageError("Unknown clock probe case.")
+                }
+                AlarmAction.Probe(run, LocalTime.parse(time), label, "--skip-ui" in options, scenario)
             }
             else -> throw UsageError("Use clock-alarms count or probe|recover with --run.")
         }

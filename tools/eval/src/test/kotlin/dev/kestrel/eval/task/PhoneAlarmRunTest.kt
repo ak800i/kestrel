@@ -25,13 +25,14 @@ class PhoneAlarmRunTest {
     private var complete = true
     private var selected = listOf(alarm)
     private var front = true
+    private var takesExisting = false
     private val clock = object : PhoneAlarmUi {
         override fun now() = current
         override fun read() = if (complete) cards.toList() else null
         override fun inFront() = front
-        override fun create(alarm: PhoneAlarm, skipUi: Boolean, sentLabel: String) {
+        override fun create(alarm: PhoneAlarm, skipUi: Boolean) {
             states += store.read().operations.last().state
-            cards += alarm
+            if (takesExisting) cards[1] = cards[1].copy(on = true) else cards += alarm
         }
         override fun select(alarm: PhoneAlarm) {
             states += store.read().operations.last().state
@@ -43,10 +44,56 @@ class PhoneAlarmRunTest {
         override fun selected() = selected
         override fun delete() {
             states += store.read().operations.last().state
-            cards.remove(alarm)
+            cards.remove(selected.single())
         }
     }
     private val session = PhoneAlarmRun(store, clock)
+
+    @Test fun longProbeRecoveryRequiresTheExactSentLabelAndAllOtherFields() = withRecord {
+        val sent = alarm.copy(label = record.marker + "12345678901234567")
+        session.create(sent, true, interrupt = true)
+        assertEquals(sent, store.read().operations.single().alarm)
+        cards[1] = sent.copy(label = sent.label.take(20))
+        assertThrows(IllegalStateException::class.java) { session.recover() }
+        cards[1] = sent.copy(label = sent.label.dropLast(1) + "X")
+        assertThrows(IllegalStateException::class.java) { session.recover() }
+        cards[1] = sent.copy(time = owner.time)
+        assertThrows(IllegalStateException::class.java) { session.recover() }
+        assertEquals(listOf(AlarmState.CREATING), states)
+        cards[1] = sent
+        selected = listOf(sent)
+        session.recover()
+        assertEquals(listOf(owner), cards)
+        assertTrue(Files.notExists(path))
+    }
+
+    @Test fun aProbeCanDistinguishReactivationFromCreation() = withRecord {
+        session.create(alarm, false)
+        session.disable(alarm)
+        takesExisting = true
+        assertTrue(session.probe(alarm, true))
+        assertEquals(inventoryWith(alarm), cards)
+        session.recover()
+        assertEquals(listOf(owner), cards)
+    }
+
+    private fun inventoryWith(test: PhoneAlarm) = listOf(owner, test)
+
+    @Test fun anInterruptedDateMoveAcceptsOnlyTheOriginalOrAuthorizedFinalDate() = withRecord {
+        session.create(alarm, true)
+        val dated = alarm.copy(rings = now.toLocalDate().plusDays(7), specificDate = true)
+        assertThrows(IllegalStateException::class.java) {
+            session.move(alarm, dated) {
+                cards[1] = dated.copy(rings = dated.rings!!.plusDays(1))
+                error("Interrupted")
+            }
+        }
+        assertThrows(IllegalStateException::class.java) { session.recover() }
+        cards[1] = dated
+        selected = listOf(dated)
+        session.recover()
+        assertEquals(listOf(owner), cards)
+    }
 
     @Test fun statesAreDurableBeforeEachAction() = withRecord {
         session.create(alarm, true)

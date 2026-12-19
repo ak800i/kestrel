@@ -10,9 +10,12 @@
 # Example: scripts\samsung-clock-record.ps1 -Serial R58N66RVD7Z -Output skeleton
 param(
     [Parameter(Mandatory = $true)][string]$Serial,
-    [ValidateSet('skeleton', 'fixtures', 'inventory', 'bootstrap', 'recover')][string]$Output = 'skeleton',
+    [ValidateSet('skeleton', 'fixtures', 'inventory', 'bootstrap', 'recover', 'probes')][string]$Output = 'skeleton',
     [ValidatePattern('\A[A-Za-z0-9_-]{1,80}\z')][string]$Run,
     [ValidatePattern('\A(?:[01]\d|2[0-3]):[0-5]\d\z')][string]$Time,
+    [string]$Case,
+    [ValidateSet('distinct','same','long25')][string]$Label = 'distinct',
+    [switch]$SkipUi,
     [string]$Out,
     [ValidateRange(2, 20)][int]$MaxWindows = 12,
     [Nullable[int]]$WatchIntervalMinutes,
@@ -83,7 +86,9 @@ function Invoke-ClockScroll([xml]$Tree, [ValidateSet('down', 'up')][string]$Dire
 function Invoke-ClockReadRecording {
     Invoke-SettingsCommand -Serial $Serial -Command 'am start -W -a android.intent.action.SHOW_ALARMS' | Out-Null
     Wait-ClockInFront 'SHOW_ALARMS'
-    $top = Save-ClockScreen 'show-alarms-top'
+    $opened = Save-ClockScreen 'show-alarms-open'
+    if ($opened.SelectNodes("//node[@resource-id='$ClockPackage`:id/alarm_list']").Count -ne 1) { throw 'SHOW_ALARMS did not open the alarm list. No swipe sent.' }
+    $top = (Invoke-ClockScroll $opened up 'show-alarms-start').Tree
     $first = Get-ClockListSignature $top $ClockPackage
     if (-not $first) { throw 'The screen by SHOW_ALARMS has no alarm list.' }
     $down = Invoke-ClockScroll $top down 'show-alarms-down'
@@ -103,7 +108,7 @@ function Invoke-ClockReadRecording {
 }
 # The skeleton of every screen, each kind of node once, or the scrubbed fixtures with their counts.
 function Invoke-ClockAwake([scriptblock]$Body) {
-    if ($Output -notin 'bootstrap', 'recover') { return & $Body }
+    if ($Output -notin 'bootstrap', 'recover', 'probes') { return & $Body }
     $previous = ((Invoke-SettingsCommand -Serial $Serial -Command 'settings get global stay_on_while_plugged_in') -join '').Trim()
     if ($previous -notmatch '^(?:null|[0-9]+)$') { throw 'Cannot read the stay-awake setting.' }
     try {
@@ -126,20 +131,33 @@ function Complete-ClockProbe {
     if ((& $Evaluate clock-alarms count --device $Serial) -ne 0) { throw 'The final alarm inventory is incomplete.' }
 }
 
+function Invoke-ClockProbe([string]$Run, [string]$Label, [string]$Case, [bool]$SkipUi) {
+    if (-not $Run -or -not $Time -or (& $HasRecord)) { throw 'A bootstrap needs a fresh run ID and a candidate time.' }
+    try {
+        $probe = @('clock-alarms', 'probe', '--device', $Serial, '--run', $Run, '--time', $Time, '--label', $(if ($Label) { $Label } else { 'distinct' }))
+        if ($Case) { $probe += @('--case', $Case) }
+        if ($SkipUi) { $probe += '--skip-ui' }
+        if ((& $Evaluate @probe) -ne 0) { throw 'The bootstrap probe did not pass.' }
+    } finally {
+        Complete-ClockProbe
+    }
+}
+
 function Write-ClockOutput {
     if ($Output -eq 'recover') {
         if (-not $Run) { throw 'Recovery needs the existing run ID.' }
         return Complete-ClockProbe
     }
-    if ($Output -eq 'bootstrap') {
-        if (-not $Run -or -not $Time -or (& $HasRecord)) { throw 'A bootstrap needs a fresh run ID and a candidate time.' }
+    if ($Output -in 'bootstrap','probes') {
         if ((& $Evaluate clock-alarms count --device $Serial) -ne 0) { throw 'The alarm inventory is incomplete.' }
-        try {
-            if ((& $Evaluate clock-alarms probe --device $Serial --run $Run --time $Time --label distinct) -ne 0) {
-                throw 'The bootstrap probe did not pass.'
+        if ($Output -eq 'bootstrap') { return Invoke-ClockProbe $Run $Label $Case ([bool]$SkipUi) }
+        if (-not $Run -or -not $Case -or $Case -notmatch '^[a-z0-9-]+(,[a-z0-9-]+)*$') { throw 'A probe series needs its run ID and cases.' }
+        foreach ($item in ($Case -split ',')) {
+            $variant = if ($item -in 'distinct','long25') { $item } else { 'same' }
+            $scenario = if ($item -ne 'long25') { $item } else { '' }
+            foreach ($skip in 0,1) {
+                Invoke-ClockProbe "$Run-$item-$skip" $variant $scenario ([bool]$skip)
             }
-        } finally {
-            Complete-ClockProbe
         }
         return
     }
@@ -182,7 +200,7 @@ $script:problems = [Collections.Generic.List[string]]::new()
 $awake = (Get-Wakefulness @(Invoke-SettingsCommand -Serial $Serial -Command 'dumpsys power')) -eq 'Awake'
 try {
     if (-not (Unlock-TestPhone -Serial $Serial -ConfigPath (Join-Path $PSScriptRoot '..\corpus\owner\a71-config.json'))) { throw 'The A71 did not show its PIN pad clearly, so nothing was typed and nothing recorded.' }
-    if ($Output -in 'inventory', 'bootstrap', 'recover') {
+    if ($Output -in 'inventory', 'bootstrap', 'recover', 'probes') {
         Invoke-ClockAwake {
             try { Write-ClockOutput } finally { Invoke-ClockReadRecording }
         }

@@ -29,6 +29,113 @@ class PhoneAlarmPageTest {
 
     private fun read(xml: String) = PhoneAlarmPage.read(UiDump.parse(xml), today)?.cards?.singleOrNull()
 
+    @Test fun zeroBoundsRequireASwipeEvenWhenTheRecyclerViewReportsNoScroll() {
+        val full = screen("Tomorrow")
+        val hidden = full.replace("[50,1100][850,1300]", "[0,0][0,0]").replace("alarm_item_time", "hidden")
+        val first = PhoneAlarmPage.read(UiDump.parse(hidden), today)!!
+        assertEquals(true, first.scrollable)
+        assertNull(PhoneAlarmPage.complete(listOf(first)))
+        val other = PhoneAlarmPage.read(UiDump.parse(full), today)!!
+        assertEquals(listOf(read(full)), PhoneAlarmPage.complete(listOf(first, other)))
+    }
+
+    @Test fun aScrollableFirstRowWithEveryFieldVisibleIsStillReadableAtTheTop() {
+        val xml = screen("Tomorrow").replace("""scrollable="false"""", """scrollable="true"""")
+            .replace("[50,1100][850,1300]", "[50,976][850,1300]")
+        assertNotNull(read(xml))
+        assertNull(read(xml.replace("alarm_item_time", "hidden")))
+    }
+
+    @Test fun theNewYearInTheEditorMustMatchBothTheVisibleAndSpokenDate() {
+        val whenDue = LocalDate.of(2032, 1, 5)
+        val xml = node("noti_alarm_time", """text="Mon, Jan 5, 2032" content-desc="Monday, January 5, 2032"""") +
+            node("menu_done", """enabled="true" clickable="true" content-desc="Save"""")
+        fun save(page: String) = PhoneAlarmPage.save(UiDump.parse("<hierarchy>$page</hierarchy>"), whenDue)
+        assertNotNull(save(xml))
+        assertNull(save(xml.replace("Jan 5", "Jan 6")))
+        assertNull(save(xml.replace("January 5", "January 6")))
+        assertNull(save(xml.replace("2032", "2031")))
+    }
+
+    @Test fun aFutureCardCanIncludeTheYearAndNeverSilentlyWrapsIt() {
+        val date = node("alarm_list_alert_date", """text="Mon, Jan 5, 2032" content-desc="Monday, January 5, 2032, """")
+        val xml = screen("Monday, January 5, 2032").replace("""<node package="$app" resource-id="$app:id/alarm_onoff_switch"""", date + """<node package="$app" resource-id="$app:id/alarm_onoff_switch"""")
+        assertEquals(LocalDate.of(2032, 1, 5), read(xml)?.rings)
+        assertNull(read(xml.replace("2032", "2031")))
+    }
+
+    @Test fun weeklySelectionRequiresTheExactMarkedDayDots() {
+        val expected = PhoneAlarm(LocalTime.NOON, "K123abcdA", setOf(DayOfWeek.MONDAY), on = false)
+        val controls = node("alarm_app_bar_title", """text="1 selected"""") + node("action_mode_bar") +
+            node("turn_on", """enabled="true" content-desc="Turn on"""") + node("delete", """enabled="true" clickable="true" content-desc="Delete"""")
+        val item = node("alarm_list_alarm_name", """text="K123abcdA"""") + node("alarm_item_time", """text="12:00"""") +
+            node("alarm_list_alert_day", children = node("dot_monday")) +
+            node("alarmListCheckBox", """class="android.widget.CheckBox" checkable="true" checked="true" content-desc="K123abcdA, 12 , Every Monday Off"""")
+        val xml = list.replace(placeholder, node("alarm_list_cardView", children = node("alarm_list_item", children = item)))
+            .replace("</hierarchy>", "$controls</hierarchy>")
+        fun button(page: String) = PhoneAlarmPage.deletion(UiDump.parse(page), expected, today)
+        assertNotNull(button(xml))
+        assertNull(button(xml.replace("dot_monday", "dot_tuesday")))
+        assertNull(button(xml.replace("12:00", "13:00")))
+    }
+
+    @Test fun confirmationRequiresTheOnlyCheckedDayAndThePickerDoneControl() {
+        fun page(name: String) = UiDump.parse(Files.readString(fixtures.resolve("$name.xml"))
+            .replace("""<node resource-id="$app:id/sesl_date_picker_day_of_the_week" />""", ""))
+        val day = LocalDate.of(2055, 1, 5)
+        assertNotNull(PhoneAlarmPage.confirm(page("picker-chosen"), day))
+        assertNull(PhoneAlarmPage.confirm(page("picker-next"), day))
+        assertNull(PhoneAlarmPage.confirm(page("picker-chosen"), day.plusDays(1)))
+    }
+
+    @Test fun theReadAndDeletionChecksDistinguishASpecificFutureDate() {
+        val date = node("alarm_list_alert_date", """text="Fri, 14 Feb" content-desc="Friday, 14 February, """")
+        val xml = screen("Friday, 14 February").replace("""<node package="$app" resource-id="$app:id/alarm_onoff_switch"""", date + """<node package="$app" resource-id="$app:id/alarm_onoff_switch"""")
+        assertEquals(today.plusDays(11), read(xml)?.rings)
+        assertEquals(true, read(xml)?.specificDate)
+    }
+
+    @Test fun recoveryCancelsOnlyThePickerOrTheRecordedEditorNotAnotherAlarm() {
+        val picker = node("sesl_datePicker") +
+            """<node package="$app" resource-id="android:id/button2" enabled="true" clickable="true" text="Cancel" bounds="[10,10][110,110]"/>"""
+        val editor = node("alarm_name", """text="K123abcdA"""") + node("menu_cancel", """enabled="true" clickable="true" content-desc="Cancel"""")
+        fun cancel(content: String) = PhoneAlarmPage.cancel(UiDump.parse("<hierarchy>$content</hierarchy>"), "K123abcdA")
+        assertEquals(60 to 60, cancel(picker)?.centre)
+        assertEquals(450 to 1200, cancel(editor)?.centre)
+        assertNull(cancel(editor.replace("K123abcdA", "another")))
+        assertNull(cancel(picker.replace("Cancel", "Done")))
+    }
+
+    @Test fun virtualDaysAreNotClickableButHaveUniqueVisibleBoundsInsideTheCalendar() {
+        val picker = Files.readString(fixtures.resolve("picker-next.xml"))
+            .replace("""<node resource-id="$app:id/sesl_date_picker_day_of_the_week" />""", "")
+        assertNotNull(PhoneAlarmPage.pick(UiDump.parse(picker), LocalDate.of(2055, 1, 5)))
+    }
+
+    @Test fun thePickerUsesTheRequestedMonthAndFullDateNeverJustADayNumber() {
+        val xml = "<hierarchy>" + node("sesl_date_picker_calendar_header_text", """text="February 2031"""") +
+            node("sesl_date_picker_calendar_header_next_button", """content-desc="Next month" enabled="true" clickable="true"""") +
+            node("sesl_date_picker_calendar", children = node("day", """content-desc="Monday, February 3, 2031" enabled="true" clickable="true"""")) + "</hierarchy>"
+        val page = UiDump.parse(xml)
+        assertEquals(450 to 1200, PhoneAlarmPage.pick(page, today)?.centre)
+        assertEquals(450 to 1200, PhoneAlarmPage.pick(page, today.plusMonths(1))?.centre)
+        assertNull(PhoneAlarmPage.pick(page, today.plusDays(1)))
+        assertNull(PhoneAlarmPage.pick(UiDump.parse(xml.replace("Monday", "Sunday")), today))
+        assertNull(PhoneAlarmPage.pick(UiDump.parse(xml.replace("true", "false")), today))
+    }
+
+    @Test fun onlyTheMarkedEditorWithTheExpectedTimeCanOpenTheDatePicker() {
+        val alarm = PhoneAlarm(LocalTime.of(13, 35), "K123abcdA", rings = today, on = true)
+        val xml = "<hierarchy>" + node("alarm_name", """text="K123abcdA"""") +
+            node("numberpicker_input", """text="13, hour"""") + node("numberpicker_input", """text="35, minute"""") +
+            node("alarm_datepicker", """enabled="true" clickable="true"""") + "</hierarchy>"
+        fun date(text: String) = PhoneAlarmPage.dateButton(UiDump.parse(text), alarm)
+        assertEquals(450 to 1200, date(xml)?.centre)
+        assertNull(date(xml.replace("13, hour", "17, hour")))
+        assertNull(date(xml.replace("K123abcdA", "K123abcdB")))
+        assertNull(date(xml.replace("clickable=\"true\"", "clickable=\"false\"")))
+    }
+
     @Test fun theRecordedProbeIsTheOnlyCardWithContentAndTheOnlyDeletionTarget() {
         val day = LocalDate.of(2031, 2, 2)
         fun probe(state: String): UiDump {
@@ -162,8 +269,8 @@ class PhoneAlarmPageTest {
         fun row(name: String, bounds: String): String {
             val xml = screen("Tomorrow", name)
             val start = xml.indexOf("""<node package="$app" resource-id="$app:id/alarm_list_cardView"""")
-            return node("row", children = xml.substring(start, xml.length - list.substringAfter(placeholder).length)
-                .replace("[50,1100][850,1300]", bounds))
+            val card = xml.substring(start, xml.length - list.substringAfter(placeholder).length).replace("[50,1100][850,1300]", bounds)
+            return node("row", children = if (bounds.contains("976") || bounds.contains("2270")) card.replace("alarm_item_time", "hidden") else card)
         }
         fun page(first: String, second: String): PhoneAlarmPage {
             val xml = node("alarm_list", """bounds="[0,976][1080,2270]" scrollable="true"""", first + second)

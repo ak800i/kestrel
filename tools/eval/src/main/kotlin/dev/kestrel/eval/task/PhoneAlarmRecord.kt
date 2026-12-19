@@ -56,10 +56,17 @@ internal data class PhoneAlarm(
 }
 
 @Serializable
-internal enum class AlarmState { PLANNED, CREATING, CREATED, DISABLING, DISABLED, SELECTING, DELETING, DELETED, VERIFIED }
+internal enum class AlarmState { PLANNED, CREATING, CREATED, EDITING, DISABLING, DISABLED, SELECTING, DELETING, DELETED, VERIFIED }
 
 @Serializable
-internal data class PhoneOperation(val alarm: PhoneAlarm, val state: AlarmState)
+internal data class PhoneOperation(val alarm: PhoneAlarm, val state: AlarmState, val destination: PhoneAlarm? = null) {
+    init {
+        if (destination != null) {
+            require(destination.specificDate && destination.rings != null && alarm.rings != null && destination.rings > alarm.rings)
+            require(destination == alarm.copy(rings = destination.rings, specificDate = true))
+        }
+    }
+}
 
 @Serializable
 internal data class PhoneAlarmRecord(

@@ -8,6 +8,68 @@ BeforeAll {
 }
 
 Describe 'Converting an A71 recording' {
+    It 'keeps only exact additional labels that the same run has recorded' {
+        $app = 'com.sec.android.app.clockpackage'
+        $card = "<node package=`"$app`" class=`"android.widget.FrameLayout`" resource-id=`"$app`:id/alarm_list_cardView`"><node package=`"$app`" class=`"android.view.ViewGroup`" resource-id=`"$app`:id/alarm_list_item`"><node package=`"$app`" class=`"android.widget.TextView`" resource-id=`"$app`:id/alarm_list_alarm_name`" text=`"K123abcdA`"/></node></node>"
+        $tree = [xml]("<hierarchy>" + $card + $card.Replace('K123abcdA','K123abcdB') + $card.Replace('K123abcdA','K123abcdC') + '</hierarchy>')
+        $null = ConvertTo-Fixture -Tree $tree -Marker K123abcdA -OtherLabels @('K123abcdB') -Allowlist "$PSScriptRoot\..\lib\fixtures\samsung-clock.json" -Out $out
+        $xml = [IO.File]::ReadAllText($out)
+        $xml | Should -Match 'K123abcdB'
+        $xml | Should -Not -Match 'K123abcdC'
+    }
+    It 'preserves only the fixed weekly probe schedule on a marked card' {
+        $app = 'com.sec.android.app.clockpackage'
+        $tree = [xml]@"
+<hierarchy><node package="$app" class="android.widget.FrameLayout" resource-id="$app`:id/alarm_list_cardView">
+ <node package="$app" class="android.view.ViewGroup" resource-id="$app`:id/alarm_list_item" content-desc="K123abcd, 14 , Every Monday, Every Friday, ON, Double tap to edit.">
+  <node package="$app" class="android.widget.TextView" resource-id="$app`:id/alarm_list_alarm_name" text="K123abcd"/>
+ </node>
+</node></hierarchy>
+"@
+        $null = ConvertTo-Fixture -Tree $tree -Marker K123abcd -Allowlist "$PSScriptRoot\..\lib\fixtures\samsung-clock.json" -Out $out
+        [IO.File]::ReadAllText($out) | Should -Match 'Every Monday, Every Friday'
+    }
+    It 'replaces the full date consistently across card, switch and picker' {
+        $counts = [pscustomobject]@{ Kept=0; Replaced=0; Emptied=0 }
+        ConvertTo-FixtureText 'K123abcd, 14 , Tuesday, January 5, 2027, ON, Double tap to edit.' @('{marker}, {spoken}, {ring}, {enabled}, Double tap to edit.') K123abcd $counts |
+            Should -BeExactly 'K123abcd, 8 , Tuesday, January 5, 2055, On, Double tap to edit.'
+        ConvertTo-FixtureText 'Tue, Jan 5, 2027' @('{alert}') K123abcd $counts | Should -BeExactly 'Tue, Jan 5, 2055'
+    }
+    It 'shifts a year-bearing date in the editor without losing the weekday' {
+        $counts = [pscustomobject]@{ Kept=0; Replaced=0; Emptied=0 }
+        ConvertTo-FixtureText 'Tue, Jan 5, 2027' @('{editdate}') '' $counts | Should -BeExactly 'Tue, Jan 5, 2055'
+        ConvertTo-FixtureText 'Tuesday, January 5, 2027' @('{editspoken}') '' $counts | Should -BeExactly 'Tuesday, January 5, 2055'
+    }
+    It 'recognizes relative headings and never writes the actual date to the editor fixture' {
+        $counts = [pscustomobject]@{ Kept=0; Replaced=0; Emptied=0 }
+        ConvertTo-FixtureText "Today$([char]160)Sat, 19 Dec" @('{editdate}') '' $counts | Should -BeExactly 'Mon, 3 Feb'
+        ConvertTo-FixtureText "Tomorrow$([char]160)Sunday, 20 December" @('{editspoken}') '' $counts | Should -BeExactly 'Monday, 3 February'
+    }
+    It 'retains calendar choices with matching stand-in weekdays and never emits invalid descriptions' {
+        $app = 'com.sec.android.app.clockpackage'
+        $sample = "<hierarchy><node package=`"$app`" class=`"android.view.View`" content-desc=`"Saturday, December 19, 2026`"/></hierarchy>"
+        $rulesPath = "$PSScriptRoot\..\lib\fixtures\samsung-clock.json"
+        $null = ConvertTo-Fixture -Tree ([xml]$sample) -Marker K123abcdA -Allowlist $rulesPath -Out $out
+        [IO.File]::ReadAllText($out) | Should -Match 'Saturday, December 19, 2054'
+        { ConvertTo-Fixture -Tree ([xml]$sample.Replace('Saturday','Private')) -Marker K123abcdA -Allowlist $rulesPath -Out $out } | Should -Throw '*fixture rule*'
+    }
+    It 'keeps the editor marker, normalizes picker fields and drops personal alarm sound settings' {
+        $app = 'com.sec.android.app.clockpackage'
+        $tree = [xml]@"
+<hierarchy>
+ <node package="$app" class="android.widget.EditText" resource-id="$app`:id/alarm_name" text="K123abcdA"/>
+ <node package="$app" class="android.widget.EditText" resource-id="$app`:id/numberpicker_input" text="13, hour"/>
+ <node package="$app" class="android.widget.EditText" resource-id="$app`:id/numberpicker_input" text="35, minute"/>
+ <node package="$app" class="android.widget.LinearLayout" resource-id="$app`:id/alarm_sound_box"><node text="Private tone"/></node>
+</hierarchy>
+"@
+        $null = ConvertTo-Fixture -Tree $tree -Marker K123abcdA -Allowlist "$PSScriptRoot\..\lib\fixtures\samsung-clock.json" -Out $out
+        $fixture = [IO.File]::ReadAllText($out)
+        $fixture | Should -Not -Match '13, hour|35, minute|Private tone'
+        $fixture | Should -Match '08, hour'
+        $fixture | Should -Match '00, minute'
+        $fixture | Should -Match 'K123abcdA'
+    }
     BeforeEach {
         $raw = Join-Path $TestDrive 'screen.xml'
         $out = Join-Path $TestDrive "$([guid]::NewGuid()).xml"
@@ -116,6 +178,9 @@ Describe 'Converting an A71 recording' {
         $fixture | Should -Not -Match 'private|13:00|4 February'
         $fixture | Should -Match 'K123abcdA'
         ([xml]$fixture).hierarchy.node[1].Attributes.Count | Should -Be 1
+        $today = [xml]$tree.OuterXml.Replace('Tomorrow, 4 February','Today, 4 February')
+        $null = ConvertTo-Fixture -Tree $today -Marker K123abcdA -Allowlist "$PSScriptRoot\..\lib\fixtures\samsung-clock.json" -Out $out
+        [IO.File]::ReadAllText($out) | Should -Match 'Today, 3 February'
     }
 
     It 'normalizes the recorded uppercase switch and the check box suffix without copying the ring date' {

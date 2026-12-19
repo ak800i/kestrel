@@ -90,17 +90,11 @@ function Get-ClockTextKind([string]$Value) {
 
 # One line per kind of node: package, class, id, the parent's id and the kinds of its text and description, each kind
 # once, in the order of the tree. The fixture's allowlist (scripts\lib\Fixture.ps1) is written from these lines.
-function Test-ClockReviewCard($Card, [string]$Marker) {
-    if ($Marker -cnotmatch '\AK[0-9a-f]{7}[A-Za-z0-9_-]{0,12}\z') { return $false }
-    $app = $ClockCardId.Split(':')[0]
-    $Card.GetAttribute('package') -ceq $app -and $Card.SelectNodes(".//node[@package='$app' and @text='$Marker']").Count -eq 1
-}
-
 function Get-ClockSkeleton([xml]$Tree, [string]$Marker) {
     $seen = [Collections.Generic.HashSet[string]]::new()
     foreach ($node in $Tree.SelectNodes('//node')) {
         $card = $node.SelectSingleNode("ancestor::node[@resource-id='$ClockCardId'][1]")
-        if ($card -and -not (Test-ClockReviewCard $card $Marker)) { continue }
+        if ($card -and -not (Test-RecordedAlarm $card $Marker -Review)) { continue }
         $parent = if ($node.ParentNode -is [Xml.XmlElement]) { $node.ParentNode.GetAttribute('resource-id') } else { '' }
         # A weekly card shows a dot only for the days on which it rings, so every day's dot has one name here.
         $id = $node.GetAttribute('resource-id') -replace ':id/dot_(?:sun|mon|tues|wednes|thurs|fri|satur)day$', ':id/dot_{day}'
@@ -112,15 +106,41 @@ function Get-ClockSkeleton([xml]$Tree, [string]$Marker) {
 
 }
 
-function Save-ClockFixture([xml]$Tree, [string]$Marker, [string]$Name, [string]$Folder) {
-    if ($Name -cnotin 'on', 'off', 'selected') { throw 'Unknown alarm recording step.' }
-    $marked = @($Tree.SelectNodes("//node[@resource-id='$ClockCardId']") | Where-Object { Test-ClockReviewCard $_ $Marker })
-    if ($marked.Count -ne 1) { return }
+function Save-ClockFixture([xml]$Tree, [string]$Marker, [string]$Name, [string]$Folder, [string]$RingDay, [string[]]$OtherLabels = @()) {
+    if ($Name -cnotin 'on', 'off', 'selected', 'launched', 'editor', 'picker', 'picker-next', 'picker-chosen', 'dated-editor', 'dated', 'discard') { throw 'Unknown alarm recording step.' }
+    if ($Marker -cnotmatch '\AK[0-9a-f]{7}[A-Za-z0-9_-]{0,17}\z') { return }
+    $marked = @($Tree.SelectNodes("//node[@resource-id='$ClockCardId']") | Where-Object { Test-RecordedAlarm $_ $Marker -Review })
+    if ($Name -like 'picker*' -or $Name -eq 'discard') {
+        if ($Tree.SelectNodes("//node[@resource-id='$ClockCardId']").Count) { return }
+    } elseif ($Name -in 'editor','dated-editor') {
+        $app = $ClockCardId.Split(':')[0]
+        if ($Tree.SelectNodes("//node[@package='$app' and @text='$Marker']").Count -ne 1 -or $Tree.SelectNodes("//node[@resource-id='$ClockCardId']").Count) { return }
+    } elseif ($marked.Count -ne 1) {
+        $other = @($Tree.SelectNodes("//node[@resource-id='$ClockCardId']") | Where-Object {
+            $candidate = $_
+            @($OtherLabels | Where-Object { Test-RecordedAlarm $candidate $_ }).Count -eq 1
+        })
+        if (-not $other.Count) { return }
+    }
+    if ($Name -in 'on','off','launched') {
+        $list = Get-ClockListNode $Tree ($ClockCardId.Split(':')[0])
+        if ($list -and $list.GetAttribute('scrollable') -ceq 'true') {
+            $box = Get-ClockBounds $list
+            foreach ($candidate in $Tree.SelectNodes("//node[@resource-id='$ClockCardId']")) {
+                if (-not (@($Marker) + $OtherLabels | Where-Object { Test-RecordedAlarm $candidate $_ })) { continue }
+                $row = Get-ClockBounds $candidate
+                if ($row[1] -eq $box[1]) { $Name += '-top'; break }
+                if ($row[3] -eq $box[3]) { $Name += '-bottom'; break }
+            }
+        }
+    }
     $null = [IO.Directory]::CreateDirectory($Folder)
     [IO.File]::WriteAllLines((Join-Path $Folder "$Name.kinds"), [string[]]@(Get-ClockSkeleton $Tree $Marker))
+    $review = ''
     try {
-        $null = ConvertTo-Fixture -Tree $Tree -Marker $Marker -Allowlist "$PSScriptRoot\fixtures\samsung-clock.json" -Out (Join-Path $Folder "$Name.xml")
+        $null = ConvertTo-Fixture -Tree $Tree -Marker $Marker -OtherLabels $OtherLabels -RingDay $RingDay -Allowlist "$PSScriptRoot\fixtures\samsung-clock.json" -Out (Join-Path $Folder "$Name.xml") -Review ([ref]$review)
     } catch {
         if ($_.Exception.Message -ne 'The recording does not match a fixture rule.') { throw }
+        [IO.File]::AppendAllText((Join-Path $Folder "$Name.kinds"), "Rejected: $review`n")
     }
 }

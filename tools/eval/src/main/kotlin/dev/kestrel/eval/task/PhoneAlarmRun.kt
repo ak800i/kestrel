@@ -6,7 +6,7 @@ internal interface PhoneAlarmUi {
     fun now(): LocalDateTime
     fun read(): List<PhoneAlarm>?
     fun inFront(): Boolean
-    fun create(alarm: PhoneAlarm, skipUi: Boolean, sentLabel: String)
+    fun create(alarm: PhoneAlarm, skipUi: Boolean)
     fun disable(alarm: PhoneAlarm)
     fun select(alarm: PhoneAlarm)
     fun selected(): List<PhoneAlarm>?
@@ -14,10 +14,44 @@ internal interface PhoneAlarmUi {
 }
 
 internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clock: PhoneAlarmUi) {
-    fun create(alarm: PhoneAlarm, skipUi: Boolean, sentLabel: String = alarm.label) {
+    fun probe(alarm: PhoneAlarm, skipUi: Boolean): Boolean {
         val record = store.read()
-        require(alarm.on && !alarm.specificDate && sentLabel.matches(Regex("${record.marker}[A-Za-z0-9_-]{0,17}")))
-        require(sentLabel.take(20) == alarm.label)
+        val before = owned(record, inventory())
+        val original = before.keys.single { it.label == alarm.label && it.time == alarm.time }
+        check(before.getValue(original).on.not() && alarm.on && !alarm.specificDate)
+        val intended = if (original == alarm) record else record.copy(operations = record.operations + PhoneOperation(alarm, AlarmState.PLANNED))
+        val sending = intended.transition(alarm, AlarmState.CREATING)
+        val day = PhoneAlarms.firstRing(alarm.time, clock.now())
+        check((alarm.days.isNotEmpty() || alarm.rings == day) && clock.inFront())
+        clock.create(alarm, skipUi)
+        val after = owned(sending, inventory())
+        val taken = after == before + (original to original.copy(on = true))
+        check(taken || original != alarm && after == before + (alarm to alarm)) { "Unrecognized probe result." }
+        if (taken) {
+            store.write(record.copy(operations = record.operations.map { if (it.alarm == original) it.copy(state = AlarmState.CREATED) else it }))
+        } else {
+            sending.transition(alarm, AlarmState.CREATED)
+        }
+        return taken
+    }
+
+    fun move(alarm: PhoneAlarm, dated: PhoneAlarm, edit: () -> Unit) {
+        val record = store.read()
+        val before = owned(record, inventory())
+        check(before[alarm] == alarm && clock.inFront())
+        val editing = record.copy(operations = record.operations.map {
+            if (it.alarm == alarm) PhoneOperation(alarm, AlarmState.EDITING, dated) else it
+        })
+        store.write(editing)
+        edit()
+        check(owned(editing, inventory()) == before + (alarm to dated)) { "Unverified date move." }
+        store.write(record.copy(operations = record.operations.map {
+            if (it.alarm == alarm) PhoneOperation(dated, AlarmState.CREATED) else it
+        }))
+    }
+    fun create(alarm: PhoneAlarm, skipUi: Boolean, interrupt: Boolean = false) {
+        val record = store.read()
+        require(alarm.on && !alarm.specificDate && alarm.label.matches(Regex("${record.marker}[A-Za-z0-9_-]{0,17}")))
         require(record.operations.none { it.alarm == alarm })
         val before = inventory()
         check(owned(record, before).size == record.operations.size)
@@ -27,11 +61,23 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
         val creating = planned.transition(alarm, AlarmState.CREATING)
         val day = PhoneAlarms.firstRing(alarm.time, clock.now())
         require(alarm.days.isNotEmpty() || alarm.rings == day)
-        clock.create(alarm, skipUi, sentLabel)
+        clock.create(alarm, skipUi)
+        if (interrupt) return
         val after = inventory()
         check(after.size == before.size + 1 && after.count { it == alarm } == 1)
         check(owned(creating, after).size == creating.operations.size)
         creating.transition(alarm, AlarmState.CREATED)
+    }
+
+    fun inspectEditor(alarm: PhoneAlarm, inspect: () -> Unit) {
+        val record = store.read()
+        val before = owned(record, inventory())
+        check(before[alarm] == alarm)
+        val editing = record.transition(alarm, AlarmState.EDITING)
+        check(clock.inFront())
+        inspect()
+        check(owned(editing, inventory()) == before) { "Editor changed the alarm." }
+        editing.transition(alarm, AlarmState.CREATED)
     }
 
     fun disable(alarm: PhoneAlarm) {
@@ -78,7 +124,9 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
         }
         val verified = mutableMapOf<PhoneAlarm, PhoneAlarm>()
         for (card in test) {
-            val operation = checkNotNull(record.operations.singleOrNull { it.alarm.copy(on = card.on) == card }) {
+            val operation = checkNotNull(record.operations.singleOrNull {
+                it.alarm.copy(on = card.on) == card || it.destination?.copy(on = card.on) == card
+            }) {
                 "No unique recorded operation for an additional alarm."
             }
             check(operation.state !in setOf(AlarmState.PLANNED, AlarmState.DELETED, AlarmState.VERIFIED))

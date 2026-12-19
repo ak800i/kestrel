@@ -16,6 +16,8 @@ param(
     [switch]$NoTree,
     [string]$Allowlist,
     [string]$Marker,
+    [string]$Related,
+    [ValidateSet('today', 'tomorrow')][string]$RingDay,
     [string]$Out
 )
 $ErrorActionPreference = 'Stop'
@@ -37,7 +39,8 @@ if ($PSCmdlet.ParameterSetName -in 'Clock','Evaluation') {
     if ($PSCmdlet.ParameterSetName -eq 'Evaluation') {
         if ($Marker) {
             . "$PSScriptRoot\lib\ClockScreens.ps1"
-            Save-ClockFixture $tree $Marker $Name (Join-Path $PSScriptRoot "..\build\clock-recordings\$Marker")
+            $others = @($Related -split ',' | Where-Object { $_ -and $_ -cne $Marker })
+            Save-ClockFixture $tree $Marker $Name (Join-Path $PSScriptRoot "..\build\clock-recordings\$Marker") $RingDay $others
         }
         $bytes = [Text.Encoding]::UTF8.GetBytes($tree.OuterXml)
         [Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)

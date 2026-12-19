@@ -36,6 +36,23 @@ class OwnerPhoneGuardTest {
 
     private val session = Session(fake.environment, phone.serial)
 
+    @Test fun onlyNamedProbeCasesCanEnterTheAlarmHarness() {
+        val args = listOf("clock-alarms", "probe", "--run", "unit", "--device", phone.serial, "--label", "same", "--time", "15:00", "--case")
+        for (scenario in listOf("same", "distinct", "weekly", "weekly-same", "dated", "discard", "interrupted", "edges")) {
+            val parsed = Arguments.parse(args + scenario) as Command.ClockAlarms
+            assertEquals(scenario, (parsed.action as AlarmAction.Probe).scenario)
+        }
+        assertThrows(UsageError::class.java) { Arguments.parse(args + "unknown") }
+    }
+
+    @Test fun theEditorProbeRequiresTheGuardedPhoneAndAFreshRecord() {
+        phone.on("^dumpsys activity activities$") { "mKeyguardShowing=true" }
+        val args = arrayOf("clock-alarms", "probe", "--run", "unit", "--device", phone.serial, "--label", "distinct", "--time", "15:00")
+        assertEquals(Cli.EXIT_REFUSED, fake.cli(*args, "--case", "editor"))
+        assertTrue(fake.output.contains("locked"))
+        assertTrue(phone.commands.none { it.startsWith("input ") || it.startsWith("am ") })
+    }
+
     @Test fun theProbeDisablesItsOwnCardThenVerifiesSelectionAndRemoval() {
         val app = ClockApp.SAMSUNG
         val root = Path.of("").toAbsolutePath().parent.parent

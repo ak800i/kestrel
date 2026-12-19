@@ -30,6 +30,29 @@ BeforeAll {
 }
 
 Describe 'Samsung Clock''s recordings' {
+    It 'keeps a clipped edge fixture apart from the full window' {
+        $tree = [xml]((New-ClockTree -Cards @(@('07:30','K123abcdA'), @('12:15','PrivateExample'))).OuterXml.Replace(':id/alarm_item"', ':id/alarm_list_cardView"'))
+        $tree.SelectSingleNode("//node[@resource-id='$ClockCardId']").SetAttribute('bounds','[0,300][1080,360]')
+        Save-ClockFixture $tree K123abcdA on $TestDrive
+        Test-Path (Join-Path $TestDrive 'on-top.kinds') | Should -BeTrue
+    }
+    It 'reviews the full 25-character probe only when the complete label agrees' {
+        $sent = 'K123abcd12345678901234567'
+        $tree = [xml]((New-ClockTree -Cards @(@('07:30',$sent), @('12:15','PrivateExample'))).OuterXml.Replace(':id/alarm_item"', ':id/alarm_list_cardView"'))
+        $card = $tree.SelectSingleNode("//node[@resource-id='$ClockCardId']")
+        Test-RecordedAlarm $card $sent | Should -BeTrue
+        Test-RecordedAlarm $card ($sent.Substring(0,20)) | Should -BeFalse
+        Test-RecordedAlarm $card $sent -Review | Should -BeTrue
+    }
+    It 'reviews only an editor that visibly names this run and keeps no unknown value' {
+        $tree = [xml]"<hierarchy><node package=`"$package`" resource-id=`"$package`:id/name`" text=`"K123abcdA`"/><node package=`"$package`" text=`"Synthetic private`"/></hierarchy>"
+        Save-ClockFixture $tree K123abcdB editor $TestDrive
+        Test-Path (Join-Path $TestDrive 'editor.kinds') | Should -BeFalse
+        Save-ClockFixture $tree K123abcdA editor $TestDrive
+        $kinds = [IO.File]::ReadAllText((Join-Path $TestDrive 'editor.kinds'))
+        $kinds | Should -Match ':id/name'
+        $kinds | Should -Not -Match 'Synthetic private|K123abcdA'
+    }
     It 'includes the marked card layout in the allowlist review but never another card or its label' {
         $tree = [xml]((New-ClockTree -Cards @(@('07:30','K123abcdA'), @('12:15','PrivateExample'))).OuterXml.Replace(':id/alarm_item"', ':id/alarm_list_cardView"'))
         $other = $tree.SelectSingleNode('//node[@text="PrivateExample"]')
@@ -39,13 +62,13 @@ Describe 'Samsung Clock''s recordings' {
         ($lines -join "`n") | Should -Not -Match 'only_on_other_card|K123abcdA|PrivateExample|12:15'
     }
     It 'saves only a review of kinds for an unknown layout with a verified marker' {
-        $tree = [xml]((New-ClockTree -Cards @(@('07:30','K123abcdA'), @('12:15','PrivateExample'))).OuterXml.Replace(':id/alarm_item"', ':id/alarm_list_cardView"'))
+        $tree = [xml]((New-ClockTree -Top 350 -Cards @(@('07:30','K123abcdA'), @('12:15','PrivateExample'))).OuterXml.Replace(':id/alarm_item"', ':id/alarm_list_cardView"'))
         Save-ClockFixture $tree K123abcdA on $TestDrive
         Test-Path (Join-Path $TestDrive 'on.xml') | Should -BeFalse
         [IO.File]::ReadAllText((Join-Path $TestDrive 'on.kinds')) | Should -Not -Match '07:30|12:15|PrivateExample'
     }
     It 'identifies a new label control for review from the exact probe text without revealing any other card' {
-        $tree = [xml]((New-ClockTree -Cards @(@('07:30','K123abcdA'), @('12:15','PrivateExample'))).OuterXml.Replace(':id/alarm_item"', ':id/alarm_list_cardView"'))
+        $tree = [xml]((New-ClockTree -Top 350 -Cards @(@('07:30','K123abcdA'), @('12:15','PrivateExample'))).OuterXml.Replace(':id/alarm_item"', ':id/alarm_list_cardView"'))
         $tree.SelectSingleNode('//node[@text="K123abcdA"]').SetAttribute('resource-id', "$package`:id/new_name_control")
         Save-ClockFixture $tree K123abcdA off $TestDrive
         $lines = [IO.File]::ReadAllText((Join-Path $TestDrive 'off.kinds'))

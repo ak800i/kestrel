@@ -6,6 +6,8 @@ import java.time.LocalTime
 import java.util.UUID
 
 internal object PhoneAlarms {
+    fun longProbeLabel(marker: String) = marker + "12345678901234567"
+
     private const val LIMIT = 50
 
     fun firstRing(time: LocalTime, now: LocalDateTime): LocalDate {

@@ -12,7 +12,7 @@ BeforeAll {
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../samsung-clock-record.ps1'), [ref]$tokens, [ref]$errors)
-    $helpers = @('Get-FrontPackage', 'Test-ClockInFront', 'Wait-ClockInFront', 'Save-ClockScreen', 'Read-ClockWindow', 'Invoke-ClockScroll', 'Invoke-ClockReadRecording', 'Write-ClockOutput', 'Invoke-ClockAwake', 'Complete-ClockProbe')
+    $helpers = @('Get-FrontPackage', 'Test-ClockInFront', 'Wait-ClockInFront', 'Save-ClockScreen', 'Read-ClockWindow', 'Invoke-ClockScroll', 'Invoke-ClockReadRecording', 'Write-ClockOutput', 'Invoke-ClockAwake', 'Complete-ClockProbe', 'Invoke-ClockProbe')
     foreach ($function in $tree.FindAll({ param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -in $helpers }, $true)) {
         . ([scriptblock]::Create($function.Extent.Text))
     }
@@ -28,7 +28,7 @@ BeforeAll {
             'select' { "<node text=`"`" resource-id=`"$p`:id/check`" class=`"android.widget.CheckBox`" package=`"$p`" content-desc=`"`" checked=`"$(([string]$script:selected).ToLower())`" scrollable=`"false`" bounds=`"[0,300][100,400]`"/><node text=`"`" resource-id=`"$p`:id/switch`" class=`"android.widget.Switch`" package=`"$p`" content-desc=`"`" checked=`"true`" scrollable=`"false`" bounds=`"[900,300][1080,400]`"/>" }
             default {
                 "<node text=`"`" resource-id=`"`" class=`"android.widget.ImageButton`" package=`"$p`" content-desc=`"More options`" checked=`"false`" scrollable=`"false`" bounds=`"[960,100][1080,200]`"/>" +
-                "<node text=`"`" resource-id=`"$p`:id/list`" class=`"androidx.recyclerview.widget.RecyclerView`" package=`"$p`" content-desc=`"`" checked=`"false`" scrollable=`"true`" bounds=`"[0,300][1080,2100]`">" +
+                "<node text=`"`" resource-id=`"$p`:id/alarm_list`" class=`"androidx.recyclerview.widget.RecyclerView`" package=`"$p`" content-desc=`"`" checked=`"false`" scrollable=`"true`" bounds=`"[0,300][1080,2100]`">" +
                 "<node text=`"window $($script:position)`" resource-id=`"$p`:id/alarm_name`" class=`"android.widget.TextView`" package=`"$p`" content-desc=`"`" checked=`"false`" scrollable=`"false`" bounds=`"[0,300][1080,600]`"/></node>"
             }
         }
@@ -66,7 +66,7 @@ Describe 'Samsung Clock''s read-only recordings' {
     It 'saves the list down to its end and back up to its top, and finds its top as it was' {
         Invoke-ClockReadRecording
 
-        $script:screens | Should -Be @('show-alarms-top', 'show-alarms-down-01', 'show-alarms-down-02', 'show-alarms-down-03', 'show-alarms-up-01', 'show-alarms-up-02', 'show-alarms-up-03', 'launcher')
+        $script:screens | Should -Be @('show-alarms-open', 'show-alarms-start-01', 'show-alarms-down-01', 'show-alarms-down-02', 'show-alarms-down-03', 'show-alarms-up-01', 'show-alarms-up-02', 'show-alarms-up-03', 'launcher')
         $script:problems | Should -BeNullOrEmpty
         $script:commands | Should -Contain 'am start -W -a android.intent.action.SHOW_ALARMS'
         $script:commands | Should -Contain 'am start -W -n com.sec.android.app.clockpackage/.ClockPackage'
@@ -97,6 +97,19 @@ Describe 'Samsung Clock''s read-only recordings' {
         Get-FrontPackage @('  mCurrentFocus=Window{f0b163b u0 NotificationShade}') | Should -Be 'NotificationShade'
         Get-FrontPackage @('  mCurrentFocus=Window{1a2b u0 com.sec.android.app.clockpackage/com.sec.android.app.clockpackage.alarm.activity.AlarmWidgetListActivity}') | Should -Be 'com.sec.android.app.clockpackage'
         Get-FrontPackage @('  mFocusedApp=ActivityRecord{cd6 u0 x/.Y} t1}') | Should -BeNullOrEmpty
+    }
+
+    It 'never swipes a picker that remains in front after SHOW_ALARMS' {
+        Mock Read-ClockWindow { [xml]((Get-FakeTree).Replace(':id/alarm_list', ':id/sesl_date_picker_calendar')) }
+        { Invoke-ClockReadRecording } | Should -Throw '*No swipe*'
+        @($script:commands | Where-Object { $_ -like 'input *' }) | Should -BeNullOrEmpty
+    }
+
+    It 'establishes the top before the initial hash even when Clock opens lower down' {
+        $script:position = 1
+        Invoke-ClockReadRecording
+        $script:problems | Should -BeNullOrEmpty
+        $script:screens | Should -Contain 'show-alarms-start-02'
     }
 
     It 'does not write a raw screen to disk' {
@@ -149,5 +162,35 @@ Describe 'Samsung Clock''s read-only recordings' {
         $Evaluate = { $script:commands.Add($args -join ' '); 0 }
         Write-ClockOutput
         $script:commands | Should -Be @("clock-alarms recover --device $Serial --run $Run", "clock-alarms count --device $Serial")
+    }
+    It 'requests an editor on only the reserved alarm, and verifies a clean restore' {
+        $Output = 'bootstrap'
+        $Run = 'unit-test'
+        $Time = '15:00'
+        $Case = 'editor'
+        $SkipUi = $false
+        $HasRecord = { $false }
+        $Evaluate = { $script:commands.Add($args -join ' '); 0 }
+        Write-ClockOutput
+        $script:commands[1] | Should -BeExactly "clock-alarms probe --device $Serial --run $Run --time $Time --label distinct --case editor"
+        $script:commands[-1] | Should -BeExactly "clock-alarms count --device $Serial"
+    }
+    It 'runs each probe both ways with its own reservation and stops at the first failure' {
+        $Output = 'probes'
+        $Run = 'unit'
+        $Time = '14:00'
+        $Case = 'same,long25,weekly'
+        $HasRecord = { $false }
+        $Evaluate = {
+            $script:commands.Add($args -join ' ')
+            if ($args -contains 'long25') { return 2 }
+            0
+        }
+        { Write-ClockOutput } | Should -Throw '*did not pass*'
+        $script:commands | Where-Object {$_ -like '* probe *'} | Should -Be @(
+            "clock-alarms probe --device $Serial --run unit-same-0 --time 14:00 --label same --case same"
+            "clock-alarms probe --device $Serial --run unit-same-1 --time 14:00 --label same --case same --skip-ui"
+            "clock-alarms probe --device $Serial --run unit-long25-0 --time 14:00 --label long25"
+        )
     }
 }
