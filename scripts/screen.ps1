@@ -11,6 +11,7 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = 'Save')][string]$Folder,
     [Parameter(Mandatory = $true, ParameterSetName = 'Structure')][switch]$Structure,
     [Parameter(Mandatory = $true, ParameterSetName = 'Clock')][ref]$ClockWindow,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Evaluation')][int]$ClockReader,
     [string]$Name = 'screen',
     [switch]$NoTree,
     [string]$Allowlist,
@@ -26,13 +27,17 @@ Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial -Needs clean
 Assert-CleanAvd -Serial $Serial
 if ($Structure) { return Get-DeviceStructure -Serial $Serial }
-if ($PSCmdlet.ParameterSetName -eq 'Clock') {
+if ($PSCmdlet.ParameterSetName -in 'Clock','Evaluation') {
+    if ($PSCmdlet.ParameterSetName -eq 'Evaluation') { Assert-ClockReader $ClockReader }
     if (-not $KestrelTestDevices[$Serial].A71 -or -not (Test-WatchedRun)) { throw 'Clock windows require a watched A71 run.' }
     try { $tree = [xml](Read-DeviceTree $Serial) } catch { throw 'Cannot read the clock window.' }
     if ($tree.DocumentElement.SelectSingleNode('node').GetAttribute('package') -cne 'com.sec.android.app.clockpackage') {
         throw 'Samsung Clock is not the current screen.'
     }
-    $ClockWindow.Value = $tree
+    if ($PSCmdlet.ParameterSetName -eq 'Evaluation') {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($tree.OuterXml)
+        [Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)
+    } else { $ClockWindow.Value = $tree }
     return
 }
 if ($KestrelTestDevices[$Serial].A71) {

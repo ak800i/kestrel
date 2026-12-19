@@ -71,6 +71,12 @@ Describe 'Save-DeviceScreen' {
         @((Get-FakeDevice).calls) | Should -Be @('exec-out uiautomator dump /dev/tty')
     }
 
+    It 'refuses a clock pipe not owned by the evaluation before reading a screen' {
+        Set-FakeDevice -Avd '' -Model 'SM-A715F'
+        { Assert-ClockReader -Reader $PID } | Should -Throw '*evaluation*'
+        @((Get-FakeDevice).calls) | Should -BeNullOrEmpty
+    }
+
     It 'refuses the A71 model on a different serial, before it reads anything' {
         Set-FakeDevice -Avd '' -Model 'SM-A715F'
 

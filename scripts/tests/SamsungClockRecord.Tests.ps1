@@ -12,7 +12,7 @@ BeforeAll {
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../samsung-clock-record.ps1'), [ref]$tokens, [ref]$errors)
-    $helpers = @('Get-FrontPackage', 'Test-ClockInFront', 'Wait-ClockInFront', 'Save-ClockScreen', 'Read-ClockWindow', 'Invoke-ClockScroll', 'Invoke-ClockReadRecording')
+    $helpers = @('Get-FrontPackage', 'Test-ClockInFront', 'Wait-ClockInFront', 'Save-ClockScreen', 'Read-ClockWindow', 'Invoke-ClockScroll', 'Invoke-ClockReadRecording', 'Write-ClockOutput')
     foreach ($function in $tree.FindAll({ param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -in $helpers }, $true)) {
         . ([scriptblock]::Create($function.Extent.Text))
     }
@@ -102,5 +102,13 @@ Describe 'Samsung Clock''s read-only recordings' {
     It 'does not write a raw screen to disk' {
         Invoke-ClockReadRecording
         Should -Invoke Save-DeviceScreen -Times 0 -Exactly
+    }
+
+    It 'refuses to continue after the evaluation could not verify the inventory' {
+        $Output = 'inventory'
+        $Out = $TestDrive
+        $Evaluate = { $script:commands.Add($args -join ' '); 2 }
+        { Write-ClockOutput } | Should -Throw '*incomplete*'
+        $script:commands | Should -Contain "clock-alarms count --device $Serial"
     }
 }

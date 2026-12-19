@@ -1,0 +1,90 @@
+package dev.kestrel.eval.task
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.UUID
+
+class PhoneAlarmRecordTest {
+    private val root = Path.of("").toAbsolutePath().parent.parent
+    private val run = "unit-${UUID.randomUUID()}"
+    private val path = root.resolve("eval/local/recovery/$run.json")
+    private val owner = PhoneAlarm(LocalTime.of(14, 17), "synthetic-private", rings = LocalDate.of(2031, 2, 3), on = true)
+    private val now = LocalDate.of(2031, 2, 3).atStartOfDay()
+    private val record = PhoneAlarmRecord(run, listOf(owner), "K123abcd", listOf(LocalTime.NOON), emptyList(), now.toString())
+    private val store = PhoneAlarmStore(root, run)
+
+    @Test fun onlyTheCurrentUserCanReadTheRecordBeforeAndAfterReplacement() = withRecord {
+        repeat(2) {
+            val acl = Files.getFileAttributeView(path, AclFileAttributeView::class.java)
+            if (acl == null) {
+                assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(path))
+            } else {
+                val entry = acl.acl.single()
+                assertEquals(AclEntryType.ALLOW, entry.type())
+                assertEquals(path.fileSystem.userPrincipalLookupService.lookupPrincipalByName(System.getProperty("user.name")), entry.principal())
+            }
+            assertEquals(record, store.read())
+            store.write(record)
+        }
+    }
+
+    @Test fun changedInventoryKeepsEvidenceAndOnlyAVerifiedRestoreDeletesIt() = withRecord {
+        assertThrows(IllegalStateException::class.java) { store.finish(listOf(owner.copy(on = false)), now) }
+        assertTrue(Files.exists(path))
+        store.finish(listOf(owner), now)
+        assertTrue(Files.notExists(path))
+    }
+
+    @Test fun noValueReachesOutputEvenWhenReadingACorruptRecord() {
+        val bytes = ByteArrayOutputStream()
+        val stdout = System.out
+        val stderr = System.err
+        try {
+            System.setOut(PrintStream(bytes))
+            System.setErr(System.out)
+            withRecord {
+                println(store.read())
+                println(owner)
+                Files.writeString(path, Files.readString(path).dropLast(1))
+                val error = assertThrows(IllegalStateException::class.java) { store.read() }
+                error.printStackTrace()
+            }
+        } finally {
+            System.setOut(stdout)
+            System.setErr(stderr)
+        }
+        for (value in listOf(owner.label, owner.time.toString(), owner.rings.toString(), record.marker)) {
+            assertFalse(bytes.toString().contains(value))
+        }
+    }
+
+    @Test fun aMissingRecordNeverStartsRecovery() {
+        assertThrows(IllegalStateException::class.java) { store.read() }
+        assertTrue(Files.notExists(path))
+    }
+
+    @Test fun aRunIdCannotLeaveTheRecoveryDirectory() {
+        assertThrows(IllegalArgumentException::class.java) { PhoneAlarmStore(root, "../other") }
+    }
+
+    private fun withRecord(test: () -> Unit) {
+        try {
+            store.create(record)
+            test()
+        } finally {
+            Files.deleteIfExists(path)
+        }
+    }
+}

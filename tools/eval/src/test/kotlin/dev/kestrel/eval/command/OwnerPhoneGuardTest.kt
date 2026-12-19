@@ -28,6 +28,22 @@ class OwnerPhoneGuardTest {
 
     private val session = Session(fake.environment, phone.serial)
 
+    @Test fun aLockedPhoneStopsTheInventoryBeforeLaunchingClock() {
+        phone.on("^dumpsys activity activities$") { "mKeyguardShowing=true" }
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("clock-alarms", "count", "--device", phone.serial))
+        assertTrue(fake.output.contains("locked"))
+        assertTrue(phone.commands.none { it.startsWith("am ") || it.startsWith("input ") })
+    }
+
+    @Test fun anotherForegroundAppStopsBeforeAnyScreenAction() {
+        phone.on("^dumpsys activity activities$") { "mKeyguardShowing=false" }
+        phone.on("^am start .*SHOW_ALARMS.*") { "Status: ok" }
+        phone.on("^dumpsys window displays$") { "mCurrentFocus=Window{123 u0 other.app/.Main}" }
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("clock-alarms", "count", "--device", phone.serial))
+        assertTrue(fake.output.contains("incomplete"))
+        assertTrue(phone.commands.none { it.startsWith("input ") || "force-stop" in it || "pm clear" in it })
+    }
+
     @Test
     fun nonLiveReadsBeforeAndAfterRestoresEvenWithAnAbsentCredential() {
         provider = provider.replace("present", "missing")

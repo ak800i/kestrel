@@ -10,6 +10,14 @@
 # The longest that one read of the screen may take.
 $DeviceScreenSeconds = 30
 
+function Assert-ClockReader([int]$Reader) {
+    $parent = (Get-Process -Id $PID).Parent
+    if (-not $parent -or $parent.Id -ne $Reader -or $parent.ProcessName -ne 'java' -or
+        -not [Console]::IsOutputRedirected -or -not (Test-WatchedRun)) {
+        throw 'Only a watched evaluation can receive a private clock window.'
+    }
+}
+
 # Runs a program, such as adb, and writes its standard output, byte for byte, into the file $Path, which it replaces;
 # waits at most $TimeoutSeconds for it to end, and stops it after that. PowerShell's pipes and its '>' take a native
 # program's output as text, which changes a PNG's bytes, so this reads the output's stream itself. Returns an object:

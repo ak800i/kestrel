@@ -87,6 +87,8 @@ sealed interface Command {
 
     data class EgressSetup(val device: String) : Command
 
+    data class ClockAlarms(val device: String) : Command
+
     /** The "Ask Kestrel?" offer's counts by week on kestrel-api37 (spec 22.7.4; plan 8I, Task 6), from [since] on, or all when null. */
     data class Offers(val device: String, val since: Instant? = null) : Command
 
@@ -138,6 +140,7 @@ object Arguments {
         "poison" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
         "learning" to setOf("--device"),
         "egress-setup" to setOf("--device"),
+        "clock-alarms" to setOf("--device"),
         "offers" to setOf("--device", "--since"),
         "results" to setOf("--series", "--offers", "--accept-builds", "--into", "--from"),
         "list" to setOf("--device"),
@@ -150,6 +153,7 @@ object Arguments {
         val lists = mutableMapOf<String, MutableList<String>>()
         val folders = mutableListOf<String>()
         var at = 1
+        if (name == "clock-alarms" && args.getOrNull(at++) != "count") throw UsageError("Expected clock-alarms count.")
         if (name in SERIES) while (at < args.size && !args[at].startsWith("--")) folders.add(args[at++])
         while (at < args.size) {
             val option = args[at++]
@@ -231,6 +235,7 @@ object Arguments {
             }
             "learning" -> Command.Learning(device())
             "egress-setup" -> Command.EgressSetup(device())
+            "clock-alarms" -> Command.ClockAlarms(device())
             "offers" -> Command.Offers(device(), options["--since"]?.let(::instant))
             "results" -> results(options, lists["--series"].orEmpty(), lists["--into"].orEmpty())
             else -> Command.ListTasks(options["--device"])

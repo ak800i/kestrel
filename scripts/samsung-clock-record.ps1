@@ -8,7 +8,7 @@
 # Example: scripts\samsung-clock-record.ps1 -Serial R58N66RVD7Z -Output skeleton
 param(
     [Parameter(Mandatory = $true)][string]$Serial,
-    [ValidateSet('skeleton', 'fixtures')][string]$Output = 'skeleton',
+    [ValidateSet('skeleton', 'fixtures', 'inventory')][string]$Output = 'skeleton',
     [string]$Out,
     [ValidateRange(2, 20)][int]$MaxWindows = 12,
     [Nullable[int]]$WatchIntervalMinutes,
@@ -99,6 +99,10 @@ function Invoke-ClockReadRecording {
 }
 # The skeleton of every screen, each kind of node once, or the scrubbed fixtures with their counts.
 function Write-ClockOutput {
+    if ($Output -eq 'inventory') {
+        if ((& $Evaluate clock-alarms count --device $Serial) -ne 0) { throw 'The alarm inventory is incomplete.' }
+        return
+    }
     if ($Output -eq 'skeleton') {
         $lines = [Collections.Generic.List[string]]::new()
         foreach ($name in $script:screens) {
@@ -119,6 +123,10 @@ function Write-ClockOutput {
 
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 $ClockPackage = 'com.sec.android.app.clockpackage'
+$Evaluate = {
+    & "$PSScriptRoot\eval.ps1" @args | Out-Host
+    $LASTEXITCODE
+}
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial
 if (-not $KestrelTestDevices[$Serial].A71) { throw 'Samsung Clock''s recordings run only on the A71.' }
@@ -129,8 +137,12 @@ $script:problems = [Collections.Generic.List[string]]::new()
 $awake = (Get-Wakefulness @(Invoke-SettingsCommand -Serial $Serial -Command 'dumpsys power')) -eq 'Awake'
 try {
     if (-not (Unlock-TestPhone -Serial $Serial -ConfigPath (Join-Path $PSScriptRoot '..\corpus\owner\a71-config.json'))) { throw 'The A71 did not show its PIN pad clearly, so nothing was typed and nothing recorded.' }
-    Invoke-ClockReadRecording
-    Write-ClockOutput
+    if ($Output -eq 'inventory') {
+        try { Write-ClockOutput } finally { Invoke-ClockReadRecording }
+    } else {
+        Invoke-ClockReadRecording
+        Write-ClockOutput
+    }
 } finally {
     $script:windows.Clear()
     if (-not $awake) { Invoke-SettingsCommand -Serial $Serial -Command 'input keyevent KEYCODE_SLEEP' | Out-Null }

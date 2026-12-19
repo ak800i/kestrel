@@ -28,4 +28,6 @@ tasks.test {
     inputs.file("../../scripts/lib/test-avds.json").withPathSensitivity(PathSensitivity.NONE).withPropertyName("testAvds")
     // AssistFixtureTest reads the repository's fixtures.
     inputs.dir("../../eval/customizations").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("fixtures")
+    inputs.dir("../../core/agent/src/test/resources/dev/kestrel/agent/clock/samsung")
+        .withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("samsungClock")
 }

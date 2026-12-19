@@ -1,0 +1,158 @@
+package dev.kestrel.eval.task
+
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.Json
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.attribute.AclEntry
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+
+private object TimeFormat : KSerializer<LocalTime> {
+    override val descriptor = PrimitiveSerialDescriptor("time", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: LocalTime) = encoder.encodeString(value.toString())
+    override fun deserialize(decoder: Decoder): LocalTime = LocalTime.parse(decoder.decodeString())
+}
+
+private object DateFormat : KSerializer<LocalDate> {
+    override val descriptor = PrimitiveSerialDescriptor("date", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: LocalDate) = encoder.encodeString(value.toString())
+    override fun deserialize(decoder: Decoder): LocalDate = LocalDate.parse(decoder.decodeString())
+}
+
+@Serializable
+internal data class PhoneAlarm(
+    @Serializable(with = TimeFormat::class) val time: LocalTime,
+    val label: String,
+    val days: Set<DayOfWeek> = emptySet(),
+    @Serializable(with = DateFormat::class) val rings: LocalDate? = null,
+    val specificDate: Boolean = false,
+    val on: Boolean,
+) {
+    init {
+        require(time.second == 0 && time.nano == 0)
+        require(days.isEmpty() == (rings != null))
+        require(!specificDate || rings != null)
+    }
+
+    override fun toString() = "PhoneAlarm(1)"
+}
+
+@Serializable
+internal enum class AlarmState { PLANNED, CREATING, CREATED, SELECTING, DELETING, DELETED, VERIFIED }
+
+@Serializable
+internal data class PhoneOperation(val alarm: PhoneAlarm, val state: AlarmState)
+
+@Serializable
+internal data class PhoneAlarmRecord(
+    val run: String,
+    val inventory: List<PhoneAlarm>,
+    val marker: String,
+    val times: List<@Serializable(with = TimeFormat::class) LocalTime>,
+    val operations: List<PhoneOperation>,
+    val started: String,
+) {
+    init {
+        LocalDateTime.parse(started)
+        require(Regex("K[0-9a-f]{7}").matches(marker))
+        require(times.isNotEmpty() && times.distinct().size == times.size)
+        require(inventory.none { it.time in times || marker in it.label })
+        require(operations.all { it.alarm.time in times && it.alarm.label.startsWith(marker) })
+    }
+
+    override fun toString() = "PhoneAlarmRecord(cards=${inventory.size}, operations=${operations.size})"
+}
+
+internal class PhoneAlarmStore(root: Path, private val run: String) {
+    init {
+        require(Regex("[A-Za-z0-9_-]{1,80}").matches(run))
+    }
+
+    private val folder = root.resolve("eval/local/recovery")
+    private val path = folder.resolve("$run.json")
+
+    fun create(record: PhoneAlarmRecord) {
+        check(Files.notExists(path, NOFOLLOW_LINKS)) { "A recovery record already exists." }
+        persist(record)
+    }
+
+    fun write(record: PhoneAlarmRecord) {
+        val old = read()
+        check(old.copy(operations = record.operations) == record) { "The recovery inventory cannot change." }
+        persist(record)
+    }
+
+    private fun persist(record: PhoneAlarmRecord) {
+        check(record.run == run)
+        Files.createDirectories(folder)
+        check(folder.toRealPath() == folder.toAbsolutePath().normalize()) { "Recovery requires a local directory." }
+        val next = Files.createTempFile(folder, "$run-", ".pending")
+        try {
+            privateAccess(next, initialize = true)
+            FileChannel.open(next, WRITE, NOFOLLOW_LINKS).use { channel ->
+                val bytes = ByteBuffer.wrap(Json.encodeToString(record).toByteArray())
+                while (bytes.hasRemaining()) check(channel.write(bytes) > 0)
+                channel.force(true)
+            }
+            Files.move(next, path, ATOMIC_MOVE, REPLACE_EXISTING)
+            privateAccess(path)
+            check(read() == record) { "Recovery record did not round-trip." }
+        } finally {
+            Files.deleteIfExists(next)
+        }
+    }
+
+    fun read(): PhoneAlarmRecord {
+        check(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "Missing alarm recovery record." }
+        privateAccess(path)
+        return try {
+            Json.decodeFromString<PhoneAlarmRecord>(Files.readString(path)).also { check(it.run == run) }
+        } catch (_: Exception) {
+            // Serialization exceptions include parts of the input, even in the cause.
+            error("Corrupt alarm recovery record.")
+        }
+    }
+
+    fun finish(after: List<PhoneAlarm>, now: LocalDateTime) {
+        val record = read()
+        check(PhoneAlarms.compare(record.inventory, after, LocalDateTime.parse(record.started), now) != null) {
+            "The alarm inventory changed. Recovery record retained."
+        }
+        Files.delete(path)
+        check(Files.notExists(path, NOFOLLOW_LINKS)) { "Alarm recovery record deletion could not be verified." }
+    }
+
+    private fun privateAccess(file: Path, initialize: Boolean = false) {
+        val user = file.fileSystem.userPrincipalLookupService.lookupPrincipalByName(System.getProperty("user.name"))
+        check(Files.getOwner(file, NOFOLLOW_LINKS) == user) { "Recovery file has the wrong owner." }
+        val acl = Files.getFileAttributeView(file, AclFileAttributeView::class.java, NOFOLLOW_LINKS)
+        if (acl != null) {
+            val entry = AclEntry.newBuilder().setPrincipal(user).setType(AclEntryType.ALLOW)
+                .setPermissions(AclEntryPermission.entries.toSet()).build()
+            if (initialize) acl.acl = listOf(entry)
+            check(acl.acl == listOf(entry)) { "Recovery requires a current-user-only ACL." }
+        } else {
+            val mode = PosixFilePermissions.fromString("rw-------")
+            if (initialize) Files.setPosixFilePermissions(file, mode)
+            check(Files.getPosixFilePermissions(file, NOFOLLOW_LINKS) == mode) { "Recovery requires a private file." }
+        }
+    }
+}
