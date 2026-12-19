@@ -112,6 +112,18 @@ class CompletionAuditTest {
         assertFalse(request.messages.filterIsInstance<ChatMessage.User>().any { message -> message.parts.any { it is Part.Image } })
     }
 
+    // Plan 9B, fix round 2's trial: a task whose result an app does not show, such as a recording, is proved by what the
+    // run did, so the audit reads Kestrel's own record of the run's steps beside the screens.
+    @Test
+    fun theAuditReadsTheRunsRecordedSteps() = runTest {
+        val harness = harness(finish("Opened it.", "See you tomorrow!"))
+
+        harness.run("Open Ana's chat")
+
+        val text = text(audits(harness).single())
+        assertTrue(text, "The steps that the agent did" in text && "opened \"Ana Petrović\"" in text)
+    }
+
     // Behaviour 4: the run's answer, its say before finish, goes to the audit, which judges whether the evidence holds it.
     @Test
     fun theRunsAnswerGoesToTheAudit() = runTest {
