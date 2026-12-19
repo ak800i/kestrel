@@ -27,7 +27,7 @@ class ClockContractTest {
     @Test
     fun samsungCanCheckAndUnknownClocksAreNotRegistered() {
         assertEquals(ClockCapability.entries.toSet(), ClockApps.of("com.google.android.deskclock")?.capabilities)
-        assertEquals(setOf(ClockCapability.READ, ClockCapability.CHECK), ClockApps.of("com.sec.android.app.clockpackage")?.capabilities)
+        assertEquals(ClockCapability.entries.toSet(), ClockApps.of("com.sec.android.app.clockpackage")?.capabilities)
         assertNull(ClockApps.of("com.example.clock"))
     }
 

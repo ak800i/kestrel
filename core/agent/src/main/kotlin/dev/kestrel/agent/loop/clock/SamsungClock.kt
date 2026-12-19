@@ -3,11 +3,13 @@ package dev.kestrel.agent.loop.clock
 import dev.kestrel.agent.loop.ClockWindow
 import dev.kestrel.agent.loop.ShownCard
 import dev.kestrel.agent.loop.clock.ClockText.words
+import dev.kestrel.agent.port.Direction
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
@@ -30,8 +32,17 @@ internal object SamsungClock : ClockApp {
             else -> !card.specificDate || card.rings == null || card.rings == plan.next
         }
     }
-    override fun step(screen: ScreenSnapshot, alarm: ClockAlarm): ClockStep = ClockStep.Lost(ClockWords.NOT_LISTED)
-    override fun leave(screen: ScreenSnapshot): ClockStep.Press? = null
+    override fun step(screen: ScreenSnapshot, alarm: ClockAlarm): ClockStep {
+        val page = page(screen) ?: return ClockStep.Lost(ClockWords.NOT_LISTED)
+        return page.calendar(alarm.date) ?: page.editor(alarm) ?: page.find(alarm)
+    }
+
+    override fun leave(screen: ScreenSnapshot): ClockStep.Press? {
+        val page = page(screen) ?: return null
+        if (page.one("button1")?.text != "Save" || page.one("button3")?.text != "Cancel") return null
+        val discard = page.one("button2")?.takeIf { it.text == "Discard" && it.enabled && it.clickable } ?: return null
+        return ClockStep.Press(discard, "Discard")
+    }
 
     override fun window(screen: ScreenSnapshot, today: LocalDate): ClockWindow? {
         val page = page(screen) ?: return null
@@ -71,6 +82,58 @@ internal object SamsungClock : ClockApp {
         val elements = indices.map(screen.elements::get)
         fun one(id: String) = elements.singleOrNull { it.id() == id }
         val list = one("alarm_list")?.takeIf { one("menu_alarm_add") != null && one("action_mode_bar") == null }
+        fun find(alarm: ClockAlarm): ClockStep {
+            val visible = list ?: return ClockStep.Lost(ClockWords.NOT_LISTED)
+            val matches = rows.mapNotNull { row ->
+                val card = row.card(alarm.today) ?: return@mapNotNull null
+                if (card.repeats || !card.on || card.time != alarm.time || card.label != alarm.label) return@mapNotNull null
+                row to card
+            }
+            val candidates = matches.filter { it.second.rings == alarm.next }
+            if (candidates.size > 1) return ClockStep.Lost(ClockWords.ALIKE)
+            val (row, card) = candidates.singleOrNull() ?: return when {
+                matches.any { it.second.rings == alarm.date && it.second !in alarm.existed } -> ClockStep.Moved
+                visible.scrollable || rows.any { it.root.bounds.isEmpty } -> ClockStep.Scroll(visible, Direction.DOWN)
+                else -> ClockStep.Lost(ClockWords.NOT_LISTED)
+            }
+            if (card in alarm.existed) return ClockStep.Lost("the alarm was already in the list")
+            return press(row.root, "the alarm's card")
+        }
+
+        private fun press(element: ScreenElement?, what: String, saves: Boolean = false): ClockStep =
+            if (element == null || !element.enabled || !element.clickable || element.bounds.isEmpty) ClockStep.Lost("the clock does not offer $what")
+            else ClockStep.Press(element, what, saves)
+
+        fun editor(alarm: ClockAlarm): ClockStep? {
+            val save = one("menu_done") ?: return null
+            val parts = elements.filter { it.id() == "numberpicker_input" }.map { words(it.text).substringBefore(',').toIntOrNull() }
+            val name = one("alarm_name") ?: return ClockStep.Lost("the editor shows another alarm")
+            if (parts != listOf(alarm.time.hour, alarm.time.minute) || storedLabel(name.text) != alarm.label) {
+                return ClockStep.Lost("the editor shows another alarm")
+            }
+            val line = one("noti_alarm_time") ?: return ClockStep.Lost("the alarm date is missing")
+            return if (ring(line, alarm.today) == alarm.date) press(save, "Save", saves = true)
+            else press(one("alarm_datepicker"), "the date control")
+        }
+
+        fun calendar(target: LocalDate): ClockStep? {
+            val header = one("sesl_date_picker_calendar_header_text") ?: return null
+            val month = runCatching {
+                YearMonth.parse(words(header.text).lowercase().replaceFirstChar(Char::uppercase), MONTH)
+            }.getOrNull() ?: return ClockStep.Lost(NO_DAY)
+            val wanted = YearMonth.from(target)
+            if (month < wanted) return press(one("sesl_date_picker_calendar_header_next_button"), "the next month")
+            if (month > wanted) return press(one("sesl_date_picker_calendar_header_prev_button"), "the previous month")
+            val grid = one("sesl_date_picker_calendar")?.bounds ?: return ClockStep.Lost(NO_DAY)
+            val day = elements.singleOrNull { element ->
+                val bounds = element.bounds
+                element.enabled && element.className == "android.view.View" && !bounds.isEmpty &&
+                    bounds.intersect(grid) == bounds && withYear.any { words(element.contentDescription) == it.format(target) }
+            } ?: return ClockStep.Lost(NO_DAY)
+            // One UI's unselected virtual cells expose bounds but no click action.
+            if (!day.checked) return ClockStep.Press(day, "the date")
+            return press(one("button1")?.takeIf { it.text == "Done" }, "Done")
+        }
         val rows by lazy {
             val byRoot = indices.filter { screen.elements[it].id() == "alarm_list_cardView" }
                 .associateWith { mutableListOf<ScreenElement>() }
@@ -103,6 +166,8 @@ internal object SamsungClock : ClockApp {
         }
     }
 
+    private const val NO_DAY = "the calendar does not offer that day"
+    private val MONTH = DateTimeFormatter.ofPattern("MMMM uuuu", Locale.ENGLISH)
     private val dates = listOf("EEE, MMM d", "EEE, d MMM", "EEEE, MMMM d", "EEEE, d MMMM")
         .map { DateTimeFormatter.ofPattern(it, Locale.ENGLISH) }
     private val withYear = listOf("EEE, MMM d, uuuu", "EEE, d MMM, uuuu", "EEEE, MMMM d, uuuu", "EEEE, d MMMM, uuuu")

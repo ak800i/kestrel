@@ -39,7 +39,7 @@ internal class RegisteredClock(val app: ClockApp, val capabilities: Set<ClockCap
 internal object ClockApps {
     private val registered = listOf(
         RegisteredClock(GoogleClock, ClockCapability.entries.toSet()),
-        RegisteredClock(SamsungClock, setOf(ClockCapability.READ, ClockCapability.CHECK)),
+        RegisteredClock(SamsungClock, ClockCapability.entries.toSet()),
     ).associateBy { it.app.packageName }
 
     fun of(packageName: String?): RegisteredClock? = registered[packageName]

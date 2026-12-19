@@ -648,6 +648,48 @@ class AlarmDateTest {
         assertTrue(h.lastRequestText(), h.lastRequestText().contains("inventory"))
     }
 
+    private fun samsungMove(): Harness {
+        val request = call("set_alarm", null, null, null, "hour" to 8, "minute" to 0, "label" to "Probe", "date" to "2055-01-05")
+        val h = harness(clock = SAMSUNG, calls = listOf(request, stop))
+        h.clock.time = ZonedDateTime.of(2054, 12, 19, 7, 0, 0, 0, ZoneId.of("Europe/Belgrade"))
+        fun shown(name: String) = samsung(name)
+            .change("alarm_list_alarm_name") { it.copy(text = "Probe") }.change("alarm_name") { it.copy(text = "Probe") }
+        val first = shown("launched-today")
+        val empty = first.copy(elements = first.elements.takeWhile { ScreenTree.idName(it.viewId) != "alarm_list_cardView" })
+            .change("menu_alarm_add") { it.copy(text = "No alarms") }
+        h.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { empty }
+        h.screen.onOpen(first)
+        h.screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) { HOME }
+        for ((id, next) in listOf(
+            "alarm_list_cardView" to "editor", "alarm_datepicker" to "picker",
+            "sesl_date_picker_calendar_header_next_button" to "picker-next", "Tuesday, January 5, 2055" to "picker-chosen",
+            "button1" to "dated-editor", "menu_done" to "dated",
+        )) {
+            h.screen.on({ action, current ->
+                val element = (action as? ScreenAction.Tap)?.key?.let(current::element)
+                element != null && (ScreenTree.idName(element.viewId) ?: element.contentDescription) == id
+            }) { shown(next) }
+        }
+        return h
+    }
+
+    @Test fun aSamsungMoveUsesOnlyVerifiedPressesAndReturnsHomeAfterSave() = runTest {
+        val h = samsungMove()
+        h.run("set an alarm for January 5")
+        assertEquals(listOf(SHOW_ALARMS, intent.action), h.screen.sent.map { it.action })
+        assertEquals(6, h.screen.actions.filterIsInstance<ScreenAction.Tap>().size)
+        assertEquals(HOME, h.screen.current)
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("the clock's alarm list shows it there"))
+    }
+
+    @Test fun aPausedSamsungMoveNeverPressesSaveOrBack() = runTest {
+        val h = samsungMove()
+        h.owner.gates += listOf(Gate.GO, Gate.GO, Gate.GO, Gate.RESUMED)
+        h.run("set an alarm for January 5")
+        assertEquals(listOf("Launch", "Launch"), h.kinds())
+        assertTrue(h.lastRequestText().contains("the task was paused"))
+    }
+
     private companion object {
         const val SAMSUNG = "com.sec.android.app.clockpackage"
         const val SHOW_ALARMS = "android.intent.action.SHOW_ALARMS"
