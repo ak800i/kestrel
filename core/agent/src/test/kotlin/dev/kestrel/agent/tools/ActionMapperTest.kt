@@ -66,6 +66,25 @@ class ActionMapperTest {
         assertEquals(listOf(ActionKind.TAP_AT, Point(200, 2050), "Pay"), listOf(ocr.kind, ocr.point, ocr.pointText))
     }
 
+    // Plan 9B, fix round 2: a vision parse's text or list item is content, whose words name no action; its button is not.
+    @Test
+    fun aParsedTextIsTappedAsContentAndAParsedButtonAsAControl() {
+        val parsed = builder.build(
+            ObservationInput(
+                1, tree.snapshot(), "Chat",
+                ocr = listOf(
+                    OcrLine("Call with Ana", IntRect(100, 2000, 300, 2100), 1.0, vision = "text"),
+                    OcrLine("Call", IntRect(400, 2000, 600, 2100), 1.0, vision = "button"),
+                    OcrLine("Call", IntRect(700, 2000, 900, 2100), 0.9),
+                ),
+            ),
+        ).table
+
+        val content = (6..8).map { ActionMapper.proposal(AgentCall.Tap(it, "open", Category.READING), parsed, "Chat").pointContent }
+
+        assertEquals(listOf(true, false, false), content)
+    }
+
     @Test
     fun typingUsesTheRevealedTextAndAScrollWithoutATargetTakesTheLargestList() {
         val typed = ActionMapper.screenAction(AgentCall.TypeText(4, "Code [OTP_1]", "type", Category.TYPING_SCREEN_TEXT), table, "Code 483920", Press.ONCE)

@@ -34,7 +34,7 @@ object VisionParses {
     const val TOOL = "screen_elements"
 
     /** Each role that the parse may give, so that the observation names a role that Kestrel knows. */
-    val ROLES = listOf("button", "text", "field", "image", "icon", "checkbox", "switch", "link", "tab", "item", "slider")
+    val ROLES = OcrLine.VISION_ROLES
 
     private const val SCALE = 1000
     private const val MAX_OUTPUT_TOKENS = 4_096

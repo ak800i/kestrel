@@ -61,6 +61,8 @@ data class TableEntry(
     val scrollable: Boolean,
     val scrollAxis: ScrollAxis?,
     val ocr: Boolean,
+    /** Whether the element is content that a vision parse found, whose words name no action (plan 9B, fix round 2). */
+    val content: Boolean = false,
     val redacted: Boolean = false,
     /** Whether the element is a slider, which set_slider may move, and its value in percent (design D19 of sub-project 6). */
     val slider: Boolean = false,

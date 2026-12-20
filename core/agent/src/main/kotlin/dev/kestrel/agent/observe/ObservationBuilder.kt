@@ -70,6 +70,7 @@ class ObservationBuilder(
         var list: Int? = null
         var leftOutAfter = 0
         var ocrText: String? = null
+        var content = false
         var redacted = false
 
         // The one choice between the line's full and short form, which its text, its shown label and its unredacted label
@@ -215,6 +216,7 @@ class ObservationBuilder(
                 body = ocrLine.vision?.let { role -> if (ocrLine.text.isEmpty()) "VISION $role" else "VISION $role $quoted" } ?: "OCR $quoted"
                 this.shown = quoted
                 ocrText = ocrLine.text
+                content = ocrLine.content
                 redacted = redaction.changed(position)
             }
         }
@@ -318,6 +320,7 @@ class ObservationBuilder(
                 scrollable = element?.scrollable ?: false,
                 scrollAxis = element?.scrollAxis,
                 ocr = element == null,
+                content = line.content,
                 redacted = line.redacted,
                 slider = element?.slider ?: false,
                 sliderPercent = element?.sliderPercent,

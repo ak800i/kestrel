@@ -81,7 +81,7 @@ object ConfirmationBuilder {
         }
         val name = element?.let { ScreenTree.name(it) }
         val flow = task.shareFlow
-        if (flow == null && ContextRules.startsShare(screen, pressed, proposal.pointText)) {
+        if (flow == null && ContextRules.startsShare(screen, pressed, proposal.pointAction)) {
             // In a chat, some such buttons share with that chat at once (review 2 M7).
             val chat = window?.takeIf { ContextRules.messageField(screen, it.id) != null }
                 ?.let { ScreenTitle.of(screen, it, label, withRule3 = false) }

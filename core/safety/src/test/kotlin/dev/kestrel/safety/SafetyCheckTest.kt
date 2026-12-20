@@ -200,6 +200,21 @@ class SafetyCheckTest {
         }
     }
 
+    // Plan 9B, fix round 2: a vision parse's content, such as a calendar event titled "Call with Ana", places no call
+    // when it is tapped; a parsed button or an OCR line that says Call does.
+    @Test
+    fun aParsedTextThatNamesACallPlacesNoCallButAParsedCallButtonDoes() {
+        val calendar = TestScreen("com.example.calendar")
+        calendar.add(0, null, className = "android.view.View", height = 2000, clickable = true)
+
+        val text = Proposal("tap", ActionKind.TAP_AT, Category.READING, point = Point(300, 1500), pointText = "Call with Ana", pointContent = true, frontAppLabel = "Calendar")
+        val button = text.copy(pointText = "Call", pointContent = false)
+
+        assertEquals("run", decide(text, calendar, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:CALL", decide(button, calendar, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:CALL", decide(text.copy(pointContent = false), calendar, nothing, Mode.FULL_AUTO))
+    }
+
     @Test
     fun gmailsForwardStartsNoShareFlowSoLaterTapsAreJudgedByTheirOwnRules() {
         val message = TestScreen(SelfChats.GMAIL)

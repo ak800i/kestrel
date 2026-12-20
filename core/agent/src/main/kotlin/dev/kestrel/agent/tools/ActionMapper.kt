@@ -48,7 +48,7 @@ object ActionMapper {
             is AgentCall.Tap -> {
                 val entry = table.entry(call.target)
                 if (entry != null && entry.ocr) {
-                    Proposal(call.tool, ActionKind.TAP_AT, call.category, point = Point(entry.bounds.centerX, entry.bounds.centerY), pointText = entry.label, frontAppLabel = frontAppLabel)
+                    Proposal(call.tool, ActionKind.TAP_AT, call.category, point = Point(entry.bounds.centerX, entry.bounds.centerY), pointText = entry.label, pointContent = entry.content, frontAppLabel = frontAppLabel)
                 } else {
                     of(ActionKind.TAP, call.category, entry)
                 }

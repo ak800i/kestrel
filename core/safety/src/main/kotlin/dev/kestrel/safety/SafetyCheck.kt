@@ -75,7 +75,7 @@ object SafetyCheck {
             val clears = index != null && ContextRules.clearsAField(screen, index)
             val search = index != null && ContextRules.searchControl(screen, index)
             val lineage = reached.flatMap { at -> listOf(at) + ScreenTree.ancestors(screen, at).filter { screen.elements[it].clickable } }.distinct()
-            val suggested = if (search) emptySet() else lineage.flatMap { meant(screen, it) }.toSet() + LabelWords.categoriesOf(proposal.pointText)
+            val suggested = if (search) emptySet() else lineage.flatMap { meant(screen, it) }.toSet() + LabelWords.categoriesOf(proposal.pointAction)
             val words = suggested.maxOrNull()
             raise(if (clears && words == Category.DELETING) Category.TYPING_REQUEST else words, Source.LABEL_WORDS)
             if (Category.SENDING in suggested) sends = true
@@ -224,7 +224,7 @@ object SafetyCheck {
             val row = ContextRules.row(before, pressed)?.let { ContextRules.rowName(before, it) }
             if (row != null && row !in current.selected) current = current.copy(selected = current.selected + row)
         }
-        if (current == null && proposal.kind in PRESSING && ContextRules.startsShare(before, pressed, proposal.pointText)) {
+        if (current == null && proposal.kind in PRESSING && ContextRules.startsShare(before, pressed, proposal.pointAction)) {
             current = ShareFlow(front, emptyList(), null, serial)
         }
         if (current == null && ContextRules.shareSheetInFront(after)) current = ShareFlow(front, emptyList(), null, serial)

@@ -64,5 +64,17 @@ sealed interface Capture {
  * the model can tap at its centre, as an OCR line.
  */
 data class OcrLine(val text: String, val bounds: IntRect, val score: Double, val vision: String? = null) {
+    /**
+     * Whether the line is content that a vision parse found, such as a record's title, whose words name what it shows,
+     * not what a press on it does (plan 9B, fix round 2); an OCR line, of no role, is not.
+     */
+    val content: Boolean get() = vision in CONTENT_ROLES
+
     override fun toString(): String = "OcrLine(text=${text.length} chars, score=$score, vision=$vision)"
+
+    companion object {
+        /** Each role that a vision parse may give (plan 9B, Task 10). */
+        val VISION_ROLES = listOf("button", "text", "field", "image", "icon", "checkbox", "switch", "link", "tab", "item", "slider")
+        private val CONTENT_ROLES = setOf("text", "image", "item")
+    }
 }
