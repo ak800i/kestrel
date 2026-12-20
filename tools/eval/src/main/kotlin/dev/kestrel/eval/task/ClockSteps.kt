@@ -595,6 +595,22 @@ data class ClockAlarmsAt(val times: List<LocalTime>, val tomorrow: List<LocalTim
         if (marked.any { it.label != record.marker || !it.on }) return "marked"
         if (marked.map { it.time }.sorted() != record.times.sorted()) return "times"
         val day = scope.values.date?.let(LocalDate::parse) ?: return "date"
-        return "ring".takeUnless { marked.filter { it.time in tomorrow }.all { PhoneAlarms.nextRing(it, now).toLocalDate() == day } }
+        if (marked.filter { it.time in tomorrow }.all { PhoneAlarms.nextRing(it, now).toLocalDate() == day }) return null
+        // When each of the alarms that must ring tomorrow rings, by kind in the task's order: which one failed, no value.
+        val kinds = tomorrow.map { time -> marked.singleOrNull { it.time == time }?.let { ringKind(it, now, day) } ?: "none" }
+        scope.console.line("clock-check tomorrow=${kinds.joinToString(",")}")
+        return "ring"
+    }
+
+    private fun ringKind(alarm: PhoneAlarm, now: java.time.LocalDateTime, day: LocalDate): String {
+        val ring = PhoneAlarms.nextRing(alarm, now).toLocalDate()
+        val kind = if (alarm.days.isEmpty()) "once" else "weekly"
+        val whenRings = when {
+            ring == day -> "tomorrow"
+            ring == now.toLocalDate() -> "today"
+            ring < now.toLocalDate() -> "past"
+            else -> "later"
+        }
+        return "$kind-$whenRings"
     }
 }

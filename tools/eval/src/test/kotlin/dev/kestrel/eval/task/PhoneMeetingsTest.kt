@@ -261,6 +261,7 @@ class PhoneMeetingsTest {
             change()
             assertFalse(cause, task.check.single().passes(scope, HookAnswer.EMPTY))
             assertEquals("clock-alarms-at#$cause", task.check.single().failure(scope, HookAnswer.EMPTY))
+            if (cause == "ring") assertEquals("clock-check tomorrow=weekly-tomorrow,weekly-tomorrow,once-today,once-tomorrow", run.console.lines.last())
             phone.cards.clear()
             phone.cards += kept
         }
