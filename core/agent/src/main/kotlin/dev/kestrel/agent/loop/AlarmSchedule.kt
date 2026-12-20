@@ -236,7 +236,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
     }
 
     private suspend fun scan(today: LocalDate, first: ScreenSnapshot? = null): Read {
-        val reading = ClockListReading()
+        val reading = ClockListReading(slides = app.slidesList)
         var top = false
         var bottom = false
         // The scroll that showed the screen in front, while its window is still to be read; null for the list's first.

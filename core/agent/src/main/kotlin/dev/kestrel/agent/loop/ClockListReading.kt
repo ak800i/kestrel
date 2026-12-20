@@ -37,7 +37,14 @@ internal sealed interface ListRead {
  * cards that both windows show whole on one side: their uncut tops or bottoms. A window whose distance more than one
  * reading allows, or none, is not added: Kestrel cannot tell which of its cards it has read already.
  */
-internal class ClockListReading {
+internal class ClockListReading(
+    /**
+     * Whether the list moves by slides of half its height ([dev.kestrel.agent.port.ScreenAction.Slide]): a slide moves the
+     * cards at most as far as the finger, so a window is placed only within half the window's height and a twentieth more,
+     * which no reading of a card left out above or below can stretch to a farther place.
+     */
+    private val slides: Boolean = false,
+) {
     // A card at its place in the list: the edges that a window showed uncut, in the first window's coordinates.
     private class Placed(var card: ClockCard?, var top: Int, var bottom: Int, var topWhole: Boolean, var bottomWhole: Boolean)
 
@@ -91,7 +98,7 @@ internal class ClockListReading {
         if (required.isEmpty() && !crossesEdge) distances += if (scrolled == Direction.DOWN) step else -step
         val fitting = distances.map { offset + it }.distinct().filter { candidate ->
             val moved = candidate - offset
-            (if (scrolled == Direction.DOWN) moved > 0 else moved < 0) && abs(moved) <= step && fits(window, candidate)
+            (if (scrolled == Direction.DOWN) moved > 0 else moved < 0) && abs(moved) <= limit(step) && fits(window, candidate)
         }
         if (fitting.size != 1) return false.also { unplaced = true }
         place(window, fitting.single())
@@ -130,7 +137,13 @@ internal class ClockListReading {
         }
         val top = window.top + candidate
         val bottom = window.bottom + candidate
-        return placed.filter { it.top < bottom && it.bottom > top }.all { it in matched }
+        // A read card that the window shows only as a sliver beyond its first or last shown card is the one that the
+        // screen left out there ([ClockWindow.hiddenAbove], [ClockWindow.hiddenBelow]).
+        val first = window.cards.minOfOrNull { it.top }?.plus(candidate)
+        val last = window.cards.maxOfOrNull { it.bottom }?.plus(candidate)
+        return placed.filter { it.top < bottom && it.bottom > top }.all { place ->
+            place in matched || (window.hiddenAbove && first != null && place.bottom <= first) || (window.hiddenBelow && last != null && place.top >= last)
+        }
     }
 
     private fun place(window: ClockWindow, at: Int) {
@@ -169,7 +182,12 @@ internal class ClockListReading {
         read = true
     }
 
+    private fun limit(step: Int): Int = if (slides) step / 2 + step / SLIDE_SLACK else step
+
     private companion object {
+        // A slide's cards move at most half the window's height; a twentieth of it more allows for the list's own rounding.
+        const val SLIDE_SLACK = 20
+
         // A card's edge is uncut when it lies inside the list, not on the list's edge, which cuts the cards that it crosses.
         fun topWhole(shown: ShownCard, window: ClockWindow): Boolean = shown.top > window.top
 

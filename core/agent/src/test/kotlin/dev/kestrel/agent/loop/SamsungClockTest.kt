@@ -290,6 +290,27 @@ class SamsungClockTest {
         assertNull(SamsungClock.window(frameOnly(1, middle.copy(bottom = middle.top + 6)), today))
     }
 
+    // A slide leaves the card above the window's first shown one as a sliver that the screen leaves out (the A71, 20
+    // December): the window is placed by the cards that both windows show, and the left-out card is the one read before.
+    @Test fun aCardLeftOutAsASliverAboveTheWindowDoesNotStopItsPlace() {
+        val base = card("bootstrap-on")
+        val (a, b, c) = listOf(7, 8, 9).map { base.copy(time = LocalTime.of(it, 0)) }
+        val first = ClockWindow(listOf(ShownCard(a, 10, 140), ShownCard(b, 150, 280), ShownCard(null, 290, 300)), 0, 300)
+        val second = ClockWindow(listOf(ShownCard(b, 15, 145), ShownCard(c, 155, 285)), 0, 300, hiddenAbove = true)
+        val reading = ClockListReading(slides = true)
+        assertTrue(reading.add(first, null))
+        assertTrue(reading.add(second, Direction.DOWN))
+        assertEquals(listOf(a, b, c), (reading.finish(true, true) as ListRead.Complete).cards)
+        // A scroll of up to a whole window could also have taken the cut card for the second one, with the first left out.
+        val scrolled = ClockListReading()
+        assertTrue(scrolled.add(first, null))
+        assertFalse(scrolled.add(second, Direction.DOWN))
+        // Without the left-out card above, a read card that the window would show and does not still stops it.
+        val strict = ClockListReading()
+        assertTrue(strict.add(ClockWindow(listOf(ShownCard(a, 10, 140), ShownCard(b, 150, 280), ShownCard(null, 290, 300)), 0, 300), null))
+        assertFalse(strict.add(ClockWindow(listOf(ShownCard(b, 15, 145), ShownCard(c, 155, 285)), 0, 300), Direction.DOWN))
+    }
+
     // Only the windows at the list's ends must show every card beyond their shown ones; between them the next window does.
     @Test fun aHiddenCardAtTheListsEndMakesTheReadIncomplete() {
         val base = card("bootstrap-on")
