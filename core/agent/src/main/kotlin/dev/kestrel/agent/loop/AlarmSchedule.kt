@@ -248,7 +248,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             val screen = current ?: run.fresh()
             if (changed) {
                 val window = app.window(screen, today) ?: return Read.Unread(ClockUnread.NO_LIST)
-                if (!reading.add(window, scrolled)) return Read.Unread(ClockUnread.UNPLACED)
+                if (!reading.add(window, scrolled)) return Read.Unread(checkNotNull(reading.problem))
             }
             val list = app.alarmList(screen)
             if (list == null || (top && bottom)) {

@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.loop.clock.ClockAlarm
 import dev.kestrel.agent.loop.clock.ClockCard
 import dev.kestrel.agent.loop.clock.ClockStep
+import dev.kestrel.agent.loop.clock.ClockUnread
 import dev.kestrel.agent.loop.clock.ClockWords
 import dev.kestrel.agent.loop.clock.FiringPlan
 import dev.kestrel.agent.loop.clock.SamsungClock
@@ -317,6 +318,33 @@ class SamsungClockTest {
         val strict = ClockListReading()
         assertTrue(strict.add(ClockWindow(listOf(ShownCard(a, 10, 140), ShownCard(b, 150, 280), ShownCard(null, 290, 300)), 0, 300), null))
         assertFalse(strict.add(ClockWindow(listOf(ShownCard(b, 15, 145), ShownCard(c, 155, 285)), 0, 300), Direction.DOWN))
+    }
+
+    // Each reason why a window gets no place has its own word, which a failed step's path names (A71 dry run 10).
+    @Test fun eachReasonWhyAWindowHasNoPlaceHasItsOwnWord() {
+        val base = card("bootstrap-on")
+        val (a, b, c, d) = listOf(7, 8, 9, 10).map { base.copy(time = LocalTime.of(it, 0)) }
+        val (e, f) = listOf(11, 12).map { base.copy(time = LocalTime.of(it, 0)) }
+        val four = ClockWindow(listOf(ShownCard(a, 10, 140), ShownCard(b, 150, 280), ShownCard(c, 290, 420), ShownCard(d, 430, 560)), 0, 600)
+        fun problem(first: ClockWindow, second: ClockWindow): ClockUnread? {
+            val reading = ClockListReading(slides = true)
+            assertTrue(reading.add(first, null))
+            assertFalse(reading.add(second, Direction.DOWN))
+            return reading.problem
+        }
+        // No card of the first window shows in the second, so the slide's distance cannot be read.
+        assertEquals(ClockUnread.UNANCHORED, problem(four, ClockWindow(listOf(ShownCard(e, 10, 140), ShownCard(f, 150, 280)), 0, 600)))
+        // The only shared card moved farther than a slide moves it.
+        assertEquals(ClockUnread.TOO_FAR, problem(four, ClockWindow(listOf(ShownCard(d, 20, 150), ShownCard(e, 160, 290)), 0, 600)))
+        // The shared card's distance shows another card where the first window had d.
+        assertEquals(ClockUnread.UNPLACED, problem(four, ClockWindow(listOf(ShownCard(c, 150, 280), ShownCard(e, 290, 420)), 0, 600)))
+        // Alike cards one and two places down both fit.
+        val alike = ClockWindow(listOf(ShownCard(a, 10, 70), ShownCard(a, 80, 140), ShownCard(a, 150, 210), ShownCard(a, 220, 280)), 0, 300)
+        assertEquals(ClockUnread.AMBIGUOUS, problem(alike, ClockWindow(listOf(ShownCard(a, 10, 70), ShownCard(a, 80, 140)), 0, 300, hiddenBelow = true)))
+        // A row that the screen hid and no window showed.
+        val unseen = ClockListReading(slides = true)
+        assertTrue(unseen.add(ClockWindow(listOf(ShownCard(a, 10, 140, "a")), 0, 300, hidden = listOf("x")), null))
+        assertEquals(ClockUnread.UNSEEN, (unseen.finish(true, true) as ListRead.Incomplete).reason)
     }
 
     // Only the windows at the list's ends must show every card beyond their shown ones; between them the next window does.

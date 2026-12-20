@@ -58,13 +58,19 @@ internal class ClockListReading(
     private var topHidden = false
     private var bottomHidden = false
 
-    private var unplaced = false
+    /**
+     * Why the last window had no place, after which the reading takes no more windows: no card of it that a read window
+     * showed ([ClockUnread.UNANCHORED]), only farther than the list moved ([ClockUnread.TOO_FAR]), at several places
+     * ([ClockUnread.AMBIGUOUS]) or at none where its cards fit ([ClockUnread.UNPLACED]); null while each window had one.
+     */
+    var problem: ClockUnread? = null
+        private set
     private val required = mutableMapOf<String, Int>()
     private val visible = mutableMapOf<String, Int>()
 
     fun finish(top: Boolean, bottom: Boolean): ListRead {
-        if (unplaced) return ListRead.Incomplete(ClockUnread.UNPLACED)
-        if (required.any { (key, count) -> visible.getOrDefault(key, 0) < count }) return ListRead.Incomplete(ClockUnread.UNPLACED)
+        problem?.let { return ListRead.Incomplete(it) }
+        if (required.any { (key, count) -> visible.getOrDefault(key, 0) < count }) return ListRead.Incomplete(ClockUnread.UNSEEN)
         if (!read || !top || !bottom) return ListRead.Incomplete(ClockUnread.ENDS)
         if (topHidden || bottomHidden) return ListRead.Incomplete(ClockUnread.HIDDEN_END)
         return ListRead.Complete(placed.sortedBy { it.top }.map { it.card ?: return ListRead.Incomplete(ClockUnread.UNREAD_CARD) })
@@ -75,7 +81,7 @@ internal class ClockListReading(
      * list's first window; false when its place in the list cannot be told.
      */
     fun add(window: ClockWindow, scrolled: Direction?): Boolean {
-        if (unplaced) return false
+        if (problem != null) return false
         val summaries = window.cards.mapNotNull { it.summary }
         if (window.hidden.isNotEmpty()) {
             for ((key, count) in (summaries + window.hidden).groupingBy { it }.eachCount()) {
@@ -84,7 +90,7 @@ internal class ClockListReading(
         }
         for ((key, count) in summaries.groupingBy { it }.eachCount()) visible[key] = maxOf(count, visible.getOrDefault(key, 0))
         if (scrolled == null) {
-            if (read) return false.also { unplaced = true }
+            if (read) return fail(ClockUnread.UNPLACED)
             place(window, 0)
             return true
         }
@@ -95,14 +101,21 @@ internal class ClockListReading(
         } else {
             placed.any { !it.topWhole && it.card == null }
         }
-        if (required.isEmpty() && !crossesEdge) distances += if (scrolled == Direction.DOWN) step else -step
-        val fitting = distances.map { offset + it }.distinct().filter { candidate ->
-            val moved = candidate - offset
-            (if (scrolled == Direction.DOWN) moved > 0 else moved < 0) && abs(moved) <= limit(step) && fits(window, candidate)
-        }
-        if (fitting.size != 1) return false.also { unplaced = true }
-        place(window, fitting.single())
+        // A scroll moves the list by its window's height when no card shows where; a slide's distance only its cards tell.
+        if (!slides && required.isEmpty() && !crossesEdge) distances += if (scrolled == Direction.DOWN) step else -step
+        if (distances.isEmpty()) return fail(ClockUnread.UNANCHORED)
+        val directed = distances.map { offset + it }.distinct().filter { if (scrolled == Direction.DOWN) it > offset else it < offset }
+        val near = directed.filter { abs(it - offset) <= limit(step) }
+        if (directed.isNotEmpty() && near.isEmpty()) return fail(ClockUnread.TOO_FAR)
+        val fitting = near.filter { fits(window, it) }
+        if (fitting.size > 1) return fail(ClockUnread.AMBIGUOUS)
+        place(window, fitting.singleOrNull() ?: return fail(ClockUnread.UNPLACED))
         return true
+    }
+
+    private fun fail(why: ClockUnread): Boolean {
+        problem = why
+        return false
     }
 
     // The scroll's distances that one card of both windows gives: its uncut tops' or bottoms' difference.
