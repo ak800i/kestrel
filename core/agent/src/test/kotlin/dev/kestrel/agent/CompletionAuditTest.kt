@@ -59,6 +59,35 @@ class CompletionAuditTest {
     }
     private val tap = call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading")
 
+    @Test
+    fun theAuditCanCompareEarlierValuesInTheSameAppAndCheckTheExactSummaryAnswer() = runTest {
+        val harness = Harness(
+            Screens.app("com.example.notes", "First ingredient", "3/4 cup"),
+            listOf(
+                call("tap", "First ingredient", null, null, "reason" to "see details", "category" to "reading"),
+                finish("It needs 1 cup.", "Flour"),
+            ),
+        )
+        harness.screen.onTap("First ingredient", Screens.app("com.example.notes", "Flour", "Ingredients"))
+        harness.run("How much flour? Answer with the quantity only.")
+        val audit = text(audits(harness).single())
+        assertTrue(audit, "3/4 cup" in audit)
+        assertTrue(audit, "Exact answer to check:\nIt needs 1 cup." in audit)
+    }
+
+    @Test
+    fun theAuditChecksTheLastSpokenCorrectionRatherThanEarlierGuesses() = runTest {
+        val harness = harness(
+            call("say", null, null, null, "text" to "Today"),
+            call("say", null, null, null, "text" to "Tomorrow"),
+            finish("I checked.", "See you tomorrow!"),
+        )
+        harness.run("When will I see Ana?")
+        val audit = text(audits(harness).single())
+        assertTrue(audit, "Exact answer to check:\nTomorrow" in audit)
+        assertFalse(audit, "Today" in audit)
+    }
+
     private fun harness(vararg replies: JsonObject): Harness = Harness(Screens.chats(), listOf(tap) + replies).apply {
         screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "See you tomorrow!"))
     }

@@ -944,7 +944,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val next = builder.build(ObservationInput(replies + 1, checked, label(front), last, previous, targetKey, ocr, maskedOcr, ocrCopies))
         snapshot = checked
         observation = next
-        front?.let { audits.read(label(it) ?: it, replies, next.text) }
+        front?.let { audits.read(label(it) ?: it, replies, next.text, next.fingerprint) }
         resumePending = false
         return next
     }
