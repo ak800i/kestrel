@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.loop.clock.ClockAlarm
 import dev.kestrel.agent.loop.clock.ClockCard
 import dev.kestrel.agent.loop.clock.ClockStep
+import dev.kestrel.agent.loop.clock.ClockWords
 import dev.kestrel.agent.loop.clock.FiringPlan
 import dev.kestrel.agent.loop.clock.SamsungClock
 import dev.kestrel.agent.port.Direction
@@ -258,6 +259,13 @@ class SamsungClockTest {
         assertEquals(listOf(true, false), listOf(above.hiddenAbove, above.hiddenBelow))
         assertNotNull(SamsungClock.alarmList(without(0)))
         assertNull(SamsungClock.window(without(1), today))
+        // The move looks for its card in a list that it can move by the same rule as the list's read (A71 dry run 9: after
+        // the read ended at the list's bottom, the move stopped before its card instead of sliding back to it).
+        val absent = move.copy(label = "Absent")
+        assertEquals(ClockStep.Lost(ClockWords.NOT_LISTED), SamsungClock.step(UiAutomatorDump.snapshot(dump), absent))
+        for (hidden in listOf(without(0), without(roots.lastIndex))) {
+            assertEquals(ClockStep.Scroll(SamsungClock.alarmList(hidden)!!, Direction.DOWN), SamsungClock.step(hidden, absent))
+        }
     }
 
     // A card cut at the window's edge can show only its frame, whose item the snapshot leaves out: the window reads it as

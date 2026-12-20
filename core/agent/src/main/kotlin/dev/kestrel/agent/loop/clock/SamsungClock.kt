@@ -78,11 +78,7 @@ internal object SamsungClock : ClockApp {
         return ClockWindow(cards, edges.top, edges.bottom, rowsHidden, hiddenAbove = hidden.above, hiddenBelow = hidden.below)
     }
 
-    override fun alarmList(screen: ScreenSnapshot): ScreenElement? {
-        val page = page(screen) ?: return null
-        val hidden = page.hidden()
-        return page.list?.takeIf { it.scrollable || page.rows.any { row -> row.root.bounds.isEmpty } || hidden?.above == true || hidden?.below == true }
-    }
+    override fun alarmList(screen: ScreenSnapshot): ScreenElement? = page(screen)?.movable
 
     private fun page(screen: ScreenSnapshot): Page? {
         val window = ScreenTree.frontWindow(screen)?.takeIf { it.packageName == packageName } ?: return null
@@ -120,6 +116,16 @@ internal object SamsungClock : ClockApp {
         fun one(id: String) = elements.singleOrNull { it.id() == id }
         val isList = one("menu_alarm_add") != null && one("action_mode_bar") == null
         val list = one("alarm_list")?.takeIf { isList }
+
+        /**
+         * The list when moving it shows more cards: its RecyclerView says that it scrolls, or a row or a card is not shown
+         * ([hidden]); One UI's list says that it does not scroll even with cards beyond the window. The list's read and the
+         * move's search for the alarm's card both move it by this one rule.
+         */
+        val movable: ScreenElement? by lazy {
+            val hidden = hidden()
+            list?.takeIf { it.scrollable || rows.any { row -> row.root.bounds.isEmpty } || hidden?.above == true || hidden?.below == true }
+        }
         fun find(alarm: ClockAlarm): ClockStep {
             if (!isList) return ClockStep.Lost(ClockWords.NOT_LISTED)
             val matches = rows.mapNotNull { row ->
@@ -131,8 +137,7 @@ internal object SamsungClock : ClockApp {
             if (candidates.size > 1) return ClockStep.Lost(ClockWords.ALIKE)
             val (row, card) = candidates.singleOrNull() ?: return when {
                 matches.any { it.second.rings == alarm.date && it.second !in alarm.existed } -> ClockStep.Moved
-                list != null && (list.scrollable || rows.any { it.root.bounds.isEmpty }) -> ClockStep.Scroll(list, Direction.DOWN)
-                else -> ClockStep.Lost(ClockWords.NOT_LISTED)
+                else -> movable?.let { ClockStep.Scroll(it, Direction.DOWN) } ?: ClockStep.Lost(ClockWords.NOT_LISTED)
             }
             if (card in alarm.existed) return ClockStep.Lost("the alarm was already in the list")
             return press(row.root, "the alarm's card", ClockControl.CARD)
