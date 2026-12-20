@@ -410,7 +410,8 @@
 #   conversation-type and voice -Send heard take -Session with -Tag: the evaluation's session whose context the command
 #                                           runs in (plan 8C)
 # sub-project 8: customization hooks (plan 8C; main spec 22.9.1). No answer holds a file's text, a canary or the owner's data:
-#   customization-eval -Do open -Fixture none|<name> [-Mode standard|relaxed|full-auto] [-AgentFree 'a,b']
+#   customization-eval -Do open -Fixture none|<name> [-Mode standard|relaxed|full-auto] [-AgentFree 'a,b'] [-OwnerPhone]
+#   customization-eval -Do clock-policy -Session <session>   (state only)
 #                                           a new evaluation session, with the fixture that :tools:eval pushed to Kestrel's
 #                                           files/customization-fixtures/<name>.zip approved in the session's own store;
 #                                           answers session=<id> fixture=<name> approved=<n>
@@ -626,7 +627,7 @@ param(
     [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'requests-begin', 'requests-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed',
         'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match', 'conversion-state', 'holds', 'suggestion-accept',
         'learning-state', 'skill-draft', 'draft-approve', 'owner-store-state', 'owner-store-restore', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import', 'folder-reserve', 'folder-unreserve',
-        'seed', 'pick', 'pick-state', 'check', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')]
+        'clock-policy', 'seed', 'pick', 'pick-state', 'check', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')]
     [string]$Do,
     [ValidatePattern('^\d+/\d+/\d+$')][string]$Limits,
     [ValidateSet('voice', 'text', 'card')][string]$Channel,
@@ -640,6 +641,7 @@ param(
     [ValidatePattern('^(none|[a-z0-9-]{1,40})$')][string]$Fixture,
     [ValidateSet('standard', 'relaxed', 'full-auto')][string]$Mode,
     [string]$AgentFree,
+    [switch]$OwnerPhone,
     [string]$ItemPath,
     # plan 8H: the run id of the owner's store snapshot that owner-store-restore puts back
     [string]$Run,
@@ -682,8 +684,8 @@ if ($Command -eq 'conversation-type' -and -not $Tag -and ($Model -or $Live -or $
 if ($HandOver -and -not ($Command -eq 'voice-task' -and $Seconds -gt 0 -and $Reply)) { throw '-HandOver needs voice-task -Seconds and -Reply.' }
 if ($Command -eq 'customization-eval' -and $Do -notin @('open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match', 'conversion-state',
         'holds', 'suggestion-accept', 'learning-state', 'skill-draft', 'draft-approve', 'owner-store-state', 'owner-store-restore', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import',
-        'folder-reserve', 'folder-unreserve')) {
-    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, learning-state, skill-draft, draft-approve, owner-store-state, owner-store-restore, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.'
+        'clock-policy', 'folder-reserve', 'folder-unreserve')) {
+    throw 'customization-eval needs -Do open, state, clock-policy, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, learning-state, skill-draft, draft-approve, owner-store-state, owner-store-restore, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.'
 }
 if ($Command -eq 'folder-spike' -and $Do -notin @('seed', 'pick', 'pick-state', 'check', 'state', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')) {
     throw 'folder-spike needs -Do seed, pick, pick-state, check, state, release, collide, metadata, listed, relation, ids, forget, grants, reserve or unreserve.'
@@ -692,13 +694,14 @@ if ($Do -and $Command -notin @('conversation-control', 'goal-control', 'customiz
 if (($Parent -or $Child) -and -not ($Command -eq 'folder-spike' -and $Do -in @('relation', 'ids'))) { throw '-Parent and -Child need folder-spike -Do relation or ids.' }
 if ($ReadOnly -and -not ($Command -eq 'folder-spike' -and $Do -eq 'pick')) { throw '-ReadOnly needs folder-spike -Do pick.' }
 # Plan 8C: each of customization-eval's actions takes only its own arguments; a session goes with a tagged input or the memory.
+if ($OwnerPhone -and -not ($Command -eq 'customization-eval' -and $Do -eq 'open')) { throw '-OwnerPhone needs customization-eval -Do open.' }
 if (($Mode -or $AgentFree) -and -not ($Command -eq 'customization-eval' -and $Do -eq 'open')) { throw '-Mode and -AgentFree need customization-eval -Do open.' }
 if ($Fixture -and -not ($Command -eq 'customization-eval' -and $Do -in @('open', 'import'))) { throw '-Fixture needs customization-eval -Do open or import.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'open' -and -not $Fixture) { throw 'customization-eval -Do open needs -Fixture none or a fixture''s name.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'import' -and -not $Fixture) { throw 'customization-eval -Do import needs -Fixture with the zip''s name.' }
-$sessionActions = @('state', 'close', 'export', 'share', 'holds', 'suggestion-accept', 'learning-state', 'skill-draft', 'draft-approve', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import')
+$sessionActions = @('state', 'clock-policy', 'close', 'export', 'share', 'holds', 'suggestion-accept', 'learning-state', 'skill-draft', 'draft-approve', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import')
 if ($Command -eq 'customization-eval' -and (($Do -in $sessionActions -and -not $Session) -or ($Session -and $Do -notin ($sessionActions + 'routine-match' + 'conversion-state')))) {
-    throw 'customization-eval needs -Session with -Do state, close, export, share, holds, suggestion-accept, learning-state, skill-draft, draft-approve, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.'
+    throw 'customization-eval needs -Session with -Do state, clock-policy, close, export, share, holds, suggestion-accept, learning-state, skill-draft, draft-approve, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.'
 }
 if ($Command -eq 'customization-eval' -and $Do -in @('canaries', 'owner-canaries', 'owner-lease', 'routine-match', 'skill-draft', 'folder-reserve', 'folder-unreserve') -and -not $Text) { throw "customization-eval -Do $Do needs -Text." }
 if ($Remove -and $Command -eq 'customization-eval' -and $Do -ne 'owner-canaries') { throw 'customization-eval takes -Remove only with -Do owner-canaries.' }
@@ -737,7 +740,9 @@ if ($Long) { $extras += Format-HookExtra long b true }
 $textExtra = if ($Command -eq 'customization-eval' -and $Do -eq 'skill-draft') { 'script' } else { 'text' }
 if ($PSBoundParameters.ContainsKey('Text')) { $extras += Format-HookExtra $textExtra s $Text }
 if ($Direction) { $extras += Format-HookExtra direction s $Direction }
-if ($Action) { $extras += Format-HookExtra action s $Action }
+if ($Do -eq 'clock-policy') { $extras += Format-HookExtra action s state }
+elseif ($Action) { $extras += Format-HookExtra action s $Action }
+if ($OwnerPhone) { $extras += Format-HookExtra ownerPhone b true }
 if ($Show) { $extras += Format-HookExtra show s $Show }
 if ($On) { $extras += Format-HookExtra on b $On }
 if ($Source) { $extras += Format-HookExtra source s $Source }

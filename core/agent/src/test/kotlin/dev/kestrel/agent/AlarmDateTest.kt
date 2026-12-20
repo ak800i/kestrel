@@ -462,6 +462,17 @@ class AlarmDateTest {
         screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) { HOME }
     }
 
+    @Test fun aClippedConflictStopsTheIntentThroughTheProductionReader() = runTest {
+        val dump = samsung("list-clipped")
+        val hidden = dump.elements.single { it.bounds.isEmpty && ScreenTree.idName(it.viewId) == "alarm_list_item" }
+        val label = checkNotNull(hidden.contentDescription).substringBefore(',')
+        val h = alone("hour" to 8, "minute" to 0, "label" to label).intentAlone(SAMSUNG)
+        h.samsungList(UiAutomatorDump.snapshot(dump))
+        h.run("set an alarm")
+        assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+        assertTrue(h.lastRequestText(), "incomplete" in h.lastRequestText())
+    }
+
     @Test fun samsungConflictStopsAtTheListAndPutsTheAppBack() = runTest {
         val h = alone("hour" to 8, "minute" to 0, "label" to "Probe").intentAlone(SAMSUNG)
         h.samsungList(samsung("bootstrap-off").change("alarm_list_alarm_name") { it.copy(text = "Probe") })
@@ -649,7 +660,27 @@ class AlarmDateTest {
         assertTrue(h.lastRequestText(), h.lastRequestText().contains("inventory"))
     }
 
-    private fun samsungMove(repeatEditor: Boolean = false): Harness {
+    @Test fun pauseAfterBackLeavesTheDiscardDialogUntouched() = runTest {
+        val h = samsungMove(repeatEditor = true, pauseAfterBack = true)
+        h.run("set an alarm for January 5")
+        assertEquals(listOf(ScreenAction.Global(GlobalKind.BACK)), h.screen.actions.dropWhile { it !is ScreenAction.Global })
+        assertTrue(h.lastRequestText(), "the task was paused" in h.lastRequestText())
+    }
+
+    @Test fun pauseBeforeReturnLeavesTheOwnersNewAppInFront() = runTest {
+        val h = listing(SAMSUNG)
+        h.screen.installed += "com.android.launcher3"
+        h.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { samsung("weekly") }
+        h.screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) {
+            h.owner.gates += Gate.RESUMED
+            Screens.app("other.app", "Other")
+        }
+        h.run("list my alarms")
+        assertEquals(listOf("Launch", "Global"), h.kinds())
+        assertTrue(h.lastRequestText(), "the task was paused" in h.lastRequestText())
+    }
+
+    private fun samsungMove(repeatEditor: Boolean = false, pauseAfterBack: Boolean = false): Harness {
         val request = call("set_alarm", null, null, null, "hour" to 8, "minute" to 0, "label" to "Probe", "date" to "2055-01-05")
         val h = harness(clock = SAMSUNG, calls = listOf(request, stop))
         h.clock.time = ZonedDateTime.of(2054, 12, 19, 7, 0, 0, 0, ZoneId.of("Europe/Belgrade"))
@@ -660,7 +691,14 @@ class AlarmDateTest {
             .change("menu_alarm_add") { it.copy(text = "No alarms") }
         h.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { empty }
         h.screen.onOpen(first)
-        h.screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) { HOME }
+        h.screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) {
+            if (pauseAfterBack) {
+                h.owner.gates += Gate.RESUMED
+                samsung("discard")
+            } else {
+                HOME
+            }
+        }
         for ((id, next) in listOf(
             "alarm_list_cardView" to "editor", "alarm_datepicker" to "picker",
             "sesl_date_picker_calendar_header_next_button" to "picker-next", "Tuesday, January 5, 2055" to "picker-chosen",

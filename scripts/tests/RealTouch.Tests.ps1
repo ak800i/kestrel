@@ -109,6 +109,16 @@ Describe 'The real-touch helper' {
         $result.Detail | Should -Be 'end=FAILED_BY_MODEL ownerTouches=0 signals=0'
     }
 
+    It 'does not credit an interruption without an in-window touch, even after an early touch' {
+        $script:early = 1
+        $result = Invoke-RealTouch -Device 'R58N66RVD7Z' -Target screen -Ready { $true } -Watch {
+            [pscustomobject]@{ Acted = $true; Detail = 'end=INTERRUPTED signals=1' }
+        } -Mirror $mirror
+        $result.Outcome | Should -Be 'no-touch'
+        $result.Detail | Should -Match 'INTERRUPTED'
+        $script:orders[-1] | Should -Match 'outcome no-touch'
+    }
+
     It 'runs a dry run''s stand-in touch only after TOUCH NOW shows' {
         $script:touches = 1
         $result = Invoke-RealTouch -Device 'emulator-5554' -Target button -Ready { $true } -Watch { [pscustomobject]@{ Acted = $true; Detail = 'x' } } -Mirror $mirror -Touch { $script:orders.Add('stand-in touch') }

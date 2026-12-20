@@ -99,9 +99,16 @@ internal class PhoneAlarmStore(root: Path, private val run: String) {
 
     private val folder = root.resolve("eval/local/recovery")
     private val path = folder.resolve("$run.json")
+    private val pendingName = Regex("""${Regex.escape(run)}-\d+\.pending""")
+
+    private fun pending(): List<Path> {
+        if (Files.notExists(folder, NOFOLLOW_LINKS)) return emptyList()
+        check(folder.toRealPath() == folder.toAbsolutePath().normalize()) { "Recovery requires a local directory." }
+        return Files.newDirectoryStream(folder) { pendingName.matches(it.fileName.toString()) }.use { it.toList() }
+    }
 
     fun create(record: PhoneAlarmRecord) {
-        check(Files.notExists(path, NOFOLLOW_LINKS)) { "A recovery record already exists." }
+        check(Files.notExists(path, NOFOLLOW_LINKS) && pending().isEmpty()) { "A recovery record already exists." }
         persist(record)
     }
 
@@ -115,7 +122,7 @@ internal class PhoneAlarmStore(root: Path, private val run: String) {
         check(record.run == run)
         Files.createDirectories(folder)
         check(folder.toRealPath() == folder.toAbsolutePath().normalize()) { "Recovery requires a local directory." }
-        val next = Files.createTempFile(folder, "$run-", ".pending")
+        val next = Files.createFile(folder.resolve("$run-${java.security.SecureRandom().nextLong().toULong()}.pending"))
         try {
             privateAccess(next, initialize = true)
             FileChannel.open(next, WRITE, NOFOLLOW_LINKS).use { channel ->
@@ -132,10 +139,20 @@ internal class PhoneAlarmStore(root: Path, private val run: String) {
     }
 
     fun read(): PhoneAlarmRecord {
-        check(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "Missing alarm recovery record." }
-        privateAccess(path)
+        if (Files.notExists(path, NOFOLLOW_LINKS)) {
+            // An interrupted first create has no committed predecessor and cannot have issued an action.
+            val first = checkNotNull(pending().singleOrNull()) { "Missing alarm recovery record." }
+            check(decode(first).operations.isEmpty()) { "Missing committed alarm recovery record." }
+            Files.move(first, path, ATOMIC_MOVE)
+        }
+        return decode(path)
+    }
+
+    private fun decode(file: Path): PhoneAlarmRecord {
+        check(Files.isRegularFile(file, NOFOLLOW_LINKS)) { "Missing alarm recovery record." }
+        privateAccess(file)
         return try {
-            Json.decodeFromString<PhoneAlarmRecord>(Files.readString(path)).also { check(it.run == run) }
+            Json.decodeFromString<PhoneAlarmRecord>(Files.readString(file)).also { check(it.run == run) }
         } catch (_: Exception) {
             // Serialization exceptions include parts of the input, even in the cause.
             error("Corrupt alarm recovery record.")
@@ -147,6 +164,13 @@ internal class PhoneAlarmStore(root: Path, private val run: String) {
         check(PhoneAlarms.compare(record.inventory, after, LocalDateTime.parse(record.started), now) != null) {
             "The alarm inventory changed. Recovery record retained."
         }
+        val copies = pending()
+        for (file in copies) {
+            val copy = decode(file)
+            check(copy.copy(operations = record.operations) == record) { "Unrelated pending inventory. Recovery record retained." }
+        }
+        copies.forEach(Files::delete)
+        check(pending().isEmpty()) { "Pending recovery record deletion could not be verified." }
         Files.delete(path)
         check(Files.notExists(path, NOFOLLOW_LINKS)) { "Alarm recovery record deletion could not be verified." }
     }

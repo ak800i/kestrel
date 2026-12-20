@@ -47,6 +47,34 @@ class PhoneAlarmRecordTest {
         assertTrue(Files.notExists(path))
     }
 
+    @Test fun verifiedRecoveryRemovesEveryFlushedCopyOfOnlyThisRun() = withRecord {
+        val pending = listOf("$run-123.pending", "$run-456.pending", "$run-other-123.pending").map(path::resolveSibling)
+        try {
+            for (file in pending) {
+                Files.createLink(file, path)
+                store.write(record)
+            }
+            assertThrows(IllegalStateException::class.java) { store.finish(emptyList(), now) }
+            assertTrue(pending.all { Files.exists(it) })
+            PhoneAlarmStore(root, run).finish(record.inventory, now)
+            assertTrue(pending.take(2).all { Files.notExists(it) })
+            assertTrue(Files.exists(pending.last()))
+        } finally {
+            pending.forEach(Files::deleteIfExists)
+        }
+    }
+
+    @Test fun interruptedInitialRenameCanBeRecoveredWithoutAnotherCreate() = withRecord {
+        val pending = path.resolveSibling("$run-789.pending")
+        try {
+            Files.move(path, pending)
+            PhoneAlarmStore(root, run).finish(record.inventory, now)
+            assertTrue(Files.notExists(pending))
+        } finally {
+            Files.deleteIfExists(pending)
+        }
+    }
+
     @Test fun noValueReachesOutputEvenWhenReadingACorruptRecord() {
         val bytes = ByteArrayOutputStream()
         val stdout = System.out

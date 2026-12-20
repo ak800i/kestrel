@@ -81,7 +81,7 @@ function Invoke-RealTouch {
     }
     $state = (Send-TouchPrompt $Device ([ordered]@{ do = 'state' })).Pairs
     $touches = [int]$state['touches']
-    $outcome = if ($ended -and $ended.Acted) { 'acted' } elseif ($touches -gt 0) { 'not-acted' } else { 'no-touch' }
+    $outcome = if ($touches -le 0) { 'no-touch' } elseif ($ended -and $ended.Acted) { 'acted' } else { 'not-acted' }
     $shown = Send-TouchPrompt $Device ([ordered]@{ do = 'finish'; outcome = $outcome })
     & $Mirror "The phone now shows $($shown.Big): $($shown.Small)"
     [pscustomobject]@{

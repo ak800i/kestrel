@@ -16,6 +16,8 @@ data class WindowSummary(
     val layer: Int = 0,
     val active: Boolean = false,
     val focused: Boolean = false,
+    /** Structural evidence only: no labels or action targets from nodes outside the visible window. */
+    val clippedViewIds: Set<String> = emptySet(),
 ) {
     /** Counts and lengths only: a window's title can name a chat (spec 13.5). */
     override fun toString(): String =

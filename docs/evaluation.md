@@ -4,7 +4,7 @@ The commands below use `$serial` as [Testing on a device](testing.md) sets it.
 
 ## Samsung Clock on the A71
 
-Hold `a71.lock` and `gradle.lock` for the session. The watched recorder unlocks the registered phone once, keeps raw screens in memory and restores the screen and stay-awake setting. These commands use the scripted model, not a provider:
+Hold `a71.lock` for the session and `gradle.lock` for each job, including its Gradle stop. The watched recorder unlocks the registered phone once, keeps raw screens in memory and restores the screen and stay-awake setting. These commands use the scripted model, not a provider:
 
 ```powershell
 scripts\samsung-clock-record.ps1 -Serial R58N66RVD7Z -Output dry -Tasks alarm
@@ -13,9 +13,9 @@ scripts\samsung-clock-record.ps1 -Serial R58N66RVD7Z -Output dry -Tasks 'alarm-d
 
 Each task runs three times. `alarm` asks for tomorrow at a time still at least three hours ahead today. If none is available, it is untestable. `alarm-date` asks for a date three days ahead. `list-alarms` checks two weekly test alarms and rejects a reply that includes the decoy or another time. The last two tasks belong to the multi-turn suite. A dry clock run that finds Kestrel off selects silent input before starting it and restores Off before releasing that input.
 
-Every A71 evaluation session starts with no permission to change alarms. The clock setup records the complete inventory and the authorized identity before granting a single operation to that run. The guard checks the session before every turn and revokes grants before cleanup. Only the test cards are removed. The final comparison covers the entire list, including disabled alarms.
+Every A71 evaluation session starts with no permission to change alarms or timers. The clock setup records the complete inventory and the authorized identity before granting a single operation to that run. The timer task may start one five-minute timer only after checking for an existing timer and registering cleanup. The guard checks the session before every turn. Revocation waits for an intent already being sent before cleanup starts. Only the test cards are removed. The final comparison covers the entire list, including disabled alarms.
 
-If cleanup stops, do not start another series. Keep the lock and the current-user-only `eval\local\recovery\<run-id>.json` private. The controller runs `scripts\samsung-clock-record.ps1 -Serial R58N66RVD7Z -Output recover -Run <run-id>`. Recovery checks the list and the selected card again before deleting anything, and verifies that the private record is gone after restoration. Never print the file or clear Samsung Clock's data.
+If cleanup stops, do not start another series. Keep the lock and protect `eval\local\recovery\<run-id>.json` and any `<run-id>-<number>.pending` files. The controller runs `scripts\samsung-clock-record.ps1 -Serial R58N66RVD7Z -Output recover -Run <run-id>`, even if the first rename was interrupted. Recovery checks the list and the selected card again before deleting anything. After verifying the restore, it checks and deletes the private copies for that run. Only explicit probes record fixtures. Never print a recovery file or clear Samsung Clock's data.
 
 ## Running the evaluation
 

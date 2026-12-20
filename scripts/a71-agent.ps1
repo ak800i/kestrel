@@ -358,9 +358,29 @@ function Invoke-DeviceHook([string]$Device, [string]$Command, [hashtable]$With =
     (& "$PSScriptRoot\hook.ps1" -Serial $Device -Command $Command @With) -join "`n"
 }
 
+function Assert-IdleClockPolicy($State) {
+    if ($State['clockPolicy'] -cne 'installed' -or $State['active'] -cne 'none') {
+        throw 'The A71 evaluation needs an installed, idle clock policy.'
+    }
+}
+
+function Invoke-AgentInput([string]$Device, [string]$Command, [hashtable]$With) {
+    if (-not $With.Session) { throw 'The task needs an evaluation session.' }
+    if ($Device -ne $EmulatorSerial) {
+        $state = Invoke-DeviceHook $Device customization-eval @{ Do = 'clock-policy'; Session = $With.Session }
+        Assert-IdleClockPolicy (ConvertFrom-HookPairs $state)
+    }
+    Invoke-DeviceHook $Device $Command $With
+}
+
 # The form that the check runner (scripts\lib\AutoCheck.ps1) and the speech checks call: the device is $Serial of the
 # caller, which a step that runs them on kestrel-api37 sets for its own call.
-function Invoke-Hook([string]$Command, [hashtable]$With = @{}) { Invoke-DeviceHook $Serial $Command $With }
+function Invoke-Hook([string]$Command, [hashtable]$With = @{}) {
+    if ($With.Session -and $Command -in 'voice', 'voice-expect', 'conversation-type') {
+        return Invoke-AgentInput $Serial $Command $With
+    }
+    Invoke-DeviceHook $Serial $Command $With
+}
 
 function Invoke-Device([string]$Device, [string]$Command) { Invoke-SettingsCommand -Serial $Device -Command $Command }
 
@@ -413,9 +433,9 @@ function Complete-Restore($Restore) {
 # memory. A session holds its own store, memory and usage, so the owner's stay as they were.
 function Open-AgentEvaluation([string]$Device) {
     if ($script:agentEvaluations.ContainsKey($Device)) { return $script:agentEvaluations[$Device].Data.Session }
-    # Plan 9C, Task 14: open A71 sessions with ownerPhone=true and no clock authorizations.
-    # Require clockPolicy=installed before returning a session and check it again before every turn.
-    $opened = ConvertFrom-HookPairs (Invoke-DeviceHook $Device customization-eval @{ Do = 'open'; Fixture = 'none' })
+    $options = @{ Do = 'open'; Fixture = 'none' }
+    if ($Device -ne $EmulatorSerial) { $options.OwnerPhone = $true }
+    $opened = ConvertFrom-HookPairs (Invoke-DeviceHook $Device customization-eval $options)
     $session = "$($opened['session'])"
     if ($session -cnotmatch '^[a-z0-9]{16,32}$') { throw "No evaluation session opened on $(Get-DeviceName $Device)." }
     $restore = Register-Restore "the evaluation session on $(Get-DeviceName $Device)" "Run: scripts\hook.ps1 -Serial $Device customization-eval -Do close -Session $session" @{ Device = $Device; Session = $session } {
@@ -425,6 +445,7 @@ function Open-AgentEvaluation([string]$Device) {
         $script:agentEvaluations.Remove($Data.Device)
     }
     if ($opened['fixture'] -ne 'none' -or $opened['approved'] -ne '0') { throw 'Unexpected evaluation fixture.' }
+    if ($options.OwnerPhone) { Assert-IdleClockPolicy $opened }
     $script:agentEvaluations[$Device] = $restore
     $session
 }
@@ -868,7 +889,7 @@ function Invoke-FingerCheck([string]$Device) {
         # The task starts after his Enter, with a script of its own, so that only a touch after the prompt can end it.
         Install-AgentScriptOn $Device 'finger.json' (Get-SpeechScript wait) $session
         $tag = New-CheckTag
-        Invoke-DeviceHook $Device voice @{ Send = 'heard'; Text = 'Kestrel, wait on this screen.'; Named = $true; Tag = $tag; Session = $session } | Out-Null
+        Invoke-AgentInput $Device voice @{ Send = 'heard'; Text = 'Kestrel, wait on this screen.'; Named = $true; Tag = $tag; Session = $session } | Out-Null
         $state = Wait-AgentState -Tag $tag -Seconds 30 -Until { param($State) $State['phase'] -eq 'running' }
         if (-not $state -or $state['phase'] -ne 'running') { throw 'the finger check''s task did not start' }
         # The task runs a moment before its touch watcher's window shows, and a touch before that ends nothing, so the phone
@@ -2050,7 +2071,7 @@ function Invoke-LookCloserChecks {
             } else {
                 $with.Live = $true
             }
-            Invoke-DeviceHook $device voice $with | Out-Null
+            Invoke-AgentInput $device voice $with | Out-Null
             $end = $null
             try {
                 $end = Wait-LiveTask -Serial $device -Tag $tag -Answer $answer -App 'dev.kestrel.testapp'

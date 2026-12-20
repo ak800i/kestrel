@@ -1,5 +1,8 @@
 package dev.kestrel.screen.model
 
+import dev.kestrel.screen.read.NodeData
+import dev.kestrel.screen.read.SnapshotBuilder
+import dev.kestrel.screen.read.WindowData
 import org.w3c.dom.Element
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -10,6 +13,57 @@ import javax.xml.parsers.DocumentBuilderFactory
  * test fixtures' resources, which hold no data of the owner's.
  */
 object UiAutomatorDump {
+    /** Replay the recorded tree through the same visibility and label rules as a live window. */
+    fun snapshot(dump: ScreenSnapshot): ScreenSnapshot {
+        val window = dump.windows.single()
+        val children = dump.elements.indices.groupBy { dump.elements[it].parent }
+        fun node(index: Int): NodeData = with(dump.elements[index]) {
+            val element = this
+            val nested = children[index].orEmpty()
+            object : NodeData {
+                override val packageName = element.packageName
+                override val className = element.className
+                override val text = element.text
+                override val contentDescription = element.contentDescription
+                override val hint = element.hint
+                override val supplementalDescription = element.supplementalDescription
+                override val stateDescription = element.stateDescription
+                override val viewId = element.viewId
+                override val bounds = element.bounds
+                override val visible = true
+                override val enabled = element.enabled
+                override val clickable = element.clickable
+                override val longClickable = element.longClickable
+                override val editable = element.editable
+                override val checkable = element.checkable
+                override val checked = element.checked
+                override val scrollable = element.scrollable
+                override val focused = element.focused
+                override val selected = element.selected
+                override val password = element.password
+                override val phone = element.phone
+                override val dataSensitive = element.dataSensitive
+                override val slider = element.slider
+                override val hasRange = false
+                override val actions = element.actions
+                override val childCount = nested.size
+                override fun child(index: Int) = node(nested[index])
+            }
+        }
+        val recorded = object : WindowData {
+            override val id = window.id
+            override val kind = window.kind
+            override val isOverlay = false
+            override val title = window.title
+            override val bounds = window.bounds
+            override val layer = window.layer
+            override val active = window.active
+            override val focused = window.focused
+            override val root = node(children.getValue(null).single())
+        }
+        return SnapshotBuilder(clock = { dump.takenAtMillis }).build(listOf(recorded)).snapshot
+    }
+
     /** kestrel-api37's Settings page [page] (`main`, `main-scrolled`, `accessibility`, `security`, `device-admin`, `passwords`). */
     fun settingsApi37(page: String): ScreenSnapshot = read("settings-api37/$page.xml")
 

@@ -37,17 +37,24 @@ internal class Launches(private val run: TaskRun) {
      * which the command's record names, also when no later step acts in it (design 8.1 of sub-project 7).
      */
     suspend fun open(launch: CheckedLaunch, alarmOperation: String? = null): ActionOutcome {
+        suspend fun send() = run.ports.screen.act(ScreenAction.Launch(launch))
         val activity = launch.opens as? CheckedLaunch.Opens.Activity
-        if (run.ports.clockPolicy != null && activity != null) {
+        val policy = run.ports.clockPolicy
+        val outcome = if (policy != null && activity != null) {
+            val denied = ActionOutcome(false, reason = "This evaluation cannot change the clock.")
             val target = launch.target
             val clock = run.ports.screen.resolve(IntentSpec("android.intent.action.SET_ALARM"))
-            if (target == clock || ClockApps.of(target) != null) {
-                val allowed = activity.intent.action == "android.intent.action.SHOW_ALARMS" ||
-                    (activity.intent.action == "android.intent.action.SET_ALARM" && alarmOperation != null && target == clock)
-                if (!allowed) return ActionOutcome(false, reason = "This evaluation cannot change the clock.")
+            when (activity.intent.action) {
+                "android.intent.action.SET_ALARM", "android.intent.action.SET_TIMER" -> {
+                    if (target != clock || target != ClockApps.ownerPhonePackage) return denied
+                    policy.dispatch(run.clockRun ?: return denied, alarmOperation, activity.intent, ::send) ?: return denied
+                }
+                "android.intent.action.SHOW_ALARMS" -> send()
+                else -> if (target == clock || ClockApps.of(target) != null) return denied else send()
             }
+        } else {
+            send()
         }
-        val outcome = run.ports.screen.act(ScreenAction.Launch(launch))
         if (outcome.done) launch.target?.let { run.trace.acted(it) }
         return outcome
     }

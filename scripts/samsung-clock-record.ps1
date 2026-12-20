@@ -123,12 +123,10 @@ function Invoke-ClockAwake([scriptblock]$Body) {
 }
 
 function Complete-ClockProbe {
-    if (& $HasRecord) {
+    if ($Output -eq 'recover' -or (& $HasRecord)) {
         if ((& $Evaluate clock-alarms recover --device $Serial --run $Run) -ne 0 -or (& $HasRecord)) {
             throw 'Recovery stopped. The controller must check the alarm inventory now.'
         }
-    } elseif ($Output -eq 'recover') {
-        throw 'Recovery needs the existing run record.'
     }
     if ((& $Evaluate clock-alarms count --device $Serial) -ne 0) { throw 'The final alarm inventory is incomplete.' }
 }

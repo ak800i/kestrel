@@ -208,6 +208,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val builder = ObservationBuilder(redactor, settings.agentFree, quoting)
     private val choices = ToolChoices()
     val launches = Launches(this)
+    var clockRun: String? = null
+        private set
     private val screenSteps = ScreenSteps(this)
     private val dataSteps = DataSteps(this)
     private val looks = LookCloser(this)
@@ -358,6 +360,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     private suspend fun start() {
+        clockRun = ports.clockPolicy?.activeRun()
         // Spec 22.5.1: the standing block passes the run's redactor before anything else of the run, so that its
         // placeholders depend on the pinned files alone and it is the same for every command.
         val launcher = advisory("apps", emptyList()) { ports.apps.launcherApps() }.filter { !settings.closed(it.packageName) }

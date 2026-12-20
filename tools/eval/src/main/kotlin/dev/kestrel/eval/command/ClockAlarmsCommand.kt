@@ -28,11 +28,11 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
     private val session = Session(environment, command.device)
     private val device = session.device
     private val action = command.action
+    internal val clock = SamsungPhoneClock(session, environment, capture = action is AlarmAction.Probe)
 
     fun execute(): Int = session.guarded {
         if (device.kind != DeviceKind.A71) throw Refusal("Clock inventory requires the A71.")
         OwnerPhoneGuard.requireUnlocked(device)
-        val clock = SamsungPhoneClock(session, environment, capture = true)
         var start: LocalDateTime? = null
         val before = when (action) {
             AlarmAction.Count -> clock.read()
@@ -138,11 +138,14 @@ internal class SamsungPhoneClock(private val session: Session, private val envir
         Regex("""mCurrentFocus=Window\{\S+ \S+ ${Regex.escape(ClockApp.SAMSUNG)}/""").containsMatchIn(it)
     }
 
-    private fun screen(): UiDump {
+    internal fun screenArguments(): List<String> {
         val source = listOf("-Serial", device.serial, "-ClockReader", ProcessHandle.current().pid().toString())
         val related = if (sentLabels.size > 1) listOf("-Related", sentLabels.joinToString(",")) else emptyList()
-        val arguments = if (capture) source + recording + related + listOf("-RingDay", ringDay) else source
-        val result = scripts.run("screen.ps1", arguments, 60.seconds)
+        return if (capture) source + recording + related + listOf("-RingDay", ringDay) else source
+    }
+
+    private fun screen(): UiDump {
+        val result = scripts.run("screen.ps1", screenArguments(), 60.seconds)
         if (result.exitCode != 0) incomplete("screen reader")
         if (!ScreenBinding.bound(session.hooks, environment.clock)) incomplete("accessibility binding")
         return UiDump.parse(result.out)

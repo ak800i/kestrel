@@ -49,6 +49,8 @@ internal object SamsungClock : ClockApp {
     override fun window(screen: ScreenSnapshot, today: LocalDate): ClockWindow? {
         val page = page(screen) ?: return null
         if (!page.isList) return null
+        val clipped = ScreenTree.frontWindow(screen)?.clippedViewIds ?: return null
+        if ("$packageName:id/alarm_list_cardView" in clipped || "$packageName:id/alarm_list_item" in clipped) return null
         val edges = page.list?.bounds ?: ScreenTree.frontWindow(screen)?.bounds ?: return null
         if (page.rows.isEmpty() && page.elements.none { words(it.text) in setOf("No alarms", "No alarms set") }) return null
         if (page.elements.count { it.id() == "alarm_list_item" } != page.rows.size) return null
@@ -163,9 +165,15 @@ internal object SamsungClock : ClockApp {
         val item = one("alarm_list_item")
 
         fun card(today: LocalDate): ClockCard? {
-            val time = ClockText.time(words(one("alarm_item_time")?.text)) ?: return null
+            val digits = words(one("alarm_item_time")?.text)
+            if (!DIGITS.matches(digits)) return null
+            val time = ClockText.time(digits) ?: return null
             val switch = one("alarm_onoff_switch")?.takeIf { it.checkable } ?: return null
             val label = one("alarm_list_alarm_name")?.let { words(it.text).takeIf(String::isNotEmpty) ?: return null }
+            val summary = words(item?.contentDescription).removePrefix("${label.orEmpty()}, ")
+            if (MERIDIEM.containsMatchIn(summary)) return null
+            val spokenTime = (SPOKEN_TIME.find(summary) ?: SUMMARY_TIME.find(summary))?.groupValues ?: return null
+            if (spokenTime[1].toInt() != time.hour || spokenTime[2].ifEmpty { "0" }.toInt() != time.minute) return null
             val date = one("alarm_list_alert_date")
             if (date != null) {
                 val day = ring(date, today) ?: return null
@@ -173,7 +181,6 @@ internal object SamsungClock : ClockApp {
             }
             if (one("alarm_alert_repeat_days") == null && children.none { it.id()?.startsWith("letter_") == true }) return null
             val dots = DayOfWeek.entries.filter { one("dot_${it.name.lowercase()}") != null }.toSet()
-            val summary = words(item?.contentDescription).removePrefix("${label.orEmpty()}, ")
             val spoken = when {
                 ", Every day," in summary -> DayOfWeek.entries.toSet()
                 ", Weekdays," in summary -> DayOfWeek.entries.take(5).toSet()
@@ -185,6 +192,10 @@ internal object SamsungClock : ClockApp {
     }
 
     private const val NO_DAY = "the calendar does not offer that day"
+    private val DIGITS = Regex("""\d{1,2}:\d{2}""")
+    private val MERIDIEM = Regex("""\b[ap]\.?\s*m\b""", RegexOption.IGNORE_CASE)
+    private val SUMMARY_TIME = Regex("""^(\d{1,2})(?:\s*[.:,]?\s*(\d{2}))?\s*,""")
+    private val SPOKEN_TIME = Regex("""^(\d{1,2})\s*(?:hours?|h),?\s*(\d{1,2})\s*(?:minutes?|min|m),""")
     private val MONTH = DateTimeFormatter.ofPattern("MMMM uuuu", Locale.ENGLISH)
     private val dates = listOf("EEE, MMM d", "EEE, d MMM", "EEEE, MMMM d", "EEEE, d MMMM")
         .map { DateTimeFormatter.ofPattern(it, Locale.ENGLISH) }

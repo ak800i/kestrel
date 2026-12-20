@@ -35,7 +35,7 @@ BeforeAll {
         'Invoke-OwnerItem', 'Invoke-OwnerStep',
         'Register-TouchSourceRestore', 'Close-FirefoxCrashQuestion', 'Test-PlayPage', 'Get-PlayPackages',
         'Request-OwnerItem', 'Install-FromPlay', 'Start-Listening', 'Invoke-FingerCheck', 'Invoke-OwnerStep2', 'Get-DefaultProfileKind', 'Test-CompareModel',
-        'Open-AgentEvaluation', 'Install-AgentScriptOn', 'Revoke-ScreenshotApprovals', 'Invoke-LookCloserChecks',
+        'Open-AgentEvaluation', 'Assert-IdleClockPolicy', 'Invoke-AgentInput', 'Install-AgentScriptOn', 'Revoke-ScreenshotApprovals', 'Invoke-LookCloserChecks',
         'Invoke-RecordingsStep', 'Invoke-EmulatorTasks', 'Invoke-EmulatorRunsStep', 'Invoke-CompareStep')
     # The Telegram build that a device has, and the reset of the live sessions at the start of a sitting (fix-5c-telegram).
     $helpers += @('Get-TelegramPackage', 'Get-AuthenticatorPackage', 'Close-LiveSession', 'Close-LiveSessionsAtStart')
@@ -691,7 +691,8 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         Mock Invoke-DeviceHook { 'sent heard' } -ParameterFilter { $Command -eq 'voice' }
         Mock Invoke-DeviceHook { 'script=none' } -ParameterFilter { $Command -eq 'agent-script' }
         $pending = [System.Collections.Generic.List[object]]::new()
-        Mock Invoke-DeviceHook { 'session=abcdef0123456789 fixture=none approved=0' } -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'open' }
+        Mock Invoke-DeviceHook { 'session=abcdef0123456789 fixture=none approved=0 clockPolicy=installed active=none' } -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'open' }
+        Mock Invoke-DeviceHook { 'clockPolicy=installed active=none' } -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'clock-policy' }
         Mock Invoke-DeviceHook { 'closed=yes' } -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'close' }
         Mock Install-AgentScriptOn {}
         Mock Get-ScreenCount { 1 }
@@ -700,6 +701,7 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         Invoke-LookCloserStep
 
         Should -Invoke Install-AgentScriptOn -Times 4 -Exactly -ParameterFilter { $Name -eq 'look-closer.json' -and $Session -eq 'abcdef0123456789' }
+        Should -Invoke Invoke-DeviceHook -Times 2 -Exactly -ParameterFilter { $Device -eq $A71 -and $With.Do -eq 'clock-policy' -and $With.Session -eq 'abcdef0123456789' }
         Should -Invoke Invoke-DeviceHook -Times 4 -Exactly -ParameterFilter { $Command -eq 'voice' -and -not $With.Live -and $With.Session -eq 'abcdef0123456789' }
         Should -Invoke Invoke-DeviceHook -Times 4 -Exactly -ParameterFilter { $Command -eq 'agent-script' -and $With.Clear -and $With.Session -eq 'abcdef0123456789' }
         Should -Invoke Invoke-DeviceHook -Times 2 -Exactly -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'close' -and $With.Session -eq 'abcdef0123456789' }
@@ -1429,7 +1431,19 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         $results[-1] | Should -BeExactly 'kestrel-api37: 2 of 2 speech checks passed'
     }
 
+    It 'rejects an A71 session without an idle clock policy and still registers its close' {
+        $EmulatorSerial = 'emulator-5554'
+        $script:agentEvaluations = @{}
+        Mock Invoke-DeviceHook { 'session=abcdef0123456789 fixture=none approved=0' }
+        Mock Register-Restore { [pscustomobject]@{ Data = $Data } }
+        { Open-AgentEvaluation 'R58N66RVD7Z' } | Should -Throw '*clock policy*'
+        Should -Invoke Register-Restore -Times 1 -Exactly
+        Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $With.OwnerPhone }
+        $script:agentEvaluations.Count | Should -Be 0
+    }
+
     It 'opens one evaluation session per device for the sitting, checks that it holds nothing, and closes it with the restores (plan 9C)' {
+        $EmulatorSerial = 'emulator-5554'
         $script:agentEvaluations = @{}
         $restores = [System.Collections.Generic.List[object]]::new()
         Mock Invoke-DeviceHook { 'session=abcdef0123456789 fixture=none approved=0' } -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'open' -and $With.Fixture -eq 'none' }
@@ -1482,6 +1496,7 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
     It 'goes to branch B only after a touch that reached the screen without Kestrel acting, and asks for the same try again after no touch' {
         $DryRun = $false
         $recordFile = Join-Path $TestDrive 'finger-record-b.json'
+        Mock Invoke-DeviceHook { 'clockPolicy=installed active=none' } -ParameterFilter { $Command -eq 'customization-eval' -and $With.Do -eq 'clock-policy' }
         Mock Register-TouchSourceRestore { }
         Mock Open-AgentEvaluation { 'abcdef0123456789' }
         Mock Invoke-DeviceHook { 'rule=CREDITS branch=A' } -ParameterFilter { $Command -eq 'agent-touch-source' }

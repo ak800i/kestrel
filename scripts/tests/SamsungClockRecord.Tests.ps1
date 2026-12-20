@@ -171,6 +171,15 @@ Describe 'Samsung Clock''s read-only recordings' {
         $script:commands[-1] | Should -BeExactly 'settings put global stay_on_while_plugged_in 4'
     }
 
+    It 'lets the private store verify an interrupted first rename when no JSON file exists yet' {
+        $Output = 'recover'
+        $Run = 'unit-test'
+        $HasRecord = { $false }
+        $Evaluate = { $script:commands.Add($args -join ' '); 0 }
+        Write-ClockOutput
+        $script:commands | Should -Be @("clock-alarms recover --device $Serial --run $Run", "clock-alarms count --device $Serial")
+    }
+
     It 'recovery uses the existing record only, checks its removal and never probes' {
         $Output = 'recover'
         $Run = 'unit-test'

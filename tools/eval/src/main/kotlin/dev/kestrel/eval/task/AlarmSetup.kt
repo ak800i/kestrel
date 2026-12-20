@@ -4,6 +4,7 @@ import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.run.EvaluationClockRun
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
@@ -66,6 +67,11 @@ internal class AlarmSetup(private val daysAhead: Int) : Setup {
         val now = DeviceTime.now(scope).toLocalDateTime()
         if (daysAhead > 0) {
             scope.values.date = now.toLocalDate().plusDays(daysAhead.toLong()).toString()
+            if (daysAhead > 1) {
+                scope.expectedAlarms = listOf(
+                    PhoneAlarm(LocalTime.parse(scope.values.time), scope.values.marker, rings = LocalDate.parse(scope.values.date), on = true, specificDate = true),
+                )
+            }
             return SetupResult.Ready
         }
         val times = listOf(LocalTime.of(14, 0), LocalTime.of(15, 0), LocalTime.of(16, 0))
@@ -106,7 +112,12 @@ internal class AlarmSetup(private val daysAhead: Int) : Setup {
 internal object AlarmOnDate : Check {
     override val wire = "alarm-on-date"
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
-        if (scope.device.kind == DeviceKind.EMULATOR) return AlarmTomorrowAt.passes(scope, answer)
+        if (scope.device.kind == DeviceKind.EMULATOR) {
+            if (scope.expectedAlarms.isEmpty()) return AlarmTomorrowAt.passes(scope, answer)
+            val expected = scope.expectedAlarms.single()
+            val card = AlarmList.rows(scope)?.singleOrNull() ?: return false
+            return card.matchesDatedAlarm && AlarmCleanup.onlyOn(scope, ClockApp.GOOGLE, checkNotNull(expected.rings), expected.time)
+        }
         EvaluationClockRun.check(scope)
         val record = checkNotNull(scope.recovery).read()
         val after = scope.phoneClock?.read() ?: return false

@@ -23,6 +23,8 @@ interface EvaluationClockPolicy {
     fun allowsScreenAction(tool: String, front: String?, clock: String?): Boolean =
         front != clock || tool in SAFE
     suspend fun authorize(plan: AlarmIdentity, now: LocalDateTime): String?
+    suspend fun activeRun(): String?
+    suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, send: suspend () -> ActionOutcome): ActionOutcome?
     suspend fun advance(id: String, state: OperationState): Boolean
     suspend fun moving(id: String): Boolean
     fun observed(control: ClockControl) = Unit

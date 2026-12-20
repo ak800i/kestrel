@@ -1,5 +1,11 @@
 package dev.kestrel.eval.task
 
+import dev.kestrel.eval.command.AlarmAction
+import dev.kestrel.eval.command.ClockAlarmsCommand
+import dev.kestrel.eval.command.Command
+import dev.kestrel.eval.command.Environment
+import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.device.Processes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -77,6 +83,37 @@ class PhoneAlarmRunTest {
             assertTrue(fixture.restores.runAll().isEmpty())
         } finally {
             Files.deleteIfExists(root.resolve("eval/local/recovery/${scope.runId}.json"))
+        }
+    }
+
+    @Test fun standaloneRecoveryOfTwoWeeklyAlarmsAndADecoyNeverRecordsFixtures() {
+        val fixture = FakeRun(DeviceKind.A71)
+        val environment = Environment(root, { fixture.adb }, Processes { _, _ -> error("Unexpected process") }, fixture.clock, System.out, {})
+        val command = Command.ClockAlarms(fixture.adb.serial, AlarmAction.Recover(run))
+        val reader = ClockAlarmsCommand(environment, command).clock
+        val decoy = if (record.marker == "K0000000") "K1111111" else "K0000000"
+        val alarms = List(3) { index ->
+            PhoneAlarm(LocalTime.of(14 + index, 0), if (index == 2) decoy else record.marker, setOf(java.time.DayOfWeek.of(index + 1)), on = true)
+        }
+        val interrupted = record.copy(
+            times = alarms.map { it.time }, decoy = decoy,
+            operations = alarms.map { PhoneOperation(it, AlarmState.CREATING) },
+        )
+        val recovery = object : PhoneAlarmUi by clock {
+            override fun recordRecovery(record: PhoneAlarmRecord) = reader.recordRecovery(record)
+            override fun read(): List<PhoneAlarm> {
+                assertEquals(listOf("-Serial", fixture.adb.serial, "-ClockReader", ProcessHandle.current().pid().toString()), reader.screenArguments())
+                return cards.toList()
+            }
+            override fun select(alarm: PhoneAlarm) { selected = listOf(alarm) }
+        }
+        try {
+            store.create(interrupted)
+            cards += alarms
+            PhoneAlarmRun(store, recovery).recover()
+            assertEquals(listOf(owner), cards)
+        } finally {
+            Files.deleteIfExists(path)
         }
     }
 

@@ -1,10 +1,12 @@
 package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.samsung
+import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.AlarmIdentity
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.EvaluationClockPolicy
+import dev.kestrel.agent.port.IntentExtra
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.OperationState
 import dev.kestrel.agent.port.ScreenAction
@@ -25,8 +27,16 @@ class EvaluationClockTest {
     private val now = LocalDateTime.of(2031, 2, 2, 7, 0)
     private val identity = AlarmIdentity("K123abcd", LocalTime.NOON, emptySet(), now.toLocalDate(), null)
     private var used = false
+    private var revoked = false
+    private var timerGranted = false
     private val states = mutableListOf<OperationState>()
     private val policy = object : EvaluationClockPolicy {
+        override suspend fun activeRun() = "test"
+        override suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, send: suspend () -> ActionOutcome): ActionOutcome? {
+            if (revoked || (operation != "id" && !timerGranted)) return null
+            return send().also { if (operation != null && it.done) states += OperationState.LAUNCHED }
+        }
+
         override suspend fun authorize(plan: AlarmIdentity, now: LocalDateTime): String? {
             if (used || plan != identity || plan.firstRing.atTime(plan.time) < now.plusHours(3)) return null
             used = true
@@ -45,7 +55,10 @@ class EvaluationClockTest {
         val h = Harness(home, listOf(call("set_alarm", null, null, null, *arguments.toTypedArray()), stop))
         h.clockPolicy = policy
         h.clock.time = now.atZone(ZoneId.of("UTC"))
-        h.screen.resolver = { app }
+        h.screen.resolver = {
+            if (used && revokeOnResolve) revoked = true
+            app
+        }
         h.screen.installed += app
         h.data.answer("set_alarm", DataResult.Opens(IntentSpec("android.intent.action.SET_ALARM"), "set", front = false))
         h.screen.on({ action, _ -> ((action as? ScreenAction.Launch)?.launch?.opens as? CheckedLaunch.Opens.Activity)?.intent?.action == "android.intent.action.SHOW_ALARMS" }) {
@@ -59,6 +72,32 @@ class EvaluationClockTest {
     private fun refused(h: Harness) {
         assertFalse(h.screen.sent.any { it.action == "android.intent.action.SET_ALARM" })
         assertTrue(h.lastRequestText().contains(EvaluationClockPolicy.REFUSAL))
+    }
+
+    private var revokeOnResolve = false
+
+    @Test fun revocationDuringFinalResolutionPreventsDispatch() = runTest {
+        revokeOnResolve = true
+        val h = alarm()
+        assertTrue(used && revoked)
+        assertFalse(h.screen.sent.any { it.action == "android.intent.action.SET_ALARM" })
+    }
+
+    @Test fun theSameFiveMinuteTimerOnlyRunsWithTheTimerTasksGrant() = runTest {
+        val timer = IntentSpec(
+            "android.intent.action.SET_TIMER",
+            extras = mapOf("android.intent.extra.alarm.LENGTH" to IntentExtra.Number(300), "android.intent.extra.alarm.SKIP_UI" to IntentExtra.Flag(true)),
+        )
+        for (granted in listOf(true, false)) {
+            timerGranted = granted
+            val h = Harness(home, listOf(call("set_timer", null, null, null, "seconds" to 300), stop))
+            h.clockPolicy = policy
+            h.screen.resolver = { app }
+            h.screen.installed += app
+            h.data.answer("set_timer", DataResult.Opens(timer, "timer", front = false))
+            h.run("start a five minute timer")
+            assertTrue(h.screen.sent.any { it.action == timer.action } == granted)
+        }
     }
 
     @Test fun aDifferentTimeIsNotAuthorized() = runTest { refused(alarm(hour = 13)) }

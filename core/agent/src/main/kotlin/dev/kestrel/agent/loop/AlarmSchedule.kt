@@ -112,8 +112,9 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         val read = if (open(launch, front)) scan(today) else Read.Unread(NO_LIST)
         // After a pause the screen is the owner's: the next turn observes it, and nothing shows the task's app again.
         val shown = if (read == Read.Paused) null else putBack(front, launch.target)
+        if (shown == null) return Result.NotSet(Outcome.Failed(notListed(PAUSED)))
         return when (read) {
-            is Read.Listed -> Result.Set(listed(read.cards, today), shown)
+            is Read.Listed -> Result.Set(listed(read.cards, today), shown.front)
             is Read.Unread -> Result.NotSet(Outcome.Failed(notListed(read.why)))
             Read.Paused -> Result.NotSet(Outcome.Failed(notListed(PAUSED)))
             is Read.Stop -> Result.NotSet(read.outcome)
@@ -146,17 +147,20 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         if (initial is AlarmPlan.OnDate && !registered.canSet(initial)) {
             return Result.NotSet(Outcome.Failed(notOnDate(ClockAlarm(asked.time, call.label, initial.date, initial.next, now.toLocalDate()))))
         }
+        suspend fun notSet(reason: String): Result {
+            val shown = putBack(front, launch.target)
+            return Result.NotSet(Outcome.Failed(if (shown == null) unread(PAUSED) else reason))
+        }
         val listed = when (val read = read(front, now.toLocalDate())) {
             is Read.Stop -> return Result.NotSet(read.outcome)
             Read.Paused -> return Result.NotSet(Outcome.Failed(unread(PAUSED)))
-            is Read.Unread -> return Result.NotSet(Outcome.Failed(unread(read.why))).also { putBack(front, launch.target) }
+            is Read.Unread -> return notSet(unread(read.why))
             is Read.Listed -> read
         }
         val at = firing()
         val plan = asked.plan(at)
         if (plan is AlarmPlan.Passed) {
-            putBack(front, launch.target)
-            return Result.NotSet(Outcome.Failed(AlarmPlan.passed(call, plan, at.toLocalDate())))
+            return notSet(AlarmPlan.passed(call, plan, at.toLocalDate()))
         }
         val firing = FiringPlan.of(asked, app.storedLabel(call.label), at)
         val existing = app.takes(listed.cards, firing)
@@ -170,20 +174,13 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 "Kestrel set nothing: the clock already holds ${app.maxAlarms} alarms, the most that it keeps. Ask the owner which alarm to delete."
             else -> null
         }
-        if (refusal != null) {
-            putBack(front, launch.target)
-            return Result.NotSet(Outcome.Failed(refusal))
-        }
+        if (refusal != null) return notSet(refusal)
         run.ports.clockPolicy?.let { policy ->
             val requested = AlarmIdentity(firing.label, firing.time, firing.days, firing.next, firing.date)
             operation = if (call.label == firing.label) policy.authorize(requested, at) else null
-            if (operation == null) {
-                putBack(front, launch.target)
-                return Result.NotSet(Outcome.Failed(EvaluationClockPolicy.REFUSAL))
-            }
+            if (operation == null) return notSet(EvaluationClockPolicy.REFUSAL)
         }
-        if (!run.launches.open(launch, operation).done) return Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED)).also { putBack(front, launch.target) }
-        if (!advance(OperationState.LAUNCHED)) return Result.Set(line("The evaluation lost the alarm operation after launch."), null)
+        if (!run.launches.open(launch, operation).done) return notSet(DataSteps.NOT_OPENED)
         if (plan is AlarmPlan.Intent) {
             val result = if (app.verifyIntent) {
                 if (run.gate()) return Result.Set(line("Kestrel could not verify the alarm: $PAUSED."), null)
@@ -200,8 +197,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             } else {
                 asked.line(plan, at)
             }
-            advance(OperationState.DONE)
-            return Result.Set(line(result), front = putBack(front, launch.target))
+            return finish(line(result), front, launch.target)
         }
         run.ports.screen.waitForFront(launch.target, ScreenSteps.FRONT_WAIT_MILLIS)
         // The clock's screen shows the alarm for its next time as the intent fired; the move takes it to its date.
@@ -209,9 +205,13 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         val alarm = ClockAlarm(asked.time, firing.label, checkNotNull(asked.date), firing.next, at.toLocalDate(), existed)
         if (!advance(OperationState.MOVING)) return Result.Set(stopped(alarm, "the authorization was lost"), null)
         val moved = move(alarm, listed)
-        val shown = if (moved.paused) null else putBack(front, launch.target)
-        if (!moved.paused) advance(OperationState.DONE)
-        return Result.Set(moved.ok, front = shown)
+        return if (moved.paused) Result.Set(moved.ok, null) else finish(moved.ok, front, launch.target)
+    }
+
+    private suspend fun finish(result: DataResult.Ok, front: String?, clock: String?): Result.Set {
+        val shown = putBack(front, clock) ?: return Result.Set(result.copy(lines = result.lines + DataLine("While returning, $PAUSED.", emptyList())), null)
+        advance(OperationState.DONE)
+        return Result.Set(result, shown.front)
     }
 
     // The phone's time as the alarm intent fires.
@@ -271,25 +271,29 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         return Read.Unread(TOO_MANY)
     }
 
+    private class Restored(val front: String?)
+
     /**
-     * Shows again [front], the app that was in front before the tool opened the clock's list: Back while [clock] is in
+     * Null on pause. Shows again [front], the app that was in front before the tool opened the clock's list: Back while [clock] is in
      * front, as the owner leaves it, then the return to the task's app. The app in front afterwards; nothing changes when
      * the clock itself was in front, which the model had opened, or when the clock is not in front, so that another app,
      * which Kestrel did not open, stays in front for the next turn to observe.
      */
-    private suspend fun putBack(front: String?, clock: String?): String? {
-        if (front == null || front == clock) return clock
+    private suspend fun putBack(front: String?, clock: String?): Restored? {
+        if (front == null || front == clock) return Restored(clock)
         var screen = run.fresh()
-        ScreenTree.frontWindow(screen)?.packageName.takeIf { it != clock }?.let { return it }
+        ScreenTree.frontWindow(screen)?.packageName.takeIf { it != clock }?.let { return Restored(it) }
         for (attempt in 1..MAX_BACKS) {
             if (ScreenTree.frontWindow(screen)?.packageName != clock) break
+            if (run.gate()) return null
             val leave = app.leave(screen)
             val failed = if (leave == null) back(screen) else press(screen, leave)
             if (failed != null) break
             screen = settled(fingerprint(screen), settles = 1) ?: run.fresh()
         }
+        if (run.gate()) return null
         run.launches.returnTo(front)
-        return ScreenTree.frontWindow(run.fresh())?.packageName
+        return Restored(ScreenTree.frontWindow(run.fresh())?.packageName)
     }
 
     // Kestrel's own Back on the clock's [screen], after the safety check; null when it ran, else why not.

@@ -37,6 +37,7 @@ class SnapshotBuilder(
     private class WindowRead(val window: WindowData) {
         private val activeApp = window.active && window.kind == WindowKind.APPLICATION
         val anchors = mutableListOf<Anchor>()
+        val clippedViewIds = mutableSetOf<String>()
         var loading = false
 
         fun visible(node: NodeData, depth: Int, bounds: IntRect) {
@@ -52,6 +53,12 @@ class SnapshotBuilder(
         var loading = false
         for (window in windows.filterNot { it.isOverlay }.sortedByDescending { it.layer }) {
             val root = window.root
+            val read = WindowRead(window)
+            if (root != null) {
+                visit(root, read, depth = 0, parent = null, out = drafts)
+                anchors[window.id] = read.anchors
+                if (read.loading) loading = true
+            }
             summaries += WindowSummary(
                 id = window.id,
                 kind = window.kind,
@@ -61,13 +68,8 @@ class SnapshotBuilder(
                 layer = window.layer,
                 active = window.active,
                 focused = window.focused,
+                clippedViewIds = read.clippedViewIds,
             )
-            if (root != null) {
-                val read = WindowRead(window)
-                visit(root, read, depth = 0, parent = null, out = drafts)
-                anchors[window.id] = read.anchors
-                if (read.loading) loading = true
-            }
         }
         val keys = Keys()
         val read = drafts.map { it.toElement(keys.next(it)) }
@@ -119,13 +121,16 @@ class SnapshotBuilder(
         parent: Int?,
         out: MutableList<Draft>,
     ): List<String> {
-        if (!node.visible || depth > MAX_DEPTH || out.size >= MAX_ELEMENTS) return emptyList()
+        if (!node.visible || depth > MAX_DEPTH || out.size >= MAX_ELEMENTS) {
+            node.viewId?.let(read.clippedViewIds::add)
+            return emptyList()
+        }
         val text = if (node.password) null else Labels.clean(node.text)
         val name = Labels.clean(node.contentDescription) ?: Labels.clean(node.supplementalDescription) ?: Labels.clean(node.hint)
         // A text field is named by its description, supplemental description or hint, never by what was typed into it.
         val ownLabel = if (node.editable) name else text ?: name
         val bounds = node.bounds.intersect(read.window.bounds)
-        if (bounds != null) read.visible(node, depth, bounds)
+        if (bounds != null) read.visible(node, depth, bounds) else node.viewId?.let(read.clippedViewIds::add)
         // A slider counts as actionable, so that it gets a number, also without a name of its own.
         val actionable = node.clickable || node.longClickable || node.editable || node.checkable || node.slider
         val described = ownLabel != null || Labels.clean(node.stateDescription) != null

@@ -187,6 +187,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         try {
             when (action) {
                 "start" -> policy.start(run)
+                "grant-timer" -> policy.grantTimer(run)
                 "end", "revoke" -> policy.revoke(run)
                 "grant" -> {
                     val days = extras.getString("days")?.split(',')?.map { DayOfWeek.of(it.toInt()) }?.toSet().orEmpty()

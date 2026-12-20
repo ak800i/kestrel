@@ -1,9 +1,12 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.AlarmIdentity
 import dev.kestrel.agent.port.ClockControl
 import dev.kestrel.agent.port.EvaluationClockPolicy
+import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.OperationState
+import dev.kestrel.datatools.clock.ClockIntents
 import dev.kestrel.privacy.settings.SettingKey
 import dev.kestrel.privacy.settings.SettingsStore
 import dev.kestrel.privacy.settings.StoredSetting
@@ -31,8 +34,10 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         override fun toString() = "Grant(state=$state)"
     }
 
+    internal enum class Timer { READY, USED }
+
     @Serializable
-    internal data class State(val active: String?, val grants: List<Grant>)
+    internal data class State(val active: String?, val grants: List<Grant>, val timer: Timer? = null)
 
     private val lock = Mutex()
     private val controls = java.util.concurrent.CopyOnWriteArrayList<ClockControl>()
@@ -51,20 +56,41 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
     suspend fun start(run: String) = lock.withLock {
         require(ID.matches(run))
         val state = current()
-        check(state.active == null && state.grants.isEmpty())
+        check(state.active == null && state.grants.isEmpty() && state.timer == null)
         controls.clear()
         store.set(KEY, state.copy(active = run))
     }
 
     suspend fun grant(run: String, id: String, alarm: AlarmIdentity) = lock.withLock {
         val state = current()
-        check(state.active == run && state.grants.none { it.id == id || it.matches(alarm) })
+        check(state.active == run && state.timer == null && state.grants.none { it.id == id || it.matches(alarm) })
         require(ID.matches(id))
         val label = requireNotNull(alarm.label)
         require(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}").matches(label))
         alarm.finalDate?.let { require(alarm.days.isEmpty() && it >= alarm.firstRing) }
         val grant = Grant(run, id, label, alarm.time.toString(), alarm.days.map { it.value }.toSet(), alarm.firstRing.toString(), alarm.finalDate?.toString())
         store.set(KEY, state.copy(grants = state.grants + grant))
+    }
+
+    suspend fun grantTimer(run: String) = lock.withLock {
+        val state = current()
+        check(state.active == run && state.grants.isEmpty() && state.timer == null)
+        store.set(KEY, state.copy(timer = Timer.READY))
+    }
+
+    override suspend fun activeRun() = read()?.active
+
+    override suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, send: suspend () -> ActionOutcome): ActionOutcome? = lock.withLock {
+        val state = read() ?: return null
+        if (run != state.active) return null
+        if (operation == null) {
+            if (state.timer != Timer.READY || intent.copy(packageName = null) != ClockIntents.timer(300, null)) return null
+            store.set(KEY, state.copy(timer = Timer.USED))
+            return send()
+        }
+        val grant = state.grants.singleOrNull { it.run == run && it.id == operation && it.state == OperationState.LAUNCHING.name }
+        if (grant == null || intent.action != "android.intent.action.SET_ALARM") return null
+        send().also { if (it.done) persist(state, grant, OperationState.LAUNCHED) }
     }
 
     suspend fun operation(run: String): OperationState? =

@@ -21,34 +21,27 @@ import java.time.LocalTime
 
 internal fun samsung(name: String): ScreenSnapshot = UiAutomatorDump.read("/dev/kestrel/agent/clock/samsung/$name.xml", omitRedacted = true)
 
-internal fun ScreenSnapshot.change(id: String, change: (ScreenElement) -> ScreenElement) =
-    copy(elements = elements.map { if (it.viewId?.endsWith(":id/$id") == true) change(it) else it })
-
-internal fun ScreenSnapshot.visibleControls(): ScreenSnapshot {
-    val kept = mutableListOf<ScreenElement>()
-    val parent = mutableMapOf<Int, Int?>()
-    for ((index, node) in elements.withIndex()) {
-        val nearest = node.parent?.let(parent::get)
-        if (!node.bounds.isEmpty && (node.clickable || node.checkable || node.longClickable || node.scrollable || node.label != null)) {
-            parent[index] = kept.size
-            kept += node.copy(parent = nearest)
-        } else {
-            parent[index] = nearest
-        }
+internal fun ScreenSnapshot.change(id: String, change: (ScreenElement) -> ScreenElement): ScreenSnapshot {
+    val updated = elements.map { if (it.viewId?.endsWith(":id/$id") == true) change(it) else it }
+    if (id != "alarm_list_alarm_name") return copy(elements = updated)
+    val labels = updated.filter { it.viewId?.endsWith(":id/$id") == true }.iterator()
+    val rows = updated.map {
+        if (it.viewId?.endsWith(":id/alarm_list_item") != true) return@map it
+        it.copy(contentDescription = "${labels.next().text}, ${it.contentDescription?.substringAfter(", ")}")
     }
-    return copy(elements = kept)
+    return copy(elements = rows)
 }
 
 class SamsungClockTest {
     @Test fun liveSnapshotsOmitTheNonActionableListAndRepeatContainers() {
-        val actual = samsung("weekly").visibleControls()
+        val actual = UiAutomatorDump.snapshot(samsung("weekly"))
         assertEquals(setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY), cards(actual).single()!!.days)
-        assertEquals(today.plusDays(1), cards(samsung("bootstrap-on").visibleControls()).single()!!.rings)
+        assertEquals(today.plusDays(1), cards(UiAutomatorDump.snapshot(samsung("bootstrap-on"))).single()!!.rings)
         assertEquals(
             "alarm_list_cardView",
             pressed(
                 SamsungClock.step(
-                    samsung("launched-today").visibleControls().change("alarm_list_alarm_name") { it.copy(text = "Probe") }, move,
+                    UiAutomatorDump.snapshot(samsung("launched-today")).change("alarm_list_alarm_name") { it.copy(text = "Probe") }, move,
                 ),
             ),
         )
@@ -208,7 +201,7 @@ class SamsungClockTest {
     @Test fun weeklyUsesTheMarkedDotsAndUnknownDaysAreNotOneTime() {
         assertEquals(setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY), card("weekly").days)
         val unknown = samsung("weekly").change("dot_monday") { it.copy(viewId = "unknown") }
-            .change("alarm_list_item") { it.copy(contentDescription = "unknown") }
+            .change("alarm_list_item") { it.copy(contentDescription = "8, unknown") }
         assertNull(cards(unknown).single()!!.days)
     }
 
@@ -218,10 +211,15 @@ class SamsungClockTest {
         assertEquals(2, rows.map { it.label }.distinct().size)
     }
 
-    @Test fun bothClockFormatsAndAnUnreadSwitchAreHandled() {
+    @Test fun aSeparateMeridiemOrAContradictoryTimeMakesTheCardUnreadable() {
         val clock = samsung("bootstrap-on")
-        val twelve = clock.change("alarm_item_time") { it.copy(text = "8:00 PM") }
-        assertEquals(LocalTime.of(20, 0), cards(twelve).single()!!.time)
+        for (time in listOf("8 PM", "8 AM", "20:00", "8:31")) {
+            val changed = clock.change("alarm_list_item") {
+                it.copy(contentDescription = "${it.contentDescription!!.substringBefore(',')}, $time, Tomorrow, On")
+            }
+            assertNull(time, cards(changed).single())
+        }
+        assertNull(cards(clock.change("alarm_item_time") { it.copy(text = "8:00 PM") }).single())
         assertNull(cards(clock.change("alarm_onoff_switch") { it.copy(checkable = false) }).single())
     }
 

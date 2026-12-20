@@ -8,6 +8,7 @@ import dev.kestrel.eval.device.Dumps
 import dev.kestrel.eval.device.UiBounds
 import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.EvaluationClockRun
 import dev.kestrel.eval.run.ScreenBinding
 import java.time.DateTimeException
 import java.time.LocalDate
@@ -173,6 +174,11 @@ internal object AlarmCleanup {
         return clocks(dump, clock).any { abs(it - wanted) < MINUTE }
     }
 
+    fun onlyOn(scope: RunScope, clock: String, date: LocalDate, time: LocalTime): Boolean {
+        val dump = ClockApp.alarms(scope) ?: return false
+        return clocks(dump, clock).singleOrNull() == date.atTime(time).atZone(ClockApp.zone(scope)).toInstant().toEpochMilli()
+    }
+
     /** Whether the wall-clock time [time] of [dump] is the next [hour]:[minute] in [zone], or the same time a day later. */
     fun at(dump: AlarmDump, zone: ZoneId, time: Long, hour: Int, minute: Int): Boolean {
         val next = Alarms.nextAt(dump.nowRtc, zone, hour, minute)
@@ -301,6 +307,13 @@ data object TimerCleanup : Setup {
                 scope.device.idempotent("input keyevent KEYCODE_HOME")
             }
             check(newTimers(scope, clock).isEmpty()) { "The test timer still runs in $clock. $BY_HAND" }
+        }
+        if (scope.policyActive) {
+            EvaluationClockRun.armRestore(scope)
+            scope.restores.change("timer authorization", "Close the evaluation session.") {
+                val grant = scope.hooks.clockPolicy("grant-timer", scope.runId)
+                check(grant["clockPolicy"] == "installed" && grant["active"] == scope.runId)
+            }
         }
         return SetupResult.Ready
     }
@@ -456,7 +469,7 @@ internal object AlarmList {
             if (attempt > 0) scope.clock.sleep(SETTLE)
             val screen = UiDump.read(scope.device)
             if (screen.complete) {
-                val page = AlarmPage(screen, clock)
+                val page = AlarmPage(screen, clock, scope.expectedAlarms.singleOrNull())
                 val tab = page.tab
                 if (tab != null) {
                     if (!page.waitingForList) {

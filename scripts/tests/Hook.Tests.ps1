@@ -9,6 +9,13 @@ BeforeAll {
 }
 
 Describe 'hook.ps1' {
+    It 'asks the installed build for the clock policy of this session' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $call = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do clock-policy -Session abcdef0123456789 -PrintCall) -join "`n"
+        $call | Should -Match 'action:s:state'
+        $call | Should -Match 'session:s:abcdef0123456789'
+    }
+
     It 'refuses a negative -Boost or -Threshold, which it would otherwise drop as not given' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'
         # Windows PowerShell 5.1 stops at a native program's error output under 'Stop', which the tests' runner sets.
@@ -369,9 +376,9 @@ Describe 'hook.ps1' {
         $untagged = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device conversation-type -Text 'Turn on dark mode' -Session 0123456789abcdef 2>&1) -join "`n"
 
         $noDoExit | Should -Not -Be 0
-        $noDo | Should -BeLike '*customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, learning-state, skill-draft, draft-approve, owner-store-state, owner-store-restore, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.*'
+        $noDo | Should -BeLike '*customization-eval needs -Do open, state, clock-policy, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, learning-state, skill-draft, draft-approve, owner-store-state, owner-store-restore, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.*'
         $fixture | Should -BeLike '*-Fixture needs customization-eval -Do open or import.*'
-        $noSession | Should -BeLike '*customization-eval needs -Session with -Do state, close, export, share, holds, suggestion-accept, learning-state, skill-draft, draft-approve, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.*'
+        $noSession | Should -BeLike '*customization-eval needs -Session with -Do state, clock-policy, close, export, share, holds, suggestion-accept, learning-state, skill-draft, draft-approve, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.*'
         $noToken | Should -BeLike '*customization-eval -Do owner-canaries needs -Text.*'
         $badSession | Should -BeLike "*Cannot validate argument on parameter 'Session'*"
         $untagged | Should -BeLike '*-Session needs customization-eval, agent-memory, agent-script, voice-expect without -Result, or conversation-type or voice with -Tag.*'
@@ -436,7 +443,7 @@ Describe 'hook.ps1' {
         $acceptExit | Should -Be 0
         $accept | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:suggestion-accept' --extra 'session:s:0123456789abcdef'"
         $aloneExit | Should -Not -Be 0
-        $alone | Should -BeLike '*customization-eval needs -Session with -Do state, close, export, share, holds, suggestion-accept, learning-state, skill-draft, draft-approve, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.*'
+        $alone | Should -BeLike '*customization-eval needs -Session with -Do state, clock-policy, close, export, share, holds, suggestion-accept, learning-state, skill-draft, draft-approve, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.*'
     }
 
     It 'sends customization-eval -Do learning-state, skill-draft with its dry script and draft-approve for a session, and names them among its actions (plan 8H)' {

@@ -38,6 +38,8 @@ internal class RegisteredClock(val app: ClockApp, val capabilities: Set<ClockCap
 }
 
 internal object ClockApps {
+    val ownerPhonePackage = SamsungClock.packageName
+
     private val registered = listOf(
         RegisteredClock(GoogleClock, ClockCapability.entries.toSet()),
         RegisteredClock(SamsungClock, ClockCapability.entries.toSet()),

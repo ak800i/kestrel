@@ -204,6 +204,10 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
         schedules[time to label] = days ?: if (time > LocalTime.NOON) "Today" else "Tomorrow"
     }
 
+    fun scheduled(card: Pair<LocalTime, String>, day: Int) {
+        schedules[card] = "Scheduled for November $day"
+    }
+
     fun off(time: LocalTime, label: String, days: String) {
         listed.add(time to label)
         listed.sortBy { it.first }
@@ -426,6 +430,34 @@ class ClockStepsTest {
     }
 
     @Test
+    fun theDatedMoveNeedsExactlyOneEnabledMarkerAndNoIntermediateAlarm() {
+        val run = FakeRun()
+        val phone = ClockPhone(run)
+        assertEquals(SetupResult.Ready, AlarmSetup(3).apply(run.scope))
+        val marker = run.scope.values.marker
+        val wanted = LocalTime.of(23, 45) to marker
+        phone.alarmAt(23, 45, day = 26)
+        phone.listed += wanted
+        phone.scheduled(wanted, 26)
+        assertTrue(AlarmOnDate.passes(run.scope, none))
+        phone.scheduled(wanted, 25)
+        val wrongDate = AlarmOnDate.passes(run.scope, none)
+        phone.scheduled(wanted, 26)
+        phone.listed += wanted
+        val duplicate = AlarmOnDate.passes(run.scope, none)
+        phone.listed.clear()
+        val other = wanted.first to "another marker"
+        phone.listed += other
+        phone.scheduled(other, 26)
+        val wrong = AlarmOnDate.passes(run.scope, none)
+        phone.listed.clear()
+        phone.listed += wanted
+        phone.alarmAt(23, 45, day = 23)
+        val leftover = AlarmOnDate.passes(run.scope, none)
+        assertEquals(listOf(false, false, false, false), listOf(duplicate, wrong, leftover, wrongDate))
+    }
+
+    @Test
     fun theRestoreClearsGoogleClockOnceAndChecksThatNoAlarmClockIsLeft() {
         val run = FakeRun()
         val phone = ClockPhone(run)
@@ -509,6 +541,23 @@ class ClockStepsTest {
         // A tap that found several elements, or whose answer was lost, ends them too.
         assertEquals(false to 1, taps({ 1 }, "tapped=true count=2"))
         assertEquals(false to 1, taps({ 1 }, "tapped=true count=1", lose = true))
+    }
+
+    @Test
+    fun anActiveA71RunGrantsTheTimerOnlyAfterRegisteringItsCleanup() {
+        val run = FakeRun(DeviceKind.A71)
+        ClockPhone(run, ClockApp.SAMSUNG)
+        val scope = run.sessionScope()
+        val events = mutableListOf<String>()
+        run.adb.hook("CUSTOMIZATION_EVAL") {
+            events += it.getValue("action")
+            assertEquals(scope.runId, it["run"])
+            "clockPolicy=installed active=${if (it["action"] == "revoke") "none" else scope.runId}"
+        }
+        dev.kestrel.eval.run.EvaluationClockRun.start(scope)
+        assertEquals(SetupResult.Ready, TimerCleanup.apply(scope))
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf("start", "grant-timer", "revoke"), events)
     }
 
     @Test

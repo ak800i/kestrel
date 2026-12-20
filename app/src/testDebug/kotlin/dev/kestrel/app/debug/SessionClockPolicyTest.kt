@@ -1,8 +1,14 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.AlarmIdentity
+import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.OperationState
 import dev.kestrel.app.agent.MemorySettings
+import dev.kestrel.datatools.clock.ClockIntents
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,6 +57,48 @@ class SessionClockPolicyTest {
         restarted.revoke("one")
         assertFalse(restarted.moving("first"))
         assertFalse(restarted.advance("first", OperationState.DONE))
+    }
+
+    @Test fun revocationWaitsUntilAnInFlightDispatchReturns() = runTest {
+        policy.install()
+        policy.start("one")
+        policy.grant("one", "id", alarm)
+        val id = policy.authorize(alarm, now)
+        val release = CompletableDeferred<Unit>()
+        val entered = CompletableDeferred<Unit>()
+        val intent = IntentSpec("android.intent.action.SET_ALARM")
+        val launch = async {
+            policy.dispatch("one", id, intent) {
+                entered.complete(Unit)
+                release.await()
+                ActionOutcome(true)
+            }
+        }
+        entered.await()
+        val revoke = async(start = CoroutineStart.UNDISPATCHED) { policy.revoke("one") }
+        try {
+            assertFalse(revoke.isCompleted)
+        } finally {
+            release.complete(Unit)
+        }
+        assertTrue(launch.await()!!.done)
+        revoke.await()
+        assertNull(policy.dispatch("one", id, intent) { error("dispatch after revoke") })
+    }
+
+    @Test fun theTimerGrantIsExactSingleUseAndCannotFollowAnotherTask() = runTest {
+        policy.install()
+        policy.start("other")
+        val timer = ClockIntents.timer(300, null)
+        assertNull(policy.dispatch("other", null, timer) { error("unrelated task") })
+        policy.revoke("other")
+        policy.start("timer")
+        policy.grantTimer("timer")
+        assertNull(policy.dispatch("other", null, timer) { error("stale task") })
+        assertNull(policy.dispatch("timer", null, ClockIntents.timer(301, null)) { error("wrong length") })
+        assertNull(policy.dispatch("timer", null, ClockIntents.timer(300, "tea")) { error("wrong label") })
+        assertTrue(policy.dispatch("timer", null, timer) { ActionOutcome(true) }?.done == true)
+        assertNull(policy.dispatch("timer", null, timer) { error("second timer") })
     }
 
     @Test fun unusedGrantsDoNotSurviveTheRun() = runTest {
