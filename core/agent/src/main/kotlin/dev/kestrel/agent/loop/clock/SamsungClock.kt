@@ -53,17 +53,23 @@ internal object SamsungClock : ClockApp {
         val hidden = page.hidden() ?: return null
         val edges = page.list?.bounds ?: ScreenTree.frontWindow(screen)?.bounds ?: return null
         if (page.rows.isEmpty() && page.elements.none { words(it.text) in setOf("No alarms", "No alarms set") }) return null
-        if (page.elements.count { it.id() == "alarm_list_item" } != page.rows.size) return null
+        if (page.elements.count { it.id() == "alarm_list_item" } != page.rows.count { it.item != null }) return null
         val rowsHidden = mutableListOf<String>()
         val cards = mutableListOf<ShownCard>()
-        for (row in page.rows) {
+        for ((index, row) in page.rows.withIndex()) {
             val summary = row.item?.contentDescription
             val box = row.root.bounds
-            if (box.isEmpty) {
+            when {
                 // The expanded app bar can hide a whole row, even on a non-scrollable RecyclerView.
-                rowsHidden += summary?.takeIf(String::isNotBlank) ?: return null
-            } else {
-                cards += ShownCard(row.card(today), box.top, box.bottom, summary)
+                box.isEmpty -> rowsHidden += summary?.takeIf(String::isNotBlank) ?: return null
+                // A card cut at the window's edge can show only its frame, whose item the snapshot left out: an unread card
+                // there, which the next window shows; anywhere else the window is unreadable.
+                row.item == null -> {
+                    val edge = (index == 0 && box.top <= edges.top) || (index == page.rows.lastIndex && box.bottom >= edges.bottom)
+                    if (!edge) return null
+                    cards += ShownCard(null, box.top, box.bottom)
+                }
+                else -> cards += ShownCard(row.card(today), box.top, box.bottom, summary)
             }
         }
         return ClockWindow(cards, edges.top, edges.bottom, rowsHidden, hiddenAbove = hidden.above, hiddenBelow = hidden.below)
@@ -95,13 +101,13 @@ internal object SamsungClock : ClockApp {
         val elements = indices.map(screen.elements::get)
 
         /**
-         * Where the snapshot left out a card ([ClippedNode]): before the first shown card, as a row that the expanded app
-         * bar hides or that scrolled out above, or after the last one, as the next row that the list keeps ready below; null
-         * for a card left out between shown cards, or for any card left out of a window that shows none.
+         * Where the snapshot left out a whole card ([ClippedNode]): before the first shown card, as a row that the expanded
+         * app bar hides or that scrolled out above, or after the last one, as the next row that the list keeps ready below;
+         * null for a card left out between shown cards, or for any card left out of a window that shows none. A card whose
+         * frame shows keeps its own row (see [window]).
          */
         fun hidden(): Hidden? {
-            val ids = setOf("alarm_list_cardView", "alarm_list_item").map { "$packageName:id/$it" }
-            val cards = clipped.filter { it.viewId in ids }
+            val cards = clipped.filter { it.viewId == "$packageName:id/alarm_list_cardView" }
             if (cards.isEmpty()) return Hidden(above = false, below = false)
             val first = rows.firstOrNull()?.index ?: return null
             val last = rows.last().lastIndex

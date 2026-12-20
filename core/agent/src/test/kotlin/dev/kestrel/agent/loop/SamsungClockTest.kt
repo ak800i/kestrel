@@ -260,6 +260,36 @@ class SamsungClockTest {
         assertNull(SamsungClock.window(without(1), today))
     }
 
+    // A card cut at the window's edge can show only its frame, whose item the snapshot leaves out: the window reads it as
+    // an unread card there, and a frame without its item between other cards makes the window unreadable.
+    @Test fun aFrameWithoutItsItemIsAnUnreadCardOnlyAtTheWindowsEdge() {
+        val dump = samsung("list-expanded")
+        val roots = dump.elements.indices.filter { ScreenTree.idName(dump.elements[it].viewId) == "alarm_list_cardView" }
+        val list = dump.elements.single { ScreenTree.idName(it.viewId) == "alarm_list" }.bounds
+        fun frameOnly(card: Int, frame: dev.kestrel.screen.model.IntRect): ScreenSnapshot {
+            val root = roots[card]
+            val zero = dev.kestrel.screen.model.IntRect(0, 0, 0, 0)
+            return UiAutomatorDump.snapshot(
+                dump.copy(
+                    elements = dump.elements.mapIndexed { index, element ->
+                        when {
+                            index == root -> element.copy(bounds = frame)
+                            root in ScreenTree.ancestors(dump, index) -> element.copy(bounds = zero)
+                            else -> element
+                        }
+                    },
+                ),
+            )
+        }
+        val last = dump.elements[roots.last()].bounds
+        val edge = SamsungClock.window(frameOnly(roots.lastIndex, last.copy(top = list.bottom - 6, bottom = list.bottom)), today)!!
+        assertNull(edge.cards.last().card)
+        assertEquals(roots.size, edge.cards.size)
+        assertFalse(edge.hiddenAbove || edge.hiddenBelow)
+        val middle = dump.elements[roots[1]].bounds
+        assertNull(SamsungClock.window(frameOnly(1, middle.copy(bottom = middle.top + 6)), today))
+    }
+
     // Only the windows at the list's ends must show every card beyond their shown ones; between them the next window does.
     @Test fun aHiddenCardAtTheListsEndMakesTheReadIncomplete() {
         val base = card("bootstrap-on")
