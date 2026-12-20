@@ -1075,15 +1075,17 @@ Describe 'Invoke-KestrelColdBoot' {
         Mock Wait-EmulatorHealthy { $steps.Add("Wait-EmulatorHealthy $Serial") }
     }
 
-    It 'checks the device, reads the owner''s data, cold-boots without a window, compares the owner''s data and waits for a healthy emulator, in this order' {
+    # Plan 9B's fix round 2: right after the boot Android is busy, and Kestrel's hook could not be read then, which ended a
+    # trial; the data is compared on the settled emulator.
+    It 'checks the device, reads the owner''s data, cold-boots without a window, waits for a healthy emulator and compares the owner''s data, in this order' {
         Invoke-KestrelColdBoot -Serial emulator-5554
 
         @($steps) | Should -BeExactly @(
             'Assert-TestDevice emulator-5554 needs=clean benchmark'
             'Get-OwnerDataState emulator-5554'
             'Restart-KestrelEmulator emulator-5554 window=False gpu=swiftshader'
-            'Compare-OwnerData emulator-5554 during=the cold boot'
             'Wait-EmulatorHealthy emulator-5554'
+            'Compare-OwnerData emulator-5554 during=the cold boot'
         )
         Should -Invoke Compare-OwnerData -Times 1 -Exactly -ParameterFilter { $Before -eq $state }
     }
@@ -1130,7 +1132,7 @@ Describe 'Invoke-KestrelColdBoot' {
         { Invoke-KestrelColdBoot -Serial emulator-5554 } |
             Should -Throw -ExpectedMessage 'The number of Google accounts on emulator-5554 changed during the cold boot: 1 before, 0 now.'
 
-        Should -Invoke Wait-EmulatorHealthy -Times 0 -Exactly
+        Should -Invoke Wait-EmulatorHealthy -Times 1 -Exactly
     }
 
     It 'refuses to boot when Kestrel''s profiles cannot be read before it, because the check after it could not tell the owner''s profile from another' {
@@ -1153,8 +1155,8 @@ Describe 'Invoke-KestrelColdBoot' {
             'Assert-TestDevice emulator-5560 needs=clean benchmark'
             'Get-OwnerDataState emulator-5560'
             'Restart-KestrelEmulator emulator-5560 window=False gpu=swiftshader'
-            'Get-OwnerDataState emulator-5560'
             'Wait-EmulatorHealthy emulator-5560'
+            'Get-OwnerDataState emulator-5560'
         )
         Should -Invoke Compare-OwnerData -Times 0 -Exactly
     }
@@ -1172,7 +1174,7 @@ Describe 'Invoke-KestrelColdBoot' {
         Mock Get-OwnerDataState { [pscustomobject]@{ GoogleAccounts = $reads.Dequeue(); Profiles = $null; ProfilesUnread = 'Kestrel is not installed' } }
 
         { Invoke-KestrelColdBoot -Serial emulator-5560 } | Should -Throw -ExpectedMessage '*but after the cold boot: emulator-5560 has 1 Google accounts.*'
-        Should -Invoke Wait-EmulatorHealthy -Times 0 -Exactly
+        Should -Invoke Wait-EmulatorHealthy -Times 1 -Exactly
     }
 
     It 'cold-boots the benchmark AVD kestrel-aw with its guard before and after the boot: no Google account, and the profile unchanged' {
@@ -1189,8 +1191,8 @@ Describe 'Invoke-KestrelColdBoot' {
             'Assert-TestDevice emulator-5570 needs=clean benchmark'
             'Get-BenchmarkAvdState emulator-5570'
             'Restart-KestrelEmulator emulator-5570 window=False gpu=swiftshader'
-            'Get-BenchmarkAvdState emulator-5570'
             'Wait-EmulatorHealthy emulator-5570'
+            'Get-BenchmarkAvdState emulator-5570'
         )
 
         $reads = [System.Collections.Generic.Queue[string]]::new([string[]]@('profile-1', 'profile-2'))

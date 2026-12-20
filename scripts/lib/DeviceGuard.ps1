@@ -1494,10 +1494,11 @@ function Wait-EmulatorHealthy([string]$Serial) {
 #      Stop-KestrelEmulator ('sync' in Android, then 'adb emu kill'), starts it from a cold boot with the GPU mode $Gpu,
 #      checks that Kestrel's package still has its APK ('pm path dev.kestrel'; it installs nothing when it does not),
 #      and checks that it came back headless under the same serial;
-#   4. the guard after the boot (Complete-DeviceDataGuard): the owner's data compared with the data before it, the clean
-#      AVD checked again, or kestrel-aw's profile compared with the one before it;
-#   5. the wait until the emulator passes the gates' health check (Wait-EmulatorHealthy), so that a gate that starts
-#      after the cold boot accepts it.
+#   4. the wait until the emulator passes the gates' health check (Wait-EmulatorHealthy), so that a gate that starts
+#      after the cold boot accepts it, and so that the next step reads Kestrel's hook on a settled Android: right after
+#      the boot Android is busy, and the hook could not be read then (plan 9B's fix round 2);
+#   5. the guard after the boot (Complete-DeviceDataGuard): the owner's data compared with the data before it, the clean
+#      AVD checked again, or kestrel-aw's profile compared with the one before it.
 # Throws with the reason when a step fails, the owner's data or kestrel-aw's profile changed, or a clean AVD is not clean.
 function Invoke-KestrelColdBoot([string]$Serial, [string]$Gpu = $KestrelEmulatorGpu) {
     Assert-EmulatorGpuMode $Gpu
@@ -1512,9 +1513,9 @@ function Invoke-KestrelColdBoot([string]$Serial, [string]$Gpu = $KestrelEmulator
     }
     $problem = Restart-KestrelEmulator -Serial $Serial -Window $false -Gpu $Gpu
     if ($problem) { throw "The cold boot of $($avd.Name) failed: $problem." }
+    Wait-EmulatorHealthy -Serial $Serial
     $changes = @(Complete-DeviceDataGuard -Guard $guard -Serial $Serial -During 'the cold boot')
     if ($changes.Count -gt 0) { throw ($changes -join ' ') }
-    Wait-EmulatorHealthy -Serial $Serial
     $state = if ($guard.Kind -cin 'owner', 'benchmark') { Format-OwnerDataState $guard.Before $Serial } else { 'it holds no Google account and no Copilot profile' }
     Write-Host "$($avd.Name) ($Serial) was cold-booted; $state, as before."
 }
