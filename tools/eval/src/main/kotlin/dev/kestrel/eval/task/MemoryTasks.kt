@@ -51,8 +51,8 @@ object MemoryTasks {
      * One spoken command, whose `set_alarm` runs without a question, as the suite's `alarm`. On the test AVDs the meetings
      * are in the evaluation's own calendars and Google Clock is cleared ([ClockFree]); on the A71 (plan 9C, Task 16;
      * decision 10) the meetings are events of the owner's secondary Google calendar titled with the run's marker, the
-     * fourteen alarms are test alarms at times reserved against Samsung Clock's whole inventory ([ReservedAlarmTimes]),
-     * and the clock policy allows exactly the two missing alarms ([AlarmGrants]).
+     * fourteen alarms are test alarms reserved against Samsung Clock's whole inventory ([ReservedAlarmTimes]), the twelve that
+     * only lengthen the list at free times, and the clock policy allows exactly the two missing alarms ([AlarmGrants]).
      */
     val MEETINGS_ALARMS = Task(
         name = "meetings-alarms",
@@ -73,8 +73,8 @@ object MemoryTasks {
             TestAlarms(SET + OTHER),
         ),
         phoneSetup = listOf(
-            HomeScreen, KeptPermissions(listOf(EvalAccess.READ_CALENDAR)), Tomorrow, ReservedAlarmTimes(weekly = SET + OTHER, oneTime = MISSING),
-            OwnerCalendarEvents(listOf(WORK, HOME)), TestAlarms(SET + OTHER), AlarmGrants(MISSING),
+            HomeScreen, KeptPermissions(listOf(EvalAccess.READ_CALENDAR)), Tomorrow, ReservedAlarmTimes(weekly = SET, fillers = OTHER.size, oneTime = MISSING),
+            OwnerCalendarEvents(listOf(WORK, HOME)), TestAlarms(SET, fillers = true), AlarmGrants(MISSING),
         ),
         // The alarms at the four reminder times must ring tomorrow: one set once while its time is still ahead today rings today.
         check = listOf(ClockAlarmsAt(SET + OTHER + MISSING, tomorrow = SET + MISSING)),

@@ -176,6 +176,21 @@ class PhoneMeetingsTest {
         }
     }
 
+    // The twelve alarms that only lengthen the list take free times, so an owner's alarm at one of the emulator's times for
+    // them leaves the task testable, and no test alarm takes its time.
+    @Test
+    fun anOwnersAlarmAtAFillersTimeOnTheEmulatorLeavesTheTaskTestableOnTheA71() {
+        val early = owner.copy(time = LocalTime.of(6, 0))
+        phone.cards[0] = early
+        assertTrue(setUp().all { it == SetupResult.Ready })
+        val tested = phone.cards - early
+        assertEquals(14, tested.size)
+        assertTrue(tested.none { it.time == early.time })
+        assertEquals(14, tested.map { it.time }.distinct().size)
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(early), phone.cards)
+    }
+
     @Test
     fun theA71SetupMakesTheMarkedEventsTheFourteenWeeklyAlarmsAndTwoExactGrantsAndItsRestoreRemovesThemByIdAndRecord() {
         assertTrue(setUp().all { it == SetupResult.Ready })
@@ -186,7 +201,9 @@ class PhoneMeetingsTest {
         val tested = phone.cards - owner
         assertEquals(14, tested.size)
         assertTrue(tested.all { it.label == marker && it.days == setOf(tomorrow.dayOfWeek) && it.on })
-        assertEquals(all - missing.toSet(), tested.map { it.time })
+        val set = listOf(LocalTime.of(8, 50), LocalTime.of(13, 30))
+        assertEquals(set, tested.take(2).map { it.time })
+        assertEquals(scope.recovery!!.read().times.toSet() - missing.toSet(), tested.map { it.time }.toSet())
         assertEquals(missing.map { "$it" }, grants.map { it["time"] })
         assertTrue(grants.all { it["label"] == marker && it["first"] == "$today" && it["date"] == "$tomorrow" })
         assertEquals(grants.map { it["id"] }, scope.recovery!!.read().operations.mapNotNull { it.grant })
@@ -209,7 +226,8 @@ class PhoneMeetingsTest {
         assertEquals(calendar.reminders.map { it.first }, views)
         val marked = phone.cards - owner
         assertEquals(16, marked.size)
-        assertEquals(all.sorted(), marked.map { it.time }.sorted())
+        assertEquals(scope.recovery!!.read().times.sorted(), marked.map { it.time }.sorted())
+        assertTrue(marked.map { it.time }.containsAll(listOf(LocalTime.of(8, 50), LocalTime.of(13, 30)) + missing))
         assertTrue(marked.all { PhoneAlarms.nextRing(it, phone.now).toLocalDate() == tomorrow })
         assertTrue(task.check.single().passes(scope, HookAnswer.EMPTY))
         assertTrue(run.restores.runAll().isEmpty())

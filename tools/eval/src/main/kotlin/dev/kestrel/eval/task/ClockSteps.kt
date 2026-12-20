@@ -511,9 +511,10 @@ internal object AlarmList {
  * read back with the rest from Clock's alarm list ([AlarmList]), which must hold every one of [times] as an alarm that
  * rings tomorrow.
  */
-data class TestAlarms(val times: List<LocalTime>) : Setup {
+data class TestAlarms(val times: List<LocalTime>, val fillers: Boolean = false) : Setup {
     override fun apply(scope: RunScope): SetupResult {
         if (scope.device.kind != DeviceKind.EMULATOR) return phone(scope)
+        check(!fillers) { "Only the A71 reserves the fillers' times." }
         val clock = scope.notes[ClockApp.NOTE]?.takeIf { ClockFree.BEFORE in scope.notes }
             ?: throw SetupFailed("The clock app is not known: ClockFree did not run first.")
         val tomorrow = scope.values.day ?: throw SetupFailed("The run has no {date}: Tomorrow did not run first.")
@@ -537,16 +538,18 @@ data class TestAlarms(val times: List<LocalTime>) : Setup {
     }
 
     // On the A71 (plan 9C, Task 16): each alarm is a test alarm of the run's record ([ReservedAlarmTimes]), created and read
-    // back whole by PhoneAlarms, whose restore deletes it by the record.
+    // back whole by PhoneAlarms, whose restore deletes it by the record; with [fillers], also one at each of its fillers' times.
     private fun phone(scope: RunScope): SetupResult {
         val clock = scope.phoneClock ?: return SetupResult.Untestable(NoOwnerAlarms.WHY)
         val store = checkNotNull(scope.recovery)
         val tomorrow = scope.values.day ?: throw SetupFailed("The run has no {date}: Tomorrow did not run first.")
         EvaluationClockRun.check(scope)
         val record = store.read()
-        if (!record.times.containsAll(times)) throw SetupFailed("The test alarms' times were not reserved.")
+        val fill = if (fillers) scope.notes[ReservedAlarmTimes.FILLERS].orEmpty().split(",").filter { it.isNotEmpty() }.map(LocalTime::parse) else emptyList()
+        val all = times + fill
+        if (!record.times.containsAll(all) || all.distinct().size != all.size) throw SetupFailed("The test alarms' times were not reserved.")
         val run = PhoneAlarmRun(store, clock)
-        for (time in times) {
+        for (time in all) {
             val alarm = PhoneAlarm(time, record.marker, setOf(tomorrow), on = true)
             scope.restores.change("weekly test alarm", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") { run.create(alarm, true) }
         }
@@ -574,8 +577,8 @@ data class ClockAlarmsAt(val times: List<LocalTime>, val tomorrow: List<LocalTim
     }
 
     // On the A71 (plan 9C, Task 16): a complete read whose cards without the run's marker are the owner's inventory as the
-    // record holds it, and whose marked cards are on, labelled with the marker alone, exactly at [times], and ring tomorrow
-    // at each of [tomorrow].
+    // record holds it, and whose marked cards are on, labelled with the marker alone, exactly at the run's reserved times,
+    // as many as [times], whose fillers stand for those that are not in [tomorrow], and ring tomorrow at each of [tomorrow].
     private fun phone(scope: RunScope): Boolean {
         EvaluationClockRun.check(scope)
         val clock = scope.phoneClock ?: return false
@@ -584,7 +587,8 @@ data class ClockAlarmsAt(val times: List<LocalTime>, val tomorrow: List<LocalTim
         val now = clock.now()
         val (marked, other) = after.partition { record.ownsLabel(it.label) }
         if (PhoneAlarms.compare(record.inventory, other, java.time.LocalDateTime.parse(record.started), now) == null) return false
-        if (marked.any { it.label != record.marker || !it.on } || marked.map { it.time }.sorted() != times.sorted()) return false
+        if (record.times.size != times.size || !record.times.containsAll(tomorrow)) return false
+        if (marked.any { it.label != record.marker || !it.on } || marked.map { it.time }.sorted() != record.times.sorted()) return false
         val day = scope.values.date?.let(LocalDate::parse) ?: return false
         return marked.filter { it.time in tomorrow }.all { PhoneAlarms.nextRing(it, now).toLocalDate() == day }
     }

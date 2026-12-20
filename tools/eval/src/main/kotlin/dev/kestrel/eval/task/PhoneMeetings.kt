@@ -7,12 +7,14 @@ import java.time.LocalTime
 
 /**
  * meetings-alarms' times on the A71 (plan 9C, Task 16; decisions 8 to 10): the complete inventory of Samsung Clock is
- * read, the run's marker and the task's fixed times are reserved against it, and the recovery record is written, before
- * any change. The [weekly] alarms ring every week on tomorrow's day, the [oneTime] ones are the model's, which its intent
- * sets for their next time. An owner's alarm at one of the times, or a first ring less than three hours away, makes the
- * task untestable at this hour, before any change.
+ * read, the run's marker, the task's fixed times and [fillers] free times are reserved against it, and the recovery record
+ * is written, before any change. The [weekly] alarms ring every week on tomorrow's day, the [oneTime] ones are the
+ * model's, which its intent sets for their next time. The fillers are the weekly alarms that only make the list longer
+ * than one screen, so their times are free ones, never the owner's, and [TestAlarms] reads them from [FILLERS]. An owner's
+ * alarm at one of the fixed times, or a first ring less than three hours away, makes the task untestable at this hour,
+ * before any change.
  */
-internal data class ReservedAlarmTimes(val weekly: List<LocalTime>, val oneTime: List<LocalTime>) : Setup {
+internal data class ReservedAlarmTimes(val weekly: List<LocalTime>, val fillers: Int, val oneTime: List<LocalTime>) : Setup {
     override fun apply(scope: RunScope): SetupResult {
         check(scope.device.kind != DeviceKind.EMULATOR) { "The emulator's clock is cleared, not reserved." }
         val clock = scope.phoneClock ?: return SetupResult.Untestable(NoOwnerAlarms.WHY)
@@ -21,15 +23,16 @@ internal data class ReservedAlarmTimes(val weekly: List<LocalTime>, val oneTime:
         EvaluationClockRun.check(scope)
         val inventory = checkNotNull(clock.read()) { "Incomplete initial alarm inventory." }
         val now = clock.now()
-        val times = weekly + oneTime
-        if (inventory.any { it.time in times }) return SetupResult.Untestable("an alarm of the owner's is at one of the task's times")
+        val fixed = weekly + oneTime
+        if (inventory.any { it.time in fixed }) return SetupResult.Untestable("an alarm of the owner's is at one of the meetings' reminder times")
         val rings = weekly.associateWith { tomorrow.atTime(it) } + oneTime.associateWith { time ->
             runCatching { PhoneAlarms.firstRing(time, now).atTime(time) }.getOrNull()
                 ?: return SetupResult.Untestable("a test alarm would ring less than three hours from now")
         }
         if (rings.values.any { it < now.plusHours(3) }) return SetupResult.Untestable("a test alarm would ring less than three hours from now")
-        val record = PhoneAlarms.reserve(scope.runId, inventory, times.size, now, times, ring = rings::getValue)
+        val record = PhoneAlarms.reserve(scope.runId, inventory, fixed.size + fillers, now, fixed, ring = rings::getValue)
         scope.values.marker = record.marker
+        scope.notes[FILLERS] = record.times.drop(fixed.size).joinToString(",")
         val run = PhoneAlarmRun(store, clock)
         scope.restores.push("the reserved alarms removed", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") {
             run.recover()
@@ -38,6 +41,11 @@ internal data class ReservedAlarmTimes(val weekly: List<LocalTime>, val oneTime:
         EvaluationClockRun.armRestore(scope)
         scope.restores.change("private alarm record", "Check the recovery directory.") { store.create(record) }
         return SetupResult.Ready
+    }
+
+    companion object {
+        /** The key of [RunScope.notes] that holds the fillers' reserved times, `HH:mm` joined by commas. */
+        const val FILLERS = "alarm-fillers"
     }
 }
 
