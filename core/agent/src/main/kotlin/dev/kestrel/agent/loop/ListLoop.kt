@@ -11,6 +11,7 @@ import dev.kestrel.screen.model.ScreenTree
  * nothing in the row changes because the action opens something and the loop comes back ([OPEN_AND_RETURN]).
  */
 enum class RowEffect(val wire: String) {
+    READ("read"),
     REMOVE("remove"),
     STATE("state"),
     EDIT("edit"),
@@ -66,7 +67,7 @@ object ListRows {
             .sortedWith(compareBy({ elements[it].bounds.top }, { elements[it].bounds.left }))
             .map { row ->
                 val inside = listOf(row) + descendants(snapshot, row)
-                val acted = control(snapshot, inside, control)
+                val acted = if (effect == RowEffect.READ) null else control(snapshot, inside, control)
                 val state = inside.firstOrNull { elements[it].checkable }?.let { elements[it].checked }
                 val texts = inside.flatMap { listOfNotNull(elements[it].text, elements[it].contentDescription) }
                 LoopRow(row, RowKey.of(snapshot, row, effect, acted), acted, state, texts)
@@ -121,8 +122,8 @@ data class LoopSpec(
 
 /**
  * How the loop reaches the screen (plan 9B, Task 15): the newest snapshot and the list's index in it, one action on a row's
- * control that the safety check decides ([act], false when it refused or stopped it), a scroll of the list (false at its
- * end), Back, and the checks between two actions: a cancel, a pause that the goal takes, and the step budget left.
+ * control that the safety check decides ([act], false when it refused or stopped it), a scroll of the list (null when it
+ * moved, otherwise the stop reason), Back, and the checks between two actions.
  */
 interface LoopScreen {
     suspend fun read(): ScreenSnapshot?
@@ -131,7 +132,7 @@ interface LoopScreen {
 
     suspend fun act(snapshot: ScreenSnapshot, control: Int): Acted
 
-    suspend fun scroll(snapshot: ScreenSnapshot, list: Int): Boolean
+    suspend fun scroll(snapshot: ScreenSnapshot, list: Int): LoopStop?
 
     suspend fun back()
 
@@ -184,9 +185,11 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
             val next = candidates.firstOrNull()
             if (next == null) {
                 actions++
-                if (!screen.scroll(before, list)) return record(LoopStop.LIST_END, listEnd = true)
-                val after = screen.read()
-                if (after == null || keys(after) == keys(before)) return record(LoopStop.LIST_END, listEnd = true)
+                screen.scroll(before, list)?.let { return record(it, listEnd = it == LoopStop.LIST_END) }
+                if (spec.effect == RowEffect.READ && spec.count != null && actions >= spec.count) return record(LoopStop.COUNT, listEnd)
+                val after = screen.read() ?: return record(LoopStop.LIST_GONE, listEnd)
+                if (screen.list(after) == null) return record(LoopStop.LIST_GONE, listEnd)
+                if (keys(after) == keys(before)) return record(LoopStop.NO_PROGRESS, listEnd)
                 listEnd = false
                 continue
             }
@@ -230,6 +233,7 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
         val wasCounts = was.mapNotNull { it.key }.groupingBy { it }.eachCount()
         val nowCounts = now.mapNotNull { it.key }.groupingBy { it }.eachCount()
         return when (spec.effect) {
+            RowEffect.READ -> error("Reading scrolls without acting on a row")
             RowEffect.REMOVE -> {
                 val dropped = (wasCounts[key] ?: 0) - (nowCounts[key] ?: 0)
                 // Rows that moved in at the list's edge are no change; a row that left without being the acted one is.
@@ -314,6 +318,7 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
     private fun done(row: LoopRow, rows: List<LoopRow>): Boolean {
         val key = row.key ?: return false
         return when (spec.effect) {
+            RowEffect.READ -> true
             RowEffect.REMOVE -> false
             RowEffect.STATE -> target != null && row.checked == target
             RowEffect.EDIT -> (doneKeys[key] ?: 0) > 0 && rows.count { it.key == key } <= (doneKeys[key] ?: 0)

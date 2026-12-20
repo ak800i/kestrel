@@ -12,6 +12,46 @@ import org.junit.Test
 
 /** Plan 9B, Task 15: `repeat` in a run, its safety, its steps and its record. */
 class RepeatTest {
+    @Test
+    fun aFailedScrollDoesNotProveThatTheScanReachedItsEnd() = runTest {
+        val harness = harness(
+            listOf("First", "Second"),
+            call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
+                "reason" to "read every page", "category" to "reading"),
+            call("fail", null, null, null, "reason" to "Only inspected."),
+        )
+        harness.screen.outcome = { dev.kestrel.agent.port.ActionOutcome(done = false, method = "failed") }
+        harness.run("Which notes are duplicates?")
+        val result = harness.requestText(1)
+        assertTrue(result, "list's end was not reached" in result)
+    }
+
+    @Test
+    fun readingAListReturnsTheIntermediatePagesWithoutTappingRows() = runTest {
+        val harness = harness(
+            listOf("First", "Second"),
+            call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
+                "reason" to "find duplicates", "category" to "reading"),
+            call("fail", null, null, null, "reason" to "Only inspected."),
+        )
+        val pages = ArrayDeque(listOf(listOf("Second", "Middle"), listOf("Middle", "Last")))
+        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && pages.isNotEmpty() }) { notes(pages.removeFirst()) }
+        harness.run("Which notes are duplicates?")
+
+        assertEquals(3, harness.screen.actions.size)
+        assertTrue(harness.screen.actions.all { it is ScreenAction.Scroll })
+        val result = harness.requestText(1)
+        assertTrue(result, "Middle" in result && "Last" in result && "list's end was reached" in result)
+    }
+
+    @Test
+    fun theListItselfOffersTheReadOperationBeforeTheFirstScroll() = runTest {
+        val harness = harness(listOf("First", "Second"), call("fail", null, null, null, "reason" to "Stopped."))
+        harness.run("Which notes are duplicates?")
+        val prompt = harness.requestText(0)
+        assertTrue(prompt, prompt.lineSequence().any { "Notes" in it && "repeat" in it && "read" in it })
+    }
+
     // A notes app's list of [titles], each row with its title and a "Delete" button.
     private fun notes(titles: List<String>): ScreenSnapshot = ScreenBuilder.screen("com.example.notes", "Notes") {
         val list = list("Notes", 200, 2200, viewId = "notes")

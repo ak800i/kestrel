@@ -479,20 +479,20 @@ object Tools {
         // Plan 9B, Task 15 (Coati 3.4): one action over many rows of a list, which Kestrel runs and checks row by row.
         tool(
             REPEAT,
-            "Do the same action on many rows of a list, which Kestrel runs and checks row by row: it acts on the control in each row " +
+            "Read multiple pages of a list without tapping (effect read, category reading), or do the same action on many rows: tap the control in each row " +
                 "that holds match (every row when left out), scrolls the list when no such row is visible, and stops at count, at a row that " +
                 "holds stop_text, at the list's end, or when it cannot tell which row changed. Every action passes the same safety checks as a " +
                 "tap, and each counts as a step. The result names the rows done, why it stopped and whether it reached the list's end.",
             listOf(
                 "list" to integer("The number of the list in the newest observation."),
                 "effect" to string(
-                    "What the action does to a row: remove (the row leaves the list), state (a state such as checked or starred changes), " +
+                    "read (scroll down and return visible pages for counting, comparing or finding duplicates; no taps), remove (the row leaves the list), state (a state such as checked or starred changes), " +
                         "edit (a text of the row changes) or open-and-return (it opens the row and Kestrel goes back).",
                     RowEffect.entries.map { it.wire },
                 ),
                 "control" to string("The label of the control within each row, such as Delete; leave it out to tap the row itself."),
                 "match" to string("A text that a row must hold to be done; leave it out for every row."),
-                "count" to integer("At most this many rows; leave it out for every matching row."),
+                "count" to integer("At most this many scrolls for read, or rows for other effects; omit for the whole list."),
                 "stop_text" to string("Stop when a row holding this text shows."),
                 reason,
                 category,

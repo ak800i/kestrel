@@ -522,7 +522,8 @@ class ObservationBuilder(
         }
         if (directions.isEmpty()) return "scroll"
         val more = directions.map { MORE.getValue(it) }
-        return "scroll ${directions.joinToString("/")} (more ${more.joinToString(" and ")})"
+        val repeat = if ("down" in directions) " repeat: read pages" else ""
+        return "scroll ${directions.joinToString("/")} (more ${more.joinToString(" and ")})$repeat"
     }
 
     private fun shown(window: WindowSummary): Boolean =

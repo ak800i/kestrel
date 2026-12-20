@@ -48,11 +48,11 @@ class ListLoopTest {
             return LoopScreen.Acted(ran = true)
         }
 
-        override suspend fun scroll(snapshot: ScreenSnapshot, list: Int): Boolean {
+        override suspend fun scroll(snapshot: ScreenSnapshot, list: Int): LoopStop? {
             steps--
-            if (offset + window >= items.size) return false
+            if (offset + window >= items.size) return LoopStop.LIST_END
             offset = minOf(offset + window - 1, maxOf(0, items.size - window))
-            return true
+            return null
         }
 
         override suspend fun back() = Unit

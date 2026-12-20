@@ -566,8 +566,8 @@ class ObservationBuilderTest {
         assertEquals(
             listOf(
                 "[1] Text \"Pager\" scroll right (more right) @top",
-                "[2] Text \"Chats\" scroll up/down (more above and below) @middle",
-                "[3] Text \"Grid\" scroll down (more below) @middle",
+                "[2] Text \"Chats\" scroll up/down (more above and below) repeat: read pages @middle",
+                "[3] Text \"Grid\" scroll down (more below) repeat: read pages @middle",
                 "[4] Text \"Web\" scroll @bottom",
             ),
             lines,

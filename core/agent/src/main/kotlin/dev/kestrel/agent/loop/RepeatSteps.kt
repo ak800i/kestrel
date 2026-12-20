@@ -30,15 +30,19 @@ internal class RepeatSteps(private val run: TaskRun) {
         val className = first.elements[listIndex].className
         val spec = LoopSpec(call.effect, call.control, call.match, call.count, call.stopText)
         active = call
+        val screen = Screen(call, listKey, className)
         val record = try {
-            ListLoop(spec, Screen(call, listKey, className)).run()
+            ListLoop(spec, screen).run()
         } finally {
             active = null
             covered = null
         }
-        val line = line(record)
-        run.auditNote(Tools.REPEAT, line)
-        return Done(call.tool, result = line, summary = "Step ${run.replies}: repeat did ${record.handled.size} rows.", last = "repeat did ${record.handled.size} rows", after = run.fresh())
+        val reading = call.effect == RowEffect.READ
+        val brief = if (reading) "repeat read ${screen.pages.size} pages" else "repeat did ${record.handled.size} rows"
+        val result = line(record, brief)
+        run.auditNote(Tools.REPEAT, result)
+        val line = if (reading) result + "\n" + screen.pages.joinToString("\n") else result
+        return Done(call.tool, result = line, summary = "Step ${run.replies}: $brief.", last = brief, after = run.fresh())
     }
 
     /** The question of a loop's first delete, which says that its yes covers the loop's deletes; [confirmation] unchanged otherwise. */
@@ -58,14 +62,15 @@ internal class RepeatSteps(private val run: TaskRun) {
     fun covers(confirmation: Confirmation): Boolean = active != null && covered != null && confirmation.category == covered
 
     // The record in fixed words, with each item's key quoted as screen text.
-    private fun line(record: LoopRecord): String {
+    private fun line(record: LoopRecord, brief: String): String {
         val items = record.handled.joinToString("; ") { run.quoting.untrusted(it, ScreenText.VALUE_LIMIT) { text -> run.redactor.redact(text) } }
         val detail = record.detail?.let { " ($it)" }.orEmpty()
-        return "repeat did ${record.handled.size} rows${if (items.isEmpty()) "" else ": $items"}; it stopped: ${record.stop.wire}$detail; " +
+        return "$brief${if (items.isEmpty()) "" else ": $items"}; it stopped: ${record.stop.wire}$detail; " +
             "the list's end ${if (record.listEnd) "was reached" else "was not reached"}; ${record.actions} actions."
     }
 
     private inner class Screen(private val call: AgentCall.Repeat, private val listKey: String, private val className: String?) : LoopScreen {
+        val pages = mutableListOf<String>()
         override suspend fun read(): ScreenSnapshot? = run.fresh()
 
         // The list by its key, or after a change of keys the front window's one list of the same class.
@@ -84,12 +89,18 @@ internal class RepeatSteps(private val run: TaskRun) {
             return LoopScreen.Acted(ran = !done.failed, if (done.failed) LoopStop.REFUSED else null)
         }
 
-        override suspend fun scroll(snapshot: ScreenSnapshot, list: Int): Boolean {
-            val table = run.observe(snapshot, last = null, targetKey = null).table
-            val number = table.entries.firstOrNull { it.key == snapshot.elements[list].key }?.number ?: return false
+        override suspend fun scroll(snapshot: ScreenSnapshot, list: Int): LoopStop? {
+            val observation = run.observe(snapshot, last = null, targetKey = null)
+            val number = observation.table.byKey(snapshot.elements[list].key)?.number ?: return LoopStop.LIST_GONE
+            if (call.effect == RowEffect.READ) pages += observation.earlier()
             run.loopStep()
             val done = run.screenStep(AgentCall.Scroll(Direction.DOWN, number, call.reason, Category.READING))
-            return done.executed && !done.failed && done.outcome !is Outcome.NothingChanged
+            return when {
+                done.held != null -> LoopStop.PAUSED
+                !done.executed || done.failed -> LoopStop.REFUSED
+                done.outcome == Outcome.NothingChanged -> LoopStop.LIST_END
+                else -> null
+            }
         }
 
         override suspend fun back() {
@@ -102,12 +113,13 @@ internal class RepeatSteps(private val run: TaskRun) {
             return LoopStop.PAUSED.takeIf { run.gate() }
         }
 
-        override fun stepsLeft(): Int = if (run.nextStepReachesLimit()) 0 else 1
+        override fun stepsLeft(): Int = if (run.nextStepReachesLimit() || pages.sumOf { it.length } >= PAGE_CHARS) 0 else 1
 
         override fun elapsedMillis(): Long = run.ports.clock.elapsedMillis()
     }
 
     private companion object {
+        const val PAGE_CHARS = 16_000
         const val NOT_A_LIST = "That element is no list."
     }
 }
