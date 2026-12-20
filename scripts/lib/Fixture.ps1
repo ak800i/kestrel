@@ -187,7 +187,7 @@ function Add-FixtureNode($Source, $Parent, $Rules, [string]$Marker, $Counts) {
     foreach ($name in 'text','content-desc') {
         if (-not $Source.HasAttribute($name)) { continue }
         $value = $Source.GetAttribute($name)
-        if ($known -and -not ($name -eq 'content-desc' -and $rule.dropDescription)) {
+        if ($known -and -not (($name -eq 'content-desc' -and $rule.dropDescription) -or ($name -eq 'text' -and $rule.dropText))) {
             $templates = if ($name -eq 'text') { $rule.text } else { $rule.description }
             try {
                 $value = ConvertTo-FixtureText $value $templates $Marker $Counts $Rules.ringDay
@@ -221,7 +221,8 @@ function ConvertTo-Fixture([string]$Path, [string]$Marker, [string]$Allowlist, [
         }
     } catch {
         if ($Review) { $Review.Value = $counts.Rejected }
-        throw 'The recording does not match a fixture rule.'
+        # The reason holds only the allowlist's own words: a rule's id and an attribute's name, or 'unknown node'.
+        throw "The recording does not match a fixture rule: $($counts.Rejected)."
     }
     [IO.File]::WriteAllText($Out, $clean.OuterXml + "`n")
     $counts

@@ -82,6 +82,7 @@ Describe 'Save-DeviceScreen' {
         $structure.Count | Should -Be 4
         @($structure | ForEach-Object { $_.Id }) | Should -Be @('com.android.systemui:id/notification_panel', 'android:id/title', '', '')
         @($structure | ForEach-Object { $_.Class }) | Should -Be @('android.widget.FrameLayout', 'android.widget.TextView', 'android.widget.TextView', '')
+        @($structure | ForEach-Object { $_.ForeignId }) | Should -Be @($false, $false, $true, $false)
         ($structure | ConvertTo-Json) | Should -Not -Match 'private'
     }
 

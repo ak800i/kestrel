@@ -102,7 +102,8 @@ function Read-DeviceTree([string]$Serial) {
 # For the session's structural probes keep no XML, label, identifier or package. Nodes are numbered in tree order. With
 # $Packages, a node of one of those packages also names its class and its view id when the id is that package's own or
 # Android's (android:id/): an id of another app inside it, such as a notification's own layout in SystemUI's shade, could
-# name an app of the owner's, so it stays empty, as do every other node's class and id (plan 9C, Task 19).
+# name an app of the owner's, so it stays empty and only ForeignId says that the node has one, as do every other node's
+# class and id (plan 9C, Task 19).
 function Get-DeviceStructure([string]$Serial, [string[]]$Packages = @()) {
     $tree = Read-DeviceTree $Serial
     try {
@@ -118,12 +119,13 @@ function Get-DeviceStructure([string]$Serial, [string[]]$Packages = @()) {
                 Editable = $node.GetAttribute('class') -ceq 'android.widget.EditText'
                 Class = ''
                 Id = ''
+                ForeignId = $false
             }
             $package = $node.GetAttribute('package')
             if ($Packages -ccontains $package) {
                 $element.Class = $node.GetAttribute('class')
                 $id = $node.GetAttribute('resource-id')
-                if ($id.StartsWith("${package}:id/", [StringComparison]::Ordinal) -or $id.StartsWith('android:id/', [StringComparison]::Ordinal)) { $element.Id = $id }
+                if ($id.StartsWith("${package}:id/", [StringComparison]::Ordinal) -or $id.StartsWith('android:id/', [StringComparison]::Ordinal)) { $element.Id = $id } else { $element.ForeignId = [bool]$id }
             }
             $element
         }

@@ -53,6 +53,26 @@ Describe 'Converting an A71 recording' {
         [IO.File]::ReadAllText($out) | Should -Match 'Saturday, December 19, 2054'
         { ConvertTo-Fixture -Tree ([xml]$sample.Replace('Saturday','Private')) -Marker K123abcdA -Allowlist $rulesPath -Out $out } | Should -Throw '*fixture rule*'
     }
+    It 'empties the text of a rule with dropText and keeps its node, as dropDescription does for a description (plan 9C, Task 19)' {
+        $rules = Join-Path $TestDrive 'drop.json'
+        [IO.File]::WriteAllText($rules, '{"packages":["com.android.settings"],"nodes":[{"id":"android:id/title","class":"android.widget.TextView","parent":"","dropText":true,"dropDescription":true}]}')
+        $tree = [xml]'<hierarchy><node package="com.android.settings" class="android.widget.TextView" resource-id="android:id/title" text="Private network" content-desc="Private"/></hierarchy>'
+        $counts = ConvertTo-Fixture -Tree $tree -Allowlist $rules -Out $out
+        $node = ([xml][IO.File]::ReadAllText($out)).hierarchy.node
+        $node.GetAttribute('resource-id') | Should -BeExactly 'android:id/title'
+        $node.GetAttribute('text') | Should -BeExactly ''
+        [IO.File]::ReadAllText($out) | Should -Not -Match 'Private'
+        $counts.Emptied | Should -Be 2
+    }
+    It 'names why a recording was rejected by the allowlist''s words only, never by a recorded value (plan 9C, Task 19)' {
+        $app = 'com.sec.android.app.clockpackage'
+        $rulesPath = "$PSScriptRoot\..\lib\fixtures\samsung-clock.json"
+        $text = "<hierarchy><node package=`"$app`" class=`"android.view.View`" content-desc=`"Privateday, December 19, 2026`"/></hierarchy>"
+        $thrown = { ConvertTo-Fixture -Tree ([xml]$text) -Marker K123abcdA -Allowlist $rulesPath -Out $out } | Should -Throw -PassThru
+        $thrown.Exception.Message | Should -BeExactly 'The recording does not match a fixture rule: rule= attribute=content-desc.'
+        $unknown = { ConvertTo-Fixture -Tree ([xml]"<hierarchy><node package=`"$app`" class=`"Private`" resource-id=`"$app`:id/private`"/></hierarchy>") -Marker K123abcdA -Allowlist $rulesPath -Out $out } | Should -Throw -PassThru
+        $unknown.Exception.Message | Should -BeExactly 'The recording does not match a fixture rule: unknown node.'
+    }
     It 'keeps the editor marker, normalizes picker fields and drops personal alarm sound settings' {
         $app = 'com.sec.android.app.clockpackage'
         $tree = [xml]@"

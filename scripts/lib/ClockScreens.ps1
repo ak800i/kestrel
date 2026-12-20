@@ -140,7 +140,7 @@ function Save-ClockFixture([xml]$Tree, [string]$Marker, [string]$Name, [string]$
     try {
         $null = ConvertTo-Fixture -Tree $Tree -Marker $Marker -OtherLabels $OtherLabels -RingDay $RingDay -Allowlist "$PSScriptRoot\fixtures\samsung-clock.json" -Out (Join-Path $Folder "$Name.xml") -Review ([ref]$review)
     } catch {
-        if ($_.Exception.Message -ne 'The recording does not match a fixture rule.') { throw }
+        if (-not $_.Exception.Message.StartsWith('The recording does not match a fixture rule', [StringComparison]::Ordinal)) { throw }
         [IO.File]::AppendAllText((Join-Path $Folder "$Name.kinds"), "Rejected: $review`n")
     }
 }
