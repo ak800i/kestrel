@@ -61,7 +61,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         val outcome = graph.conversations.outcome(number) ?: return "state=running"
         val round = graph.goalEnvironment.evidences?.of(number) ?: RoundEvidences.Evidence()
         val ended = AgentHookAnswers.Ended(outcome.report, outcome.answer, round.touches, round.signals, round.witness)
-        return AgentHookAnswers.result(ended, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_RECIPIENT), extras.getString(EXTRA_DIGITS))
+        return AgentHookAnswers.result(ended, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_RECIPIENT), extras.getString(EXTRA_DIGITS), extras.getString("alarmTimes"))
     }
 
     // agent-answer -Tag k --es answer <yes|no|confirm|cancel|continue|n|text:…> [--es confirming <category>]

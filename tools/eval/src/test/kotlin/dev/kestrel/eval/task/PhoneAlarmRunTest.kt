@@ -49,6 +49,37 @@ class PhoneAlarmRunTest {
     }
     private val session = PhoneAlarmRun(store, clock)
 
+    @Test fun thePhonePromptAndSingleGrantAgreeWithTheDurablePlanBeforeAnIntent() {
+        val fixture = FakeRun(dev.kestrel.eval.device.DeviceKind.A71)
+        val scope = fixture.sessionScope()
+        scope.phoneClock = clock
+        scope.recovery = PhoneAlarmStore(root, scope.runId)
+        var grants = 0
+        fixture.adb.hook("CUSTOMIZATION_EVAL") { extras ->
+            if (extras["action"] == "grant") {
+                grants++
+                val op = scope.recovery!!.read().operations.single()
+                assertEquals(op.alarm.label, extras["label"])
+                assertEquals(op.alarm.time.toString(), extras["time"])
+                assertEquals(now.toLocalDate().toString(), extras["first"])
+                assertEquals(op.destination!!.rings.toString(), extras["date"])
+                assertTrue(op.alarm.time >= now.toLocalTime().plusHours(3))
+            }
+            "clockPolicy=installed active=${if (extras["action"] == "revoke") "none" else scope.runId} operation=none"
+        }
+        fixture.adb.on("^input keyevent KEYCODE_HOME$") { "" }
+        try {
+            dev.kestrel.eval.run.EvaluationClockRun.start(scope)
+            assertEquals(SetupResult.Ready, AlarmSetup(1).apply(scope))
+            val prompt = (ClockTasks.ALARM.phoneTurns!!.single() as Turn.Say).words.fill(scope.values)
+            assertTrue(scope.values.marker in prompt && scope.values.time!! in prompt && "tomorrow" in prompt)
+            assertEquals(1, grants)
+            assertTrue(fixture.restores.runAll().isEmpty())
+        } finally {
+            Files.deleteIfExists(root.resolve("eval/local/recovery/${scope.runId}.json"))
+        }
+    }
+
     @Test fun longProbeRecoveryRequiresTheExactSentLabelAndAllOtherFields() = withRecord {
         val sent = alarm.copy(label = record.marker + "12345678901234567")
         session.create(sent, true, interrupt = true)
@@ -148,12 +179,14 @@ class PhoneAlarmRunTest {
     }
 
     @Test fun recoveryReconcilesTheRealCardAfterEachInterruption() {
-        for (state in listOf(AlarmState.CREATING, AlarmState.SELECTING, AlarmState.DELETING)) withRecord {
-            store.write(record.copy(operations = listOf(PhoneOperation(alarm, state))))
-            cards += alarm
-            session.recover()
-            assertEquals(listOf(owner), cards)
-            assertTrue(Files.notExists(path))
+        for (state in listOf(AlarmState.CREATING, AlarmState.SELECTING, AlarmState.DELETING)) {
+            withRecord {
+                store.write(record.copy(operations = listOf(PhoneOperation(alarm, state))))
+                cards += alarm
+                session.recover()
+                assertEquals(listOf(owner), cards)
+                assertTrue(Files.notExists(path))
+            }
         }
     }
 

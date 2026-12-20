@@ -28,7 +28,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * and `{day}`, the day of the week of `{date}` as set_alarm's days name it (`tuesday`).
  */
 class RunValues(
-    val marker: String,
+    var marker: String,
     var name: String? = null,
     var time: String? = null,
     var number: String? = null,
@@ -38,6 +38,7 @@ class RunValues(
     var minute: String? = null,
     var alarmTab: String? = null,
     var calendarSave: String? = null,
+    var otherTime: String? = null,
 ) {
     /** The day of the week of `{date}`, or null without a date. */
     val day: DayOfWeek? get() = date?.let { LocalDate.parse(it).dayOfWeek }
@@ -50,6 +51,7 @@ class RunValues(
             "marker_url" -> URLEncoder.encode(marker, Charsets.UTF_8).replace("+", "%20")
             "name" -> name
             "time" -> time
+            "otherTime" -> otherTime
             "number" -> number
             "address" -> address
             "date" -> date
@@ -63,7 +65,7 @@ class RunValues(
     }
 
     private companion object {
-        val PLACEHOLDER = Regex("\\{(marker|marker_url|name|time|number|address|date|hour|minute|alarmTab|calendarSave|day)\\}")
+        val PLACEHOLDER = Regex("\\{(marker|marker_url|name|time|otherTime|number|address|date|hour|minute|alarmTab|calendarSave|day)\\}")
     }
 }
 
@@ -105,6 +107,10 @@ class RunScope(
 ) {
     val runId = java.util.UUID.randomUUID().toString()
     internal var policyActive = false
+    internal var phoneClock: PhoneAlarmUi? = null
+    internal var recovery: PhoneAlarmStore? = null
+    internal var expectedAlarms = emptyList<PhoneAlarm>()
+
     /** The tag of the task that the run gave, once it gave one. */
     var tag: String? = null
 

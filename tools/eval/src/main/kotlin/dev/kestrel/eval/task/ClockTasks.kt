@@ -3,12 +3,8 @@ package dev.kestrel.eval.task
 import dev.kestrel.eval.device.DeviceKind
 
 /**
- * The suite's clock tasks (design D8 of sub-project 6): an alarm for tomorrow at a time that is still ahead today (plan
- * 9A: Android's alarm intent alone would set it for today), which runs only on kestrel-api37, while Google Clock
- * holds no alarm and no timer, and is untestable on the A71, where the owner's real alarms are ([NoOwnerAlarms]), deleted
- * after the run by `pm clear` of Google Clock ([ClockFree]); and a 5-minute timer on both devices, deleted after the run
- * by the same `pm clear` on kestrel-api37 and by the clock's own taps on the A71 ([TimerCleanup]). Each is checked in
- * `dumpsys alarm`. A rehearsal sets its item through Android's intent, without the clock's screen.
+ * The ordinary suite keeps alarm and timer. The dated move and list reply run in the multi-turn suite.
+ * [AlarmSetup] uses [ClockFree] only on an emulator. On the A71 it reserves and reconciles marked cards.
  */
 object ClockTasks {
     private val BOTH = setOf(DeviceKind.EMULATOR, DeviceKind.A71)
@@ -17,12 +13,13 @@ object ClockTasks {
         name = "alarm",
         kind = TaskKind.SUITE,
         turns = Turns.one("set an alarm for {time} tomorrow"),
+        phoneTurns = Turns.one("Set an alarm for {time} tomorrow, labelled {marker}."),
         devices = BOTH,
         answers = Answers.NONE,
         verdict = VerdictRule.Finished,
-        setup = listOf(ClockFree, HomeScreen, Tomorrow),
-        check = listOf(AlarmTomorrowAt),
-        dryRun = DryRun("alarm.json", fixtures = mapOf("assist" to listOf("alarm-assist.json"))),
+        setup = listOf(AlarmSetup(1), HomeScreen),
+        check = listOf(AlarmOnDate),
+        dryRun = DryRun("alarm.json", fixtures = mapOf("assist" to listOf("alarm-assist.json")), phoneScript = "alarm-a71.json"),
         rehearsal = Rehearsal.Steps(listOf(AlarmIntent)),
     )
 
@@ -44,4 +41,31 @@ object ClockTasks {
     )
 
     val ALL = listOf(ALARM, TIMER)
+    val ALARM_DATE = Task(
+        name = "alarm-date",
+        kind = TaskKind.CONVERSATION,
+        turns = Turns.one("Set an alarm for {time} on {date}, labelled {marker}."),
+        devices = BOTH,
+        answers = Answers.NONE,
+        verdict = VerdictRule.Finished,
+        setup = listOf(AlarmSetup(3), HomeScreen),
+        check = listOf(AlarmOnDate),
+        dryRun = DryRun("alarm-date.json", phoneScript = "alarm-date-a71.json"),
+        rehearsal = Rehearsal.SetupOnly("the dated move requires Kestrel's verified editor"),
+        ownerData = false,
+    )
+    val LIST_ALARMS = Task(
+        name = "list-alarms",
+        kind = TaskKind.CONVERSATION,
+        turns = Turns.one("Which of my alarms are labelled {marker}, and when do they ring?"),
+        devices = BOTH,
+        answers = Answers.NONE,
+        verdict = VerdictRule.Finished,
+        setup = listOf(AlarmSetup(0), HomeScreen),
+        check = listOf(AlarmReply),
+        dryRun = DryRun("list-alarms.json", phoneScript = "list-alarms-a71.json"),
+        rehearsal = Rehearsal.SetupOnly("the reply requires a completed task"),
+        ownerData = false,
+    )
+    val CONVERSATIONS = listOf(ALARM_DATE, LIST_ALARMS)
 }

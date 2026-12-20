@@ -1,8 +1,5 @@
 package dev.kestrel.agent.loop
 
-import dev.kestrel.agent.loop.clock.ClockApps
-import dev.kestrel.agent.port.IntentSpec
-
 import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.CallFault
@@ -27,6 +24,7 @@ import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.guidance.RunUse
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.guidance.TaskScope
+import dev.kestrel.agent.loop.clock.ClockApps
 import dev.kestrel.agent.memory.MemoryProposals
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.RoutineMatcher
@@ -45,6 +43,7 @@ import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
+import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.RoleModel
 import dev.kestrel.agent.port.TaskLog

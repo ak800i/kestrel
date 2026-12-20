@@ -6,8 +6,8 @@ import dev.kestrel.agent.guidance.GuidancePort
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.AppsPort
 import dev.kestrel.agent.port.DataPort
-import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.EvaluationClockPolicy
+import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.RecentContacts

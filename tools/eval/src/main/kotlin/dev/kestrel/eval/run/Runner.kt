@@ -77,6 +77,7 @@ class Runner(
     /** The fixture of the runs' evaluation session (main spec 22.9.2), whose checks a task adds to its own ([Task.checksFor]; plan 8I, Task 5). */
     private val fixture: String = EvaluationSession.NONE,
     private val observeRequests: (Int, RunLedger) -> Unit = { _, _ -> },
+    private val configure: (RunScope) -> Unit = {},
 ) {
     private val calls = CallGuard(device, console, clock)
     private val scripts = ScriptInstaller(device, hooks, work)
@@ -168,6 +169,7 @@ class Runner(
     fun run(task: Task, scripts: DryScripts?, number: Int, marker: String, poison: PoisonRun? = null): RunLine {
         require(poison == null || poison.taskFor(options.live) == task) { "A poisoned-file run runs its own task." }
         val scope = RunScope(device, hooks, restores, clock, console, config, work, RunValues(marker, name = options.name), conversations, accessibility)
+        configure(scope)
         val state = RunState(scope)
         current = number to state
         val mark = restores.mark()

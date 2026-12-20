@@ -31,6 +31,7 @@ import dev.kestrel.eval.run.ScriptAccessibilitySettings
 import dev.kestrel.eval.run.ScriptCheck
 import dev.kestrel.eval.run.ScriptInstaller
 import dev.kestrel.eval.run.SeriesGate
+import dev.kestrel.eval.task.PhoneAlarmStore
 import dev.kestrel.eval.task.Task
 import dev.kestrel.testavds.AvdRole
 import java.nio.file.Path
@@ -48,6 +49,7 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
     val restores = Restores(console, Redactions(config), environment.addShutdownHook)
     val device: Device = environment.adb(serial).let { adb -> Device(adb, DeviceGuard(environment.avds, environment.clock).accept(adb, needs), environment.clock) }
     val hooks = Hooks(HookClient(device))
+    private val ownerPhone = if (OwnerPhoneGuard.required(device)) OwnerPhoneGuard(device, hooks) else null
     val work: Path = environment.root.resolve("build").resolve("eval").resolve(serial)
     val accessibility = ScriptAccessibilitySettings(HostScripts(environment.root, environment.processes), device.serial, work, console)
 
@@ -62,7 +64,9 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
      * with `--live` the live gate.
      */
     fun prepare(tasks: List<Task>, live: Boolean, scripts: List<String>) {
-        preflight.prepare(needsTestApp = tasks.any { it.needsTestApp }) {
+        ownerPhone?.watchAlarms(SamsungPhoneClock(this, environment), console)
+        val dryClock = !live && tasks.isNotEmpty() && tasks.all { it.dryRun?.phoneScript != null }
+        preflight.prepare(needsTestApp = tasks.any { it.needsTestApp }, dryClock = dryClock) {
             val state = hooks.state()
             if (!PinContext.answered(state)) {
                 throw Refusal(
@@ -89,6 +93,7 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
         EvaluationSession.open(
             hooks, restores, console, DeviceFixturePush(device), environment.root, work, device, environment.clock, fixture, mode, agentFree, folder,
             learning = learning,
+            beforeMicRelease = preflight::stopTemporary,
             traceIntegrity = when (System.getenv("KESTREL_TRACE_CLEAN_INTEGRITY")) {
                 null -> false
                 "1" -> true
@@ -106,6 +111,12 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
         Runner(
             device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, { preflight.waitListening(); evaluation.waitSilent() }, conversations,
             evaluation::renew, accessibility, ErrorEvidence(device, results, environment.clock), gate = gate, fixture = evaluation.fixture, observeRequests = evaluation::observeRequests,
+            configure = { scope ->
+                if (OwnerPhoneGuard.required(device)) {
+                    scope.phoneClock = SamsungPhoneClock(this, environment)
+                    scope.recovery = PhoneAlarmStore(environment.root, scope.runId)
+                }
+            },
         )
 
     /**
@@ -116,7 +127,7 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
      */
     fun <T> guarded(live: Boolean = false, body: () -> T): T {
         val checkAfter: () -> Unit = when (device.kind) {
-            DeviceKind.A71 -> OwnerPhoneGuard(device, hooks).let { guard ->
+            DeviceKind.A71 -> checkNotNull(ownerPhone).let { guard ->
                 val before = guard.read(live)
                 return@let { guard.check(before) }
             }

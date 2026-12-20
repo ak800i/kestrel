@@ -544,6 +544,15 @@ class ScreenActions internal constructor(
         if (guard != null && !guard(live.snapshot)) return ActionResult.CHANGED
         val node = live.node(key) ?: return NOT_ON_SCREEN
         val windowId = live.snapshot.element(key)?.windowId
+        if (policy == PressPolicy.EXACT_CELL) {
+            val cell = live.snapshot.element(key) ?: return NOT_ON_SCREEN
+            if (!cell.enabled || cell.bounds.isEmpty || !node.refresh() || !node.isVisibleToUser || !node.isEnabled ||
+                node.screenBounds() != cell.bounds || node.contentDescription?.toString() != cell.contentDescription
+            ) {
+                return ActionResult.CHANGED
+            }
+            return pressed(fallbackAt(cell.bounds, live.snapshot.coversAbove(windowId), fallback, dispatch))
+        }
         // Gecko's long click does nothing and answers true (r57), so a long press on a Firefox page is always a gesture,
         // where the node is now, as below; a node that has gone or is hidden is looked for again.
         val gecko = action == AccessibilityNodeInfo.ACTION_LONG_CLICK && node.firefoxPage(live.snapshot.element(key)?.packageName) != null

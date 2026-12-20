@@ -37,6 +37,22 @@ BeforeAll {
 }
 
 Describe 'Samsung Clock''s read-only recordings' {
+    It 'runs the dry task between two alarm inventories and does not retry a failed run' {
+        $Output = 'dry'
+        $Tasks = 'alarm-date,list-alarms'
+        $Runs = 3
+        $Evaluate = {
+            $script:commands.Add($args -join ' ')
+            if ($args[0] -eq 'suite') { return 1 }
+            0
+        }
+        { Write-ClockOutput } | Should -Throw '*dry*'
+        $script:commands | Should -Be @(
+            "clock-alarms count --device $Serial"
+            "suite --device $Serial --runs 3 --tasks alarm-date,list-alarms --multi-turn"
+            "clock-alarms count --device $Serial"
+        )
+    }
     BeforeEach {
         Mock Start-Sleep { }
         Mock Write-Host { }

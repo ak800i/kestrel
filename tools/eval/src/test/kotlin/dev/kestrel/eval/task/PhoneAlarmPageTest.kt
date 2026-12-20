@@ -29,6 +29,14 @@ class PhoneAlarmPageTest {
 
     private fun read(xml: String) = PhoneAlarmPage.read(UiDump.parse(xml), today)?.cards?.singleOrNull()
 
+    @Test fun aRecordedMoveCanDiscardTheVerifiedThreeButtonDialogButCannotSaveIt() {
+        val dialog = Files.readString(fixtures.resolve("discard.xml")).replace("""<node resource-id="android:id/contentPanel" />""", "")
+        val discard = UiDump.parse(dialog).nodes.single { it.text == "Discard" }
+        assertEquals(discard.bounds, PhoneAlarmPage.cancel(UiDump.parse(dialog), "K123abcd", editorVerified = true))
+        assertEquals(UiDump.parse(dialog).nodes.single { it.text == "Cancel" }.bounds, PhoneAlarmPage.cancel(UiDump.parse(dialog), "K123abcd"))
+        assertNull(PhoneAlarmPage.cancel(UiDump.parse(dialog.replace("Discard", "Save")), "K123abcd", editorVerified = true))
+    }
+
     @Test fun zeroBoundsRequireASwipeEvenWhenTheRecyclerViewReportsNoScroll() {
         val full = screen("Tomorrow")
         val hidden = full.replace("[50,1100][850,1300]", "[0,0][0,0]").replace("alarm_item_time", "hidden")
@@ -80,8 +88,10 @@ class PhoneAlarmPageTest {
     }
 
     @Test fun confirmationRequiresTheOnlyCheckedDayAndThePickerDoneControl() {
-        fun page(name: String) = UiDump.parse(Files.readString(fixtures.resolve("$name.xml"))
-            .replace("""<node resource-id="$app:id/sesl_date_picker_day_of_the_week" />""", ""))
+        fun page(name: String) = UiDump.parse(
+            Files.readString(fixtures.resolve("$name.xml"))
+                .replace("""<node resource-id="$app:id/sesl_date_picker_day_of_the_week" />""", ""),
+        )
         val day = LocalDate.of(2055, 1, 5)
         assertNotNull(PhoneAlarmPage.confirm(page("picker-chosen"), day))
         assertNull(PhoneAlarmPage.confirm(page("picker-next"), day))
@@ -191,7 +201,6 @@ class PhoneAlarmPageTest {
             assertEquals(LocalTime.of(14, 25), read(xml)?.time)
             assertNull(read(xml.replace("$prefix, Tomorrow", "14, 26, Tomorrow")))
         }
-
     }
 
     @Test fun anHourAloneIsOnlyAnExactHour() {

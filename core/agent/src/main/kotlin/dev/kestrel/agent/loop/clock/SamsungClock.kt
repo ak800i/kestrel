@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop.clock
 import dev.kestrel.agent.loop.ClockWindow
 import dev.kestrel.agent.loop.ShownCard
 import dev.kestrel.agent.loop.clock.ClockText.words
+import dev.kestrel.agent.port.ClockControl
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -18,6 +19,7 @@ internal object SamsungClock : ClockApp {
     override val packageName = "com.sec.android.app.clockpackage"
     override val order = ListOrder.AS_ARRANGED
     override val maxAlarms = 50
+
     // Ten list windows each way, twelve months, eight presses and room for transitions.
     override val maxSteps = 50
 
@@ -41,12 +43,13 @@ internal object SamsungClock : ClockApp {
         val page = page(screen) ?: return null
         if (page.one("button1")?.text != "Save" || page.one("button3")?.text != "Cancel") return null
         val discard = page.one("button2")?.takeIf { it.text == "Discard" && it.enabled && it.clickable } ?: return null
-        return ClockStep.Press(discard, "Discard")
+        return ClockStep.Press(discard, "Discard", control = ClockControl.DISCARD)
     }
 
     override fun window(screen: ScreenSnapshot, today: LocalDate): ClockWindow? {
         val page = page(screen) ?: return null
-        val list = page.list ?: return null
+        if (!page.isList) return null
+        val edges = page.list?.bounds ?: ScreenTree.frontWindow(screen)?.bounds ?: return null
         if (page.rows.isEmpty() && page.elements.none { words(it.text) in setOf("No alarms", "No alarms set") }) return null
         if (page.elements.count { it.id() == "alarm_list_item" } != page.rows.size) return null
         val hidden = mutableListOf<String>()
@@ -61,7 +64,7 @@ internal object SamsungClock : ClockApp {
                 cards += ShownCard(row.card(today), box.top, box.bottom, summary)
             }
         }
-        return ClockWindow(cards, list.bounds.top, list.bounds.bottom, hidden)
+        return ClockWindow(cards, edges.top, edges.bottom, hidden)
     }
 
     override fun alarmList(screen: ScreenSnapshot): ScreenElement? {
@@ -71,9 +74,12 @@ internal object SamsungClock : ClockApp {
 
     private fun page(screen: ScreenSnapshot): Page? {
         val window = ScreenTree.frontWindow(screen)?.takeIf { it.packageName == packageName } ?: return null
-        return Page(screen, screen.elements.indices.filter {
-            screen.elements[it].windowId == window.id && screen.elements[it].packageName == packageName
-        })
+        return Page(
+            screen,
+            screen.elements.indices.filter {
+                screen.elements[it].windowId == window.id && screen.elements[it].packageName == packageName
+            },
+        )
     }
 
     private fun ScreenElement.id() = ScreenTree.idName(viewId)
@@ -81,9 +87,10 @@ internal object SamsungClock : ClockApp {
     private class Page(screen: ScreenSnapshot, indices: List<Int>) {
         val elements = indices.map(screen.elements::get)
         fun one(id: String) = elements.singleOrNull { it.id() == id }
-        val list = one("alarm_list")?.takeIf { one("menu_alarm_add") != null && one("action_mode_bar") == null }
+        val isList = one("menu_alarm_add") != null && one("action_mode_bar") == null
+        val list = one("alarm_list")?.takeIf { isList }
         fun find(alarm: ClockAlarm): ClockStep {
-            val visible = list ?: return ClockStep.Lost(ClockWords.NOT_LISTED)
+            if (!isList) return ClockStep.Lost(ClockWords.NOT_LISTED)
             val matches = rows.mapNotNull { row ->
                 val card = row.card(alarm.today) ?: return@mapNotNull null
                 if (card.repeats || !card.on || card.time != alarm.time || card.label != alarm.label) return@mapNotNull null
@@ -93,16 +100,19 @@ internal object SamsungClock : ClockApp {
             if (candidates.size > 1) return ClockStep.Lost(ClockWords.ALIKE)
             val (row, card) = candidates.singleOrNull() ?: return when {
                 matches.any { it.second.rings == alarm.date && it.second !in alarm.existed } -> ClockStep.Moved
-                visible.scrollable || rows.any { it.root.bounds.isEmpty } -> ClockStep.Scroll(visible, Direction.DOWN)
+                list != null && (list.scrollable || rows.any { it.root.bounds.isEmpty }) -> ClockStep.Scroll(list, Direction.DOWN)
                 else -> ClockStep.Lost(ClockWords.NOT_LISTED)
             }
             if (card in alarm.existed) return ClockStep.Lost("the alarm was already in the list")
-            return press(row.root, "the alarm's card")
+            return press(row.root, "the alarm's card", ClockControl.CARD)
         }
 
-        private fun press(element: ScreenElement?, what: String, saves: Boolean = false): ClockStep =
-            if (element == null || !element.enabled || !element.clickable || element.bounds.isEmpty) ClockStep.Lost("the clock does not offer $what")
-            else ClockStep.Press(element, what, saves)
+        private fun press(element: ScreenElement?, what: String, control: ClockControl): ClockStep =
+            if (element == null || !element.enabled || !element.clickable || element.bounds.isEmpty) {
+                ClockStep.Lost("the clock does not offer $what")
+            } else {
+                ClockStep.Press(element, what, saves = control == ClockControl.SAVE, control = control)
+            }
 
         fun editor(alarm: ClockAlarm): ClockStep? {
             val save = one("menu_done") ?: return null
@@ -112,8 +122,11 @@ internal object SamsungClock : ClockApp {
                 return ClockStep.Lost("the editor shows another alarm")
             }
             val line = one("noti_alarm_time") ?: return ClockStep.Lost("the alarm date is missing")
-            return if (ring(line, alarm.today) == alarm.date) press(save, "Save", saves = true)
-            else press(one("alarm_datepicker"), "the date control")
+            return if (ring(line, alarm.today) == alarm.date) {
+                press(save, "Save", ClockControl.SAVE)
+            } else {
+                press(one("alarm_datepicker"), "the date control", ClockControl.EDIT_DATE)
+            }
         }
 
         fun calendar(target: LocalDate): ClockStep? {
@@ -122,8 +135,8 @@ internal object SamsungClock : ClockApp {
                 YearMonth.parse(words(header.text).lowercase().replaceFirstChar(Char::uppercase), MONTH)
             }.getOrNull() ?: return ClockStep.Lost(NO_DAY)
             val wanted = YearMonth.from(target)
-            if (month < wanted) return press(one("sesl_date_picker_calendar_header_next_button"), "the next month")
-            if (month > wanted) return press(one("sesl_date_picker_calendar_header_prev_button"), "the previous month")
+            if (month < wanted) return press(one("sesl_date_picker_calendar_header_next_button"), "the next month", ClockControl.MONTH)
+            if (month > wanted) return press(one("sesl_date_picker_calendar_header_prev_button"), "the previous month", ClockControl.MONTH)
             val grid = one("sesl_date_picker_calendar")?.bounds ?: return ClockStep.Lost(NO_DAY)
             val day = elements.singleOrNull { element ->
                 val bounds = element.bounds
@@ -131,8 +144,8 @@ internal object SamsungClock : ClockApp {
                     bounds.intersect(grid) == bounds && withYear.any { words(element.contentDescription) == it.format(target) }
             } ?: return ClockStep.Lost(NO_DAY)
             // One UI's unselected virtual cells expose bounds but no click action.
-            if (!day.checked) return ClockStep.Press(day, "the date")
-            return press(one("button1")?.takeIf { it.text == "Done" }, "Done")
+            if (!day.checked) return ClockStep.Press(day, "the date", exactCell = !day.clickable, control = ClockControl.DAY)
+            return press(one("button1")?.takeIf { it.text == "Done" }, "Done", ClockControl.CONFIRM)
         }
         val rows by lazy {
             val byRoot = indices.filter { screen.elements[it].id() == "alarm_list_cardView" }
@@ -158,11 +171,16 @@ internal object SamsungClock : ClockApp {
                 val day = ring(date, today) ?: return null
                 return ClockCard(time, label, emptySet(), switch.checked, day, day > today.plusDays(1))
             }
-            if (one("alarm_alert_repeat_days") == null) return null
+            if (one("alarm_alert_repeat_days") == null && children.none { it.id()?.startsWith("letter_") == true }) return null
             val dots = DayOfWeek.entries.filter { one("dot_${it.name.lowercase()}") != null }.toSet()
             val summary = words(item?.contentDescription).removePrefix("${label.orEmpty()}, ")
-            val spoken = DayOfWeek.entries.filter { "Every ${it.getDisplayName(TextStyle.FULL, Locale.ENGLISH)}" in summary }.toSet()
-            return ClockCard(time, label, dots.takeIf { it.isNotEmpty() && it == spoken }, switch.checked)
+            val spoken = when {
+                ", Every day," in summary -> DayOfWeek.entries.toSet()
+                ", Weekdays," in summary -> DayOfWeek.entries.take(5).toSet()
+                ", Weekends," in summary -> DayOfWeek.entries.takeLast(2).toSet()
+                else -> DayOfWeek.entries.filter { ", Every ${it.getDisplayName(TextStyle.FULL, Locale.ENGLISH)}," in summary }.toSet()
+            }
+            return ClockCard(time, label, spoken.takeIf { it.isNotEmpty() && (dots.isEmpty() || it == dots) }, switch.checked)
         }
     }
 
@@ -175,7 +193,7 @@ internal object SamsungClock : ClockApp {
 
     private fun ring(element: ScreenElement, today: LocalDate): LocalDate? {
         val spoken = words(element.contentDescription).trimEnd(',')
-        val relative = when (spoken.substringBefore(',')) {
+        val relative = when (spoken.takeWhile(Char::isLetter)) {
             "Today" -> today
             "Tomorrow" -> today.plusDays(1)
             else -> null

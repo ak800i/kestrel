@@ -58,7 +58,8 @@ internal class TurnRunner(
     private val console = scope.console
 
     fun run(): TurnsEnd {
-        for ((index, turn) in task.turns.withIndex()) {
+        val turns = if (OwnerPhoneGuard.required(scope.device)) task.phoneTurns ?: task.turns else task.turns
+        for ((index, turn) in turns.withIndex()) {
             stopIfStopping()
             EvaluationClockRun.check(scope)
             val end = when (turn) {

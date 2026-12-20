@@ -112,6 +112,7 @@ internal class DataSteps(private val run: TaskRun) {
                 when (clock) {
                     is AlarmSchedule.Result.NotSet -> return Done(call.tool, clock.outcome, detail = detail(call))
                     is AlarmSchedule.Result.Set -> {
+                        if (call == AgentCall.ListAlarms) run.ports.data.alarmsRead(clock.ok)
                         scheduled = clock.ok
                         shown = clock.front ?: shown
                     }

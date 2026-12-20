@@ -27,7 +27,7 @@ class TasksTest {
     fun everyScriptIsAResourceWithAJsonArrayAndEveryStandInExists() {
         for (task in Catalogue.ALL) {
             val dryRun = task.dryRun ?: continue
-            val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms", calendarSave = "Save")
+            val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms", calendarSave = "Save", otherTime = "11:00")
             for (script in listOf(dryRun.script) + dryRun.restarts + dryRun.fixtures.values.flatten()) {
                 assertTrue(task.name, Json.parseToJsonElement(values.fill(ScriptInstaller.resource(script), json = true)).jsonArray.isNotEmpty())
             }
@@ -63,7 +63,7 @@ class TasksTest {
     // as long as the switch's count is a stuck model on any screen that has settled.
     @Test
     fun noScriptWaitsBlindlyForAsManyStepsAsSwitchModels() {
-        val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms", calendarSave = "Save")
+        val values = RunValues("maple heron", "Ana", "6:45", "+1 202 555 0160", "pera.test@example.com", "2026-11-24", "6", "45", alarmTab = "Alarms", calendarSave = "Save", otherTime = "11:00")
         val scripts = Catalogue.ALL.mapNotNull { it.dryRun }.flatMap { listOf(it.script) + it.restarts + it.fixtures.values.flatten() }.toSet()
         val blind = scripts.filter { script ->
             val replies = Json.parseToJsonElement(values.fill(ScriptInstaller.resource(script), json = true)).jsonArray.map { it.jsonObject }
@@ -108,15 +108,16 @@ class TasksTest {
     @Test
     fun theMultiTurnTasksRunApartFromTheSuite() {
         assertTrue(listOf(true, false).all { live -> Catalogue.suite(DeviceKind.EMULATOR, live).none { it.kind == TaskKind.CONVERSATION } })
-        assertEquals(listOf("followup-settings", "quiet-time-ends", "search-past", "continue-past", "meetings-alarms"), Catalogue.multiTurn(DeviceKind.EMULATOR, live = true).map { it.name })
-        assertEquals(listOf("followup-settings", "quiet-time-ends", "typed-contact-then-message"), Catalogue.multiTurn(DeviceKind.A71, live = true).map { it.name })
+        val alarms = listOf("alarm-date", "list-alarms")
+        assertEquals(listOf("followup-settings", "quiet-time-ends", "search-past", "continue-past", "meetings-alarms") + alarms, Catalogue.multiTurn(DeviceKind.EMULATOR, live = true).map { it.name })
+        assertEquals(listOf("followup-settings", "quiet-time-ends", "typed-contact-then-message") + alarms, Catalogue.multiTurn(DeviceKind.A71, live = true).map { it.name })
         // The tasks that need the scripted model's timing and costs run only without a model.
         val scripted = listOf("steer-while-running", "limit-continue", "interrupt-continue", "resume-after-death")
         assertEquals(
-            listOf("followup-settings", "quiet-time-ends", "stand-in-typed-contact-then-message", "search-past", "continue-past") + scripted + "meetings-alarms",
+            listOf("followup-settings", "quiet-time-ends", "stand-in-typed-contact-then-message", "search-past", "continue-past") + scripted + "meetings-alarms" + alarms,
             Catalogue.multiTurn(DeviceKind.EMULATOR, live = false).map { it.name },
         )
-        assertEquals(emptyList<String>(), Catalogue.multiTurn(DeviceKind.A71, live = false).map { it.name })
+        assertEquals(alarms, Catalogue.multiTurn(DeviceKind.A71, live = false).map { it.name })
         assertEquals(listOf("stand-in-typed-contact-then-message") + scripted, Catalogue.ALL.filter { !it.runsLive }.map { it.name })
     }
 
@@ -133,7 +134,7 @@ class TasksTest {
             suite + listOf("stand-in-messenger-late", "stand-in-messenger-late-reworded", "stand-in-messenger-photos", "stand-in-hotspot", "stand-in-firefox", "stand-in-read"),
             Catalogue.suite(DeviceKind.EMULATOR, live = false).map { it.name },
         )
-        assertEquals(emptyList<String>(), Catalogue.suite(DeviceKind.A71, live = false).map { it.name })
+        assertEquals(listOf("alarm"), Catalogue.suite(DeviceKind.A71, live = false).map { it.name })
     }
 
     private companion object {

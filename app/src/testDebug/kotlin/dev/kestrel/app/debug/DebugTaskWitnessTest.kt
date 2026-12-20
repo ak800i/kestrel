@@ -17,6 +17,12 @@ import java.time.LocalDate
 
 /** The debug build's witness of a round: its newest say texts and the run's marker in the data tools (plan 6B-basefix). */
 class DebugTaskWitnessTest {
+    @Test fun screenBackedAlarmLabelsReachTheDataWitness() {
+        val watch = MarkerWatch(FakeData(), "K123abcd")
+        watch.alarmsRead(DataResult.Ok(listOf(DataLine("alarm", listOf(DataField("label", "K123abcd"))))))
+        assertTrue(watch.seen)
+    }
+
     @Test
     fun aWitnessKeepsTheNewestSayTextsAndWithAMarkerWatchesTheDataTools() = runTest {
         val data = FakeData()

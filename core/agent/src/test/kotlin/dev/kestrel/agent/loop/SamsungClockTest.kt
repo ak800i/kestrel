@@ -1,7 +1,7 @@
 package dev.kestrel.agent.loop
 
-import dev.kestrel.agent.loop.clock.ClockCard
 import dev.kestrel.agent.loop.clock.ClockAlarm
+import dev.kestrel.agent.loop.clock.ClockCard
 import dev.kestrel.agent.loop.clock.ClockStep
 import dev.kestrel.agent.loop.clock.FiringPlan
 import dev.kestrel.agent.loop.clock.SamsungClock
@@ -24,7 +24,43 @@ internal fun samsung(name: String): ScreenSnapshot = UiAutomatorDump.read("/dev/
 internal fun ScreenSnapshot.change(id: String, change: (ScreenElement) -> ScreenElement) =
     copy(elements = elements.map { if (it.viewId?.endsWith(":id/$id") == true) change(it) else it })
 
+internal fun ScreenSnapshot.visibleControls(): ScreenSnapshot {
+    val kept = mutableListOf<ScreenElement>()
+    val parent = mutableMapOf<Int, Int?>()
+    for ((index, node) in elements.withIndex()) {
+        val nearest = node.parent?.let(parent::get)
+        if (!node.bounds.isEmpty && (node.clickable || node.checkable || node.longClickable || node.scrollable || node.label != null)) {
+            parent[index] = kept.size
+            kept += node.copy(parent = nearest)
+        } else {
+            parent[index] = nearest
+        }
+    }
+    return copy(elements = kept)
+}
+
 class SamsungClockTest {
+    @Test fun liveSnapshotsOmitTheNonActionableListAndRepeatContainers() {
+        val actual = samsung("weekly").visibleControls()
+        assertEquals(setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY), cards(actual).single()!!.days)
+        assertEquals(today.plusDays(1), cards(samsung("bootstrap-on").visibleControls()).single()!!.rings)
+        assertEquals(
+            "alarm_list_cardView",
+            pressed(
+                SamsungClock.step(
+                    samsung("launched-today").visibleControls().change("alarm_list_alarm_name") { it.copy(text = "Probe") }, move,
+                ),
+            ),
+        )
+    }
+
+    @Test fun theEditorNamesTomorrowBeforeTheWeekdayAndDate() {
+        val screen = samsung("editor").change("alarm_name") { it.copy(text = "Probe") }
+            .change("noti_alarm_time") { it.copy(text = "Tomorrow Sun, Dec 20", contentDescription = "Tomorrow Sunday, December 20") }
+        assertEquals("menu_done", pressed(SamsungClock.step(screen, move.copy(date = move.today.plusDays(1)))))
+        val punctuated = screen.change("noti_alarm_time") { it.copy(text = "Tomorrow·Sun, Dec 20", contentDescription = "Tomorrow·Sunday, December 20") }
+        assertEquals("menu_done", pressed(SamsungClock.step(punctuated, move.copy(date = move.today.plusDays(1)))))
+    }
     private val move by lazy {
         val first = LocalDate.of(2054, 12, 19)
         ClockAlarm(eight, "Probe", LocalDate.of(2055, 1, 5), first, first)
@@ -54,9 +90,11 @@ class SamsungClockTest {
 
     @Test fun aDisabledDateCannotBePressed() {
         val picker = samsung("picker-next")
-        val disabled = picker.copy(elements = picker.elements.map {
-            if (it.contentDescription == "Tuesday, January 5, 2055") it.copy(enabled = false) else it
-        })
+        val disabled = picker.copy(
+            elements = picker.elements.map {
+                if (it.contentDescription == "Tuesday, January 5, 2055") it.copy(enabled = false) else it
+            },
+        )
         assertEquals(ClockStep.Lost("the calendar does not offer that day"), SamsungClock.step(disabled, move))
     }
 
@@ -125,6 +163,7 @@ class SamsungClockTest {
         assertTrue(taken(long))
         assertFalse(taken(long, long.label!!.take(20) + "other"))
     }
+
     @Test fun aMissingCardContainerIsNotEvidenceOfAnEmptyList() {
         val damaged = samsung("bootstrap-on").change("alarm_list_cardView") { it.copy(viewId = null) }
         assertNull(SamsungClock.window(damaged, today))

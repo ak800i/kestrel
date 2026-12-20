@@ -48,13 +48,22 @@ internal class PhoneAlarmPage private constructor(
             if (screen.nodes.singleOrNull { it.checked == true }?.bounds != day) return null
             return screen.nodes.singleOrNull { it.resourceId == "android:id/button1" && it.text == "Done" && it.enabled && it.clickable }?.bounds
         }
-        fun cancel(screen: UiDump, label: String): UiBounds? {
+        fun cancel(screen: UiDump, label: String, editorVerified: Boolean = false): UiBounds? {
             if (!screen.complete || screen.nodes.any { it.packageName != ClockApp.SAMSUNG }) return null
+            fun button(number: Int, text: String) = screen.nodes.singleOrNull {
+                it.resourceId == "android:id/button$number" && it.text == text && it.enabled && it.clickable
+            }?.bounds
+            if (button(1, "Save") != null && button(2, "Discard") != null && button(3, "Cancel") != null) {
+                return if (editorVerified) button(2, "Discard") else button(3, "Cancel")
+            }
             val picker = screen.nodes.any { it.hasId("sesl_datePicker") }
             if (!picker && screen.nodes.singleOrNull { it.hasId("alarm_name") }?.text != label) return null
             return screen.nodes.singleOrNull {
-                it.enabled && it.clickable && if (picker) it.resourceId == "android:id/button2" && it.text == "Cancel"
-                else it.hasId("menu_cancel") && it.description == "Cancel"
+                it.enabled && it.clickable && if (picker) {
+                    it.resourceId == "android:id/button2" && it.text == "Cancel"
+                } else {
+                    it.hasId("menu_cancel") && it.description == "Cancel"
+                }
             }?.bounds
         }
         fun pick(screen: UiDump, target: LocalDate): UiBounds? {
@@ -132,8 +141,12 @@ internal class PhoneAlarmPage private constructor(
                 if (expected.days.isNotEmpty()) {
                     val dots = contents.filter { it.resourceId?.startsWith("${ClockApp.SAMSUNG}:id/dot_") == true }
                     if (date != null || dots.size != expected.days.size || expected.days.any { day -> dots.none { it.hasId("dot_${day.name.lowercase()}") } }) return null
-                } else if (date == null || expected.rings == null || ringDate(date, today) != expected.rings) return null
-            } else if (card(item.description ?: return null, contents, today, {}, expected.on) != expected) return null
+                } else if (date == null || expected.rings == null || ringDate(date, today) != expected.rings) {
+                    return null
+                }
+            } else if (card(item.description ?: return null, contents, today, {}, expected.on) != expected) {
+                return null
+            }
             val buttons = outside.filter { nodes[it].text == "Delete" || nodes[it].description == "Delete" }.mapNotNull { index ->
                 ancestors(index).firstOrNull { it in outside && nodes[it].clickable && nodes[it].enabled }
             }.distinct()
@@ -204,7 +217,7 @@ internal class PhoneAlarmPage private constructor(
                 val weekday = candidate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
                 val prefix = spoken.substringBefore(", ")
                 fun matches(text: String?, vararg patterns: String) = patterns.any { text == candidate.format(DateTimeFormatter.ofPattern(it, Locale.ENGLISH)) }
-                (prefix == weekday || candidate <= today.plusDays(1) && prefix == relative) && matches(date.text, "EEE, d MMM", "EEE, MMM d")
+                (prefix == weekday || (candidate <= today.plusDays(1) && prefix == relative)) && matches(date.text, "EEE, d MMM", "EEE, MMM d")
             }
         }
 

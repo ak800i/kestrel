@@ -38,8 +38,10 @@ class EvaluationClockTest {
     }
 
     private suspend fun alarm(label: String? = identity.label, hour: Int = 12, day: String? = null, weekly: Boolean = false, delay: Boolean = false): Harness {
-        val arguments = listOfNotNull("hour" to hour, "minute" to 0, label?.let { "label" to it }, day?.let { "date" to it },
-            if (weekly) "days" to listOf("monday") else null)
+        val arguments = listOfNotNull(
+            "hour" to hour, "minute" to 0, label?.let { "label" to it }, day?.let { "date" to it },
+            if (weekly) "days" to listOf("monday") else null,
+        )
         val h = Harness(home, listOf(call("set_alarm", null, null, null, *arguments.toTypedArray()), stop))
         h.clockPolicy = policy
         h.clock.time = now.atZone(ZoneId.of("UTC"))
@@ -60,10 +62,15 @@ class EvaluationClockTest {
     }
 
     @Test fun aDifferentTimeIsNotAuthorized() = runTest { refused(alarm(hour = 13)) }
+
     @Test fun aMissingLabelIsNotAuthorized() = runTest { refused(alarm(label = null)) }
+
     @Test fun theMarkerMustStartTheLabel() = runTest { refused(alarm(label = "xK123abcd")) }
+
     @Test fun aDifferentRecurrenceIsNotAuthorized() = runTest { refused(alarm(weekly = true)) }
+
     @Test fun aDifferentFinalDateIsNotAuthorized() = runTest { refused(alarm(day = "tomorrow")) }
+
     @Test fun theAuthorizationUsesTheTimeAfterTheInventoryRead() = runTest { refused(alarm(delay = true)) }
 
     @Test fun authorizationIsConsumedBeforeTheFirstLaunchAndCannotBeReused() = runTest {

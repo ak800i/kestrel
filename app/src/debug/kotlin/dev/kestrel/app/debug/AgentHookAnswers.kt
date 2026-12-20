@@ -32,6 +32,24 @@ import java.util.Locale
  * or a count.
  */
 internal object AgentHookAnswers {
+    fun alarmReply(texts: List<String>, wanted: String): Boolean {
+        val times = wanted.split(',')
+        if (times.size != 2 || times.distinct().size != 2) return false
+        val schedule = mapOf(times[0] to setOf("monday", "friday"), times[1] to setOf("wednesday", "saturday"))
+        val reply = texts.joinToString(" ").lowercase(Locale.ENGLISH)
+        val found = Regex("""(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)""").findAll(reply).toList()
+        val seen = mutableSetOf<String>()
+        for ((index, match) in found.withIndex()) {
+            val time = match.value.padStart(5, '0')
+            val days = schedule[time] ?: return false
+            val part = reply.substring(match.range.last + 1, found.getOrNull(index + 1)?.range?.first ?: reply.length)
+            val names = Regex("""\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b""").findAll(part).map { it.value }.toSet()
+            if (names != days) return false
+            seen += time
+        }
+        return seen == schedule.keys
+    }
+
     /**
      * How the conversation's command ended, for agent-task -Result (design 14.4 of sub-project 7): its report, Kestrel's
      * final words ([spoken], which the command's outcome and record keep), the owner's touches that the watcher reported
@@ -72,7 +90,7 @@ internal object AgentHookAnswers {
      * and for a refusal the safety rule that refused it (`~refused/agent-free`; plan 8C), and the rule that an invalid call
      * broke ([StepNote.wire]; spec 16.5), kinds, names and step numbers only.
      */
-    fun result(ended: Ended, marker: String?, recipient: String?, digits: String? = null): String {
+    fun result(ended: Ended, marker: String?, recipient: String?, digits: String? = null, alarmTimes: String? = null): String {
         val report = ended.report
         val said = ended.evidence.said
         val texts = said + listOfNotNull(ended.spoken)
@@ -89,6 +107,7 @@ internal object AgentHookAnswers {
             " ownerTouches=${ended.touches} signals=${ended.signals}" +
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
+            (alarmTimes?.let { " alarmReply=${if (alarmReply(texts, it)) "match" else "other"}" } ?: "") +
             (ended.evidence.mode?.let { " mode=$it" } ?: "") +
             " fronts=${StepNote.fronts(report.path)} path=${StepNote.wire(report.path)}"
     }

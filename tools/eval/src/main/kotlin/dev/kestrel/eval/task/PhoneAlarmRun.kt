@@ -3,6 +3,7 @@ package dev.kestrel.eval.task
 import java.time.LocalDateTime
 
 internal interface PhoneAlarmUi {
+    fun recordRecovery(record: PhoneAlarmRecord) = Unit
     fun now(): LocalDateTime
     fun read(): List<PhoneAlarm>?
     fun inFront(): Boolean
@@ -26,7 +27,7 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
         clock.create(alarm, skipUi)
         val after = owned(sending, inventory())
         val taken = after == before + (original to original.copy(on = true))
-        check(taken || original != alarm && after == before + (alarm to alarm)) { "Unrecognized probe result." }
+        check(taken || (original != alarm && after == before + (alarm to alarm))) { "Unrecognized probe result." }
         if (taken) {
             store.write(record.copy(operations = record.operations.map { if (it.alarm == original) it.copy(state = AlarmState.CREATED) else it }))
         } else {
@@ -39,19 +40,25 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
         val record = store.read()
         val before = owned(record, inventory())
         check(before[alarm] == alarm && clock.inFront())
-        val editing = record.copy(operations = record.operations.map {
-            if (it.alarm == alarm) PhoneOperation(alarm, AlarmState.EDITING, dated) else it
-        })
+        val editing = record.copy(
+            operations = record.operations.map {
+                if (it.alarm == alarm) PhoneOperation(alarm, AlarmState.EDITING, dated) else it
+            },
+        )
         store.write(editing)
         edit()
         check(owned(editing, inventory()) == before + (alarm to dated)) { "Unverified date move." }
-        store.write(record.copy(operations = record.operations.map {
-            if (it.alarm == alarm) PhoneOperation(dated, AlarmState.CREATED) else it
-        }))
+        store.write(
+            record.copy(
+                operations = record.operations.map {
+                    if (it.alarm == alarm) PhoneOperation(dated, AlarmState.CREATED) else it
+                },
+            ),
+        )
     }
     fun create(alarm: PhoneAlarm, skipUi: Boolean, interrupt: Boolean = false) {
         val record = store.read()
-        require(alarm.on && !alarm.specificDate && alarm.label.matches(Regex("${record.marker}[A-Za-z0-9_-]{0,17}")))
+        require(alarm.on && !alarm.specificDate && record.ownsLabel(alarm.label) && alarm.label.matches(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}")))
         require(record.operations.none { it.alarm == alarm })
         val before = inventory()
         check(owned(record, before).size == record.operations.size)
@@ -93,6 +100,7 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
 
     fun recover() {
         var record = store.read()
+        clock.recordRecovery(record)
         var current = inventory()
         for (operation in record.operations.asReversed()) {
             val found = owned(record, current)
@@ -118,15 +126,17 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
     private fun inventory() = checkNotNull(clock.read()) { "Incomplete alarm list." }
 
     private fun owned(record: PhoneAlarmRecord, current: List<PhoneAlarm>): Map<PhoneAlarm, PhoneAlarm> {
-        val (test, other) = current.partition { it.label.startsWith(record.marker) }
+        val (test, other) = current.partition { record.ownsLabel(it.label) }
         check(PhoneAlarms.compare(record.inventory, other, LocalDateTime.parse(record.started), clock.now()) != null) {
             "Alarm inventory mismatch. No automatic removal."
         }
         val verified = mutableMapOf<PhoneAlarm, PhoneAlarm>()
         for (card in test) {
-            val operation = checkNotNull(record.operations.singleOrNull {
-                it.alarm.copy(on = card.on) == card || it.destination?.copy(on = card.on) == card
-            }) {
+            val operation = checkNotNull(
+                record.operations.singleOrNull {
+                    it.alarm.copy(on = card.on) == card || it.destination?.copy(on = card.on) == card
+                },
+            ) {
                 "No unique recorded operation for an additional alarm."
             }
             check(operation.state !in setOf(AlarmState.PLANNED, AlarmState.DELETED, AlarmState.VERIFIED))

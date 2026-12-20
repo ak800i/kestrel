@@ -1,7 +1,7 @@
 package dev.kestrel.agent.loop
 
-import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.loop.clock.ClockApps
+import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.IntentSpec

@@ -132,6 +132,7 @@ internal class AppScreenPort private constructor(
         fun policy(press: Press): PressPolicy = when (press) {
             Press.ONCE -> PressPolicy.ONCE
             Press.VERIFIED -> PressPolicy.VERIFIED
+            Press.EXACT_CELL -> PressPolicy.EXACT_CELL
         }
 
         fun direction(direction: Direction): ScrollDirection = when (direction) {

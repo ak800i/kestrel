@@ -70,8 +70,11 @@ internal class ClockListReading {
         }
         val step = window.bottom - window.top
         val distances = window.cards.flatMap { shown -> placed.flatMap { anchors(it, shown, window) } }.toMutableList()
-        val crossesEdge = if (scrolled == Direction.DOWN) placed.any { !it.bottomWhole && it.card == null }
-        else placed.any { !it.topWhole && it.card == null }
+        val crossesEdge = if (scrolled == Direction.DOWN) {
+            placed.any { !it.bottomWhole && it.card == null }
+        } else {
+            placed.any { !it.topWhole && it.card == null }
+        }
         if (required.isEmpty() && !crossesEdge) distances += if (scrolled == Direction.DOWN) step else -step
         val fitting = distances.map { offset + it }.distinct().filter { candidate ->
             val moved = candidate - offset

@@ -1,6 +1,7 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.port.AlarmIdentity
+import dev.kestrel.agent.port.ClockControl
 import dev.kestrel.agent.port.EvaluationClockPolicy
 import dev.kestrel.agent.port.OperationState
 import dev.kestrel.privacy.settings.SettingKey
@@ -34,6 +35,10 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
     internal data class State(val active: String?, val grants: List<Grant>)
 
     private val lock = Mutex()
+    private val controls = java.util.concurrent.CopyOnWriteArrayList<ClockControl>()
+    override fun observed(control: ClockControl) {
+        if (controls.size < 60) controls += control
+    }
     private suspend fun read() = (store.read(KEY) as? StoredSetting.Value)?.value
     private suspend fun current() = checkNotNull(read()) { "Missing evaluation clock policy." }
 
@@ -47,6 +52,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         require(ID.matches(run))
         val state = current()
         check(state.active == null && state.grants.isEmpty())
+        controls.clear()
         store.set(KEY, state.copy(active = run))
     }
 
@@ -56,7 +62,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         require(ID.matches(id))
         val label = requireNotNull(alarm.label)
         require(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}").matches(label))
-        require(alarm.finalDate == null || alarm.days.isEmpty() && alarm.finalDate!! >= alarm.firstRing)
+        alarm.finalDate?.let { require(alarm.days.isEmpty() && it >= alarm.firstRing) }
         val grant = Grant(run, id, label, alarm.time.toString(), alarm.days.map { it.value }.toSet(), alarm.firstRing.toString(), alarm.finalDate?.toString())
         store.set(KEY, state.copy(grants = state.grants + grant))
     }
@@ -66,7 +72,8 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
 
     suspend fun status(): String {
         val state = read() ?: return "clockPolicy=missing"
-        return "clockPolicy=installed active=${state.active ?: "none"} operation=${state.grants.lastOrNull()?.state?.lowercase() ?: "none"}"
+        return "clockPolicy=installed active=${state.active ?: "none"} operation=${state.grants.lastOrNull()?.state?.lowercase() ?: "none"} " +
+            "clockPath=${controls.joinToString(",") { it.name }.ifEmpty { "none" }}"
     }
 
     suspend fun revoke(run: String) = lock.withLock {

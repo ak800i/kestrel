@@ -1,25 +1,27 @@
 package dev.kestrel.eval.command
 
+import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.device.UiBounds
 import dev.kestrel.eval.device.UiDump
+import dev.kestrel.eval.device.waitUntil
 import dev.kestrel.eval.run.HostScripts
+import dev.kestrel.eval.run.OwnerPhoneGuard
 import dev.kestrel.eval.run.ScreenBinding
-import dev.kestrel.eval.task.ClockApp
 import dev.kestrel.eval.task.AlarmState
-import dev.kestrel.eval.task.PhoneAlarmRecord
+import dev.kestrel.eval.task.ClockApp
 import dev.kestrel.eval.task.PhoneAlarm
 import dev.kestrel.eval.task.PhoneAlarmPage
+import dev.kestrel.eval.task.PhoneAlarmRecord
 import dev.kestrel.eval.task.PhoneAlarmRun
 import dev.kestrel.eval.task.PhoneAlarmStore
 import dev.kestrel.eval.task.PhoneAlarmUi
 import dev.kestrel.eval.task.PhoneAlarms
-import kotlinx.serialization.json.Json
-import java.security.MessageDigest
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 internal class ClockAlarmsCommand(private val environment: Environment, command: Command.ClockAlarms) {
@@ -29,22 +31,22 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
 
     fun execute(): Int = session.guarded {
         if (device.kind != DeviceKind.A71) throw Refusal("Clock inventory requires the A71.")
-        if (device.read("dumpsys activity activities").none { Regex("""\bmKeyguardShowing=false\b""").containsMatchIn(it) }) {
-            throw Refusal("The A71 is locked or its lock state is unknown.")
-        }
-        val clock = SamsungPhoneClock(session, environment)
+        OwnerPhoneGuard.requireUnlocked(device)
+        val clock = SamsungPhoneClock(session, environment, capture = true)
+        var start: LocalDateTime? = null
         val before = when (action) {
             AlarmAction.Count -> clock.read()
             is AlarmAction.Recover -> {
                 val store = PhoneAlarmStore(environment.root, action.run)
                 val record = store.read()
-                clock.recordRecovery(record)
+                start = LocalDateTime.parse(record.started)
                 PhoneAlarmRun(store, clock).recover()
                 record.inventory
             }
             is AlarmAction.Probe -> {
                 val inventory = clock.read()
                 val now = clock.now()
+                start = now
                 val record = PhoneAlarms.reserve(action.run, inventory, 1, now, listOf(action.time))
                 val store = PhoneAlarmStore(environment.root, action.run)
                 val run = PhoneAlarmRun(store, clock)
@@ -105,19 +107,13 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
             }
         }
         val after = clock.read()
-        if (hash(before) != hash(after)) throw Refusal("Alarm inventories differ.")
-        session.console.line("owner-before=${before.size} hash=${hash(before)} owner-after=${after.size} hash=${hash(after)}")
+        val end = clock.now()
+        OwnerPhoneGuard.compareAlarms(before, after, start ?: end, end, session.console)
         0
     }
-
-    private fun hash(cards: List<PhoneAlarm>): String {
-        val encoded = cards.map { Json.encodeToString(it) }.sorted().joinToString("\n")
-        return MessageDigest.getInstance("SHA-256").digest(encoded.toByteArray()).joinToString("") { "%02x".format(it) }
-    }
-
 }
 
-private class SamsungPhoneClock(private val session: Session, private val environment: Environment) : PhoneAlarmUi {
+internal class SamsungPhoneClock(private val session: Session, private val environment: Environment, private val capture: Boolean = false) : PhoneAlarmUi {
     private val device = session.device
     private val scripts = HostScripts(environment.root, environment.processes)
     private var expected: PhoneAlarm? = null
@@ -129,21 +125,24 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
     var scrolled = false
         private set
 
-    fun recordRecovery(record: PhoneAlarmRecord) {
-        editing = record.operations.singleOrNull { it.state == AlarmState.EDITING }?.alarm
+    override fun recordRecovery(record: PhoneAlarmRecord) {
+        editing = record.operations.singleOrNull { it.state == AlarmState.EDITING || it.destination != null }?.alarm
         sentLabels += record.operations.map { it.alarm.label }
         val pending = record.operations.lastOrNull { it.state != AlarmState.DELETED } ?: return
         recording = listOf("-Marker", pending.alarm.label, "-Name", "on")
     }
 
-    override fun inFront() = device.read("dumpsys window displays").any {
+    override fun inFront() = focused(device)
+
+    private fun focused(on: Device) = on.read("dumpsys window displays").any {
         Regex("""mCurrentFocus=Window\{\S+ \S+ ${Regex.escape(ClockApp.SAMSUNG)}/""").containsMatchIn(it)
     }
 
     private fun screen(): UiDump {
         val source = listOf("-Serial", device.serial, "-ClockReader", ProcessHandle.current().pid().toString())
         val related = if (sentLabels.size > 1) listOf("-Related", sentLabels.joinToString(",")) else emptyList()
-        val result = scripts.run("screen.ps1", source + recording + related + listOf("-RingDay", ringDay), 60.seconds)
+        val arguments = if (capture) source + recording + related + listOf("-RingDay", ringDay) else source
+        val result = scripts.run("screen.ps1", arguments, 60.seconds)
         if (result.exitCode != 0) incomplete("screen reader")
         if (!ScreenBinding.bound(session.hooks, environment.clock)) incomplete("accessibility binding")
         return UiDump.parse(result.out)
@@ -151,13 +150,17 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
 
     override fun read(): List<PhoneAlarm> {
         device.once("am start -W -a android.intent.action.SHOW_ALARMS -p ${ClockApp.SAMSUNG}") ?: incomplete("launch")
-        if (!inFront()) incomplete("focus")
+        if (!environment.clock.waitUntil(10.seconds, 500.milliseconds) { focused(device.until(it)) }) incomplete("focus")
         val day = now().toLocalDate()
         fun page(): PhoneAlarmPage {
             var window = screen()
             editing?.let { alarm ->
-                for (attempt in 1..2) {
-                    val cancel = PhoneAlarmPage.cancel(window, alarm.label) ?: break
+                var verified = false
+                for (attempt in 1..4) {
+                    val cancel = PhoneAlarmPage.cancel(window, alarm.label, verified) ?: break
+                    val editor = window.nodes.any { it.resourceId == "${ClockApp.SAMSUNG}:id/alarm_name" && it.text == alarm.label }
+                    if (editor) verified = true
+                    session.console.line("Recovery: closing ${if (editor) "the marked editor" else "a clock dialog"} without saving.")
                     if (!inFront() || device.once("input tap ${cancel.centre.first} ${cancel.centre.second}") == null) incomplete("cancel editor")
                     window = screen()
                 }
@@ -252,9 +255,11 @@ private class SamsungPhoneClock(private val session: Session, private val enviro
             recording = listOf("-Marker", alarm.label, "-Name", "discard")
             val dialog = screen()
             if (dialog.nodes.none { it.resourceId == "${ClockApp.SAMSUNG}:id/alarm_list" }) {
-                val discard = checkNotNull(dialog.nodes.singleOrNull {
-                    it.packageName == ClockApp.SAMSUNG && it.text == "Discard" && it.enabled && it.clickable
-                }?.bounds)
+                val discard = checkNotNull(
+                    dialog.nodes.singleOrNull {
+                        it.packageName == ClockApp.SAMSUNG && it.text == "Discard" && it.enabled && it.clickable
+                    }?.bounds,
+                )
                 check(inFront())
                 device.once("input tap ${discard.centre.first} ${discard.centre.second}")
             }

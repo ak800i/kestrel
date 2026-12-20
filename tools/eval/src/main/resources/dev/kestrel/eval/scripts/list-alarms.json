@@ -1,0 +1,4 @@
+[
+  {"tool":"list_alarms","arguments":{}},
+  {"tool":"finish","arguments":{"summary":"{marker}: {time} on Monday and Friday; {otherTime} on Wednesday and Saturday.","evidence":[{"step":1}]}}
+]

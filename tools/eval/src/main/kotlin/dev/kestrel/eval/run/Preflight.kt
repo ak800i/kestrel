@@ -28,7 +28,7 @@ class Preflight(
     private val installer: Installer,
     private val conversations: ConversationGuard,
 ) {
-    fun prepare(needsTestApp: Boolean, checkBuild: () -> Unit = {}) {
+    fun prepare(needsTestApp: Boolean, dryClock: Boolean = false, checkBuild: () -> Unit = {}) {
         if (!installed(KESTREL)) installer.install(device.serial, testApp = false)
         if (!ScreenBinding.bound(hooks, clock)) {
             throw Refusal("Kestrel's accessibility service is off on ${device.serial}: it was not bound within ${ScreenBinding.WITHIN.inWholeSeconds} s. Turn it on first.")
@@ -37,6 +37,7 @@ class Preflight(
         if (needsTestApp) prepareTestApp()
         conversationHooks()
         testModeOn()
+        if (dryClock && hooks.voiceState()["mode"] == "off") startSilent()
         try {
             waitListening()
         } catch (e: IllegalStateException) {
@@ -57,6 +58,34 @@ class Preflight(
             unlessLost { hooks.until(deadline).voiceState() }?.get("mode") == "listening"
         }
         check(listening) { "Kestrel is not listening on ${device.serial}. Turn on its accessibility service and listening first." }
+    }
+
+    private var temporary = false
+
+    private fun startSilent() {
+        val what = "temporary listening for the protected dry run"
+        val help = "Turn Kestrel off and clear the evaluation microphone."
+        restores.push(what, help) {
+            stopTemporary()
+            check(hooks.evaluationClip(quiet = false)["selected"] == "own") { "The microphone was not restored." }
+        }
+        restores.change(what, help) {
+            check(hooks.evaluationClip(quiet = true)["selected"] == "silent") { "The silent input was not selected." }
+            checkNotNull(device.once("am start -W -n dev.kestrel/.app.MainActivity"))
+            temporary = true
+            hooks.voiceSend("toggle")
+        }
+    }
+
+    fun stopTemporary() {
+        if (!temporary) return
+        hooks.voiceSend("off")
+        check(
+            clock.waitUntil(30.seconds, 1.seconds) { deadline ->
+                unlessLost { hooks.until(deadline).voiceState() }?.get("mode") == "off"
+            },
+        ) { "Kestrel did not return to off." }
+        temporary = false
     }
 
     private fun testModeOn() {

@@ -2,8 +2,8 @@ package dev.kestrel.eval.command
 
 import dev.kestrel.eval.Cli
 import dev.kestrel.eval.device.FakeAdb
-import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.device.Processes
+import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.device.ShellResult
 import dev.kestrel.eval.run.AccountsChanged
 import dev.kestrel.eval.task.ClockApp
@@ -35,6 +35,28 @@ class OwnerPhoneGuardTest {
     }
 
     private val session = Session(fake.environment, phone.serial)
+
+    @Test fun aLockedOwnerPhoneCannotBeginEvaluationPreflight() {
+        phone.on("^dumpsys activity activities$") { "mKeyguardShowing=true" }
+        val failure = assertThrows(Refusal::class.java) { session.prepare(listOf(dev.kestrel.eval.task.ClockTasks.ALARM), false, emptyList()) }
+        assertTrue(failure.message.orEmpty().contains("locked"))
+        assertTrue(phone.commands.none { it.startsWith("pm ") || it.startsWith("input ") || it.startsWith("am ") })
+    }
+
+    @Test fun aTransientLauncherAfterShowAlarmsWaitsForClockBeforeReading() {
+        phone.on("^dumpsys activity activities$") { "mKeyguardShowing=false" }
+        phone.on("^am start .*SHOW_ALARMS.*") { "Status: ok" }
+        var reads = 0
+        phone.on("^dumpsys window displays$") {
+            val app = if (reads++ == 0) "android.launcher" else ClockApp.SAMSUNG
+            "mCurrentFocus=Window{123 u0 $app/.Main}"
+        }
+        phone.on("^date .*") { "2031-02-03T09:00:00" }
+        phone.hook("STATE") { "screen=on" }
+        fake.cli("clock-alarms", "count", "--device", phone.serial)
+        assertTrue(reads >= 2)
+        assertTrue(fake.processes.any { args -> args.any { it.endsWith("screen.ps1") } })
+    }
 
     @Test fun onlyNamedProbeCasesCanEnterTheAlarmHarness() {
         val args = listOf("clock-alarms", "probe", "--run", "unit", "--device", phone.serial, "--label", "same", "--time", "15:00", "--case")
@@ -74,17 +96,25 @@ class OwnerPhoneGuardTest {
             val item = node(
                 "alarm_list_item", """$box content-desc="$time, Today, $name, $state"""",
                 node("alarm_item_time", """text="$time"""") + node("alarm_name", """text="$name"""") +
-                    if (selected) node("alarm_list_checkbox", """checkable="true" checked="$test"""")
-                    else node("alarm_onoff_switch", """checkable="true" checked="${!test || on}" enabled="true" clickable="true" bounds="[800,$top][1000,$end]""""),
+                    if (selected) {
+                        node("alarm_list_checkbox", """checkable="true" checked="$test"""")
+                    } else {
+                        node("alarm_onoff_switch", """checkable="true" checked="${!test || on}" enabled="true" clickable="true" bounds="[800,$top][1000,$end]"""")
+                    },
             )
             return node("alarm_list_cardView", children = item)
         }
         val env = Environment(
-            root, { phone }, Processes { command, _ ->
+            root, { phone },
+            Processes { command, _ ->
                 check(command.any { it.endsWith("screen.ps1") })
                 val rows = row("synthetic-private", "12:00", 100, false) + (label?.let { row(it, "15:00", 400, true) } ?: "")
-                val controls = if (selected) node("title", """text="1 selected"""") +
-                    node("delete", """text="Delete" enabled="true" clickable="true" bounds="[0,900][1000,1000]"""") else ""
+                val controls = if (selected) {
+                    node("title", """text="1 selected"""") +
+                        node("delete", """text="Delete" enabled="true" clickable="true" bounds="[0,900][1000,1000]"""")
+                } else {
+                    ""
+                }
                 ShellResult(0, "<hierarchy>" + node("alarm_list", """bounds="[0,0][1000,800]"""", rows) + controls + "</hierarchy>", "")
             },
             fake.clock, PrintStream(output), {}, { fake.environment.avds },

@@ -17,6 +17,7 @@ data class AlarmIdentity(
 }
 
 enum class OperationState { LAUNCHING, LAUNCHED, MOVING, SAVED, DONE }
+enum class ClockControl { CARD, EDIT_DATE, MONTH, DAY, CONFIRM, SAVE, DISCARD }
 
 interface EvaluationClockPolicy {
     fun allowsScreenAction(tool: String, front: String?, clock: String?): Boolean =
@@ -24,6 +25,7 @@ interface EvaluationClockPolicy {
     suspend fun authorize(plan: AlarmIdentity, now: LocalDateTime): String?
     suspend fun advance(id: String, state: OperationState): Boolean
     suspend fun moving(id: String): Boolean
+    fun observed(control: ClockControl) = Unit
 
     companion object {
         const val REFUSAL = "Kestrel set nothing: this evaluation allows only its own test alarms."

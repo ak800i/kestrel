@@ -235,13 +235,14 @@ class EvaluationSession private constructor(
             folder: Boolean = false,
             learning: Boolean = false,
             traceIntegrity: Boolean = false,
+            beforeMicRelease: () -> Unit = {},
         ): EvaluationSession {
             require(NAME.matches(fixture)) { "A fixture is none or a folder's name of eval/customizations/" }
             if (traceIntegrity && device.test.avd?.role != AvdRole.CLEAN) throw Refusal("The integrity trace runs only on a registered clean test AVD.")
             requireNoOwnerFolder(hooks.ownerCheck())
             val mark = restores.mark()
             val voice = EvaluationVoice(hooks, clock, console)
-            voice.acquire(restores)
+            voice.acquire(restores, beforeMicRelease)
             val stale = hooks.customizationList()["ids"].orEmpty().split(',').filter { it.isNotBlank() && it != "none" }
             stale.forEach { hooks.customizationClose(it) }
             if (stale.isNotEmpty()) console.warn("Closed ${stale.size} evaluation sessions that an earlier series left.")

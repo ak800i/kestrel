@@ -43,7 +43,7 @@ enum class GlobalKind { BACK, HOME }
  * How often a tap may press (design D32 item 29): [ONCE] presses once and reports an uncertain result instead of
  * pressing again; [VERIFIED] presses a second time only when a fresh snapshot shows that the first press changed nothing.
  */
-enum class Press { ONCE, VERIFIED }
+enum class Press { ONCE, VERIFIED, EXACT_CELL }
 
 /**
  * What the element of a key looked like in the observation that the model acted on (design D32 item 27): `:app` checks

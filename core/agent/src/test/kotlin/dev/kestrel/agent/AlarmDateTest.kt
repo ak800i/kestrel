@@ -1,10 +1,10 @@
 package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.AlarmSchedule
-import dev.kestrel.agent.loop.samsung
 import dev.kestrel.agent.loop.change
 import dev.kestrel.agent.loop.clock.ClockWords
 import dev.kestrel.agent.loop.clock.GoogleClock
+import dev.kestrel.agent.loop.samsung
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.DataResult
@@ -12,6 +12,7 @@ import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -648,7 +649,7 @@ class AlarmDateTest {
         assertTrue(h.lastRequestText(), h.lastRequestText().contains("inventory"))
     }
 
-    private fun samsungMove(): Harness {
+    private fun samsungMove(repeatEditor: Boolean = false): Harness {
         val request = call("set_alarm", null, null, null, "hour" to 8, "minute" to 0, "label" to "Probe", "date" to "2055-01-05")
         val h = harness(clock = SAMSUNG, calls = listOf(request, stop))
         h.clock.time = ZonedDateTime.of(2054, 12, 19, 7, 0, 0, 0, ZoneId.of("Europe/Belgrade"))
@@ -663,11 +664,13 @@ class AlarmDateTest {
         for ((id, next) in listOf(
             "alarm_list_cardView" to "editor", "alarm_datepicker" to "picker",
             "sesl_date_picker_calendar_header_next_button" to "picker-next", "Tuesday, January 5, 2055" to "picker-chosen",
-            "button1" to "dated-editor", "menu_done" to "dated",
+            "button1" to if (repeatEditor) "editor" else "dated-editor", "menu_done" to "dated",
         )) {
             h.screen.on({ action, current ->
                 val element = (action as? ScreenAction.Tap)?.key?.let(current::element)
-                element != null && (ScreenTree.idName(element.viewId) ?: element.contentDescription) == id
+                // A normal node click on the virtual day goes to the whole clickable calendar grid instead.
+                element != null && (element.clickable || action.press !in setOf(Press.ONCE, Press.VERIFIED)) &&
+                    (ScreenTree.idName(element.viewId) ?: element.contentDescription) == id
             }) { shown(next) }
         }
         return h
@@ -688,6 +691,13 @@ class AlarmDateTest {
         h.run("set an alarm for January 5")
         assertEquals(listOf("Launch", "Launch"), h.kinds())
         assertTrue(h.lastRequestText().contains("the task was paused"))
+    }
+
+    @Test fun anEditorThatKeepsItsOldDateDoesNotReopenThePickerInALoop() = runTest {
+        val h = samsungMove(repeatEditor = true)
+        h.run("set an alarm for January 5")
+        assertEquals(5, h.screen.actions.filterIsInstance<ScreenAction.Tap>().size)
+        assertTrue(h.lastRequestText().contains("did not change"))
     }
 
     private companion object {

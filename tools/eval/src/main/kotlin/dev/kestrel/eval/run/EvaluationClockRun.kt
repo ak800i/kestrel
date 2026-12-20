@@ -20,15 +20,27 @@ internal object EvaluationClockRun {
         if (!scope.policyActive) throw Refusal("Missing active clock policy.")
         val answer = scope.hooks.clockPolicy("state", scope.runId)
         if (answer["clockPolicy"] != "installed" || answer["active"] != scope.runId) throw Refusal("Evaluation clock policy lost.")
+        val state = answer["operation"]
+        if (state != null && state != "none" && scope.notes.containsKey("clockGrant")) {
+            val path = answer["clockPath"]?.takeIf { it.matches(Regex("[A-Z_,]{1,600}")) } ?: "none"
+            scope.console.line("clock-operation=${state.takeIf { it in setOf("launching", "launched", "moving", "saved", "done") } ?: "unknown"} controls=$path")
+            val store = checkNotNull(scope.recovery)
+            val record = store.read()
+            store.write(record.copy(operations = record.operations.map { it.copy(modelState = state) }))
+        }
     }
 
     fun armRestore(scope: RunScope) {
         if (!OwnerPhoneGuard.required(scope.device)) return
         scope.restores.push("evaluation clock grants revoked", "Close the evaluation session.") {
             if (scope.policyActive) {
-                val answer = scope.hooks.clockPolicy("revoke", scope.runId)
-                if (answer["clockPolicy"] != "installed" || answer["active"] != "none") throw Refusal("Could not revoke clock grants.")
-                scope.policyActive = false
+                try {
+                    if (scope.notes.containsKey("clockGrant")) check(scope)
+                } finally {
+                    val answer = scope.hooks.clockPolicy("revoke", scope.runId)
+                    if (answer["clockPolicy"] != "installed" || answer["active"] != "none") throw Refusal("Could not revoke clock grants.")
+                    scope.policyActive = false
+                }
             }
         }
     }

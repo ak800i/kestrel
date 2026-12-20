@@ -2,6 +2,7 @@ package dev.kestrel.agent.loop.clock
 
 import dev.kestrel.agent.loop.ClockWindow
 import dev.kestrel.agent.port.AlarmDay
+import dev.kestrel.agent.port.ClockControl
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.tools.AlarmPlan
 import dev.kestrel.screen.model.ScreenElement
@@ -83,7 +84,13 @@ internal data class ClockCard(
 }
 
 internal sealed interface ClockStep {
-    data class Press(val element: ScreenElement, val what: String, val saves: Boolean = false) : ClockStep
+    data class Press(
+        val element: ScreenElement,
+        val what: String,
+        val saves: Boolean = false,
+        val exactCell: Boolean = false,
+        val control: ClockControl? = null,
+    ) : ClockStep
     data class Scroll(val list: ScreenElement, val direction: Direction) : ClockStep
     data object Moved : ClockStep
     data class Lost(val why: String) : ClockStep

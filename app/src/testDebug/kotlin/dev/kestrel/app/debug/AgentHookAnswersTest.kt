@@ -44,6 +44,16 @@ import org.junit.Test
 
 /** The answers of the agent's debug hooks (design D28 of sub-project 5): counts, kinds and matches, never words. */
 class AgentHookAnswersTest {
+    @Test fun anAlarmReplyNamesOnlyBothRequestedTimesAndTheirDays() {
+        val correct = "08:00 on Monday and Friday; 15:30 on Wednesday and Saturday."
+        fun matches(text: String) = AgentHookAnswers.alarmReply(listOf(text), "08:00,15:30")
+        assertTrue(matches(correct))
+        assertFalse(matches("$correct Also at 10:30."))
+        assertFalse(matches(correct.replace("Monday", "Thursday")))
+        assertFalse(matches(correct.replace("15:30", "08:00")))
+        assertFalse(matches(correct.replace("08:00", "11:45")))
+    }
+
     // Plan 8I's fix round (F1): a run that escalated names both models, each with its own credits and tokens, and its
     // totals are their sums; (F6-d) the steps at which another app was in front are named by package and step only.
     @Test

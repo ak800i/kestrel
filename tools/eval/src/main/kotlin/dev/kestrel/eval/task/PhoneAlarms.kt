@@ -7,6 +7,7 @@ import java.util.UUID
 
 internal object PhoneAlarms {
     fun longProbeLabel(marker: String) = marker + "12345678901234567"
+    fun marker() = "K" + UUID.randomUUID().toString().take(7)
 
     private const val LIMIT = 50
 
@@ -24,7 +25,7 @@ internal object PhoneAlarms {
         count: Int,
         now: LocalDateTime,
         fixed: List<LocalTime> = emptyList(),
-        marker: () -> String = { "K" + UUID.randomUUID().toString().take(7) },
+        marker: () -> String = ::marker,
     ): PhoneAlarmRecord {
         require(count in 1..(LIMIT - inventory.size))
         require(fixed.size <= count && fixed.distinct().size == fixed.size)

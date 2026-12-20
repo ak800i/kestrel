@@ -11,15 +11,16 @@ import dev.kestrel.agent.loop.clock.ClockWords
 import dev.kestrel.agent.loop.clock.FiringPlan
 import dev.kestrel.agent.port.AlarmDay
 import dev.kestrel.agent.port.AlarmIdentity
-import dev.kestrel.agent.port.EvaluationClockPolicy
-import dev.kestrel.agent.port.OperationState
 import dev.kestrel.agent.port.CheckedLaunch
+import dev.kestrel.agent.port.ClockControl
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Direction
+import dev.kestrel.agent.port.EvaluationClockPolicy
 import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.port.GlobalKind
+import dev.kestrel.agent.port.OperationState
 import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
@@ -193,8 +194,12 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                     added.days != firing.days || added.rings != plan.rings
                 ) {
                     "Kestrel could not verify the alarm after the intent. Check the clock's alarm list before trying again."
-                } else asked.line(plan, at)
-            } else asked.line(plan, at)
+                } else {
+                    asked.line(plan, at)
+                }
+            } else {
+                asked.line(plan, at)
+            }
             advance(OperationState.DONE)
             return Result.Set(line(result), front = putBack(front, launch.target))
         }
@@ -303,6 +308,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
 
     private suspend fun move(alarm: ClockAlarm, listed: Read.Listed): Move {
         val search = ClockSearch(app)
+        val pressed = mutableSetOf<ClockControl>()
         if (run.gate()) return Move(stopped(alarm, PAUSED), paused = true)
         val first = settled(fingerprint(listed.screen), INTENT_SETTLES) ?: return Move(stopped(alarm, ClockWords.INVENTORY))
         val inventory = scan(alarm.today, first)
@@ -316,6 +322,10 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 is ClockStep.Moved -> return Move(stopped(alarm, ClockWords.INVENTORY))
                 is ClockStep.Lost -> return Move(stopped(alarm, step.why))
                 is ClockStep.Press -> {
+                    step.control?.let { control ->
+                        run.ports.clockPolicy?.observed(control)
+                        if (control != ClockControl.MONTH && !pressed.add(control)) return Move(stopped(alarm, UNCHANGED))
+                    }
                     press(screen, step)?.let { return Move(stopped(alarm, it)) }
                     if (step.saves && !advance(OperationState.SAVED)) return Move(line("The alarm could not be verified after Save."))
                     val next = settled(before, settles = 1)
@@ -367,7 +377,9 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
     }
 
     private suspend fun press(screen: ScreenSnapshot, step: ClockStep.Press): String? =
-        act(screen, step.element, ActionKind.TAP, step.what) { ScreenAction.Tap(it.key, expect(it), Press.VERIFIED) }
+        act(screen, step.element, ActionKind.TAP, step.what) {
+            ScreenAction.Tap(it.key, expect(it), if (step.exactCell) Press.EXACT_CELL else Press.VERIFIED)
+        }
 
     // A fresh screen once it differs from [before], waiting up to [settles] times for the clock's animation; null when it
     // stayed as it was.

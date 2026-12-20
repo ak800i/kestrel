@@ -59,11 +59,11 @@ internal data class PhoneAlarm(
 internal enum class AlarmState { PLANNED, CREATING, CREATED, EDITING, DISABLING, DISABLED, SELECTING, DELETING, DELETED, VERIFIED }
 
 @Serializable
-internal data class PhoneOperation(val alarm: PhoneAlarm, val state: AlarmState, val destination: PhoneAlarm? = null) {
+internal data class PhoneOperation(val alarm: PhoneAlarm, val state: AlarmState, val destination: PhoneAlarm? = null, val modelState: String? = null) {
     init {
         if (destination != null) {
-            require(destination.specificDate && destination.rings != null && alarm.rings != null && destination.rings > alarm.rings)
-            require(destination == alarm.copy(rings = destination.rings, specificDate = true))
+            require(destination.rings != null && alarm.rings != null && destination.rings > alarm.rings)
+            require(destination == alarm.copy(rings = destination.rings, specificDate = destination.specificDate))
         }
     }
 }
@@ -76,14 +76,18 @@ internal data class PhoneAlarmRecord(
     val times: List<@Serializable(with = TimeFormat::class) LocalTime>,
     val operations: List<PhoneOperation>,
     val started: String,
+    val decoy: String? = null,
 ) {
     init {
         LocalDateTime.parse(started)
         require(Regex("K[0-9a-f]{7}").matches(marker))
+        if (decoy != null) require(decoy != marker && Regex("K[0-9a-f]{7}").matches(decoy) && inventory.none { decoy in it.label })
         require(times.isNotEmpty() && times.distinct().size == times.size)
         require(inventory.none { it.time in times || marker in it.label })
-        require(operations.all { it.alarm.time in times && it.alarm.label.startsWith(marker) })
+        require(operations.all { it.alarm.time in times && ownsLabel(it.alarm.label) })
     }
+
+    fun ownsLabel(label: String) = label.startsWith(marker) || label == decoy
 
     override fun toString() = "PhoneAlarmRecord(cards=${inventory.size}, operations=${operations.size})"
 }
