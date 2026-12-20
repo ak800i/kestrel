@@ -81,10 +81,18 @@ object AppNames {
      */
     internal fun namedWithItsMaker(name: String, app: LauncherApp): Boolean {
         val words = Normalizer.words(name)
-        val label = Normalizer.words(app.label).toSet()
-        if (words.size < 2 || words.none { it in label }) return false
+        if (words.size < 2) return false
+        val label = Normalizer.words(app.label)
         val parts = app.packageName.split('.').map(Normalizer::normalize).filter { it.isNotEmpty() && it !in GENERIC_PACKAGE_PARTS }
-        return words.all { word -> word in label || parts.any { part -> part == word || (word.length >= 3 && word in part) } }
+        fun inPackage(word: String) = parts.any { part -> part == word || (word.length >= 3 && word in part) }
+        if (words.any { it in label } && words.all { it in label || inPackage(it) }) return true
+        // A product can be styled as one word or several. Match the entire label, never a fragment of it.
+        val product = label.joinToString("")
+        return words.indices.any { start ->
+            val end = (start + 1..words.size).firstOrNull { words.subList(start, it).joinToString("").length >= product.length }
+            end != null && words.subList(start, end).joinToString("") == product &&
+                words.take(start).all(::inPackage) && words.drop(end).all(::inPackage)
+        }
     }
 
     private fun pickOf(apps: List<LauncherApp>): AppPick = when (apps.size) {

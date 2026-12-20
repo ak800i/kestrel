@@ -12,6 +12,16 @@ class AppNamesTest {
     private val apps = listOf(calendar, maps, LauncherApp("Settings", "com.android.settings", "17"))
 
     @Test
+    fun splitAndJoinedProductNamesStillRequireTheRightMakerAndRespectAmbiguity() {
+        val editor = LauncherApp("PhotoBook", "org.acme.photobook.pro", "1")
+        val other = LauncherApp("Photo Book", "org.other.photobook.pro", "1")
+        assertEquals(AppPick.One(editor), AppNames.resolve("Acme Photo Book Pro", listOf(editor, other)))
+        assertEquals(AppPick.One(other), AppNames.resolve("Other PhotoBook Pro", listOf(editor, other)))
+        assertEquals(AppPick.Several(listOf(editor, other)), AppNames.resolve("Photo Book Pro", listOf(editor, other)))
+        assertEquals(AppPick.None, AppNames.resolve("Acme Photo Book Pro", listOf(editor, other), setOf(other.packageName)))
+    }
+
+    @Test
     fun aPackageThatIsNotInstalledIsNoMatchAndANearLabelStillGoesThroughTheMatcher() {
         // Google Calendar is not installed: its package names no app, and never comes near Samsung's "Calendar".
         assertEquals(AppPick.None, AppNames.resolve("com.google.android.calendar", apps))
