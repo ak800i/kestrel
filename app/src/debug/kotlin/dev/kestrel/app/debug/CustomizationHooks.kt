@@ -383,7 +383,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     }
 
     private fun sessionFolder(path: String?): String =
-        path?.takeIf { SESSION_FOLDER.matches(it) } ?: throw HookError("add --es text with Documents/KestrelEval/<session>")
+        path?.takeIf { SessionFolder.SESSION.matches(it) } ?: throw HookError("add --es text with Documents/KestrelEval/<session>")
 
     // Plan 8H, Task 10: puts back the owner's store snapshot of the given run only, which scripts\connected-test.ps1 asks
     // right after its Gradle run, or the controller with -RestoreOwnerStore; another run's stays as it is.
@@ -446,7 +446,6 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         private const val EXTRA_REMOVE = "remove"
         private const val EXTRA_LEARNING = "learning"
         private const val EXTRA_RUN = "run"
-        private val SESSION_FOLDER = Regex("Documents/KestrelEval/[0-9a-f]{32}")
 
         private val SETTINGS_KEYS = listOf(SettingKeys.SAFETY, SettingKeys.AGENT_FREE_APPS, SettingKeys.ADVANCED, SettingKeys.SCREENSHOT_APPROVALS)
     }
