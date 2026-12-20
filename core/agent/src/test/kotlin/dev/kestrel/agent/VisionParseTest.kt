@@ -110,6 +110,8 @@ class VisionParseTest {
         assertTrue(text, text.contains("VISION image"))
         assertEquals(1, shown.model.parses.size)
         assertEquals(listOf(ModelRole.LIGHTWEIGHT), shown.model.parseRoles)
+        // OCR reads the whole picture that the parse reads, so that their texts can agree (plan 9B's fix round 2).
+        assertEquals(listOf(IntRect(0, 0, 1080, 2400)), shown.eyes.regions.single())
 
         // Plan 9B's fix round 2: a lightweight model without images leaves the parse to the versatile one, when it takes them.
         val versatile = drawing(parsed, images = false, versatileImages = true)
@@ -199,5 +201,11 @@ class VisionParseTest {
         assertNull(VisionParses.elements(response("""{"elements": [{"text": "Save", "role": "robot", "box": [100, 100, 300, 150]}]}"""), area))
         assertNull(VisionParses.elements(response("""{"elements": [{"text": "Save", "role": "button", "box": [100, 100, 300]}]}"""), area))
         assertNull(VisionParses.elements(response("""{"items": []}"""), area))
+        // A whole number written with a fraction is the same number.
+        assertEquals(
+            listOf(ParsedElement("Save", "button", IntRect(100, 300, 300, 400))),
+            VisionParses.elements(response("""{"elements": [{"text": "Save", "role": "button", "box": [100.0, 100, 300, 150.0]}]}"""), area),
+        )
+        assertNull(VisionParses.elements(response("""{"elements": [{"text": "Save", "role": "button", "box": [100.5, 100, 300, 150]}]}"""), area))
     }
 }

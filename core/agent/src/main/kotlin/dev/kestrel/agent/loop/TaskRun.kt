@@ -812,8 +812,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val shot = looks.parseShot(roleModel(role), after) ?: return emptyList()
         repeat(PARSES) {
             val response = aside(VisionParses.request(shot.image), "parse", role) ?: return emptyList()
-            val parsed = VisionParses.elements(response.response, shot.area) ?: return emptyList()
-            if (OcrRepair.agrees(parsed, shot.ocr)) return VisionLines.of(OcrRepair.repair(parsed, shot.ocr), after)
+            val parsed = VisionParses.elements(response.response, shot.area)
+            if (parsed == null) {
+                log(TaskLog.Kind.ACTION, "parse: the reply was no list of elements")
+                return emptyList()
+            }
+            if (OcrRepair.agrees(parsed, shot.ocr)) {
+                val lines = VisionLines.of(OcrRepair.repair(parsed, shot.ocr), after)
+                log(TaskLog.Kind.ACTION, "parse: ${parsed.size} elements, ${shot.ocr.size} OCR lines, ${lines.size} shown")
+                return lines
+            }
         }
         log(TaskLog.Kind.ACTION, "parse: dropped, it disagreed with OCR twice")
         return emptyList()

@@ -85,7 +85,9 @@ internal class LookCloser(private val run: TaskRun) {
         if (!run.recalled(false) { run.ports.screenshots.approved(front, run.ports.model.model.providerId) }) return null
         return try {
             withCapture { capture ->
-                val lines = read(capture, now, null).orEmpty()
+                // OCR reads the whole window that the parse reads, so that their texts can agree (plan 9B's fix round 2).
+                val window = ScreenTree.frontWindow(now)?.bounds ?: return@withCapture null
+                val lines = run.ports.eyes.read(capture, listOf(window), secrets(now)).orEmpty()
                 val area = IntRect(capture.originX, capture.originY, capture.originX + capture.image.width, capture.originY + capture.image.height)
                 ParseShot(run.ports.eyes.encode(capture, masks(now, lines), emptyList()), lines, area)
             }
@@ -200,11 +202,13 @@ internal class LookCloser(private val run: TaskRun) {
     private suspend fun read(capture: Capture.Captured, snapshot: ScreenSnapshot, target: TableEntry?): List<OcrLine>? {
         val window = ScreenTree.frontWindow(snapshot) ?: return emptyList()
         val regions = if (target != null) listOf(target.bounds) else TreeQuality.textless(snapshot, window.id, window.bounds)
-        val exclude = snapshot.elements.filter { it.password || it.dataSensitive }.map { it.bounds }
-        val lines = run.ports.eyes.read(capture, regions, exclude)
+        val lines = run.ports.eyes.read(capture, regions, secrets(snapshot))
         if (lines == null) ocrMissing = true
         return lines
     }
+
+    // Password fields and data-sensitive elements, which OCR never reads.
+    private fun secrets(snapshot: ScreenSnapshot): List<IntRect> = snapshot.elements.filter { it.password || it.dataSensitive }.map { it.bounds }
 
     // A line whose centre lies in an element with text, or that covers more than half of its area with it, is dropped.
     private fun overlapsText(line: OcrLine, snapshot: ScreenSnapshot): Boolean = snapshot.elements.any { element ->

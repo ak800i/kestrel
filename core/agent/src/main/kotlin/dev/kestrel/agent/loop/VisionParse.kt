@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 
 /** One element that the vision parse found (plan 9B, Task 10): its [text] when it shows one, its [role] and its screen [bounds]. */
@@ -93,6 +94,14 @@ object VisionParses {
         maxOutputTokens = MAX_OUTPUT_TOKENS,
     )
 
+    // A JSON number that is a whole number, also when it is written with a fraction (100.0).
+    private fun whole(value: JsonPrimitive?): Int? {
+        if (value == null || value.isString) return null
+        value.intOrNull?.let { return it }
+        val number = value.doubleOrNull ?: return null
+        return number.toInt().takeIf { it.toDouble() == number }
+    }
+
     /** Whether [request] is a parse's request: the scripted model answers it apart from its script. */
     fun isParse(request: ChatRequest): Boolean = request.tools.singleOrNull()?.name == TOOL
 
@@ -105,7 +114,7 @@ object VisionParses {
             val element = item as? JsonObject ?: return null
             val role = (element["role"] as? JsonPrimitive)?.contentOrNull?.takeIf { it in ROLES } ?: return null
             val text = (element["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
-            val box = (element["box"] as? JsonArray)?.map { (it as? JsonPrimitive)?.intOrNull ?: return null } ?: return null
+            val box = (element["box"] as? JsonArray)?.map { whole(it as? JsonPrimitive) ?: return null } ?: return null
             if (box.size != 4 || box.any { it !in 0..SCALE } || box[0] >= box[2] || box[1] >= box[3]) return null
             ParsedElement(
                 text, role,

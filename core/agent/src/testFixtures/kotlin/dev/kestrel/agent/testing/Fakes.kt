@@ -424,7 +424,11 @@ class FakeEyes(var lines: List<OcrLine>? = emptyList(), var capture: Capture? = 
         )
         ).also { captures++ }
 
+    /** The regions of each call of [read], in order. */
+    val regions = mutableListOf<List<IntRect>>()
+
     override suspend fun read(capture: Capture.Captured, regions: List<IntRect>, exclude: List<IntRect>): List<OcrLine>? {
+        this.regions += regions
         onRead()
         return lines
     }
