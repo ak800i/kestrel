@@ -87,6 +87,7 @@ import dev.kestrel.safety.SafetyCheck
 import dev.kestrel.safety.SafetyRule
 import dev.kestrel.safety.TaskAllowance
 import dev.kestrel.safety.TaskSafety
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.safety.TypedSource
 import dev.kestrel.safety.Vault
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -577,7 +578,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             done.data?.takeIf { done.tool in CONTACT_TOOLS }?.let { quoting.unmarked(it.text) },
         )
         val sentLine = listOfNotNull(line, arrival?.text?.text).joinToString("\n")
-        audits.stepped(line.lineSequence().first())
+        // The audit reads what a typing step typed beside its result, as the model wrote it (plan 9B, fix round 2).
+        val typed = (reply.call as? AgentCall.TypeText)?.let { " It typed \"${it.text}\"${if (it.at == TextPlace.WHOLE) "" else " at the ${it.at.wire}"}." }
+        audits.stepped(line.lineSequence().first() + typed.orEmpty())
         val failed = done.failed
         conversation.add(
             Step(

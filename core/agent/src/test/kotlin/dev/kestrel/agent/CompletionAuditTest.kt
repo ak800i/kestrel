@@ -124,6 +124,24 @@ class CompletionAuditTest {
         assertTrue(text, "The steps that the agent did" in text && "Result (step 1): tapped" in text)
     }
 
+    // Plan 9B, fix round 2's trial: the audit rejected values that a step had typed, because no result line names a typed
+    // text; a typing step's line in the audit's evidence names what it typed.
+    @Test
+    fun theAuditReadsWhatATypingStepTyped() = runTest {
+        val harness = Harness(
+            Screens.chat("Ana Petrović", "Hi"),
+            listOf(
+                call("type_text", "Type a message…", null, null, "text" to "Running late", "reason" to "write it", "category" to "typing_request"),
+                finish("Typed it.", "Hi"),
+            ),
+        )
+
+        harness.run("Write Ana that I'm running late, but don't send it")
+
+        val text = text(audits(harness).single())
+        assertTrue(text, "typed \"Running late\"" in text)
+    }
+
     // Behaviour 4: the run's answer, its say before finish, goes to the audit, which judges whether the evidence holds it.
     @Test
     fun theRunsAnswerGoesToTheAudit() = runTest {
