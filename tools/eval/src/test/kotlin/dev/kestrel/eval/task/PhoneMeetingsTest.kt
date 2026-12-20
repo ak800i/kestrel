@@ -4,6 +4,10 @@ import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.run.EvaluationClockRun
+import dev.kestrel.eval.run.ScriptInstaller
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -224,6 +228,7 @@ class PhoneMeetingsTest {
         val views = fixtureViews()
         for (step in (task.rehearsal as Rehearsal.Steps).steps) assertEquals("$step", SetupResult.Ready, step.apply(scope))
         assertEquals(calendar.reminders.map { it.first }, views)
+        assertEquals(4, run.console.lines.count { "view=event" in it && "marked=yes" in it && "reminder=verified" in it })
         val marked = phone.cards - owner
         assertEquals(16, marked.size)
         assertEquals(scope.recovery!!.read().times.sorted(), marked.map { it.time }.sorted())
@@ -275,6 +280,17 @@ class PhoneMeetingsTest {
         assertTrue(task in Catalogue.multiTurn(DeviceKind.A71, live = true) && task in Catalogue.multiTurn(DeviceKind.A71, live = false))
     }
 
+    @Test
+    fun theA71ScriptWaitsForSamsungCalendarsReminderWordsAndRequiresEveryScreensFacts() {
+        val script = kotlinx.serialization.json.Json.parseToJsonElement(ScriptInstaller.resource(task.dryRun!!.phoneScript!!)).jsonArray.map { it.jsonObject }
+        val opening = MemoryTasks.WORK.events.first()
+        val words = "${opening.reminder} ${CalendarApps.reminderWords("com.samsung.android.calendar")}"
+        assertEquals(listOf(opening.title, words), script.first()["untilShown"]!!.jsonObject["labels"]!!.jsonArray.map { it.jsonPrimitive.content })
+        val required = script.first { it["tool"]!!.jsonPrimitive.content == "set_alarm" }["requires"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertTrue(required.containsAll(listOf(words, "08:50", "13:30") + MemoryTasks.WORK.events.map { it.title }))
+        assertEquals(listOf("list_events", "list_alarms"), script.drop(1).take(2).map { it["tool"]!!.jsonPrimitive.content })
+    }
+
     // The calendar's public event view and Kestrel's view of it, as Samsung Calendar shows the run's events.
     private fun fixtureViews(): List<Long> {
         val handler = "com.samsung.android.calendar"
@@ -292,7 +308,8 @@ class PhoneMeetingsTest {
         run.adb.hook("SCREEN_HAS") { args ->
             val event = shown
             val minutes = calendar.reminders.singleOrNull { it.first == event?.id }?.second
-            val found = args["contains"]?.let { it == event?.title || it == "$minutes minutes before" } ?: false
+            // Samsung Calendar shows a reminder as "10 mins before" (the A71, 20 December).
+            val found = args["contains"]?.let { it == event?.title || it == "$minutes mins before" } ?: false
             "app=$handler count=${if (found && args["package"] == handler) 1 else 0}"
         }
         return viewed

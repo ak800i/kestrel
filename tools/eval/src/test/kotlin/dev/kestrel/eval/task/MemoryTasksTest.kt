@@ -238,7 +238,7 @@ class MemoryTasksTest {
         val viewed = fixtureViews(bench, calendars)
         for (step in (task.rehearsal as Rehearsal.Steps).steps) assertEquals(SetupResult.Ready, step.apply(scope))
         assertEquals(calendars.reminders.map { it.event }, viewed)
-        assertEquals(4, bench.run.console.lines.count { "view=event" in it && "marked=yes" in it && "reminder=minutes-before" in it })
+        assertEquals(4, bench.run.console.lines.count { "view=event" in it && "marked=yes" in it && "reminder=verified" in it })
         assertTrue(task.check.single().passes(scope, HookAnswer.EMPTY))
         assertTrue(bench.run.restores.runAll().isEmpty())
         assertTrue(calendars.calendars.isEmpty() && phone.listed.isEmpty())
