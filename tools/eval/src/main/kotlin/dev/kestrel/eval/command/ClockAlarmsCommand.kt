@@ -183,6 +183,8 @@ internal class SamsungPhoneClock(private val session: Session, private val envir
                 swipe(current.bounds, down)
                 val next = page()
                 if (next.unchanged(current)) {
+                    // At the list's end the window must show its last row whole, never only its empty sliver.
+                    if (if (down) next.cutBottom else next.cutTop) incomplete("list end")
                     if (establishTop) return emptyList()
                     return PhoneAlarmPage.complete(if (down) windows else windows.reversed()) ?: incomplete()
                 }

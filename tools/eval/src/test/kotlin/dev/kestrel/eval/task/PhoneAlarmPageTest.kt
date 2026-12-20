@@ -62,7 +62,7 @@ class PhoneAlarmPageTest {
         }
         val footer = """<node package="$app" class="android.view.View" bounds="[0,1300][1080,1500]" />"""
         assertNotNull(PhoneAlarmPage.read(UiDump.parse(screen("Tomorrow")), today))
-        assertEquals("row without one card", reason(screen("Tomorrow", after = footer)))
+        assertEquals("row without one card: row 2 of 2, 0 cards, android.view.View, bounds shown, ids none", reason(screen("Tomorrow", after = footer)))
         assertEquals("no card", reason(list.replace(placeholder, "")))
     }
 
@@ -74,6 +74,25 @@ class PhoneAlarmPageTest {
         val page = PhoneAlarmPage.read(UiDump.parse(window), today) { error("rejected: $it") }!!
         assertEquals(listOf(LocalTime.of(14, 25), LocalTime.of(15, 25)), page.cards.map { it.time })
         assertEquals(true, page.scrollable)
+    }
+
+    // A row whose card scrolled almost out of the window keeps only its empty wrapper at the list's edge (the A71, 20
+    // December); anywhere else an empty row is unknown.
+    @Test fun anEmptySliverAtTheListsEdgeIsAnEdgeOnlyThere() {
+        val sliver = """<node package="$app" class="android.widget.LinearLayout" bounds="[26,976][1054,990]" />"""
+        fun before(xml: String): String {
+            val wrapper = xml.lastIndexOf("<node", xml.indexOf("bounds=\"[26,976][1054,1302]\""))
+            return xml.substring(0, wrapper) + sliver + xml.substring(wrapper)
+        }
+        val shown = screen("Tomorrow", after = row(card("Tomorrow", time = "15:25", bounds = "[50,1400][850,1700]")))
+        val top = PhoneAlarmPage.read(UiDump.parse(before(shown)), today) { error("rejected: $it") }!!
+        assertEquals(true, top.cutTop)
+        assertEquals(true, top.scrollable)
+        assertEquals(2, top.cards.size)
+        var why: String? = null
+        val middle = screen("Tomorrow", after = sliver.replace("[26,976][1054,990]", "[26,1310][1054,1320]") + row(card("Tomorrow", time = "15:25", bounds = "[50,1400][850,1700]")))
+        assertNull(PhoneAlarmPage.read(UiDump.parse(middle), today) { why = it })
+        assertEquals("row without one card: row 2 of 3, 0 cards, android.widget.LinearLayout, bounds shown, ids none", why)
     }
 
     @Test fun aScrollableFirstRowWithEveryFieldVisibleIsStillReadableAtTheTop() {

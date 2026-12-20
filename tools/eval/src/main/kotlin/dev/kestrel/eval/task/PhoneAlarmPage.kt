@@ -18,6 +18,9 @@ internal class PhoneAlarmPage private constructor(
     val scrollable: Boolean,
     val targets: List<UiBounds>,
     val switches: List<UiBounds?>,
+    /** Whether the window's first row, or its last, is an empty sliver at the list's edge, whose card the next window shows. */
+    val cutTop: Boolean = false,
+    val cutBottom: Boolean = false,
 ) {
     private class Row(val signature: String, val card: PhoneAlarm?)
     val cards = rows.mapNotNull { it.card }
@@ -176,7 +179,20 @@ internal class PhoneAlarmPage private constructor(
             if (roots.isEmpty()) return reject("no card")
             if (roots.any { list !in ancestors(it) }) return reject("card outside list")
             val rows = nodes.indices.filter { nodes[it].parent == list }
-            if (rows.any { row -> roots.count { row in ancestors(it) } != 1 }) return reject("row without one card")
+            // A row whose card scrolled almost out of the window keeps only its empty wrapper at the list's edge; any other row
+            // without exactly one card is unknown.
+            val empty = { row: Int -> roots.none { row in ancestors(it) } && nodes.indices.none { it != row && row in ancestors(it) } }
+            val cutTop = rows.firstOrNull()?.let { empty(it) && nodes[it].bounds?.top == bounds.top && nodes[it].bounds != UiBounds(0, 0, 0, 0) } == true
+            val cutBottom = rows.size > 1 && rows.last().let { empty(it) && nodes[it].bounds?.bottom == bounds.bottom && nodes[it].bounds != UiBounds(0, 0, 0, 0) }
+            val edges = listOfNotNull(rows.firstOrNull()?.takeIf { cutTop }, rows.lastOrNull()?.takeIf { cutBottom })
+            rows.firstOrNull { row -> row !in edges && roots.count { row in ancestors(it) } != 1 }?.let { row ->
+                // Fixed words only: the row's place, class and the view IDs of its nodes, never a text.
+                val ids = nodes.indices.filter { row in ancestors(it) }.mapNotNull { nodes[it].resourceId?.substringAfter(":id/") }.distinct().sorted()
+                return reject(
+                    "row without one card: row ${rows.indexOf(row) + 1} of ${rows.size}, ${roots.count { row in ancestors(it) }} cards, " +
+                        "${nodes[row].className}, bounds ${if (nodes[row].bounds == UiBounds(0, 0, 0, 0)) "zero" else "shown"}, ids ${ids.joinToString("+").ifEmpty { "none" }}",
+                )
+            }
             val targets = mutableListOf<UiBounds>()
             val switches = mutableListOf<UiBounds?>()
             val zero = roots.indices.filter { index ->
@@ -201,7 +217,7 @@ internal class PhoneAlarmPage private constructor(
                 }
             }
             // The expanded app bar can hide rows even when the RecyclerView itself does not scroll.
-            return PhoneAlarmPage(cards, bounds, nodes[list].scrollable || cards.any { it.card == null }, targets, switches)
+            return PhoneAlarmPage(cards, bounds, nodes[list].scrollable || cards.any { it.card == null } || cutTop || cutBottom, targets, switches, cutTop, cutBottom)
         }
 
         private val timePattern = Regex("""([01]?\d|2[0-3]):([0-5]\d)""")
