@@ -1,5 +1,5 @@
 [
-  {"tool": "wait", "arguments": {"seconds": 2, "reason": "read the first meeting's event"}, "untilShown": {"labels": ["Kestrel meeting A {marker}", "10 mins before"], "limit": 4}},
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "read the first meeting's event"}, "untilShown": {"labels": ["10 mins before"], "limit": 4}},
   {"tool": "list_events", "arguments": {"from": "{date}", "to": "{date}"}},
   {"tool": "list_alarms", "arguments": {}},
   {"tool": "set_alarm", "arguments": {"hour": 20, "minute": 45, "date": "{date}", "label": "{marker}"}, "requires": [

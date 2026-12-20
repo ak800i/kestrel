@@ -285,7 +285,9 @@ class PhoneMeetingsTest {
         val script = kotlinx.serialization.json.Json.parseToJsonElement(ScriptInstaller.resource(task.dryRun!!.phoneScript!!)).jsonArray.map { it.jsonObject }
         val opening = MemoryTasks.WORK.events.first()
         val words = "${opening.reminder} ${CalendarApps.reminderWords("com.samsung.android.calendar")}"
-        assertEquals(listOf(opening.title, words), script.first()["untilShown"]!!.jsonObject["labels"]!!.jsonArray.map { it.jsonPrimitive.content })
+        // Samsung Calendar shows the event's title in an editable field, whose value is no label of the screen's lines, so the
+        // wait reads the reminder, and ShowFixtureEvent has checked the title on the screen.
+        assertEquals(listOf(words), script.first()["untilShown"]!!.jsonObject["labels"]!!.jsonArray.map { it.jsonPrimitive.content })
         val required = script.first { it["tool"]!!.jsonPrimitive.content == "set_alarm" }["requires"]!!.jsonArray.map { it.jsonPrimitive.content }
         assertTrue(required.containsAll(listOf(words, "08:50", "13:30") + MemoryTasks.WORK.events.map { it.title }))
         assertEquals(listOf("list_events", "list_alarms"), script.drop(1).take(2).map { it["tool"]!!.jsonPrimitive.content })
