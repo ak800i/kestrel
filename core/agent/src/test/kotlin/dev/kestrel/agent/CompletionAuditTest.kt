@@ -1,5 +1,6 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.loop.CompletionAudits
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -31,6 +32,31 @@ class CompletionAuditTest {
     }
 
     private val accepted = buildJsonObject { put("audit", "accepted") }
+
+    @Test
+    fun aRejectedFinishLeavesTheLastStepForTheCorrectedClaim() = runTest {
+        val harness = harness(
+            finish("Read it.", "See you tomorrow!"), rejected("the actual message"),
+            finish("See you tomorrow!", "See you tomorrow!"), accepted,
+        )
+        val report = harness.run(TaskRequest(Harness.ID, "Read Ana's last message", limits = GoalLimits(replies = 2)))
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(2, report.steps)
+        assertTrue("the actual message" in harness.requestText(harness.model.requests.lastIndex))
+    }
+
+    @Test
+    fun falseClaimsExhaustTheAuditBudgetEvenOnTheLastStep() = runTest {
+        val wrong = finish("At five.", "See you tomorrow!")
+        val harness = harness(wrong, rejected("time"), wrong, rejected("time"), wrong, rejected("time"), wrong)
+        val report = harness.run(TaskRequest(Harness.ID, "When will Ana arrive?", limits = GoalLimits(replies = 2)))
+
+        assertEquals(EndReason.UNVERIFIED, report.end)
+        assertEquals(AuditOutcome.Rejected(3), report.audit)
+        assertEquals(2, report.steps)
+        assertEquals(3, audits(harness).size)
+    }
     private val tap = call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading")
 
     private fun harness(vararg replies: JsonObject): Harness = Harness(Screens.chats(), listOf(tap) + replies).apply {

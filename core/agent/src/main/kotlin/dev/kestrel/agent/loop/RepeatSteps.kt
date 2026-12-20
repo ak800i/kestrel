@@ -102,7 +102,7 @@ internal class RepeatSteps(private val run: TaskRun) {
             return LoopStop.PAUSED.takeIf { run.gate() }
         }
 
-        override fun stepsLeft(): Int = if (run.limitReached(run.replies + 1)) 0 else 1
+        override fun stepsLeft(): Int = if (run.nextStepReachesLimit()) 0 else 1
 
         override fun elapsedMillis(): Long = run.ports.clock.elapsedMillis()
     }

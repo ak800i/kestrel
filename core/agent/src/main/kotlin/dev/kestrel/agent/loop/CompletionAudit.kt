@@ -165,8 +165,9 @@ object CompletionAudits {
     fun rejectedLine(audit: Audit.Rejected, left: Int): String {
         val missing = if (audit.missing.isEmpty()) "" else " Missing: ${audit.missing.joinToString("; ")}."
         val reason = audit.reason.takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty()
-        return "finish was not accepted: the check of the result found the task not done.$reason$missing " +
+        val next = if (left == 0) "No more claims can be verified. Report what is still uncertain." else
             "Finish the task, then finish again; $left more ${if (left == 1) "claim is" else "claims are"} checked."
+        return "finish was not accepted: the check of the result found the task not done.$reason$missing $next"
     }
 }
 
@@ -181,7 +182,8 @@ internal class AuditSteps(private val run: TaskRun) {
     private val screens = linkedMapOf<String, ResultScreen>()
     private val data = mutableListOf<String>()
     private val steps = ArrayDeque<String>()
-    private var rejections = 0
+    var rejections = 0
+        private set
 
     var outcome: AuditOutcome = AuditOutcome.NotRun
         private set
@@ -236,8 +238,9 @@ internal class AuditSteps(private val run: TaskRun) {
             is Audit.Rejected -> {
                 rejections++
                 outcome = AuditOutcome.Rejected(rejections)
-                val line = CompletionAudits.rejectedLine(audit, CompletionAudits.MAX_REJECTIONS - rejections + 1)
-                Done(call.tool, result = line, summary = "Step ${run.replies}: finish was not accepted.", last = "finish was not accepted", after = run.fresh())
+                val line = CompletionAudits.rejectedLine(audit, CompletionAudits.MAX_REJECTIONS - rejections)
+                Done(call.tool, result = line, summary = "Step ${run.replies}: finish was not accepted.", last = "finish was not accepted",
+                    after = run.fresh(), counted = false)
             }
         }
     }

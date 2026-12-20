@@ -226,6 +226,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val dataSteps = DataSteps(this)
     private val looks = LookCloser(this)
     private val audits = AuditSteps(this)
+
+    // Transcript and evidence numbers stay unique. Only the bounded audit retries are outside the task's step budget.
+    private val taskSteps: Int get() = replies - audits.rejections
     private val repeats = RepeatSteps(this)
 
     // How the run's vision parses went (plan 9B, Task 10), which its report names.
@@ -850,7 +853,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     /** Whether the round's limits are reached at [step] (plan 9B, Task 15: each of a loop's actions is a step). */
-    fun limitReached(step: Int): Boolean = limits.reached(step) != null
+    fun nextStepReachesLimit(): Boolean = limits.reached(taskSteps + 1) != null
 
     /** A result that the completion audit reads beside the data tools' (plan 9B, Task 15: a loop's record). */
     fun auditNote(tool: String, text: String) = audits.data(replies, tool, text)
@@ -893,11 +896,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // At a round's first limit the owner is asked "Continue?" (design 7.4 of sub-project 7): yes gives the same again, no
     // stops the goal, and no answer pauses it. The question is built by code, never by the model.
     private suspend fun checkLimits() {
-        val limit = limits.reached(replies) ?: return
-        val question = LimitQuestion.text(limit, replies, limits.workMillis, limits.credits, checklists.checklist, ledger.lines.map(vault::spoken))
+        val limit = limits.reached(taskSteps) ?: return
+        val question = LimitQuestion.text(limit, taskSteps, limits.workMillis, limits.credits, checklists.checklist, ledger.lines.map(vault::spoken))
         // The third interruption in a row counts as no answer, which keeps a goal open.
         when (talk.ask(question, AnswerKind.LIMIT)) {
-            Answer.Yes -> limits.nextRound(replies)
+            Answer.Yes -> limits.nextRound(taskSteps)
             Answer.Silence -> throw Ended(EndReason.PAUSED_AT_LIMIT, RunCourse.OUTSIDE)
             else -> throw Ended(EndReason.STOPPED_AT_LIMIT, RunCourse.OUTSIDE)
         }
@@ -1284,7 +1287,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         ledger = (ledger.lines + sends.pendingLines).map(vault::spoken),
         sends = sends.lines,
         recipients = sends.recipients,
-        steps = replies,
+        steps = taskSteps,
         workMillis = limits.workMillis,
         usage = usage.models,
         confirmed = confirmed,

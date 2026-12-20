@@ -844,6 +844,8 @@ feat(agent): a verdict for every action and a stop after the same failed action 
 Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
 ```
 
+**Round 3 amendment to Task 11:** A rejected claim uses one of three audit retries for the whole run instead of a task step. The next reply can use the same budget slot. A fourth claim after three rejections ends unverified, without a fourth audit. Rejections do not count as stalled actions. Time and credits still count, and every reply keeps its own transcript number for evidence references. The reported step count and all step limits exclude those retries.
+
 ## Task 13: Route learning after a passed audit, an owner setting off by default (I3)
 
 **Spec:** 11.9 (route notes), 22.5.7 and 22.8 (the learning loop, plans 8E and 8H); Coati 3.6 and 4.5; decision 26.
