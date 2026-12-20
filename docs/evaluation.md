@@ -4,14 +4,15 @@ The commands below use `$serial` as [Testing on a device](testing.md) sets it.
 
 ## Samsung Clock on the A71
 
-Hold `a71.lock` for the session and `gradle.lock` for each job, including its Gradle stop. The watched recorder unlocks the registered phone once, keeps raw screens in memory and restores the screen and stay-awake setting. These commands use the scripted model, not a provider:
+Hold `a71.lock` for the session and `gradle.lock` for each job, including its Gradle stop. `scripts\a71-eval.ps1` runs a rehearsal, a suite or a run of `scripts\eval.ps1` on the registered phone as a watched run: it unlocks the phone once, keeps it awake, reads Samsung Clock's whole inventory before and after the command, and restores the screen and the stay-awake setting. These commands use the scripted model, not a provider:
 
 ```powershell
-scripts\samsung-clock-record.ps1 -Serial R58N66RVD7Z -Output dry -Tasks alarm
-scripts\samsung-clock-record.ps1 -Serial R58N66RVD7Z -Output dry -Tasks 'alarm-date,list-alarms'
+scripts\a71-eval.ps1 -Serial R58N66RVD7Z -EvalArguments suite,--device,R58N66RVD7Z,--tasks,alarm
+scripts\a71-eval.ps1 -Serial R58N66RVD7Z -EvalArguments suite,--device,R58N66RVD7Z,--multi-turn,--tasks,'alarm-date,list-alarms,meetings-alarms'
+scripts\a71-eval.ps1 -Serial R58N66RVD7Z -EvalArguments rehearse,--device,R58N66RVD7Z,--tasks,meetings-alarms
 ```
 
-Each task runs three times. `alarm` asks for tomorrow at a time still at least three hours ahead today. If none is available, it is untestable. `alarm-date` asks for a date three days ahead. `list-alarms` checks two weekly test alarms and rejects a reply that includes the decoy or another time. The last two tasks belong to the multi-turn suite. A dry clock run that finds Kestrel off selects silent input before starting it and restores Off before releasing that input.
+Each task runs three times. `alarm` asks for tomorrow at a time still at least three hours ahead today. If none is available, it is untestable. `alarm-date` asks for a date three days ahead. `list-alarms` checks two weekly test alarms and rejects a reply that includes the decoy or another time. `meetings-alarms` puts its four meetings and twenty later events, each titled with the run's marker, into the owner's secondary Google calendar, and its fourteen weekly test alarms at times reserved against the whole inventory; the clock policy allows exactly the two missing alarms. An owner's alarm at one of its sixteen times, or a first ring less than three hours away, makes it untestable at that hour. Its restore deletes the events by their IDs and the alarms by the run's record, and counts the owner's own events of that day before and after. The last three tasks belong to the multi-turn suite. A dry clock run that finds Kestrel off selects silent input before starting it and restores Off before releasing that input.
 
 Every A71 evaluation session starts with no permission to change alarms or timers. The clock setup records the complete inventory and the authorized identity before granting a single operation to that run. The timer task may start one five-minute timer only after checking for an existing timer and registering cleanup. The guard checks the session before every turn. Revocation waits for an intent already being sent before cleanup starts. Only the test cards are removed. The final comparison covers the entire list, including disabled alarms.
 

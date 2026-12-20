@@ -9,6 +9,7 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\ClockScreens.ps1"
     function Invoke-SettingsCommand([string]$Serial, [string]$Command) { }
     function Save-DeviceScreen([string]$Serial, [string]$Folder, [string]$Name) { }
+    function Use-StayAwake([string]$Serial, [scriptblock]$Body) { }
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../samsung-clock-record.ps1'), [ref]$tokens, [ref]$errors)
@@ -37,22 +38,6 @@ BeforeAll {
 }
 
 Describe 'Samsung Clock''s read-only recordings' {
-    It 'runs the dry task between two alarm inventories and does not retry a failed run' {
-        $Output = 'dry'
-        $Tasks = 'alarm-date,list-alarms'
-        $Runs = 3
-        $Evaluate = {
-            $script:commands.Add($args -join ' ')
-            if ($args[0] -eq 'suite') { return 1 }
-            0
-        }
-        { Write-ClockOutput } | Should -Throw '*dry*'
-        $script:commands | Should -Be @(
-            "clock-alarms count --device $Serial"
-            "suite --device $Serial --runs 3 --tasks alarm-date,list-alarms --multi-turn"
-            "clock-alarms count --device $Serial"
-        )
-    }
     BeforeEach {
         Mock Start-Sleep { }
         Mock Write-Host { }
@@ -160,15 +145,13 @@ Describe 'Samsung Clock''s read-only recordings' {
         )
     }
 
-    It 'restores the previous stay-awake setting even when a probe fails' {
-        $Output = 'bootstrap'
-        Mock Invoke-SettingsCommand {
-            $script:commands.Add($Command)
-            if ($Command -eq 'settings get global stay_on_while_plugged_in') { '4' }
+    It 'keeps the phone awake through the shared helper only while it may change an alarm' {
+        Mock Use-StayAwake { $script:commands.Add('awake'); & $Body }
+        foreach ($Output in 'bootstrap', 'recover', 'probes', 'skeleton', 'inventory') {
+            $script:commands.Clear()
+            Invoke-ClockAwake { $script:commands.Add('body') }
+            $script:commands | Should -Be $(if ($Output -in 'bootstrap', 'recover', 'probes') { @('awake', 'body') } else { @('body') })
         }
-        { Invoke-ClockAwake { throw 'Synthetic stop' } } | Should -Throw '*Synthetic stop*'
-        $script:commands | Should -Contain 'svc power stayon true'
-        $script:commands[-1] | Should -BeExactly 'settings put global stay_on_while_plugged_in 4'
     }
 
     It 'lets the private store verify an interrupted first rename when no JSON file exists yet' {

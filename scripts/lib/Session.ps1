@@ -840,6 +840,21 @@ function Unlock-TestPhone([string]$Serial, [string]$ConfigPath) {
     if ($failed) { throw 'the unlock failed' }
 }
 
+# Runs $Body with the phone $Serial kept awake while it is plugged in ('svc power stayon true'), and puts its stay-awake
+# setting (stay_on_while_plugged_in) back as it was on every path, also when $Body throws; an unreadable setting throws
+# before any change. Returns $Body's output. Needs scripts\lib\Kestrel.ps1.
+function Use-StayAwake([string]$Serial, [scriptblock]$Body) {
+    $previous = ((Invoke-SettingsCommand -Serial $Serial -Command 'settings get global stay_on_while_plugged_in') -join '').Trim()
+    if ($previous -notmatch '^(?:null|[0-9]+)$') { throw 'Cannot read the stay-awake setting.' }
+    try {
+        Invoke-SettingsCommand -Serial $Serial -Command 'svc power stayon true' | Out-Null
+        & $Body
+    } finally {
+        $restore = if ($previous -eq 'null') { 'settings delete global stay_on_while_plugged_in' } else { "settings put global stay_on_while_plugged_in $previous" }
+        Invoke-SettingsCommand -Serial $Serial -Command $restore | Out-Null
+    }
+}
+
 # Closes an "isn't responding" dialog that has the focus on $Serial (Get-AnrPackage), such as one of Chrome's after the
 # Custom Tab tests, with its button "Close app" (the view ID aerr_close of the package android, or the text "Close app"),
 # because it stays over every app, and the checks after it would fail without a reason in their lines. The dialog's

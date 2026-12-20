@@ -606,6 +606,21 @@ Describe 'The owner''s settings and the test PIN' {
             }
         }
 
+        It 'keeps the phone awake around its body and puts the stay-awake setting back, also when the body fails' {
+            foreach ($previous in '4', 'null') {
+                $commands = [System.Collections.Generic.List[string]]::new()
+                Mock Invoke-SettingsCommand {
+                    $commands.Add($Command)
+                    if ($Command -eq 'settings get global stay_on_while_plugged_in') { $previous }
+                }
+                { Use-StayAwake -Serial 'R58N' -Body { $commands.Add('body'); throw 'Synthetic stop' } } | Should -Throw '*Synthetic stop*'
+                $restore = if ($previous -eq 'null') { 'settings delete global stay_on_while_plugged_in' } else { 'settings put global stay_on_while_plugged_in 4' }
+                $commands | Should -Be @('settings get global stay_on_while_plugged_in', 'svc power stayon true', 'body', $restore)
+            }
+            Mock Invoke-SettingsCommand { 'Exception' }
+            { Use-StayAwake -Serial 'R58N' -Body { throw 'must not run' } } | Should -Throw 'Cannot read the stay-awake setting.'
+        }
+
         It 'types the PIN once, after a fresh wake and a swipe that brings up the PIN pad' {
             Mock Send-TestPin { if (-not $CheckOnly) { if (-not $phone.Pad) { return $false }; $phone.Typed++; $phone.Keyguard = 'false' } }
             $phone.Pad = $false

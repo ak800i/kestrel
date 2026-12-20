@@ -10,9 +10,7 @@
 # Example: scripts\samsung-clock-record.ps1 -Serial R58N66RVD7Z -Output skeleton
 param(
     [Parameter(Mandatory = $true)][string]$Serial,
-    [ValidateSet('skeleton', 'fixtures', 'inventory', 'bootstrap', 'recover', 'probes', 'dry')][string]$Output = 'skeleton',
-    [ValidateSet('alarm','alarm-date','list-alarms','alarm-date,list-alarms')][string]$Tasks,
-    [ValidateRange(1,3)][int]$Runs = 3,
+    [ValidateSet('skeleton', 'fixtures', 'inventory', 'bootstrap', 'recover', 'probes')][string]$Output = 'skeleton',
     [ValidatePattern('\A[A-Za-z0-9_-]{1,80}\z')][string]$Run,
     [ValidatePattern('\A(?:[01]\d|2[0-3]):[0-5]\d\z')][string]$Time,
     [string]$Case,
@@ -110,16 +108,8 @@ function Invoke-ClockReadRecording {
 }
 # The skeleton of every screen, each kind of node once, or the scrubbed fixtures with their counts.
 function Invoke-ClockAwake([scriptblock]$Body) {
-    if ($Output -notin 'bootstrap', 'recover', 'probes', 'dry') { return & $Body }
-    $previous = ((Invoke-SettingsCommand -Serial $Serial -Command 'settings get global stay_on_while_plugged_in') -join '').Trim()
-    if ($previous -notmatch '^(?:null|[0-9]+)$') { throw 'Cannot read the stay-awake setting.' }
-    try {
-        Invoke-SettingsCommand -Serial $Serial -Command 'svc power stayon true' | Out-Null
-        & $Body
-    } finally {
-        $restore = if ($previous -eq 'null') { 'settings delete global stay_on_while_plugged_in' } else { "settings put global stay_on_while_plugged_in $previous" }
-        Invoke-SettingsCommand -Serial $Serial -Command $restore | Out-Null
-    }
+    if ($Output -notin 'bootstrap', 'recover', 'probes') { return & $Body }
+    Use-StayAwake -Serial $Serial -Body $Body
 }
 
 function Complete-ClockProbe {
@@ -144,18 +134,6 @@ function Invoke-ClockProbe([string]$Run, [string]$Label, [string]$Case, [bool]$S
 }
 
 function Write-ClockOutput {
-    if ($Output -eq 'dry') {
-        if (-not $Tasks) { throw 'A dry clock suite requires -Tasks.' }
-        if ((& $Evaluate clock-alarms count --device $Serial) -ne 0) { throw 'The initial alarm inventory is incomplete.' }
-        try {
-            $suite = @('suite','--device',$Serial,'--runs',"$Runs",'--tasks',$Tasks)
-            if ($Tasks -ne 'alarm') { $suite += '--multi-turn' }
-            if ((& $Evaluate @suite) -ne 0) { throw 'The dry clock suite failed.' }
-        } finally {
-            if ((& $Evaluate clock-alarms count --device $Serial) -ne 0) { throw 'The final alarm inventory is incomplete.' }
-        }
-        return
-    }
     if ($Output -eq 'recover') {
         if (-not $Run) { throw 'Recovery needs the existing run ID.' }
         return Complete-ClockProbe
@@ -212,7 +190,7 @@ $script:problems = [Collections.Generic.List[string]]::new()
 $awake = (Get-Wakefulness @(Invoke-SettingsCommand -Serial $Serial -Command 'dumpsys power')) -eq 'Awake'
 try {
     if (-not (Unlock-TestPhone -Serial $Serial -ConfigPath (Join-Path $PSScriptRoot '..\corpus\owner\a71-config.json'))) { throw 'The A71 did not show its PIN pad clearly, so nothing was typed and nothing recorded.' }
-    if ($Output -in 'inventory', 'bootstrap', 'recover', 'probes', 'dry') {
+    if ($Output -in 'inventory', 'bootstrap', 'recover', 'probes') {
         Invoke-ClockAwake {
             try { Write-ClockOutput } finally { Invoke-ClockReadRecording }
         }
