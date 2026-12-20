@@ -61,20 +61,24 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
         require(alarm.on && !alarm.specificDate && record.ownsLabel(alarm.label) && alarm.label.matches(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}")))
         require(record.operations.none { it.alarm == alarm })
         val before = inventory()
-        check(owned(record, before).size == record.operations.size)
+        check(present(record, owned(record, before)))
         val planned = record.copy(operations = record.operations + PhoneOperation(alarm, AlarmState.PLANNED))
         store.write(planned)
         require(clock.inFront())
         val creating = planned.transition(alarm, AlarmState.CREATING)
-        val day = PhoneAlarms.firstRing(alarm.time, clock.now())
-        require(alarm.days.isNotEmpty() || alarm.rings == day)
+        val now = clock.now()
+        if (alarm.days.isEmpty()) require(alarm.rings == PhoneAlarms.firstRing(alarm.time, now)) else PhoneAlarms.requireLead(PhoneAlarms.nextRing(alarm, now), now)
         clock.create(alarm, skipUi)
         if (interrupt) return
         val after = inventory()
         check(after.size == before.size + 1 && after.count { it == alarm } == 1)
-        check(owned(creating, after).size == creating.operations.size)
+        check(present(creating, owned(creating, after)))
         creating.transition(alarm, AlarmState.CREATED)
     }
+
+    // Every operation whose card must be there is there; an authorization that the model has not used may have none yet.
+    private fun present(record: PhoneAlarmRecord, owned: Map<PhoneAlarm, PhoneAlarm>): Boolean =
+        record.operations.all { it.alarm in owned || (it.grant != null && it.state == AlarmState.CREATING) }
 
     fun inspectEditor(alarm: PhoneAlarm, inspect: () -> Unit) {
         val record = store.read()

@@ -233,6 +233,7 @@ data class OnlyAlarmAt(val hour: Int, val minute: Int) : Check {
  */
 data object AlarmIntent : Setup {
     override fun apply(scope: RunScope): SetupResult {
+        if (scope.device.kind != DeviceKind.EMULATOR) return SetupResult.Untestable("its check on the A71 reads the authorized operation that only Kestrel's task makes")
         val clock = scope.notes[ClockApp.NOTE] ?: throw SetupFailed("The clock app is not known: ClockFree did not run first.")
         val day = scope.values.day ?: throw SetupFailed("The run has no {date}: Tomorrow did not run first.")
         scope.restores.change("the test alarm set", "Clock > Alarms: delete the alarm at ${scope.values.time}.") {
@@ -504,14 +505,15 @@ internal object AlarmList {
  * `EXTRA_SKIP_UI`, so without Clock's screen, after [ClockFree], whose restore (`pm clear` of Google Clock) deletes them.
  * Each one rings every week on tomorrow's day (`EXTRA_DAYS`, from the run's `{date}`, which [Tomorrow] sets), so that
  * none rings during the run, whatever its time of day, and each one rings before tomorrow's meetings: a one-time alarm
- * whose time is still ahead today would ring today and say "Today" on its card (live-fix). It refuses before any command
- * on a phone ([NoOwnerAlarms]), without ClockFree's clock and without `{date}`. Each alarm is set once; a lost answer is
+ * whose time is still ahead today would ring today and say "Today" on its card (live-fix). On the emulator it refuses
+ * before any command without ClockFree's clock and without `{date}`; on the A71 (plan 9C) it sets them as test alarms of
+ * the run's reservation, and on any other phone it refuses ([NoOwnerAlarms]). Each alarm is set once; a lost answer is
  * read back with the rest from Clock's alarm list ([AlarmList]), which must hold every one of [times] as an alarm that
  * rings tomorrow.
  */
 data class TestAlarms(val times: List<LocalTime>) : Setup {
     override fun apply(scope: RunScope): SetupResult {
-        if (scope.device.kind != DeviceKind.EMULATOR) return SetupResult.Untestable(NoOwnerAlarms.WHY)
+        if (scope.device.kind != DeviceKind.EMULATOR) return phone(scope)
         val clock = scope.notes[ClockApp.NOTE]?.takeIf { ClockFree.BEFORE in scope.notes }
             ?: throw SetupFailed("The clock app is not known: ClockFree did not run first.")
         val tomorrow = scope.values.day ?: throw SetupFailed("The run has no {date}: Tomorrow did not run first.")
@@ -533,22 +535,57 @@ data class TestAlarms(val times: List<LocalTime>) : Setup {
         if (!times.all { left.remove(it) }) throw SetupFailed("A test alarm did not reach Clock's alarm list as one that rings tomorrow.")
         return SetupResult.Ready
     }
+
+    // On the A71 (plan 9C, Task 16): each alarm is a test alarm of the run's record ([ReservedAlarmTimes]), created and read
+    // back whole by PhoneAlarms, whose restore deletes it by the record.
+    private fun phone(scope: RunScope): SetupResult {
+        val clock = scope.phoneClock ?: return SetupResult.Untestable(NoOwnerAlarms.WHY)
+        val store = checkNotNull(scope.recovery)
+        val tomorrow = scope.values.day ?: throw SetupFailed("The run has no {date}: Tomorrow did not run first.")
+        EvaluationClockRun.check(scope)
+        val record = store.read()
+        if (!record.times.containsAll(times)) throw SetupFailed("The test alarms' times were not reserved.")
+        val run = PhoneAlarmRun(store, clock)
+        for (time in times) {
+            val alarm = PhoneAlarm(time, record.marker, setOf(tomorrow), on = true)
+            scope.restores.change("weekly test alarm", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") { run.create(alarm, true) }
+        }
+        return SetupResult.Ready
+    }
 }
 
 /**
  * Clock's alarm list ([AlarmList]) holds exactly [times], each as often as it is given, in any order (plan 9A, Task 1),
  * and each alarm at one of [tomorrow] rings tomorrow, on the run's `{date}` ([Tomorrow]), as its card says (live-fix): an
  * alarm that rings only today leaves tomorrow without it. It compares enabled alarms only; unknown disabled rows, a card
- * that does not say when it rings or an unreadable list fail the check.
+ * that does not say when it rings or an unreadable list fail the check. On the A71 it reads Samsung Clock whole through
+ * the run's PhoneAlarms (plan 9C, Task 16).
  */
 data class ClockAlarmsAt(val times: List<LocalTime>, val tomorrow: List<LocalTime> = emptyList()) : Check {
     override val wire: String get() = "clock-alarms-at"
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
+        if (scope.device.kind != DeviceKind.EMULATOR) return phone(scope)
         val rows = AlarmList.rows(scope) ?: return false
         if (rows.map { it.time }.sorted() != times.sorted()) return false
         if (tomorrow.isEmpty()) return true
         val day = scope.values.day ?: return false
         return rows.filter { it.time in tomorrow }.all { it.rings?.ringsTomorrow(day) == true }
+    }
+
+    // On the A71 (plan 9C, Task 16): a complete read whose cards without the run's marker are the owner's inventory as the
+    // record holds it, and whose marked cards are on, labelled with the marker alone, exactly at [times], and ring tomorrow
+    // at each of [tomorrow].
+    private fun phone(scope: RunScope): Boolean {
+        EvaluationClockRun.check(scope)
+        val clock = scope.phoneClock ?: return false
+        val record = checkNotNull(scope.recovery).read()
+        val after = clock.read() ?: return false
+        val now = clock.now()
+        val (marked, other) = after.partition { record.ownsLabel(it.label) }
+        if (PhoneAlarms.compare(record.inventory, other, java.time.LocalDateTime.parse(record.started), now) == null) return false
+        if (marked.any { it.label != record.marker || !it.on } || marked.map { it.time }.sorted() != times.sorted()) return false
+        val day = scope.values.date?.let(LocalDate::parse) ?: return false
+        return marked.filter { it.time in tomorrow }.all { PhoneAlarms.nextRing(it, now).toLocalDate() == day }
     }
 }

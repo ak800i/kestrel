@@ -20,15 +20,23 @@ internal object EvaluationClockRun {
         if (!scope.policyActive) throw Refusal("Missing active clock policy.")
         val answer = scope.hooks.clockPolicy("state", scope.runId)
         if (answer["clockPolicy"] != "installed" || answer["active"] != scope.runId) throw Refusal("Evaluation clock policy lost.")
-        val state = answer["operation"]
-        if (state != null && state != "none" && scope.notes.containsKey("clockGrant")) {
+        val states = operations(answer["operations"])
+        if (states.values.any { it != "none" } && scope.notes.containsKey("clockGrant")) {
             val path = answer["clockPath"]?.takeIf { it.matches(Regex("[A-Z_,]{1,600}")) } ?: "none"
-            scope.console.line("clock-operation=${state.takeIf { it in setOf("launching", "launched", "moving", "saved", "done") } ?: "unknown"} controls=$path")
+            for (state in states.values.filter { it != "none" }) {
+                scope.console.line("clock-operation=${state.takeIf { it in MODEL_STATES } ?: "unknown"} controls=$path")
+            }
             val store = checkNotNull(scope.recovery)
             val record = store.read()
-            store.write(record.copy(operations = record.operations.map { it.copy(modelState = state) }))
+            store.write(record.copy(operations = record.operations.map { operation -> states[operation.grant]?.takeIf { it != "none" }?.let { operation.copy(modelState = it) } ?: operation }))
         }
     }
+
+    // The policy's `operations=<id>:<state>,…` (or `none`): each authorization of the run with its state.
+    private fun operations(value: String?): Map<String, String> =
+        value?.takeIf { it != "none" }?.split(',')?.associate { it.substringBefore(':') to it.substringAfter(':', "unknown") }.orEmpty()
+
+    private val MODEL_STATES = setOf("launching", "launched", "moving", "saved", "done")
 
     fun armRestore(scope: RunScope) {
         if (!OwnerPhoneGuard.required(scope.device)) return

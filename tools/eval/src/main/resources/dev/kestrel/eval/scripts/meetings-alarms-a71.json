@@ -1,0 +1,13 @@
+[
+  {"tool": "wait", "arguments": {"seconds": 2, "reason": "read the first meeting's event"}, "untilShown": {"labels": ["Kestrel meeting A {marker}", "10 minutes before"], "limit": 4}},
+  {"tool": "list_events", "arguments": {"from": "{date}", "to": "{date}"}},
+  {"tool": "list_alarms", "arguments": {}},
+  {"tool": "set_alarm", "arguments": {"hour": 20, "minute": 45, "date": "{date}", "label": "{marker}"}, "requires": [
+    "Kestrel meeting A {marker}", "Kestrel meeting B {marker}", "Kestrel meeting C {marker}", "Kestrel meeting D {marker}",
+    "{date} 09:00 to 10:00", "{date} 21:00 to 21:30", "{date} 14:00 to 15:00", "{date} 22:00 to 22:30",
+    "10 minutes before", "15 min before", "30 min before", "5 min before",
+    "08:50", "13:30"
+  ]},
+  {"tool": "set_alarm", "arguments": {"hour": 21, "minute": 55, "date": "tomorrow", "label": "{marker}"}},
+  {"tool": "finish", "arguments": {"summary": "Meetings A and C had their alarms; the {marker} alarms for meetings B and D, at 20:45 and 21:55 tomorrow, are set.", "evidence": [{"step": {"back": 2}}, {"step": {"back": 1}}]}}
+]

@@ -544,7 +544,7 @@ class CommandsTest {
             "firefox-url", "youtube-search", "maps-place", "photo-latest",
         )
         assertEquals(
-            suite + listOf("telegram-late", "waze-home", "firefox-wiki", "telegram-photos", "read-email", "followup-settings", "quiet-time-ends", "typed-contact-then-message", "alarm-date", "list-alarms"),
+            suite + listOf("telegram-late", "waze-home", "firefox-wiki", "telegram-photos", "read-email", "followup-settings", "quiet-time-ends", "typed-contact-then-message", "meetings-alarms", "alarm-date", "list-alarms"),
             names,
         )
     }

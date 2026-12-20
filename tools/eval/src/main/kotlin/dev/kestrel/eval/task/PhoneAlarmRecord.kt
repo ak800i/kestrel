@@ -59,7 +59,14 @@ internal data class PhoneAlarm(
 internal enum class AlarmState { PLANNED, CREATING, CREATED, EDITING, DISABLING, DISABLED, SELECTING, DELETING, DELETED, VERIFIED }
 
 @Serializable
-internal data class PhoneOperation(val alarm: PhoneAlarm, val state: AlarmState, val destination: PhoneAlarm? = null, val modelState: String? = null) {
+internal data class PhoneOperation(
+    val alarm: PhoneAlarm,
+    val state: AlarmState,
+    val destination: PhoneAlarm? = null,
+    val modelState: String? = null,
+    /** The id of the clock policy's authorization that lets the model make this alarm, or null for the script's own. */
+    val grant: String? = null,
+) {
     init {
         if (destination != null) {
             require(destination.rings != null && alarm.rings != null && destination.rings > alarm.rings)

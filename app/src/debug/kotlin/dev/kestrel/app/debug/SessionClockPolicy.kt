@@ -98,7 +98,9 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
 
     suspend fun status(): String {
         val state = read() ?: return "clockPolicy=missing"
-        return "clockPolicy=installed active=${state.active ?: "none"} operation=${state.grants.lastOrNull()?.state?.lowercase() ?: "none"} " +
+        val grants = state.grants.filter { it.run == state.active }
+        val operations = grants.joinToString(",") { "${it.id}:${it.state?.lowercase() ?: "none"}" }.ifEmpty { "none" }
+        return "clockPolicy=installed active=${state.active ?: "none"} operations=$operations " +
             "clockPath=${controls.joinToString(",") { it.name }.ifEmpty { "none" }}"
     }
 

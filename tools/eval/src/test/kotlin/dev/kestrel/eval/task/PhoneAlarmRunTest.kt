@@ -71,7 +71,7 @@ class PhoneAlarmRunTest {
                 assertEquals(op.destination!!.rings.toString(), extras["date"])
                 assertTrue(op.alarm.time >= now.toLocalTime().plusHours(3))
             }
-            "clockPolicy=installed active=${if (extras["action"] == "revoke") "none" else scope.runId} operation=none"
+            "clockPolicy=installed active=${if (extras["action"] == "revoke") "none" else scope.runId} operations=none"
         }
         fixture.adb.on("^input keyevent KEYCODE_HOME$") { "" }
         try {
@@ -232,6 +232,28 @@ class PhoneAlarmRunTest {
         cards += alarm
         assertThrows(IllegalStateException::class.java) { session.recover() }
         assertTrue(states.isEmpty())
+    }
+
+    // Plan 9C, Task 16: meetings-alarms' weekly test alarms ring tomorrow, also at a time an hour ahead today, and they are
+    // created while an authorization that the model has not used yet is recorded, whose card is not there.
+    @Test fun aWeeklyAlarmOnTomorrowsDayIsCreatedBesideAnUnusedAuthorization() {
+        val tomorrow = now.toLocalDate().plusDays(1)
+        val near = now.toLocalTime().plusHours(1)
+        val reserved = PhoneAlarms.reserve(run, listOf(owner), 2, now, fixed = listOf(near), ring = { tomorrow.atTime(it) })
+        val granted = PhoneAlarm(reserved.times[1], reserved.marker, rings = now.toLocalDate(), on = true)
+        val weekly = PhoneAlarm(near, reserved.marker, setOf(tomorrow.dayOfWeek), on = true)
+        try {
+            store.create(reserved.copy(operations = listOf(PhoneOperation(granted, AlarmState.CREATING, granted.copy(rings = tomorrow), grant = "g1"))))
+            session.create(weekly, true)
+            assertEquals(listOf(owner, weekly), cards)
+            assertEquals(listOf(AlarmState.CREATING, AlarmState.CREATED), store.read().operations.map { it.state })
+            selected = listOf(weekly)
+            session.recover()
+            assertEquals(listOf(owner), cards)
+            assertTrue(Files.notExists(path))
+        } finally {
+            Files.deleteIfExists(path)
+        }
     }
 
     private fun withRecord(test: () -> Unit) {

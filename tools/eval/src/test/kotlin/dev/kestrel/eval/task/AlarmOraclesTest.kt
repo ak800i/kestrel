@@ -21,7 +21,7 @@ class AlarmOraclesTest {
 
     @Test fun onlyA71ClockTasksHaveDryScripts() {
         assertEquals(listOf("alarm"), Catalogue.suite(DeviceKind.A71, false).map { it.name })
-        assertEquals(listOf("alarm-date", "list-alarms"), Catalogue.multiTurn(DeviceKind.A71, false).map { it.name })
+        assertEquals(listOf("meetings-alarms", "alarm-date", "list-alarms"), Catalogue.multiTurn(DeviceKind.A71, false).map { it.name })
     }
 
     @Test fun eachDevicesDryScriptsParseWithoutBlindWaits() {

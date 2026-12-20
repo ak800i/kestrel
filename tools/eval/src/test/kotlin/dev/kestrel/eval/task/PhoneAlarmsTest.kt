@@ -74,6 +74,20 @@ class PhoneAlarmsTest {
         }
     }
 
+    // Plan 9C, Task 16: a weekly test alarm on tomorrow's day first rings tomorrow, so a time an hour ahead today is far.
+    @Test fun aWeeklyAlarmRingsOnItsNextDayAndOnlyThatRingCountsForTheLeadTime() {
+        val soon = LocalTime.of(10, 0)
+        val tomorrow = setOf(today.plusDays(1).dayOfWeek)
+        assertEquals(today.plusDays(1).atTime(soon), PhoneAlarms.nextRing(PhoneAlarm(soon, "K123abcd", tomorrow, on = true), now))
+        assertEquals(today.plusDays(7).atTime(8, 0), PhoneAlarms.nextRing(PhoneAlarm(LocalTime.of(8, 0), "K123abcd", setOf(today.dayOfWeek), on = true), now))
+        assertEquals(today.plusDays(2).atTime(soon), PhoneAlarms.nextRing(first.copy(rings = today.plusDays(2)), now))
+        val ring = { time: LocalTime -> today.plusDays(1).atTime(time) }
+        assertEquals(listOf(soon), PhoneAlarms.reserve("run", listOf(second), 1, now, fixed = listOf(soon), ring = ring).times)
+        assertThrows(IllegalArgumentException::class.java) {
+            PhoneAlarms.reserve("run", listOf(second), 1, today.atTime(22, 0), fixed = listOf(LocalTime.of(0, 30)), ring = ring)
+        }
+    }
+
     @Test fun noUnmarkedOrUnreservedOperationCanBeRecorded() {
         val record = PhoneAlarms.reserve("run", inventory, 1, now)
         val planned = first.copy(time = record.times.single(), label = record.marker)

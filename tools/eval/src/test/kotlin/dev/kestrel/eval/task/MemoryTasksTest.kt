@@ -115,11 +115,11 @@ class MemoryTasksTest {
     }
 
     @Test
-    fun meetingsAlarmsIsAMultiTurnTaskOfTheTestAvdsWhoseAlarmsAreTwoOfTheFourRemindersAndALongList() {
+    fun meetingsAlarmsIsAMultiTurnTaskOfTheTestAvdsAndTheA71WhoseAlarmsAreTwoOfTheFourRemindersAndALongList() {
         assertEquals(task, Catalogue.find("meetings-alarms"))
         assertEquals(TaskKind.CONVERSATION, task.kind)
-        assertEquals(setOf(DeviceKind.EMULATOR), task.devices)
-        assertTrue(listOf(true, false).all { live -> task in Catalogue.multiTurn(DeviceKind.EMULATOR, live) && task !in Catalogue.multiTurn(DeviceKind.A71, live) })
+        assertEquals(setOf(DeviceKind.EMULATOR, DeviceKind.A71), task.devices)
+        assertTrue(listOf(true, false).all { live -> task in Catalogue.multiTurn(DeviceKind.EMULATOR, live) && task in Catalogue.multiTurn(DeviceKind.A71, live) })
         assertEquals(Answers.NONE, task.answers)
         assertEquals(VerdictRule.Finished, task.verdict)
 

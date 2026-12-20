@@ -232,7 +232,7 @@ class Runner(
         // not even a read of its conversation; the run's conversation is the setup's next step, and the scripted model of a
         // run without a model its last, whose failure fails the run as any step's does.
         val scripted = if (options.live) null else ScriptedModelSetup(scripts, task.name, dry!!.first, dry.restarts)
-        val setup = task.setup + if (scripted != null) task.dryRun?.setup.orEmpty() else emptyList()
+        val setup = task.setupFor(device.kind) + if (scripted != null) task.dryRun?.setup.orEmpty() else emptyList()
         for (step in setup + NewConversation(conversations) + listOfNotNull(scripted)) {
             val result = try {
                 step.apply(scope)

@@ -15,10 +15,21 @@ internal object PhoneAlarms {
         require(time.second == 0 && time.nano == 0)
         val today = now.toLocalDate().atTime(time)
         val next = if (today < now) today.plusDays(1) else today
-        require(next >= now.plusHours(3)) { "The next ring is less than three hours away." }
+        requireLead(next, now)
         return next.toLocalDate()
     }
 
+    /** When [alarm] rings next: a one-time alarm on its day, a weekly one on the first of its days whose time is still ahead. */
+    fun nextRing(alarm: PhoneAlarm, now: LocalDateTime): LocalDateTime =
+        alarm.rings?.atTime(alarm.time) ?: (0L..7L).map { now.toLocalDate().plusDays(it).atTime(alarm.time) }.first { it.dayOfWeek in alarm.days && it > now }
+
+    /** A test alarm rings at least three hours after [now] (decision 8). */
+    fun requireLead(ring: LocalDateTime, now: LocalDateTime) = require(ring >= now.plusHours(3)) { "The next ring is less than three hours away." }
+
+    /**
+     * Reserves a marker and [count] times against [inventory]: [fixed] first, each of which must be free and ring by [ring]
+     * at least three hours after [now], then free times of one-time alarms.
+     */
     fun reserve(
         run: String,
         inventory: List<PhoneAlarm>,
@@ -26,22 +37,23 @@ internal object PhoneAlarms {
         now: LocalDateTime,
         fixed: List<LocalTime> = emptyList(),
         marker: () -> String = ::marker,
+        ring: (LocalTime) -> LocalDateTime = { firstRing(it, now).atTime(it) },
     ): PhoneAlarmRecord {
         require(count in 1..(LIMIT - inventory.size))
         require(fixed.size <= count && fixed.distinct().size == fixed.size)
         val occupied = inventory.mapTo(mutableSetOf()) { it.time }
         for (time in fixed) {
-            require(time !in occupied)
-            firstRing(time, now)
+            require(time !in occupied && time.second == 0 && time.nano == 0)
+            requireLead(ring(time), now)
         }
         val prefix = generateSequence(marker).take(100).firstOrNull { candidate -> inventory.none { candidate in it.label } }
             ?: error("No unique alarm marker.")
         val start = now.plusHours(4).toLocalTime().withSecond(0).withNano(0)
         val free = (0L until 24 * 60).asSequence().map { start.plusMinutes(it) }
             .filter { it !in occupied && it !in fixed }.take(count - fixed.size).toList()
+        free.forEach { firstRing(it, now) }
         val times = fixed + free
         check(times.size == count)
-        times.forEach { firstRing(it, now) }
         return PhoneAlarmRecord(run, inventory, prefix, times, emptyList(), now.toString())
     }
 

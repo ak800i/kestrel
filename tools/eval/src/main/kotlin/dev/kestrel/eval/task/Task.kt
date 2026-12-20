@@ -247,10 +247,15 @@ data class Task(
      */
     val ownerData: Boolean = true,
     val phoneTurns: List<Turn>? = null,
+    /** The setup on the A71, the owner's phone, in place of [setup] (plan 9C), as [phoneTurns] for the turns. */
+    val phoneSetup: List<Setup>? = null,
 ) {
     init {
         Turns.problem(turns)?.let { throw IllegalArgumentException("Task $name: $it.") }
     }
+
+    /** The setup that a run or a rehearsal on [device] applies: [phoneSetup] on the A71 when the task has one, else [setup]. */
+    fun setupFor(device: DeviceKind): List<Setup> = if (device == DeviceKind.A71) phoneSetup ?: setup else setup
 
     /**
      * Why the task does not run on [device], or null when it does: a task that needs the owner's data never runs on a clean

@@ -111,13 +111,19 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
         Runner(
             device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, { preflight.waitListening(); evaluation.waitSilent() }, conversations,
             evaluation::renew, accessibility, ErrorEvidence(device, results, environment.clock), gate = gate, fixture = evaluation.fixture, observeRequests = evaluation::observeRequests,
-            configure = { scope ->
-                if (OwnerPhoneGuard.required(device)) {
-                    scope.phoneClock = SamsungPhoneClock(this, environment)
-                    scope.recovery = PhoneAlarmStore(environment.root, scope.runId)
-                }
-            },
+            configure = ::configure,
         )
+
+    /**
+     * A run's or a rehearsal's scope on the A71, the owner's phone (plan 9C): Samsung Clock's reader and the run's private
+     * recovery record of its test alarms; nothing on a test AVD.
+     */
+    fun configure(scope: dev.kestrel.eval.task.RunScope) {
+        if (OwnerPhoneGuard.required(device)) {
+            scope.phoneClock = SamsungPhoneClock(this, environment)
+            scope.recovery = PhoneAlarmStore(environment.root, scope.runId)
+        }
+    }
 
     /**
      * Runs [body], then the restores, then the check of the owner's data on the A71 ([OwnerPhoneGuard]) or kestrel-api37

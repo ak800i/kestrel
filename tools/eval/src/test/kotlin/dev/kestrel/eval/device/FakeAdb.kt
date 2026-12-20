@@ -397,7 +397,7 @@ class FakeAdb(
                 "start" -> clockRun = extras["run"]
                 "revoke" -> clockRun = null
             }
-            "clockPolicy=installed active=${clockRun ?: "none"} operation=none"
+            "clockPolicy=installed active=${clockRun ?: "none"} operations=none"
         }
         "list" -> "sessions=0 ids=none"
         "open" -> "session=$EVALUATION_SESSION fixture=${extras["fixture"]} approved=${if (extras["fixture"] == "none") 0 else fixtureFiles}" +

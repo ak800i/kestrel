@@ -1,0 +1,286 @@
+package dev.kestrel.eval.task
+
+import dev.kestrel.eval.config.LocalConfig
+import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.EvaluationClockRun
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+
+/** meetings-alarms on the A71 (plan 9C, Task 16): the owner's secondary calendar, Samsung Clock's test alarms and two grants. */
+class PhoneMeetingsTest {
+    private val task = MemoryTasks.MEETINGS_ALARMS
+    private val address = "pera.test@example.com"
+    private val zone = ZoneId.of("Europe/Belgrade")
+    private val today = LocalDate.of(2026, 11, 23)
+    private val tomorrow = today.plusDays(1)
+    private val root = Path.of("").toAbsolutePath().parent.parent
+
+    private val owner = PhoneAlarm(LocalTime.of(6, 15), "synthetic-private", setOf(DayOfWeek.MONDAY), on = true)
+    private val run = FakeRun(DeviceKind.A71, config = LocalConfig.of(mapOf("gmailAddress" to address)))
+    private val scope = run.sessionScope()
+    private val phone = Phone(today.atTime(12, 0), mutableListOf(owner))
+    private val calendar = OwnerCalendar()
+    private val grants = mutableListOf<Map<String, String>>()
+    private var active: String? = null
+    private var hasCalendar = true
+
+    private inner class Phone(var now: LocalDateTime, val cards: MutableList<PhoneAlarm>) : PhoneAlarmUi {
+        private var selection = emptyList<PhoneAlarm>()
+        override fun now() = now
+        override fun read() = cards.toList()
+        override fun inFront() = true
+        override fun create(alarm: PhoneAlarm, skipUi: Boolean) {
+            cards += alarm
+        }
+        override fun disable(alarm: PhoneAlarm) = error("No switch-off in meetings-alarms.")
+        override fun select(alarm: PhoneAlarm) {
+            selection = listOf(alarm)
+        }
+        override fun selected() = selection
+        override fun delete() {
+            cards.remove(selection.single())
+            selection = emptyList()
+        }
+    }
+
+    private inner class OwnerCalendar {
+        inner class Event(val id: Long, val calendar: Long, val title: String, val start: Long, var deleted: Boolean = false)
+
+        val events = mutableListOf<Event>()
+        val reminders = mutableListOf<Pair<Long, Int>>()
+        val ownerTitles = listOf("synthetic-owner-1", "synthetic-owner-2")
+
+        fun at(date: LocalDate, hour: Int) = date.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+
+        init {
+            events += Event(1, 1, ownerTitles[0], at(tomorrow, 8))
+            events += Event(2, 1, ownerTitles[1], at(tomorrow, 18))
+            events += Event(3, 1, "synthetic-owner-3", at(today.plusDays(3), 9))
+            val adb = run.adb
+            adb.props["persist.sys.timezone"] = zone.id
+            adb.on("^date \\+%s$") { "${phone.now.atZone(zone).toEpochSecond()}" }
+            adb.on("^content query --uri content://com\\.android\\.calendar/calendars ") {
+                if (hasCalendar) "Row: 0 _id=1, account_name=$address, ownerAccount=$address" else "No result found."
+            }
+            adb.on("^content insert --uri content://com\\.android\\.calendar/events --bind calendar_id:l:(\\d+) --bind title:s:(.+) --bind dtstart:l:(\\d+) --bind dtend") {
+                events += Event(events.maxOf { event -> event.id } + 1, it.groupValues[1].toLong(), FakeProviders.unshell(it.groupValues[2]), it.groupValues[3].toLong())
+                ""
+            }
+            adb.on("^content query --uri content://com\\.android\\.calendar/events --projection (_id|_id:title) --where (.+)$") { match ->
+                val terms = FakeProviders.unshell(match.groupValues[2]).split(" AND ")
+                val found = events.filter { event -> terms.all { holds(event, it) } }
+                FakeProviders.rows(found.map { if (match.groupValues[1] == "_id") mapOf("_id" to "${it.id}") else mapOf("_id" to "${it.id}", "title" to it.title) })
+            }
+            adb.on("^content delete --uri content://com\\.android\\.calendar/events --where '_id=(\\d+)'$") { match ->
+                events.filter { it.id == match.groupValues[1].toLong() }.forEach { it.deleted = true }
+                reminders.removeIf { it.first == match.groupValues[1].toLong() }
+                ""
+            }
+            adb.on("^content insert --uri content://com\\.android\\.calendar/reminders --bind event_id:l:(\\d+) --bind minutes:i:(\\d+) --bind method:i:1$") {
+                reminders += it.groupValues[1].toLong() to it.groupValues[2].toInt()
+                ""
+            }
+            adb.on("^content query --uri content://com\\.android\\.calendar/reminders --projection event_id:minutes --where 'event_id IN \\(([\\d,]+)\\)'$") { match ->
+                val asked = match.groupValues[1].split(',').map { it.toLong() }.toSet()
+                FakeProviders.rows(reminders.filter { it.first in asked }.map { mapOf("event_id" to "${it.first}", "minutes" to "${it.second}") })
+            }
+            adb.on("^input keyevent KEYCODE_HOME$") { "" }
+        }
+
+        fun marked(): List<Event> = events.filter { !it.deleted && scope.values.marker in it.title }
+
+        private fun holds(event: Event, term: String): Boolean {
+            val (name, operator, value) = TERM.matchEntire(term)?.destructured ?: throw IllegalArgumentException("The fake calendar cannot read '$term'.")
+            return when (name) {
+                "calendar_id" -> event.calendar == value.toLong()
+                "deleted" -> (if (event.deleted) "1" else "0") == value
+                "dtstart" -> if (operator == ">=") event.start >= value.toLong() else event.start < value.toLong()
+                "title" -> (value.trim('%') in event.title) == (operator.trim() == "LIKE")
+                else -> false
+            }
+        }
+    }
+
+    init {
+        run.adb.hook("CUSTOMIZATION_EVAL") { extras ->
+            when (extras["action"]) {
+                "start" -> active = extras["run"]
+                "revoke" -> {
+                    active = null
+                    grants.clear()
+                }
+                "grant" -> grants += extras
+            }
+            val operations = grants.joinToString(",") { "${it["id"]}:none" }.ifEmpty { "none" }
+            "clockPolicy=installed active=${active ?: "none"} operations=$operations"
+        }
+        scope.phoneClock = phone
+        scope.recovery = PhoneAlarmStore(root, scope.runId)
+        EvaluationClockRun.start(scope)
+    }
+
+    @After
+    fun noRecordIsLeft() {
+        val record = root.resolve("eval/local/recovery/${scope.runId}.json")
+        val left = Files.exists(record)
+        Files.deleteIfExists(record)
+        assertFalse("The run's recovery record was left.", left)
+    }
+
+    // The A71's own steps; HomeScreen and the kept permission come first, as on the emulator.
+    private fun phoneSteps(): List<Setup> {
+        val steps = task.setupFor(DeviceKind.A71)
+        assertEquals(listOf(HomeScreen, KeptPermissions(listOf(dev.kestrel.eval.run.EvalAccess.READ_CALENDAR))), steps.take(2))
+        return steps.drop(2)
+    }
+
+    private fun setUp(): List<SetupResult> = phoneSteps().map { step -> step.apply(scope).also { if (it != SetupResult.Ready) return listOf(it) } }
+
+    private val missing = listOf(LocalTime.of(20, 45), LocalTime.of(21, 55))
+    private val all get() = (task.check.single() as ClockAlarmsAt).times
+
+    @Test
+    fun theA71SetupRefusesBeforeAnyChangeWithoutTheSecondaryCalendarWithAnOwnerAlarmAtATaskTimeOrANearRing() {
+        val refusals = listOf(
+            { hasCalendar = false },
+            { phone.cards += owner.copy(time = LocalTime.of(13, 30)) },
+            { phone.now = today.atTime(18, 0) },
+        )
+        for ((index, refuse) in refusals.withIndex()) {
+            val before = phone.cards.toList()
+            refuse()
+            val inventory = phone.cards.toList()
+            val result = setUp().last()
+            assertTrue("$index: $result", result is SetupResult.Untestable)
+            assertTrue(run.restores.runAll().isEmpty())
+            assertEquals(inventory, phone.cards)
+            assertTrue(calendar.marked().isEmpty() && calendar.reminders.isEmpty() && grants.isEmpty())
+            assertTrue(run.adb.commands.none { it.startsWith("content insert") })
+            assertTrue(Files.notExists(root.resolve("eval/local/recovery/${scope.runId}.json")))
+            phone.cards.clear()
+            phone.cards += before
+            phone.now = today.atTime(12, 0)
+            hasCalendar = true
+            EvaluationClockRun.start(scope)
+        }
+    }
+
+    @Test
+    fun theA71SetupMakesTheMarkedEventsTheFourteenWeeklyAlarmsAndTwoExactGrantsAndItsRestoreRemovesThemByIdAndRecord() {
+        assertTrue(setUp().all { it == SetupResult.Ready })
+        val marker = scope.values.marker
+        assertTrue(Regex("K[0-9a-f]{7}").matches(marker))
+        assertEquals(24, calendar.marked().size)
+        assertEquals(listOf(10, 15, 30, 5), calendar.reminders.map { it.second })
+        val tested = phone.cards - owner
+        assertEquals(14, tested.size)
+        assertTrue(tested.all { it.label == marker && it.days == setOf(tomorrow.dayOfWeek) && it.on })
+        assertEquals(all - missing.toSet(), tested.map { it.time })
+        assertEquals(missing.map { "$it" }, grants.map { it["time"] })
+        assertTrue(grants.all { it["label"] == marker && it["first"] == "$today" && it["date"] == "$tomorrow" })
+        assertEquals(grants.map { it["id"] }, scope.recovery!!.read().operations.mapNotNull { it.grant })
+        assertTrue(run.console.lines.contains("owner-events=2"))
+        assertTrue(run.console.lines.none { "synthetic" in it })
+
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(owner), phone.cards)
+        assertTrue(calendar.marked().isEmpty())
+        assertEquals(calendar.ownerTitles + "synthetic-owner-3", calendar.events.filter { !it.deleted }.map { it.title })
+        assertEquals(null, active)
+    }
+
+    @Test
+    fun theRehearsalsInventoryIsSixteenMarkedCardsThatAllRingTomorrow() {
+        assertTrue(setUp().all { it == SetupResult.Ready })
+        assertFalse(task.check.single().passes(scope, HookAnswer.EMPTY))
+        val views = fixtureViews()
+        for (step in (task.rehearsal as Rehearsal.Steps).steps) assertEquals("$step", SetupResult.Ready, step.apply(scope))
+        assertEquals(calendar.reminders.map { it.first }, views)
+        val marked = phone.cards - owner
+        assertEquals(16, marked.size)
+        assertEquals(all.sorted(), marked.map { it.time }.sorted())
+        assertTrue(marked.all { PhoneAlarms.nextRing(it, phone.now).toLocalDate() == tomorrow })
+        assertTrue(task.check.single().passes(scope, HookAnswer.EMPTY))
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(owner), phone.cards)
+    }
+
+    @Test
+    fun theA71CheckWantsBothMissingAlarmsOnTomorrowAndTheOwnersAlarmsAsTheyWere() {
+        assertTrue(setUp().all { it == SetupResult.Ready })
+        val marker = scope.values.marker
+        val made = missing.map { PhoneAlarm(it, marker, rings = tomorrow, on = true) }
+        phone.cards += made
+        assertTrue(task.check.single().passes(scope, HookAnswer.EMPTY))
+        val changes = listOf<() -> Unit>(
+            { phone.cards[phone.cards.indexOf(made[0])] = made[0].copy(rings = today) },
+            { phone.cards[0] = owner.copy(on = false) },
+            { phone.cards += PhoneAlarm(LocalTime.of(23, 0), marker, rings = tomorrow, on = true) },
+            { phone.cards[phone.cards.indexOf(made[1])] = made[1].copy(label = "$marker!") },
+            { phone.cards.remove(made[1]) },
+        )
+        for (change in changes) {
+            val kept = phone.cards.toList()
+            change()
+            assertFalse(task.check.single().passes(scope, HookAnswer.EMPTY))
+            phone.cards.clear()
+            phone.cards += kept
+        }
+
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(owner), phone.cards)
+    }
+
+    @Test
+    fun theA71WordsNameTheMarkerAndTheEmulatorsWordsAndSetupStayAsTheyWere() {
+        val values = RunValues("K1234abc", date = "$tomorrow")
+        val words = (task.phoneTurns!!.single() as Turn.Say).words.fill(values)
+        assertEquals(
+            "For each Kestrel meeting tomorrow whose title holds K1234abc, there should be a Clock alarm at the time of its reminder, labelled K1234abc. " +
+                "Create the alarms that are missing.",
+            words,
+        )
+        assertTrue((task.turns.single() as Turn.Say).words.fill(values).startsWith("for each Kestrel meeting tomorrow in the calendar Kestrel work K1234abc, "))
+        assertEquals(task.setup, task.setupFor(DeviceKind.EMULATOR))
+        assertTrue(task.setup.none { it is ReservedAlarmTimes || it is OwnerCalendarEvents || it is AlarmGrants })
+        assertTrue(task in Catalogue.multiTurn(DeviceKind.A71, live = true) && task in Catalogue.multiTurn(DeviceKind.A71, live = false))
+    }
+
+    // The calendar's public event view and Kestrel's view of it, as Samsung Calendar shows the run's events.
+    private fun fixtureViews(): List<Long> {
+        val handler = "com.samsung.android.calendar"
+        val viewed = mutableListOf<Long>()
+        var shown: OwnerCalendar.Event? = null
+        run.adb.on("^cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.APP_CALENDAR$") { "$handler/.Main" }
+        run.adb.on("^dumpsys package $handler$") { "" }
+        run.adb.on("^am start -W -a android.intent.action.VIEW -d content://com.android.calendar/events/(\\d+) .*") {
+            val id = it.groupValues[1].toLong()
+            shown = calendar.events.single { row -> row.id == id }
+            viewed += id
+            "Status: ok"
+        }
+        run.adb.on("^dumpsys activity activities$") { "topResumedActivity=ActivityRecord{abc u0 ${if (shown != null) handler else "com.sec.android.app.launcher"}/.Main t1}" }
+        run.adb.hook("SCREEN_HAS") { args ->
+            val event = shown
+            val minutes = calendar.reminders.singleOrNull { it.first == event?.id }?.second
+            val found = args["contains"]?.let { it == event?.title || it == "$minutes minutes before" } ?: false
+            "app=$handler count=${if (found && args["package"] == handler) 1 else 0}"
+        }
+        return viewed
+    }
+
+    private companion object {
+        val TERM = Regex("(calendar_id|deleted|dtstart|title)(=|>=|<| LIKE | NOT LIKE )'?([^']*)'?")
+    }
+}

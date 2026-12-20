@@ -10,9 +10,9 @@ import java.time.LocalTime
  * reminders come from `list_events`, a meeting's reminder from its event screen and the alarms from Clock's alarm list,
  * which is longer than one screen. The dry run starts on the first meeting's event screen ([ShowFixtureEvent]), the one
  * start that every calendar app opens the same way, and its script requires all of those facts in the request that sets the
- * first missing alarm, so that it fails exactly when the history has dropped one. The fixture is the evaluation's own: two
- * calendars of its own account ([FixtureCalendars]) and fourteen alarms labelled with the run's marker ([TestAlarms]), all
- * removed after the run.
+ * first missing alarm, so that it fails exactly when the history has dropped one. On the test AVDs the fixture is the
+ * evaluation's own: two calendars of its own account ([FixtureCalendars]) and fourteen alarms labelled with the run's
+ * marker ([TestAlarms]), all removed after the run; on the A71 the same events and alarms, marked, as [MEETINGS_ALARMS] says.
  */
 object MemoryTasks {
     // Four meetings whose reminders differ, so that each alarm time needs its meeting's own reminder. The two whose alarms
@@ -48,8 +48,11 @@ object MemoryTasks {
     )
 
     /**
-     * One spoken command on the test AVDs, whose `set_alarm` runs without a question, as the suite's `alarm`. Clock's
-     * alarms are untestable on a phone ([NoOwnerAlarms]); live, it runs on kestrel-api37 only, as every live run does.
+     * One spoken command, whose `set_alarm` runs without a question, as the suite's `alarm`. On the test AVDs the meetings
+     * are in the evaluation's own calendars and Google Clock is cleared ([ClockFree]); on the A71 (plan 9C, Task 16;
+     * decision 10) the meetings are events of the owner's secondary Google calendar titled with the run's marker, the
+     * fourteen alarms are test alarms at times reserved against Samsung Clock's whole inventory ([ReservedAlarmTimes]),
+     * and the clock policy allows exactly the two missing alarms ([AlarmGrants]).
      */
     val MEETINGS_ALARMS = Task(
         name = "meetings-alarms",
@@ -58,16 +61,24 @@ object MemoryTasks {
             "for each Kestrel meeting tomorrow in the calendar Kestrel work {marker}, there should be a Clock alarm at the time of the meeting's reminder. " +
                 "Create the alarms that are missing.",
         ),
-        devices = setOf(DeviceKind.EMULATOR),
+        phoneTurns = Turns.one(
+            "For each Kestrel meeting tomorrow whose title holds {marker}, there should be a Clock alarm at the time of its reminder, labelled {marker}. " +
+                "Create the alarms that are missing.",
+        ),
+        devices = setOf(DeviceKind.EMULATOR, DeviceKind.A71),
         answers = Answers.NONE,
         verdict = VerdictRule.Finished,
         setup = listOf(
             ClockFree, HomeScreen, KeptPermissions(listOf(EvalAccess.READ_CALENDAR)), Tomorrow, FixtureCalendars(listOf(WORK, HOME)),
             TestAlarms(SET + OTHER),
         ),
+        phoneSetup = listOf(
+            HomeScreen, KeptPermissions(listOf(EvalAccess.READ_CALENDAR)), Tomorrow, ReservedAlarmTimes(weekly = SET + OTHER, oneTime = MISSING),
+            OwnerCalendarEvents(listOf(WORK, HOME)), TestAlarms(SET + OTHER), AlarmGrants(MISSING),
+        ),
         // The alarms at the four reminder times must ring tomorrow: one set once while its time is still ahead today rings today.
         check = listOf(ClockAlarmsAt(SET + OTHER + MISSING, tomorrow = SET + MISSING)),
-        dryRun = DryRun("meetings-alarms.json", setup = listOf(ShowFixtureEvent(WORK.events.first()))),
+        dryRun = DryRun("meetings-alarms.json", setup = listOf(ShowFixtureEvent(WORK.events.first())), phoneScript = "meetings-alarms-a71.json"),
         rehearsal = Rehearsal.Steps(listOf(ReadFixtureReminders(WORK), TestAlarms(MISSING))),
         ownerData = false,
     )

@@ -22,7 +22,7 @@ class EvaluationClockRunTest {
             calls += action
             if (action == "start") active = extras["run"]
             if (action == "revoke") active = null
-            "clockPolicy=${if (installed) "installed" else "missing"} active=${active ?: "none"} operation=none"
+            "clockPolicy=${if (installed) "installed" else "missing"} active=${active ?: "none"} operations=none"
         }
     }
 
@@ -49,6 +49,34 @@ class EvaluationClockRunTest {
         scope.restores.runDownTo(0)
         assertTrue(calls.contains("revoke"))
         assertTrue(calls.indexOf("revoke") < calls.indexOf("comparison"))
+    }
+
+    @Test fun eachRecordedOperationTakesTheStateOfItsOwnGrant() {
+        val root = java.nio.file.Path.of("").toAbsolutePath().parent.parent
+        val now = java.time.LocalDateTime.of(2031, 2, 3, 9, 0)
+        val store = dev.kestrel.eval.task.PhoneAlarmStore(root, scope.runId)
+        val reserved = dev.kestrel.eval.task.PhoneAlarms.reserve(scope.runId, emptyList(), 2, now)
+        fun alarm(index: Int) = dev.kestrel.eval.task.PhoneAlarm(reserved.times[index], reserved.marker, rings = now.toLocalDate(), on = true)
+        val operations = listOf(0, 1).map { dev.kestrel.eval.task.PhoneOperation(alarm(it), dev.kestrel.eval.task.AlarmState.CREATING, grant = "g$it") }
+        var answer = "operations=g0:launched,g1:done"
+        phone.adb.hook("CUSTOMIZATION_EVAL") { "clockPolicy=installed active=${scope.runId} $answer" }
+        scope.recovery = store
+        scope.policyActive = true
+        scope.notes["clockGrant"] = scope.runId
+        try {
+            store.create(reserved.copy(operations = operations))
+            EvaluationClockRun.check(scope)
+            assertEquals(listOf("launched", "done"), store.read().operations.map { it.modelState })
+            answer = "operations=g1:saved"
+            EvaluationClockRun.check(scope)
+            assertEquals(listOf("launched", "saved"), store.read().operations.map { it.modelState })
+            assertEquals(
+                listOf("launched", "done", "saved").map { "clock-operation=$it controls=none" },
+                phone.console.lines.filter { it.startsWith("clock-operation=") },
+            )
+        } finally {
+            java.nio.file.Files.deleteIfExists(root.resolve("eval/local/recovery/${scope.runId}.json"))
+        }
     }
 
     @Test fun ownerHooksAreNotASessionAndAvdsRemainUnrestricted() {

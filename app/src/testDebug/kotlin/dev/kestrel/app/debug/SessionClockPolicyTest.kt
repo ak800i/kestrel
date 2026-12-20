@@ -42,6 +42,20 @@ class SessionClockPolicyTest {
         assertNull(policy.authorize(alarm, now))
     }
 
+    @Test fun theStateNamesEachGrantOfTheRunByItsId() = runTest {
+        policy.install()
+        policy.start("one")
+        assertTrue(policy.status(), policy.status().startsWith("clockPolicy=installed active=one operations=none "))
+        val later = alarm.copy(time = LocalTime.of(13, 0))
+        policy.grant("one", "first", alarm)
+        policy.grant("one", "second", later)
+        assertEquals("first", policy.authorize(alarm, now))
+        assertTrue(policy.status(), " operations=first:launching,second:none " in policy.status())
+        assertEquals("second", policy.authorize(later, now))
+        assertTrue(policy.advance("second", OperationState.LAUNCHED))
+        assertTrue(policy.status(), " operations=first:launching,second:launched " in policy.status())
+    }
+
     @Test fun aRestartRetainsLaunchAndSaveAndRevocationRemovesAccess() = runTest {
         policy.install()
         policy.start("one")

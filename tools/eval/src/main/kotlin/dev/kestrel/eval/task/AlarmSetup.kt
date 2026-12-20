@@ -49,7 +49,7 @@ internal class AlarmSetup(private val daysAhead: Int) : Setup {
             val dated = alarm.copy(rings = now.toLocalDate().plusDays(daysAhead.toLong()), specificDate = daysAhead > 1)
             check(dated.rings!! > first)
             scope.expectedAlarms = listOf(dated)
-            val op = PhoneOperation(alarm, AlarmState.CREATING, dated)
+            val op = PhoneOperation(alarm, AlarmState.CREATING, dated, grant = scope.runId)
             scope.restores.change("alarm authorization", "Recover the A71 alarm run ${scope.runId}.") {
                 store.write(record.copy(operations = listOf(op)))
                 scope.notes["clockGrant"] = scope.runId
