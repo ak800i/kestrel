@@ -17,15 +17,21 @@ class PhoneAlarmPageTest {
     private val fixtures = Path.of("../../core/agent/src/test/resources/dev/kestrel/agent/clock/samsung")
     private val list = Files.readString(fixtures.resolve("show-alarms-top.xml"))
     private val placeholder = """<node resource-id="$app:id/alarm_list_cardView" />"""
-    private fun node(id: String, extra: String = "", children: String = "") =
-        """<node package="$app" resource-id="$app:id/$id" bounds="[50,1100][850,1300]" $extra>$children</node>"""
+    private fun node(id: String, extra: String = "", children: String = "", bounds: String = "[50,1100][850,1300]") =
+        """<node package="$app" resource-id="$app:id/$id" bounds="$bounds" $extra>$children</node>"""
 
-    private fun screen(repeat: String, name: String = "K123abcd", time: String = "14:25"): String {
-        val text = node("alarm_item_time", """text="$time"""") +
-            node("alarm_name", """text="$name"""") + node("alarm_onoff_switch", """checkable="true" checked="true"""")
-        val item = node("alarm_list_item", """content-desc="$time, $repeat, $name, On, Double tap to edit." """, text)
-        return list.replace(placeholder, node("alarm_list_cardView", children = item))
+    private fun card(repeat: String, name: String = "K123abcd", time: String = "14:25", bounds: String = "[50,1100][850,1300]"): String {
+        val text = node("alarm_item_time", """text="$time"""", bounds = bounds) +
+            node("alarm_name", """text="$name"""", bounds = bounds) + node("alarm_onoff_switch", """checkable="true" checked="true"""", bounds = bounds)
+        val item = node("alarm_list_item", """content-desc="$time, $repeat, $name, On, Double tap to edit." """, text, bounds)
+        return node("alarm_list_cardView", children = item, bounds = bounds)
     }
+
+    // [after] are rows of the list after the card's own row.
+    private fun screen(repeat: String, name: String = "K123abcd", time: String = "14:25", after: String = ""): String =
+        list.replace("$placeholder</node>", card(repeat, name, time) + "</node>" + after)
+
+    private fun row(card: String) = """<node package="$app" class="android.widget.LinearLayout">$card</node>"""
 
     private fun read(xml: String) = PhoneAlarmPage.read(UiDump.parse(xml), today)?.cards?.singleOrNull()
 
@@ -45,6 +51,29 @@ class PhoneAlarmPageTest {
         assertNull(PhoneAlarmPage.complete(listOf(first)))
         val other = PhoneAlarmPage.read(UiDump.parse(full), today)!!
         assertEquals(listOf(read(full)), PhoneAlarmPage.complete(listOf(first, other)))
+    }
+
+    // A read that is not a window of the list names why, by a fixed word, and is never read as a shorter list.
+    @Test fun aWindowThatTheReaderDoesNotKnowNamesItsReason() {
+        fun reason(xml: String): String? {
+            var why: String? = null
+            assertNull(PhoneAlarmPage.read(UiDump.parse(xml), today) { why = it })
+            return why
+        }
+        val footer = """<node package="$app" class="android.view.View" bounds="[0,1300][1080,1500]" />"""
+        assertNotNull(PhoneAlarmPage.read(UiDump.parse(screen("Tomorrow")), today))
+        assertEquals("row without one card", reason(screen("Tomorrow", after = footer)))
+        assertEquals("no card", reason(list.replace(placeholder, "")))
+    }
+
+    // The RecyclerView keeps a row beyond the window attached without bounds (the A71, 20 December), so the last visible
+    // card, cut at the window's edge, is an edge row although a hidden row follows it.
+    @Test fun aCutCardBeforeAHiddenRowIsTheWindowsLastVisibleRow() {
+        val window = screen("Tomorrow", after = row(card("Tomorrow", time = "15:25", bounds = "[50,2000][850,2270]")) + row(card("Tomorrow", time = "16:25", bounds = "[0,0][0,0]")))
+            .replace("""scrollable="false"""", """scrollable="true"""")
+        val page = PhoneAlarmPage.read(UiDump.parse(window), today) { error("rejected: $it") }!!
+        assertEquals(listOf(LocalTime.of(14, 25), LocalTime.of(15, 25)), page.cards.map { it.time })
+        assertEquals(true, page.scrollable)
     }
 
     @Test fun aScrollableFirstRowWithEveryFieldVisibleIsStillReadableAtTheTop() {

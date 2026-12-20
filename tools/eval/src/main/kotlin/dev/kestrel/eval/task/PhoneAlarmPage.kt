@@ -155,31 +155,46 @@ internal class PhoneAlarmPage private constructor(
 
         fun selecting(screen: UiDump) = screen.complete && screen.nodes.any { it.packageName == ClockApp.SAMSUNG && it.hasId("action_mode_bar") }
 
+        /**
+         * One window of the alarm list, or null with the reason, a fixed word, given to [rejected]: a read that is not a
+         * window of the list, or a row or card that the reader does not know, is never read as a shorter list.
+         */
         fun read(screen: UiDump, today: LocalDate, rejected: (String) -> Unit = {}): PhoneAlarmPage? {
-            if (selecting(screen)) return null
-            if (!screen.complete || screen.nodes.firstOrNull()?.packageName != ClockApp.SAMSUNG) return null
+            fun reject(step: String): PhoneAlarmPage? {
+                rejected(step)
+                return null
+            }
+            if (selecting(screen)) return reject("selection mode")
+            if (!screen.complete) return reject("cut dump")
+            if (screen.nodes.firstOrNull()?.packageName != ClockApp.SAMSUNG) return reject("other window")
             val nodes = screen.nodes
-            val list = nodes.indices.singleOrNull { nodes[it].hasId("alarm_list") } ?: return null
-            val bounds = nodes[list].bounds ?: return null
+            val list = nodes.indices.singleOrNull { nodes[it].hasId("alarm_list") } ?: return reject("list node")
+            val bounds = nodes[list].bounds ?: return reject("list bounds")
             fun ancestors(index: Int) = generateSequence(index) { nodes[it].parent }
-            if (nodes.indices.any { nodes[it].packageName != ClockApp.SAMSUNG && list in ancestors(it) }) return null
+            if (nodes.indices.any { nodes[it].packageName != ClockApp.SAMSUNG && list in ancestors(it) }) return reject("foreign node")
             val roots = nodes.indices.filter { nodes[it].hasId("alarm_list_cardView") }
-            if (roots.isEmpty() || roots.any { list !in ancestors(it) }) return null
+            if (roots.isEmpty()) return reject("no card")
+            if (roots.any { list !in ancestors(it) }) return reject("card outside list")
             val rows = nodes.indices.filter { nodes[it].parent == list }
-            if (rows.any { row -> roots.count { row in ancestors(it) } != 1 }) return null
+            if (rows.any { row -> roots.count { row in ancestors(it) } != 1 }) return reject("row without one card")
             val targets = mutableListOf<UiBounds>()
             val switches = mutableListOf<UiBounds?>()
+            val zero = roots.indices.filter { index ->
+                nodes.indices.firstOrNull { roots[index] in ancestors(it) && nodes[it].hasId("alarm_list_item") }?.let { nodes[it].bounds } == UiBounds(0, 0, 0, 0)
+            }
             val cards = roots.mapIndexed { index, root ->
                 val contents = nodes.indices.filter { root in ancestors(it) }.map(nodes::get)
-                val item = contents.singleOrNull { it.hasId("alarm_list_item") } ?: return null
-                val target = item.bounds ?: return null
+                val item = contents.singleOrNull { it.hasId("alarm_list_item") } ?: return reject("item node")
+                val target = item.bounds ?: return reject("item bounds")
                 targets += target
                 switches += contents.singleOrNull { it.hasId("alarm_onoff_switch") && it.clickable && it.enabled }?.bounds
-                val summary = item.description?.takeIf(String::isNotBlank) ?: return null
+                val summary = item.description?.takeIf(String::isNotBlank) ?: return reject("item summary")
                 if (target == UiBounds(0, 0, 0, 0)) return@mapIndexed Row(summary, null)
-                if (target.top < bounds.top || target.bottom > bounds.bottom || target.bottom <= target.top || target.right <= target.left) return null
+                if (target.top < bounds.top || target.bottom > bounds.bottom || target.bottom <= target.top || target.right <= target.left) return reject("card bounds")
                 if (nodes[list].scrollable && (target.top == bounds.top || target.bottom == bounds.bottom)) {
-                    if (index != 0 && index != roots.lastIndex) return null
+                    // Only the window's first and last visible rows may be cut; a row without bounds is beyond the window.
+                    val visible = roots.indices - zero.toSet()
+                    if (index != visible.first() && index != visible.last()) return reject("cut card inside: row ${index + 1} of ${roots.size}")
                     Row(summary, card(summary, contents, today, {}))
                 } else {
                     Row(summary, card(summary, contents, today, rejected) ?: return null)
@@ -230,7 +245,7 @@ internal class PhoneAlarmPage private constructor(
             val at = parseTime(time) ?: return reject("time format")
             val on = contents.singleOrNull { it.hasId("alarm_onoff_switch") }?.checked ?: selectedState ?: return reject("switch node")
             val labels = contents.filter { it.hasId("alarm_name") || it.hasId("alarm_item_name") || it.hasId("alarm_list_name") || it.hasId("alarm_list_alarm_name") }
-            if (labels.size > 1) return null
+            if (labels.size > 1) return reject("label nodes")
             val label = labels.firstOrNull()?.text.orEmpty()
             val labelled = label.isNotEmpty() && description.startsWith("$label, ")
             val summary = if (labelled) description.removePrefix("$label, ") else description
@@ -257,7 +272,7 @@ internal class PhoneAlarmPage private constructor(
                 labelled || label.isEmpty() -> words
                 words.endsWith(", $label") -> words.removeSuffix(", $label")
                 words.startsWith("$label, ") -> words.removePrefix("$label, ")
-                else -> return null
+                else -> return reject("label place")
             }
             val date = contents.singleOrNull { it.hasId("alarm_list_alert_date") }
             if (date != null) {
