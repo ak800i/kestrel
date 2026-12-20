@@ -448,9 +448,11 @@ class AlarmDateTest {
             alone("hour" to 11, "minute" to 0, "days" to listOf("monday")).intentAlone(SAMSUNG),
         )) {
             h.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { samsung("bootstrap-selected") }
-            h.run("set the alarm")
+            val report = h.run("set the alarm")
             assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
             assertTrue(h.lastRequestText().contains("could not read"))
+            // The evaluation's record names why by a fixed word (plan 9C, Task 16).
+            assertTrue(dev.kestrel.agent.StepNote.wire(report.path), dev.kestrel.agent.StepNote.wire(report.path).startsWith("set_alarm~failed#no-list"))
         }
     }
 

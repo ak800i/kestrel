@@ -43,3 +43,18 @@ internal object ClockWords {
     const val UNPLACED = "Kestrel could not tell which of the alarms that the scrolled list shows it had read already"
     const val NO_CHECK = "Kestrel set nothing: it cannot yet check this clock app's alarms"
 }
+
+/**
+ * Why Kestrel could not read a clock's whole alarm list: the [words] that the model reads after "the list is incomplete:",
+ * and the fixed [wire] word that the evaluation's record names for the step (StepNote's cause).
+ */
+internal enum class ClockUnread(val words: String, val wire: String) {
+    NO_LIST("the clock app did not show its alarm list", "no-list"),
+    OTHER_APP("a different clock app handles the alarm list", "other-app"),
+    UNPLACED(ClockWords.UNPLACED, "unplaced"),
+    ENDS("the list was not read to both ends", "ends"),
+    HIDDEN_END("the screen hid a card at the list's end", "hidden-end"),
+    UNREAD_CARD("a card's time or switch was not visible", "unread-card"),
+    SCROLL("Kestrel could not scroll the alarm list", "scroll"),
+    TOO_MANY("it took too many steps", "too-many"),
+}

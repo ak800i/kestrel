@@ -7,6 +7,7 @@ import dev.kestrel.agent.loop.clock.ClockCard
 import dev.kestrel.agent.loop.clock.ClockSearch
 import dev.kestrel.agent.loop.clock.ClockStep
 import dev.kestrel.agent.loop.clock.ClockText
+import dev.kestrel.agent.loop.clock.ClockUnread
 import dev.kestrel.agent.loop.clock.ClockWords
 import dev.kestrel.agent.loop.clock.FiringPlan
 import dev.kestrel.agent.port.AlarmDay
@@ -93,7 +94,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
     private sealed interface Read {
         class Listed(val cards: List<ClockCard>, val screen: ScreenSnapshot) : Read
 
-        class Unread(val why: String) : Read
+        class Unread(val why: ClockUnread, val words: String = why.words) : Read
 
         class Stop(val outcome: Outcome) : Read
 
@@ -109,13 +110,13 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
      */
     suspend fun list(launch: CheckedLaunch, front: String?, today: LocalDate): Result {
         if (registered == null || ClockCapability.READ !in registered.capabilities) return Result.NotSet(Outcome.Failed(NOT_READABLE))
-        val read = if (open(launch, front)) scan(today) else Read.Unread(NO_LIST)
+        val read = if (open(launch, front)) scan(today) else Read.Unread(ClockUnread.NO_LIST)
         // After a pause the screen is the owner's: the next turn observes it, and nothing shows the task's app again.
         val shown = if (read == Read.Paused) null else putBack(front, launch.target)
         if (shown == null) return Result.NotSet(Outcome.Failed(notListed(PAUSED)))
         return when (read) {
             is Read.Listed -> Result.Set(listed(read.cards, today), shown.front)
-            is Read.Unread -> Result.NotSet(Outcome.Failed(notListed(read.why)))
+            is Read.Unread -> Result.NotSet(Outcome.Failed(notListed(read.words), read.why.wire))
             Read.Paused -> Result.NotSet(Outcome.Failed(notListed(PAUSED)))
             is Read.Stop -> Result.NotSet(read.outcome)
         }
@@ -147,14 +148,14 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         if (initial is AlarmPlan.OnDate && !registered.canSet(initial)) {
             return Result.NotSet(Outcome.Failed(notOnDate(ClockAlarm(asked.time, call.label, initial.date, initial.next, now.toLocalDate()))))
         }
-        suspend fun notSet(reason: String): Result {
+        suspend fun notSet(reason: String, cause: String? = null): Result {
             val shown = putBack(front, launch.target)
-            return Result.NotSet(Outcome.Failed(if (shown == null) unread(PAUSED) else reason))
+            return Result.NotSet(if (shown == null) Outcome.Failed(unread(PAUSED)) else Outcome.Failed(reason, cause))
         }
         val listed = when (val read = read(front, now.toLocalDate())) {
             is Read.Stop -> return Result.NotSet(read.outcome)
             Read.Paused -> return Result.NotSet(Outcome.Failed(unread(PAUSED)))
-            is Read.Unread -> return notSet(unread(read.why))
+            is Read.Unread -> return notSet(unread(read.words), read.why.wire)
             is Read.Listed -> read
         }
         val at = firing()
@@ -222,8 +223,8 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             is Launches.Launch.Stop -> return Read.Stop(checked.outcome)
             is Launches.Launch.Go -> checked.launch
         }
-        if (launch.target != target) return Read.Stop(Outcome.Failed(unread("a different clock app handles the alarm list")))
-        if (!open(launch, front)) return Read.Unread(NO_LIST)
+        if (launch.target != target) return Read.Stop(Outcome.Failed(unread(ClockUnread.OTHER_APP.words), ClockUnread.OTHER_APP.wire))
+        if (!open(launch, front)) return Read.Unread(ClockUnread.NO_LIST)
         return scan(today)
     }
 
@@ -246,8 +247,8 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             if (run.gate()) return Read.Paused
             val screen = current ?: run.fresh()
             if (changed) {
-                val window = app.window(screen, today) ?: return Read.Unread(NO_LIST)
-                if (!reading.add(window, scrolled)) return Read.Unread(ClockWords.UNPLACED)
+                val window = app.window(screen, today) ?: return Read.Unread(ClockUnread.NO_LIST)
+                if (!reading.add(window, scrolled)) return Read.Unread(ClockUnread.UNPLACED)
             }
             val list = app.alarmList(screen)
             if (list == null || (top && bottom)) {
@@ -257,7 +258,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 }
             }
             val direction = if (!top) Direction.UP else Direction.DOWN
-            act(screen, list, ActionKind.SCROLL, "the alarm list") { ScreenAction.Scroll(it.key, direction, expect(it)) }?.let { return Read.Unread(it) }
+            act(screen, list, ActionKind.SCROLL, "the alarm list") { ScreenAction.Scroll(it.key, direction, expect(it)) }?.let { return Read.Unread(ClockUnread.SCROLL, it) }
             // A scroll that left the list as it was reached its end, and shows no window to read.
             val next = settled(fingerprint(screen), settles = 1)
             current = next ?: screen
@@ -268,7 +269,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 else -> bottom = true
             }
         }
-        return Read.Unread(TOO_MANY)
+        return Read.Unread(ClockUnread.TOO_MANY)
     }
 
     private class Restored(val front: String?)
@@ -349,7 +350,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 }
             }
         }
-        return Move(stopped(alarm, TOO_MANY))
+        return Move(stopped(alarm, ClockUnread.TOO_MANY.words))
     }
 
     private fun addedCards(before: List<ClockCard>, read: Read): List<ClockCard>? {
@@ -370,7 +371,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             return Move(result, paused = read == Read.Paused)
         }
         if (read == Read.Paused) return problem(PAUSED)
-        if (read is Read.Unread) return problem(read.why)
+        if (read is Read.Unread) return problem(read.words)
         val remaining = addedCards(before, read) ?: return problem(ClockWords.INVENTORY)
         val matches = remaining.filter { it.on && it.matches(alarm.time, alarm.label, expected) }
         return when {
@@ -445,8 +446,6 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         private const val INTENT_SETTLES = 5
         private const val PAUSED = "the task was paused"
         private const val UNCHANGED = "the clock's screen did not change"
-        private const val TOO_MANY = "it took too many steps"
-        private const val NO_LIST = "the clock app did not show its alarm list"
 
         // Back from the move's editor, its list and the list's own task, with room to spare.
         private const val MAX_BACKS = 3

@@ -43,11 +43,14 @@ sealed interface Outcome {
         override fun words(quoting: Quoting): String = "nothing changed"
     }
 
-    /** [reason] is Kestrel's sentence, which may quote the model's app name or an app's label; its own full stop goes. */
-    data class Failed(val reason: String) : Outcome {
+    /**
+     * [reason] is Kestrel's sentence, which may quote the model's app name or an app's label; its own full stop goes.
+     * [cause] is a fixed word for why, which the evaluation's record names (StepNote), or null when Kestrel names none.
+     */
+    data class Failed(val reason: String, val cause: String? = null) : Outcome {
         override fun words(quoting: Quoting): String = "failed: ${reason.trimEnd('.')}"
 
-        override fun toString(): String = "Failed(reason=${reason.length} chars)"
+        override fun toString(): String = "Failed(reason=${reason.length} chars${cause?.let { ", cause=$it" }.orEmpty()})"
     }
 
     data object Uncertain : Outcome {

@@ -1,7 +1,7 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.loop.clock.ClockCard
-import dev.kestrel.agent.loop.clock.ClockWords
+import dev.kestrel.agent.loop.clock.ClockUnread
 import dev.kestrel.agent.port.Direction
 import kotlin.math.abs
 
@@ -27,7 +27,7 @@ internal class ShownCard(val card: ClockCard?, val top: Int, val bottom: Int, va
 
 internal sealed interface ListRead {
     class Complete(val cards: List<ClockCard>) : ListRead
-    class Incomplete(val reason: String) : ListRead
+    class Incomplete(val reason: ClockUnread) : ListRead
 }
 
 /**
@@ -56,11 +56,11 @@ internal class ClockListReading {
     private val visible = mutableMapOf<String, Int>()
 
     fun finish(top: Boolean, bottom: Boolean): ListRead {
-        if (unplaced) return ListRead.Incomplete(ClockWords.UNPLACED)
-        if (required.any { (key, count) -> visible.getOrDefault(key, 0) < count }) return ListRead.Incomplete(ClockWords.UNPLACED)
-        if (!read || !top || !bottom) return ListRead.Incomplete("the list was not read to both ends")
-        if (topHidden || bottomHidden) return ListRead.Incomplete("the screen hid a card at the list's end")
-        return ListRead.Complete(placed.sortedBy { it.top }.map { it.card ?: return ListRead.Incomplete("a card's time or switch was not visible") })
+        if (unplaced) return ListRead.Incomplete(ClockUnread.UNPLACED)
+        if (required.any { (key, count) -> visible.getOrDefault(key, 0) < count }) return ListRead.Incomplete(ClockUnread.UNPLACED)
+        if (!read || !top || !bottom) return ListRead.Incomplete(ClockUnread.ENDS)
+        if (topHidden || bottomHidden) return ListRead.Incomplete(ClockUnread.HIDDEN_END)
+        return ListRead.Complete(placed.sortedBy { it.top }.map { it.card ?: return ListRead.Incomplete(ClockUnread.UNREAD_CARD) })
     }
 
     /**

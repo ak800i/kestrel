@@ -26,14 +26,16 @@ data class StepNote(
     val fault: CallFault? = null,
     val front: String? = null,
     val refusedApp: String? = null,
+    /** A fixed word for why the step failed, when Kestrel names one, such as a clock list's `no-list` (plan 9C). */
+    val cause: String? = null,
 ) {
     /**
-     * The step as one word: `<tool>[:<typed>][><field>][+<verdict>][~<failure>[/<safety rule>[@<refused app>]]][!<rule>[/<argument>][@<step>]]`,
+     * The step as one word: `<tool>[:<typed>][><field>][+<verdict>][~<failure>[#<cause>][/<safety rule>[@<refused app>]]][!<rule>[/<argument>][@<step>]]`,
      * with `none` for a reply without a known tool.
      */
     val wire: String
         get() = (tool ?: NO_TOOL) + typed?.let { ":${it.wire}" }.orEmpty() + fieldKind?.let { ">${it.wire}" }.orEmpty() +
-            verdict?.let { "+${it.wire}" }.orEmpty() + failure?.let { "~${it.wire}" }.orEmpty() + refusedBy?.let { "/${it.wire}" }.orEmpty() +
+            verdict?.let { "+${it.wire}" }.orEmpty() + failure?.let { "~${it.wire}" }.orEmpty() + cause?.let { "#$it" }.orEmpty() + refusedBy?.let { "/${it.wire}" }.orEmpty() +
             refusedApp?.let { "@$it" }.orEmpty() + fault?.let { "!${it.wire}" }.orEmpty()
 
     companion object {
