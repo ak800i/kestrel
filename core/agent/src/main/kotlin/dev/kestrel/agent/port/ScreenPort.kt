@@ -151,6 +151,15 @@ sealed interface ScreenAction {
         override fun toString(): String = "Swipe(key=${key?.length ?: 0} chars, direction=$direction)"
     }
 
+    /**
+     * Moves the content of the list [key] by half the list's height in [direction], the content's direction as [Scroll]'s,
+     * with a finger that rests before it lifts, so that the list does not fling: two windows of the list then share whole
+     * rows, which a list's own scroll of a page or more would not (plan 9C, Task 16).
+     */
+    data class Slide(val key: String, val direction: Direction, val expect: Expect?) : ScreenAction {
+        override fun toString(): String = "Slide(key=${key.length} chars, direction=$direction)"
+    }
+
     /** Puts the slider at [percent] of its range and reads it back (design D19 of sub-project 6). */
     data class SetSlider(val key: String, val expect: Expect, val percent: Int) : ScreenAction {
         override fun toString(): String = "SetSlider(key=${key.length} chars, percent=$percent)"

@@ -464,6 +464,19 @@ class AlarmDateTest {
         screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) { HOME }
     }
 
+    // Samsung's list scrolls by its whole height, more than shows below its app bar, so Kestrel slides it by half its height,
+    // which leaves whole cards in two windows; Google Clock's list keeps its own scroll (plan 9C, Task 16).
+    @Test fun samsungsListIsReadBySlidesOfTheListAndGooglesByItsScroll() = runTest {
+        val h = listing(clock = SAMSUNG)
+        h.samsungList(UiAutomatorDump.snapshot(samsung("bootstrap-on").change("alarm_list") { it.copy(scrollable = true) }))
+        h.run("which alarms do I have")
+        val moves = h.screen.actions.filter { it is ScreenAction.Slide || it is ScreenAction.Scroll }
+        assertEquals(listOf(Direction.UP, Direction.DOWN), moves.map { (it as ScreenAction.Slide).direction })
+        val list = (moves.first() as ScreenAction.Slide).key
+        assertTrue(list.contains("alarm_list"))
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("1 alarm."))
+    }
+
     @Test fun aClippedConflictStopsTheIntentThroughTheProductionReader() = runTest {
         val dump = samsung("list-clipped")
         val hidden = dump.elements.single { it.bounds.isEmpty && ScreenTree.idName(it.viewId) == "alarm_list_item" }

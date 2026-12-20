@@ -192,6 +192,14 @@ class ScreenActions internal constructor(
         return gesture(listOf(from, to)) { arrayOf(Gestures.swipe(from, to)) }
     }
 
+    /** Moves from the first point to the second and rests there before it lifts, so that a list follows without a fling. */
+    suspend fun slide(fromX: Int, fromY: Int, toX: Int, toY: Int): ActionResult {
+        val from = ScreenPoint(fromX, fromY)
+        val to = ScreenPoint(toX, toY)
+        val drift = maxOf(1, ViewConfiguration.get(service).scaledTouchSlop / 2)
+        return gesture(listOf(from, to, ScreenPoint(toX + drift, toY))) { Gestures.slide(from, to, drift) }
+    }
+
     /** Presses and holds at the first point, then moves to the second point, as when moving an icon. */
     suspend fun drag(fromX: Int, fromY: Int, toX: Int, toY: Int): ActionResult {
         val from = ScreenPoint(fromX, fromY)

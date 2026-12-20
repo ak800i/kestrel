@@ -86,6 +86,7 @@ internal class AppScreenPort private constructor(
             is ScreenAction.SetText -> actions.setText(action.key, action.text, AgentScreenChecks.expected(action.expect))
             is ScreenAction.Scroll -> actions.scroll(direction(action.direction), action.key, action.expect?.let(AgentScreenChecks::expected))
             is ScreenAction.Swipe -> swipe(screen, action)
+            is ScreenAction.Slide -> slide(screen, action)
             is ScreenAction.SetSlider -> actions.setSlider(action.key, action.percent, AgentScreenChecks.expected(action.expect))
             is ScreenAction.Global -> actions.global(if (action.kind == GlobalKind.BACK) GlobalAction.BACK else GlobalAction.HOME)
             is ScreenAction.Launch -> when (val opens = action.launch.opens) {
@@ -105,6 +106,15 @@ internal class AppScreenPort private constructor(
         val area = AgentScreenChecks.swipeArea(snapshot, action.key, bounds) ?: return ActionResult.CHANGED
         val line = GesturePaths.limit(bounds, area.centerX, area.centerY, direction(action.direction)) ?: return OFF_SCREEN
         return screen.actions.swipe(line.fromX, line.fromY, line.toX, line.toY)
+    }
+
+    // A slide of a list by half its visible height or width, without a fling (plan 9C, Task 16).
+    private suspend fun slide(screen: ScreenSession, action: ScreenAction.Slide): ActionResult {
+        val element = screen.snapshots.current().snapshot.element(action.key) ?: return ActionResult.CHANGED
+        if (action.expect?.let { !AgentScreenChecks.expected(it)(element) } == true) return ActionResult.CHANGED
+        val bounds = element.bounds.intersect(screen.screenBounds) ?: return OFF_SCREEN
+        val line = GesturePaths.slide(bounds, direction(action.direction)) ?: return OFF_SCREEN
+        return screen.actions.slide(line.fromX, line.fromY, line.toX, line.toY)
     }
 
     // Design D8: after a confirmation, the card's window must be gone before the screen is read or acted on.

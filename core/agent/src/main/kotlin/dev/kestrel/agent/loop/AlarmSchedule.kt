@@ -258,7 +258,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 }
             }
             val direction = if (!top) Direction.UP else Direction.DOWN
-            act(screen, list, ActionKind.SCROLL, "the alarm list") { ScreenAction.Scroll(it.key, direction, expect(it)) }?.let { return Read.Unread(ClockUnread.SCROLL, it) }
+            act(screen, list, ActionKind.SCROLL, "the alarm list") { moveList(it, direction) }?.let { return Read.Unread(ClockUnread.SCROLL, it) }
             // A scroll that left the list as it was reached its end, and shows no window to read.
             val next = settled(fingerprint(screen), settles = 1)
             current = next ?: screen
@@ -343,7 +343,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 is ClockStep.Scroll -> {
                     val direction = search.direction(step.direction) ?: return Move(stopped(alarm, ClockWords.NOT_LISTED))
                     act(screen, step.list, ActionKind.SCROLL, "the alarm list") {
-                        ScreenAction.Scroll(it.key, direction, expect(it))
+                        moveList(it, direction)
                     }?.let { return Move(stopped(alarm, it)) }
                     val next = settled(before, settles = 1)
                     if (next == null) search.reachedEnd(direction) else screen = next
@@ -437,6 +437,10 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         val window = ScreenTree.frontWindow(screen)?.id
         return screen.elements.filter { it.windowId == window }.map { "${it.viewId}|${it.text}|${it.contentDescription}|${it.checked}|${it.bounds}" }
     }
+
+    // The list moves by the clock app's own rule: a slide of half its height, or the list's scroll.
+    private fun moveList(list: ScreenElement, direction: Direction): ScreenAction =
+        if (app.slidesList) ScreenAction.Slide(list.key, direction, expect(list)) else ScreenAction.Scroll(list.key, direction, expect(list))
 
     private fun expect(element: ScreenElement) =
         Expect(element.label, element.className, element.packageName, editable = element.editable, password = element.password, checkable = element.checkable)

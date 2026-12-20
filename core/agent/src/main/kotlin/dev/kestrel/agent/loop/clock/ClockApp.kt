@@ -18,6 +18,13 @@ internal interface ClockApp {
     val maxAlarms: Int?
     val maxSteps: Int
     val verifyIntent: Boolean get() = false
+
+    /**
+     * Whether Kestrel moves the alarm list by a slide of half its height ([dev.kestrel.agent.port.ScreenAction.Slide]) rather
+     * than by the list's own scroll, which on this app moves a whole page or more, so that two windows would share no whole
+     * card to place them by (plan 9C, Task 16).
+     */
+    val slidesList: Boolean get() = false
     fun window(screen: ScreenSnapshot, today: LocalDate): ClockWindow?
     fun alarmList(screen: ScreenSnapshot): ScreenElement?
     fun storedLabel(label: String?): String?
