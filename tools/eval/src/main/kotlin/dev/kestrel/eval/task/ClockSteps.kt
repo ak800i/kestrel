@@ -568,7 +568,7 @@ data class ClockAlarmsAt(val times: List<LocalTime>, val tomorrow: List<LocalTim
     override val wire: String get() = "clock-alarms-at"
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
-        if (scope.device.kind != DeviceKind.EMULATOR) return phone(scope)
+        if (scope.device.kind != DeviceKind.EMULATOR) return phone(scope) == null
         val rows = AlarmList.rows(scope) ?: return false
         if (rows.map { it.time }.sorted() != times.sorted()) return false
         if (tomorrow.isEmpty()) return true
@@ -576,20 +576,25 @@ data class ClockAlarmsAt(val times: List<LocalTime>, val tomorrow: List<LocalTim
         return rows.filter { it.time in tomorrow }.all { it.rings?.ringsTomorrow(day) == true }
     }
 
+    override fun failure(scope: RunScope, answer: HookAnswer): String? =
+        if (scope.device.kind == DeviceKind.EMULATOR) super.failure(scope, answer) else phone(scope)?.let { "$wire#$it" }
+
     // On the A71 (plan 9C, Task 16): a complete read whose cards without the run's marker are the owner's inventory as the
     // record holds it, and whose marked cards are on, labelled with the marker alone, exactly at the run's reserved times,
     // as many as [times], whose fillers stand for those that are not in [tomorrow], and ring tomorrow at each of [tomorrow].
-    private fun phone(scope: RunScope): Boolean {
+    // Null when it holds, else the fixed word of the first part that did not.
+    private fun phone(scope: RunScope): String? {
         EvaluationClockRun.check(scope)
-        val clock = scope.phoneClock ?: return false
+        val clock = scope.phoneClock ?: return "unread"
         val record = checkNotNull(scope.recovery).read()
-        val after = clock.read() ?: return false
+        val after = clock.read() ?: return "unread"
         val now = clock.now()
         val (marked, other) = after.partition { record.ownsLabel(it.label) }
-        if (PhoneAlarms.compare(record.inventory, other, java.time.LocalDateTime.parse(record.started), now) == null) return false
-        if (record.times.size != times.size || !record.times.containsAll(tomorrow)) return false
-        if (marked.any { it.label != record.marker || !it.on } || marked.map { it.time }.sorted() != record.times.sorted()) return false
-        val day = scope.values.date?.let(LocalDate::parse) ?: return false
-        return marked.filter { it.time in tomorrow }.all { PhoneAlarms.nextRing(it, now).toLocalDate() == day }
+        if (PhoneAlarms.compare(record.inventory, other, java.time.LocalDateTime.parse(record.started), now) == null) return "owner"
+        if (record.times.size != times.size || !record.times.containsAll(tomorrow)) return "reserved"
+        if (marked.any { it.label != record.marker || !it.on }) return "marked"
+        if (marked.map { it.time }.sorted() != record.times.sorted()) return "times"
+        val day = scope.values.date?.let(LocalDate::parse) ?: return "date"
+        return "ring".takeUnless { marked.filter { it.time in tomorrow }.all { PhoneAlarms.nextRing(it, now).toLocalDate() == day } }
     }
 }

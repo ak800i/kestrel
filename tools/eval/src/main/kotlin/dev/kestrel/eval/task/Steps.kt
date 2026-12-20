@@ -203,4 +203,11 @@ interface Check {
      * its values, which may be a name or a number of the owner's.
      */
     val wire: String
+
+    /**
+     * Why the check did not hold, null when it held: [wire], or `<wire>#<cause>` when the check names which of its parts did
+     * not hold by a fixed word of its own (plan 9C, Task 16), never one of its values. A failed run's line writes it as
+     * `failed=`.
+     */
+    fun failure(scope: RunScope, answer: HookAnswer): String? = wire.takeUnless { passes(scope, answer) }
 }

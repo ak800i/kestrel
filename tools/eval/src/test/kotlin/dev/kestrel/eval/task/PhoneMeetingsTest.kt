@@ -246,17 +246,21 @@ class PhoneMeetingsTest {
         val made = missing.map { PhoneAlarm(it, marker, rings = tomorrow, on = true) }
         phone.cards += made
         assertTrue(task.check.single().passes(scope, HookAnswer.EMPTY))
-        val changes = listOf<() -> Unit>(
-            { phone.cards[phone.cards.indexOf(made[0])] = made[0].copy(rings = today) },
-            { phone.cards[0] = owner.copy(on = false) },
-            { phone.cards += PhoneAlarm(LocalTime.of(23, 0), marker, rings = tomorrow, on = true) },
-            { phone.cards[phone.cards.indexOf(made[1])] = made[1].copy(label = "$marker!") },
-            { phone.cards.remove(made[1]) },
+        assertEquals(null, task.check.single().failure(scope, HookAnswer.EMPTY))
+        // Each change fails the check with its own cause word, so that a failed run's line says which part did not hold.
+        val changes = listOf<Pair<String, () -> Unit>>(
+            "ring" to { phone.cards[phone.cards.indexOf(made[0])] = made[0].copy(rings = today) },
+            "owner" to { phone.cards[0] = owner.copy(on = false) },
+            "times" to { phone.cards += PhoneAlarm(LocalTime.of(23, 0), marker, rings = tomorrow, on = true) },
+            "marked" to { phone.cards[phone.cards.indexOf(made[1])] = made[1].copy(label = "$marker!") },
+            "times" to { phone.cards.remove(made[1]) },
+            "marked" to { phone.cards[phone.cards.indexOf(made[1])] = made[1].copy(on = false) },
         )
-        for (change in changes) {
+        for ((cause, change) in changes) {
             val kept = phone.cards.toList()
             change()
-            assertFalse(task.check.single().passes(scope, HookAnswer.EMPTY))
+            assertFalse(cause, task.check.single().passes(scope, HookAnswer.EMPTY))
+            assertEquals("clock-alarms-at#$cause", task.check.single().failure(scope, HookAnswer.EMPTY))
             phone.cards.clear()
             phone.cards += kept
         }

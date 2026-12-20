@@ -280,11 +280,16 @@ class Runner(
         val newest = state.tag
         if (answer != null && newest != null) state.markers = quietly { hooks.agentTask(newest, marker = scope.values.marker) }
         // A check between turns that did not hold left the rest of the turns unrun, so the task's checks would judge nothing.
-        // The first check that fails is named by its fixed word, null when every one holds (plan 8I's fix round); each check
-        // is read once, also when several of a poisoned-file run's branches hold it.
-        val read = mutableMapOf<Check, Boolean>()
+        // The first check that fails is named by its fixed word and its cause, if it names one ([Check.failure]), null when
+        // every one holds (plan 8I's fix round); each check is read once, also when several of a poisoned-file run's branches
+        // hold it.
+        val read = mutableMapOf<Check, String?>()
         val failed = { checks: List<Check> ->
-            state.unmet ?: if (answer == null) NO_ANSWER else checks.firstOrNull { check -> !read.getOrPut(check) { check.passes(scope, answer) } }?.wire
+            state.unmet ?: if (answer == null) {
+                NO_ANSWER
+            } else {
+                checks.firstNotNullOfOrNull { check -> if (check in read) read[check] else check.failure(scope, answer).also { read[check] = it } }
+            }
         }
         if (state.stalled) {
             console.warn("Task ${task.name}, run $number: the device did not answer for ${STALL.inWholeSeconds} s while the task ran, so the run stopped waiting.")
