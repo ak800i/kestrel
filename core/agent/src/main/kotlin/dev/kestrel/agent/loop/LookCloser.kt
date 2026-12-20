@@ -72,8 +72,8 @@ internal class LookCloser(private val run: TaskRun) {
         )
     }
 
-    /** A picture for the vision parse, its OCR lines and its place on the screen (plan 9B, Task 10). */
-    class ParseShot(val image: Part.Image, val ocr: List<OcrLine>, val area: IntRect)
+    /** A picture for the vision parse, its OCR lines (null when the phone has no OCR) and its place on the screen (plan 9B, Task 10). */
+    class ParseShot(val image: Part.Image, val ocr: List<OcrLine>?, val area: IntRect)
 
     /**
      * A screenshot of [now] for the vision parse (plan 9B, Task 10), prepared as step 2 prepares one, with the OCR lines of
@@ -87,9 +87,9 @@ internal class LookCloser(private val run: TaskRun) {
             withCapture { capture ->
                 // OCR reads the whole window that the parse reads, so that their texts can agree (plan 9B's fix round 2).
                 val window = ScreenTree.frontWindow(now)?.bounds ?: return@withCapture null
-                val lines = run.ports.eyes.read(capture, listOf(window), secrets(now)).orEmpty()
+                val lines = run.ports.eyes.read(capture, listOf(window), secrets(now))
                 val area = IntRect(capture.originX, capture.originY, capture.originX + capture.image.width, capture.originY + capture.image.height)
-                ParseShot(run.ports.eyes.encode(capture, masks(now, lines), emptyList()), lines, area)
+                ParseShot(run.ports.eyes.encode(capture, masks(now, lines.orEmpty()), emptyList()), lines, area)
             }
         } catch (e: NoCapture) {
             null

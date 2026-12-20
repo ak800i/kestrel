@@ -827,10 +827,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 log(TaskLog.Kind.ACTION, "parse: the reply was no list of elements")
                 return emptyList()
             }
-            if (OcrRepair.agrees(parsed, shot.ocr)) {
-                val lines = VisionLines.of(OcrRepair.repair(parsed, shot.ocr), after)
+            // Without OCR on the phone nothing can check or repair the parse, which is then shown as it came.
+            val ocr = shot.ocr
+            if (ocr == null || OcrRepair.agrees(parsed, ocr)) {
+                val lines = VisionLines.of(ocr?.let { OcrRepair.repair(parsed, it) } ?: parsed, after)
                 if (lines.isNotEmpty()) visionCounts = visionCounts.copy(shown = visionCounts.shown + 1)
-                log(TaskLog.Kind.ACTION, "parse: ${parsed.size} elements, ${shot.ocr.size} OCR lines, ${lines.size} shown")
+                log(TaskLog.Kind.ACTION, "parse: ${parsed.size} elements, ${ocr?.size ?: "no"} OCR lines, ${lines.size} shown")
                 return lines
             }
         }

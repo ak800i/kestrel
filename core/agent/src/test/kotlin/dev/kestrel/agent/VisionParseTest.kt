@@ -134,6 +134,19 @@ class VisionParseTest {
         assertEquals(0, notPoor.eyes.captures)
     }
 
+    // Plan 9B's fix round 2: without OCR on the phone (its models missing, as on the benchmark AVD) the agreement cannot be
+    // checked and nothing can be repaired, so the parse is shown as it came, rather than dropped as a disagreement.
+    @Test
+    fun withoutOcrTheParseIsShownUnrepaired() = runTest {
+        val harness = drawing(parsed)
+        harness.eyes.lines = null
+
+        val report = harness.run("Draw a circle")
+
+        assertTrue(harness.requestText(0), harness.requestText(0).contains("VISION button \"Circle\""))
+        assertEquals(VisionCounts(asked = 1, shown = 1), report.vision)
+    }
+
     // Behaviour 4 (A, as a JVM test): a parsed text holding a card number is redacted as screen text is.
     @Test
     fun aParsedCardNumberIsRedacted() = runTest {
