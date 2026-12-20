@@ -5,6 +5,8 @@
 # An investigation reads a test AVD's screen with this script, never with a 'screencap' or 'uiautomator dump' of its own
 # into a file of the device (AGENTS.md). The screen of kestrel-api37 can show the owner's data: keep the files out of
 # the repository and out of every report.
+# -Structure returns the screen's structure without any text; with -Packages, the nodes of those packages also name
+# their class and their own or Android's view id (Get-DeviceStructure), from which an allowlist of the scrubber is made.
 # Example: scripts\screen.ps1 -Serial emulator-5554 -Folder <session folder>\screens -Name clock-list
 param(
     [Parameter(Mandatory = $true)][string]$Serial,
@@ -18,7 +20,8 @@ param(
     [string]$Marker,
     [string]$Related,
     [ValidateSet('today', 'tomorrow')][string]$RingDay,
-    [string]$Out
+    [string]$Out,
+    [string[]]$Packages = @()
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Kestrel.ps1"
@@ -28,7 +31,7 @@ $ErrorActionPreference = 'Stop'
 Use-KestrelToolchain
 Assert-TestDevice -Serial $Serial -Needs clean
 Assert-CleanAvd -Serial $Serial
-if ($Structure) { return Get-DeviceStructure -Serial $Serial }
+if ($Structure) { return Get-DeviceStructure -Serial $Serial -Packages $Packages }
 if ($PSCmdlet.ParameterSetName -in 'Clock','Evaluation') {
     if ($PSCmdlet.ParameterSetName -eq 'Evaluation') { Assert-ClockReader $ClockReader }
     if (-not $KestrelTestDevices[$Serial].A71 -or -not (Test-WatchedRun)) { throw 'Clock windows require a watched A71 run.' }

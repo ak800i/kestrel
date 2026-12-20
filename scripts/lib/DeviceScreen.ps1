@@ -99,21 +99,33 @@ function Read-DeviceTree([string]$Serial) {
     $tree
 }
 
-# For the session's structural probes keep no XML, label, identifier or package. Nodes are numbered in tree order.
-function Get-DeviceStructure([string]$Serial) {
+# For the session's structural probes keep no XML, label, identifier or package. Nodes are numbered in tree order. With
+# $Packages, a node of one of those packages also names its class and its view id when the id is that package's own or
+# Android's (android:id/): an id of another app inside it, such as a notification's own layout in SystemUI's shade, could
+# name an app of the owner's, so it stays empty, as do every other node's class and id (plan 9C, Task 19).
+function Get-DeviceStructure([string]$Serial, [string[]]$Packages = @()) {
     $tree = Read-DeviceTree $Serial
     try {
         $xml = [xml]$tree
         $positions = @{ $xml.DocumentElement = -1 }
         foreach ($node in $xml.SelectNodes('/hierarchy//node')) {
             $positions[$node] = $positions.Count - 1
-            [pscustomobject]@{
+            $element = [pscustomobject]@{
                 Parent = $positions[$node.ParentNode]
                 Clickable = $node.GetAttribute('clickable') -ceq 'true'
                 Scrollable = $node.GetAttribute('scrollable') -ceq 'true'
                 Checkable = $node.GetAttribute('checkable') -ceq 'true'
                 Editable = $node.GetAttribute('class') -ceq 'android.widget.EditText'
+                Class = ''
+                Id = ''
             }
+            $package = $node.GetAttribute('package')
+            if ($Packages -ccontains $package) {
+                $element.Class = $node.GetAttribute('class')
+                $id = $node.GetAttribute('resource-id')
+                if ($id.StartsWith("${package}:id/", [StringComparison]::Ordinal) -or $id.StartsWith('android:id/', [StringComparison]::Ordinal)) { $element.Id = $id }
+            }
+            $element
         }
     } catch { throw 'The device did not return a readable screen structure.' }
 }

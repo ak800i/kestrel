@@ -71,6 +71,20 @@ Describe 'Save-DeviceScreen' {
         @((Get-FakeDevice).calls) | Should -Be @('exec-out uiautomator dump /dev/tty')
     }
 
+    It 'names the class and view id of the named packages'' nodes only, and only their own or Android''s ids (plan 9C, Task 19)' {
+        $tree = '<?xml version="1.0"?><hierarchy><node package="com.android.systemui" class="android.widget.FrameLayout" resource-id="com.android.systemui:id/notification_panel" text="private">' +
+            '<node package="com.android.systemui" class="android.widget.TextView" resource-id="android:id/title" text="private"/>' +
+            '<node package="com.android.systemui" class="android.widget.TextView" resource-id="com.private.app:id/private" content-desc="private"/>' +
+            '<node package="com.private.app" class="com.private.app.PrivateView" resource-id="com.private.app:id/private"/></node></hierarchy>'
+        Set-FakeDevice -Avd '' -Model 'SM-A715F'
+        Assert-TestDevice -Serial R58N66RVD7Z
+        $structure = @(Get-DeviceStructure -Serial R58N66RVD7Z -Packages 'com.android.systemui')
+        $structure.Count | Should -Be 4
+        @($structure | ForEach-Object { $_.Id }) | Should -Be @('com.android.systemui:id/notification_panel', 'android:id/title', '', '')
+        @($structure | ForEach-Object { $_.Class }) | Should -Be @('android.widget.FrameLayout', 'android.widget.TextView', 'android.widget.TextView', '')
+        ($structure | ConvertTo-Json) | Should -Not -Match 'private'
+    }
+
     It 'refuses a clock pipe not owned by the evaluation before reading a screen' {
         Set-FakeDevice -Avd '' -Model 'SM-A715F'
         { Assert-ClockReader -Reader $PID } | Should -Throw '*evaluation*'
