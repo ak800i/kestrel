@@ -104,6 +104,7 @@ class ScriptedModel(
 
     /** The vision parses' requests (plan 9B, Task 10), in order. */
     val parses: List<ChatRequest> get() = recorded.filter { VisionParses.isParse(it.second) }.map { it.second }
+    val parseRoles: List<ModelRole> get() = recorded.filter { VisionParses.isParse(it.second) }.map { it.first }
 
     private fun aside(request: ChatRequest): Boolean = CompletionAudits.isAudit(request) || VisionParses.isParse(request)
 

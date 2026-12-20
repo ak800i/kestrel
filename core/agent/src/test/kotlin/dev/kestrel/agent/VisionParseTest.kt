@@ -13,6 +13,7 @@ import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatResponse
 import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.chat.Usage
+import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 import kotlinx.coroutines.test.runTest
@@ -61,6 +62,19 @@ class VisionParseTest {
             row("Marko", 400, chats)
         }
 
+        // Plan 9B's fix round 2: a picture's description names the picture, not what it shows, so a large picture is poor too.
+        val photo = ScreenBuilder.screen("com.example.gallery", "Gallery") {
+            icon("Back", 100)
+            icon("Share", 100, left = 900, right = 1040)
+        }.let { screen ->
+            screen.copy(
+                elements = screen.elements + screen.elements[0].copy(
+                    key = "photo", className = "android.widget.ImageView", label = "Receipt.jpg", contentDescription = "Receipt.jpg", text = null,
+                    clickable = false, actions = emptySet(), bounds = IntRect(0, 300, 1080, 2000),
+                ),
+            )
+        }
+        assertTrue(TreeQuality.poor(photo))
         assertTrue(TreeQuality.poor(canvas))
         assertTrue(TreeQuality.poor(web))
         assertTrue(TreeQuality.poor(icons))
@@ -73,8 +87,11 @@ class VisionParseTest {
         put("parse", Json.parseToJsonElement("""[{"text": "Circle", "role": "button", "box": [100, 500, 300, 550]}, {"role": "image", "box": [0, 600, 1000, 900]}]"""))
     }
 
-    private fun drawing(vararg replies: JsonObject, images: Boolean = true, approved: Boolean = true): Harness {
-        val model = ScriptedModel.INFO.copy(lightweight = ScriptedModel.INFO.lightweight.copy(takesImages = images))
+    private fun drawing(vararg replies: JsonObject, images: Boolean = true, approved: Boolean = true, versatileImages: Boolean = images): Harness {
+        val model = ScriptedModel.INFO.copy(
+            lightweight = ScriptedModel.INFO.lightweight.copy(takesImages = images),
+            versatile = ScriptedModel.INFO.versatile.copy(takesImages = versatileImages),
+        )
         return Harness(canvas, replies.toList() + call("fail", null, null, null, "reason" to "stop"), model = model).apply {
             if (approved) screenshots.approvals += "com.example.draw" to model.providerId
             eyes.lines = listOf(OcrLine("Circle", IntRect(108, 1200, 324, 1320), 0.95))
@@ -92,6 +109,13 @@ class VisionParseTest {
         assertTrue(text, text.contains("VISION button \"Circle\""))
         assertTrue(text, text.contains("VISION image"))
         assertEquals(1, shown.model.parses.size)
+        assertEquals(listOf(ModelRole.LIGHTWEIGHT), shown.model.parseRoles)
+
+        // Plan 9B's fix round 2: a lightweight model without images leaves the parse to the versatile one, when it takes them.
+        val versatile = drawing(parsed, images = false, versatileImages = true)
+        versatile.run("Draw a circle")
+        assertTrue(versatile.requestText(0), versatile.requestText(0).contains("VISION button \"Circle\""))
+        assertEquals(listOf(ModelRole.VERSATILE), versatile.model.parseRoles)
 
         for (harness in listOf(drawing(images = false), drawing(approved = false))) {
             harness.run("Draw a circle")

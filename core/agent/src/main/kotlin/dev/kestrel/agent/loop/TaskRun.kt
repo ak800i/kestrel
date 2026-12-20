@@ -783,14 +783,14 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * provider's error, a timeout or a reply that is no verdict gives [Audit.Unavailable].
      */
     suspend fun audited(request: ChatRequest): Audit =
-        aside(request, "audit")?.let { CompletionAudits.verdict(it.response) } ?: Audit.Unavailable
+        aside(request, "audit", ModelRole.LIGHTWEIGHT)?.let { CompletionAudits.verdict(it.response) } ?: Audit.Unavailable
 
-    // One request beside the run's steps to the lightweight model (plan 9B, Tasks 10 and 11), whose cost counts as the run's;
-    // null after a provider's error or a timeout.
-    private suspend fun aside(request: ChatRequest, what: String): PricedResponse? {
-        val model = ports.model.model.lightweight
+    // One request beside the run's steps to [role]'s model (plan 9B, Tasks 10 and 11), whose cost counts as the run's; null
+    // after a provider's error or a timeout.
+    private suspend fun aside(request: ChatRequest, what: String, role: ModelRole): PricedResponse? {
+        val model = roleModel(role)
         val priced = try {
-            withTimeoutOrNull(ASIDE_MILLIS) { ports.model.call(ModelRole.LIGHTWEIGHT, request, replies) } ?: return null
+            withTimeoutOrNull(ASIDE_MILLIS) { ports.model.call(role, request, replies) } ?: return null
         } catch (e: ProviderException) {
             log(TaskLog.Kind.ERROR, "$what: ${e.error}")
             return null
@@ -802,15 +802,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /**
      * The vision parse's lines for [after] (plan 9B, Task 10): on a screen that the tree cannot show ([TreeQuality.poor]),
-     * where Kestrel may take a screenshot without asking and the lightweight model takes images, the parse of the picture,
+     * where Kestrel may take a screenshot without asking and a model of the profile takes images ([imageRole]), the parse of the picture,
      * repaired with OCR on the same picture and requested once more when too few of its texts agree with OCR; the elements
      * that the tree already has are left out. None otherwise, after a failed or malformed parse, or when it disagrees twice.
      */
     private suspend fun vision(after: ScreenSnapshot): List<OcrLine> {
         if (!TreeQuality.poor(after)) return emptyList()
-        val shot = looks.parseShot(ports.model.model.lightweight, after) ?: return emptyList()
+        val role = imageRole() ?: return emptyList()
+        val shot = looks.parseShot(roleModel(role), after) ?: return emptyList()
         repeat(PARSES) {
-            val response = aside(VisionParses.request(shot.image), "parse") ?: return emptyList()
+            val response = aside(VisionParses.request(shot.image), "parse", role) ?: return emptyList()
             val parsed = VisionParses.elements(response.response, shot.area) ?: return emptyList()
             if (OcrRepair.agrees(parsed, shot.ocr)) return VisionLines.of(OcrRepair.repair(parsed, shot.ocr), after)
         }
@@ -831,6 +832,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** A result that the completion audit reads beside the data tools' (plan 9B, Task 15: a loop's record). */
     fun auditNote(tool: String, text: String) = audits.data(replies, tool, text)
+
+    // The role whose model reads pictures: the lightweight one when it takes images, else the versatile one when it does
+    // (plan 9B, fix round 2: the owner's lightweight model may take none).
+    private fun imageRole(): ModelRole? = when {
+        ports.model.model.lightweight.takesImages -> ModelRole.LIGHTWEIGHT
+        ports.model.model.versatile.takesImages -> ModelRole.VERSATILE
+        else -> null
+    }
+
+    private fun roleModel(role: ModelRole): RoleModel = if (role == ModelRole.LIGHTWEIGHT) ports.model.model.lightweight else ports.model.model.versatile
 
     /** The run's checklist as the audit reads it, one item a line, or null without one. */
     fun checklistText(): String? = checklists.checklist?.items?.joinToString("\n") { "${it.id} ${it.state.wire}: ${it.text}" }
