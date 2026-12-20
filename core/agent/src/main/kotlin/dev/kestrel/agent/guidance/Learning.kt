@@ -4,6 +4,12 @@ import dev.kestrel.agent.memory.MemoryDraft
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.SkillDraft
 
+interface RouteMemory {
+    suspend fun paths(app: String, signer: String): List<String>
+    suspend fun learn(signer: String, routes: List<RouteDraft>)
+    suspend fun miss(app: String, signer: String, paths: List<String>)
+}
+
 /**
  * A route that a verified task admitted (spec 22.5.7; section 11.9's rules): the app's [packageName] and its launcher
  * [appLabel], the [path] of fixed verbs and quoted labels in its one written form (`RoutePath.format`), and the app's

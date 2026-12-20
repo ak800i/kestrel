@@ -39,12 +39,16 @@ data class BenchmarkManifest(val kind: String, val kestrel: Kestrel) {
         val screenshots: String,
         val testMode: String,
         val dataTools: String,
+        val routeLearning: String? = null,
     ) {
         /** The extras of `do=open`. */
-        fun extras(): Map<String, String> = linkedMapOf("mode" to mode, "screenshots" to screenshots, "testMode" to testMode, "dataTools" to dataTools)
+        fun extras(): Map<String, String> = linkedMapOf("mode" to mode, "screenshots" to screenshots, "testMode" to testMode, "dataTools" to dataTools).apply {
+            routeLearning?.let { put("routeLearning", it) }
+        }
 
         /** The `overrides=` that Kestrel answers for a session with these overrides, its open, reopen and state alike. */
-        fun stored(): String = "mode:$mode,screenshots:$screenshots,testMode:$testMode,dataTools:$dataTools,benchmark:yes"
+        fun stored(): String = "mode:$mode,screenshots:$screenshots,testMode:$testMode,dataTools:$dataTools,benchmark:yes" +
+            routeLearning?.let { ",routeLearning:$it" }.orEmpty()
     }
 
     @Serializable
@@ -57,6 +61,8 @@ data class BenchmarkManifest(val kind: String, val kestrel: Kestrel) {
         if (!COMMIT.matches(kestrel.commit)) throw Refusal("The manifest's Kestrel commit '${kestrel.commit}' is not a commit.")
         if (!SHA256.matches(kestrel.apkSha256)) throw Refusal("The manifest's Kestrel APK hash '${kestrel.apkSha256}' is not a SHA-256.")
         val overrides = kestrel.overrides
+        val expectedLearning = if (kind == "round" || kind == "final") "auto" else null
+        if (overrides.routeLearning != expectedLearning) throw Refusal("A $kind trial requires routeLearning=${expectedLearning ?: "unset"}.")
         if (overrides.mode != FULL_AUTO || overrides.screenshots != ALL || overrides.testMode != OFF) {
             throw Refusal("A benchmark session runs in full-auto with screenshots of all apps and test mode off (plan 9B, decisions 2 and 6), not ${overrides.stored()}.")
         }

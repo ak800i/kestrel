@@ -172,6 +172,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val overrides = CustomizationHookAnswers.overrides(
             extras.getString(EXTRA_MODE), extras.getString(EXTRA_AGENT_FREE), benchmark,
             extras.getString(EXTRA_SCREENSHOTS), extras.getString(EXTRA_TEST_MODE), extras.getString(EXTRA_DATA_TOOLS),
+            extras.getString("routeLearning"),
         )
         if (benchmark) benchmarkAdmitted(overrides, BenchmarkAttestation.NEW, BenchmarkAttestation.OPEN)
         val bytes = fixture?.let { pushed(it) }

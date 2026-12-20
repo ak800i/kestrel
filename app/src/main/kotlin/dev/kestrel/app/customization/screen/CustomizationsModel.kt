@@ -12,6 +12,7 @@ import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.app.conversation.ComposerHandoff
 import dev.kestrel.app.customization.LearningSwitch
+import dev.kestrel.app.customization.LearnedRoute
 import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.app.customization.transfer.ShareCache
@@ -217,6 +218,8 @@ internal data class CustomizationsState(
     val learning: LearningView? = null,
     /** Whether "Suggest memories, instructions and skills" is on (plan 8H); null until the first read. */
     val suggesting: Boolean? = null,
+    val autoRoutes: Boolean? = null,
+    val learnedRoutes: List<LearnedRoute> = emptyList(),
     /** How the skill offers' drafts stand (plan 8H, review I2): "Drafting…" while one runs, and how it ended. */
     val offerDrafts: Map<String, OfferDraft> = emptyMap(),
 ) {
@@ -334,6 +337,8 @@ internal class CustomizationsModel(
                 suggestions = suggestions,
                 learning = learned.view,
                 suggesting = learned.suggesting,
+                autoRoutes = learned.autoRoutes,
+                learnedRoutes = learned.routes,
             )
         }
     }

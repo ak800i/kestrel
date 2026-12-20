@@ -100,6 +100,18 @@ Describe 'A live probe on kestrel-aw' {
         $folder | Should -BeLike (Join-Path $root 'eval-results\androidworld-probe-stamp')
     }
 
+    It 'declares automatic route learning for target trials only' {
+        foreach ($kind in 'round', 'final', 'setup') {
+            $folder = New-BenchmarkTrialFolder -Root $root -Name $kind -Kind $kind -Configuration 'b'
+            $manifest = Get-Content -LiteralPath (Join-Path $folder 'manifest.json') -Raw | ConvertFrom-Json
+            if ($kind -eq 'setup') {
+                $manifest.kestrel.overrides.PSObject.Properties.Name | Should -Not -Contain 'routeLearning'
+            } else {
+                $manifest.kestrel.overrides.routeLearning | Should -BeExactly 'auto'
+            }
+        }
+    }
+
     It 'opens, probes, closes the session and judges the capture, and closes also when the probe fails' {
         Mock Invoke-BenchmarkEval { $script:evals.Add($Arguments[1] + $(if ($Arguments -contains '--frozen-date') { '+frozen' } else { '' })) }
         Invoke-BenchmarkProbe -Root $root -Serial emulator-5570 -FrozenDate | Out-Null

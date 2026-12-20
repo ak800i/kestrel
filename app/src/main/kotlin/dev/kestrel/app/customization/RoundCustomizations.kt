@@ -49,10 +49,11 @@ internal data class RoundOverrides(
     val screenshots: ScreenshotScope = ScreenshotScope.ASKED,
     val testMode: TestModeOverride = TestModeOverride.KEEP,
     val dataTools: Boolean? = null,
+    val routeLearning: RouteLearning? = null,
 ) {
     init {
         require(mode == null || mode in MODES) { "A mode is one of ${MODES.keys}" }
-        require(benchmark || (screenshots == ScreenshotScope.ASKED && testMode == TestModeOverride.KEEP && dataTools == null)) {
+        require(benchmark || (screenshots == ScreenshotScope.ASKED && testMode == TestModeOverride.KEEP && dataTools == null && routeLearning == null)) {
             "Only a benchmark session changes screenshots, test mode or the data tools"
         }
     }
@@ -102,6 +103,7 @@ internal enum class TestModeOverride {
  * Review tab shows and changes it.
  */
 internal class LearningSwitch(private val settings: SettingsStore) {
+    val routes = LearnedRoutes(settings)
     suspend fun on(): Boolean = settings.get(SettingKeys.LEARNING_SUGGESTIONS)
 
     suspend fun set(on: Boolean) = settings.set(SettingKeys.LEARNING_SUGGESTIONS, on)
@@ -128,8 +130,14 @@ internal class CustomizationSpace(
      * build's `EvaluationSessions` for a session opened with it, for a session's.
      */
     private val learningSwitch: suspend () -> Boolean,
+    private val routes: LearnedRoutes? = null,
     val overrides: suspend () -> RoundOverrides,
 ) {
+    suspend fun automaticRoutes(): LearnedRoutes? {
+        val mode = if (context == CustomizationContext.Owner) routes?.mode() else overrides().routeLearning
+        return routes.takeIf { mode == RouteLearning.AUTO }
+    }
+
     /** A debug script has the lifetime and identity of the space for which it was installed. */
     @Volatile
     internal var scriptedModel: ModelPort? = null
@@ -215,7 +223,7 @@ internal class RoundCustomizations(
             val roundPin = pin ?: firstPin(space).also { made = it }
             // The pin's write is never cancelled half-way, so a cancellation that came during it ends the round here.
             currentCoroutineContext().ensureActive()
-            return pending.ready(roundPin, StoreGuidance(space.store, roundPin, space.scope()))
+            return pending.ready(roundPin, StoreGuidance(space.store, roundPin, space.scope(), space.automaticRoutes()))
         } catch (e: Throwable) {
             made?.let(::ended)
             withContext(NonCancellable) { pending.release() }

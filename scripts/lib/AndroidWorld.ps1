@@ -360,6 +360,7 @@ function Write-BenchmarkManifest([string]$Root, [string]$Folder, [string]$Kind, 
             limits = [ordered]@{ minutes = 60; credits = 'none' }
         }
     }
+    if ($Kind -in 'round', 'final') { $manifest.kestrel.overrides.routeLearning = 'auto' }
     [IO.File]::WriteAllText((Join-Path $Folder 'manifest.json'), ($manifest | ConvertTo-Json -Depth 5) + "`n")
 }
 

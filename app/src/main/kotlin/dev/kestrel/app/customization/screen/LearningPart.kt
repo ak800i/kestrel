@@ -4,6 +4,8 @@ import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemorySpot
 import dev.kestrel.app.customization.LearningSwitch
+import dev.kestrel.app.customization.LearnedRoute
+import dev.kestrel.app.customization.RouteLearning
 import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.folder.CustomizationsFolder
 import dev.kestrel.conversation.ConversationTexts
@@ -42,7 +44,7 @@ internal interface LearningHost {
 }
 
 /** What the Review tab shows of the learning loop (spec 22.3.7 and 22.8): its [view] and whether the switch is on ([suggesting]). */
-internal class LearningRead(val view: LearningView, val suggesting: Boolean) {
+internal class LearningRead(val view: LearningView, val suggesting: Boolean, val autoRoutes: Boolean, val routes: List<LearnedRoute>) {
     override fun toString(): String = "LearningRead($view, suggesting=$suggesting)"
 }
 
@@ -73,7 +75,17 @@ internal class LearningPart(
     private val writer = MemoryWriter(store)
 
     /** What the Review tab shows of the learning loop now. */
-    suspend fun read(): LearningRead = LearningRead(operations.view(), switch.on())
+    suspend fun read(): LearningRead = LearningRead(operations.view(), switch.on(), switch.routes.mode() == RouteLearning.AUTO, switch.routes.all())
+
+    suspend fun setAutoRoutes(on: Boolean) {
+        switch.routes.setMode(if (on) RouteLearning.AUTO else RouteLearning.SUGGEST)
+        host.refresh()
+    }
+
+    suspend fun forgetRoute(route: LearnedRoute) {
+        switch.routes.forget(route)
+        host.refresh()
+    }
 
     /** Keep (spec 22.8.2): unit [unit]'s failed runs go back to none. */
     suspend fun keep(unit: String) = answered(operations.keep(unit))

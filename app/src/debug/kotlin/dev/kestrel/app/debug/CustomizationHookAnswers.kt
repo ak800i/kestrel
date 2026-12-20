@@ -42,10 +42,10 @@ internal object CustomizationHookAnswers {
      * benchmark session (plan 9B; [benchmark] from `--ez benchmark true`), `--es screenshots all`, `--es testMode off` and
      * `--es dataTools off|on`, which no other session may take.
      */
-    fun overrides(mode: String?, agentFree: String?, benchmark: Boolean = false, screenshots: String? = null, testMode: String? = null, dataTools: String? = null): RoundOverrides {
+    fun overrides(mode: String?, agentFree: String?, benchmark: Boolean = false, screenshots: String? = null, testMode: String? = null, dataTools: String? = null, routeLearning: String? = null): RoundOverrides {
         val packages = agentFree.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
         if (mode != null && mode !in RoundOverrides.MODES) throw HookError("add --es mode with one of ${RoundOverrides.MODES.keys.joinToString()}")
-        if (!benchmark && (screenshots != null || testMode != null || dataTools != null)) {
+        if (!benchmark && (screenshots != null || testMode != null || dataTools != null || routeLearning != null)) {
             throw HookError("screenshots, testMode and dataTools are a benchmark session's: add --ez benchmark true")
         }
         val scope = when (screenshots) {
@@ -64,14 +64,20 @@ internal object CustomizationHookAnswers {
             "off" -> false
             else -> throw HookError("add --es dataTools off or on")
         }
-        return RoundOverrides(mode, packages, benchmark, scope, test, data)
+        val routes = when (routeLearning) {
+            null -> null
+            "auto" -> dev.kestrel.app.customization.RouteLearning.AUTO
+            else -> throw HookError("add --es routeLearning auto, or no routeLearning")
+        }
+        return RoundOverrides(mode, packages, benchmark, scope, test, data, routes)
     }
 
     /** A benchmark session's overrides as `do=open`, `do=reopen` and `do=state` answer them, for the trial's manifest (plan 9B, R2-8). */
     fun overridesText(overrides: RoundOverrides): String =
         "overrides=mode:${overrides.mode ?: "owner"},screenshots:${if (overrides.screenshots == ScreenshotScope.ALL_APPS) "all" else "asked"}," +
             "testMode:${if (overrides.testMode == TestModeOverride.OFF) "off" else "keep"},dataTools:${when (overrides.dataTools) { null -> "owner"; true -> "on"; false -> "off" }}," +
-            "benchmark:${if (overrides.benchmark) "yes" else "no"}"
+            "benchmark:${if (overrides.benchmark) "yes" else "no"}" +
+            overrides.routeLearning?.let { ",routeLearning:${it.name.lowercase()}" }.orEmpty()
 
     /** The first 12 hexadecimal characters of SHA-256 over [parts], each followed by a line feed. */
     fun hash(parts: List<String>): String {

@@ -102,6 +102,8 @@ internal class CustomizationsActions(
     val editRoutine: (StoppedRoutine) -> Unit,
     val deleteRoutine: (StoppedRoutine) -> Unit,
     val suggest: (on: Boolean) -> Unit,
+    val autoRoutes: (Boolean) -> Unit,
+    val forgetRoute: (dev.kestrel.app.customization.LearnedRoute) -> Unit,
     val openSkill: (name: String) -> Unit,
     val runSkill: (name: String) -> Unit,
     val shareSkill: (name: String) -> Unit,
@@ -156,6 +158,8 @@ internal class CustomizationsActions(
             editRoutine = { routine -> act { learning.editRoutine(routine) } },
             deleteRoutine = { routine -> act { learning.deleteRoutine(routine) } },
             suggest = { on -> act { learning.setSwitch(on) } },
+            autoRoutes = { on -> act { learning.setAutoRoutes(on) } },
+            forgetRoute = { route -> act { learning.forgetRoute(route) } },
             openSkill = { name -> act { skills.open(name) } },
             runSkill = { name -> act { skills.run(name, platform.openConversation) } },
             shareSkill = platform.shareSkill,
@@ -322,9 +326,14 @@ private fun Editor(item: String?, path: String, text: String, base: String?, dra
 // "Approve all" and "Drop this draft", the suggestions, "May be out of date", the stopped routines and the removals.
 @Composable
 private fun ReviewList(state: CustomizationsState, actions: CustomizationsActions) {
-    state.suggesting?.let { SuggestionsSwitch(it, actions.suggest) }
+    state.suggesting?.let { LearningSwitchRow(CustomizationTexts.SWITCH, it, actions.suggest) }
+    state.autoRoutes?.let { LearningSwitchRow("Learn app routes after a passed check, without asking", it, actions.autoRoutes) }
+    for (route in state.learnedRoutes) {
+        Text("${route.app} · ${route.path}")
+        TextButton(onClick = { actions.forgetRoute(route) }) { Text("Forget route") }
+    }
     val review = state.review
-    if (review.isEmpty()) Text(stringResource(R.string.customizations_review_none), style = MaterialTheme.typography.bodyMedium)
+    if (review.isEmpty() && state.learnedRoutes.isEmpty()) Text(stringResource(R.string.customizations_review_none), style = MaterialTheme.typography.bodyMedium)
     for (part in review) {
         when (part) {
             is ReviewPart.Candidates -> ReviewGroupList(part.group, actions)

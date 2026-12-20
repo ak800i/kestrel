@@ -8,6 +8,8 @@ import kotlinx.serialization.Serializable
  * grows with each domain's plan: memory with 8E, skills and routines with 8F (main spec 22.10).
  */
 interface GuidancePort {
+    val routes: RouteMemory? get() = null
+
     /**
      * Every pinned instructions file that Kestrel can use, in the store's order (`instructions/kestrel-instructions.md`
      * first, then by path), each with its decoded text and its last successful use (plan 8H); files that are "Not used"

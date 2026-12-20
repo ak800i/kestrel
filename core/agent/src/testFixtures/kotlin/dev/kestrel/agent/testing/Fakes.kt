@@ -551,6 +551,7 @@ class FakeGuidance(
     var skillTexts: Map<String, String> = emptyMap(),
     override val routineWrites: FakeRoutineWrites = FakeRoutineWrites(),
     override val uses: FakeUses = FakeUses(),
+    override var routes: dev.kestrel.agent.guidance.RouteMemory? = null,
 ) : GuidancePort {
     var reads = 0
         private set

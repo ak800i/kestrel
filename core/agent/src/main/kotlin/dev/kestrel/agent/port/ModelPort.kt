@@ -77,7 +77,7 @@ interface AppsPort {
     suspend fun label(packageName: String): String?
 }
 
-data class LauncherApp(val label: String, val packageName: String, val versionName: String?) {
+data class LauncherApp(val label: String, val packageName: String, val versionName: String?, val signer: String? = null) {
     override fun toString(): String = "LauncherApp(label=${label.length} chars, package=${packageName.length} chars)"
 }
 

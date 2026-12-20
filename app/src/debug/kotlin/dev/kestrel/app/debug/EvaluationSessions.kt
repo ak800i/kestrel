@@ -247,6 +247,7 @@ internal class EvaluationSessions(
             SessionScreenshotConsent(ScreenshotApprovals(storage.settings)) { storage.settings.get(OVERRIDES).screenshots },
             ContextFolder(folder.sync, folder.choice) {},
             learningSwitch = { learning },
+            routes = dev.kestrel.app.customization.LearnedRoutes(storage.settings),
         ) { storage.settings.get(OVERRIDES) }
 
     override fun toString(): String = "EvaluationSessions(opened=${opened.size}, closing=${closing.size})"

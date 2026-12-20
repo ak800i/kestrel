@@ -26,6 +26,13 @@ class BenchmarkTest {
     private val attestation = BenchmarkAttestation({ bootId }, { uptime })
 
     @Test
+    fun automaticLearningIsAnAttestedBenchmarkOverrideOnly() {
+        assertThrows(HookError::class.java) { CustomizationHookAnswers.overrides(null, null, routeLearning = "auto") }
+        val overrides = CustomizationHookAnswers.overrides(null, null, benchmark = true, routeLearning = "auto")
+        assertTrue(CustomizationHookAnswers.overridesText(overrides).endsWith(",routeLearning:auto"))
+    }
+
+    @Test
     fun theBenchmarkDeviceIsTheRegistrysBenchmarkAvdAndAnEmulator() {
         val registry = Json.parseToJsonElement(File("../scripts/lib/test-avds.json").readText()).jsonObject
         val benchmark = registry["avds"]!!.jsonArray.map { it.jsonObject }.single { it["role"]!!.jsonPrimitive.content == "benchmark" }

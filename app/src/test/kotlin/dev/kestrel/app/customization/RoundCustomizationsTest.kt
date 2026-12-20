@@ -82,7 +82,7 @@ class RoundCustomizationsTest {
         learningSwitch: Boolean = context == CustomizationContext.Owner,
         folder: CustomizationsFolder = CustomizationsFolder.NONE,
         overrides: suspend () -> RoundOverrides = { RoundOverrides.NONE },
-    ) = CustomizationSpace(context, store, FakeRecentContacts(), FakeScreenshotConsent(), folder, { learningSwitch }, overrides)
+    ) = CustomizationSpace(context, store, FakeRecentContacts(), FakeScreenshotConsent(), folder, { learningSwitch }, overrides = overrides)
 
     private val owner = space(CustomizationContext.Owner, ownerStore)
     private val session = CustomizationContext.Evaluation(SESSION)

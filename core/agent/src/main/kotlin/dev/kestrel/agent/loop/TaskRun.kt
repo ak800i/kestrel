@@ -242,6 +242,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** What the run says to the owner and asks him, whose questions share one count of interruptions (D2). */
     val talk = OwnerTalk(this)
     val memory = TaskMemory(redactor)
+    private var routes: RunRoutes? = null
     private val recorded = mutableListOf<RoutineStep>()
 
     // The run's steps for the evaluation's record (spec 16.5).
@@ -322,6 +323,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         @Suppress("UNREACHABLE_CODE")
         throw IllegalStateException()
     } catch (e: Ended) {
+        if (e.course != RunCourse.OUTSIDE && learnsFromGoal()) recalled(Unit) { routes?.checkAttempts() }
         report(e.reason, e.detail, e.error, e.summary, e.interruption, e.course, e.claim)
     }
 
@@ -386,6 +388,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val launcher = advisory("apps", emptyList()) { ports.apps.launcherApps() }.filter { !settings.closed(it.packageName) }
         // Spec 22.5.5 (plan 8E): the command's pinned memory, its aliases and facts for the run and its notes and scoped files as guidance.
         memory.load(advisory("guidance", emptyList()) { ports.guidance.memory() }, launcher)
+        routes = ports.guidance.routes?.let { RunRoutes(it, launcher) }
         val pinned = advisory("guidance", emptyList()) { ports.guidance.instructions() } + MemoryGuidance.files(memory.files)
         val pinnedSkills = advisory("guidance", emptyList()) { ports.guidance.skills() }
         guidance = RunGuidance(pinned, pinnedSkills, GuidanceBudgets.of(ports.model.model), redactor, launcher, task.skill)
@@ -473,6 +476,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // A resume during the limit's question is observed before this turn's model call too (D2).
         if (resumePending) resumed()
         steer()
+        recalled(null) { routes?.advice(observation, redactor) }?.let {
+            conversation.addGuidance(replies, it)
+            sent(it.text)
+        }
         // The step's number for the goal, once the waits before the step are over (design 10.5 of sub-project 7).
         trace.stepStarted(replies + 1)
         // What the model reads now: the last step's results, the new observation, a data tool's result, steering.
@@ -688,6 +695,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (call is AgentCall.TypeText && Vault.PLACEHOLDER.containsMatchIn(call.text)) typedSecret = true
         if (failed || reply.name in UNRECORDED) return
         memory.acted(target?.packageName, target?.viewLabel)
+        routes?.acted(target?.packageName, target?.viewLabel)
         target?.packageName?.let { trace.acted(it) }
         // As Kestrel read them, without datamarking's marks (design D13 of sub-project 6).
         val arguments = reply.arguments
@@ -1181,7 +1189,15 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             val entries = MemoryProposals.admitted(call.memory, commandWords, hisContacts)
             val remembered = if (entries.isEmpty()) emptyList() else recalled(emptyList()) { ports.guidance.learning.proposeMemory(entries) }
             val routes = memory.admitted(call.notes)
-            val routed = if (routes.isEmpty()) emptyList() else recalled(emptyList()) { ports.guidance.learning.proposeRoutes(routes) }
+            val automatic = this.routes
+            val routed = when {
+                routes.isEmpty() -> emptyList()
+                automatic == null -> recalled(emptyList()) { ports.guidance.learning.proposeRoutes(routes) }
+                else -> {
+                    recalled(Unit) { automatic.accepted(routes) }
+                    emptyList()
+                }
+            }
             suggestions = remembered + routed
         }
         val signature = call.signature
