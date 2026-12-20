@@ -194,6 +194,8 @@ data class TaskReport(
     val failure: ErrorTrace? = null,
     /** The completion audit's outcome (plan 9B, Task 11; decision 25), kept apart from the end and the claim. */
     val audit: AuditOutcome = AuditOutcome.NotRun,
+    /** The vision parses of the run (plan 9B, Task 10), by their outcomes. */
+    val vision: VisionCounts = VisionCounts(),
 ) {
     init {
         require((end == EndReason.INTERRUPTED) == (interruption != null)) { "An interruption has a cause, and only it has one." }
@@ -250,4 +252,13 @@ sealed interface AuditOutcome {
     data object Unavailable : AuditOutcome {
         override val wire: String get() = "unavailable"
     }
+}
+
+/**
+ * How a run's vision parses went (plan 9B, Task 10): how many were [asked], and of those how many [failed] (a provider's
+ * error or a timeout), were [malformed], [disagreed] with OCR, or gave lines that an observation [shown]; [wire] is
+ * `asked/failed/malformed/disagreed/shown`, which a run's line names.
+ */
+data class VisionCounts(val asked: Int = 0, val failed: Int = 0, val malformed: Int = 0, val disagreed: Int = 0, val shown: Int = 0) {
+    val wire: String get() = "$asked/$failed/$malformed/$disagreed/$shown"
 }

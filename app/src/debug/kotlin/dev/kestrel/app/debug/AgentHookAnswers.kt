@@ -93,7 +93,7 @@ internal object AgentHookAnswers {
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
             (ended.evidence.mode?.let { " mode=$it" } ?: "") +
-            " claim=${report.claim.wire} audit=${report.audit.wire} fronts=${StepNote.fronts(report.path)} path=${StepNote.wire(report.path)}"
+            " claim=${report.claim.wire} audit=${report.audit.wire} vision=${report.vision.wire} fronts=${StepNote.fronts(report.path)} path=${StepNote.wire(report.path)}"
     }
 
     // 1 when one of [texts] gives 1, else 0; each text is compared alone, so that no match spans two of them.

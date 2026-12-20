@@ -103,7 +103,10 @@ class VisionParseTest {
     @Test
     fun aPoorScreensObservationHoldsVisionLinesOnlyWithConsentAndImages() = runTest {
         val shown = drawing(parsed)
-        shown.run("Draw a circle")
+        val report = shown.run("Draw a circle")
+        // The report counts the parses: asked, failed, malformed, disagreed and shown (plan 9B's fix round 2).
+        assertEquals(VisionCounts(asked = 1, shown = 1), report.vision)
+        assertEquals("1/0/0/0/1", report.vision.wire)
 
         val text = shown.requestText(0)
         assertTrue(text, text.contains("VISION button \"Circle\""))
@@ -179,7 +182,7 @@ class VisionParseTest {
         }
         val harness = drawing(disagreeing, disagreeing)
         harness.eyes.lines = two
-        harness.run("Draw a circle")
+        assertEquals(VisionCounts(asked = 2, disagreed = 1), harness.run("Draw a circle").vision)
         assertEquals(2, harness.model.parses.size)
         assertFalse(harness.requestText(0).contains("VISION"))
     }

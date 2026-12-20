@@ -14,6 +14,7 @@ import dev.kestrel.agent.MemoryCounts
 import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
+import dev.kestrel.agent.VisionCounts
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.guidance.EntryUse
 import dev.kestrel.agent.guidance.GuidanceBudgets
@@ -226,6 +227,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val looks = LookCloser(this)
     private val audits = AuditSteps(this)
     private val repeats = RepeatSteps(this)
+
+    // How the run's vision parses went (plan 9B, Task 10), which its report names.
+    private var visionCounts = VisionCounts()
     private val dialogue = DialogueSteps(this)
     private val checklists = ChecklistSteps(this)
     private val searches = HistorySteps(this)
@@ -811,18 +815,26 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val role = imageRole() ?: return emptyList()
         val shot = looks.parseShot(roleModel(role), after) ?: return emptyList()
         repeat(PARSES) {
-            val response = aside(VisionParses.request(shot.image), "parse", role) ?: return emptyList()
+            visionCounts = visionCounts.copy(asked = visionCounts.asked + 1)
+            val response = aside(VisionParses.request(shot.image), "parse", role)
+            if (response == null) {
+                visionCounts = visionCounts.copy(failed = visionCounts.failed + 1)
+                return emptyList()
+            }
             val parsed = VisionParses.elements(response.response, shot.area)
             if (parsed == null) {
+                visionCounts = visionCounts.copy(malformed = visionCounts.malformed + 1)
                 log(TaskLog.Kind.ACTION, "parse: the reply was no list of elements")
                 return emptyList()
             }
             if (OcrRepair.agrees(parsed, shot.ocr)) {
                 val lines = VisionLines.of(OcrRepair.repair(parsed, shot.ocr), after)
+                if (lines.isNotEmpty()) visionCounts = visionCounts.copy(shown = visionCounts.shown + 1)
                 log(TaskLog.Kind.ACTION, "parse: ${parsed.size} elements, ${shot.ocr.size} OCR lines, ${lines.size} shown")
                 return lines
             }
         }
+        visionCounts = visionCounts.copy(disagreed = visionCounts.disagreed + 1)
         log(TaskLog.Kind.ACTION, "parse: dropped, it disagreed with OCR twice")
         return emptyList()
     }
@@ -1289,6 +1301,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         said = said.toList(),
         failure = failure,
         audit = audits.outcome,
+        vision = visionCounts,
     ).also { ending = it to course }
 
     /** Writes [text] to the activity log; a failure of the log never ends the task. */

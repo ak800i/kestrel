@@ -243,6 +243,7 @@ class BenchmarkTask(
                 termination = result["end"],
                 claim = claim,
                 audit = result["audit"] ?: TaskLine.AUDIT_NOT_RUN,
+                vision = result["vision"],
                 done = TaskLine.doneOf(claim),
                 steps = result["steps"]?.toIntOrNull(),
                 workMs = result["workMs"]?.toLongOrNull(),
