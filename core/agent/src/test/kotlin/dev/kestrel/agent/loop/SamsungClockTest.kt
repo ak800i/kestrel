@@ -8,6 +8,7 @@ import dev.kestrel.agent.loop.clock.SamsungClock
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.UiAutomatorDump
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -232,6 +233,46 @@ class SamsungClockTest {
         assertTrue(reading.add(SamsungClock.window(samsung("list-expanded"), today)!!, Direction.DOWN))
         assertTrue(reading.finish(false, true) is ListRead.Incomplete)
         assertEquals(4, (reading.finish(true, true) as ListRead.Complete).cards.size)
+    }
+
+    // A long list keeps the next row ready below the window, and a row that scrolled out, or that the expanded app bar
+    // hides, above it (the A71, 20 December): the live snapshot leaves them out with their places only. A window reads
+    // with them, and a card left out between shown cards makes it unreadable.
+    @Test fun aCardLeftOutBeyondTheShownCardsIsHiddenAboveOrBelowAndBetweenThemIsUnreadable() {
+        val dump = samsung("list-expanded")
+        val roots = dump.elements.indices.filter { ScreenTree.idName(dump.elements[it].viewId) == "alarm_list_cardView" }
+        assertTrue(roots.size >= 3)
+        fun without(card: Int): ScreenSnapshot {
+            val root = roots[card]
+            val zero = dev.kestrel.screen.model.IntRect(0, 0, 0, 0)
+            return UiAutomatorDump.snapshot(
+                dump.copy(elements = dump.elements.mapIndexed { index, element -> if (index == root || root in ScreenTree.ancestors(dump, index)) element.copy(bounds = zero) else element }),
+            )
+        }
+        val shown = SamsungClock.window(UiAutomatorDump.snapshot(dump), today)!!
+        assertFalse(shown.hiddenAbove || shown.hiddenBelow)
+        val below = SamsungClock.window(without(roots.lastIndex), today)!!
+        assertEquals(listOf(false, true), listOf(below.hiddenAbove, below.hiddenBelow))
+        assertEquals(shown.cards.size - 1, below.cards.size)
+        val above = SamsungClock.window(without(0), today)!!
+        assertEquals(listOf(true, false), listOf(above.hiddenAbove, above.hiddenBelow))
+        assertNotNull(SamsungClock.alarmList(without(0)))
+        assertNull(SamsungClock.window(without(1), today))
+    }
+
+    // Only the windows at the list's ends must show every card beyond their shown ones; between them the next window does.
+    @Test fun aHiddenCardAtTheListsEndMakesTheReadIncomplete() {
+        val base = card("bootstrap-on")
+        val (a, b, c) = listOf(7, 8, 9).map { base.copy(time = LocalTime.of(it, 0)) }
+        val bottomHidden = ClockListReading()
+        // The second card is cut at the first window's bottom, and the next row is hidden below it.
+        assertTrue(bottomHidden.add(ClockWindow(listOf(ShownCard(a, 10, 150), ShownCard(null, 160, 300)), 0, 300, hiddenBelow = true), null))
+        assertTrue(bottomHidden.finish(true, true) is ListRead.Incomplete)
+        assertTrue(bottomHidden.add(ClockWindow(listOf(ShownCard(b, 10, 150), ShownCard(c, 160, 300)), 0, 300), Direction.DOWN))
+        assertEquals(listOf(a, b, c), (bottomHidden.finish(true, true) as ListRead.Complete).cards)
+        val topHidden = ClockListReading()
+        assertTrue(topHidden.add(ClockWindow(listOf(ShownCard(a, 10, 110)), 0, 350, hiddenAbove = true), null))
+        assertTrue(topHidden.finish(true, true) is ListRead.Incomplete)
     }
 
     @Test fun onlyTheAlarmListIsReadable() {

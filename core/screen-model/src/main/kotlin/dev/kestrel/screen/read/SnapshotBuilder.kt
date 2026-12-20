@@ -1,5 +1,6 @@
 package dev.kestrel.screen.read
 
+import dev.kestrel.screen.model.ClippedNode
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -37,7 +38,7 @@ class SnapshotBuilder(
     private class WindowRead(val window: WindowData) {
         private val activeApp = window.active && window.kind == WindowKind.APPLICATION
         val anchors = mutableListOf<Anchor>()
-        val clippedViewIds = mutableSetOf<String>()
+        val clipped = mutableListOf<ClippedNode>()
         var loading = false
 
         fun visible(node: NodeData, depth: Int, bounds: IntRect) {
@@ -68,7 +69,7 @@ class SnapshotBuilder(
                 layer = window.layer,
                 active = window.active,
                 focused = window.focused,
-                clippedViewIds = read.clippedViewIds,
+                clipped = read.clipped,
             )
         }
         val keys = Keys()
@@ -122,7 +123,7 @@ class SnapshotBuilder(
         out: MutableList<Draft>,
     ): List<String> {
         if (!node.visible || depth > MAX_DEPTH || out.size >= MAX_ELEMENTS) {
-            node.viewId?.let(read.clippedViewIds::add)
+            node.viewId?.let { read.clipped += ClippedNode(it, out.size) }
             return emptyList()
         }
         val text = if (node.password) null else Labels.clean(node.text)
@@ -130,7 +131,7 @@ class SnapshotBuilder(
         // A text field is named by its description, supplemental description or hint, never by what was typed into it.
         val ownLabel = if (node.editable) name else text ?: name
         val bounds = node.bounds.intersect(read.window.bounds)
-        if (bounds != null) read.visible(node, depth, bounds) else node.viewId?.let(read.clippedViewIds::add)
+        if (bounds != null) read.visible(node, depth, bounds) else node.viewId?.let { read.clipped += ClippedNode(it, out.size) }
         // A slider counts as actionable, so that it gets a number, also without a name of its own.
         val actionable = node.clickable || node.longClickable || node.editable || node.checkable || node.slider
         val described = ownLabel != null || Labels.clean(node.stateDescription) != null

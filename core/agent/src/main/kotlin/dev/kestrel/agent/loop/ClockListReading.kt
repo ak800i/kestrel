@@ -7,9 +7,17 @@ import kotlin.math.abs
 
 /**
  * One window of a clock's alarm list: its [cards] from the top to the bottom, and the list's own [top] and [bottom]
- * on the screen, which cut the cards at the window's edges.
+ * on the screen, which cut the cards at the window's edges; whether the screen hid a card above the first shown card
+ * ([hiddenAbove]) or below the last one ([hiddenBelow]), which a window at that end of the list must not.
  */
-internal class ClockWindow(val cards: List<ShownCard>, val top: Int, val bottom: Int, val hidden: List<String> = emptyList())
+internal class ClockWindow(
+    val cards: List<ShownCard>,
+    val top: Int,
+    val bottom: Int,
+    val hidden: List<String> = emptyList(),
+    val hiddenAbove: Boolean = false,
+    val hiddenBelow: Boolean = false,
+)
 
 /**
  * A card of the alarm list as one window shows it: its alarm, or null when the window cuts off the card's time or its
@@ -39,6 +47,10 @@ internal class ClockListReading {
     private var coveredTop = 0
     private var coveredBottom = 0
 
+    // Whether the window at the list's top so far hid a card above it, and the one at its bottom a card below it.
+    private var topHidden = false
+    private var bottomHidden = false
+
     private var unplaced = false
     private val required = mutableMapOf<String, Int>()
     private val visible = mutableMapOf<String, Int>()
@@ -47,6 +59,7 @@ internal class ClockListReading {
         if (unplaced) return ListRead.Incomplete(ClockWords.UNPLACED)
         if (required.any { (key, count) -> visible.getOrDefault(key, 0) < count }) return ListRead.Incomplete(ClockWords.UNPLACED)
         if (!read || !top || !bottom) return ListRead.Incomplete("the list was not read to both ends")
+        if (topHidden || bottomHidden) return ListRead.Incomplete("the screen hid a card at the list's end")
         return ListRead.Complete(placed.sortedBy { it.top }.map { it.card ?: return ListRead.Incomplete("a card's time or switch was not visible") })
     }
 
@@ -139,8 +152,20 @@ internal class ClockListReading {
             same.bottom = maxOf(same.bottom, bottom)
         }
         offset = at
-        coveredTop = if (read) minOf(coveredTop, window.top + at) else window.top + at
-        coveredBottom = if (read) maxOf(coveredBottom, window.bottom + at) else window.bottom + at
+        val top = window.top + at
+        val bottom = window.bottom + at
+        topHidden = when {
+            !read || top < coveredTop -> window.hiddenAbove
+            top == coveredTop -> topHidden || window.hiddenAbove
+            else -> topHidden
+        }
+        bottomHidden = when {
+            !read || bottom > coveredBottom -> window.hiddenBelow
+            bottom == coveredBottom -> bottomHidden || window.hiddenBelow
+            else -> bottomHidden
+        }
+        coveredTop = if (read) minOf(coveredTop, top) else top
+        coveredBottom = if (read) maxOf(coveredBottom, bottom) else bottom
         read = true
     }
 

@@ -5,6 +5,7 @@ import dev.kestrel.agent.loop.ShownCard
 import dev.kestrel.agent.loop.clock.ClockText.words
 import dev.kestrel.agent.port.ClockControl
 import dev.kestrel.agent.port.Direction
+import dev.kestrel.screen.model.ClippedNode
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
@@ -49,29 +50,29 @@ internal object SamsungClock : ClockApp {
     override fun window(screen: ScreenSnapshot, today: LocalDate): ClockWindow? {
         val page = page(screen) ?: return null
         if (!page.isList) return null
-        val clipped = ScreenTree.frontWindow(screen)?.clippedViewIds ?: return null
-        if ("$packageName:id/alarm_list_cardView" in clipped || "$packageName:id/alarm_list_item" in clipped) return null
+        val hidden = page.hidden() ?: return null
         val edges = page.list?.bounds ?: ScreenTree.frontWindow(screen)?.bounds ?: return null
         if (page.rows.isEmpty() && page.elements.none { words(it.text) in setOf("No alarms", "No alarms set") }) return null
         if (page.elements.count { it.id() == "alarm_list_item" } != page.rows.size) return null
-        val hidden = mutableListOf<String>()
+        val rowsHidden = mutableListOf<String>()
         val cards = mutableListOf<ShownCard>()
         for (row in page.rows) {
             val summary = row.item?.contentDescription
             val box = row.root.bounds
             if (box.isEmpty) {
                 // The expanded app bar can hide a whole row, even on a non-scrollable RecyclerView.
-                hidden += summary?.takeIf(String::isNotBlank) ?: return null
+                rowsHidden += summary?.takeIf(String::isNotBlank) ?: return null
             } else {
                 cards += ShownCard(row.card(today), box.top, box.bottom, summary)
             }
         }
-        return ClockWindow(cards, edges.top, edges.bottom, hidden)
+        return ClockWindow(cards, edges.top, edges.bottom, rowsHidden, hiddenAbove = hidden.above, hiddenBelow = hidden.below)
     }
 
     override fun alarmList(screen: ScreenSnapshot): ScreenElement? {
         val page = page(screen) ?: return null
-        return page.list?.takeIf { it.scrollable || page.rows.any { row -> row.root.bounds.isEmpty } }
+        val hidden = page.hidden()
+        return page.list?.takeIf { it.scrollable || page.rows.any { row -> row.root.bounds.isEmpty } || hidden?.above == true || hidden?.below == true }
     }
 
     private fun page(screen: ScreenSnapshot): Page? {
@@ -81,13 +82,32 @@ internal object SamsungClock : ClockApp {
             screen.elements.indices.filter {
                 screen.elements[it].windowId == window.id && screen.elements[it].packageName == packageName
             },
+            window.clipped,
         )
     }
 
+    /** Whether the snapshot left out a card above the window's first shown card, or below its last one. */
+    private class Hidden(val above: Boolean, val below: Boolean)
+
     private fun ScreenElement.id() = ScreenTree.idName(viewId)
 
-    private class Page(screen: ScreenSnapshot, indices: List<Int>) {
+    private class Page(screen: ScreenSnapshot, indices: List<Int>, private val clipped: List<ClippedNode>) {
         val elements = indices.map(screen.elements::get)
+
+        /**
+         * Where the snapshot left out a card ([ClippedNode]): before the first shown card, as a row that the expanded app
+         * bar hides or that scrolled out above, or after the last one, as the next row that the list keeps ready below; null
+         * for a card left out between shown cards, or for any card left out of a window that shows none.
+         */
+        fun hidden(): Hidden? {
+            val ids = setOf("alarm_list_cardView", "alarm_list_item").map { "$packageName:id/$it" }
+            val cards = clipped.filter { it.viewId in ids }
+            if (cards.isEmpty()) return Hidden(above = false, below = false)
+            val first = rows.firstOrNull()?.index ?: return null
+            val last = rows.last().lastIndex
+            if (cards.any { it.position in (first + 1)..last }) return null
+            return Hidden(above = cards.any { it.position <= first }, below = cards.any { it.position > last })
+        }
         fun one(id: String) = elements.singleOrNull { it.id() == id }
         val isList = one("menu_alarm_add") != null && one("action_mode_bar") == null
         val list = one("alarm_list")?.takeIf { isList }
@@ -152,15 +172,18 @@ internal object SamsungClock : ClockApp {
         val rows by lazy {
             val byRoot = indices.filter { screen.elements[it].id() == "alarm_list_cardView" }
                 .associateWith { mutableListOf<ScreenElement>() }
+            val lastOf = byRoot.keys.associateWith { it }.toMutableMap()
             for (index in indices) {
                 val root = ScreenTree.ancestors(screen, index).firstOrNull(byRoot::containsKey) ?: continue
                 byRoot.getValue(root) += screen.elements[index]
+                lastOf[root] = maxOf(lastOf.getValue(root), index)
             }
-            byRoot.map { (index, children) -> Row(screen.elements[index], children) }
+            byRoot.map { (index, children) -> Row(screen.elements[index], children, index, maxOf(index, lastOf.getValue(index))) }
         }
     }
 
-    private class Row(val root: ScreenElement, private val children: List<ScreenElement>) {
+    /** A card's [root], its elements, its root's [index] in the snapshot and the [lastIndex] of its elements. */
+    private class Row(val root: ScreenElement, private val children: List<ScreenElement>, val index: Int, val lastIndex: Int) {
         fun one(id: String) = children.singleOrNull { it.id() == id }
         val item = one("alarm_list_item")
 
