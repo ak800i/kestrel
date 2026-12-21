@@ -53,7 +53,7 @@ internal class StepPath {
     /** The running step's action had [outcome], which names how it failed when it failed, and the rule of a refusal. */
     fun acted(outcome: Outcome?) = change {
         val refused = outcome as? Outcome.Refused
-        it.copy(failure = StepFailure.of(outcome), refusedBy = refused?.rule, refusedApp = refused?.app, cause = (outcome as? Outcome.Failed)?.cause)
+        it.copy(failure = StepFailure.of(outcome), refusedBy = refused?.rule, refusedApp = refused?.app, cause = (outcome as? Outcome.Failed)?.cause ?: (outcome as? Outcome.DataOk)?.cause)
     }
 
     /** The running step's call broke [fault] after all, as a refused `update_checklist` or `finish`. */

@@ -83,7 +83,8 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
      * What the tool did: [Set] with its result and the app in [front] afterwards; or [NotSet] with the step's outcome.
      */
     sealed interface Result {
-        class Set(val ok: DataResult.Ok, val front: String?) : Result
+        /** [stop] is the fixed word of where a move to the alarm's date stopped, null when it did not stop (plan 9C, Task 16). */
+        class Set(val ok: DataResult.Ok, val front: String?, val stop: String? = null) : Result
 
         class NotSet(val outcome: Outcome) : Result
     }
@@ -102,7 +103,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
     }
 
     // The move's result, and whether it stopped at the task's pause.
-    private class Move(val ok: DataResult.Ok, val paused: Boolean = false)
+    private class Move(val ok: DataResult.Ok, val paused: Boolean = false, val stop: String? = null)
 
     /**
      * `list_alarms`: reads the whole alarm list of the clock that [launch], the list's intent that the launch check cleared,
@@ -204,15 +205,15 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         // The clock's screen shows the alarm for its next time as the intent fired; the move takes it to its date.
         val existed = listed.cards.filter { !it.repeats && it.time == asked.time }
         val alarm = ClockAlarm(asked.time, firing.label, checkNotNull(asked.date), firing.next, at.toLocalDate(), existed)
-        if (!advance(OperationState.MOVING)) return Result.Set(stopped(alarm, "the authorization was lost"), null)
+        if (!advance(OperationState.MOVING)) return Result.Set(stopped(alarm, "the authorization was lost"), null, stop = "authorization")
         val moved = move(alarm, listed)
-        return if (moved.paused) Result.Set(moved.ok, null) else finish(moved.ok, front, launch.target)
+        return if (moved.paused) Result.Set(moved.ok, null, moved.stop) else finish(moved.ok, front, launch.target, moved.stop)
     }
 
-    private suspend fun finish(result: DataResult.Ok, front: String?, clock: String?): Result.Set {
-        val shown = putBack(front, clock) ?: return Result.Set(result.copy(lines = result.lines + DataLine("While returning, $PAUSED.", emptyList())), null)
+    private suspend fun finish(result: DataResult.Ok, front: String?, clock: String?, stop: String? = null): Result.Set {
+        val shown = putBack(front, clock) ?: return Result.Set(result.copy(lines = result.lines + DataLine("While returning, $PAUSED.", emptyList())), null, stop)
         advance(OperationState.DONE)
-        return Result.Set(result, shown.front)
+        return Result.Set(result, shown.front, stop)
     }
 
     // The phone's time as the alarm intent fires.
@@ -314,43 +315,43 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
     private suspend fun move(alarm: ClockAlarm, listed: Read.Listed): Move {
         val search = ClockSearch(app)
         val pressed = mutableSetOf<ClockControl>()
-        if (run.gate()) return Move(stopped(alarm, PAUSED), paused = true)
-        val first = settled(fingerprint(listed.screen), INTENT_SETTLES) ?: return Move(stopped(alarm, ClockWords.INVENTORY))
+        if (run.gate()) return Move(stopped(alarm, PAUSED), paused = true, stop = "paused")
+        val first = settled(fingerprint(listed.screen), INTENT_SETTLES) ?: return Move(stopped(alarm, ClockWords.INVENTORY), stop = "intent-unseen")
         val inventory = scan(alarm.today, first)
         val problem = inventoryProblem(listed.cards, inventory, alarm, alarm.next)
         if (problem != null) return problem
         var screen = (inventory as Read.Listed).screen
         repeat(app.maxSteps) {
-            if (run.gate()) return Move(stopped(alarm, PAUSED), paused = true)
+            if (run.gate()) return Move(stopped(alarm, PAUSED), paused = true, stop = "paused")
             val before = fingerprint(screen)
             when (val step = app.step(screen, alarm)) {
-                is ClockStep.Moved -> return Move(stopped(alarm, ClockWords.INVENTORY))
-                is ClockStep.Lost -> return Move(stopped(alarm, step.why))
+                is ClockStep.Moved -> return Move(stopped(alarm, ClockWords.INVENTORY), stop = "moved-unseen")
+                is ClockStep.Lost -> return Move(stopped(alarm, step.why), stop = "lost")
                 is ClockStep.Press -> {
                     step.control?.let { control ->
                         run.ports.clockPolicy?.observed(control)
-                        if (control != ClockControl.MONTH && !pressed.add(control)) return Move(stopped(alarm, UNCHANGED))
+                        if (control != ClockControl.MONTH && !pressed.add(control)) return Move(stopped(alarm, UNCHANGED), stop = "repeated")
                     }
-                    press(screen, step)?.let { return Move(stopped(alarm, it)) }
-                    if (step.saves && !advance(OperationState.SAVED)) return Move(line("The alarm could not be verified after Save."))
+                    press(screen, step)?.let { return Move(stopped(alarm, it), stop = "press") }
+                    if (step.saves && !advance(OperationState.SAVED)) return Move(line("The alarm could not be verified after Save."), stop = "unverified")
                     val next = settled(before, settles = 1)
                     if (step.saves) {
                         val saved = scan(alarm.today, next)
                         return inventoryProblem(listed.cards, saved, alarm, alarm.date) ?: Move(moved(alarm))
                     }
-                    screen = next ?: return Move(stopped(alarm, UNCHANGED))
+                    screen = next ?: return Move(stopped(alarm, UNCHANGED), stop = "unchanged")
                 }
                 is ClockStep.Scroll -> {
-                    val direction = search.direction(step.direction) ?: return Move(stopped(alarm, ClockWords.NOT_LISTED))
+                    val direction = search.direction(step.direction) ?: return Move(stopped(alarm, ClockWords.NOT_LISTED), stop = "not-listed")
                     act(screen, step.list, ActionKind.SCROLL, "the alarm list") {
                         moveList(it, direction)
-                    }?.let { return Move(stopped(alarm, it)) }
+                    }?.let { return Move(stopped(alarm, it), stop = "scroll") }
                     val next = settled(before, settles = 1)
                     if (next == null) search.reachedEnd(direction) else screen = next
                 }
             }
         }
-        return Move(stopped(alarm, ClockUnread.TOO_MANY.words))
+        return Move(stopped(alarm, ClockUnread.TOO_MANY.words), stop = "too-many")
     }
 
     private fun addedCards(before: List<ClockCard>, read: Read): List<ClockCard>? {
@@ -360,7 +361,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
     }
 
     private fun inventoryProblem(before: List<ClockCard>, read: Read, alarm: ClockAlarm, expected: LocalDate): Move? {
-        fun problem(why: String): Move {
+        fun problem(why: String, stop: String): Move {
             val result = if (expected == alarm.next) {
                 stopped(alarm, why)
             } else {
@@ -368,16 +369,16 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                     "Kestrel could not verify the alarm after Save: $why. Check the time and date in the clock app.",
                 )
             }
-            return Move(result, paused = read == Read.Paused)
+            return Move(result, paused = read == Read.Paused, stop = if (expected == alarm.next) stop else "unverified")
         }
-        if (read == Read.Paused) return problem(PAUSED)
-        if (read is Read.Unread) return problem(read.words)
-        val remaining = addedCards(before, read) ?: return problem(ClockWords.INVENTORY)
+        if (read == Read.Paused) return problem(PAUSED, "paused")
+        if (read is Read.Unread) return problem(read.words, "unread-${read.why.wire}")
+        val remaining = addedCards(before, read) ?: return problem(ClockWords.INVENTORY, "inventory")
         val matches = remaining.filter { it.on && it.matches(alarm.time, alarm.label, expected) }
         return when {
-            matches.size > 1 -> problem(ClockWords.ALIKE)
+            matches.size > 1 -> problem(ClockWords.ALIKE, "alike")
             matches.size == 1 && remaining.size == 1 -> null
-            else -> problem(ClockWords.INVENTORY)
+            else -> problem(ClockWords.INVENTORY, "inventory")
         }
     }
 

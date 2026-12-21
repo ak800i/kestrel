@@ -84,7 +84,8 @@ sealed interface Outcome {
         override fun toString(): String = "CheckFailed(what=${what.length} chars)"
     }
 
-    data class DataOk(val count: Int) : Outcome {
+    /** [cause] is the fixed word of what stopped a part of the step that its result names, such as a clock's move (plan 9C). */
+    data class DataOk(val count: Int, val cause: String? = null) : Outcome {
         override fun words(quoting: Quoting): String = "ok (${items(count)})"
     }
 

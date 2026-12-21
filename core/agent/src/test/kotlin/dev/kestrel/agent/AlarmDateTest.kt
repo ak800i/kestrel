@@ -99,7 +99,10 @@ class AlarmDateTest {
         // The calendar does not answer the date's press.
         harness.clockScreens("alarm_card" to "editor", "schedule_alarm_action" to "calendar")
 
-        harness.run("set an alarm for 10:45 tomorrow called Probe")
+        val report = harness.run("set an alarm for 10:45 tomorrow called Probe")
+
+        // The step's record names where the move stopped, by a fixed word (plan 9C, Task 16).
+        assertEquals("set_alarm#unchanged", report.path.first().wire)
 
         val text = harness.lastRequestText()
         assertTrue(
@@ -160,11 +163,12 @@ class AlarmDateTest {
         val harness = harness(calls = listOf(evening("Probe"), stop), at = LocalTime.of(17, 40))
         harness.clockScreens(after = "list-alike")
 
-        harness.run("set an alarm for 22:45 tomorrow called Probe")
+        val report = harness.run("set an alarm for 22:45 tomorrow called Probe")
 
         assertTrue(harness.kinds().toString(), "Tap" !in harness.kinds())
         val text = harness.lastRequestText()
         assertTrue(text, text.contains("and could not move it to tomorrow on the clock's screen: ${ClockWords.ALIKE}."))
+        assertEquals("set_alarm#alike", report.path.first().wire)
     }
 
     @Test

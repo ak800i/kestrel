@@ -94,6 +94,7 @@ internal class DataSteps(private val run: TaskRun) {
             val result = runAllowed(call, sharePackage, front, now, contact?.ref) ?: return Done(call.tool, Outcome.PermissionRefused)
             if (result is DataResult.Failed) return Done(call.tool, Outcome.Failed(result.reason), detail = detail(call), data = failedLines(result))
             var scheduled: DataResult.Ok? = null
+            var stop: String? = null
             // The app's screen that the tool prepared opens only through the launch check (plan 6B-basefix).
             val launched = (result as? DataResult.Opens)?.let { opens ->
                 val launch = when (val checked = run.launches.intent(opens.intent)) {
@@ -114,6 +115,7 @@ internal class DataSteps(private val run: TaskRun) {
                     is AlarmSchedule.Result.Set -> {
                         if (call == AgentCall.ListAlarms) run.ports.data.alarmsRead(clock.ok)
                         scheduled = clock.ok
+                        stop = clock.stop
                         shown = clock.front ?: shown
                     }
                     null -> if (!run.launches.open(launch).done) return Done(call.tool, Outcome.Failed(NOT_OPENED), detail = detail(call))
@@ -132,7 +134,7 @@ internal class DataSteps(private val run: TaskRun) {
             } else {
                 null
             }
-            val outcome = if (ok.lines.isEmpty()) Outcome.DataEmpty else Outcome.DataOk(ok.lines.size)
+            val outcome = if (ok.lines.isEmpty()) Outcome.DataEmpty else Outcome.DataOk(ok.lines.size, stop)
             // add_contact adds nothing when the contact already has that number, and the report must not say it did.
             val unchanged = call is AgentCall.AddContact && ok.lines.any { it.fixed == DataPort.ADDED_NOTHING }
             return Done(call.tool, outcome, detail = detail(call), data = DataResultText.of(ok, run.redactor, run.quoting), after = after, unchanged = unchanged)

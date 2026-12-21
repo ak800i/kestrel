@@ -26,7 +26,10 @@ data class StepNote(
     val fault: CallFault? = null,
     val front: String? = null,
     val refusedApp: String? = null,
-    /** A fixed word for why the step failed, when Kestrel names one, such as a clock list's `no-list` (plan 9C). */
+    /**
+     * A fixed word for why the step failed, when Kestrel names one, such as a clock list's `no-list`, or for where a part of
+     * a step that its result names stopped, such as `set_alarm`'s move to its date (plan 9C).
+     */
     val cause: String? = null,
 ) {
     /**
