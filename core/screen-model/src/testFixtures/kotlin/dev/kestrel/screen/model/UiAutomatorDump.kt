@@ -67,6 +67,9 @@ object UiAutomatorDump {
     /** kestrel-api37's Settings page [page] (`main`, `main-scrolled`, `accessibility`, `security`, `device-admin`, `passwords`). */
     fun settingsApi37(page: String): ScreenSnapshot = read("settings-api37/$page.xml")
 
+    /** The A71's Samsung Settings page [page] (`main`, `wifi`, `bluetooth`, `display`, `sound`), scrubbed to its heading (plan 9C, Task 19). */
+    fun settingsA71(page: String): ScreenSnapshot = read("settings-a71/$page.xml")
+
     /** The recording at [resource], relative to this package's resources. */
     fun read(resource: String, omitRedacted: Boolean = false): ScreenSnapshot {
         val stream = UiAutomatorDump::class.java.getResourceAsStream(resource) ?: throw IllegalArgumentException("No recording $resource")

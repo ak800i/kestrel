@@ -96,6 +96,18 @@ class ScreenTitleTest {
         }
     }
 
+    // Plan 9C, Task 19: Samsung's Settings on the A71 (One UI 5.1) draws a page's heading in its app bar's extended title
+    // while the bar is expanded, and in the action bar's title once it is collapsed; recordings scrubbed to the heading.
+    @Test
+    fun samsungSettingsPagesAreNamedByTheirAppBarsTitle() {
+        val headings = mapOf("main" to "Settings", "wifi" to "Wi-Fi", "bluetooth" to "Bluetooth", "display" to "Display", "sound" to "Sounds and vibration")
+        for ((page, heading) in headings) {
+            val snapshot = UiAutomatorDump.settingsA71(page)
+            assertEquals(page, heading, ScreenTitle.of(snapshot, snapshot.windows.single(), appLabel = null))
+            assertEquals(page, heading, ScreenTitle.of(snapshot, snapshot.windows.single(), appLabel = null, withRule3 = false))
+        }
+    }
+
     // The main Settings list has no collapsing toolbar, so its title is not one of its rows' names, scrolled or not.
     @Test
     fun theMainSettingsListIsNotNamedByARow() {
