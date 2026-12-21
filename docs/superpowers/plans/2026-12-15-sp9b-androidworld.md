@@ -1149,3 +1149,49 @@ Found on contact with the code and the device; each changes the decision or inte
 - **A64 (fix round 2, the parse on kestrel-aw).** Targeted runs on `3fde8d01`, which counts each run's parses by outcome (`vision=asked/failed/malformed/disagreed/shown`), showed the parse asked and every time dropped as a disagreement: kestrel-aw holds none of Kestrel's OCR models (`look_closer` goes straight to its screenshot there), so OCR read nothing to agree with. A parse is now checked and repaired only when the phone has OCR, and shown as it came otherwise. Whether kestrel-aw should get the OCR models (`scripts\push-models.ps1` does not accept it) is the controller's decision.
 - **A65 (fix round 2, a parsed record's words).** Round 2's trial (b) lost two calendar tasks to a hand-over: the vision parse showed an event titled "Call with …" as `VISION text`, the model tapped it to open the event, and the safety check read Call in the tapped line's words and handed the tap over as a phone call, until the hand-over expired. A parsed text, image or list item is content, whose words name what it shows, not what a press on it does, as a record's title in the tree names none; a parsed control and an OCR line are read as before, and the phone app's rules and the emergency words still apply. `OcrLine.content` holds which roles are content (the one list of roles, which `VisionParses.ROLES` reads), the observation carries it to the table, and `Proposal.pointAction` is the one reading of a point's words that the label words, the share start and the send check use (`e68aba59`; `SafetyCheckTest` and `ActionMapperTest`, each failing first). This helps the owner whenever a parsed screen shows a record that names an action, such as an event, a note or a contact called "Call …" or "Send …".
 - **A66 (fix round 2, the results).** Both trials ran on `bb73ce67`, after a classification of round 1's (b) failures that a second reader checked (class agreement 21/53). Configuration (b), `androidworld-r2-b-20261220-082000`: 50.9% (round 1: 54.3%), false completion 4.8% (12.5%), 556.01 credits (692.24), egress check passed; 14 tasks gained and 18 lost. Configuration (a), `androidworld-r2-a-20261220-123424`: 55.2% (56.9%), false completion 7.4% (14.3%), 783.0 credits (584.41), 1554 steps (1390), egress check passed; 10 gained and 12 lost, of which 6 ended at the step limit after a rejected completion claim and 1 was the call hand-over of A65. Round 2 halved false completions in both configurations; the pass rate stayed within the noise of one trial, because the audit's rejections cost steps on tasks with tight budgets, and the parse runs on 66 to 68 of 116 tasks, which raised the cost in (a). The (b) failures' causes are in that trial's `causes.jsonl` (first reader only; the two hand-overs reviewed). A part run on `e68aba59` (`androidworld-r2-call-20261220-165141`) handed nothing over in the three calendar tasks that create an event and passed 2 of 3. The owner's dry suite on kestrel-api37b on `db0a90e2`: 15 passed and 68 skipped of 83, as in round 1; `TypeTest` there: 8 of 8.
+
+### A67. Fix round 3, 20–22 December 2026
+
+All four scored trials ran on `9f73c6af` with the same APK (`fee0abc26be0dda6edecd344a013db614a01a7bc35e4e0b3c75d44d98c46f3e4`), the default profile, `routeLearning=auto` in each fresh session, all 116 instances scored, no actions after quiet and all 12 captures per trial passing egress. Each folder below starts with `eval-results\androidworld-`.
+
+| Trial | Passed | Success | False completion | Steps | Credits | `repeat` calls |
+|---|---:|---:|---:|---:|---:|---:|
+| `r3-b1-20261220-200356` | 72 | 62.1% | 5.3% | 1,551 | 1,017.08 | 27 |
+| `r3-b2-20261221-034653` | 65 | 56.0% | 11.1% | 1,575 | 763.73 | 31 |
+| `r3-b3replacement-20261221-161653` | 67 | 57.8% | 10.8% | 1,576 | 987.43 | 29 |
+| `r3-a-20261221-204137` | 74 | 63.8% | 2.7% | 1,569 | 1,154.00 | 30 |
+
+Screen-only (b) averaged **58.6%** (204/348), range 56.0–62.1%, sample standard deviation 3.1 percentage points. That is 4.3 points above round 1 and 7.8 above round 2. Both earlier rounds had only one trial, so these differences do not establish how much any one change helped. Mean false completion rose to 9.1% from round 2's 4.8%, below round 1's 12.5%. Mean cost was 922.75 credits. With data tools (a), success rose by 6.9 and 8.6 points respectively, at higher cost.
+
+The first `r3-b3-20261221-083906` stopped after 100 instances. PCAPdroid's stream reset during the last batch and it had stopped capturing before close. The egress check returned 22 (incomplete capture, `egress-invalid.log`); that trial could not be scored. Its session was ended and the replacement started fresh. The four scored trials cost 3,922.24 credits, plus 739.70 for the excluded run, **4,661.94** total. Only the `.pcap` files were removed after recording the verdicts.
+
+One primary cause per failed instance, first reading only. Each trial's `causes.jsonl` holds the task, end state, step history and evidence. An unresolved rejection does not necessarily mean the original claim was correct.
+
+| Cause | b1 | b2 | b3 replacement | b total | a |
+|---|---:|---:|---:|---:|---:|
+| List iteration | 16 | 12 | 12 | 40 | 14 |
+| Unfamiliar navigation | 8 | 10 | 7 | 25 | 10 |
+| Step budget | 7 | 7 | 6 | 20 | 7 |
+| Incorrect completion | 3 | 7 | 6 | 16 | 2 |
+| Date navigation | 4 | 4 | 5 | 13 | 2 |
+| Unresolved audit rejection | 0 | 3 | 6 | 9 | 0 |
+| Consent | 1 | 2 | 2 | 5 | 1 |
+| Handover | 1 | 2 | 1 | 4 | 1 |
+| Visual content | 1 | 2 | 1 | 4 | 1 |
+| Web content | 2 | 1 | 1 | 4 | 2 |
+| Unavailable check | 1 | 1 | 1 | 3 | 0 |
+| Text or file edit | 0 | 0 | 1 | 1 | 0 |
+| Provider or context size | 0 | 0 | 0 | 0 | 2 |
+| Total | 44 | 51 | 49 | 144 | 42 |
+
+`repeat` was used in 74 screen-only tasks, compared with one call in round 2. More use did not eliminate list failures: some scans stopped on rows without identifying text, some spent most of the remaining steps, and comparing details still required opening individual records. No app-specific rules were added.
+
+**Tests before the fixes:**
+
+- `daaa04ee`: both two-step runs paused at the limit instead of accepting a correction or ending a fourth unsupported claim as unverified.
+- `a29cec52`: the audit had lost an earlier value from the same app and sent both an initial guess and its correction without identifying the final answer.
+- `70df3313`: `repeat` could not read pages without tapping, the list offered no read operation, and a failed scroll was reported as the end. The old observation, prompt and tool snapshots also differed.
+- `dbd19590`: a name that included the maker and edition failed to find the app when the launcher joined the product's words. The test also covers ambiguity and restricted handlers.
+- `9f73c6af`: automatic route advice was absent, the mode stayed at `SUGGEST`, the store held zero instead of 20, and Review had no setting. The hook accepted an out-of-scope override, the manifest omitted `auto`, and a target trial with no setting was not refused.
+
+The agent, customization, app debug and evaluation JVM suites passed, as did `kestrelAudit`, `kestrelCheckDebugClassesRelease` and `scripts\test-scripts.ps1`. The three-run dry suite on the clean twin (`kestrel-api37b-20261220-194509`) matched round 2: 15 passed, 68 skipped, none failed.
