@@ -113,6 +113,7 @@ Describe 'spike-s11.ps1' {
             Mock Restore-AccessibilityBaseline { $true }
             Mock Unlock-TestPhone { $true }
             Mock Use-StayAwake { & $Body }
+            Mock Read-PickerScreen { '<hierarchy><node package="com.sec.android.app.launcher"/></hierarchy>' }
         }
 
         AfterAll {
@@ -149,6 +150,20 @@ Describe 'spike-s11.ps1' {
             Should -Invoke Assert-NoOwnerFolder -Times 2 -Exactly
             Should -Invoke Assert-SessionOwnerState -Times 1 -Exactly
             Join-Path $root "build\spike-s11-$a71.txt" | Should -Not -Exist
+        }
+
+        It 'closes a picker that is still open when a pick fails, before its other restores' -Skip:($PSVersionTable.PSVersion -lt [version]'7.3') {
+            Mock Invoke-DocumentsPicker { 'the picker showed no Allow within 20 s' }
+            Mock Read-PickerScreen { '<hierarchy><node text="Use this folder" resource-id="android:id/button1" package="com.google.android.documentsui"/></hierarchy>' }
+            Mock Close-DocumentsPicker { $fake.closedAt = $fake.spikeCalls.Count; 'cancelled' }
+
+            & $spike -Serial $a71 3>$null | Out-Null
+
+            $LASTEXITCODE | Should -Be 1
+            Should -Invoke Close-DocumentsPicker -Times 1 -Exactly
+            # The picker closes before the grants are released.
+            @($fake.spikeCalls | Select-Object -Skip $fake.closedAt | Where-Object { $_.Do -eq 'forget' }).Count | Should -Be 1
+            @($fake.paths) | Should -Be @('Documents/KestrelEval')
         }
 
         It 'refuses the clean twin, which holds no owner''s data, before any spike call' -Skip:($PSVersionTable.PSVersion -lt [version]'7.3') {

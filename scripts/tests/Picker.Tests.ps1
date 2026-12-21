@@ -49,3 +49,41 @@ Describe 'Get-PickerPackage and Test-PickerClosed' {
         Test-PickerClosed -Dump 'ERROR: could not get idle state.' -Package $package | Should -BeFalse
     }
 }
+
+# Plan 9C, Task 21: on the A71 the picker did not open at the requested folder, and "Use this folder" was pressed where it
+# opened. A pick presses it only while the picker's header names the requested folder.
+Describe 'Invoke-DocumentsPicker -Folder' {
+    BeforeAll {
+        function Show-Folder([string]$Name) {
+            '<hierarchy><node package="com.google.android.documentsui" text="' + $Name + '" resource-id="com.google.android.documentsui:id/header_title" bounds="[40,300][600,380]" />' +
+                '<node package="com.google.android.documentsui" text="USE THIS FOLDER" resource-id="android:id/button1" clickable="true" bounds="[37,2211][1043,2337]" /></hierarchy>'
+        }
+    }
+
+    It 'knows the requested folder by the header''s exact name' {
+        Test-PickerFolder -Dump (Show-Folder '0123abcd') -Folder '0123abcd' | Should -BeTrue
+        Test-PickerFolder -Dump (Show-Folder 'Download') -Folder '0123abcd' | Should -BeFalse
+        Test-PickerFolder -Dump (Show-Folder '0123ABCD') -Folder '0123abcd' | Should -BeFalse
+        Test-PickerFolder -Dump $pickerDump -Folder '0123abcd' | Should -BeFalse
+    }
+
+    It 'presses nothing while the picker shows another folder' {
+        Mock Read-PickerScreen { Show-Folder 'Download' }
+        Mock Invoke-SettingsCommand {}
+        Mock Start-Sleep {}
+
+        Invoke-DocumentsPicker -Serial R58N66RVD7Z -Choice Use -Folder '0123abcd' -TimeoutSeconds 1 | Should -Be 'the picker did not show the requested folder within 1 s'
+
+        Should -Invoke Invoke-SettingsCommand -Times 0 -Exactly
+    }
+
+    It 'presses Use and then Allow on the requested folder' {
+        $script:reads = 0
+        Mock Read-PickerScreen { $script:reads++; if ($script:reads -eq 1) { Show-Folder '0123abcd' } else { $dialogDump } }
+        Mock Invoke-SettingsCommand {}
+
+        Invoke-DocumentsPicker -Serial R58N66RVD7Z -Choice Use -Folder '0123abcd' | Should -Be 'used'
+
+        Should -Invoke Invoke-SettingsCommand -Times 2 -Exactly
+    }
+}

@@ -118,7 +118,7 @@ function Select-SpikeFolder([string]$Folder, [string]$Label, [switch]$ReadOnly) 
     $request = Invoke-Spike $pick
     if ($request -notmatch "picking=$Label generation=([0-9a-f]{16})") { throw "The hook did not record the picker's request for $Label ($request)." }
     Invoke-Checked "am start -W -n $spikeActivity --es label $Label --es generation $($Matches[1])" | Out-Null
-    $tapped = Invoke-DocumentsPicker -Serial $Serial -Choice Use
+    $tapped = Invoke-DocumentsPicker -Serial $Serial -Choice Use -Folder ($Folder -split '/')[-1]
     if ($tapped -ne 'used') { throw "The picker for $Label could not be tapped: $tapped." }
     $deadline = (Get-Date).AddSeconds(20)
     do {
@@ -160,6 +160,14 @@ if ($CleanOnly) { return }
 if ((Invoke-Spike @{ Do = 'grants' }) -notmatch 'grants=0 ') { throw 'Kestrel holds a persisted grant that the spike did not take, maybe the owner''s folder; spike S11 runs only while it holds none.' }
 # Saved before the first picker opens; its restore below deletes it only once the settings are verified as before.
 Save-AccessibilityBaseline -Path $baseline -Settings (Get-AccessibilitySettings -Serial $Serial)
+# A pick that failed can leave Android's picker open over the owner's screen (the A71, 21 December 2026): it is closed
+# first, as a cancel closes it, before the spike's grants are released.
+Register-Restore 'close the folder picker' 'Press Back on the phone until the folder picker is gone.' {
+    if (Get-PickerPackage -Dump (Read-PickerScreen -Serial $Serial)) {
+        $closed = Close-DocumentsPicker -Serial $Serial -TimeoutSeconds 20
+        if ($closed -ne 'cancelled') { throw $closed }
+    }
+}
 Register-Restore 'release the spike''s grants and delete its folders' "Run: scripts\hook.ps1 -Serial $Serial folder-spike -Do forget, then adb -s $Serial shell rm -rf each folder in $record and delete $record" { Clear-SpikeRun }
 Register-Restore 'put back the accessibility settings' "Settings > Accessibility: put back the services and shortcuts as $baseline names them, then delete it." {
     if (-not (Restore-AccessibilityBaseline -Serial $Serial -Path $baseline)) { throw 'they are not as before' }

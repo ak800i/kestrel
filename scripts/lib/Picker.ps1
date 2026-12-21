@@ -82,18 +82,31 @@ function Close-DocumentsPicker([string]$Serial, [int]$TimeoutSeconds) {
     'the picker did not close after 8 presses of Back'
 }
 
+# Whether the picker's header in a 'uiautomator dump' names $Folder exactly, the folder that the picker shows (its
+# header_title, as Google's DocumentsUI on the A71 draws it; plan 9C, Task 21).
+function Test-PickerFolder([string]$Dump, [string]$Folder) {
+    [bool](@(Get-PickerNode -Dump $Dump | Where-Object { $_.Id -like '*:id/header_title' -and $_.Text -ceq $Folder }).Count)
+}
+
 # Taps the folder picker that shows on $Serial: 'Use' taps "Use this folder" and then "Allow", each when it shows within
-# $TimeoutSeconds; 'Cancel' leaves it with Back (Close-DocumentsPicker). Returns 'used', 'cancelled' or a reason why it
-# could not tap.
-function Invoke-DocumentsPicker([string]$Serial, [ValidateSet('Use', 'Cancel')][string]$Choice, [int]$TimeoutSeconds = 20) {
+# $TimeoutSeconds, and with $Folder "Use this folder" only while the picker shows that folder (Test-PickerFolder); 'Cancel'
+# leaves it with Back (Close-DocumentsPicker). Returns 'used', 'cancelled' or a reason why it could not tap.
+function Invoke-DocumentsPicker([string]$Serial, [ValidateSet('Use', 'Cancel')][string]$Choice, [int]$TimeoutSeconds = 20, [string]$Folder) {
     if ($Choice -eq 'Cancel') { return Close-DocumentsPicker -Serial $Serial -TimeoutSeconds $TimeoutSeconds }
     foreach ($step in 'Use', 'Allow') {
         $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
         $tap = $null
+        $elsewhere = $false
         while (-not $tap -and (Get-Date) -lt $deadline) {
-            $tap = Get-PickerTap -Dump (Read-PickerScreen -Serial $Serial) -Step $step
+            $dump = Read-PickerScreen -Serial $Serial
+            $tap = Get-PickerTap -Dump $dump -Step $step
+            if ($tap -and $step -eq 'Use' -and $Folder -and -not (Test-PickerFolder -Dump $dump -Folder $Folder)) {
+                $tap = $null
+                $elsewhere = $true
+            }
             if (-not $tap) { Start-Sleep -Milliseconds 500 }
         }
+        if (-not $tap -and $elsewhere) { return "the picker did not show the requested folder within $TimeoutSeconds s" }
         if (-not $tap) { return "the picker showed no $step within $TimeoutSeconds s" }
         Invoke-SettingsCommand -Serial $Serial -Command "input tap $tap" | Out-Null
     }
