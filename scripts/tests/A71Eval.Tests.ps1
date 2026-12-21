@@ -57,4 +57,13 @@ Describe 'The A71''s evaluation commands' {
         { Invoke-A71Evaluation -Serial $Serial -Arguments @('rehearse', '--device', $Serial) -Evaluate $evaluate } | Should -Throw '*final alarm inventory*'
         $script:commands[-1] | Should -Be "clock-alarms count --device $Serial"
     }
+
+    It 'runs a live command with Kestrel listening for the evaluation, and a dry one without that frame' {
+        function Use-KestrelForEval([string]$Serial, [scriptblock]$Block) { }
+        Mock Use-KestrelForEval { "framed:$(& $Block)" }
+        Invoke-A71Live -Serial $Serial -Arguments @('suite', '--device', $Serial, '--live') -Body { 'ran' } | Should -Be 'framed:ran'
+        Should -Invoke Use-KestrelForEval -Times 1 -Exactly -ParameterFilter { $Serial -eq 'R58N66RVD7Z' }
+        Invoke-A71Live -Serial $Serial -Arguments @('suite', '--device', $Serial) -Body { 'ran' } | Should -Be 'ran'
+        Should -Invoke Use-KestrelForEval -Times 1 -Exactly
+    }
 }

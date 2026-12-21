@@ -4,7 +4,7 @@
 # before and after the command, each of which must be complete; at its end it puts the screen off again when it was off.
 # It passes -EvalArguments to scripts\eval.ps1 as they are, and refuses before any command on the phone when they are
 # not a rehearse, suite or run command whose --device is -Serial. It exits with scripts\eval.ps1's exit code, and with 1
-# when an inventory is incomplete. The owner's alarms stay as the evaluation's own guards keep them (docs\evaluation.md).
+# when an inventory is incomplete. A live command runs with Kestrel listening for the evaluation (Use-KestrelForEval). The owner's alarms stay as the evaluation's own guards keep them (docs\evaluation.md).
 # Example: scripts\a71-eval.ps1 -Serial R58N66RVD7Z -EvalArguments rehearse,--device,R58N66RVD7Z,--tasks,meetings-alarms
 param(
     [Parameter(Mandatory = $true)][string]$Serial,
@@ -38,6 +38,12 @@ function Invoke-A71Evaluation([string]$Serial, [string[]]$Arguments, [scriptbloc
     $code
 }
 
+# A live command runs with Kestrel's accessibility service on and Kestrel listening (Use-KestrelForEval), as every live
+# series does; a dry clock command selects its own silent input.
+function Invoke-A71Live([string]$Serial, [string[]]$Arguments, [scriptblock]$Body) {
+    if ($Arguments -contains '--live') { return Use-KestrelForEval -Serial $Serial -Block $Body }
+    & $Body
+}
 if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial $Serial -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 Assert-A71EvalArguments -Serial $Serial -Arguments $EvalArguments
 Use-KestrelToolchain
@@ -53,7 +59,9 @@ try {
     if (-not (Unlock-TestPhone -Serial $Serial -ConfigPath (Join-Path $PSScriptRoot '..\corpus\owner\a71-config.json'))) {
         throw 'The A71 did not show its PIN pad clearly, so nothing was typed and the evaluation did not start.'
     }
-    $code = Use-StayAwake -Serial $Serial -Body { Invoke-A71Evaluation -Serial $Serial -Arguments $EvalArguments -Evaluate $evaluate }
+    $code = Use-StayAwake -Serial $Serial -Body {
+        Invoke-A71Live -Serial $Serial -Arguments $EvalArguments -Body { Invoke-A71Evaluation -Serial $Serial -Arguments $EvalArguments -Evaluate $evaluate }
+    }
 } finally {
     if (-not $awake) { Invoke-SettingsCommand -Serial $Serial -Command 'input keyevent KEYCODE_SLEEP' | Out-Null }
 }
