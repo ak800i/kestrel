@@ -67,11 +67,16 @@ class EvaluationClockRunTest {
             store.create(reserved.copy(operations = operations))
             EvaluationClockRun.check(scope)
             assertEquals(listOf("launched", "done"), store.read().operations.map { it.modelState })
-            answer = "operations=g1:saved"
+            answer = "operations=g1:saved clockTraces=start;0,300;;10-140:1!no-anchor~!no-list"
             EvaluationClockRun.check(scope)
             assertEquals(listOf("launched", "saved"), store.read().operations.map { it.modelState })
+            // Plan 9C, Task 16: Kestrel's traces of its failed reads, each on its own line; one of another form is not printed.
+            assertEquals(listOf("clock-trace=start;0,300;;10-140:1!no-anchor", "clock-trace=!no-list"), phone.console.lines.filter { it.startsWith("clock-trace=") })
+            answer = "operations=g1:saved clockTraces=A Private Text"
+            EvaluationClockRun.check(scope)
+            assertEquals(2, phone.console.lines.count { it.startsWith("clock-trace=") })
             assertEquals(
-                listOf("launched", "done", "saved").map { "clock-operation=$it controls=none" },
+                listOf("launched", "done", "saved", "saved").map { "clock-operation=$it controls=none" },
                 phone.console.lines.filter { it.startsWith("clock-operation=") },
             )
         } finally {

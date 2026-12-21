@@ -45,7 +45,12 @@ class EvaluationClockTest {
         }
         override suspend fun advance(id: String, state: OperationState): Boolean = states.add(state)
         override suspend fun moving(id: String) = false
+
+        override fun unread(trace: String) {
+            traces += trace
+        }
     }
+    private val traces = mutableListOf<String>()
 
     private suspend fun alarm(label: String? = identity.label, hour: Int = 12, day: String? = null, weekly: Boolean = false, delay: Boolean = false): Harness {
         val arguments = listOfNotNull(
@@ -137,5 +142,21 @@ class EvaluationClockTest {
         assertFalse(policy.allowsScreenAction("future_mutation", app, app))
         assertTrue(policy.allowsScreenAction("scroll", app, app))
         assertTrue(policy.allowsScreenAction("back", app, app))
+    }
+
+    // Plan 9C, Task 16: a read of the clock's list that fails gives the evaluation's policy its trace.
+    @Test
+    fun aFailedReadOfTheListGivesThePolicyItsTrace() = runTest {
+        val h = Harness(home, listOf(call("list_alarms", null, null, null), stop))
+        h.clockPolicy = policy
+        h.clock.time = now.atZone(ZoneId.of("UTC"))
+        h.screen.resolver = { app }
+        h.screen.installed += app
+        // The clock shows its editor, not its list, so the read stops before any window.
+        h.screen.onOpen(samsung("editor"))
+
+        h.run("which alarms do I have")
+
+        assertTrue(traces.toString(), traces == listOf("!no-list"))
     }
 }

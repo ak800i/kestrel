@@ -248,18 +248,18 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             if (run.gate()) return Read.Paused
             val screen = current ?: run.fresh()
             if (changed) {
-                val window = app.window(screen, today) ?: return Read.Unread(ClockUnread.NO_LIST)
-                if (!reading.add(window, scrolled)) return Read.Unread(checkNotNull(reading.problem))
+                val window = app.window(screen, today) ?: return unread(reading, ClockUnread.NO_LIST)
+                if (!reading.add(window, scrolled)) return unread(reading, checkNotNull(reading.problem))
             }
             val list = app.alarmList(screen)
             if (list == null || (top && bottom)) {
                 return when (val result = reading.finish(top || list == null, bottom || list == null)) {
                     is ListRead.Complete -> Read.Listed(result.cards, screen)
-                    is ListRead.Incomplete -> Read.Unread(result.reason)
+                    is ListRead.Incomplete -> unread(reading, result.reason)
                 }
             }
             val direction = if (!top) Direction.UP else Direction.DOWN
-            act(screen, list, ActionKind.SCROLL, "the alarm list") { moveList(it, direction) }?.let { return Read.Unread(ClockUnread.SCROLL, it) }
+            act(screen, list, ActionKind.SCROLL, "the alarm list") { moveList(it, direction) }?.let { return unread(reading, ClockUnread.SCROLL, it) }
             // A scroll that left the list as it was reached its end, and shows no window to read.
             val next = settled(fingerprint(screen), settles = 1)
             current = next ?: screen
@@ -270,7 +270,13 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 else -> bottom = true
             }
         }
-        return Read.Unread(ClockUnread.TOO_MANY)
+        return unread(reading, ClockUnread.TOO_MANY)
+    }
+
+    // A read that failed, whose trace an evaluation's clock policy keeps as its evidence (plan 9C, Task 16).
+    private fun unread(reading: ClockListReading, why: ClockUnread, words: String = why.words): Read.Unread {
+        run.ports.clockPolicy?.unread(reading.trace(why))
+        return Read.Unread(why, words)
     }
 
     private class Restored(val front: String?)

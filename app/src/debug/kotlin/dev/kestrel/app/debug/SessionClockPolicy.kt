@@ -41,6 +41,14 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
 
     private val lock = Mutex()
     private val controls = java.util.concurrent.CopyOnWriteArrayList<ClockControl>()
+
+    // The traces of the run's failed clock reads (plan 9C, Task 16): geometry and numbers only, by their one form.
+    private val traces = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    override fun unread(trace: String) {
+        if (TRACE.matches(trace) && traces.size < MAX_TRACES) traces += trace
+    }
+
     override fun observed(control: ClockControl) {
         if (controls.size < 60) controls += control
     }
@@ -58,6 +66,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val state = current()
         check(state.active == null && state.grants.isEmpty() && state.timer == null)
         controls.clear()
+        traces.clear()
         store.set(KEY, state.copy(active = run))
     }
 
@@ -101,7 +110,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val grants = state.grants.filter { it.run == state.active }
         val operations = grants.joinToString(",") { "${it.id}:${it.state?.lowercase() ?: "none"}" }.ifEmpty { "none" }
         return "clockPolicy=installed active=${state.active ?: "none"} operations=$operations " +
-            "clockPath=${controls.joinToString(",") { it.name }.ifEmpty { "none" }}"
+            "clockPath=${controls.joinToString(",") { it.name }.ifEmpty { "none" }} clockTraces=${traces.joinToString("~").ifEmpty { "none" }}"
     }
 
     suspend fun revoke(run: String) = lock.withLock {
@@ -146,5 +155,9 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val KEY = SettingKey("evaluation-clock", State.serializer(), State(null, emptyList()))
         val OWNER_PHONE = SettingKey("evaluation-owner-phone", Boolean.serializer(), true)
         private val ID = Regex("[A-Za-z0-9_-]{1,80}")
+
+        // ClockListReading.trace's form: scrolls, numbers and fixed words, never a text of the screen.
+        private val TRACE = Regex("[a-z0-9;,:^?|!-]{1,4000}")
+        private const val MAX_TRACES = 8
     }
 }

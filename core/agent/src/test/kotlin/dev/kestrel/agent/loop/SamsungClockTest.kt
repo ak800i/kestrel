@@ -347,6 +347,19 @@ class SamsungClockTest {
         assertEquals(ClockUnread.UNSEEN, (unseen.finish(true, true) as ListRead.Incomplete).reason)
     }
 
+    // An evaluation's evidence of a failed read (plan 9C, Task 16): each window's edges, flags and cards by their places and
+    // by numbers that the reading gives them, never a card's time or label, and the problem's word.
+    @Test
+    fun aReadingTracesItsWindowsByGeometryAndCardNumbersOnly() {
+        val base = card("bootstrap-on")
+        val (a, b, c) = listOf(7, 8, 9).map { base.copy(time = LocalTime.of(it, 0)) }
+        val reading = ClockListReading(slides = true)
+        assertTrue(reading.add(ClockWindow(listOf(ShownCard(a, 10, 140), ShownCard(b, 150, 280), ShownCard(null, 290, 300)), 0, 300, listOf("x"), hiddenBelow = true), null))
+        assertFalse(reading.add(ClockWindow(listOf(ShownCard(c, 15, 145), ShownCard(b, 155, 285)), 0, 300, hiddenAbove = true), Direction.DOWN))
+        assertEquals("start;0,300;vh1;10-140:1,150-280:2,290-300:?|down;0,300;^;15-145:3,155-285:2!unplaced", reading.trace())
+        assertFalse(reading.trace().contains("07") || reading.trace().contains("8:00"))
+    }
+
     // Only the windows at the list's ends must show every card beyond their shown ones; between them the next window does.
     @Test fun aHiddenCardAtTheListsEndMakesTheReadIncomplete() {
         val base = card("bootstrap-on")

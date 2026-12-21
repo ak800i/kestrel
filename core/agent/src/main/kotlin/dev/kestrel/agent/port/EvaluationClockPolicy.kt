@@ -29,6 +29,12 @@ interface EvaluationClockPolicy {
     suspend fun moving(id: String): Boolean
     fun observed(control: ClockControl) = Unit
 
+    /**
+     * A read of the clock's list that failed, as its trace ([dev.kestrel.agent.loop.ClockListReading.trace]): the windows'
+     * geometry and the cards' numbers only, the evaluation's evidence (plan 9C, Task 16).
+     */
+    fun unread(trace: String) = Unit
+
     companion object {
         const val REFUSAL = "Kestrel set nothing: this evaluation allows only its own test alarms."
         internal val SAFE = setOf(

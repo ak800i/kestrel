@@ -68,6 +68,24 @@ internal class ClockListReading(
     private val required = mutableMapOf<String, Int>()
     private val visible = mutableMapOf<String, Int>()
 
+    // Each window that [add] took or refused, as [describe] gives it, and the number of each card that a window showed.
+    private val trail = mutableListOf<String>()
+    private val numbers = mutableMapOf<ClockCard, Int>()
+
+    /**
+     * The windows of the reading, joined by `|`, and its problem after `!` when it has one: for each, the scroll that showed
+     * it (`start`, `up`, `down`), its edges, its flags (`^` a card left out above, `v` below, `h<n>` rows hidden) and its
+     * cards as `<top>-<bottom>:<number>`, `?` for a card whose time or switch it cut off. A card's number is the order in
+     * which the reading first saw it, never its time or label (plan 9C, Task 16).
+     */
+    fun trace(problem: ClockUnread? = this.problem): String = trail.joinToString("|") + problem?.let { "!${it.wire}" }.orEmpty()
+
+    private fun describe(window: ClockWindow, scrolled: Direction?): String {
+        val flags = (if (window.hiddenAbove) "^" else "") + (if (window.hiddenBelow) "v" else "") + (if (window.hidden.isNotEmpty()) "h${window.hidden.size}" else "")
+        val cards = window.cards.joinToString(",") { shown -> "${shown.top}-${shown.bottom}:" + (shown.card?.let { numbers.getOrPut(it) { numbers.size + 1 } }?.toString() ?: "?") }
+        return "${scrolled?.name?.lowercase() ?: "start"};${window.top},${window.bottom};$flags;$cards"
+    }
+
     fun finish(top: Boolean, bottom: Boolean): ListRead {
         problem?.let { return ListRead.Incomplete(it) }
         if (required.any { (key, count) -> visible.getOrDefault(key, 0) < count }) return ListRead.Incomplete(ClockUnread.UNSEEN)
@@ -82,6 +100,7 @@ internal class ClockListReading(
      */
     fun add(window: ClockWindow, scrolled: Direction?): Boolean {
         if (problem != null) return false
+        trail += describe(window, scrolled)
         val summaries = window.cards.mapNotNull { it.summary }
         if (window.hidden.isNotEmpty()) {
             for ((key, count) in (summaries + window.hidden).groupingBy { it }.eachCount()) {

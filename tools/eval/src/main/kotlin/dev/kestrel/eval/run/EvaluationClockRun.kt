@@ -26,6 +26,8 @@ internal object EvaluationClockRun {
             for (state in states.values.filter { it != "none" }) {
                 scope.console.line("clock-operation=${state.takeIf { it in MODEL_STATES } ?: "unknown"} controls=$path")
             }
+            // Kestrel's traces of its failed reads of the clock's list (plan 9C, Task 16): geometry and numbers only.
+            answer["clockTraces"]?.takeIf { it != "none" && TRACES.matches(it) }?.split('~')?.forEach { scope.console.line("clock-trace=$it") }
             val store = checkNotNull(scope.recovery)
             val record = store.read()
             store.write(record.copy(operations = record.operations.map { operation -> states[operation.grant]?.takeIf { it != "none" }?.let { operation.copy(modelState = it) } ?: operation }))
@@ -37,6 +39,7 @@ internal object EvaluationClockRun {
         value?.takeIf { it != "none" }?.split(',')?.associate { it.substringBefore(':') to it.substringAfter(':', "unknown") }.orEmpty()
 
     private val MODEL_STATES = setOf("launching", "launched", "moving", "saved", "done")
+    private val TRACES = Regex("[a-z0-9;,:^?|!~-]{1,40000}")
 
     fun armRestore(scope: RunScope) {
         if (!OwnerPhoneGuard.required(scope.device)) return

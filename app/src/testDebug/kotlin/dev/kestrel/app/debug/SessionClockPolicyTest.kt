@@ -56,6 +56,21 @@ class SessionClockPolicyTest {
         assertTrue(policy.status(), " operations=first:launching,second:launched " in policy.status())
     }
 
+    // Plan 9C, Task 16: the traces of the run's failed clock reads, which the evaluation prints as its evidence; a new run
+    // starts without them, and a trace of another form is dropped.
+    @Test fun theStateNamesTheRunsTracesOfFailedReads() = runTest {
+        policy.install()
+        policy.start("one")
+        assertTrue(policy.status(), policy.status().endsWith(" clockTraces=none"))
+        policy.unread("start;0,300;;10-140:1|down;0,300;^;15-145:2!unplaced")
+        policy.unread("!no-list")
+        policy.unread("a trace with text")
+        assertTrue(policy.status(), policy.status().endsWith(" clockTraces=start;0,300;;10-140:1|down;0,300;^;15-145:2!unplaced~!no-list"))
+        policy.revoke("one")
+        policy.start("two")
+        assertTrue(policy.status(), policy.status().endsWith(" clockTraces=none"))
+    }
+
     @Test fun aRestartRetainsLaunchAndSaveAndRevocationRemovesAccess() = runTest {
         policy.install()
         policy.start("one")
