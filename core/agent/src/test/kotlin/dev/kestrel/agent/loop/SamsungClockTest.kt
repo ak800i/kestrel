@@ -347,6 +347,31 @@ class SamsungClockTest {
         assertEquals(ClockUnread.UNSEEN, (unseen.finish(true, true) as ListRead.Incomplete).reason)
     }
 
+    // A71 dry run 14's trace: sliding up to the list's top, One UI expands its app bar, so the window that the slide shows
+    // is shorter (976 to 2361) than the one that it slid (301 to 2361); the cards moved by 804 pixels, half the slid
+    // window's height less the touch's slop, more than half of the shorter window's.
+    @Test
+    fun aSlideIsBoundedByTheHeightOfTheWindowThatItSlid() {
+        val base = card("bootstrap-on")
+        val (c10, c11, c12, c13) = listOf(10, 11, 12, 13).map { base.copy(time = LocalTime.of(it, 0)) }
+        val (c14, c15, c16) = listOf(14, 15, 16).map { base.copy(time = LocalTime.of(it, 0)) }
+        val slid = ClockWindow(
+            listOf(
+                ShownCard(c13, 301, 466), ShownCard(c14, 498, 792), ShownCard(c15, 824, 1118), ShownCard(c16, 1150, 1444),
+                ShownCard(c10, 1476, 1770), ShownCard(c11, 1802, 2096), ShownCard(c12, 2128, 2361),
+            ),
+            301, 2361,
+        )
+        val top = ClockWindow(
+            listOf(ShownCard(c13, 976, 1270), ShownCard(c14, 1302, 1596), ShownCard(c15, 1628, 1922), ShownCard(c16, 1954, 2248), ShownCard(null, 2280, 2361)),
+            976, 2361,
+        )
+        val reading = ClockListReading(slides = true)
+        assertTrue(reading.add(slid, null))
+        assertTrue(reading.trace(), reading.add(top, Direction.UP))
+        assertEquals(listOf(c13, c14, c15, c16, c10, c11, c12), (reading.finish(true, true) as ListRead.Complete).cards)
+    }
+
     // An evaluation's evidence of a failed read (plan 9C, Task 16): each window's edges, flags and cards by their places and
     // by numbers that the reading gives them, never a card's time or label, and the problem's word.
     @Test

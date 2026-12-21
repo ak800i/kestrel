@@ -40,7 +40,8 @@ internal sealed interface ListRead {
 internal class ClockListReading(
     /**
      * Whether the list moves by slides of half its height ([dev.kestrel.agent.port.ScreenAction.Slide]): a slide moves the
-     * cards at most as far as the finger, so a window is placed only within half the window's height and a twentieth more,
+     * cards at most as far as the finger, so a window is placed only within half the height of the window that the slide
+     * moved, the one added before it, and a twentieth more,
      * which no reading of a card left out above or below can stretch to a farther place.
      */
     private val slides: Boolean = false,
@@ -111,6 +112,7 @@ internal class ClockListReading(
         if (scrolled == null) {
             if (read) return fail(ClockUnread.UNPLACED)
             place(window, 0)
+            slid = window.bottom - window.top
             return true
         }
         val step = window.bottom - window.top
@@ -124,11 +126,14 @@ internal class ClockListReading(
         if (!slides && required.isEmpty() && !crossesEdge) distances += if (scrolled == Direction.DOWN) step else -step
         if (distances.isEmpty()) return fail(ClockUnread.UNANCHORED)
         val directed = distances.map { offset + it }.distinct().filter { if (scrolled == Direction.DOWN) it > offset else it < offset }
-        val near = directed.filter { abs(it - offset) <= limit(step) }
+        // A slide moves the window that it slid, the one added last, whose height can differ from this one's: One UI expands
+        // its app bar at the list's top (A71 dry run 14).
+        val near = directed.filter { abs(it - offset) <= limit(slid ?: step) }
         if (directed.isNotEmpty() && near.isEmpty()) return fail(ClockUnread.TOO_FAR)
         val fitting = near.filter { fits(window, it) }
         if (fitting.size > 1) return fail(ClockUnread.AMBIGUOUS)
         place(window, fitting.singleOrNull() ?: return fail(ClockUnread.UNPLACED))
+        slid = step
         return true
     }
 
@@ -213,6 +218,9 @@ internal class ClockListReading(
         coveredBottom = if (read) maxOf(coveredBottom, bottom) else bottom
         read = true
     }
+
+    // The height of the window added last, which the next slide moves.
+    private var slid: Int? = null
 
     private fun limit(step: Int): Int = if (slides) step / 2 + step / SLIDE_SLACK else step
 
