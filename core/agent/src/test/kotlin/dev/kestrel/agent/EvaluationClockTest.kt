@@ -11,6 +11,7 @@ import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.OperationState
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.safety.ActionKind
 import dev.kestrel.screen.model.ScreenTree
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
@@ -138,10 +139,22 @@ class EvaluationClockTest {
         val screen = Screens.app(app, "Clock")
         val label = ScreenTree.frontWindow(screen)!!.packageName
         assertTrue(label == app)
-        assertFalse(policy.allowsScreenAction("type_text", app, app))
-        assertFalse(policy.allowsScreenAction("future_mutation", app, app))
-        assertTrue(policy.allowsScreenAction("scroll", app, app))
-        assertTrue(policy.allowsScreenAction("back", app, app))
+        assertFalse(policy.allowsScreenAction("type_text", ActionKind.TYPE, app, app))
+        assertFalse(policy.allowsScreenAction("future_mutation", ActionKind.TAP, app, app))
+        assertTrue(policy.allowsScreenAction("scroll", ActionKind.SCROLL, app, app))
+        assertTrue(policy.allowsScreenAction("back", ActionKind.BACK, app, app))
+    }
+
+    // Plan 9C, Task 16's live run: the clock in front left from the setup must not refuse a read of the calendar, which
+    // acts on no screen.
+    @Test fun aDataReadRunsWhileTheClockIsInFront() = runTest {
+        val read = call("list_events", null, null, null, "from" to "2031-02-03", "to" to "2031-02-03")
+        val h = Harness(samsung("bootstrap-on"), listOf(read, stop))
+        h.clockPolicy = policy
+        h.screen.resolver = { app }
+        h.data.answer("list_events", DataResult.Ok(emptyList()))
+        h.run("which meetings do I have tomorrow")
+        assertTrue(h.data.calls.toString(), h.data.calls == listOf("list_events"))
     }
 
     // Plan 9C, Task 16: a read of the clock's list that fails gives the evaluation's policy its trace.
