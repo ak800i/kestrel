@@ -158,6 +158,19 @@ class AlarmDateTest {
         assertTrue(harness.lastRequestText(), !harness.lastRequestText().contains("Kestrel set nothing"))
     }
 
+    // A71 dry run 12: Samsung Clock shows its list after the intent where Kestrel's read left it, at its end, where the new
+    // card higher up does not show. A window that shows no change after the intent is read whole, and the read decides.
+    @Test
+    fun aWindowThatShowsNoChangeAfterTheIntentIsReadWholeBeforeTheMoveStops() = runTest {
+        val harness = harness(calls = listOf(evening("Probe"), stop), at = LocalTime.of(17, 40))
+        harness.clockScreens(after = "list-before")
+
+        val report = harness.run("set an alarm for 22:45 tomorrow called Probe")
+
+        assertTrue(harness.kinds().toString(), "Tap" !in harness.kinds())
+        assertEquals("set_alarm#inventory", report.path.first().wire)
+    }
+
     @Test
     fun cardsOfTheAlarmThatLookAlikeAfterTheIntentStopTheMoveWithoutAPress() = runTest {
         val harness = harness(calls = listOf(evening("Probe"), stop), at = LocalTime.of(17, 40))

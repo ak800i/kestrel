@@ -316,7 +316,9 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         val search = ClockSearch(app)
         val pressed = mutableSetOf<ClockControl>()
         if (run.gate()) return Move(stopped(alarm, PAUSED), paused = true, stop = "paused")
-        val first = settled(fingerprint(listed.screen), INTENT_SETTLES) ?: return Move(stopped(alarm, ClockWords.INVENTORY), stop = "intent-unseen")
+        // A window that shows no change after the intent is read whole too: Samsung Clock shows its list where the read left it,
+        // at its end, where the new card higher up does not show (A71 dry run 12). The read's inventory decides.
+        val first = settled(fingerprint(listed.screen), INTENT_SETTLES) ?: run.fresh()
         val inventory = scan(alarm.today, first)
         val problem = inventoryProblem(listed.cards, inventory, alarm, alarm.next)
         if (problem != null) return problem
