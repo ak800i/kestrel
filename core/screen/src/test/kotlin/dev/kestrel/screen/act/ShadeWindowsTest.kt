@@ -52,6 +52,27 @@ class ShadeWindowsTest {
         assertFalse(ShadeWindows.listed(listOf(FakeWindow(null, kind = WindowKind.SYSTEM)), display))
     }
 
+    // Plan 9C, Task 19: One UI 5.1's shade on the A71, as the structure probe read it on 20 December 2026: a root without
+    // a view ID, whose direct children are SystemUI's backdrop, scrims, the lock screen's message area and the panel.
+    @Test
+    fun oneUisShadeIsListedByItsPanelUnderARootWithoutAnId() {
+        fun child(id: String) = FakeNode(packageName = SystemUiIds.PACKAGE, viewId = "com.android.systemui:id/$id")
+        fun window(vararg children: String) =
+            FakeWindow(FakeNode(packageName = SystemUiIds.PACKAGE, children = children.map(::child)), id = 7, kind = WindowKind.SYSTEM, bounds = display)
+        val oneUi = window("backdrop", "sec_qp_scrim_behind", "scrim_in_front", "keyguard_message_area_container", "notification_panel")
+        val ids = SystemUiIds(shadePanelIds = setOf("notification_panel"))
+        assertTrue(ShadeWindows.listed(listOf(oneUi, app), display, ids))
+        assertFalse(ShadeWindows.listed(listOf(oneUi, app), display, SystemUiIds()))
+        // Only a direct child of the root names the shade, and only in a window that covers the display.
+        assertFalse(ShadeWindows.listed(listOf(window("backdrop")), display, ids))
+        val deep = FakeWindow(FakeNode(packageName = SystemUiIds.PACKAGE, children = listOf(FakeNode(packageName = SystemUiIds.PACKAGE, children = listOf(child("notification_panel"))))), id = 7, kind = WindowKind.SYSTEM, bounds = display)
+        assertFalse(ShadeWindows.listed(listOf(deep), display, ids))
+        val top = FakeWindow(FakeNode(packageName = SystemUiIds.PACKAGE, children = listOf(child("notification_panel"))), id = 9, kind = WindowKind.SYSTEM, bounds = IntRect(0, 0, 1080, 342))
+        assertFalse(ShadeWindows.listed(listOf(top), display, ids))
+        // The A71's entry of systemui-parts.json names it.
+        assertTrue(ShadeWindows.listed(listOf(oneUi, app), display))
+    }
+
     @Test
     fun theShadeOfALandscapeDisplayIsListedToo() {
         val landscape = IntRect(0, 0, 2400, 1080)

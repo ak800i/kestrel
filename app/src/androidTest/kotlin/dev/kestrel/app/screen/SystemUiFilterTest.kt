@@ -71,7 +71,7 @@ class SystemUiFilterTest {
             var found: Pair<ScreenSnapshot, ScreenElement>? = null
             while (found == null) {
                 val snapshot = screen.session.snapshots.current().snapshot
-                found = snapshot.elements.firstOrNull { it.packageName == SYSTEM_UI && parts.isTile(it) && it.isActionable }?.let { snapshot to it }
+                found = snapshot.elements.indices.firstOrNull { snapshot.elements[it].packageName == SYSTEM_UI && parts.isTile(snapshot, it) && snapshot.elements[it].isActionable }?.let { snapshot to snapshot.elements[it] }
                 if (found == null) delay(100)
             }
             found
@@ -93,9 +93,10 @@ class SystemUiFilterTest {
         for (global in listOf(GlobalAction.NOTIFICATIONS, GlobalAction.QUICK_SETTINGS)) {
             screen.session.actions.global(global)
             screen.awaitElement(15_000) { it.packageName == SYSTEM_UI && it.isActionable }
-            for (element in screen.session.snapshots.current().snapshot.elements.filter { it.packageName == SYSTEM_UI }) {
+            val snapshot = screen.session.snapshots.current().snapshot
+            for ((index, element) in snapshot.elements.withIndex().filter { it.value.packageName == SYSTEM_UI }) {
                 val part = when {
-                    parts.isTile(element) -> "tile"
+                    parts.isTile(snapshot, index) -> "tile"
                     parts.isNotification(element) -> "notification"
                     else -> "other"
                 }

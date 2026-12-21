@@ -101,7 +101,7 @@ class ObservationBuilder(
             if (isSystemUi(window)) {
                 val chain = listOf(index) + ScreenTree.ancestors(snapshot, index)
                 if (parts.isNotification(element) && ScreenTree.ancestors(snapshot, index).none { parts.isNotification(elements[it]) }) notifications++
-                if (chain.any { parts.isTile(elements[it]) } && chain.none { parts.isNotification(elements[it]) }) visible[index] = true
+                if (chain.any { parts.isTile(snapshot, it) } && chain.none { parts.isNotification(elements[it]) }) visible[index] = true
                 // SystemUI's sliders, such as the brightness dialog's and the shade's, stay too (design D19 of sub-project 6).
                 if (element.slider && element.enabled && chain.none { parts.isNotification(elements[it]) }) visible[index] = true
                 continue

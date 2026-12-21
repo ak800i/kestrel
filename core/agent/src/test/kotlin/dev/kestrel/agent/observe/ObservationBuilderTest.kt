@@ -615,7 +615,7 @@ class ObservationBuilderTest {
             ),
             observation.text.lines().drop(1),
         )
-        assertFalse(SystemUiParts.DEFAULT.isTile(tree.snapshot().elements[tile]))
+        assertFalse(SystemUiParts.DEFAULT.isTile(tree.snapshot(), tile))
     }
 
     @Test

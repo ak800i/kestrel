@@ -1,5 +1,5 @@
 {
-  "about": "How Kestrel recognises SystemUI's parts (design D9 of sub-project 5). Every source is merged. Plan 5B fills kestrel-api37 from the trees that its device test records; the controller fills a71 after the owner's first sitting. Tiles stay in an observation; notifications are counted; everything else of SystemUI is dropped. shadeRootIds name the root of the window of the notification shade and Quick Settings, which closing the shade waits for (kestrel-api37b on 2026-12-09: legacy_window_root, while the power menu's root has no ID).",
+  "about": "How Kestrel recognises SystemUI's parts (design D9 of sub-project 5). Every source is merged. Plan 5B fills kestrel-api37 from the trees that its device test records; the controller fills a71 after the owner's first sitting. Tiles stay in an observation; notifications are counted; everything else of SystemUI is dropped. shadeRootIds name the root of the window of the notification shade and Quick Settings, which closing the shade waits for (kestrel-api37b on 2026-12-09: legacy_window_root, while the power menu's root has no ID). One UI 5.1 on the A71 (plan 9C, Task 19, 20 December 2026): its tiles have no ID of their own and are the outermost clickable elements of the tile groups (tileGroupIds), and its shade's root has no ID, so a direct child of the root names the window (shadePanelIds).",
   "sources": {
     "aosp": {
       "tileIds": [],
@@ -18,9 +18,11 @@
     "a71": {
       "tileIds": [],
       "tileClasses": [],
-      "notificationIds": [],
+      "notificationIds": ["expandableNotificationRow"],
       "notificationClasses": [],
-      "shadeRootIds": []
+      "shadeRootIds": [],
+      "tileGroupIds": ["tile_page", "quick_qs_panel"],
+      "shadePanelIds": ["notification_panel"]
     }
   }
 }

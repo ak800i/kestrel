@@ -1,6 +1,7 @@
 package dev.kestrel.agent.observe
 
 import dev.kestrel.screen.model.ScreenElement
+import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.SystemUiIds
 
@@ -11,7 +12,22 @@ import dev.kestrel.screen.model.SystemUiIds
  * dropped. The lists are data, [SystemUiIds] from the resource `systemui-parts.json`.
  */
 class SystemUiParts(private val ids: SystemUiIds) {
-    fun isTile(element: ScreenElement): Boolean = matches(element, ids.tileIds, ids.tileClasses)
+    /**
+     * Whether [snapshot]'s element at [index] is a tile: by its own ID or class, or, without one, as the outermost clickable
+     * element inside a tile group ([SystemUiIds.tileGroupIds], One UI's `tile_page` and `quick_qs_panel`): no clickable
+     * element lies between it and the group, so a tile's clickable label inside it is part of the tile.
+     */
+    fun isTile(snapshot: ScreenSnapshot, index: Int): Boolean {
+        val element = snapshot.elements[index]
+        if (matches(element, ids.tileIds, ids.tileClasses)) return true
+        if (!element.clickable) return false
+        for (ancestor in ScreenTree.ancestors(snapshot, index)) {
+            val above = snapshot.elements[ancestor]
+            if (ids.isTileGroup(above.viewId)) return true
+            if (above.clickable) return false
+        }
+        return false
+    }
 
     fun isNotification(element: ScreenElement): Boolean = matches(element, ids.notificationIds, ids.notificationClasses)
 
