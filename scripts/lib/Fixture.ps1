@@ -187,7 +187,7 @@ function Add-FixtureNode($Source, $Parent, $Rules, [string]$Marker, $Counts) {
     foreach ($name in 'text','content-desc') {
         if (-not $Source.HasAttribute($name)) { continue }
         $value = $Source.GetAttribute($name)
-        if ($known -and -not (($name -eq 'content-desc' -and $rule.dropDescription) -or ($name -eq 'text' -and $rule.dropText))) {
+        if ($known -and -not (($name -eq 'content-desc' -and $rule.dropDescription) -or ($name -eq 'text' -and $rule.dropText) -or $rule.hollow)) {
             $templates = if ($name -eq 'text') { $rule.text } else { $rule.description }
             try {
                 $value = ConvertTo-FixtureText $value $templates $Marker $Counts $Rules.ringDay
@@ -201,6 +201,8 @@ function Add-FixtureNode($Source, $Parent, $Rules, [string]$Marker, $Counts) {
         }
         $node.SetAttribute($name, $value)
     }
+    # A hollow node keeps its own structure, but none of its children, which may be another app's (a notification's layout).
+    if ($rule.hollow) { return }
     foreach ($child in $Source.SelectNodes('*')) { Add-FixtureNode $child $node $Rules $Marker $Counts }
 }
 

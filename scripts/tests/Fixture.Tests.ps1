@@ -64,6 +64,17 @@ Describe 'Converting an A71 recording' {
         [IO.File]::ReadAllText($out) | Should -Not -Match 'Private'
         $counts.Emptied | Should -Be 2
     }
+    It 'keeps a hollow rule''s node with its class, bounds and flags, but without its texts and its children (plan 9C, Task 19)' {
+        $rules = Join-Path $TestDrive 'hollow.json'
+        [IO.File]::WriteAllText($rules, '{"packages":["com.android.systemui"],"nodes":[{"id":"com.android.systemui:id/expandableNotificationRow","class":"android.widget.FrameLayout","parent":"","hollow":true}]}')
+        $tree = [xml]'<hierarchy><node package="com.android.systemui" class="android.widget.FrameLayout" resource-id="com.android.systemui:id/expandableNotificationRow" text="Private" content-desc="Private" clickable="true" bounds="[0,10][1080,200]"><node package="com.private.app" class="Private" resource-id="com.private.app:id/private" text="Private"/></node></hierarchy>'
+        $null = ConvertTo-Fixture -Tree $tree -Allowlist $rules -Out $out
+        $text = [IO.File]::ReadAllText($out)
+        $text | Should -Not -Match 'Private|private'
+        $node = ([xml]$text).hierarchy.node
+        @($node.GetAttribute('resource-id'), $node.GetAttribute('class'), $node.GetAttribute('bounds'), $node.GetAttribute('clickable'), $node.GetAttribute('package')) | Should -Be @('com.android.systemui:id/expandableNotificationRow', 'android.widget.FrameLayout', '[0,10][1080,200]', 'true', 'com.android.systemui')
+        $node.SelectNodes('node').Count | Should -Be 0
+    }
     It 'names why a recording was rejected by the allowlist''s words only, never by a recorded value (plan 9C, Task 19)' {
         $app = 'com.sec.android.app.clockpackage'
         $rulesPath = "$PSScriptRoot\..\lib\fixtures\samsung-clock.json"
