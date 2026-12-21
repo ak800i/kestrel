@@ -22,7 +22,9 @@ import org.junit.Test
 class SystemUiPartsTest {
     private val parts = SystemUiParts.DEFAULT
 
-    private fun a71(name: String): ScreenSnapshot = UiAutomatorDump.read("/dev/kestrel/agent/systemui/a71/$name.xml")
+    // Replayed through the snapshot's own rules, which keep only the elements that a live snapshot keeps (plan 9C, Task 19:
+    // the A71's SystemUiFilterTest found no tile while the raw recording held the tile groups).
+    private fun a71(name: String): ScreenSnapshot = UiAutomatorDump.snapshot(UiAutomatorDump.read("/dev/kestrel/agent/systemui/a71/$name.xml"))
 
     private fun tiles(snapshot: ScreenSnapshot) = snapshot.elements.indices.filter { parts.isTile(snapshot, it) }
 
