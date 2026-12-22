@@ -13,6 +13,7 @@ For people who use Kestrel:
 For people who build and test Kestrel:
 
 - [Building and releasing](building.md): what the build needs, the Gradle commands, and how a release is made.
+- [Coding standards](../CODING_STANDARDS.md): the rules that a review of a change applies.
 - [Release checklist](release-checklist.md): what must pass before a release's tag.
 - [Testing on a device](testing.md): the device tests, the emulator `kestrel-api37`, the debug hooks and the spikes.
 - [The agent's evaluation](evaluation.md): the task suite, its baseline, the injection fixtures and the egress check.
