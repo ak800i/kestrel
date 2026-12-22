@@ -26,7 +26,12 @@ internal object ListTextStyles {
 
     private fun styles(snapshot: ScreenSnapshot, list: Int, table: ObservationTable, capture: Capture.Captured): Map<Int, String> {
         val elements = snapshot.elements
-        val excluded = capture.blocked + table.redactedBounds + elements.filter { it.password || it.dataSensitive }.map { it.bounds }
+        val parents = ScreenTree.ancestors(snapshot, list)
+        val excluded = capture.blocked + table.redactedBounds + elements.filterIndexed { index, element ->
+            // Floating controls can cover text within the same window.
+            element.password || element.dataSensitive ||
+                (element.clickable && index != list && index !in parents && list !in ScreenTree.ancestors(snapshot, index))
+        }.map { it.bounds }
         val image = IntRect(0, 0, capture.image.width, capture.image.height)
         val result = mutableMapOf<Int, String>()
         for ((index, element) in elements.withIndex()) {

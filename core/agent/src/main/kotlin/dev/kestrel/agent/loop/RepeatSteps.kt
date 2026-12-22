@@ -40,7 +40,8 @@ internal class RepeatSteps(private val run: TaskRun) {
         }
         val brief = if (call.effect == RowEffect.READ) "repeat read ${screen.pages.size} pages" else "repeat did ${record.handled.size} rows"
         val result = line(record, brief)
-        val line = listOf(result).plus(screen.pages).joinToString("\n")
+        val summary = screen.rows.summary()?.takeIf { it.length + screen.pages.sumOf(String::length) <= PAGE_CHARS }
+        val line = listOfNotNull(result, summary).plus(screen.pages).joinToString("\n")
         // The audit reads the loop's record with the pages that it read: what Kestrel read is evidence (fix round 4). Only
         // a read and an opened row's return read pages, and neither changes anything.
         run.auditNote(Tools.REPEAT, line)
@@ -73,6 +74,7 @@ internal class RepeatSteps(private val run: TaskRun) {
 
     private inner class Screen(private val call: AgentCall.Repeat, private val listKey: String, private val className: String?) : LoopScreen {
         val pages = mutableListOf<String>()
+        val rows = ScannedRows()
 
         // The loop's actions so far: the first is the step of the call itself, as a tap is, and each later one a step of its own.
         private var actions = 0
@@ -100,6 +102,7 @@ internal class RepeatSteps(private val run: TaskRun) {
             val number = observation.table.byKey(snapshot.elements[list].key)?.number ?: return LoopStop.LIST_GONE
             if (call.effect == RowEffect.READ) {
                 val styles = ListTextStyles.read(run, snapshot, list, observation.table)
+                rows.add(snapshot, list, observation.table, styles)
                 pages += observation.earlier(styles)
             }
             step()

@@ -34,6 +34,15 @@ class CompletionAuditTest {
     private val accepted = buildJsonObject { put("audit", "accepted") }
 
     @Test
+    fun theAuditUsesTheSameLocalDateAsTheAgentForRelativeDates() = runTest {
+        val harness = harness(finish("Tomorrow", "See you tomorrow!"), accepted)
+        harness.run("When will Ana arrive?")
+
+        val date = harness.requestText(0).lineSequence().single { it.startsWith("Today is ") }
+        assertTrue(date in text(audits(harness).single()).lines())
+    }
+
+    @Test
     fun aRejectedFinishLeavesTheLastStepForTheCorrectedClaim() = runTest {
         val harness = harness(
             finish("Read it.", "See you tomorrow!"), rejected("the actual message"),
@@ -78,14 +87,14 @@ class CompletionAuditTest {
     @Test
     fun theAuditChecksTheLastSpokenCorrectionRatherThanEarlierGuesses() = runTest {
         val harness = harness(
-            call("say", null, null, null, "text" to "Today"),
+            call("say", null, null, null, "text" to "Yesterday"),
             call("say", null, null, null, "text" to "Tomorrow"),
             finish("I checked.", "See you tomorrow!"),
         )
         harness.run("When will I see Ana?")
         val audit = text(audits(harness).single())
         assertTrue(audit, "Exact answer to check:\nTomorrow" in audit)
-        assertFalse(audit, "Today" in audit)
+        assertFalse(audit, "Yesterday" in audit)
     }
 
     private fun harness(vararg replies: JsonObject): Harness = Harness(Screens.chats(), listOf(tap) + replies).apply {

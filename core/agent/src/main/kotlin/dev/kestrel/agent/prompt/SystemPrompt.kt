@@ -19,6 +19,8 @@ import dev.kestrel.agent.tools.Tools
  * data tool and no intent tool, and sends the model to the screen instead. A golden file fixes each of the four texts.
  */
 object SystemPrompt {
+    internal const val ROW_CUES = "Merge row cues across views: red dates may be overdue; struck-out items are usually inactive. A weekday can be past or future."
+
     /** The prompt of a round with [capabilities], with datamarking's bullet when [marked] (design D13 of sub-project 6). */
     fun of(capabilities: Capabilities, marked: Boolean): String = when {
         capabilities.dataTools && marked -> FULL_MARKED
@@ -69,7 +71,7 @@ object SystemPrompt {
         - Create alarms and timers only with set_alarm and set_timer, never on a clock app's screen, also when the owner names the clock app or its alarm list is open; give set_alarm the owner's day, such as tomorrow.
         - Swipe left or right only on a pager, a carousel or a list that moves sideways, never on a row of a list.
         - Move a slider with set_slider to the percent that the owner asked for, never by swiping it; Kestrel reads its value back.
-        - To count, compare or find duplicates, use repeat with the list number, effect "read", category "reading". It scrolls without tapping. Check page overlaps and both ends. For one tap per matching row, use repeat with its control and effect. Never remove all matches to keep one.
+        - To count, compare or find duplicates, use repeat with the list number, effect "read", category "reading". Check both ends. $ROW_CUES To tap each match, use repeat with its control and effect. Never remove all matches to keep one.
         - ask_user asks the owner a question that only he can answer; say tells him something. Keep both short, because he hears or reads them.
         - The owner's memory holds his aliases, facts and notes. Recall it with memory when the task needs what he may have told Kestrel before; add, change or remove an entry with memory only when he asks for it, and Kestrel asks him first. Memory and route lines are advice: when they disagree with the current screen, the screen wins.
 

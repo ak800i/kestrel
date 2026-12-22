@@ -5,6 +5,7 @@ import dev.kestrel.agent.Claim
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.port.TaskLog
+import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
@@ -55,6 +56,7 @@ data class AuditEvidence(
     val summary: String,
     val image: Part.Image? = null,
     val steps: List<String> = emptyList(),
+    val today: String? = null,
 ) {
     override fun toString(): String =
         "AuditEvidence(words=${words.length} chars, checklist=${checklist != null}, screens=${screens.size}, data=${data.size}, " +
@@ -83,7 +85,7 @@ object CompletionAudits {
         or when a list was not read to its end for a task about every item.
         For a question, derive the answer independently from the observed screens and data, then compare the exact
         answer to check. Never use the agent's checklist, summary, earlier verdicts or assertions as proof. Check
-        filters, dates, units and arithmetic, counting overlapping rows only once. Distinguish an item's type from
+        filters, dates, units and arithmetic, counting overlapping rows only once. ${SystemPrompt.ROW_CUES} Distinguish an item's type from
         its state (a checkbox can identify a task even when unchecked). Reject answers that lack evidence, omit or
         add items, or violate an explicit format, including extra prose. State the specific discrepancy and step.
         For actions, compare earlier source values with the final result; a later screen supersedes an older state.
@@ -129,6 +131,7 @@ object CompletionAudits {
     fun request(evidence: AuditEvidence): ChatRequest {
         val text = buildString {
             appendLine("The owner's words: ${evidence.words}")
+            evidence.today?.let { appendLine("Today is $it.") }
             evidence.checklist?.let { appendLine("The agent's checklist:\n$it") }
             appendLine("The agent's finish summary: ${evidence.summary}")
             if (evidence.steps.isNotEmpty()) appendLine("The steps that the agent did, as Kestrel recorded them:\n${evidence.steps.joinToString("\n")}")
@@ -239,6 +242,7 @@ internal class AuditSteps(private val run: TaskRun) {
             summary = call.summary,
             image = run.auditImage(),
             steps = steps.toList(),
+            today = run.today,
         )
         val audit = run.audited(evidence)
         run.log(TaskLog.Kind.REPLY, "audit: ${audit::class.simpleName}")

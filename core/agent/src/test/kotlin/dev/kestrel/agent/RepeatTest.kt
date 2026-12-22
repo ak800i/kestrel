@@ -16,6 +16,25 @@ import org.junit.Test
 /** Plan 9B, Task 15: `repeat` in a run, its safety, its steps and its record. */
 class RepeatTest {
     @Test
+    fun aScanJoinsOverlappingRowsWithoutMergingIdenticalNeighbours() = runTest {
+        val harness = harness(
+            listOf("First", "First", "Middle", "Tail"),
+            call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read", "reason" to "read all", "category" to "reading"),
+            call("fail", null, null, null, "reason" to "Read only."),
+        )
+        harness.screen.on({ action, snapshot -> action is ScreenAction.Scroll && snapshot.elements.any { it.text == "First" } }) {
+            notes(listOf("Middle", "Tail", "Last"))
+        }
+        harness.run("How many notes are there?")
+        val result = harness.requestText(1)
+        assertTrue(result, "5 rows in reading order" in result)
+        val summary = result.substringAfter("5 rows in reading order").substringBefore("Earlier screen")
+        assertEquals(2, Regex("\"First\"").findAll(summary).count())
+        assertEquals(1, Regex("\"Middle\"").findAll(summary).count())
+        assertTrue(summary, "\"Last\"" in summary)
+    }
+
+    @Test
     fun readingAListPreservesTheColourAndStrikethroughThatItsTreeOmits() = runTest {
         val screen = ScreenBuilder.screen("com.example.notes", "Notes") {
             val list = list("Notes", 200, 2200, viewId = "notes")
@@ -23,6 +42,8 @@ class RepeatTest {
             namedRow(listOf("Closed"), 500, parent = list)
             namedRow(listOf("Plain"), 700, parent = list)
             namedRow(listOf("Covered"), 900, parent = list)
+            namedRow(listOf("Obscured"), 1100, parent = list)
+            button("Floating", 1100)
         }
         for (approved in listOf(false, true)) {
             val harness = Harness(
@@ -37,17 +58,14 @@ class RepeatTest {
                 override val width = 1080
                 override val height = 2200
 
-                override fun pixels(box: IntRect): IntArray {
-                    check(box.top < 800)
-                    return IntArray(box.width * box.height) { i ->
-                        val x = i % box.width
-                        val y = i / box.width
-                        val stroke = x in 12..180 && y in 8..32 && (x % 12 < 3 || (box.top == 410 && y == 20))
-                        when {
-                            !stroke -> 0xFFFFFFFF.toInt()
-                            box.top == 210 -> 0xFFE04830.toInt()
-                            else -> 0xFF666666.toInt()
-                        }
+                override fun pixels(box: IntRect): IntArray = IntArray(box.width * box.height) { i ->
+                    val x = i % box.width
+                    val y = i / box.width
+                    val stroke = x in 12..180 && y in 8..32 && (x % 12 < 3 || (box.top == 410 && y == 20))
+                    when {
+                        !stroke -> 0xFFFFFFFF.toInt()
+                        box.top == 210 || box.top >= 800 -> 0xFFE04830.toInt()
+                        else -> 0xFF666666.toInt()
                     }
                 }
 
@@ -58,7 +76,7 @@ class RepeatTest {
             val lines = harness.requestText(1).lines()
             assertEquals(approved, lines.any { "\"Past\"" in it && "red text" in it })
             assertEquals(approved, lines.any { "\"Closed\"" in it && "strikethrough" in it })
-            assertTrue(lines.none { ("\"Plain\"" in it || "\"Covered\"" in it) && ("red text" in it || "strikethrough" in it) })
+            assertTrue(lines.none { ("\"Plain\"" in it || "\"Covered\"" in it || "\"Obscured\"" in it) && ("red text" in it || "strikethrough" in it) })
             assertEquals(if (approved) 1 else 0, harness.eyes.captures)
             assertTrue(harness.eyes.encoded.isEmpty())
         }
