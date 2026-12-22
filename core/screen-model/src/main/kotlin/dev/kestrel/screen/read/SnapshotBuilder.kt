@@ -151,9 +151,10 @@ class SnapshotBuilder(
                 if (pieces.size < MAX_LABEL_PIECES) pieces += piece
             }
         }
-        // A tappable row without text of its own is named after the text inside it, as in Voice Access.
+        // A tappable row without text of its own is named after the text inside it, as in Voice Access; an actionable
+        // element inside it takes its own presses, so its text names it alone, as in the observation (ObservationBuilder).
         if (index != null && ownLabel == null && actionable) out[index].innerLabel = Labels.join(pieces)
-        return pieces
+        return if (actionable || node.scrollable) emptyList() else pieces
     }
 
     // A SystemUI tile group stays an element, because One UI's tiles have no view ID of their own and are known only as the

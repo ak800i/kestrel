@@ -35,6 +35,24 @@ class SnapshotBuilderTest {
         assertNull("the row's own text", elements[0].text)
     }
 
+    // One UI's recent settings searches: a tappable chip holds its own Delete button, which takes its own taps, so the
+    // chip is named after its text alone, as the observation shows it, and a tap on it is no deletion (plan 9C, Task 22).
+    @Test
+    fun aTappableRowIsNotNamedAfterAnActionableElementInsideIt() {
+        val chip = FakeNode(
+            clickable = true,
+            className = "android.widget.LinearLayout",
+            children = listOf(
+                FakeNode(text = "screen timeout", className = "android.widget.TextView"),
+                FakeNode(contentDescription = "Delete screen timeout", clickable = true, className = "android.widget.ImageView"),
+            ),
+        )
+
+        val elements = build(FakeWindow(FakeNode(className = "android.widget.FrameLayout", children = listOf(chip)))).snapshot.elements
+
+        assertEquals(listOf("screen timeout", "screen timeout", "Delete screen timeout"), elements.map { it.label })
+    }
+
     // A node that the snapshot leaves out keeps only its view ID and its place among the elements: before, between or after.
     @Test
     fun aLeftOutNodeKeepsItsViewIdAndItsPlaceButNoLabel() {
