@@ -23,7 +23,8 @@ enum class ClockControl { CARD, EDIT_DATE, MONTH, DAY, CONFIRM, SAVE, DISCARD }
 interface EvaluationClockPolicy {
     /**
      * Whether a proposal of [tool] and [kind] may run while [front] is the clock app [clock]: one that acts on no screen,
-     * such as a read of data or a question, always; on the clock's screen, only the moves that change nothing there.
+     * such as a read of data, a question or an intent of the data tools, whose clock intents [dispatch] decides, always;
+     * on the clock's screen, only the moves that change nothing there.
      */
     fun allowsScreenAction(tool: String, kind: ActionKind, front: String?, clock: String?): Boolean =
         front != clock || kind in OFF_SCREEN || tool in SAFE
@@ -43,6 +44,6 @@ interface EvaluationClockPolicy {
     companion object {
         const val REFUSAL = "Kestrel set nothing: this evaluation allows only its own test alarms."
         internal val SAFE = setOf(Tools.SCROLL, Tools.BACK, Tools.HOME, Tools.WAIT, Tools.LOOK_CLOSER, Tools.OPEN_APP)
-        internal val OFF_SCREEN = setOf(ActionKind.READ_DATA, ActionKind.DIALOGUE, ActionKind.MEMORY, ActionKind.KESTREL_RECORDS)
+        internal val OFF_SCREEN = setOf(ActionKind.READ_DATA, ActionKind.SETTINGS_DATA, ActionKind.DIALOGUE, ActionKind.MEMORY, ActionKind.KESTREL_RECORDS)
     }
 }

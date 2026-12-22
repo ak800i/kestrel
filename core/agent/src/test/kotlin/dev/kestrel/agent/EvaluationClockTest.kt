@@ -157,6 +157,23 @@ class EvaluationClockTest {
         assertTrue(h.data.calls.toString(), h.data.calls == listOf("list_events"))
     }
 
+    // Plan 9C, Task 22: the A71's timer runs failed after Kestrel had opened the clock: the policy refused set_timer as a
+    // screen action, though the policy's own dispatch decides a clock intent.
+    @Test fun aClockIntentRunsWhileTheClockIsInFront() = runTest {
+        timerGranted = true
+        val timer = IntentSpec(
+            "android.intent.action.SET_TIMER",
+            extras = mapOf("android.intent.extra.alarm.LENGTH" to IntentExtra.Number(300), "android.intent.extra.alarm.SKIP_UI" to IntentExtra.Flag(true)),
+        )
+        val h = Harness(samsung("bootstrap-on"), listOf(call("set_timer", null, null, null, "seconds" to 300), stop))
+        h.clockPolicy = policy
+        h.screen.resolver = { app }
+        h.screen.installed += app
+        h.data.answer("set_timer", DataResult.Opens(timer, "timer", front = false))
+        h.run("start a five minute timer")
+        assertTrue(h.screen.sent.toString(), h.screen.sent.any { it.action == timer.action })
+    }
+
     // Plan 9C, Task 16: a read of the clock's list that fails gives the evaluation's policy its trace.
     @Test
     fun aFailedReadOfTheListGivesThePolicyItsTrace() = runTest {
