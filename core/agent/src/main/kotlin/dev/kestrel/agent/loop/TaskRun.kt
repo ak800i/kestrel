@@ -151,6 +151,8 @@ internal class Done(
     val counted: Boolean = true,
     val held: Held? = null,
     val read: Boolean = false,
+    /** What Kestrel read of the formatting of a list on [after], which the observation of [after] shows (spec 11.3). */
+    val formatting: ListFormatting? = null,
 ) {
     /** Whether the step failed: its action failed, was refused or failed its check, or its call was not valid. */
     val failed: Boolean get() = outcome is Outcome.Failed || outcome is Outcome.Refused || outcome is Outcome.CheckFailed || invalid
@@ -587,7 +589,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
         // Plan 9B, Task 10: a screen that the tree cannot show gets the vision parse's lines, unless look_closer read it.
         val next = done.after?.let {
-            observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr.ifEmpty { vision(it) }, done.maskedOcr, done.ocrCopies)
+            observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr.ifEmpty { vision(it) }, done.maskedOcr, done.ocrCopies, done.formatting)
         }
         // `Changes` leaves another screen's title to the loop, which takes it from the new observation, redacted there.
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
@@ -954,6 +956,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     suspend fun fresh(): ScreenSnapshot = ports.screen.snapshot() ?: throw Ended(EndReason.NO_SCREEN, RunCourse.OUTSIDE)
 
+    /** [text] from the screen as the model reads it in a result: redacted, cut to a label's length and quoted (D8, D13). */
+    fun quoted(text: String): String = quoting.untrusted(text, ScreenText.LABEL_LIMIT) { redactor.redact(it) }
+
     /** The front app's launcher label, which the observation and the safety check name (D8, D13). */
     suspend fun label(packageName: String?): String? = packageName?.let { ports.apps.label(it) }
 
@@ -963,7 +968,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** The package of the app in front of the newest snapshot, the screen that the model sees for its next step. */
     private fun frontApp(): String? = ScreenTree.frontWindow(snapshot)?.packageName
 
-    /** The observation of [after], which becomes the newest (D8). */
+    /** The observation of [after], which becomes the newest (D8), with the [formatting] that Kestrel read of that screen. */
     suspend fun observe(
         after: ScreenSnapshot,
         last: String?,
@@ -971,11 +976,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         ocr: List<OcrLine> = emptyList(),
         maskedOcr: List<OcrLine> = emptyList(),
         ocrCopies: List<OcrLine> = emptyList(),
+        formatting: ListFormatting? = null,
     ): Observation {
         val checked = frontCheck.checked(after)
         val front = ScreenTree.frontWindow(checked)?.packageName
         val previous = if (::observation.isInitialized) observation else null
-        val next = builder.build(ObservationInput(replies + 1, checked, label(front), last, previous, targetKey, ocr, maskedOcr, ocrCopies))
+        val built = builder.build(ObservationInput(replies + 1, checked, label(front), last, previous, targetKey, ocr, maskedOcr, ocrCopies))
+        val next = formatting?.takeIf { it.of(checked) }?.let { built.withNotes(it.notes(built.table, ::quoted)) } ?: built
         snapshot = checked
         observation = next
         front?.let { audits.read(label(it) ?: it, replies, next.text, next.fingerprint) }

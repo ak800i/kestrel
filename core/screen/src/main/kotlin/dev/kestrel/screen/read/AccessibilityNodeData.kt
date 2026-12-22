@@ -55,6 +55,7 @@ internal class AccessibilityNodeData(val info: AccessibilityNodeInfo) : NodeData
             val offered = info.actionList.mapTo(HashSet()) { it.id }
             ScrollActions.elementAxis(ScrollActions.axis(offered, className, info.collectionInfo?.rowCount, info.collectionInfo?.columnCount))
         }
+    override val listRow: Int? get() = info.collectionItemInfo?.rowIndex
     override val childCount: Int get() = info.childCount
 
     // The locations of all the text's characters (the texts asked are a few characters long), in screen coordinates; a

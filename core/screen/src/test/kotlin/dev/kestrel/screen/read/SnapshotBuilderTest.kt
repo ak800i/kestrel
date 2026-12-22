@@ -35,6 +35,18 @@ class SnapshotBuilderTest {
     }
 
     @Test
+    fun aListsItemsKeepTheRowsThatTheListGivesThem() {
+        val items = (3..4).map { row ->
+            FakeNode(clickable = true, className = "android.widget.LinearLayout", listRow = row, children = listOf(FakeNode(text = "Item", className = "android.widget.TextView")))
+        }
+        val list = FakeNode(className = "androidx.recyclerview.widget.RecyclerView", scrollable = true, children = items)
+
+        val elements = build(FakeWindow(list)).snapshot.elements
+
+        assertEquals(listOf(null, 3, null, 4, null), elements.map { it.listRow })
+    }
+
+    @Test
     fun aSliderIsActionableWithoutANameAndAProgressBarIsNot() {
         val slider = FakeNode(className = "android.widget.SeekBar", slider = true)
         // A determinate progress bar has a range too, but no action that moves it.

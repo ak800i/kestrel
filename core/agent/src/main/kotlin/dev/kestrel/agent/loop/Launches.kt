@@ -1,6 +1,5 @@
 package dev.kestrel.agent.loop
 
-import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.IntentSpec
@@ -69,7 +68,7 @@ internal class Launches(private val run: TaskRun) {
         is CheckedLaunch.Judgement.LinkRefused -> Launch.Stop(Outcome.Refused(judgement.reason, judgement.rule, judgement.app))
     }
 
-    private fun quoted(text: String): String = run.quoting.untrusted(text, ScreenText.LABEL_LIMIT) { run.redactor.redact(it) }
+    private fun quoted(text: String): String = run.quoted(text)
 
     override fun toString(): String = "Launches"
 

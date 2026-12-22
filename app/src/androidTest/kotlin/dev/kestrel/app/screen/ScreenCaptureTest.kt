@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.kestrel.agent.port.Capture
+import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.app.agent.eyes.AppEyes
 import dev.kestrel.app.voice.VoiceTests
 import dev.kestrel.screen.capture.CaptureResult
@@ -281,7 +282,7 @@ class ScreenCaptureTest {
         val keep = screen.awaitElement { it.label.equals("Keep", ignoreCase = true) && it.windowId == window.id }
         val title = screen.awaitElement { it.label == "Delete draft?" && it.windowId == window.id }
         val eyes = AppEyes({ session }, { VoiceTests.graph.models }, { emptySet() }) { _, _ -> }
-        val capture = eyes.capture() as Capture.Captured
+        val capture = eyes.capture(CaptureTarget(window.id, window.packageName!!)) as Capture.Captured
         capture.image.use {
             assertTrue(capture.originX > 0 || capture.originY > 0)
             val jpeg = eyes.encode(capture, listOf(keep.bounds), emptyList())

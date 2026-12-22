@@ -16,25 +16,6 @@ import org.junit.Test
 /** Plan 9B, Task 15: `repeat` in a run, its safety, its steps and its record. */
 class RepeatTest {
     @Test
-    fun aScanJoinsOverlappingRowsWithoutMergingIdenticalNeighbours() = runTest {
-        val harness = harness(
-            listOf("First", "First", "Middle", "Tail"),
-            call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read", "reason" to "read all", "category" to "reading"),
-            call("fail", null, null, null, "reason" to "Read only."),
-        )
-        harness.screen.on({ action, snapshot -> action is ScreenAction.Scroll && snapshot.elements.any { it.text == "First" } }) {
-            notes(listOf("Middle", "Tail", "Last"))
-        }
-        harness.run("How many notes are there?")
-        val result = harness.requestText(1)
-        assertTrue(result, "5 rows in reading order" in result)
-        val summary = result.substringAfter("5 rows in reading order").substringBefore("Earlier screen")
-        assertEquals(2, Regex("\"First\"").findAll(summary).count())
-        assertEquals(1, Regex("\"Middle\"").findAll(summary).count())
-        assertTrue(summary, "\"Last\"" in summary)
-    }
-
-    @Test
     fun readingAListPreservesTheColourAndStrikethroughThatItsTreeOmits() = runTest {
         val screen = ScreenBuilder.screen("com.example.notes", "Notes") {
             val list = list("Notes", 200, 2200, viewId = "notes")

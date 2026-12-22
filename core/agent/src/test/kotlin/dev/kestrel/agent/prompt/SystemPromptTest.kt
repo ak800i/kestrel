@@ -27,8 +27,9 @@ class SystemPromptTest {
         assertFalse(Regex("""\d{1,2}:\d{2}|20\d\d""").containsMatchIn(full))
         // Plan 8C's section on the owner's instructions took the prompt past 7,500 characters, plan 8F's skills past 8,500, plan 9A's
         // alarm rule, which names the clock app that the owner names, past 9,000, and plan 9B's checklist that rides along with
-        // an action past 9,100, and plan 9B's fix round 2's lines of the vision parse and of repeat past 9,500.
-        assertTrue(full.length.toString(), full.length in 3_500..9_700)
+        // an action past 9,100, plan 9B's fix round 2's lines of the vision parse and of repeat past 9,500, and fix round 4's rule of
+        // a list's overlapping pages, its marks and its relative dates past 9,700.
+        assertTrue(full.length.toString(), full.length in 3_500..9_800)
     }
 
     // Plan 7A: the prompt names the agent's own markers exactly as the run writes them.

@@ -5,6 +5,7 @@ import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.port.Capture
+import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.LauncherApp
@@ -170,7 +171,8 @@ internal class ScreenSteps(private val run: TaskRun) {
         }
         if (looksAlike(entry, lines)) return PointCheck.Owner(HandOver(HandOverKind.RECIPIENT, PRESS_YOURSELF), SafetyRule.RECIPIENT)
         if (!lines.filter { !it.ocr }.all { stillShown(it, before) }) return PointCheck.Changed(before)
-        val capture = run.ports.eyes.capture() as? Capture.Captured ?: return PointCheck.Changed(before)
+        val front = CaptureTarget.of(before) ?: return PointCheck.Changed(before)
+        val capture = run.ports.eyes.capture(front) as? Capture.Captured ?: return PointCheck.Changed(before)
         val exclude = before.elements.filter { it.password || it.dataSensitive }.map { it.bounds }
         val read = capture.image.use { run.ports.eyes.read(capture, listOf(band), exclude) } ?: return PointCheck.Changed(before)
         val same = lines.filter { it.ocr }.all { line -> read.any { it.text.trim() == line.label?.trim() && near(it.bounds, line.bounds, 0, 0) } }
@@ -524,7 +526,7 @@ internal class ScreenSteps(private val run: TaskRun) {
     private fun pageName(action: String): String =
         action.substringAfterLast('.').removeSuffix("_SETTINGS").lowercase().replace('_', ' ')
 
-    private fun quoted(text: String): String = run.quoting.untrusted(text, ScreenText.LABEL_LIMIT) { run.redactor.redact(it) }
+    private fun quoted(text: String): String = run.quoted(text)
 
     override fun toString(): String = "ScreenSteps"
 

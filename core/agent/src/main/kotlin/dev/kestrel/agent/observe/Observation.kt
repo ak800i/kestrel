@@ -126,20 +126,31 @@ class Observation(
     val screen: Signature? get() = signature.takeUnless { betweenScreens }
 
     /**
+     * This observation with a note at the end of each line that [notes] names by its number, such as the formatting that
+     * Kestrel read of a list's texts (spec 11.3); the same observation when there are none.
+     */
+    fun withNotes(notes: Map<Int, String>): Observation {
+        if (notes.isEmpty()) return this
+        val noted = Normalizer.lines(text).joinToString("\n") { line ->
+            LINE_NUMBER.find(line)?.let { notes[it.groupValues[1].toInt()] }?.let { "$line $it" } ?: line
+        }
+        return Observation(
+            step, noted, table, packageName, appLabel, title, signature, keys, notifications, shownAppLabel, quoting, betweenScreens, fingerprint,
+        )
+    }
+
+    /**
      * The text once a newer observation exists (design D3): the first line starts "Earlier screen (step N); its numbers
      * are no longer valid.", and the numbers at the start of each line, in "Focus:" and in the "Last:" line become `(n)`,
      * while a `[n]` inside quoted screen text stays.
      */
-    fun earlier(styles: Map<Int, String> = emptyMap()): String {
+    fun earlier(): String {
         val lines = Normalizer.lines(text)
         return lines.mapIndexed { index, line ->
             when {
                 index == 0 -> relabel(line.replaceFirst(HEADER_NUMBER, "Earlier screen (step $step); its numbers are no longer valid."))
                 line.startsWith(LAST) -> relabel(line)
-                else -> LINE_NUMBER.replace(line) {
-                    val number = it.groupValues[1]
-                    "($number)${it.groupValues[2]}" + styles[number.toInt()]?.let { style -> " [$style]" }.orEmpty()
-                }
+                else -> LINE_NUMBER.replace(line) { "(${it.groupValues[1]})${it.groupValues[2]}" }
             }
         }.joinToString("\n")
     }

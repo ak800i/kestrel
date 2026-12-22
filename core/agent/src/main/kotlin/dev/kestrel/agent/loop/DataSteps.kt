@@ -3,7 +3,6 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.DataResultText
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.guidance.RunCourse
-import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
@@ -277,7 +276,7 @@ internal class DataSteps(private val run: TaskRun) {
         else -> "Kestrel needs a permission for this step."
     }
 
-    private fun quoted(text: String): String = run.quoting.untrusted(text, ScreenText.LABEL_LIMIT) { run.redactor.redact(it) }
+    private fun quoted(text: String): String = run.quoted(text)
 
     override fun toString(): String = "DataSteps(items=${videos.size})"
 

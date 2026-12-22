@@ -1,9 +1,14 @@
 package dev.kestrel.app.agent.eyes
 
+import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.WindowKind
+import dev.kestrel.screen.model.WindowSummary
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** A line that two partly overlapping OCR regions both read reaches the agent once (design D20 of sub-project 5). */
@@ -32,6 +37,18 @@ class AppEyesTest {
         val cut = OcrLine("Pay", IntRect(100, 200, 150, 240), 0.99)
 
         assertEquals(listOf(whole), eyes.once(listOf(cut, whole)))
+    }
+
+    @Test
+    fun aCaptureRefusesAWindowOtherThanTheOneThatWasChecked() {
+        val target = CaptureTarget(1, "com.example.notes")
+        fun front(id: Int, app: String) = ScreenSnapshot(0, listOf(WindowSummary(id, WindowKind.APPLICATION, app, null, IntRect(0, 0, 1080, 2400), active = true)), emptyList())
+
+        assertNull(AppEyes.refusal(front(1, "com.example.notes"), target, emptySet()))
+        // Another app in front, or the same app's new window, is not what the owner's approval and Kestrel's checks were for.
+        assertEquals(AppEyes.MOVED_ON, AppEyes.refusal(front(7, "com.example.other"), target, emptySet())?.reason)
+        assertEquals(AppEyes.MOVED_ON, AppEyes.refusal(front(2, "com.example.notes"), target, emptySet())?.reason)
+        assertEquals(AppEyes.HOME, AppEyes.refusal(front(1, "com.example.notes"), target, setOf("com.example.notes"))?.reason)
     }
 
     @Test

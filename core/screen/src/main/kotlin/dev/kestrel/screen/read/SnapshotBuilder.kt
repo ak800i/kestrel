@@ -191,6 +191,7 @@ class SnapshotBuilder(
             tooltip = Labels.clean(node.tooltip),
             scrollAxis = node.scrollAxis,
             sliderPercent = if (node.slider) node.sliderPercent else null,
+            listRow = node.listRow,
         )
     }
 

@@ -62,6 +62,9 @@ interface NodeData {
      * snapshot asks only for the texts whose box could change an answer (`TextBounds.candidates`), within a cap.
      */
     fun textBox(): TextBox = TextBox.None
+
+    /** The row of a list's item that the node is, from its collection item info, or null when it is no such item. */
+    val listRow: Int? get() = null
     val childCount: Int
 
     fun child(index: Int): NodeData?

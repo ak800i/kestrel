@@ -1,0 +1,265 @@
+package dev.kestrel.agent
+
+import dev.kestrel.agent.loop.InkBox
+import dev.kestrel.agent.port.Capture
+import dev.kestrel.agent.port.CaptureTarget
+import dev.kestrel.agent.port.ScreenAction
+import dev.kestrel.agent.testing.ScreenBuilder
+import dev.kestrel.agent.testing.ScriptedModel
+import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.ScreenSnapshot
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Spec 11.6: Kestrel reads a list's red text and strikethrough on the phone, only where it may capture without asking, from
+ * the boxes of eligible texts alone, and says where it did not read them.
+ */
+class ListFormattingTest {
+    // A row of [texts] at [position]; the texts' tops are 210 + 200 × the row's place + 50 × the text's place.
+    private data class Item(val position: Int, val texts: List<String>)
+
+    @Test
+    fun eachTextKeepsItsOwnMarksInEitherOrder() = runTest {
+        val harness = harness(listOf(Item(0, listOf("Title A", "Date A")), Item(1, listOf("Date B", "Title B")), Item(2, listOf("Both", "Plain"))))
+        harness.ink(
+            "Title A" to struck, "Date A" to red, "Date B" to red, "Title B" to struck, "Both" to { box -> box.text(InkBox.RED).strike(InkBox.RED) },
+        )
+
+        harness.run(QUESTION)
+
+        val result = harness.requestText(1)
+        assertTrue(result, "Row 1: \"Title A\" [strikethrough] · \"Date A\" [red text]" in result)
+        assertTrue(result, "Row 2: \"Date B\" [red text] · \"Title B\" [strikethrough]" in result)
+        assertTrue(result, "Row 3: \"Both\" [red text, strikethrough] · \"Plain\"\n" in result)
+        assertTrue(result, current(result).lines().any { "Title A" in it && it.endsWith("[strikethrough: \"Title A\"; red text: \"Date A\"]") })
+    }
+
+    @Test
+    fun formattingThatWasNotReadIsNeverReportedAsAbsent() = runTest {
+        val items = listOf(Item(0, listOf("Alpha")), Item(1, listOf("Beta")))
+        val unapproved = harness(items, approved = false)
+        unapproved.run(QUESTION)
+        val unread = unapproved.requestText(1)
+        assertTrue(unread, "Formatting (red text, strikethrough) was not read on this list" in unread)
+        assertTrue(unread, "Rows whose formatting was not checked: 1, 2" in unread)
+        assertFalse(unread, "no formatting detected" in unread)
+        assertEquals(0, unapproved.eyes.captures)
+
+        val failed = harness(items)
+        failed.eyes.capture = Capture.NotNow("The screenshot failed.")
+        failed.run(QUESTION)
+        assertTrue(failed.requestText(1), "Rows whose formatting was not checked: 1, 2" in failed.requestText(1))
+
+        val covered = harness(items) { button("Add", 470, left = 900, right = 1040) }
+        covered.run(QUESTION)
+        val partly = covered.requestText(1)
+        assertTrue(partly, "Rows with no formatting detected: 1\n" in partly)
+        assertTrue(partly, "Row 2: \"Beta\" [formatting not checked]" in partly)
+        assertTrue(partly, current(partly).lines().any { "\"Beta\"" in it && it.endsWith("[formatting not checked]") })
+    }
+
+    @Test
+    fun aReadThatEndsAtTheListsEndShowsItsLastPageMarkedOnceInTheNewestObservation() = runTest {
+        val harness = harness(listOf(Item(0, listOf("One")), Item(1, listOf("Two"))), next = listOf(listOf(Item(1, listOf("Two")), Item(2, listOf("Three")))))
+        harness.ink("Two" to red, "Three" to struck)
+
+        harness.run(QUESTION)
+
+        val result = harness.requestText(1)
+        assertTrue(result, "it stopped: list-end" in result)
+        assertTrue(result, pages(result).lines().any { "\"Two\"" in it && it.endsWith("[red text]") })
+        assertTrue(result, current(result).lines().any { "\"Three\"" in it && it.endsWith("[strikethrough]") })
+        assertTrue(result, "3 rows in reading order" in result)
+        assertEquals(2, harness.eyes.captures)
+    }
+
+    @Test
+    fun aReadThatStopsAtItsCountReadsTheScreenThatItEndedOnAsTheNewestObservation() = runTest {
+        val harness = harness(
+            listOf(Item(0, listOf("One"))),
+            next = listOf(listOf(Item(1, listOf("Two")))),
+            call = read("count" to 1),
+        )
+        harness.ink("One" to red, "Two" to struck)
+
+        harness.run(QUESTION)
+
+        val result = harness.requestText(1)
+        assertTrue(result, "it stopped: count" in result)
+        assertTrue(result, pages(result).lines().any { "\"One\"" in it && it.endsWith("[red text]") })
+        assertFalse(result, "\"Two\"" in pages(result))
+        assertTrue(result, current(result).lines().any { "\"Two\"" in it && it.endsWith("[strikethrough]") })
+        assertTrue(result, "2 rows in reading order" in result)
+        assertEquals(2, harness.eyes.captures)
+    }
+
+    @Test
+    fun aReadThatStopsAtItsStopTextReadsItsOnlyScreenOnce() = runTest {
+        val harness = harness(listOf(Item(0, listOf("One")), Item(1, listOf("Stop here"))), call = read("stop_text" to "Stop here"))
+        harness.ink("One" to red)
+
+        harness.run(QUESTION)
+
+        val result = harness.requestText(1)
+        assertTrue(result, "it stopped: stop-text" in result)
+        assertTrue(result, pages(result).isEmpty())
+        assertTrue(result, current(result).lines().any { "\"One\"" in it && it.endsWith("[red text]") })
+        assertTrue(result, "2 rows in reading order" in result)
+        assertEquals(1, harness.eyes.captures)
+    }
+
+    @Test
+    fun aReadThatMakesNoProgressCountsTheRowsOfItsLastScreenOnce() = runTest {
+        val items = listOf(Item(0, listOf("One")), Item(1, listOf("Two")))
+        val harness = harness(items, next = listOf(items), shift = 10)
+        harness.ink("One" to red)
+
+        harness.run(QUESTION)
+
+        val result = harness.requestText(1)
+        assertTrue(result, "it stopped: no-progress" in result)
+        assertTrue(result, "2 rows in reading order" in result)
+        assertTrue(result, current(result).lines().any { "\"One\"" in it && it.endsWith("[red text]") })
+        assertEquals(2, harness.eyes.captures)
+    }
+
+    @Test
+    fun aScreenWithoutATextToReadIsNeverCaptured() = runTest {
+        val harness = harness(listOf(Item(0, emptyList()), Item(1, emptyList())))
+        harness.run(QUESTION)
+        assertEquals(0, harness.eyes.captures)
+    }
+
+    @Test
+    fun aCaptureIsReadOnlyForTheWindowThatWasApproved() = runTest {
+        val harness = harness(listOf(Item(0, listOf("Alpha"))))
+        val other = ScreenBuilder("com.example.other", "Other", windowId = 7).apply { text("Other", 400) }.build()
+        // Another app comes to the front for the capture and is gone again when Kestrel reads the tree after it.
+        harness.eyes.front = { other }
+
+        harness.run(QUESTION)
+
+        assertEquals(listOf(CaptureTarget(1, APP)), harness.eyes.targets.distinct())
+        assertTrue(harness.eyes.pixelBoxes.isEmpty())
+        assertTrue(harness.requestText(1), "Formatting (red text, strikethrough) was not read on this list" in harness.requestText(1))
+    }
+
+    @Test
+    fun noPixelOfABlockedPartIsRead() = privacy { harness ->
+        harness.eyes.blocked = listOf(FORBIDDEN)
+    }
+
+    @Test
+    fun noPixelOfAPasswordFieldIsRead() = privacy(extra = { field("Password", "", FORBIDDEN.top, password = true) })
+
+    @Test
+    fun noPixelOfADataSensitiveTextIsRead() = privacy(sensitive = "Beta")
+
+    @Test
+    fun noPixelOverAMaskedTextIsRead() = privacy(extra = { text("Your code is 482193", FORBIDDEN.top) })
+
+    @Test
+    fun noPixelOfARedactedRowIsRead() = privacy(rows = listOf("Alpha", "Code 482193", "Gamma"))
+
+    // The first capture's screen changes before Kestrel reads it, so only the second capture, of the changed screen that
+    // the read ends on, is read: three boxes, not six.
+    @Test
+    fun noPixelOfAScreenThatChangedDuringTheCaptureIsRead() = privacy(forbidden = null, boxes = 3) { harness ->
+        val changed = tasks(listOf(Item(0, listOf("Alpha")), Item(1, listOf("Changed")), Item(2, listOf("Gamma"))))
+        harness.eyes.front = {
+            harness.screen.current = changed
+            changed
+        }
+    }
+
+    @Test
+    fun noPixelIsReadUnderAnotherProvidersApproval() = privacy(forbidden = null, boxes = 0, approval = "another-provider")
+
+    // A read of three rows whose second text lies in [forbidden], unless [rows] names other texts: no box that Kestrel
+    // reads may touch it, and [boxes] boxes are read in all.
+    private fun privacy(
+        rows: List<String> = listOf("Alpha", "Beta", "Gamma"),
+        forbidden: IntRect? = FORBIDDEN,
+        boxes: Int = 2,
+        approval: String = ScriptedModel.INFO.providerId,
+        sensitive: String? = null,
+        extra: ScreenBuilder.() -> Unit = {},
+        setUp: (Harness) -> Unit = {},
+    ) = runTest {
+        val screen = tasks(rows.mapIndexed { index, text -> Item(index, listOf(text)) }, extra = extra).let { snapshot ->
+            snapshot.copy(elements = snapshot.elements.map { if (sensitive != null && it.text == sensitive) it.copy(dataSensitive = true) else it })
+        }
+        val harness = Harness(screen, listOf(read(), call("fail", null, null, null, "reason" to "Read only.")))
+        harness.screenshots.approvals += APP to approval
+        setUp(harness)
+
+        harness.run(QUESTION)
+
+        assertTrue(harness.eyes.pixelBoxes.toString(), forbidden == null || harness.eyes.pixelBoxes.none { it.intersect(forbidden) != null })
+        assertEquals(harness.eyes.pixelBoxes.toString(), boxes, harness.eyes.pixelBoxes.size)
+    }
+
+    private fun harness(
+        items: List<Item>,
+        approved: Boolean = true,
+        next: List<List<Item>> = emptyList(),
+        shift: Int = 0,
+        call: JsonObject = read(),
+        extra: ScreenBuilder.() -> Unit = {},
+    ): Harness {
+        val harness = Harness(tasks(items, extra = extra), listOf(call, call("fail", null, null, null, "reason" to "Read only.")))
+        if (approved) harness.screenshots.approvals += APP to ScriptedModel.INFO.providerId
+        val pages = ArrayDeque(next)
+        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && pages.isNotEmpty() }) { tasks(pages.removeFirst(), shift) }
+        harness.ink()
+        return harness
+    }
+
+    // The eyes draw each text in grey, or as [styles] says for its label.
+    private fun Harness.ink(vararg styles: Pair<String, (InkBox) -> InkBox>) {
+        val drawn = styles.toMap()
+        eyes.draw = { box ->
+            val label = screen.current?.elements?.firstOrNull { it.bounds == box }?.text
+            val ink = InkBox(InkBox.WHITE, box.width, box.height)
+            (drawn[label]?.invoke(ink) ?: ink.text(InkBox.GREY)).pixels
+        }
+    }
+
+    private val red: (InkBox) -> InkBox = { it.text(InkBox.RED) }
+    private val struck: (InkBox) -> InkBox = { it.text(InkBox.GREY).strike(InkBox.GREY) }
+
+    private fun read(vararg extra: Pair<String, Any>): JsonObject = call(
+        "repeat", null, null, null,
+        "list" to mapOf("label" to "Tasks"), "effect" to "read", "reason" to "read all", "category" to "reading", *extra,
+    )
+
+    // The pages of a read's result, and the newest observation after it.
+    private fun pages(result: String): String = result.substringAfter("Result (step").substringAfter("\nEarlier screen", "").substringBefore("\nObservation ")
+
+    private fun current(result: String): String = result.substringAfterLast("\nObservation ")
+
+    private fun tasks(items: List<Item>, shift: Int = 0, extra: ScreenBuilder.() -> Unit = {}): ScreenSnapshot = ScreenBuilder.screen(APP, "Tasks") {
+        val list = list("Tasks", 200, 2200, viewId = "tasks")
+        items.forEachIndexed { index, item ->
+            val top = 200 + index * 200 + shift
+            val row = if (item.texts.size > 1) namedRow(item.texts, top, list, listRow = item.position) else group("task", top, top + 200, list, listRow = item.position)
+            if (item.texts.size == 1) text(item.texts.single(), top + 10, parent = row)
+            if (item.texts.isEmpty()) checkbox(false, top + 10, row)
+        }
+        extra()
+    }
+
+    private companion object {
+        const val APP = "com.example.tasks"
+        const val QUESTION = "Which tasks need attention?"
+
+        // The box of the second row's text.
+        val FORBIDDEN = IntRect(40, 410, 1040, 530)
+    }
+}

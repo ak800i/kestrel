@@ -6,6 +6,7 @@ import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.Capture
+import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.RoleModel
@@ -61,7 +62,8 @@ internal class LookCloser(private val run: TaskRun) {
     private suspend fun ocr(call: AgentCall.LookCloser, target: TableEntry?): Done? {
         val snapshot = run.fresh()
         if (!run.frontCheck.capturable(snapshot)) return null
-        val lines = withCapture { capture -> read(capture, snapshot, target) } ?: return null
+        val window = CaptureTarget.of(snapshot) ?: return null
+        val lines = withCapture(window) { capture -> read(capture, snapshot, target) } ?: return null
         val sorted = sorted(lines, snapshot)
         val kept = sorted.kept
         return Done(
@@ -77,17 +79,16 @@ internal class LookCloser(private val run: TaskRun) {
 
     /**
      * A screenshot of [now] for the vision parse (plan 9B, Task 10), prepared as step 2 prepares one, with the OCR lines of
-     * the regions that the tree does not read, only where Kestrel may take it without asking, as [approvedShot] says.
+     * the regions that the tree does not read, only where Kestrel may take it without asking ([FrontCheck.approvedTarget]).
      */
     suspend fun parseShot(model: RoleModel, now: ScreenSnapshot): ParseShot? {
-        val front = ScreenTree.frontWindow(now)?.packageName ?: return null
-        if (!model.takesImages || !run.frontCheck.capturable(now)) return null
-        if (!run.recalled(false) { run.ports.screenshots.approved(front, run.ports.model.model.providerId) }) return null
+        if (!model.takesImages) return null
+        val window = run.frontCheck.approvedTarget(now) ?: return null
         return try {
-            withCapture { capture ->
+            withCapture(window) { capture ->
                 // OCR reads the whole window that the parse reads, so that their texts can agree (plan 9B's fix round 2).
-                val window = ScreenTree.frontWindow(now)?.bounds ?: return@withCapture null
-                val lines = run.ports.eyes.read(capture, listOf(window), secrets(now))
+                val bounds = ScreenTree.frontWindow(now)?.bounds ?: return@withCapture null
+                val lines = run.ports.eyes.read(capture, listOf(bounds), secrets(now))
                 val area = IntRect(capture.originX, capture.originY, capture.originX + capture.image.width, capture.originY + capture.image.height)
                 ParseShot(run.ports.eyes.encode(capture, masks(now, lines.orEmpty()), emptyList()), lines, area)
             }
@@ -98,16 +99,15 @@ internal class LookCloser(private val run: TaskRun) {
 
     /**
      * A screenshot of the newest screen for the completion audit (plan 9B, Task 11), prepared as step 2 prepares one, only
-     * where Kestrel may take it without asking: [model] takes images, the screen may be captured, and the owner approved
-     * screenshots of the app in front for the profile's provider already. Null otherwise, or when the capture fails.
+     * where Kestrel may take it without asking: [model] takes images, and [FrontCheck.approvedTarget] names the screen's
+     * window. Null otherwise, or when the capture fails.
      */
     suspend fun approvedShot(model: RoleModel): Part.Image? {
+        if (!model.takesImages) return null
         val now = run.fresh()
-        val front = ScreenTree.frontWindow(now)?.packageName ?: return null
-        if (!model.takesImages || !run.frontCheck.capturable(now)) return null
-        if (!run.recalled(false) { run.ports.screenshots.approved(front, run.ports.model.model.providerId) }) return null
+        val window = run.frontCheck.approvedTarget(now) ?: return null
         return try {
-            (withCapture { capture -> shot(capture, now, null) } as? Shot.Sent)?.image
+            (withCapture(window) { capture -> shot(capture, now, null) } as? Shot.Sent)?.image
         } catch (e: NoCapture) {
             null
         }
@@ -135,13 +135,14 @@ internal class LookCloser(private val run: TaskRun) {
         repeat(CAPTURES) {
             val now = run.fresh()
             val same = ScreenTree.frontWindow(now)?.packageName == front && ScreenSignature.of(now).sameScreen(ScreenSignature.of(asked))
-            if (!same || !run.frontCheck.capturable(now)) {
+            val window = CaptureTarget.of(now)
+            if (!same || window == null || !run.frontCheck.capturable(now)) {
                 return Done(
                     call.tool, result = CHANGED, summary = "Step ${run.replies}: look_closer took no screenshot; the screen changed.",
                     last = "look_closer took no screenshot; the screen changed", after = now, progress = false,
                 )
             }
-            val shot = withCapture { capture -> shot(capture, now, target) } ?: return Done(call.tool, Outcome.Failed(NO_SCREENSHOT), target)
+            val shot = withCapture(window) { capture -> shot(capture, now, target) } ?: return Done(call.tool, Outcome.Failed(NO_SCREENSHOT), target)
             val image = (shot as? Shot.Sent)?.image ?: return@repeat
             return Done(
                 call.tool, target = target, screenshot = image, progress = false,
@@ -192,8 +193,8 @@ internal class LookCloser(private val run: TaskRun) {
         }
     }
 
-    private suspend fun <T> withCapture(block: suspend (Capture.Captured) -> T?): T? =
-        when (val capture = run.ports.eyes.capture()) {
+    private suspend fun <T> withCapture(window: CaptureTarget, block: suspend (Capture.Captured) -> T?): T? =
+        when (val capture = run.ports.eyes.capture(window)) {
             is Capture.Captured -> capture.image.use { block(capture) }
             Capture.Secure -> throw NoCapture(secure = true, reason = SECURE)
             is Capture.NotNow -> throw NoCapture(secure = false, reason = capture.reason)

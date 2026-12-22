@@ -1,5 +1,6 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.tools.AgentCall
@@ -40,12 +41,18 @@ internal class RepeatSteps(private val run: TaskRun) {
         }
         val brief = if (call.effect == RowEffect.READ) "repeat read ${screen.pages.size} pages" else "repeat did ${record.handled.size} rows"
         val result = line(record, brief)
-        val summary = screen.rows.summary()?.takeIf { it.length + screen.pages.sumOf(String::length) <= PAGE_CHARS }
-        val line = listOfNotNull(result, summary).plus(screen.pages).joinToString("\n")
+        val end = run.fresh()
+        // The screen that the loop ended on is the newest observation; a read reads its rows too, unless it read that screen
+        // as its last page already.
+        val formatting = if (call.effect == RowEffect.READ) screen.last(end) else null
+        val rows = if (call.effect == RowEffect.READ) screen.rows.summary().let { if (it.length + screen.pages.sumOf(String::length) <= PAGE_CHARS) it else TOO_LONG } else null
+        val line = listOfNotNull(result, screen.formattingLine(), rows).plus(screen.pages).joinToString("\n")
         // The audit reads the loop's record with the pages that it read: what Kestrel read is evidence (fix round 4). Only
         // a read and an opened row's return read pages, and neither changes anything.
         run.auditNote(Tools.REPEAT, line)
-        return Done(call.tool, result = line, summary = "Step ${run.replies}: $brief.", last = brief, after = run.fresh(), read = screen.pages.isNotEmpty())
+        return Done(
+            call.tool, result = line, summary = "Step ${run.replies}: $brief.", last = brief, after = end, read = screen.pages.isNotEmpty(), formatting = formatting,
+        )
     }
 
     /** The question of a loop's first delete, which says that its yes covers the loop's deletes; [confirmation] unchanged otherwise. */
@@ -75,6 +82,12 @@ internal class RepeatSteps(private val run: TaskRun) {
     private inner class Screen(private val call: AgentCall.Repeat, private val listKey: String, private val className: String?) : LoopScreen {
         val pages = mutableListOf<String>()
         val rows = ScannedRows()
+        private val styles = ListTextStyles(run)
+
+        // The newest screen whose rows the read took, how many it took, and at how many Kestrel could look for formatting.
+        private var newest: ListFormatting? = null
+        private var screens = 0
+        private var looked = 0
 
         // The loop's actions so far: the first is the step of the call itself, as a tap is, and each later one a step of its own.
         private var actions = 0
@@ -101,9 +114,8 @@ internal class RepeatSteps(private val run: TaskRun) {
             val observation = run.observe(snapshot, last = null, targetKey = null)
             val number = observation.table.byKey(snapshot.elements[list].key)?.number ?: return LoopStop.LIST_GONE
             if (call.effect == RowEffect.READ) {
-                val styles = ListTextStyles.read(run, snapshot, list, observation.table)
-                rows.add(snapshot, list, observation.table, styles)
-                pages += observation.earlier(styles)
+                val formatting = take(snapshot, list, observation.table)
+                pages += observation.withNotes(formatting.notes(observation.table, run::quoted)).earlier()
             }
             step()
             val done = run.screenStep(AgentCall.Scroll(Direction.DOWN, number, call.reason, Category.READING))
@@ -113,6 +125,35 @@ internal class RepeatSteps(private val run: TaskRun) {
                 done.outcome == Outcome.NothingChanged -> LoopStop.LIST_END
                 else -> null
             }
+        }
+
+        /**
+         * What Kestrel read of the formatting of [end], the screen that the read ended on, which the newest observation
+         * shows: the last page's reading when the read ended on that page, as at the list's end, or else a reading of
+         * [end], whose rows join the others once, as after the count, the stop text or a bound.
+         */
+        suspend fun last(end: ScreenSnapshot): ListFormatting? {
+            val list = list(end) ?: return null
+            newest?.takeIf { it.list == list && it.of(end) }?.let { return it }
+            return take(end, list, run.table(end, emptyList(), emptyList(), emptyList()))
+        }
+
+        // The rows of one screen of the list and their formatting, read once per screen.
+        private suspend fun take(snapshot: ScreenSnapshot, list: Int, table: ObservationTable): ListFormatting {
+            val formatting = styles.read(snapshot, list, table)
+            rows.add(snapshot, list, table, formatting, run::quoted)
+            newest = formatting
+            screens++
+            if (formatting.looked) looked++
+            return formatting
+        }
+
+        /** Which screens of the read Kestrel looked at for formatting; a line without a mark there showed none that it read. */
+        fun formattingLine(): String? = when {
+            call.effect != RowEffect.READ || screens == 0 -> null
+            looked == screens -> "Formatting (red text, strikethrough) was read on every screen of this read; a text without a mark showed none."
+            looked == 0 -> "Formatting (red text, strikethrough) was not read on this list; its lines say nothing about it."
+            else -> "Formatting (red text, strikethrough) was read on $looked of $screens screens of this read; lines without a mark on the others say nothing about it."
         }
 
         override suspend fun back() {
@@ -140,5 +181,6 @@ internal class RepeatSteps(private val run: TaskRun) {
     private companion object {
         const val PAGE_CHARS = 16_000
         const val NOT_A_LIST = "That element is no list."
+        const val TOO_LONG = "No merged list of rows: it would not fit in one result beside the pages."
     }
 }

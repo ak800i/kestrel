@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.guidance.RunCourse
+import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.safety.AgentFreeApps
@@ -33,6 +34,18 @@ internal class FrontCheck(private val run: TaskRun) {
         if (snapshot.windows.any { it.packageName == AgentFreeApps.PLAY_SERVICES }) return false
         val front = ScreenTree.frontWindow(snapshot)?.packageName ?: return false
         return !run.settings.agentFree.isAgentFree(front)
+    }
+
+    /**
+     * The window that Kestrel may capture in [snapshot] without asking the owner (spec 11.6): the app's window in front of a
+     * screen that may be captured ([capturable]), when the owner has already approved that app's screenshots for the
+     * profile's provider; null otherwise. Only `look_closer` asks for an approval.
+     */
+    suspend fun approvedTarget(snapshot: ScreenSnapshot): CaptureTarget? {
+        if (!capturable(snapshot)) return null
+        val target = CaptureTarget.of(snapshot) ?: return null
+        val approved = run.recalled(false) { run.ports.screenshots.approved(target.packageName, run.ports.model.model.providerId) }
+        return target.takeIf { approved }
     }
 
     /**

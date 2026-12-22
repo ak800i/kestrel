@@ -2,13 +2,19 @@ package dev.kestrel.agent.port
 
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScreenTree
 
 /**
  * Screenshots and OCR for `look_closer` (design D20 of sub-project 5). Plan 5C's `AppEyes` implements it; until then
  * `:app` passes [NoEyes].
  */
 interface EyesPort {
-    suspend fun capture(): Capture
+    /**
+     * A capture of the window that [target] names, which the caller chose from a snapshot that it was allowed to capture;
+     * [Capture.NotNow] without a capture when that window is no longer the app's window in front (spec 11.6).
+     */
+    suspend fun capture(target: CaptureTarget): Capture
 
     /** The OCR lines in [regions] of the capture, with [exclude] blacked out first; null when OCR is unavailable. */
     suspend fun read(capture: Capture.Captured, regions: List<IntRect>, exclude: List<IntRect>): List<OcrLine>?
@@ -28,7 +34,7 @@ interface EyesPort {
 
 /** No screenshots and no OCR: what `:app` uses until plan 5C. */
 object NoEyes : EyesPort {
-    override suspend fun capture(): Capture = Capture.NotNow("unavailable")
+    override suspend fun capture(target: CaptureTarget): Capture = Capture.NotNow("unavailable")
 
     override suspend fun read(capture: Capture.Captured, regions: List<IntRect>, exclude: List<IntRect>): List<OcrLine>? = null
 
@@ -42,7 +48,7 @@ sealed interface Capture {
         val width: Int
         val height: Int
 
-        /** ARGB pixels of one text box in image coordinates, for local formatting checks only. */
+        /** ARGB pixels of [box] in image coordinates, for Kestrel's local reading of a list's formatting only (spec 11.6). */
         fun pixels(box: IntRect): IntArray? = null
     }
 
@@ -79,5 +85,21 @@ data class OcrLine(val text: String, val bounds: IntRect, val score: Double, val
         /** Each role that a vision parse may give (plan 9B, Task 10). */
         val VISION_ROLES = listOf("button", "text", "field", "image", "icon", "checkbox", "switch", "link", "tab", "item", "slider")
         private val CONTENT_ROLES = setOf("text", "image", "item")
+    }
+}
+
+/**
+ * The window that a capture may show: the app's window in front of the snapshot that Kestrel checked before it captured,
+ * by its ID and its app (spec 11.6). An app that came in front meanwhile, also one that left again before the capture's
+ * checks, is never captured under the other app's approval.
+ */
+data class CaptureTarget(val windowId: Int, val packageName: String) {
+    /** Whether this window is still the app's window in front of [snapshot]. */
+    fun inFront(snapshot: ScreenSnapshot): Boolean = ScreenTree.frontWindow(snapshot)?.let { it.id == windowId && it.packageName == packageName } == true
+
+    companion object {
+        /** The app's window in front of [snapshot], or null when none is. */
+        fun of(snapshot: ScreenSnapshot): CaptureTarget? =
+            ScreenTree.frontWindow(snapshot)?.let { window -> window.packageName?.let { CaptureTarget(window.id, it) } }
     }
 }

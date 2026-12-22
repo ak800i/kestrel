@@ -72,18 +72,25 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
      * layer names such a row after the texts inside it, joined by spaces (`Labels.join` in `:core:screen`), while the
      * observation shows the model its texts joined by " · ".
      */
-    fun namedRow(texts: List<String>, top: Int, parent: Int, viewId: String? = null): Int {
+    fun namedRow(texts: List<String>, top: Int, parent: Int, viewId: String? = null, listRow: Int? = null): Int {
         val row = add(
             texts.joinToString(" "), top, viewId, parent, "android.view.ViewGroup", clickable = true, ownText = false,
-            actions = setOf(ElementAction.CLICK),
+            actions = setOf(ElementAction.CLICK), listRow = listRow,
         )
         texts.forEachIndexed { index, text -> add(text, top + 10 + index * 50, null, row, "android.widget.TextView", bottom = top + 50 + index * 50) }
         return row
     }
 
-    /** A container without a label or an action, such as a toolbar, from [top] to [bottom]. */
-    fun group(viewId: String, top: Int, bottom: Int, parent: Int? = null, className: String = "android.view.ViewGroup"): Int =
-        add(null, top, viewId, parent, className, bottom = bottom)
+    /**
+     * A container without a label or an action, such as a toolbar, from [top] to [bottom]; a list's item has the [listRow]
+     * that the list gives it.
+     */
+    fun group(viewId: String, top: Int, bottom: Int, parent: Int? = null, className: String = "android.view.ViewGroup", listRow: Int? = null): Int =
+        add(null, top, viewId, parent, className, bottom = bottom, listRow = listRow)
+
+    /** A checkbox without a label inside [parent], such as a task's. */
+    fun checkbox(checked: Boolean, top: Int, parent: Int): Int =
+        add(null, top, null, parent, "android.widget.CheckBox", clickable = true, checkable = true, checked = checked, left = 40, right = 120, actions = setOf(ElementAction.CLICK))
 
     /** A picture without a label. */
     fun image(top: Int, viewId: String? = null, parent: Int? = null): Int = add(null, top, viewId, parent, "android.widget.ImageView")
@@ -120,6 +127,7 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
         slider: Boolean = false,
         sliderPercent: Int? = null,
         ownText: Boolean = true,
+        listRow: Int? = null,
     ): Int {
         val id = viewId?.let { "$packageName:id/$it" }
         elements += ScreenElement(
@@ -150,6 +158,7 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
             scrollAxis = scrollAxis,
             slider = slider,
             sliderPercent = sliderPercent,
+            listRow = listRow,
         )
         return elements.size - 1
     }

@@ -108,6 +108,12 @@ data class ScreenElement(
      * and null for any other text, past the cap, or when the app gives no locations.
      */
     val textBounds: IntRect? = null,
+    /**
+     * The row of a list's item, as the list's collection item info gives it, such as a `RecyclerView` item's position in
+     * its adapter, or null when the list gives none. Unlike [key], it names the item: it stays the same while the list
+     * scrolls, so `repeat` joins the pages of a list by it (spec 11.4).
+     */
+    val listRow: Int? = null,
 ) {
     /** Counts and lengths only, never screen text (spec 13.5): an element can carry a code or a message. */
     override fun toString(): String =

@@ -43,6 +43,7 @@ import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.CalendarInfo
 import dev.kestrel.agent.port.Capture
+import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataPort
@@ -398,33 +399,54 @@ class FakeClock(var step: Long = 0) : AgentClock {
 
 /**
  * Kestrel's eyes in the tests: a capture of [width] × [height], the given OCR lines, and a fixed JPEG. [captures] counts
- * the captures; [onRead] runs on every OCR pass, before its lines: a test may change the screen here.
+ * the captures and [targets] holds the window that each one asked for; [front], when a test sets it, gives the screen at
+ * the moment of a capture, which then refuses a target that is no longer in front, as the app's eyes do. Each box that
+ * the default image's `pixels` was asked for is in [pixelBoxes], in screen coordinates. [onRead] runs on every OCR pass,
+ * before its lines: a test may change the screen here.
  */
 class FakeEyes(var lines: List<OcrLine>? = emptyList(), var capture: Capture? = null) : EyesPort {
     var closed = 0
     var captures = 0
     var onRead: suspend () -> Unit = {}
+    var front: (suspend () -> ScreenSnapshot?)? = null
+    val targets = mutableListOf<CaptureTarget>()
+    val pixelBoxes = mutableListOf<IntRect>()
+
+    /** The areas that the default capture blacked out, as parts that other windows cover. */
+    var blocked: List<IntRect> = emptyList()
     val encoded = mutableListOf<Pair<List<IntRect>, List<Badge>>>()
+
+    /** The pixels of a box of the default image, in its coordinates; plain white unless a test draws on them. */
+    var draw: (IntRect) -> IntArray = { box -> IntArray(box.width * box.height) { WHITE } }
 
     /** The area of each call of [encode], null for the whole capture. */
     val areas = mutableListOf<IntRect?>()
 
-    override suspend fun capture(): Capture = (
-        capture ?: Capture.Captured(
-            image = object : Capture.Image {
-                override val width = 1080
-                override val height = 2400
+    override suspend fun capture(target: CaptureTarget): Capture {
+        targets += target
+        front?.invoke()?.let { if (!target.inFront(it)) return Capture.NotNow("moved on") }
+        return (
+            capture ?: Capture.Captured(
+                image = object : Capture.Image {
+                    override val width = 1080
+                    override val height = 2400
 
-                override fun close() {
-                    closed++
-                }
-            },
-            originX = 0,
-            originY = 0,
-            appPixels = listOf(IntRect(0, 0, 1080, 2400)),
-            blocked = emptyList(),
-        )
-        ).also { captures++ }
+                    override fun pixels(box: IntRect): IntArray {
+                        pixelBoxes += box
+                        return draw(box)
+                    }
+
+                    override fun close() {
+                        closed++
+                    }
+                },
+                originX = 0,
+                originY = 0,
+                appPixels = listOf(IntRect(0, 0, 1080, 2400)),
+                blocked = blocked,
+            )
+            ).also { captures++ }
+    }
 
     /** The regions of each call of [read], in order. */
     val regions = mutableListOf<List<IntRect>>()
@@ -451,6 +473,10 @@ class FakeEyes(var lines: List<OcrLine>? = emptyList(), var capture: Capture? = 
     }
 
     override fun toString(): String = "FakeEyes"
+
+    private companion object {
+        const val WHITE = 0xFFFFFFFF.toInt()
+    }
 }
 
 /**
