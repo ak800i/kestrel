@@ -1,10 +1,12 @@
 package dev.kestrel.app.providers
 
 import android.content.Intent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.MainActivity
+import dev.kestrel.devicetest.DeviceAutomation
 import dev.kestrel.devicetest.DeviceAutomation.shell
 import dev.kestrel.privacy.network.LoopbackServer
 import org.junit.After
@@ -124,15 +126,28 @@ class CustomTabSignInTest {
 
     /**
      * The loopback callback's parameters, waited for [seconds]: a cold Chrome, as on the first run after a boot, can take
-     * long. A timeout names the activity in front, so that a failure shows whether Chrome was stuck on a page or a dialog.
+     * long. A timeout names the activity in front and the view IDs of the active window, never a text, so that a failure
+     * shows whether Chrome was stuck on a page or a dialog, such as a prompt about the local network.
      */
     private fun callbackOf(callback: Future<Map<String, String>?>, seconds: Long): Map<String, String>? =
         try {
             callback.get(seconds, TimeUnit.SECONDS)
         } catch (e: TimeoutException) {
-            fail("No callback within $seconds s; the activity in front was ${topActivity()}")
+            fail("No callback within $seconds s; the activity in front was ${topActivity()}, its window's view IDs ${activeViewIds()}")
             null
         }
+
+    /** The distinct view IDs of the active window's nodes, in the order of a walk from its root. */
+    private fun activeViewIds(): List<String> {
+        val ids = linkedSetOf<String>()
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 40) return
+            node.viewIdResourceName?.let(ids::add)
+            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
+        }
+        walk(DeviceAutomation.automation.rootInActiveWindow, 0)
+        return ids.toList()
+    }
 
     /** The task of each activity record in `dumpsys activity activities`, by its component. */
     private fun tasks(): Map<String, String> =
