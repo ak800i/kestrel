@@ -14,7 +14,9 @@
 param(
     # The script runs each part in a shell of its own, by starting itself with -Part.
     [ValidateSet('All', 'Tests', 'Analysis', 'Text')][string]$Part = 'All',
-    [ValidateSet('All', 'powershell', 'pwsh')][string]$Shell = 'All'
+    [ValidateSet('All', 'powershell', 'pwsh')][string]$Shell = 'All',
+    [string[]]$AnalysisFiles,
+    [string]$AnalysisRoot = $PSScriptRoot
 )
 $ErrorActionPreference = 'Stop'
 $dependencies = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'lib/ScriptDependencies.psd1')
@@ -32,11 +34,17 @@ function Get-ScriptCheckRun([string]$Shell, [bool]$Windows = (Test-KestrelWindow
 }
 
 if ($Part -eq 'Tests') {
+    $env:KESTREL_SILENT = '1'
+    [AppDomain]::CurrentDomain.SetData('Kestrel.SoundAttempt', $false)
     Import-Module Pester -RequiredVersion $dependencies.Pester
     $configuration = New-PesterConfiguration
     $configuration.Run.Path = Join-Path $PSScriptRoot 'tests'
     $configuration.Run.PassThru = $true
     $result = Invoke-Pester -Configuration $configuration
+    if ([AppDomain]::CurrentDomain.GetData('Kestrel.SoundAttempt')) {
+        'A test reached physical sound output.'
+        exit 1
+    }
     # A run that finds no tests fails too, for example when a test file is no longer discovered.
     if ($result.TotalCount -eq 0) {
         'Pester found no tests.'
@@ -58,8 +66,9 @@ if ($Part -eq 'Tests') {
 if ($Part -eq 'Analysis') {
     Import-Module PSScriptAnalyzer -RequiredVersion $dependencies.PSScriptAnalyzer
     $settings = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'PSScriptAnalyzerSettings.psd1')
-    $tests = Join-Path $PSScriptRoot 'tests'
-    $findings = @(foreach ($file in Get-ChildItem $PSScriptRoot -Recurse -Filter *.ps1) {
+    $tests = Join-Path $AnalysisRoot 'tests'
+    $files = if ($AnalysisFiles) { Get-Item -LiteralPath $AnalysisFiles -Force } else { Get-ChildItem $PSScriptRoot -Recurse -Filter *.ps1 }
+    $findings = @(foreach ($file in $files) {
         $fileSettings = @{}
         foreach ($key in $settings.Keys) { $fileSettings[$key] = $settings[$key] }
         $rules = @{}

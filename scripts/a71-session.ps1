@@ -6,7 +6,7 @@
 # at the phone (hook H7, voice-route's frameRms), never from the owner's voice, and every other event (the shortcut, the
 # button, the tile, a tap) comes from adb; Android's dumps and Kestrel's hooks check the result (process rule 12). The
 # owner is needed for one item only, right after the install: he lays his Galaxy Buds next to this computer's speaker for
-# the step earbuds, and puts them back into their case when the script beeps. It has one prompt, which beeps and says what
+# the step earbuds, and puts them back into their case when the script asks. It has one prompt, which says what
 # he does and what the phone shows, and the script then says that he may leave. After listen-check's restart,
 # listen-check.ps1 unlocks the A71 with the owner's test PIN, which he allows the sessions to use; this script checks at
 # its start, on the A71 only, that corpus\owner\a71-config.json has it (the key "pin"), and stops with a clear message
@@ -135,7 +135,7 @@ $afterListenCheck = $null
 # The shorter waits of a dry run.
 $minuteScale = if ($DryRun) { 1 / 30 } else { 1 }
 
-# One item of the owner's: this computer beeps, and the prompt says what he does and what the phone shows; Enter starts
+# One item of the owner's: the prompt says what he does and what the phone shows; Enter starts
 # it, s skips it and q stops the session. A dry run answers $DryRunAnswer itself, and an unattended run skips it.
 function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'go') {
     $answer = Request-OwnerItemAnswer -Prompt $Prompt -DryRunAnswer $DryRunAnswer -DryRun:$DryRun -Unattended:$Unattended
@@ -1014,7 +1014,7 @@ function Invoke-EarbudStep {
     }
     # Before the owner's item, so that a build of the fixture app does not keep him waiting with his Buds.
     Initialize-TestApp
-    if ((Request-OwnerItem 'Item 1 of 1, about 2 minutes: come to the A71 and this computer, take your Galaxy Buds out of their case, check that the A71 shows them as connected, and lay them next to this computer''s speaker, which stands next to the phone. The script then turns on "Use the earbud microphone" itself, plays a quiet tone on the phone and "Kestrel" from the speaker; the Buds may sound. Meanwhile the A71 shows Kestrel''s settings for a moment and the page "Media fixture" for 2 seconds, and Bluetooth turns off and on once. When this computer beeps again, in about 5 minutes, put the Buds back into their case. Press Enter when the Buds lie by the speaker, or s to skip.') -eq 'skip') {
+    if ((Request-OwnerItem 'Item 1 of 1, about 2 minutes: come to the A71 and this computer, take your Galaxy Buds out of their case, check that the A71 shows them as connected, and lay them next to this computer''s speaker, which stands next to the phone. The script then turns on "Use the earbud microphone" itself and plays a quiet tone on the phone; the Buds may sound. Meanwhile the A71 shows Kestrel''s settings for a moment and the page "Media fixture" for 2 seconds, and Bluetooth turns off and on once. When this computer asks, in about 5 minutes, put the Buds back into their case. Press Enter when the Buds lie by the speaker, or s to skip.') -eq 'skip') {
         Add-Result earbuds 'skipped'
         Complete-Restore $earbud
         return
@@ -1059,7 +1059,7 @@ function Invoke-EarbudStep {
     Complete-Restore $bluetooth
     Stop-Kestrel
     Complete-Restore $earbud
-    Invoke-Beep
+    Invoke-Beep -OwnerItem:(!$DryRun -and !$Unattended) -Reason 'return earbuds to case'
     if (-not $Step -or @($Step | Where-Object { $_ -notin 'install', 'earbuds' }).Count -gt 0) {
         Write-Host 'Put the Galaxy Buds back into their case now. You may leave then: the rest of the session runs without you for about 3.5 hours; the A71''s screen stays on, and it works by itself. Please do not touch it.'
     } else {

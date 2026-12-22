@@ -252,12 +252,8 @@ if (Test-Path (Join-Path (Get-AvdHome) "$($avd.Name).avd")) { throw 'The runner 
 New-Item -ItemType Directory -Force -Path (Get-AvdHome) | Out-Null
 $locks = Get-LockFolder
 if (-not (Enter-AvdLock $avd.Name $locks "Actions $env:GITHUB_RUN_ID")) { throw 'The clean twin is locked.' }
-$gradleLock = Join-Path $locks 'gradle.lock'
-$held = $false
 $started = $false
 try {
-    $held = Enter-EmulatorLock $gradleLock "Actions $env:GITHUB_RUN_ID"
-    if (-not $held) { throw 'Another heavy job holds gradle.lock.' }
     Invoke-GateScript 'create-avd.ps1' @('-Name', $avd.Name, '-LockHeld')
     $startLines = @(& pwsh -NoProfile -File (Join-Path $scripts 'start-emulator.ps1') -Avd $avd.Name)
     $startedSerials = @($startLines -cmatch '^emulator-\d+$')
@@ -361,7 +357,6 @@ try {
             }
         }
     } finally {
-        if ($held) { Remove-Item -LiteralPath $gradleLock }
         Exit-AvdLock $avd.Name $locks
     }
 }
