@@ -359,11 +359,12 @@ Describe 'The steps of the sittings on the owner''s A71 (the fix round before th
         Should -Invoke Invoke-ScreenTap -Times 0 -Exactly -ParameterFilter { $Label -ne 'Saved Messages' }
     }
 
-    It 'records only the structure that screen.ps1 returns without a file on the device' {
+    # The structure is no tree of the hook agent-tree (SelfChatsTest reads those by their plain names), so it has a name of its own.
+    It 'records only the structure that screen.ps1 returns without a file on the device, under a name of its own' {
         Mock Invoke-DeviceHook { throw 'no device file' }
         Mock Read-AgentStructure { [pscustomobject]@{ Parent = -1; Clickable = $false } }
         Save-AgentTree $A71 'gmail-compose' | Should -Be 'gmail-compose recorded (1 elements)'
-        (Get-Content -LiteralPath (Join-Path $TestDrive "trees\$stamp\a71-gmail-compose.json") -Raw | ConvertFrom-Json).Parent | Should -Be -1
+        (Get-Content -LiteralPath (Join-Path $TestDrive "trees\$stamp\a71-gmail-compose.structure.json") -Raw | ConvertFrom-Json).Parent | Should -Be -1
         Should -Invoke Invoke-DeviceHook -Times 0
     }
 

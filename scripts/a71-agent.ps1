@@ -767,13 +767,15 @@ function Read-AgentStructure([string]$Device) {
     & "$PSScriptRoot\screen.ps1" -Serial $Device -Structure
 }
 
+# Saves screen.ps1's structure (no text) as <device>-<name>.structure.json, a name of its own: the trees of the hook
+# agent-tree, with safe labels, keep the plain names that SelfChatsTest reads.
 function Save-AgentTree([string]$Device, [string]$Name) {
     $nodes = @(Read-AgentStructure $Device)
     if (-not $nodes) { throw "No screen structure for $Name." }
     $folder = Join-Path $owner "trees\$stamp"
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
     $json = ConvertTo-Json -InputObject $nodes -Compress
-    $file = Join-Path $folder "$(if ($Device -eq $EmulatorSerial) { 'emulator' } else { 'a71' })-$Name.json"
+    $file = Join-Path $folder "$(if ($Device -eq $EmulatorSerial) { 'emulator' } else { 'a71' })-$Name.structure.json"
     [IO.File]::WriteAllText($file, $json, [Text.UTF8Encoding]::new($false))
     "$Name recorded ($($nodes.Count) elements)"
 }
