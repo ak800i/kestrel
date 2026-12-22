@@ -1,13 +1,18 @@
 package dev.kestrel.agent.observe
 
+import dev.kestrel.agent.loop.Changes
+import dev.kestrel.agent.loop.Outcome
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Redactor
 import dev.kestrel.safety.Vault
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.UiAutomatorDump
+import dev.kestrel.screen.model.WindowKind
+import dev.kestrel.screen.model.WindowSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -55,5 +60,27 @@ class SystemUiPartsTest {
         assertTrue(observation.text, observation.text.contains("Notifications: hidden (3 showing; use list_notifications)"))
         assertNotNull(observation.table.byKey(shade.elements[quick.first()].key))
         assertNull(observation.table.byKey(rows.first().key))
+    }
+
+    // Plan 9C, Task 22: on the A71, a swipe that opened every Quick Settings tile from the shade's quick row "changed
+    // nothing" and brought no progress, because the shade, a system window, never counted (spec 11.7), and the runs
+    // switched to the versatile model. The tiles that the observation shows (D9) are what the run sees there.
+    @Test
+    fun openingTheQuickSettingsFromTheShadeIsAChangeAndSomethingNew() {
+        // As on the A71: SystemUI's shade is a system window over the launcher's, whose tree it hides.
+        fun overHome(snapshot: ScreenSnapshot): ScreenSnapshot {
+            val shadeWindow = snapshot.windows.single()
+            val home = WindowSummary(id = shadeWindow.id + 1, kind = WindowKind.APPLICATION, packageName = "com.sec.android.app.launcher", bounds = shadeWindow.bounds, layer = 0)
+            return snapshot.copy(windows = listOf(shadeWindow.copy(kind = WindowKind.SYSTEM, layer = 10, active = false), home))
+        }
+        val shade = overHome(a71("shade"))
+        val qs = overHome(a71("quick-settings"))
+        val builder = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF, parts)
+        val first = builder.build(ObservationInput(1, shade, "System UI"))
+        val second = builder.build(ObservationInput(2, qs, "System UI", previous = first))
+
+        assertNotNull(first.fingerprint)
+        assertNotEquals(first.fingerprint, second.fingerprint)
+        assertNotEquals(Outcome.NothingChanged, Changes.outcome(shade, qs, null))
     }
 }

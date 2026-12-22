@@ -2,6 +2,7 @@ package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.ScreenText
+import dev.kestrel.agent.observe.SystemUiParts
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.safety.SafetyRule
@@ -111,7 +112,7 @@ sealed interface Outcome {
 }
 
 /**
- * D6's comparison of the snapshots before and after an action, over the app's windows only: SystemUI, the status bar,
+ * D6's comparison of the snapshots before and after an action, over the app's windows and the shade's Quick Settings tiles only: the rest of SystemUI, the status bar,
  * the keyboard, Kestrel's own windows and the windows that [outcome]'s `hidden` names (agent-free apps and Play services,
  * which the model never sees) never change a result. Within one step a new front window is another screen, so the
  * window's ID counts here, while `Signature.sameScreen` leaves it out for routines (review 1-2 N1). The title rule leaves
@@ -162,9 +163,13 @@ object Changes {
     private fun state(element: ScreenElement) =
         State(element.text, element.contentDescription, element.stateDescription, element.checked, element.selected, element.enabled, element.focused)
 
+    // The app windows' elements and the Quick Settings tiles that the observation keeps of SystemUI's shade (D9), so that
+    // opening them all from the shade's quick row is a change (plan 9C, Task 22).
     private fun states(snapshot: ScreenSnapshot, hidden: (String?) -> Boolean): Map<String, State> {
         val windows = appWindows(snapshot, hidden)
-        return snapshot.elements.filter { it.windowId in windows }.associate { it.key to state(it) }
+        return snapshot.elements.withIndex()
+            .filter { (index, element) -> element.windowId in windows || SystemUiParts.DEFAULT.isTile(snapshot, index) }
+            .associate { (_, element) -> element.key to state(element) }
     }
 
     /** The descendants of element [index] with their states: rows that scrolled in, a field's new text. */

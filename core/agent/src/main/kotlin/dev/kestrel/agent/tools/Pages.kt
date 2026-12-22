@@ -18,6 +18,7 @@ enum class SettingsPage(val wire: String, val actions: List<String>, val fallbac
     DISPLAY("display", listOf("android.settings.DISPLAY_SETTINGS")),
     SOUND("sound", listOf("android.settings.SOUND_SETTINGS")),
     LOCATION("location", listOf("android.settings.LOCATION_SOURCE_SETTINGS")),
+
     // The page that shows the battery's level: One UI's battery page of Device care, else Android's battery page; One UI
     // opens its power saving page, without the level, for Android's battery saver action (plan 9C, Task 22).
     BATTERY(

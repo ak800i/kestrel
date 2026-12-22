@@ -335,15 +335,20 @@ class ObservationBuilder(
     }
 
     /**
-     * Only content owned by a shown application window counts (spec 11.7). A window's kind decides it, not its package:
-     * an activity of SystemUI's, such as its brightness dialog, is a screen like any app's, while its status bar and shade
-     * are system windows and never count. Work before [build]'s prompt cap: an
+     * Only content owned by a shown application window counts (spec 11.7), and the Quick Settings tiles that the
+     * observation keeps of SystemUI's shade (D9; plan 9C, Task 22). A window's kind decides it, not its package: an activity
+     * of SystemUI's, such as its brightness dialog, is a screen like any app's, while its status bar and the rest of its
+     * shade are system windows and never count. Work before [build]'s prompt cap: an
      * overlay can displace an app row from the prompt without changing that row. OCR comes from pixels, not nodes:
      * its box must lie wholly in one window, with no higher window covering even part of it.
      */
     private fun appFingerprint(snapshot: ScreenSnapshot, windows: List<WindowSummary>, lines: List<Line>): String? {
         val apps = windows.filter { it.kind == WindowKind.APPLICATION }
-        if (apps.isEmpty()) return null
+        // The Quick Settings tiles that the observation keeps of SystemUI's shade (D9) are what the run sees there, so that
+        // opening them all from the shade's quick row is something new (plan 9C, Task 22).
+        val at = snapshot.elements.withIndex().associate { it.value.key to it.index }
+        val tiles = lines.filter { line -> line.element?.let { at[it.key] }?.let { parts.isTile(snapshot, it) } == true }
+        if (apps.isEmpty() && tiles.isEmpty()) return null
         val rows = lines.groupBy { line ->
             line.element?.windowId ?: snapshot.windows.firstOrNull { it.bounds.intersect(line.bounds) != null }
                 ?.takeIf { it.bounds.contains(line.bounds) }?.id
@@ -364,6 +369,11 @@ class ObservationBuilder(
                     field(line.body)
                     field(Region.of(line.bounds, window.bounds).label)
                 }
+            }
+            if (tiles.isNotEmpty()) {
+                field(SystemUiIds.PACKAGE)
+                field(tiles.size.toString())
+                for (line in tiles) field(line.body)
             }
         }
         if (content.isEmpty()) return null
