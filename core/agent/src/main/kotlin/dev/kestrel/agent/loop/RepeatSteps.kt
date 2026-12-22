@@ -98,7 +98,10 @@ internal class RepeatSteps(private val run: TaskRun) {
         override suspend fun scroll(snapshot: ScreenSnapshot, list: Int): LoopStop? {
             val observation = run.observe(snapshot, last = null, targetKey = null)
             val number = observation.table.byKey(snapshot.elements[list].key)?.number ?: return LoopStop.LIST_GONE
-            if (call.effect == RowEffect.READ) pages += observation.earlier()
+            if (call.effect == RowEffect.READ) {
+                val styles = ListTextStyles.read(run, snapshot, list, observation.table)
+                pages += observation.earlier(styles)
+            }
             step()
             val done = run.screenStep(AgentCall.Scroll(Direction.DOWN, number, call.reason, Category.READING))
             return when {

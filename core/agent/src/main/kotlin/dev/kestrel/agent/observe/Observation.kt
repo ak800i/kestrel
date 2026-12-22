@@ -130,13 +130,16 @@ class Observation(
      * are no longer valid.", and the numbers at the start of each line, in "Focus:" and in the "Last:" line become `(n)`,
      * while a `[n]` inside quoted screen text stays.
      */
-    fun earlier(): String {
+    fun earlier(styles: Map<Int, String> = emptyMap()): String {
         val lines = Normalizer.lines(text)
         return lines.mapIndexed { index, line ->
             when {
                 index == 0 -> relabel(line.replaceFirst(HEADER_NUMBER, "Earlier screen (step $step); its numbers are no longer valid."))
                 line.startsWith(LAST) -> relabel(line)
-                else -> LINE_NUMBER.replace(line) { "(${it.groupValues[1]})${it.groupValues[2]}" }
+                else -> LINE_NUMBER.replace(line) {
+                    val number = it.groupValues[1]
+                    "($number)${it.groupValues[2]}" + styles[number.toInt()]?.let { style -> " [$style]" }.orEmpty()
+                }
             }
         }.joinToString("\n")
     }

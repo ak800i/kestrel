@@ -41,6 +41,9 @@ sealed interface Capture {
     interface Image : AutoCloseable {
         val width: Int
         val height: Int
+
+        /** ARGB pixels of one text box in image coordinates, for local formatting checks only. */
+        fun pixels(box: IntRect): IntArray? = null
     }
 
     /**

@@ -1,9 +1,12 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScreenBuilder
+import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -12,6 +15,55 @@ import org.junit.Test
 
 /** Plan 9B, Task 15: `repeat` in a run, its safety, its steps and its record. */
 class RepeatTest {
+    @Test
+    fun readingAListPreservesTheColourAndStrikethroughThatItsTreeOmits() = runTest {
+        val screen = ScreenBuilder.screen("com.example.notes", "Notes") {
+            val list = list("Notes", 200, 2200, viewId = "notes")
+            namedRow(listOf("Past"), 300, parent = list)
+            namedRow(listOf("Closed"), 500, parent = list)
+            namedRow(listOf("Plain"), 700, parent = list)
+            namedRow(listOf("Covered"), 900, parent = list)
+        }
+        for (approved in listOf(false, true)) {
+            val harness = Harness(
+                screen,
+                listOf(
+                    call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read", "reason" to "read all", "category" to "reading"),
+                    call("fail", null, null, null, "reason" to "Read only."),
+                ),
+            )
+            if (approved) harness.screenshots.approvals += "com.example.notes" to ScriptedModel.INFO.providerId
+            val image = object : Capture.Image {
+                override val width = 1080
+                override val height = 2200
+
+                override fun pixels(box: IntRect): IntArray {
+                    check(box.top < 800)
+                    return IntArray(box.width * box.height) { i ->
+                        val x = i % box.width
+                        val y = i / box.width
+                        val stroke = x in 12..180 && y in 8..32 && (x % 12 < 3 || (box.top == 410 && y == 20))
+                        when {
+                            !stroke -> 0xFFFFFFFF.toInt()
+                            box.top == 210 -> 0xFFE04830.toInt()
+                            else -> 0xFF666666.toInt()
+                        }
+                    }
+                }
+
+                override fun close() = Unit
+            }
+            harness.eyes.capture = Capture.Captured(image, 0, 100, listOf(IntRect(0, 100, 1080, 2300)), listOf(IntRect(0, 900, 1080, 960)))
+            harness.run("Which notes need attention?")
+            val lines = harness.requestText(1).lines()
+            assertEquals(approved, lines.any { "\"Past\"" in it && "red text" in it })
+            assertEquals(approved, lines.any { "\"Closed\"" in it && "strikethrough" in it })
+            assertTrue(lines.none { ("\"Plain\"" in it || "\"Covered\"" in it) && ("red text" in it || "strikethrough" in it) })
+            assertEquals(if (approved) 1 else 0, harness.eyes.captures)
+            assertTrue(harness.eyes.encoded.isEmpty())
+        }
+    }
+
     @Test
     fun aFailedScrollDoesNotProveThatTheScanReachedItsEnd() = runTest {
         val harness = harness(

@@ -56,6 +56,10 @@ internal class AppEyes(
         override val width: Int get() = bitmap.width
         override val height: Int get() = bitmap.height
 
+        override fun pixels(box: IntRect): IntArray = IntArray(box.width * box.height).also {
+            bitmap.getPixels(it, 0, box.width, box.left, box.top, box.width, box.height)
+        }
+
         override fun close() = bitmap.recycle()
 
         override fun toString(): String = "Pixels(${width}x$height)"
