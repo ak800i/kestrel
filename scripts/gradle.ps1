@@ -31,10 +31,13 @@ try {
     $env:ANDROID_SERIAL = 'kestrel-no-device'
     $gradleArguments = $args
     $result = @{ Code = 1 }
-    Invoke-JobLock gradle {
+    $run = {
         Invoke-RepositoryGradle $gradleArguments
         $result.Code = $LASTEXITCODE
     }
+    if (Test-GradleArgumentsNameTask -Arguments $gradleArguments) {
+        Invoke-JobLock gradle $run
+    } else { & $run }
     $code = $result.Code
 } finally {
     $env:ANDROID_SERIAL = $callerSerial

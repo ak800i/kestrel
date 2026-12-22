@@ -34,11 +34,17 @@ function Get-ScriptCheckRun([string]$Shell, [bool]$Windows = (Test-KestrelWindow
 }
 
 if ($Part -eq 'Tests') {
+    $env:KESTREL_SILENT = '1'
+    [AppDomain]::CurrentDomain.SetData('Kestrel.SoundAttempt', $false)
     Import-Module Pester -RequiredVersion $dependencies.Pester
     $configuration = New-PesterConfiguration
     $configuration.Run.Path = Join-Path $PSScriptRoot 'tests'
     $configuration.Run.PassThru = $true
     $result = Invoke-Pester -Configuration $configuration
+    if ([AppDomain]::CurrentDomain.GetData('Kestrel.SoundAttempt')) {
+        'A test reached physical sound output.'
+        exit 1
+    }
     # A run that finds no tests fails too, for example when a test file is no longer discovered.
     if ($result.TotalCount -eq 0) {
         'Pester found no tests.'

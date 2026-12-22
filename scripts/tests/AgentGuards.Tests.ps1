@@ -41,6 +41,35 @@ Describe 'Agent guardrails' {
         & $lock release avd:kestrel-api37 -Job first
         @(Get-ChildItem $locks -Filter '*.lock').Count | Should -Be 0
     }
+    It 'reclaims a process lock left by a killed owner and names that owner' {
+        $owner = Start-Process pwsh -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 60"' -PassThru
+        $job = "process-$($owner.Id)-fixture"
+        try { & $lock take gradle -Job $job } finally {
+            Stop-Process -Id $owner.Id
+            $owner.WaitForExit()
+            $owner.Dispose()
+        }
+        try {
+            (& $lock take gradle -Job next 3>&1) -join ' ' | Should -Match $job
+            (& $lock status) -join ' ' | Should -Match 'gradle.lock: next'
+        } finally {
+            if ((& $lock status) -match 'gradle.lock: next') { & $lock release gradle -Job next }
+            else { & $lock release gradle -Job $job }
+        }
+    }
+    It 'waits for a live job to release its lock before taking it' {
+        $job = "process-$PID-live"
+        & $lock take gradle -Job $job
+        $release = Join-Path $scratch 'release.ps1'
+        Set-Content -LiteralPath $release -Value "Start-Sleep -Milliseconds 400; & '$lock' release gradle -Job '$job'"
+        $child = Start-Process pwsh -ArgumentList "-NoProfile -File `"$release`"" -PassThru
+        try {
+            & $lock take gradle -Job waiter
+            $child.WaitForExit()
+            $child.ExitCode | Should -Be 0
+            & $lock release gradle -Job waiter
+        } finally { $child.WaitForExit(); $child.Dispose() }
+    }
     It 'propagates the job to a child command and releases after a nonzero exit' {
         $command = Join-Path $scratch 'command.ps1'
         Set-Content -LiteralPath $command -Value 'param($Value); "$Value $env:KESTREL_JOB"; exit 17'
@@ -125,6 +154,28 @@ Describe 'Agent guardrails' {
             throw 'red'
         } } | Should -Throw '*fake.psm1*'
     }
+    It 'reports ignored inputs changed by the proof' {
+        { & $proof -Path $sample -Script { param($File) [IO.File]::WriteAllText($File, 'broken') } -Test {
+            foreach ($name in 'corpus/owner/proof.txt','eval/local/proof.txt') {
+                New-Item -ItemType File -Path (Join-Path $root $name) -Force -Value 'changed' | Out-Null
+            }
+            throw 'red'
+        } } | Should -Throw '*proof.txt*'
+    }
+    It 'keeps the recovery path when both restoration and comparison fail' {
+        try {
+            { & $proof -Path $sample -Script { param($File) [IO.File]::WriteAllText($File, 'broken') } -Test {
+                Remove-Item -LiteralPath $sample
+                New-Item -ItemType Directory -Path $sample | Out-Null
+                New-Item -ItemType File -Path (Join-Path $sample 'keep') | Out-Null
+                throw 'red'
+            } } | Should -Throw '*Recovery repository:*proof-*'
+        } finally {
+            if (Test-Path -LiteralPath $sample -PathType Container) { Remove-Item -LiteralPath $sample -Recurse -Force }
+            git -C $root restore -- 'sample file'
+            Get-ChildItem -Path "$root\build\proof-*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+        }
+    }
     It 'reports changed configuration and a dirty main tree without refreshing the baseline' {
         $check = Join-Path $bin 'after-agent-check.ps1'
         & $check -Accept
@@ -142,7 +193,9 @@ Describe 'Agent guardrails' {
         Copy-Item -LiteralPath (Join-Path (Split-Path $scripts) '.githooks') -Destination (Join-Path $root '.githooks') -Recurse
         git -C $root worktree add -q --detach $linked
         try {
-            & "$bin\install-hooks.ps1" | Out-Null
+            Copy-Item -LiteralPath $bin -Destination (Join-Path $linked 'scripts') -Recurse
+            & "$linked\scripts\install-hooks.ps1" | Out-Null
+            [IO.Path]::GetFullPath((git -C $linked config core.hooksPath)) | Should -Be (Join-Path $root '.githooks')
             [IO.File]::WriteAllText((Join-Path $linked '.gitattributes'), "* text eol=lf`n")
             git -C $linked add -- .gitattributes
             [IO.File]::WriteAllText((Join-Path $linked '.gitattributes'), "* text eol=crlf`n")
@@ -152,6 +205,24 @@ Describe 'Agent guardrails' {
         } finally {
             git -C $root config --unset core.hooksPath
             Remove-Item -LiteralPath (Join-Path $root '.githooks') -Recurse -Force
+        }
+    }
+    It 'checks the last file even with over 500 long staged names' {
+        $many = Join-Path $root 'many'
+        New-Item -ItemType Directory -Path $many | Out-Null
+        try {
+            foreach ($n in 1000..1550) {
+                $file = Join-Path $many ("$n-" + ('long' * 18) + '.txt')
+                [IO.File]::WriteAllText($file, "ok`n")
+            }
+            [IO.File]::WriteAllText($file, 'missing newline')
+            git -C $root add -- many
+            $ErrorActionPreference = 'Continue'
+            $output = & pwsh -NoProfile -File "$bin\pre-commit.ps1" 2>&1
+            $output -join ' ' | Should -Match '1550-long'
+        } finally {
+            git -C $root restore --staged -- many
+            Remove-Item -LiteralPath $many -Recurse -Force
         }
     }
     It 'checks the index, not later edits, and runs ktlint once per affected module' {
@@ -183,7 +254,22 @@ Describe 'Agent guardrails' {
         ([regex]::Matches($result, ':core:base:ktlintCheck')).Count | Should -Be 1
         $result | Should -Match '(^| ):ktlintCheck'
     }
-    It 'denies edits outside the launch worktree and checks every patch path' {
+    It 'allows controller records and linked worktrees but protects tracked main files' {
+        $linked = Join-Path $scratch 'controlled'
+        git -C $root worktree add -q --detach $linked
+        foreach ($case in @(
+            @{ Path = (Join-Path $linked 'sample file'); Deny = $false }
+            @{ Path = (Join-Path $HOME '.copilot/session-state/fixture/notes'); Deny = $false }
+            @{ Path = $sample; Deny = $true }
+            @{ Path = (Join-Path $locks 'record'); Deny = $false }
+            @{ Path = (Join-Path $scratch 'not-registered/record'); Deny = $true }
+        )) {
+            $json = @{ cwd = $root; toolName = 'edit'; toolArgs = @{ path = $case.Path } } | ConvertTo-Json -Compress
+            $decision = $json | & pwsh -NoProfile -File "$bin\copilot-edit.ps1" | ConvertFrom-Json
+            ($decision.permissionDecision -eq 'deny') | Should -Be $case.Deny -Because $case.Path
+        }
+    }
+    It 'denies edits outside the repository and checks every patch path' {
         $guard = Join-Path $scripts 'copilot-edit.ps1'
         $tree = Split-Path $scripts
         foreach ($case in @(

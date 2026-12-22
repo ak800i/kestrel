@@ -30,7 +30,7 @@ function Read-YesNoAnswer([string]$Prompt, [scriptblock]$Read = { param($Text) R
     Read-Choice -Prompt $Prompt -Choices @{ y = 'y'; yes = 'y'; n = 'n'; no = 'n' } -Again 'Type y or yes, or n or no, and press Enter' -Read $Read
 }
 
-# One item of the owner's in an A71 session or sitting (their Request-OwnerItem): this computer beeps, and $Prompt says
+# One item of the owner's in an A71 session or sitting (their Request-OwnerItem): $Prompt says
 # what he does and what the screens show. Returns 'go' for Enter, 'skip' for s or skip, and 'quit' for q, which each
 # script turns into its own stop. A dry run answers $DryRunAnswer and an unattended run 'skip', without asking. The
 # prompt, also its echo in a dry run or an unattended run, goes to the console only (Write-OwnerConsole), never to the run
@@ -44,14 +44,43 @@ function Request-OwnerItemAnswer([string]$Prompt, [string]$DryRunAnswer, [switch
         Write-OwnerConsole "[unattended] $Prompt"
         return 'skip'
     }
-    Invoke-Beep
+    Invoke-Beep -OwnerItem -Reason 'owner prompt'
     $answer = "$(Read-OwnerAnswer $Prompt)".Trim().ToLowerInvariant()
     if ($answer -eq 'q') { return 'quit' }
     if ($answer -in 's', 'skip') { 'skip' } else { 'go' }
 }
 
-# The beep that calls the owner to his item.
-function Invoke-Beep { try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' } }
+function Test-InteractiveConsole {
+    $Host.Name -eq 'ConsoleHost' -and [Environment]::UserInteractive -and ![Console]::IsInputRedirected -and
+        !([Environment]::GetCommandLineArgs() -match '^[-/]noni')
+}
+
+function Test-OwnerSound([switch]$OwnerItem) {
+    $OwnerItem -and $env:KESTREL_SILENT -ne '1' -and !(Get-Module -Name Pester) -and (Test-InteractiveConsole)
+}
+
+# Keep the tripwire at the hardware boundary: even a caught exception must fail the test run.
+function Invoke-PhysicalSound([int]$Frequency, [int]$Duration, $Player, [switch]$Loop, [switch]$OwnerItem) {
+    if (Get-Module -Name Pester) {
+        [AppDomain]::CurrentDomain.SetData('Kestrel.SoundAttempt', $true)
+        throw 'A test reached physical sound output.'
+    }
+    if (!(Test-OwnerSound -OwnerItem:$OwnerItem)) { throw 'Sound requires an attended owner item.' }
+    if (!$Player) { [Console]::Beep($Frequency, $Duration) }
+    elseif ($Loop) { $Player.PlayLooping() }
+    else { $Player.PlaySync() }
+}
+
+function Invoke-Beep(
+    [switch]$OwnerItem, [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9 -]+\z')][string]$Reason,
+    [int]$Frequency = 880, [int]$Duration = 300
+) {
+    if (!(Test-OwnerSound -OwnerItem:$OwnerItem)) { return }
+    try {
+        Invoke-PhysicalSound -OwnerItem -Frequency $Frequency -Duration $Duration
+        Write-Host "beep: $Reason"
+    } catch { Write-Verbose 'This console cannot beep.' }
+}
 
 # Takes the emulator's lock (process rule 9) by creating its file, which fails when the file exists, so that two
 # processes cannot both take it; the file says who took it and when. Returns $true when it took the lock, and $false when
@@ -105,8 +134,15 @@ function Test-AvdLockHeld([string]$AvdName, [string]$Folder) {
     @(Get-AvdLockPaths -AvdName $AvdName -Folder $Folder | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0
 }
 
-# Serialize the owner check and the removal, including both names of an AVD.
-function Set-JobLock([string]$Name, [string]$Job, [switch]$Release, [switch]$Borrow) {
+function Get-JobLockTimeout {
+    if (!$env:KESTREL_LOCK_TIMEOUT_SECONDS) { return 1800 }
+    [int]$env:KESTREL_LOCK_TIMEOUT_SECONDS
+}
+
+function Set-JobLock(
+    [string]$Name, [string]$Job, [switch]$Release, [switch]$Borrow,
+    [ValidateRange(0, 2147483)][int]$TimeoutSeconds = (Get-JobLockTimeout)
+) {
     if ($Job -notmatch '^[a-zA-Z0-9_.:-]+\z') { throw 'Give -Job a unique name using letters, digits, dots, colons, dashes or underscores.' }
     $folder = Get-LockFolder
     $avd = $null
@@ -118,28 +154,43 @@ function Set-JobLock([string]$Name, [string]$Job, [switch]$Release, [switch]$Bor
         $paths = @(Join-Path $folder "$Name.lock")
     } else { throw "Unknown lock: $Name. Use gradle, a71 or avd:<name>." }
 
+    $timer = [Diagnostics.Stopwatch]::StartNew()
     $mutex = [Threading.Mutex]::new($false, 'Global\KestrelJobLocks')
     try {
-        try { $null = $mutex.WaitOne() } catch [Threading.AbandonedMutexException] { Write-Verbose 'Previous lock operation interrupted.' }
-        try {
-            $owners = @(foreach ($path in $paths) {
-                if (Test-Path -LiteralPath $path) {
-                    ([IO.File]::ReadAllText($path).Trim() -split ', since ', 2)[0]
+        while ($true) {
+            $remaining = [Math]::Max([long]0, $TimeoutSeconds * 1000 - $timer.ElapsedMilliseconds)
+            try {
+                if (!$mutex.WaitOne([int]$remaining)) { throw "Timed out waiting to inspect $Name." }
+            } catch [Threading.AbandonedMutexException] { Write-Verbose 'Previous lock operation interrupted.' }
+            try {
+                $owners = @(foreach ($path in $paths) {
+                    if (!(Test-Path -LiteralPath $path)) { continue }
+                    $owner = ([IO.File]::ReadAllText($path).Trim() -split ', since ', 2)[0]
+                    if (!$Release -and $owner -cmatch '^process-(\d+)-.+' -and !(Get-Process -Id $Matches[1] -ErrorAction SilentlyContinue)) {
+                        Write-Warning "Reclaiming $path from dead owner $owner."
+                        Remove-Item -LiteralPath $path -ErrorAction Stop
+                    } else { $owner }
+                })
+                $same = $owners.Count -eq $paths.Count -and !@($owners -cne $Job).Count
+                if ($Release) {
+                    if (!$owners.Count) { throw "$Name is not held." }
+                    if (!$same) { throw "$Name is held by $($owners -join ', ')." }
+                    foreach ($path in $paths) { Remove-Item -LiteralPath $path -ErrorAction Stop }
+                    return
                 }
-            })
-            if ($owners.Count) {
-                if ($owners.Count -ne $paths.Count -or @($owners -cne $Job).Count -or !($Borrow -or $Release)) {
-                    throw "$Name is held by $($owners -join ', ')."
+                if ($same -and $Borrow) { return $false }
+                if (!$owners.Count) {
+                    $taken = if ($avd) { Enter-AvdLock $avd $folder $Job } else { Enter-EmulatorLock $paths[0] $Job }
+                    if ($taken) { return $true }
                 }
-                if (!$Release) { return $false }
-                foreach ($path in $paths) { Remove-Item -LiteralPath $path -ErrorAction Stop }
-                return
+            } finally { $mutex.ReleaseMutex() }
+            # Release the mutex before sleeping so that the owner can give the lock back.
+            $remaining = $TimeoutSeconds * 1000 - $timer.ElapsedMilliseconds
+            if ($remaining -le 0) {
+                throw "Timed out after $TimeoutSeconds seconds waiting for $Name, held by $($owners -join ', ')."
             }
-            if ($Release) { throw "$Name is not held." }
-            $taken = if ($avd) { Enter-AvdLock $avd $folder $Job } else { Enter-EmulatorLock $paths[0] $Job }
-            if (!$taken) { throw "Another job holds $Name." }
-            $true
-        } finally { $mutex.ReleaseMutex() }
+            Start-Sleep -Milliseconds ([Math]::Min([long]250, $remaining))
+        }
     } finally { $mutex.Dispose() }
 }
 

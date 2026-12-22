@@ -16,7 +16,7 @@
 # right after the install, for what only his GitHub account can do (map section 6): he approves the A71's sign-in in
 # Chrome on the A71 (the script saves the A71's clipboard before Kestrel's "Copy" and puts it back afterwards).
 # Both devices stay awake during the session, and the setting comes back at its end. The owner's item has one prompt,
-# which beeps and says what he does and what the screens show, and the script then says that he may leave. The A71 keeps
+# which says what he does and what the screens show, and the script then says that he may leave. The A71 keeps
 # its Copilot profile at the end, as the owner decided on 2026-11-20. The script unlocks the A71 itself when it is
 # locked, with the owner's test PIN, which he allows the sessions to use: it reads the PIN from the key "pin" of
 # corpus\owner\a71-config.json only for a real session, stops at its start with a clear message when the file or the key
@@ -159,7 +159,7 @@ $lockFolder = if ($DryRun) { $null } else { Get-LockFolder }
 $lockAvd = (Get-OwnerAvd).Name
 $lockTaken = $false
 
-# One item of the owner's: this computer beeps, and the prompt says what he does and what the screens show; Enter starts
+# One item of the owner's: the prompt says what he does and what the screens show; Enter starts
 # it, s skips it and q stops the session. A dry run answers $DryRunAnswer itself, and an unattended run skips it.
 function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'skip') {
     $answer = Request-OwnerItemAnswer -Prompt $Prompt -DryRunAnswer $DryRunAnswer -DryRun:$DryRun -Unattended:$Unattended
@@ -510,7 +510,7 @@ function Invoke-A71SignInStep {
     Invoke-TapLabel $Serial 'Open the page'
     Complete-SignIn a71-signin $Serial -CustomTab
     Complete-Restore $clipRestore
-    try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' }
+    Invoke-Beep -OwnerItem -Reason 'provider sign-in complete'
     Write-Host 'You may leave now. The rest of the session runs without you for about 35 minutes; please do not touch the A71 or the emulator.'
 }
 

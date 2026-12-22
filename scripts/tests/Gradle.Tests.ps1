@@ -39,7 +39,8 @@ Describe 'gradle.ps1' {
         )
         # Use-KestrelToolchain needs an Android SDK folder, which the fake Gradle does not use.
         $saved = @{}
-        foreach ($name in 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+        foreach ($name in 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL', 'KESTREL_LOCK_TIMEOUT_SECONDS') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+        $env:KESTREL_LOCK_TIMEOUT_SECONDS = '1'
         $env:ANDROID_HOME = $TestDrive
         $env:ANDROID_SDK_ROOT = $null
 
@@ -56,12 +57,21 @@ Describe 'gradle.ps1' {
         Remove-Item -LiteralPath $arguments, $serial, $folder, $emulators, $memory -ErrorAction SilentlyContinue
     }
 
-    It 'refuses another job while the Gradle lock is held' {
+    It 'times out without running a build when another job keeps the lock' {
         $busy = Join-Path $root '.superpowers\sdd\gradle.lock'
         New-Item -ItemType File -Path $busy -Force -Value 'another, since yesterday' | Out-Null
         try {
-            (Invoke-Gradle -Arguments @('check')).Output | Should -Match 'another'
+            (Invoke-Gradle -Arguments @('check')).Output | Should -Match 'timed out.*another'
             $arguments | Should -Not -Exist
+        } finally { Remove-Item -LiteralPath $busy }
+    }
+
+    It 'stops Gradle without taking another build job''s lock' {
+        $busy = Join-Path $root '.superpowers\sdd\gradle.lock'
+        New-Item -ItemType File -Path $busy -Force -Value 'another, since yesterday' | Out-Null
+        try {
+            (Invoke-Gradle -Arguments @('--stop')).Code | Should -Be 0
+            Get-Content -LiteralPath $busy | Should -Be 'another, since yesterday'
         } finally { Remove-Item -LiteralPath $busy }
     }
 

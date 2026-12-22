@@ -539,7 +539,7 @@ Describe 'The watched run''s command' {
     It 'gives the Windows job its parameters as they were bound, and the process the script''s exit code' @WindowsJobObject {
         $echo = New-RunScript @'
 param([string]$Text, [string[]]$List, [switch]$On, [switch]$Off, [int]$Number, [double]$Fraction, [string]$Empty, [string]$Out)
-[IO.File]::WriteAllText($Out, (ConvertTo-Json -Compress -InputObject @{ Text = $Text; List = $List; On = [bool]$On; Off = [bool]$Off; Number = $Number; Fraction = $Fraction; Empty = $Empty; Count = $PSBoundParameters.Count }))
+[IO.File]::WriteAllText($Out, (ConvertTo-Json -Compress -InputObject @{ Text = $Text; List = $List; On = [bool]$On; Off = [bool]$Off; Number = $Number; Fraction = $Fraction; Empty = $Empty; Count = $PSBoundParameters.Count; Silent = $env:KESTREL_SILENT }))
 exit 7
 '@
         $out = Join-Path $TestDrive 'parameters.json'
@@ -549,7 +549,11 @@ exit 7
         }
         $command = Format-WatchedCommand -Script $echo -Parameters $parameters
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $library 'WatchedRun.ps1') $encoded
+        $savedSilent = $env:KESTREL_SILENT
+        try {
+            $env:KESTREL_SILENT = $null
+            & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $library 'WatchedRun.ps1') $encoded
+        } finally { $env:KESTREL_SILENT = $savedSilent }
         $LASTEXITCODE | Should -Be 7
         $read = [IO.File]::ReadAllText($out) | ConvertFrom-Json
         $read.Text | Should -BeExactly $parameters.Text
@@ -559,6 +563,7 @@ exit 7
         $read.Number | Should -Be -3
         $read.Fraction | Should -Be 0.25
         $read.Count | Should -Be 8
+        $read.Silent | Should -Be '1'
     }
 
     It 'refuses a value that it cannot pass on' {

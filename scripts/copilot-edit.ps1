@@ -11,9 +11,9 @@ function Test-Under([string]$Path, [string]$Folder) {
 try {
     $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
     if ($request.toolName -notin 'edit','create','write','str_replace_editor','apply_patch') { '{}'; return }
-    $root = Get-RepositoryRoot
+    $trees = @(Get-KestrelWorktrees | Sort-Object Length -Descending)
     $cwd = [IO.Path]::GetFullPath($request.cwd)
-    if (!(Test-Under $cwd $root)) { throw 'The session is outside the assigned worktree.' }
+    if (!($trees | Where-Object { Test-Under $cwd $_ })) { throw 'The session is outside the repository.' }
     $data = $request.toolArgs
     if ($data -is [string] -and $data -notmatch '^\s*\*\*\*') { $data = $data | ConvertFrom-Json }
     $targets = @(if ($request.toolName -eq 'apply_patch') {
@@ -25,6 +25,7 @@ try {
     if (!$targets.Count) { throw 'No edit target was supplied.' }
     $main = Get-MainWorktree
     $locks = Get-LockFolder
+    $sessions = Join-Path $HOME '.copilot/session-state'
     $modules = @(Get-ModuleFolders)
     foreach ($target in $targets) {
         if ([string]::IsNullOrWhiteSpace($target)) { throw 'Empty edit path.' }
@@ -32,11 +33,16 @@ try {
         foreach ($folder in $modules) {
             if (Test-Under $full $folder) { throw 'Editing PowerShell modules is not allowed.' }
         }
-        if (Test-Under $full $locks) {
-            Assert-TreePath $main $full
-        } else {
-            Assert-TreePath $root $full
-            if ($main -eq 'H:\Code\kestrel' -and (Test-Under $full $main)) { throw 'Start the agent in its assigned linked worktree.' }
+        if (Test-Under $full $sessions) {
+            Assert-TreePath $HOME $full
+            continue
+        }
+        $tree = $trees | Where-Object { Test-Under $full $_ } | Select-Object -First 1
+        if (!$tree) { throw 'The path is outside the registered worktrees.' }
+        Assert-TreePath $tree $full
+        if ($tree -eq $main -and !(Test-Under $full $locks)) {
+            $tracked = git -C $main --literal-pathspecs ls-files -z -- ([IO.Path]::GetRelativePath($main, $full))
+            if ($LASTEXITCODE -or $tracked) { throw 'Use a linked worktree to edit tracked files.' }
         }
     }
     '{}'

@@ -27,6 +27,15 @@ function Get-ProofState {
         $file = Join-Path $root $name
         $state["file:$name"] = if (Test-Path -LiteralPath $file -PathType Leaf) { (Get-FileHash -LiteralPath $file).Hash } else { 'deleted' }
     }
+    foreach ($inputFile in (Get-OwnerConfigFile), (Get-CaptureKeysFile)) {
+        $directory = Split-Path (Join-Path $root $inputFile)
+        if (!(Test-Path -LiteralPath $directory)) { continue }
+        Assert-TreePath $root $directory
+        foreach ($item in Get-ChildItem -LiteralPath $directory -Force -File -Recurse) {
+            Assert-TreePath $root $item.FullName
+            $state["local:$($item.FullName)"] = (Get-FileHash -LiteralPath $item.FullName).Hash
+        }
+    }
     $state
 }
 
@@ -39,6 +48,7 @@ Assert-TreePath $root $backup
 $original = (Get-FileHash -LiteralPath $Path).Hash
 $before = Get-ProofState
 $modules = Get-WatchedState -ModulesOnly
+$restoreError = $null
 try {
     git init --quiet --bare $backup
     if ($LASTEXITCODE) { throw 'Unable to create the proof repository.' }
@@ -58,17 +68,23 @@ try {
         }
         if (!$failed) { throw 'The test passed with the break in place.' }
     } finally {
-        Assert-TreePath $root $Path
-        git @store checkout-index --force -- $relative
-        if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $Path).Hash -ne $original) { throw "Restore failed. Recovery repository: $backup" }
+        try {
+            Assert-TreePath $root $Path
+            if (Test-Path -LiteralPath $Path -PathType Container) { throw 'A directory replaced the file.' }
+            git @store checkout-index --force -- $relative
+            if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $Path).Hash -ne $original) { throw 'The saved bytes were not restored.' }
+        } catch {
+            $restoreError = "Restore failed: $($_.Exception.Message) Recovery repository: $backup"
+        }
     }
 } finally {
-    if ((Test-Path -LiteralPath $backup) -and (Test-Path -LiteralPath $Path) -and (Get-FileHash -LiteralPath $Path).Hash -eq $original) {
+    if (!$restoreError -and (Test-Path -LiteralPath $backup) -and (Test-Path -LiteralPath $Path -PathType Leaf) -and (Get-FileHash -LiteralPath $Path).Hash -eq $original) {
         Remove-Item -LiteralPath $backup -Recurse -Force
     }
-    $changes = @(
-        Compare-WatchedState $before (Get-ProofState)
-        Compare-WatchedState $modules (Get-WatchedState -ModulesOnly)
+    $problems = @(
+        if ($restoreError) { $restoreError }
+        try { Compare-WatchedState $before (Get-ProofState) } catch { $_.Exception.Message }
+        try { Compare-WatchedState $modules (Get-WatchedState -ModulesOnly) } catch { $_.Exception.Message }
     )
-    if ($changes.Count) { throw "The proof changed other files:`n$($changes -join "`n")" }
+    if ($problems.Count) { throw ($problems -join "`n") }
 }

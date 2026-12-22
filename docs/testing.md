@@ -133,28 +133,31 @@ A clean AVD never holds a Copilot profile or a Google account, not even for one 
 Use `scripts\lock.ps1` for every lock. Never write or remove a lock file yourself. Use a unique job name, not a name that another process could reuse. `status` lists the files and their owners. `release` checks the owner. For `avd:kestrel-api37`, the script takes both `emulator-kestrel-api37.lock` and `emulator.lock`. Other names are `avd:kestrel-api37b`, `a71` and `gradle`.
 
 ```powershell
-$scripts = 'H:\Code\kestrel-env\scripts'
-& "$scripts\lock.ps1" status
-& "$scripts\lock.ps1" take avd:kestrel-api37b -Job review-42
+.\scripts\lock.ps1 status
+.\scripts\lock.ps1 take avd:kestrel-api37b -Job review-42
 try {
     # Use the registered twin here.
 } finally {
-    & "$scripts\lock.ps1" release avd:kestrel-api37b -Job review-42
+    .\scripts\lock.ps1 release avd:kestrel-api37b -Job review-42
 }
-& "$scripts\lock.ps1" with gradle -Job review-42 -- "$scripts\gradle.ps1" check
+.\scripts\lock.ps1 with gradle -Job review-42 -- .\scripts\gradle.ps1 check
 ```
 
-`with` runs one command, passes its job name in `KESTREL_JOB`, returns the command's exit code and releases the lock even on failure. `gradle.ps1` and `cold-boot.ps1` do this automatically. They reuse a lock that the same job already holds without releasing it. If you took the lock explicitly, pass the same name with `with`. Do not put a whole device suite under the Gradle lock.
+`with` runs one command, passes its job name in `KESTREL_JOB`, returns the command's exit code and releases the lock even on failure. Gradle builds and `cold-boot.ps1` do this automatically. They reuse a lock that the same job already holds without releasing it. If you took the lock explicitly, pass the same name with `with`. Do not put a whole device suite under the Gradle lock. Calls without a Gradle task, including `--stop`, skip the lock.
+
+If another job holds the lock, the caller waits up to 30 minutes. Set `$env:KESTREL_LOCK_TIMEOUT_SECONDS` to change that limit for the current shell and its children. The same wait applies to the commit hook's Kotlin check. If the process named in an automatic `process-<pid>-...` lock has exited, the next caller logs the stale owner and reclaims the lock. Use a different naming scheme for explicit jobs.
 
 ### Checks for agents
 
-Create a linked worktree with `& "$scripts\new-worktree.ps1" -Branch review-42 -Path H:\Code\kestrel-review-42 -From main`. The script copies the ignored `corpus\owner\a71-config.json` and the files under `eval\local` from the main tree first, then fills gaps from other worktrees. It warns when no source exists. Provision missing inputs before running the affected evaluations. Never print or commit their contents.
+PC sound is opt-in for an interactive owner item only. `Invoke-Beep -OwnerItem -Reason 'owner prompt'` logs `beep: owner prompt` after a real beep. Use a fixed reason, never the owner's prompt. `Invoke-Clip` and `Start-ClipLoop` also require `-OwnerItem`. Redirected input, non-interactive shells, Pester and `KESTREL_SILENT=1` all suppress sound. The script tests and the watchdog's children set that variable. Follow the on-screen cues instead of waiting for a beep. A silent run cannot verify physical speaker playback.
 
-Start Copilot in the assigned worktree. [Copilot's command hook](https://docs.github.com/en/copilot/reference/hooks-reference) in `.github/hooks/kestrel.json` runs before edits, creates and patches in sessions that load this repository's hooks. It rejects paths outside that checkout except the main tree's `.superpowers\sdd`, and rejects PowerShell modules and linked paths. On this PC the main tree is not an editing workspace. The hook cannot infer a different assignment from a prompt, and it does not intercept writes made by shell commands. Run the controller's check after each agent:
+From a worktree root, run `.\scripts\new-worktree.ps1 -Branch review-42 -Path ([IO.Path]::GetFullPath((Join-Path $PWD '..\kestrel-review-42'))) -From main`. The script copies the ignored `corpus\owner\a71-config.json` and the files under `eval\local` from the main tree first, then fills gaps from other worktrees. It warns when no source exists. Provision missing inputs before running the affected evaluations. Never print or commit their contents.
+
+Subagents share the controller's working directory. [Copilot's command hook](https://docs.github.com/en/copilot/reference/hooks-reference) in `.github/hooks/kestrel.json` therefore checks the repository, not each agent's assignment. Edits, creates and patches may target registered worktrees or `$HOME\.copilot\session-state`. The hook rejects tracked files in the main worktree except `.superpowers\sdd`, as well as PowerShell modules and paths through links. Each agent must still work only in its assigned tree. The hook does not intercept shell writes. Run the controller's check after each agent:
 
 ```powershell
-& "$scripts\after-agent-check.ps1" -Accept  # Once, after reviewing the starting state
-& "$scripts\after-agent-check.ps1"          # After each agent
+.\scripts\after-agent-check.ps1 -Accept  # Once, after reviewing the starting state
+.\scripts\after-agent-check.ps1          # After each agent
 ```
 
 The check compares the main checkout with Git and the module folders, profiles and user configuration with the main tree's ignored `.superpowers\sdd\outside-baseline.json`. Investigate each reported path. Only the controller uses `-Accept` after reviewing a legitimate change.
@@ -162,17 +165,17 @@ The check compares the main checkout with Git and the module folders, profiles a
 Write tests first and run them before implementing the change. When you need to break code on purpose, **only use `Break-OnPurpose.ps1`**. Pass the target to the block as a parameter, never through `$PSCommandPath` or `$PSScriptRoot` inside a Pester test. Use a trusted test command that throws or exits nonzero on failure. Check its output to confirm the intended failure.
 
 ```powershell
-& "$scripts\Break-OnPurpose.ps1" -Path "$scripts\lib\TextFiles.ps1" -Script {
+.\scripts\Break-OnPurpose.ps1 -Path (Resolve-Path .\scripts\lib\TextFiles.ps1).Path -Script {
     param($File)
     [IO.File]::AppendAllText($File, "`nthrow 'proof'`n")
 } -Test {
-    pwsh -NoProfile -Command "Invoke-Pester -Path '$scripts\tests\TextFiles.Tests.ps1' -CI"
+    pwsh -NoProfile -Command "Invoke-Pester -Path '.\scripts\tests\TextFiles.Tests.ps1' -CI"
 }
 ```
 
-The script saves the working file in a separate Git index, restores it with Git, checks the index and worktree changes, and compares module hashes. It does not sandbox arbitrary PowerShell. Never change another file in the break block.
+The script saves the working file in a separate Git index, restores it with Git, checks the index and worktree changes, and compares module hashes. It also checks ignored files under `eval\local` and `corpus\owner`. If restoration fails, keep the recovery repository at the reported path. The script does not sandbox arbitrary PowerShell. Never change another file in the break block.
 
-Run `& "$scripts\install-hooks.ps1"` once from the checkout that will host the hooks. The script verifies the shared absolute `core.hooksPath` in every worktree. Before removing that checkout, run it from its permanent replacement. Each commit checks the staged versions of text files and PowerShell scripts. Kotlin changes also run `ktlintCheck` for the affected modules in an isolated checkout of the index. This does not replace `& "$scripts\test-scripts.ps1"` before committing.
+Run `.\scripts\install-hooks.ps1` from any worktree. It sets `core.hooksPath` to the main worktree's `.githooks` and verifies the path in every worktree. The hook becomes active when the main worktree contains `.githooks\pre-commit`. Each commit checks the staged versions of text files and PowerShell scripts. Kotlin changes also run `ktlintCheck` for the affected modules in an isolated checkout of the index. This does not replace `.\scripts\test-scripts.ps1` before committing.
 
 Two emulators run at once only when this computer has room for both. Every start of an emulator beside another one, also beside `zoran`, first reads over 10 s the available memory, the commit headroom (Windows' commit limit less what is committed) and the busy share of all CPUs (`Assert-EmulatorCapacity` in `scripts\lib\EmulatorCapacity.ps1`), prints them, and refuses with them and the reason when it needs more than there is, or when it cannot read them. It needs the new AVD's RAM (`hw.ramSize`, 4096 MB) plus 6144 MB of available memory, the RAM plus 10240 MB of commit headroom, and at most 50 % of the CPUs busy. The margins come from a measurement on 7 December 2026, with the Copilot runtime and other agents' Gradle builds on this computer: a cold-booted kestrel-api37b held about 5100 MB of memory (its qemu's working set) but committed only about 1600 MB, because the emulator maps its RAM from a file, and a connected test run's Gradle took about 2 to 3 GB more. The first start of kestrel-api37 beside it was refused (8692 MB available, 10240 MB needed); three minutes later, after another agent's build had ended, it read 12011 MB and started. Then a connected test class (`OwnerHooksTest`) ran on kestrel-api37 while `listen-check.ps1 -Only start,memory` ran on kestrel-api37b: both passed, neither slowed (Gradle's runs took 58 s and 39 s beside the other emulator and 58 s alone, and the listening started within about 1 s and the engines loaded within 4.4 to 4.9 s), and no watchdog stalled; the available memory went down to 4789 MB, the commit headroom to 37316 MB, and the CPUs were at most 54 % busy (15 % on average). So two emulators run at once when the check lets the second one start, and otherwise one after the other: under this computer's usual load, with the Copilot runtime and other agents' builds, that is often.
 
