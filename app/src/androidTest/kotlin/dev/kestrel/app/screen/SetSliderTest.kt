@@ -53,6 +53,19 @@ class SetSliderTest {
         assertTrue(screen.session.snapshots.current().snapshot.elements.none { it.label == "Clicked Send" })
     }
 
+    // The slider takes its level only at the end of a touch and rebuilds the screen then, as Settings does for a new font
+    // scale on the A71, so its node is new after the press (plan 9C, Task 22).
+    @Test
+    fun aSliderWhoseAppRebuildsTheScreenAtTheChangeIsReadBackFromItsNewNode() = runBlocking<Unit> {
+        screen.open("RebuildingSliderActivity", "Slider fixture")
+        val slider = element { it.viewId == "$FIXTURES:id/seek_bar" }
+        val level = slider.sliderPercent?.let { Math.round(it * 7 / 100f) } ?: error("no level")
+        val percent = if (level < 7) 100 else 0
+
+        assertEquals(ActionResult.Done(dev.kestrel.screen.act.ActionMethod.ACTION), screen.session.actions.setSlider(slider.key, percent))
+        element { it.label == "Level ${percent * 7 / 100}" }
+    }
+
     private companion object {
         const val WAIT_MILLIS = 15_000L
     }

@@ -275,53 +275,73 @@ class ScreenActions internal constructor(
         val integer = range.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT
         val target = SliderMath.value(range.min, range.max, percent, integer)
         val element = live.snapshot.element(key) ?: return NOT_ON_SCREEN
-        if (pressSlider(node, element.bounds, live.snapshot.coversAbove(element.windowId), range.min, range.max, target, integer, percent)) {
-            return ActionResult.Done(ActionMethod.ACTION)
-        }
-        if (!node.refresh()) return ActionResult.GONE
-        val moved = if (node.offers(SET_PROGRESS)) {
+        val pressed = pressSlider(node, element, live.snapshot.coversAbove(element.windowId), range.min, range.max, target, integer, percent)
+        if (pressed.set) return ActionResult.Done(ActionMethod.ACTION)
+        val slider = pressed.node ?: return ActionResult.GONE
+        val moved = if (slider.offers(SET_PROGRESS)) {
             val arguments = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, target) }
-            node.perform(SET_PROGRESS, arguments)
+            slider.perform(SET_PROGRESS, arguments)
         } else {
-            stepToward(node, target)
+            stepToward(slider, target)
         }
         if (moved) settled(ActionMethod.ACTION)
-        val gone = !node.refresh()
-        val after = if (gone) null else node.rangeInfo?.let { SliderMath.Range(it.min, it.max, it.current, it.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT) }
+        val gone = !slider.refresh()
+        val after = if (gone) null else slider.rangeInfo?.let { SliderMath.Range(it.min, it.max, it.current, it.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT) }
         return SliderMath.readBack(gone, after, percent, moved)
     }
 
     /**
-     * Presses the slider [node] on its track, within [bounds] and where [covers] leave it uncovered, at the place of
+     * Presses the slider [node], the element [slider], on its track where [covers] leave it uncovered, at the place of
      * [target], and, when it did not reach [target] exactly, once more at the place corrected for the ends of the track that
-     * the first press revealed ([SliderMath.inset]). True when the value read back counts as set to [percent]
-     * ([SliderMath.readBack]); false when a press could not be made or did not set it.
+     * the first press revealed ([SliderMath.inset]). It is set when the value read back counts as set to [percent]
+     * ([SliderMath.readBack]). An app that rebuilds its screen at the change, as Settings does for a new font scale, has a
+     * new node for the slider ([rebuilt]). Otherwise the answer holds
+     * the slider's node as it is now for set-progress, or none when the slider has left the screen.
      */
     private suspend fun pressSlider(
         node: AccessibilityNodeInfo,
-        bounds: IntRect,
+        slider: ScreenElement,
         covers: List<IntRect>,
         min: Float,
         max: Float,
         target: Float,
         integer: Boolean,
         percent: Int,
-    ): Boolean {
-        if (bounds.isEmpty || !(max > min)) return false
+    ): SliderPress {
+        val bounds = slider.bounds
+        if (bounds.isEmpty || !(max > min)) return SliderPress(false, node)
         val fraction = (target - min) / (max - min)
+        var live = node
         var x = SliderMath.pressX(bounds.left, bounds.width, fraction)
         repeat(SLIDER_PRESSES) { press ->
-            val y = Uncovered.line(bounds, covers, x, x) ?: return false
-            if (gesture(listOf(ScreenPoint(x, y))) { arrayOf(Gestures.tap(x, y)) } !is ActionResult.Done) return false
-            if (!node.refresh()) return false
-            val now = node.rangeInfo?.current ?: return false
-            if (abs(now - target) <= (max - min) * EXACT) return true
+            val y = Uncovered.line(bounds, covers, x, x) ?: return SliderPress(false, live)
+            if (gesture(listOf(ScreenPoint(x, y))) { arrayOf(Gestures.tap(x, y)) } !is ActionResult.Done) return SliderPress(false, live)
+            live = if (live.refresh()) live else rebuilt(slider) ?: return SliderPress(false, null)
+            val now = live.rangeInfo?.current ?: return SliderPress(false, live)
+            if (abs(now - target) <= (max - min) * EXACT) return SliderPress(true, live)
             val inset = if (press < SLIDER_PRESSES - 1) SliderMath.inset(bounds.left, bounds.width, x, (now - min) / (max - min)) else null
-            if (inset == null) return SliderMath.readBack(false, SliderMath.Range(min, max, now, integer), percent, moved = true) is ActionResult.Done
+            if (inset == null) {
+                return SliderPress(SliderMath.readBack(false, SliderMath.Range(min, max, now, integer), percent, moved = true) is ActionResult.Done, live)
+            }
             x = SliderMath.pressX(bounds.left, bounds.width, fraction, inset)
         }
-        return false
+        return SliderPress(false, live)
     }
+
+    /**
+     * The node of [slider] on a fresh snapshot after its app rebuilt the screen: the slider of its package and view ID in
+     * its place, or else the only such slider, because a larger font moves it; null when there is none.
+     */
+    private suspend fun rebuilt(slider: ScreenElement): AccessibilityNodeInfo? {
+        snapshots.invalidate()
+        val fresh = snapshots.current()
+        val same = fresh.snapshot.elements.filter { it.slider && it.packageName == slider.packageName && it.viewId == slider.viewId }
+        val again = same.firstOrNull { it.bounds == slider.bounds } ?: same.singleOrNull() ?: return null
+        return fresh.node(again.key)
+    }
+
+    /** Whether [pressSlider] set the slider, and the slider's node as it is now, or null when it has left the screen. */
+    private class SliderPress(val set: Boolean, val node: AccessibilityNodeInfo?)
 
     /**
      * Moves a slider without set-progress one step at a time toward [target]; a step that went past it is taken back when

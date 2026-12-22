@@ -99,6 +99,9 @@
         <activity
             android:name=".CommandsActivity"
             android:exported="true" />
+        <activity
+            android:name=".RebuildingSliderActivity"
+            android:exported="true" />
         <!-- Shows nothing: it posts or removes the notification and closes. -->
         <activity
             android:name=".NotificationActivity"
