@@ -70,7 +70,7 @@ function Invoke-RealTouch {
     }
     $armed = Send-TouchPrompt $Device ([ordered]@{ do = 'arm'; target = $Target; seconds = $Seconds })
     if ($armed.Pairs['phase'] -ne 'armed') { throw 'The real-touch screen did not show TOUCH NOW.' }
-    Invoke-Beep
+    Invoke-Beep -OwnerItem -Reason 'touch now'
     & $Mirror "The phone now shows $($armed.Big) and counts down from ${Seconds}: $($armed.Small)"
     if ($Touch) { & $Touch }
     $opened = Get-RealTouchClock

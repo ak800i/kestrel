@@ -49,6 +49,12 @@ Describe 'The real-touch helper' {
         { Send-TouchPrompt 'R58N66RVD7Z' @{ do = 'arm'; target = 'screen'; seconds = 25 } } | Should -Throw '*did not take*'
     }
 
+    It 'sounds the owner''s cue, with its reason, when the phone shows TOUCH NOW' {
+        Invoke-RealTouch -Device 'R58N66RVD7Z' -Target screen -Seconds 25 -Ready { $true } -Watch { [pscustomobject]@{ Acted = $true; Detail = 'end=INTERRUPTED' } } -Mirror $mirror | Out-Null
+
+        Should -Invoke Invoke-Beep -Times 1 -Exactly -ParameterFilter { $OwnerItem -and $Reason -eq 'touch now' }
+    }
+
     It 'refuses a window shorter than 20 seconds before anything reaches the phone' {
         { Invoke-RealTouch -Device 'R58N66RVD7Z' -Target screen -Seconds 19 -Ready { $true } -Watch { $null } -Mirror $mirror } | Should -Throw '*at least 20 seconds*'
         $script:orders.Count | Should -Be 0

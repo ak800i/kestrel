@@ -398,7 +398,7 @@ function New-SittingStop([string]$Message) {
 
 function Test-SittingStop($ErrorRecord) { [bool]$ErrorRecord.Exception.Data['KestrelSittingStop'] }
 
-# One item of the owner's: this computer beeps, and the prompt says what he does and what the phone shows; Enter starts
+# One item of the owner's: the prompt says what he does and what the phone shows; Enter starts
 # it, s skips it and q stops the sitting. A dry run answers $DryRunAnswer itself.
 function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'go') {
     $answer = Request-OwnerItemAnswer -Prompt $Prompt -DryRunAnswer $DryRunAnswer -DryRun:$DryRun
@@ -1047,7 +1047,7 @@ function Invoke-OwnerStep {
     $branch = Invoke-FingerCheck $a71
     Add-Result owner "the real finger: $(switch ($branch) { 'A' { 'branch A, the touch watcher saw it' } 'B' { 'branch B, Kestrel acted on the tap of the button' } 'skipped' { 'skipped' } 'no-touch' { 'no touch reached the A71''s screen in either window, so Kestrel''s detection was not tested; branch A kept' } default { 'a touch reached the A71''s screen in both tries, and Kestrel acted on neither; branch A kept, a finding for the controller' } })"
     if (-not $DryRun) {
-        try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' }
+        Invoke-Beep -OwnerItem -Reason 'owner items complete in sitting 1'
         Write-Host 'You may leave now. The rest of sitting 1 runs without you for about 1 3/4 hours; please do not touch the A71 or the emulator.'
     }
 }
@@ -1893,7 +1893,7 @@ function Invoke-OwnerStep2 {
         if ($asked) { Request-OwnerItem "$compareRefused Press q to stop the sitting and start it again with another -CompareModel, or Enter to go on without the comparison." | Out-Null }
     }
     if ($asked) {
-        try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' }
+        Invoke-Beep -OwnerItem -Reason 'owner items complete in sitting 2'
         Write-Host 'You may leave now. The rest of sitting 2 runs without you for about 3 1/2 to 4 hours; please do not touch the A71 or the emulator.'
     }
 }

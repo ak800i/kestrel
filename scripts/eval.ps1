@@ -187,7 +187,28 @@ function Invoke-EvalScript([string]$Root, [string[]]$Arguments) {
     Invoke-Java (Join-Path $env:JAVA_HOME "bin/$(Get-HostProgramName java)") (@("-Dkestrel.eval.scripts=$PSScriptRoot", '-classpath', $library, 'dev.kestrel.eval.MainKt') + $Arguments) $Root
 }
 
-# The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
+function Assert-EvalInputs([string[]]$EvalArguments) {
+    if (!(Get-EvalDevice @($EvalArguments))) { return }
+    $root = Get-RepositoryRoot
+    $command = $EvalArguments[0]
+    $selection = if ($command -eq 'run') { '--task' } else { '--tasks' }
+    $at = [array]::IndexOf($EvalArguments, $selection)
+    $tasks = if ($at -ge 0) { $EvalArguments[$at + 1] -split ',' }
+    $allTasks = $at -lt 0 -and $command -ne 'run' -and $EvalArguments -notcontains '--multi-turn'
+    $required = @(
+        if ($command -eq 'egress-setup' -or ($command -eq 'suite' -and ($EvalArguments -contains '--live' -or $EvalArguments -contains '--egress'))) {
+            Get-CaptureKeysFile
+        }
+        if ($command -in 'run', 'suite', 'rehearse' -and
+            ($allTasks -or $tasks -contains 'email-self' -or $tasks -contains 'read-email' -or $tasks -contains 'waze-home')) {
+            Get-OwnerConfigFile
+        }
+    )
+    $missing = @($required | Where-Object { !(Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf) })
+    if ($missing.Count) { throw "Missing ignored file(s): $($missing -join ', '). Use scripts\new-worktree.ps1 or provision them before running eval." }
+}
+Assert-EvalInputs @($EvalArguments)
+# The watchdog runs the device work in a child process.
 if ((Get-EvalDevice @($EvalArguments)) -and -not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial (Get-EvalDevice @($EvalArguments)) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 $root = Get-RepositoryRoot
 exit (Invoke-EvalScript $root @($EvalArguments))

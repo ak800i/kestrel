@@ -114,6 +114,13 @@ function Get-ShortDeviceScripts {
 # them reaches a device.
 function Get-NonDeviceScripts {
     @{
+        'lock.ps1' = 'manages job locks'
+        'new-worktree.ps1' = 'creates a local worktree'
+        'Break-OnPurpose.ps1' = 'checks a failure and restores a tracked file'
+        'after-agent-check.ps1' = 'checks the main worktree and local configuration'
+        'install-hooks.ps1' = 'sets the shared git hook path'
+        'pre-commit.ps1' = 'checks staged files'
+        'copilot-edit.ps1' = 'checks edit destinations'
         'draw-ocr-fixtures.ps1' = 'draws image files'
         'gradle.ps1' = 'runs Gradle, which reaches no device'
         'make-room-sound.ps1' = 'makes a sound file'

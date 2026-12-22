@@ -12,7 +12,7 @@
 # it anywhere. The owner is needed only in the step owner, right after the install: one touch of his finger on the clock
 # during a call's countdown (spike S3), which no script can do, and then, while he is still there, the other checks that
 # let Kestrel count down to a call, because a countdown that is not cancelled ends with Kestrel pressing Call, which must
-# never happen on the A71 while the owner is away (AGENTS.md; process rules 10 and 13). It has one prompt, which beeps and
+# never happen on the A71 while the owner is away (AGENTS.md; process rules 10 and 13). It has one prompt, which
 # says what he does and what the phone shows, and the script then says that he may leave. Kestrel never presses Call on
 # purpose: the check runner cancels every countdown that a check did not plan, and scripts\command-test.ps1 checks
 # Kestrel's press of Call on the emulator. The steps, about 140
@@ -290,7 +290,7 @@ $adb = Get-Adb
 $pinConfig = if ($isEmulator) { $null } else { Join-Path $owner 'a71-config.json' }
 if ($pinConfig) { Send-TestPin -ConfigPath $pinConfig -CheckOnly }
 
-# One item of the owner's step: this computer beeps, and the prompt says what he does and what the phone shows; Enter
+# One item of the owner's step: the prompt says what he does and what the phone shows; Enter
 # starts it, s skips it and q stops the session. A dry run answers $DryRunAnswer itself, and an unattended run skips it.
 function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'go') {
     $answer = Request-OwnerItemAnswer -Prompt $Prompt -DryRunAnswer $DryRunAnswer -DryRun:$DryRun -Unattended:$Unattended
@@ -988,21 +988,21 @@ function Invoke-OwnerStep {
     if (-not $block) { $block = Read-ContactClash }
     if ($block) {
         Add-Result owner "the checks during a call's countdown: skipped: $block"
-    } elseif ((Request-OwnerItem 'Item 1 of 1, about 3 minutes, of which 1 with your hands: come to the A71, which shows its home screen. When you press Enter, Kestrel calls the test contact "Kestreltest One", opens the phone app and counts down 4 seconds on its bar. As soon as the countdown shows on Kestrel''s bar, touch the clock at the top of the A71''s screen with one finger, never a button of the phone app; this computer beeps about half a second after the countdown shows. Touch it at once, within about 2 seconds of when it shows; if you are later, the session cancels the countdown itself, and Kestrel does not call. The countdown should stop, and Kestrel''s bar should say "Cancelled". Then stay next to the A71 for about 2 minutes without touching it: Kestrel calls "Kestreltest One" three more times, and the session ends each countdown itself, by voice and with a tap. The A71 has no SIM card, so no call can start. (Later checks copy test text; the session saves your clipboard first and puts it back afterwards.) Press Enter to start, or s to skip.') -eq 'skip') {
+    } elseif ((Request-OwnerItem 'Item 1 of 1, about 3 minutes, of which 1 with your hands: come to the A71, which shows its home screen. When you press Enter, Kestrel calls the test contact "Kestreltest One", opens the phone app and counts down 4 seconds on its bar. As soon as the countdown shows on Kestrel''s bar, touch the clock at the top of the A71''s screen with one finger, never a button of the phone app. Touch it at once, within about 2 seconds of when it shows; if you are later, the session cancels the countdown itself, and Kestrel does not call. The countdown should stop, and Kestrel''s bar should say "Cancelled". Then stay next to the A71 for about 2 minutes without touching it: Kestrel calls "Kestreltest One" three more times, and the session ends each countdown itself, by voice and with a tap. The A71 has no SIM card, so no call can start. (Later checks copy test text; the session saves your clipboard first and puts it back afterwards.) Press Enter to start, or s to skip.') -eq 'skip') {
         Add-Result owner 'the checks during a call''s countdown: skipped'
     } else {
         Add-TestContacts | Out-Null
         Invoke-Checked 'pm grant dev.kestrel android.permission.READ_CONTACTS' | Out-Null
         if (-not (Test-NoCall)) { throw 'The countdown check requires an idle phone.' }
-        # On the A71 the response waits up to 1.2 s after the beep for the owner's touch to end the countdown, and cancels
-        # it itself when it still runs: with the runner's reads and the beep, his touch must end the countdown about 1.5 to
+        # On the A71 the response waits up to 1.2 s after the cue for the owner's touch to end the countdown, and cancels
+        # it itself when it still runs: with the runner's reads and the cue, his touch must end the countdown about 1.5 to
         # 2.5 s after it shows, so the prompt asks for it at once, within about 2 s, and the cancel still comes before Kestrel's 4 s run out. The response runs inside the runner
         # (Invoke-AutoCheck), whose variable $tag is the check's tag.
         $touch = if ($DryRun) {
             { Invoke-ClockTap }
         } else {
             {
-                Invoke-Beep
+                Invoke-Beep -OwnerItem -Reason 'touch the clock'
                 Write-Host 'Touch the clock at the top of the A71''s screen now.'
                 $after = Wait-TaggedState -Tag $tag -Until { param($State) $State['phase'] -ne 'countdown' } -TimeoutSeconds 1.2
                 if ($after['phase'] -eq 'countdown') {
@@ -1020,7 +1020,7 @@ function Invoke-OwnerStep {
         Invoke-Home
     }
     if (-not $DryRun -and -not $Unattended) {
-        Invoke-Beep
+        Invoke-Beep -OwnerItem -Reason 'owner command items complete'
         # Only when this run goes on without him; the owner's guide runs -Step owner first and has more items for him.
         if (-not $Step -or @($Step | Where-Object { $_ -notin 'install', 'owner' }).Count -gt 0) {
             Write-Host 'You may leave now. The rest of the session runs without you for about 2 hours; the A71''s screen stays on, and it works by itself. Please do not touch it.'
