@@ -148,7 +148,7 @@ try {
                 }
             }
             'replay' {
-                Confirm-BenchmarkHealthy -Serial $serial
+                # scripts\eval.ps1 checks kestrel-aw's health before the replay, as before every command of :tools:eval.
                 Install-BenchmarkBuild -Serial $serial -LockFolder $LockFolder
                 $code = Invoke-BenchmarkReplay -Serial $serial -Trial $Trials[0] -Task $Tasks -Step $Step -Request $Request -Samples $Samples
             }
