@@ -4,6 +4,7 @@ import dev.kestrel.agent.port.Expect
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
 
@@ -36,7 +37,15 @@ internal object AgentScreenChecks {
         return snapshot.elements.any { it.windowId == window.id && it.isActionable }
     }
 
-    /** Where a swipe goes: across the element that [key] names, or across the app window in front, or the whole [screen]. */
-    fun swipeArea(snapshot: ScreenSnapshot, key: String?, screen: IntRect): IntRect? =
-        if (key != null) snapshot.element(key)?.bounds else front(snapshot)?.bounds ?: screen
+    /**
+     * Where a swipe goes: across the element that [key] names; else, while SystemUI's shade shows, across its Quick
+     * Settings (a tile group of [SystemUiIds]), from which a swipe down opens them all on every device, where One UI's
+     * notifications below them take a swipe without opening anything (plan 9C, Task 22); else across the app window in
+     * front, or the whole [screen].
+     */
+    fun swipeArea(snapshot: ScreenSnapshot, key: String?, screen: IntRect): IntRect? {
+        if (key != null) return snapshot.element(key)?.bounds
+        val quickSettings = snapshot.elements.firstOrNull { it.packageName == SystemUiIds.PACKAGE && SystemUiIds.DEFAULT.isTileGroup(it.viewId) }
+        return quickSettings?.bounds ?: front(snapshot)?.bounds ?: screen
+    }
 }
