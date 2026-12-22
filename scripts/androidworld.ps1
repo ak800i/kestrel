@@ -25,16 +25,32 @@
 #              androidworld open has set both accessibility services; its result goes to .cache\platform.json.
 #   setup      B6, AndroidWorld's --perform_emulator_setup once inside a capture; -RecordAppData records the app data's
 #              first download into app-data.lock.json, and without it the cache is checked against the lock.
-#   run        B8, a trial: -Tasks <a,b> -Trial <name> -Kind smoke|baseline|part|round|final -Configuration a|b
-#              [-Model <id>], or -Resume <folder> [-AfterAbort <reviewed reason>]; the runner stops after every ten
-#              instances, and the script closes the session, cold-boots kestrel-aw, opens it again and resumes, until the
-#              suite is done; then it ends the session and runs the egress check. Exit codes 21 (abort) and 22 (egress)
-#              stop the trial for the controller.
+#   run        B8, a trial: [-Tasks <a,b>] -Trial <name> -Kind smoke|baseline|part|round|final -Configuration a|b
+#              [-Model <id>], or -Resume <folder> [-AfterAbort <reviewed reason>]; it cold-boots kestrel-aw first, the
+#              runner stops after every ten instances, and the script closes the session, cold-boots kestrel-aw, opens it
+#              again and resumes, until the suite is done; then it ends the session and runs the egress check. Exit codes
+#              21 (abort) and 22 (egress) stop the trial for the controller.
+#              Without -Trial, a run of the named tasks only (plan 9B's fast loop, Invoke-BenchmarkRun): -Tasks <a,b>
+#              [-Repeat <n>] [-Configuration a|b, b by default] [-Model <id>] builds this worktree and installs it only
+#              when its APK changed, then runs n trials, each in a folder of its own under
+#              eval-results\androidworld-run-<stamp>, on the running kestrel-aw without a cold boot unless it degraded,
+#              and prints for each task its pass, steps, credits, end, audit and transcript, and writes them into the
+#              run's results.json.
+#   targeted   the fast loop's targeted set: -Cause <id> [-Sample <n>, 10 by default] [-Trials <folders>] [-Repeat <n>]
+#              runs, as run does without -Trial, the tasks whose cause in causes.jsonl is <id> in the newest three full
+#              trials of the configuration (or in -Trials), and the first n tasks of the stored regression sample
+#              (tools\androidworld\regression-sample.json).
+#   replay     the fast loop's replay of one recorded request (Invoke-BenchmarkReplay): -Trials <trial folder> -Tasks <task>
+#              -Step <n> [-Request step|audit, step by default] [-Samples <n>, 1 by default] installs this worktree's build
+#              when its APK changed and sends the task's request at that step again with it, n times at once, through
+#              Kestrel's Copilot profile (scripts\eval.ps1 androidworld replay); it needs no AndroidWorld and no reset.
 #   results    tools\androidworld\summary.py over -Trials <folders>.
-# Example: scripts\androidworld.ps1 -Command run -Trial smoke -Kind smoke -Configuration b -Tasks ContactsAddContact
+# Example: scripts\androidworld.ps1 -Command run -Tasks TasksDueNextWeek
+# Example: scripts\androidworld.ps1 -Command targeted -Cause 'Unavailable check'
+# Example: scripts\androidworld.ps1 -Command replay -Trials eval-results\androidworld-run-<stamp>\trial-1 -Tasks TasksDueNextWeek -Step 9 -Request audit -Samples 5
 #Requires -Version 7.3
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('profile', 'probe', 'install', 'test', 'forwarder', 'gate', 'setup', 'run', 'results')][string]$Command,
+    [Parameter(Mandatory = $true)][ValidateSet('profile', 'probe', 'install', 'test', 'forwarder', 'gate', 'setup', 'run', 'targeted', 'replay', 'results')][string]$Command,
     [switch]$FrozenDate,
     [ValidateSet('native', 'wsl')][string]$Platform = 'native',
     [switch]$Record,
@@ -47,6 +63,12 @@ param(
     [string]$Resume,
     [string]$AfterAbort,
     [string[]]$Trials,
+    [int]$Repeat = 1,
+    [string]$Cause,
+    [int]$Sample = 10,
+    [Nullable[int]]$Step,
+    [ValidateSet('step', 'audit')][string]$Request = 'step',
+    [int]$Samples = 1,
     [string]$LockFolder,
     [switch]$LockHeld,
     [Nullable[int]]$WatchIntervalMinutes,
@@ -80,7 +102,15 @@ switch ($Command) {
         exit (Invoke-AndroidWorldPython -Root $root -Arguments (@((Join-Path (Get-AndroidWorldPaths $root).Folder 'summary.py')) + $Trials))
     }
 }
-$phase = switch ($Command) { 'forwarder' { 'forwarder' } 'gate' { 'gate' } 'setup' { 'setup' } 'run' { 'run' } default { $null } }
+$phase = switch ($Command) { 'forwarder' { 'forwarder' } 'gate' { 'gate' } 'setup' { 'setup' } 'run' { 'run' } 'targeted' { 'run' } default { $null } }
+# A run of named tasks and the targeted set start on the running kestrel-aw, which Invoke-BenchmarkRun checks before each
+# trial and cold-boots only when it degraded (Confirm-BenchmarkHealthy).
+$fast = ($Command -in @('targeted', 'replay')) -or ($Command -eq 'run' -and -not $Trial -and -not $Resume)
+if ($fast -and ($Kind -or $AfterAbort)) { throw 'A run of named tasks takes no -Kind and no -AfterAbort; a trial takes -Trial <name> -Kind <kind>.' }
+if (-not $fast -and $Repeat -ne 1) { throw '-Repeat is the number of trials of a run of named tasks or of the targeted set.' }
+if ($Command -eq 'replay' -and (@($Trials).Count -ne 1 -or -not $Tasks -or $null -eq $Step)) { throw 'replay needs -Trials <trial folder> -Tasks <task> -Step <n>.' }
+if ($Command -eq 'targeted' -and -not $Cause) { throw 'targeted needs -Cause <id>, a cause of causes.jsonl, such as ''Unavailable check''.' }
+$configuration = Get-BenchmarkRunConfiguration $Configuration
 if ($phase) {
     $problem = Get-AndroidWorldPhaseProblem -Root $root -Phase $phase -Record:($Record -or $RecordAppData)
     if ($problem) { throw "scripts\androidworld.ps1 -Command $Command needs $problem first." }
@@ -91,7 +121,7 @@ $took = Enter-BenchmarkLock -Folder $LockFolder -LockHeld:$LockHeld
 try {
     $serial = Start-KestrelEmulator -AvdName (Get-BenchmarkAvd).Name -Window $false
     Assert-TestDevice -Serial $serial -Needs benchmark
-    Assert-EmulatorHealthy -Serial $serial
+    if (-not $fast) { Assert-EmulatorHealthy -Serial $serial }
     $guard = Start-DeviceDataGuard -Serial $serial
     $failure = $null
     $code = 0
@@ -103,8 +133,30 @@ try {
             'gate' { $code = Invoke-BenchmarkGate -Root $root -Serial $serial -Platform $Platform }
             'setup' { $code = Invoke-BenchmarkSetup -Root $root -Serial $serial -RecordAppData:$RecordAppData }
             'run' {
-                $code = Invoke-BenchmarkTrial -Root $root -Serial $serial -Tasks $Tasks -Trial $Trial -Kind $Kind -Configuration $Configuration -Model $Model `
-                    -Resume $Resume -AfterAbort $AfterAbort
+                if ($fast) {
+                    $names = @($Tasks -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                    $code = Invoke-BenchmarkRun -Root $root -Serial $serial -Names $names -Repeat $Repeat -Configuration $configuration -Model $Model `
+                        -Name 'run' -LockFolder $LockFolder
+                } else {
+                    $folder = if ($Resume) {
+                        (Resolve-Path -LiteralPath $Resume).Path
+                    } else {
+                        if (-not $Trial -or -not $Kind -or -not $Configuration) { throw 'run needs -Trial <name> -Kind <kind> -Configuration a|b, or -Resume <folder>.' }
+                        New-BenchmarkTrialFolder -Root $root -Name $Trial -Kind $Kind -Configuration $Configuration -Model $Model
+                    }
+                    $code = Invoke-BenchmarkTrial -Root $root -Serial $serial -Folder $folder -Tasks $Tasks -AfterAbort $AfterAbort
+                }
+            }
+            'replay' {
+                Confirm-BenchmarkHealthy -Serial $serial
+                Install-BenchmarkBuild -Serial $serial -LockFolder $LockFolder
+                $code = Invoke-BenchmarkReplay -Serial $serial -Trial $Trials[0] -Task $Tasks -Step $Step -Request $Request -Samples $Samples
+            }
+            'targeted' {
+                $names = Get-BenchmarkTargetedTasks -Root $root -Cause $Cause -Sample $Sample -Trials $Trials -Configuration $configuration
+                $slug = ($Cause.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
+                $code = Invoke-BenchmarkRun -Root $root -Serial $serial -Names $names -Repeat $Repeat -Configuration $configuration -Model $Model `
+                    -Name "targeted-$slug" -LockFolder $LockFolder
             }
         }
     } catch {

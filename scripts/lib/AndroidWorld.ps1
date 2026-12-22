@@ -131,6 +131,7 @@ function Get-AndroidWorldPaths([string]$Root) {
         Python = Join-Path $folder '.venv\Scripts\python.exe'
         Platform = Join-Path $folder '.cache\platform.json'
         Installed = Join-Path $folder '.venv\kestrel-installed.json'
+        RegressionSample = Join-Path $folder 'regression-sample.json'
     }
 }
 
@@ -333,10 +334,11 @@ function Assert-BenchmarkBlind([string]$Root, [string[]]$Files) {
     }
     if ($found.Count -gt 0) { throw "Kestrel's product code names the benchmark (plan 9B, decision 16): $($found -join '; ')" }
 }
-# A trial's folder, eval-results\androidworld-<name>-<stamp> (git-ignored), with the Kestrel part of its manifest, which
-# :tools:eval's open holds the installed Kestrel to (decision 21; New-BenchmarkProbeFolder writes a probe's).
-function New-BenchmarkTrialFolder([string]$Root, [string]$Name, [string]$Kind, [ValidateSet('a', 'b')][string]$Configuration, [string]$Model) {
-    $folder = Join-Path $Root "eval-results\androidworld-$Name-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+# A trial's folder, eval-results\androidworld-<name>-<stamp> (git-ignored), or with -Parent $Parent\<name>, with the Kestrel
+# part of its manifest, which :tools:eval's open holds the installed Kestrel to (decision 21; New-BenchmarkProbeFolder writes a
+# probe's).
+function New-BenchmarkTrialFolder([string]$Root, [string]$Name, [string]$Kind, [ValidateSet('a', 'b')][string]$Configuration, [string]$Model, [string]$Parent) {
+    $folder = if ($Parent) { Join-Path $Parent $Name } else { Join-Path $Root "eval-results\androidworld-$Name-$(Get-Date -Format 'yyyyMMdd-HHmmss')" }
     New-Item -ItemType Directory -Path $folder -Force | Out-Null
     Write-BenchmarkManifest -Root $Root -Folder $folder -Kind $Kind -Configuration $Configuration -Model $Model
     $folder
@@ -467,45 +469,207 @@ function Invoke-BenchmarkSetup([string]$Root, [string]$Serial, [switch]$RecordAp
     0
 }
 
-# B8: a trial (decision 4): a new folder with its manifest, or -Resume <folder>; the app data checked against the lock;
-# then, until the suite is done, a cold boot of kestrel-aw, androidworld open (which creates or reopens the trial's
-# session), the runner with --stop_after 10, and androidworld close; at the end the session's end and the egress check,
-# and in every case the device's automatic time back on. Returns 0, 21 for an abort, 22 for a failed egress check, or the
-# runner's code.
-function Invoke-BenchmarkTrial([string]$Root, [string]$Serial, [string]$Tasks, [string]$Trial, [string]$Kind, [string]$Configuration, [string]$Model, [string]$Resume, [string]$AfterAbort) {
+# B8: a trial (decision 4) in $Folder, a new one's (New-BenchmarkTrialFolder) or a resumed one's: the app data checked
+# against the lock; then, until the suite is done, a cold boot of kestrel-aw, androidworld open (which creates or reopens
+# the trial's session), the runner with --stop_after $BenchmarkBatch, and androidworld close; at the end the session's
+# end and the egress check, and in every case the device's automatic time back on. -Warm starts the first batch on the
+# running kestrel-aw that the caller verified, without a cold boot (a run of named tasks, Invoke-BenchmarkRun); every
+# later batch starts after a cold boot. Returns 0, 21 for an abort, 22 for a failed egress check, or the runner's code.
+function Invoke-BenchmarkTrial([string]$Root, [string]$Serial, [string]$Folder, [string]$Tasks, [string]$AfterAbort, [switch]$Warm) {
     $paths = Get-AndroidWorldPaths $Root
-    if ($Resume) {
-        $folder = (Resolve-Path -LiteralPath $Resume).Path
-    } else {
-        if (-not $Trial -or -not $Kind -or -not $Configuration) { throw 'run needs -Trial <name> -Kind <kind> -Configuration a|b, or -Resume <folder>.' }
-        $folder = New-BenchmarkTrialFolder -Root $Root -Name $Trial -Kind $Kind -Configuration $Configuration -Model $Model
-    }
-    Write-Host "The trial's folder is $folder."
+    Write-Host "The trial's folder is $Folder."
     $problems = @(Test-AndroidWorldAppData -Root $Root)
     if ($problems.Count -gt 0) { throw "AndroidWorld's app data is not the recorded one: $($problems -join '; ')" }
     $tool = Get-EvalToolCommand $Root
     $code = 10
+    $first = $true
     try {
         while ($code -eq 10) {
-            Invoke-KestrelColdBoot -Serial $Serial
-            Invoke-BenchmarkEval @('androidworld', 'open', '--device', $Serial, '--trial', $folder)
+            if (-not ($first -and $Warm)) { Invoke-KestrelColdBoot -Serial $Serial }
+            $first = $false
+            Invoke-BenchmarkEval @('androidworld', 'open', '--device', $Serial, '--trial', $Folder)
             $arguments = @((Join-Path $paths.Folder 'run_kestrel.py'), '--console_port', "$((Get-BenchmarkAvd).Port)", '--adb_path', (Get-Adb),
-                '--checkpoint_dir', (Join-Path $folder 'checkpoint'), '--trial', $folder, '--stop_after', '10')
+                '--checkpoint_dir', (Join-Path $Folder 'checkpoint'), '--trial', $Folder, '--stop_after', "$BenchmarkBatch")
             if ($Tasks) { $arguments += @('--tasks', $Tasks) }
             if ($AfterAbort) { $arguments += @('--after_abort', $AfterAbort) }
-            Remove-Item -LiteralPath (Join-Path $folder 'connected.json') -ErrorAction SilentlyContinue
-            $code = Invoke-BenchmarkRunner -Root $Root -Serial $Serial -EvalTool $tool -Arguments $arguments -Connected (Join-Path $folder 'connected.json') -NoticeMinutes 15
-            Invoke-BenchmarkEval @('androidworld', 'actions', '--device', $Serial, '--trial', $folder)
-            Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $folder)
+            Remove-Item -LiteralPath (Join-Path $Folder 'connected.json') -ErrorAction SilentlyContinue
+            $code = Invoke-BenchmarkRunner -Root $Root -Serial $Serial -EvalTool $tool -Arguments $arguments -Connected (Join-Path $Folder 'connected.json') -NoticeMinutes 15
+            Invoke-BenchmarkEval @('androidworld', 'actions', '--device', $Serial, '--trial', $Folder)
+            Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $Folder)
         }
         if ($code -ne 0) { return $code }
-        Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $folder, '--end-trial')
-        & (Join-Path $PSScriptRoot '..\eval.ps1') androidworld egress-check --device $Serial --trial $folder
-        if ($LASTEXITCODE -ne 0) { return $LASTEXITCODE }
-        Invoke-AndroidWorldPython -Root $Root -Arguments @((Join-Path $paths.Folder 'summary.py'), $folder) | Out-Null
+        Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $Folder, '--end-trial')
+        $egress = Invoke-BenchmarkEgressCheck -Serial $Serial -Folder $Folder
+        if ($egress -ne 0) { return $egress }
+        Invoke-AndroidWorldPython -Root $Root -Arguments @((Join-Path $paths.Folder 'summary.py'), $Folder) | Out-Null
         0
     } finally {
         Invoke-SettingsCommand -Serial $Serial -Command 'settings put global auto_time 1' | Out-Null
         Invoke-SettingsCommand -Serial $Serial -Command 'settings put global auto_time_zone 1' | Out-Null
     }
+}
+
+# The egress check of the trial in $Folder (scripts\eval.ps1 androidworld egress-check); returns its exit code, 22 when it failed.
+function Invoke-BenchmarkEgressCheck([string]$Serial, [string]$Folder) {
+    & (Join-Path $PSScriptRoot '..\eval.ps1') androidworld egress-check --device $Serial --trial $Folder | Out-Host
+    $LASTEXITCODE
+}
+
+# The instances that the runner runs between two cold boots of kestrel-aw (run_kestrel.py's --stop_after).
+$BenchmarkBatch = 10
+
+# --- The fast loop of plan 9B: runs of named tasks and the targeted set (docs\evaluation.md, "The loop of a fix") ----------
+
+# The trials of a round, of which the targeted set reads the causes, and the configuration of round 4's full trials.
+$BenchmarkRoundTrials = 3
+$BenchmarkRunConfiguration = 'b'
+
+# The configuration of a run of named tasks and of the targeted set: $Configuration, or that of round 4's full trials.
+function Get-BenchmarkRunConfiguration([string]$Configuration) { if ($Configuration) { $Configuration } else { $BenchmarkRunConfiguration } }
+
+# Readies kestrel-aw for a run of named tasks: a degraded emulator is cold-booted, which is the guard's one remedy, and any
+# other refusal of the health check (Get-EmulatorHealthRefusal), a busy or a misconfigured one, throws its message.
+function Confirm-BenchmarkHealthy([string]$Serial) {
+    $refusal = Get-EmulatorHealthRefusal -Serial $Serial
+    if (-not $refusal) { return }
+    if ($refusal.Kind -ne 'Degraded') { throw $refusal.Message }
+    Write-Host "kestrel-aw ($Serial) has degraded ($($refusal.Message)); cold-booting it."
+    Invoke-KestrelColdBoot -Serial $Serial
+}
+
+# Builds this worktree's Kestrel under gradle.lock in $LockFolder, the lock of every heavy job, and installs it on
+# kestrel-aw only when its APK is not the installed one (scripts\install.ps1 -OnlyWhenChanged); then stops Gradle's daemon.
+# Throws while another job holds gradle.lock, and when the install fails.
+function Install-BenchmarkBuild([string]$Serial, [string]$LockFolder) {
+    $lock = Join-Path $LockFolder 'gradle.lock'
+    if (-not (Enter-EmulatorLock -Path $lock -Owner 'androidworld.ps1 (the build of a run of named tasks)')) {
+        throw "gradle.lock is held ($((Get-Content -LiteralPath $lock -Raw).Trim())); wait until that job has ended."
+    }
+    try {
+        & (Join-Path $PSScriptRoot '..\install.ps1') -Serial $Serial -OnlyWhenChanged
+        if ($LASTEXITCODE -ne 0) { throw "scripts\install.ps1 -Serial $Serial -OnlyWhenChanged ended with exit code $LASTEXITCODE." }
+    } finally {
+        & (Join-Path $PSScriptRoot '..\gradle.ps1') --stop | Out-Null
+        Remove-Item -LiteralPath $lock -Force
+    }
+}
+
+# The first $Count tasks of the stored regression sample (tools\androidworld\regression-sample.json), which spans an app
+# for each of its tasks; throws for a count outside 1 to the sample's size.
+function Get-BenchmarkRegressionSample([string]$Root, [int]$Count) {
+    $tasks = @((Get-Content -LiteralPath (Get-AndroidWorldPaths $Root).RegressionSample -Raw | ConvertFrom-Json).tasks | ForEach-Object { $_.task })
+    if ($Count -lt 0 -or $Count -gt $tasks.Count) { throw "-Sample takes 0 to $($tasks.Count), the tasks of the stored regression sample, not $Count." }
+    if ($Count -eq 0) { return @() }
+    @($tasks[0..($Count - 1)])
+}
+
+# The newest $BenchmarkRoundTrials full trials of configuration $Configuration in $Root's eval-results whose causes were
+# written (causes.jsonl): trials of kind round or final, newest first by the stamp that ends their folder's name.
+function Get-BenchmarkFullTrials([string]$Root, [string]$Configuration) {
+    $folders = Get-ChildItem -LiteralPath (Join-Path $Root 'eval-results') -Directory -Filter 'androidworld-*' | Where-Object {
+        $manifest = Join-Path $_.FullName 'manifest.json'
+        if (-not (Test-Path -LiteralPath (Join-Path $_.FullName 'causes.jsonl')) -or -not (Test-Path -LiteralPath $manifest)) { return $false }
+        $read = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+        $read.kind -in 'round', 'final' -and $read.kestrel.configuration -eq $Configuration
+    }
+    @($folders | Sort-Object { $_.Name.Substring($_.Name.Length - 15) } -Descending | Select-Object -First $BenchmarkRoundTrials | ForEach-Object { $_.FullName })
+}
+
+# The tasks whose cause is $Cause (causes.jsonl's id, in any case) in the trials $Folders, each once, in the order of
+# their first finding; throws, naming the causes that the trials hold, when none has it.
+function Get-BenchmarkCauseTasks([string[]]$Folders, [string]$Cause) {
+    $causes = @(foreach ($folder in $Folders) { Get-Content -LiteralPath (Join-Path $folder 'causes.jsonl') | Where-Object { $_.Trim() } | ConvertFrom-Json })
+    $tasks = @($causes | Where-Object { $_.id -eq $Cause } | ForEach-Object { $_.task } | Select-Object -Unique)
+    if ($tasks.Count -eq 0) {
+        throw "No task of $($Folders -join ', ') has the cause '$Cause'; their causes are: $((@($causes | ForEach-Object { $_.id } | Sort-Object -Unique)) -join '; ')."
+    }
+    $tasks
+}
+
+# The targeted set of $Cause: its tasks in the trials $Trials, or in the newest full trials (Get-BenchmarkFullTrials),
+# then the first $Sample tasks of the regression sample that are not among them.
+function Get-BenchmarkTargetedTasks([string]$Root, [string]$Cause, [int]$Sample, [string[]]$Trials, [string]$Configuration) {
+    $folders = if ($Trials) { @($Trials | ForEach-Object { (Resolve-Path -LiteralPath $_).Path }) } else { Get-BenchmarkFullTrials -Root $Root -Configuration $Configuration }
+    if ($folders.Count -eq 0) { throw "eval-results holds no full trial of configuration $Configuration with its causes.jsonl; name the trials with -Trials." }
+    Write-Host "The causes are read from $($folders -join ', ')."
+    $tasks = @(Get-BenchmarkCauseTasks -Folders $folders -Cause $Cause)
+    @($tasks) + @(Get-BenchmarkRegressionSample -Root $Root -Count $Sample | Where-Object { $_ -notin $tasks })
+}
+
+# A run's lines, one for each task of each trial in $Trials: its trial, task, attempt, whether AndroidWorld scored it a
+# pass, Kestrel's steps, AI Credits, end and audit, and the files of its transcript and of its requests' record.
+function Get-BenchmarkRunLines([string[]]$Trials) {
+    foreach ($trial in $Trials) {
+        $tasks = Join-Path $trial 'tasks.jsonl'
+        if (-not (Test-Path -LiteralPath $tasks)) { continue }
+        foreach ($record in @(Get-Content -LiteralPath $tasks | Where-Object { $_.Trim() } | ConvertFrom-Json)) {
+            $line = $record.line
+            [pscustomobject]@{
+                Trial = Split-Path -Leaf $trial
+                Task = $record.task
+                Attempt = $record.attempt
+                Pass = ($record.score -eq 1.0)
+                Steps = $line.steps
+                Credits = $line.credits
+                End = $line.termination
+                Audit = $line.audit
+                Transcript = if ($record.attempt) { Join-Path $trial "transcripts\$($record.attempt).jsonl" } else { $null }
+                Requests = if ($record.attempt) { Join-Path $trial "requests\$($record.attempt).jsonl" } else { $null }
+            }
+        }
+    }
+}
+
+# The console line of a run's line (Get-BenchmarkRunLines).
+function Format-BenchmarkRunLine($Line) {
+    $pass = if ($Line.Pass) { 'pass' } else { 'FAIL' }
+    "{0,-40} {1,-4} steps={2} credits={3} end={4} audit={5} transcript={6}" -f $Line.Task, $pass, $Line.Steps, $Line.Credits, $Line.End, $Line.Audit, $Line.Transcript
+}
+
+# A run of the named tasks $Names on the running kestrel-aw that the caller verified (plan 9B's fast loop): this worktree's
+# build installed only when its APK changed (Install-BenchmarkBuild), then $Repeat trials of configuration $Configuration,
+# each in a folder of its own under the run's folder eval-results\androidworld-<Name>-<stamp>, which starts without a cold
+# boot (Invoke-BenchmarkTrial -Warm) after the health check (Confirm-BenchmarkHealthy). It writes the run's lines into the
+# run's results.json, prints a line for each task and the time of each part, and returns the first trial's code that is
+# not 0, or 0.
+function Invoke-BenchmarkRun([string]$Root, [string]$Serial, [string[]]$Names, [int]$Repeat, [string]$Configuration, [string]$Model, [string]$Name, [string]$LockFolder) {
+    if ($Names.Count -eq 0) { throw 'A run needs the tasks that it runs (-Tasks <a,b>).' }
+    if ($Repeat -lt 1) { throw "-Repeat takes the number of trials, 1 or more, not $Repeat." }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Install-BenchmarkBuild -Serial $Serial -LockFolder $LockFolder
+    Write-Host ("The build took {0:N0} s." -f $clock.Elapsed.TotalSeconds)
+    $run = Join-Path $Root "eval-results\androidworld-$Name-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+    New-Item -ItemType Directory -Path $run -Force | Out-Null
+    Write-Host "The run's folder is $run; its tasks are $($Names -join ', ')."
+    $trials = @()
+    $code = 0
+    for ($number = 1; $number -le $Repeat; $number++) {
+        $started = $clock.Elapsed
+        Confirm-BenchmarkHealthy -Serial $Serial
+        $trial = New-BenchmarkTrialFolder -Root $Root -Name "trial-$number" -Kind 'part' -Configuration $Configuration -Model $Model -Parent $run
+        $trials += $trial
+        $ended = Invoke-BenchmarkTrial -Root $Root -Serial $Serial -Folder $trial -Tasks ($Names -join ',') -Warm
+        Write-Host ("Trial {0} took {1:N0} s." -f $number, ($clock.Elapsed - $started).TotalSeconds)
+        if ($ended -ne 0) {
+            $code = $ended
+            break
+        }
+    }
+    $lines = @(Get-BenchmarkRunLines -Trials $trials)
+    [IO.File]::WriteAllText((Join-Path $run 'results.json'), (ConvertTo-Json -Depth 3 -InputObject @($lines)) + "`n")
+    foreach ($line in $lines) { Write-Host (Format-BenchmarkRunLine $line) }
+    Write-Host ("{0} of {1} passed; the run took {2:N0} s; its results are in {3}." -f @($lines | Where-Object Pass).Count, $lines.Count, $clock.Elapsed.TotalSeconds, (Join-Path $run 'results.json'))
+    $code
+}
+
+# The replay of $Task's request at $Step ($Request: step or audit) in the trial $Trial, sent $Samples times by the installed
+# build on kestrel-aw (scripts\eval.ps1 androidworld replay, BenchmarkReplay in :tools:eval), which prints each sample's
+# choice against the run's and keeps the result in the trial's replays folder. Returns its exit code.
+function Invoke-BenchmarkReplay([string]$Serial, [string]$Trial, [string]$Task, [int]$Step, [string]$Request, [int]$Samples) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $folder = (Resolve-Path -LiteralPath $Trial).Path
+    & (Join-Path $PSScriptRoot '..\eval.ps1') androidworld replay --device $Serial --trial $folder --task $Task --step "$Step" --kind $Request --samples "$Samples" | Out-Host
+    $code = $LASTEXITCODE
+    Write-Host ("The replay took {0:N0} s." -f $clock.Elapsed.TotalSeconds)
+    $code
 }

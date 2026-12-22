@@ -7,6 +7,7 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\Kestrel.ps1"
     . "$PSScriptRoot\..\lib\Session.ps1"
     . "$PSScriptRoot\..\lib\DeviceGuard.ps1"
+    . "$PSScriptRoot\..\lib\EvalTool.ps1"
     . "$PSScriptRoot\..\lib\AndroidWorld.ps1"
     function New-Profiles([string]$Kind = 'copilot', [string]$Held = 'present') {
         [pscustomobject]@{ Profile = $Kind; Copilot = $(if ($Kind -eq 'copilot') { 1 } else { 0 }); Id = 'profile-1'; Credential = $Held }
@@ -313,5 +314,115 @@ Describe 'Both accessibility services of a benchmark task' {
         Mock Get-Date { $script:now = $script:now.AddSeconds(1); $script:now }
         { Assert-BenchmarkServicesBound -Serial emulator-5570 } |
             Should -Throw "*$forwarder is not bound on emulator-5570 (enabled=True binding=False crashed=False bound=False)*"
+    }
+}
+
+Describe 'The fast loop of plan 9B' {
+    BeforeEach {
+        Mock Write-Host {}
+        $root = Join-Path $TestDrive "repo-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path (Join-Path $root 'tools\androidworld'), (Join-Path $root 'eval-results') -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\tools\androidworld\regression-sample.json') -Destination (Join-Path $root 'tools\androidworld')
+        $sample = @((Get-Content -LiteralPath (Join-Path $root 'tools\androidworld\regression-sample.json') -Raw | ConvertFrom-Json).tasks | ForEach-Object { $_.task })
+        # A full trial in eval-results with its manifest's kind and configuration and the causes of its tasks.
+        function New-FullTrial([string]$Name, [string]$Kind, [string]$Configuration, [hashtable]$Causes) {
+            $folder = Join-Path $root "eval-results\androidworld-$Name"
+            New-Item -ItemType Directory -Path $folder | Out-Null
+            [IO.File]::WriteAllText((Join-Path $folder 'manifest.json'), (@{ kind = $Kind; kestrel = @{ configuration = $Configuration } } | ConvertTo-Json -Depth 3))
+            $lines = foreach ($task in $Causes.Keys) { @{ task = $task; id = $Causes[$task] } | ConvertTo-Json -Compress }
+            [IO.File]::WriteAllText((Join-Path $folder 'causes.jsonl'), (@($lines) -join "`n") + "`n")
+        }
+    }
+
+    It 'starts a run''s first batch on the running kestrel-aw and cold-boots it before every later batch, as a trial does before each' {
+        Mock Test-AndroidWorldAppData { @() }
+        Mock Get-EvalToolCommand { 'tool' }
+        Mock Get-Adb { 'adb' }
+        Mock Invoke-KestrelColdBoot {}
+        Mock Invoke-BenchmarkEval {}
+        Mock Invoke-BenchmarkEgressCheck { 0 }
+        Mock Invoke-AndroidWorldPython { 0 }
+        Mock Invoke-SettingsCommand {}
+        $script:codes = [System.Collections.Generic.Queue[int]]::new([int[]]@(10, 0, 10, 0))
+        Mock Invoke-BenchmarkRunner { $script:codes.Dequeue() }
+
+        Invoke-BenchmarkTrial -Root $root -Serial emulator-5570 -Folder (Join-Path $root 'eval-results\t1') -Tasks 'TasksDueNextWeek' -Warm | Should -Be 0
+        Should -Invoke Invoke-KestrelColdBoot -Times 1 -Exactly
+
+        Invoke-BenchmarkTrial -Root $root -Serial emulator-5570 -Folder (Join-Path $root 'eval-results\t2') -Tasks 'TasksDueNextWeek' | Should -Be 0
+        Should -Invoke Invoke-KestrelColdBoot -Times 3 -Exactly
+    }
+
+    It 'cold-boots a degraded kestrel-aw before a run and refuses a busy one' {
+        Mock Invoke-KestrelColdBoot {}
+        Mock Get-EmulatorHealthRefusal { [pscustomobject]@{ Kind = 'Degraded'; Message = 'the sensors HAL is above its limit' } }
+        Confirm-BenchmarkHealthy -Serial emulator-5570
+        Should -Invoke Invoke-KestrelColdBoot -Times 1 -Exactly
+
+        Mock Get-EmulatorHealthRefusal { [pscustomobject]@{ Kind = 'Busy'; Message = 'another job runs' } }
+        { Confirm-BenchmarkHealthy -Serial emulator-5570 } | Should -Throw 'another job runs'
+        Should -Invoke Invoke-KestrelColdBoot -Times 1 -Exactly
+    }
+
+    It 'targets the cause''s tasks of the newest three full trials of the configuration and then the regression sample''s first tasks' {
+        New-FullTrial 'r3-b1-20261220-200356' round b @{ 'OldTask' = 'Unavailable check' }
+        New-FullTrial 'r4-b1-20261222-031435' round b @{ 'TasksDueNextWeek' = 'Unavailable check'; 'BrowserDraw' = 'Consent' }
+        New-FullTrial 'r4-b2-20261222-065613' round b @{ 'TasksDueNextWeek' = 'Unavailable check' }
+        New-FullTrial 'r4-b3-20261222-104700' round b @{ 'ExpenseDeleteSingle' = 'Unavailable check' }
+        New-FullTrial 'r4-a-20261222-142948' round a @{ 'OtherTask' = 'Unavailable check' }
+        New-FullTrial 'smoke-20261223-000000' smoke b @{ 'SmokeTask' = 'Unavailable check' }
+
+        $tasks = Get-BenchmarkTargetedTasks -Root $root -Cause 'unavailable CHECK' -Sample 3 -Configuration b
+
+        $tasks | Should -Be (@('ExpenseDeleteSingle', 'TasksDueNextWeek') + @($sample[0..2] | Where-Object { $_ -notin 'ExpenseDeleteSingle', 'TasksDueNextWeek' }))
+    }
+
+    It 'names the causes that the trials hold when none of their tasks has the cause' {
+        New-FullTrial 'r4-b1-20261222-031435' round b @{ 'BrowserDraw' = 'Consent'; 'BrowserMaze' = 'Web content' }
+
+        { Get-BenchmarkTargetedTasks -Root $root -Cause 'Unavailable check' -Sample 10 -Configuration b } | Should -Throw '*their causes are: Consent; Web content.'
+    }
+
+    It 'takes the first tasks of the stored regression sample, one for each app, and refuses more than it holds' {
+        Get-BenchmarkRegressionSample -Root $root -Count 2 | Should -Be $sample[0..1]
+        @(Get-BenchmarkRegressionSample -Root $root -Count 0).Count | Should -Be 0
+        $apps = @((Get-Content -LiteralPath (Join-Path $root 'tools\androidworld\regression-sample.json') -Raw | ConvertFrom-Json).tasks | ForEach-Object { $_.app })
+        @($apps | Sort-Object -Unique).Count | Should -Be $apps.Count
+        { Get-BenchmarkRegressionSample -Root $root -Count ($sample.Count + 1) } | Should -Throw '*-Sample takes 0 to*'
+    }
+
+    It 'gives each task of a run its pass, steps, credits, end, audit and the files of its transcript and requests' {
+        $trial = Join-Path $root 'eval-results\androidworld-run-1\trial-1'
+        New-Item -ItemType Directory -Path $trial -Force | Out-Null
+        $lines = @(
+            '{"task": "TasksDueNextWeek", "attempt": "a1", "score": 0.0, "line": {"steps": 9, "credits": 0.39, "termination": "UNVERIFIED", "audit": "unavailable"}}'
+            '{"task": "TasksDueOnDate", "attempt": "a2", "score": 1.0, "line": {"steps": 8, "credits": 0.3, "termination": "FINISHED", "audit": "accepted"}}'
+        )
+        [IO.File]::WriteAllText((Join-Path $trial 'tasks.jsonl'), ($lines -join "`n") + "`n")
+
+        $read = @(Get-BenchmarkRunLines -Trials $trial)
+
+        $read.Count | Should -Be 2
+        $read[0].Pass | Should -BeFalse
+        $read[0].Audit | Should -BeExactly 'unavailable'
+        $read[0].Transcript | Should -BeExactly (Join-Path $trial 'transcripts\a1.jsonl')
+        $read[1].Pass | Should -BeTrue
+        $read[1].Requests | Should -BeExactly (Join-Path $trial 'requests\a2.jsonl')
+        Format-BenchmarkRunLine $read[1] | Should -BeLike 'TasksDueOnDate*pass steps=8 credits=0.3 end=FINISHED audit=accepted transcript=*a2.jsonl'
+    }
+
+    It 'knows the installed Kestrel by its base.apk''s SHA-256' {
+        $apk = Join-Path $root 'app-debug.apk'
+        [IO.File]::WriteAllText($apk, 'apk')
+        $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+        Mock Invoke-SettingsCommand { 'package:/data/app/~~x/dev.kestrel-y/base.apk' } -ParameterFilter { $Command -like 'pm path*' }
+        Mock Invoke-SettingsCommand { "$hash  /data/app/~~x/dev.kestrel-y/base.apk" } -ParameterFilter { $Command -like 'sha256sum*' }
+        Test-KestrelApkInstalled -Serial emulator-5570 -Path $apk | Should -BeTrue
+
+        Mock Invoke-SettingsCommand { "$('0' * 64)  /data/app/~~x/dev.kestrel-y/base.apk" } -ParameterFilter { $Command -like 'sha256sum*' }
+        Test-KestrelApkInstalled -Serial emulator-5570 -Path $apk | Should -BeFalse
+
+        Mock Invoke-SettingsCommand { } -ParameterFilter { $Command -like 'pm path*' }
+        Test-KestrelApkInstalled -Serial emulator-5570 -Path $apk | Should -BeFalse
     }
 }

@@ -588,6 +588,15 @@ function Install-KestrelApk([string]$Serial, [string]$Path, [Nullable[int]]$Stat
     Install-DeviceApk -Serial $Serial -Path $Path
 }
 
+# Whether Kestrel's installed base.apk on $Serial is the APK $Path, by their SHA-256 (scripts\install.ps1 -OnlyWhenChanged);
+# false when Kestrel is not installed there.
+function Test-KestrelApkInstalled([string]$Serial, [string]$Path) {
+    $base = @(Invoke-SettingsCommand -Serial $Serial -Command 'pm path dev.kestrel || true') | Where-Object { $_ -match '^package:(.+base\.apk)\s*$' } | Select-Object -First 1
+    if (-not $base) { return $false }
+    $answer = (@(Invoke-SettingsCommand -Serial $Serial -Command "sha256sum '$($base.Trim().Substring('package:'.Length))'") -join '').Trim()
+    ($answer -split '\s+')[0].ToLowerInvariant() -eq (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
 # The owner's data on kestrel-api37 ---------------------------------------------------------------------------------
 
 # Whether the serial is kestrel-api37, which holds the owner's own Google account and Kestrel's Copilot profile, which no
