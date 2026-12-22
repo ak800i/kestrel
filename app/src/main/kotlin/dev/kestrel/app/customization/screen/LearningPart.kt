@@ -3,8 +3,8 @@ package dev.kestrel.app.customization.screen
 import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.guidance.MemorySpot
-import dev.kestrel.app.customization.LearningSwitch
 import dev.kestrel.app.customization.LearnedRoute
+import dev.kestrel.app.customization.LearningSwitch
 import dev.kestrel.app.customization.RouteLearning
 import dev.kestrel.app.customization.SkillDrafter
 import dev.kestrel.app.customization.folder.CustomizationsFolder
