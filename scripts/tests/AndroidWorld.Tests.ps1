@@ -425,4 +425,19 @@ Describe 'The fast loop of plan 9B' {
         Mock Invoke-SettingsCommand { } -ParameterFilter { $Command -like 'pm path*' }
         Test-KestrelApkInstalled -Serial emulator-5570 -Path $apk | Should -BeFalse
     }
+
+    It 'refuses a run of a worktree with uncommitted changes that change Kestrel, before it builds anything' {
+        & git init -q $root
+        & git -C $root -c user.email=t@t -c user.name=t commit -q --allow-empty -m first
+        [IO.File]::WriteAllText((Join-Path $root '.gitattributes'), "docs/** kestrel-neutral`ntools/** kestrel-neutral`n")
+        [IO.File]::WriteAllText((Join-Path $root '.gitignore'), "eval-results/`n")
+        New-Item -ItemType Directory -Path (Join-Path $root 'docs'), (Join-Path $root 'core') -Force | Out-Null
+        & git -C $root add .gitattributes .gitignore
+        & git -C $root -c user.email=t@t -c user.name=t commit -q -m attributes
+        [IO.File]::WriteAllText((Join-Path $root 'docs\notes.md'), 'notes')
+        Assert-BenchmarkBuildCommitted -Root $root
+
+        [IO.File]::WriteAllText((Join-Path $root 'core\Fix.kt'), 'fix')
+        { Assert-BenchmarkBuildCommitted -Root $root } | Should -Throw '*core/Fix.kt*commit*'
+    }
 }

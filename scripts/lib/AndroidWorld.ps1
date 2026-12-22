@@ -554,6 +554,18 @@ function Install-BenchmarkBuild([string]$Serial, [string]$LockFolder) {
     }
 }
 
+# Throws, naming them, when the worktree $Root has changes that nobody committed in the paths that change a run of Kestrel:
+# every path but .gitattributes' kestrel-neutral ones, the rule by which the build records a worktree with changes
+# (BuildCommitTask) and :tools:eval's open refuses such a build for a trial. A run of named tasks checks it before it builds.
+function Assert-BenchmarkBuildCommitted([string]$Root) {
+    $changes = @(& git -C $Root status --porcelain --untracked-files=all -- . ':(exclude,attr:kestrel-neutral)')
+    if ($LASTEXITCODE -ne 0) { throw "git status failed in $Root." }
+    if ($changes.Count -gt 0) {
+        throw ("$Root has changes that nobody committed ($(($changes | ForEach-Object { $_.Substring(3) }) -join ', ')), and a trial runs only the build " +
+            'of a commit: commit them first. A replay (-Command replay) sends a request with such a build.')
+    }
+}
+
 # The first $Count tasks of the stored regression sample (tools\androidworld\regression-sample.json), which spans an app
 # for each of its tasks; throws for a count outside 1 to the sample's size.
 function Get-BenchmarkRegressionSample([string]$Root, [int]$Count) {
@@ -627,15 +639,16 @@ function Format-BenchmarkRunLine($Line) {
 }
 
 # A run of the named tasks $Names on the running kestrel-aw that the caller verified (plan 9B's fast loop): this worktree's
-# build installed only when its APK changed (Install-BenchmarkBuild), then $Repeat trials of configuration $Configuration,
-# each in a folder of its own under the run's folder eval-results\androidworld-<Name>-<stamp>, which starts without a cold
-# boot (Invoke-BenchmarkTrial -Warm) after the health check (Confirm-BenchmarkHealthy). It writes the run's lines into the
-# run's results.json, prints a line for each task and the time of each part, and returns the first trial's code that is
-# not 0, or 0.
+# committed build (Assert-BenchmarkBuildCommitted), installed only when its APK changed (Install-BenchmarkBuild), then
+# $Repeat trials of configuration $Configuration, each in a folder of its own under the run's folder
+# eval-results\androidworld-<Name>-<stamp>, which starts without a cold boot (Invoke-BenchmarkTrial -Warm) after the health
+# check (Confirm-BenchmarkHealthy). It writes the run's lines into the run's results.json, prints a line for each task and
+# the time of each part, and returns the first trial's code that is not 0, or 0.
 function Invoke-BenchmarkRun([string]$Root, [string]$Serial, [string[]]$Names, [int]$Repeat, [string]$Configuration, [string]$Model, [string]$Name, [string]$LockFolder) {
     if ($Names.Count -eq 0) { throw 'A run needs the tasks that it runs (-Tasks <a,b>).' }
     if ($Repeat -lt 1) { throw "-Repeat takes the number of trials, 1 or more, not $Repeat." }
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    Assert-BenchmarkBuildCommitted -Root $Root
     Install-BenchmarkBuild -Serial $Serial -LockFolder $LockFolder
     Write-Host ("The build took {0:N0} s." -f $clock.Elapsed.TotalSeconds)
     $run = Join-Path $Root "eval-results\androidworld-$Name-$(Get-Date -Format 'yyyyMMdd-HHmmss')"

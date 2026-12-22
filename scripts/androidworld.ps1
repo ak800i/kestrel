@@ -31,8 +31,8 @@
 #              again and resumes, until the suite is done; then it ends the session and runs the egress check. Exit codes
 #              21 (abort) and 22 (egress) stop the trial for the controller.
 #              Without -Trial, a run of the named tasks only (plan 9B's fast loop, Invoke-BenchmarkRun): -Tasks <a,b>
-#              [-Repeat <n>] [-Configuration a|b, b by default] [-Model <id>] builds this worktree and installs it only
-#              when its APK changed, then runs n trials, each in a folder of its own under
+#              [-Repeat <n>] [-Configuration a|b, b by default] [-Model <id>] refuses a worktree with uncommitted changes
+#              to Kestrel, builds it and installs it only when its APK changed, then runs n trials, each in a folder of its own under
 #              eval-results\androidworld-run-<stamp>, on the running kestrel-aw without a cold boot unless it degraded,
 #              and prints for each task its pass, steps, credits, end, audit and transcript, and writes them into the
 #              run's results.json.
