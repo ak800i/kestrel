@@ -14,7 +14,7 @@ import org.junit.Test
 /** Plan 9B, Task 15: `repeat`'s loop over list items, its identities, reconciliation, bounds and cancellation. */
 class ListLoopTest {
     /** One item of the fixture list: its texts, a state and whether its control does anything. */
-    private data class Item(var title: String, val note: String? = null, var checked: Boolean = false, val dead: Boolean = false)
+    private data class Item(var title: String, val note: String? = null, var checked: Boolean = false, val dead: Boolean = false, val blank: Boolean = false)
 
     /**
      * A list app as the loop sees it: [items] in order, [window] rows visible from [offset]. Each row holds its title, its
@@ -72,6 +72,8 @@ class ListLoopTest {
                 val top = position * 200
                 val row = elements.size
                 elements += element(row, 0, IntRect(0, top, 1000, top + 200), clickable = true)
+                // A row that shows nothing yet, as a row half outside the list's edge does.
+                if (item.blank) return@forEachIndexed
                 elements += element(elements.size, row, IntRect(0, top, 600, top + 100), text = item.title)
                 item.note?.let { elements += element(elements.size, row, IntRect(0, top + 100, 600, top + 200), text = it) }
                 elements += element(elements.size, row, IntRect(600, top, 800, top + 200), className = "android.widget.CheckBox", checkable = true, checked = item.checked, clickable = true)
@@ -137,6 +139,20 @@ class ListLoopTest {
         val counted = run(three, RowEffect.REMOVE, "Delete", "marked", count = 3)
         assertEquals(LoopStop.COUNT to 3, counted.stop to counted.handled.size)
         assertEquals(3, three.items.count { it.note == "marked" })
+    }
+
+    // Fix round 4: a read acts on no row, so a row that shows no text yet, as a row at the list's edge does, needs no
+    // identity; the read goes on to the list's end and acts only by scrolling.
+    @Test
+    fun aReadGoesPastARowWithoutTextToTheListsEnd() = runTest {
+        val items = MutableList(20) { Item("Item $it") }.apply { set(7, Item("", blank = true)) }
+        val list = FakeList(items, onAct = remove)
+
+        val record = run(list, RowEffect.READ, null, null)
+
+        assertEquals(LoopStop.LIST_END to true, record.stop to record.listEnd)
+        assertEquals(0, list.actions)
+        assertEquals(20, list.items.size)
     }
 
     // Behaviour 2: a control that does nothing ends the loop after 8 actions without progress.

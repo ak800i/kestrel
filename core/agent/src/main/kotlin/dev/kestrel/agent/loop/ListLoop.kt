@@ -181,7 +181,8 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
             val list = screen.list(before) ?: return record(LoopStop.LIST_GONE, listEnd)
             val rows = ListRows.of(before, list, spec.effect, spec.control)
             if (spec.stopText != null && rows.any { row -> row.texts.any { holds(it, spec.stopText) } }) return record(LoopStop.STOP_TEXT, listEnd)
-            val candidates = rows.filter { matches(it) && !done(it, rows) }
+            // A read acts on no row, so no row is a candidate and none needs an identity, not even one that shows no text.
+            val candidates = if (spec.effect == RowEffect.READ) emptyList() else rows.filter { matches(it) && !done(it, rows) }
             val next = candidates.firstOrNull()
             if (next == null) {
                 actions++
@@ -318,7 +319,7 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
     private fun done(row: LoopRow, rows: List<LoopRow>): Boolean {
         val key = row.key ?: return false
         return when (spec.effect) {
-            RowEffect.READ -> true
+            RowEffect.READ -> error("A read has no candidates")
             RowEffect.REMOVE -> false
             RowEffect.STATE -> target != null && row.checked == target
             RowEffect.EDIT -> (doneKeys[key] ?: 0) > 0 && rows.count { it.key == key } <= (doneKeys[key] ?: 0)
