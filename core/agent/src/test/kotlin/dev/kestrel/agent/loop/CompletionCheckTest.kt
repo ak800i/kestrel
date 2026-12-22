@@ -86,7 +86,7 @@ class CompletionCheckTest {
     fun aCitedStepMustBeADataStepWithAResultAndAScreenStepIsRefusedWithWhatToCite() {
         val chat = Screens.chat("Ana Petrović", "See you")
 
-        assertEquals(Verdict.Missing("step 3 is not a data step of this task with a result or a step that the owner did", CallRule.FINISH_STEP, step = 3), check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(2)))
+        assertEquals(Verdict.Missing("step 3 is not a data step of this task with a result, a list that repeat read or a step that the owner did", CallRule.FINISH_STEP, step = 3), check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(2)))
         // A step that acted on the screen is refused with what to cite instead, as the system prompt says.
         assertEquals(
             Verdict.Missing("step 4 acted on the screen, which is no evidence; cite the element of the newest observation that shows its result", CallRule.FINISH_STEP, step = 4),
@@ -178,7 +178,7 @@ class CompletionCheckTest {
     fun aCitedStepOfAnEarlierCommandMustBeADataNoteThatTheRecordsShow() {
         val home = Screens.app("com.android.launcher3", "Home")
         val shown = setOf(RecordedStep(command = 1, step = 1))
-        val refused = "step 1 is not a data step of this task with a result or a step that the owner did"
+        val refused = "step 1 is not a data step of this task with a result, a list that repeat read or a step that the owner did"
 
         assertEquals(Verdict.Passed, check(finish(Evidence(null, 1, null, command = 1)), home, recorded = shown, command = 2))
         assertEquals(
@@ -212,7 +212,7 @@ class CompletionCheckTest {
         val send = ConfirmedSend(listOf("Ana Petrović"), "I'm late", share = false)
         assertEquals(acted, check(earlier, home, sends = listOf(send), recorded = shown, command = 2))
         assertEquals(
-            Verdict.Missing("step 2 is not a data step of this task with a result or a step that the owner did", CallRule.FINISH_STEP, step = 2),
+            Verdict.Missing("step 2 is not a data step of this task with a result, a list that repeat read or a step that the owner did", CallRule.FINISH_STEP, step = 2),
             check(finish(Evidence(null, 2, null)), home, actedSteps = setOf(1), recorded = shown, command = 2),
         )
     }

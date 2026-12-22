@@ -52,6 +52,48 @@ class RepeatTest {
         assertTrue(prompt, prompt.lineSequence().any { "Notes" in it && "repeat" in it && "read" in it })
     }
 
+    // Fix round 4: each of a loop's actions is one step, and its first action is the step of the call that asked for it,
+    // as a tap is, so a read of three pages costs three steps, not four.
+    @Test
+    fun aLoopsFirstActionIsTheStepOfItsOwnCall() = runTest {
+        val harness = harness(
+            listOf("First", "Second"),
+            call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
+                "reason" to "read every page", "category" to "reading"),
+            call("fail", null, null, null, "reason" to "Only inspected."),
+        )
+        val pages = ArrayDeque(listOf(listOf("Second", "Middle"), listOf("Middle", "Last")))
+        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && pages.isNotEmpty() }) { notes(pages.removeFirst()) }
+
+        val report = harness.run("Which notes are duplicates?")
+
+        assertEquals(3, harness.screen.actions.size)
+        val result = harness.requestText(1)
+        assertTrue(result, "Result (step 3): repeat read 3 pages" in result)
+        assertEquals(4, report.steps)
+    }
+
+    // Fix round 4: what a read read is evidence, as a data tool's result is: finish may cite its step, and the audit reads
+    // its pages, so a question answered from a long list can finish.
+    @Test
+    fun aReadsStepIsEvidenceForFinishAndTheAuditReadsItsPages() = runTest {
+        val harness = harness(
+            listOf("First", "Second"),
+            call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
+                "reason" to "count the notes", "category" to "reading"),
+            call("finish", null, null, null, "summary" to "4", "evidence" to listOf(mapOf("step" to 3))),
+        )
+        val pages = ArrayDeque(listOf(listOf("Second", "Middle"), listOf("Middle", "Last")))
+        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && pages.isNotEmpty() }) { notes(pages.removeFirst()) }
+
+        val report = harness.run("How many notes do I have?")
+
+        assertEquals(harness.model.requests.drop(2).joinToString { it.messages.last().toString() }, EndReason.FINISHED, report.end)
+        val text = harness.model.audits.single().messages.filterIsInstance<dev.kestrel.providers.chat.ChatMessage.User>()
+            .flatMap { it.parts }.filterIsInstance<dev.kestrel.providers.chat.Part.Text>().joinToString { it.text }
+        assertTrue(text, "First" in text && "Middle" in text && "Last" in text)
+    }
+
     // A notes app's list of [titles], each row with its title and a "Delete" button.
     private fun notes(titles: List<String>): ScreenSnapshot = ScreenBuilder.screen("com.example.notes", "Notes") {
         val list = list("Notes", 200, 2200, viewId = "notes")

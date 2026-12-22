@@ -124,8 +124,9 @@ internal class Ended(
  * refused the call after all ([fault], which makes it an invalid tool call); whether it ran at all ([executed] is
  * false when a pause withdrew it); whether a data tool that worked changed nothing ([unchanged]), so that the ledger names
  * nothing; whether the step counts for progress at all ([counted]: `update_checklist` neither makes progress nor counts
- * as a step without progress, design 7.2 of sub-project 7); and the gate that [held] the call before its kind's first
- * run (spec 22.5.3; plan 8C), when the call did not run for that.
+ * as a step without progress, design 7.2 of sub-project 7); the gate that [held] the call before its kind's first
+ * run (spec 22.5.3; plan 8C), when the call did not run for that; and whether its result is pages of a list that it read
+ * without changing anything ([read], plan 9B's fix round 4), which is evidence as a data tool's result is.
  */
 internal class Done(
     val tool: String,
@@ -148,6 +149,7 @@ internal class Done(
     val unchanged: Boolean = false,
     val counted: Boolean = true,
     val held: Held? = null,
+    val read: Boolean = false,
 ) {
     /** Whether the step failed: its action failed, was refused or failed its check, or its call was not valid. */
     val failed: Boolean get() = outcome is Outcome.Failed || outcome is Outcome.Refused || outcome is Outcome.CheckFailed || invalid
@@ -288,11 +290,14 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** What is in front when the run looks at the screen (D16, D24; design 10.2 of sub-project 7). */
     val frontCheck = FrontCheck(this)
-    val okDataSteps = mutableSetOf<Int>()
+
+    // The steps whose result is what Kestrel read, which a finish may cite: data steps that gave a result, and list reads
+    // (plan 9B's fix round 4), which moved the list but changed nothing in it.
+    private val resultSteps = mutableSetOf<Int>()
     private val ownerSteps = mutableSetOf<Int>()
 
-    // The steps that acted on the screen without failing; with the data steps that gave a result and the steps that the
-    // owner did, they are the steps that a done item of the checklist may name (design 7.2 of sub-project 7).
+    // The steps that acted on the screen without failing, other than list reads; with the steps of [resultSteps] and the
+    // steps that the owner did, they are the steps that a done item of the checklist may name (design 7.2 of sub-project 7).
     private val actedSteps = mutableSetOf<Int>()
     val lastChecked = mutableMapOf<String, Boolean>()
 
@@ -560,13 +565,17 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         // The checklist's update that rides along with a call that runs is saved first, so that `finish` sees its closed items.
         val gated = TaskScope.ofTool(reply.name)?.let(::held)
-        val rode = if (gated == null) reply.ride?.let { checklists.ride(it, actedSteps + okDataSteps + ownerSteps) } else null
+        val rode = if (gated == null) reply.ride?.let { checklists.ride(it, doneSteps()) } else null
         val done = gated?.let { Done(reply.name, held = it, executed = false) } ?: execute(reply.call)
         done.held?.let { held ->
             path.ended()
             notYet(message, reply, held, started, rode)
             return
         }
+        val failed = done.failed
+        if (done.outcome is Outcome.DataOk || done.read) resultSteps += replies
+        if (done.result == OWNER_DID_IT_RESULT) ownerSteps += replies
+        if (done.executed && !failed && done.tool in Tools.ACTING && !done.read) actedSteps += replies
         path.acted(done.outcome)
         done.fault?.let(path::broke)
         path.ended()
@@ -595,7 +604,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // The audit reads what a typing step typed beside its result, as the model wrote it (plan 9B, fix round 2).
         val typed = (reply.call as? AgentCall.TypeText)?.let { " It typed \"${it.text}\"${if (it.at == TextPlace.WHOLE) "" else " at the ${it.at.wire}"}." }
         audits.stepped(line.lineSequence().first() + typed.orEmpty())
-        val failed = done.failed
         conversation.add(
             Step(
                 number = replies,
@@ -616,9 +624,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         log(TaskLog.Kind.ACTION, "${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, replies, it, done.items) }
         done.data?.let { audits.data(replies, done.tool, it.text) }
-        if (done.outcome is Outcome.DataOk) okDataSteps += replies
-        if (done.result == OWNER_DID_IT_RESULT) ownerSteps += replies
-        if (done.executed && !failed && done.tool in Tools.ACTING) actedSteps += replies
         // Spec 22.8.2 (plan 8H, "Changes to the design" 8): the app in whose window a step acted on the screen; opening an
         // app acts in none, nor does a data step.
         if (done.executed && !failed && done.tool in Tools.ON_SCREEN) (target?.packageName ?: front)?.let(memory::actedIn)
@@ -751,7 +756,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.Finish -> finish(call)
         is AgentCall.Fail -> throw Ended(EndReason.FAILED_BY_MODEL, RunCourse.AGENT_FAILED, detail = spoken(call.reason), claim = Claim.IMPOSSIBLE)
         is AgentCall.Memory -> memories.step(call)
-        is AgentCall.UpdateChecklist -> checklists.update(call, actedSteps + okDataSteps + ownerSteps)
+        is AgentCall.UpdateChecklist -> checklists.update(call, doneSteps())
         is AgentCall.SearchConversations -> searches.search(call)
         is AgentCall.Skill -> skills.step(call)
         is AgentCall.Repeat -> repeats.step(call)
@@ -859,6 +864,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     fun loopStep() {
         replies++
     }
+
+    // The steps that a done item of the checklist may name (design 7.2 of sub-project 7): the steps that acted on the
+    // screen without failing, the steps whose result Kestrel read, and the steps that the owner did.
+    private fun doneSteps(): Set<Int> = actedSteps + resultSteps + ownerSteps
 
     /** Whether the round's limits are reached at [step] (plan 9B, Task 15: each of a loop's actions is a step). */
     fun nextStepReachesLimit(): Boolean = limits.reached(taskSteps + 1) != null
@@ -1171,7 +1180,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary), claim = Claim.COMPLETE)
         }
         val verdict = CompletionCheck.check(
-            call, observation.table, fresh, label(front), okDataSteps + ownerSteps, actedSteps, sends.confirmed, lastChecked, lastSlider, safety::hide,
+            call, observation.table, fresh, label(front), resultSteps + ownerSteps, actedSteps, sends.confirmed, lastChecked, lastSlider, safety::hide,
             recorded = task.recordedSteps, command = task.command,
         )
         when (verdict) {

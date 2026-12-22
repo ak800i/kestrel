@@ -33,7 +33,8 @@ sealed interface Verdict {
  * taken after the settle wait. A cited element of the newest observation ([table]) must still exist with the same key and
  * label, or an element with the same label and class in the same app; a cited checkable element must show the state that
  * its evidence names, or else the state that the task's own last action on it produced ([lastChecked]), and one of the two
- * must exist; a cited step must be one of [steps]: the task's data steps whose result was `ok` and the steps that the
+ * must exist; a cited step must be one of [steps]: the task's data steps whose result was `ok`, its list reads (plan 9B's
+ * fix round 4: the pages that `repeat` read are what Kestrel read, as a data tool's result is) and the steps that the
  * owner did by hand after a hand-over, or of an earlier command whose data note the records block shows in full
  * ([recorded]), by that command's number (plan 9A, continue-past): a follow-up that answers from the records proves it
  * there, as its data tool's step would, and the evidence's command of this command itself ([command]) names this task's
@@ -83,7 +84,7 @@ internal object CompletionCheck {
                 if (step in actedSteps) return Verdict.Missing("step $step acted on the screen, which is no evidence; $SHOWN_RESULT", CallRule.FINISH_STEP, step)
                 if (step !in steps) {
                     val again = if (fromRecords && recorded.isNotEmpty()) "; ${RuleStatements.CITE_EARLIER}" else ""
-                    return Verdict.Missing("step $step is not a data step of this task with a result or a step that the owner did$again", CallRule.FINISH_STEP, step)
+                    return Verdict.Missing("step $step is not a data step of this task with a result, a list that repeat read or a step that the owner did$again", CallRule.FINISH_STEP, step)
                 }
                 checkable = true
             }

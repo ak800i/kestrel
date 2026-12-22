@@ -12,7 +12,8 @@ import kotlinx.coroutines.ensureActive
 
 /**
  * `repeat` in a run (plan 9B, Task 15): [ListLoop] over the run's screen, each of whose actions is a step of the run
- * through [ScreenSteps], so that it passes the safety check as any tap does and counts against the task's steps. In
+ * through [ScreenSteps], so that it passes the safety check as any tap does and counts against the task's steps; the first
+ * action is the step of the call itself, as a tap's is (fix round 4). In
  * Standard and Relaxed, a delete of the loop is confirmed once for the loop, by a question that says that it repeats
  * ([question]); its yes covers the loop's later deletes, and nothing else ([covers]). The loop's record is the step's
  * result and the completion audit's evidence.
@@ -40,9 +41,10 @@ internal class RepeatSteps(private val run: TaskRun) {
         val reading = call.effect == RowEffect.READ
         val brief = if (reading) "repeat read ${screen.pages.size} pages" else "repeat did ${record.handled.size} rows"
         val result = line(record, brief)
-        run.auditNote(Tools.REPEAT, result)
         val line = if (reading) result + "\n" + screen.pages.joinToString("\n") else result
-        return Done(call.tool, result = line, summary = "Step ${run.replies}: $brief.", last = brief, after = run.fresh())
+        // The audit reads the loop's record, and a read's pages with it: what Kestrel read is evidence (fix round 4).
+        run.auditNote(Tools.REPEAT, line)
+        return Done(call.tool, result = line, summary = "Step ${run.replies}: $brief.", last = brief, after = run.fresh(), read = reading && screen.pages.isNotEmpty())
     }
 
     /** The question of a loop's first delete, which says that its yes covers the loop's deletes; [confirmation] unchanged otherwise. */
@@ -71,6 +73,10 @@ internal class RepeatSteps(private val run: TaskRun) {
 
     private inner class Screen(private val call: AgentCall.Repeat, private val listKey: String, private val className: String?) : LoopScreen {
         val pages = mutableListOf<String>()
+
+        // The loop's actions so far: the first is the step of the call itself, as a tap is, and each later one a step of its own.
+        private var actions = 0
+
         override suspend fun read(): ScreenSnapshot? = run.fresh()
 
         // The list by its key, or after a change of keys the front window's one list of the same class.
@@ -83,7 +89,7 @@ internal class RepeatSteps(private val run: TaskRun) {
         override suspend fun act(snapshot: ScreenSnapshot, control: Int): LoopScreen.Acted {
             val table = run.observe(snapshot, last = null, targetKey = null).table
             val number = table.entries.firstOrNull { it.key == snapshot.elements[control].key }?.number ?: return LoopScreen.Acted(ran = false, LoopStop.REFUSED)
-            run.loopStep()
+            step()
             val done = run.screenStep(AgentCall.Tap(number, call.reason, call.category))
             if (done.held != null || !done.executed) return LoopScreen.Acted(ran = false, LoopStop.PAUSED)
             return LoopScreen.Acted(ran = !done.failed, if (done.failed) LoopStop.REFUSED else null)
@@ -93,7 +99,7 @@ internal class RepeatSteps(private val run: TaskRun) {
             val observation = run.observe(snapshot, last = null, targetKey = null)
             val number = observation.table.byKey(snapshot.elements[list].key)?.number ?: return LoopStop.LIST_GONE
             if (call.effect == RowEffect.READ) pages += observation.earlier()
-            run.loopStep()
+            step()
             val done = run.screenStep(AgentCall.Scroll(Direction.DOWN, number, call.reason, Category.READING))
             return when {
                 done.held != null -> LoopStop.PAUSED
@@ -104,7 +110,7 @@ internal class RepeatSteps(private val run: TaskRun) {
         }
 
         override suspend fun back() {
-            run.loopStep()
+            step()
             run.screenStep(AgentCall.Back(call.reason))
         }
 
@@ -113,9 +119,14 @@ internal class RepeatSteps(private val run: TaskRun) {
             return LoopStop.PAUSED.takeIf { run.gate() }
         }
 
-        override fun stepsLeft(): Int = if (run.nextStepReachesLimit() || pages.sumOf { it.length } >= PAGE_CHARS) 0 else 1
+        // The call's own step pays for the first action; each later action needs a step that the round's limits still allow.
+        override fun stepsLeft(): Int = if ((actions > 0 && run.nextStepReachesLimit()) || pages.sumOf { it.length } >= PAGE_CHARS) 0 else 1
 
         override fun elapsedMillis(): Long = run.ports.clock.elapsedMillis()
+
+        private fun step() {
+            if (actions++ > 0) run.loopStep()
+        }
     }
 
     private companion object {

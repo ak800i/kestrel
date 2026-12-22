@@ -72,11 +72,11 @@ object RuleStatements {
     internal const val TARGET_OR_STEP = "Each item gives a target or a step, not both, and a command only with its step."
     internal const val STILL_SHOWN = "Kestrel reads the screen again, and a cited element must still be on it."
     internal const val SENT_SHOWN = "When the task sent a message, cite the element that shows it; when it shared items, the chat that shows them."
-    internal const val EVIDENCE_STEP = "The step of a data tool's result or of a step that the owner did, which its result line names: Result (step 5) is step 5."
+    internal const val EVIDENCE_STEP = "The step of a data tool's result, of a list that repeat read or of a step that the owner did, which its result line names: Result (step 5) is step 5."
 
-    // The same two rules of a round without data tools (plan 9B, decision 20), whose evidence steps are only the owner's.
+    // The same two rules of a round without data tools (plan 9B, decision 20), whose evidence steps are list reads and the owner's.
     internal const val TARGET_OR_STEP_OWNER = "Each item gives a target or a step, not both."
-    internal const val EVIDENCE_STEP_OWNER = "The step that the owner did, which its result line names: Result (step 5) is step 5."
+    internal const val EVIDENCE_STEP_OWNER = "The step of a list that repeat read or of a step that the owner did, which its result line names: Result (step 5) is step 5."
     internal val EVIDENCE_COMMAND = "Only for an earlier command's data note in \"${TaskRequest.CONVERSATION_HEADER}\": that command, as " +
         "\"Data from list_sms at step 1\" below \"Command 1\" is command 1, step 1. Only when this task answered from it, without acting on the screen or sending."
 
