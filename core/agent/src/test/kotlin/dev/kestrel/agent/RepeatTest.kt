@@ -16,8 +16,10 @@ class RepeatTest {
     fun aFailedScrollDoesNotProveThatTheScanReachedItsEnd() = runTest {
         val harness = harness(
             listOf("First", "Second"),
-            call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
-                "reason" to "read every page", "category" to "reading"),
+            call(
+                "repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
+                "reason" to "read every page", "category" to "reading",
+            ),
             call("fail", null, null, null, "reason" to "Only inspected."),
         )
         harness.screen.outcome = { dev.kestrel.agent.port.ActionOutcome(done = false, method = "failed") }
@@ -30,8 +32,10 @@ class RepeatTest {
     fun readingAListReturnsTheIntermediatePagesWithoutTappingRows() = runTest {
         val harness = harness(
             listOf("First", "Second"),
-            call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
-                "reason" to "find duplicates", "category" to "reading"),
+            call(
+                "repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
+                "reason" to "find duplicates", "category" to "reading",
+            ),
             call("fail", null, null, null, "reason" to "Only inspected."),
         )
         val pages = ArrayDeque(listOf(listOf("Second", "Middle"), listOf("Middle", "Last")))
@@ -58,8 +62,10 @@ class RepeatTest {
     fun aLoopsFirstActionIsTheStepOfItsOwnCall() = runTest {
         val harness = harness(
             listOf("First", "Second"),
-            call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
-                "reason" to "read every page", "category" to "reading"),
+            call(
+                "repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
+                "reason" to "read every page", "category" to "reading",
+            ),
             call("fail", null, null, null, "reason" to "Only inspected."),
         )
         val pages = ArrayDeque(listOf(listOf("Second", "Middle"), listOf("Middle", "Last")))
@@ -79,8 +85,10 @@ class RepeatTest {
     fun aReadsStepIsEvidenceForFinishAndTheAuditReadsItsPages() = runTest {
         val harness = harness(
             listOf("First", "Second"),
-            call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
-                "reason" to "count the notes", "category" to "reading"),
+            call(
+                "repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
+                "reason" to "count the notes", "category" to "reading",
+            ),
             call("finish", null, null, null, "summary" to "4", "evidence" to listOf(mapOf("step" to 3))),
         )
         val pages = ArrayDeque(listOf(listOf("Second", "Middle"), listOf("Middle", "Last")))
@@ -106,8 +114,10 @@ class RepeatTest {
         val harness = Harness(
             recipes(),
             listOf(
-                call("repeat", null, null, null, "list" to mapOf("label" to "Recipes"), "effect" to "open-and-return",
-                    "reason" to "read each recipe", "category" to "reading"),
+                call(
+                    "repeat", null, null, null, "list" to mapOf("label" to "Recipes"), "effect" to "open-and-return",
+                    "reason" to "read each recipe", "category" to "reading",
+                ),
                 call("finish", null, null, null, "summary" to "Soup", "evidence" to listOf(mapOf("step" to 5))),
             ),
         )

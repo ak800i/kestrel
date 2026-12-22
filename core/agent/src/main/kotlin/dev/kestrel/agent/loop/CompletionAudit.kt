@@ -172,8 +172,11 @@ object CompletionAudits {
     fun rejectedLine(audit: Audit.Rejected, left: Int): String {
         val missing = if (audit.missing.isEmpty()) "" else " Missing: ${audit.missing.joinToString("; ")}."
         val reason = audit.reason.takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty()
-        val next = if (left == 0) "No more claims can be verified. Report what is still uncertain." else
+        val next = if (left == 0) {
+            "No more claims can be verified. Report what is still uncertain."
+        } else {
             "Finish the task, then finish again; $left more ${if (left == 1) "claim is" else "claims are"} checked."
+        }
         return "finish was not accepted: the check of the result found the task not done.$reason$missing $next"
     }
 }
@@ -253,8 +256,10 @@ internal class AuditSteps(private val run: TaskRun) {
                 rejections++
                 outcome = AuditOutcome.Rejected(rejections)
                 val line = CompletionAudits.rejectedLine(audit, CompletionAudits.MAX_REJECTIONS - rejections)
-                Done(call.tool, result = line, summary = "Step ${run.replies}: finish was not accepted.", last = "finish was not accepted",
-                    after = run.fresh(), counted = false)
+                Done(
+                    call.tool, result = line, summary = "Step ${run.replies}: finish was not accepted.", last = "finish was not accepted",
+                    after = run.fresh(), counted = false,
+                )
             }
         }
     }
@@ -263,6 +268,7 @@ internal class AuditSteps(private val run: TaskRun) {
 
     private companion object {
         const val SCREEN_CHARS = 32_000
+
         // The newest result lines that the audit reads, each cut to a length that names its step's action and its result.
         const val STEPS_KEPT = 60
         const val STEP_LIMIT = 300

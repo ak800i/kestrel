@@ -82,10 +82,14 @@ class MemoryTest {
                 "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
                 "notes" to notes.map { mapOf("app" to "Kestrel fixtures", "note" to it) },
             ),
-        ) + if (verdict == null) emptyList() else listOf(
-            kotlinx.serialization.json.Json.parseToJsonElement("""{"audit":"$verdict","error":"Timeout","reason":"missing"}""") as kotlinx.serialization.json.JsonObject,
-            call("fail", null, null, null, "reason" to "Unable to verify."),
-        ),
+        ) + if (verdict == null) {
+            emptyList()
+        } else {
+            listOf(
+                kotlinx.serialization.json.Json.parseToJsonElement("""{"audit":"$verdict","error":"Timeout","reason":"missing"}""") as kotlinx.serialization.json.JsonObject,
+                call("fail", null, null, null, "reason" to "Unable to verify."),
+            )
+        },
         launcher = dev.kestrel.agent.testing.FakeApps.DEFAULT.map { it.copy(signer = signer) },
     ).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi")) }
 
