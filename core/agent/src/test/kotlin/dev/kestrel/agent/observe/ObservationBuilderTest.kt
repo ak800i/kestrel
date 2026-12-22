@@ -25,6 +25,19 @@ class ObservationBuilderTest {
         javaClass.getResourceAsStream("/golden/$name.txt")!!.bufferedReader().use { it.readText() }.trimEnd('\n')
 
     @Test
+    fun aPrefilledValueCanEqualTheHint() {
+        val tree = TestTree()
+        tree.add(600, hint = ".txt", editable = true, className = "android.widget.EditText")
+        tree.add(800, ".txt", hint = ".txt", editable = true, className = "android.widget.EditText")
+
+        val observation = builder.build(ObservationInput(1, tree.snapshot(), "Files"))
+
+        val fields = observation.text.lines().filter { "EditText" in it }
+        assertTrue(observation.text, "hint \".txt\" value \"\"" in fields.first())
+        assertTrue(observation.text, "hint \".txt\" value \".txt\"" in fields.last())
+    }
+
+    @Test
     fun aChatScreenMatchesItsGoldenFile() {
         val observation = builder.build(ObservationInput(4, Fixtures.screen("viber-chat"), "Viber", last = "tapped \"Ana Petrović\" (ViewGroup) → another screen"))
 
@@ -324,7 +337,7 @@ class ObservationBuilderTest {
         for (hint in listOf(null, "0")) {
             val tree = TestTree()
             tree.add(600, "Enter the verification code")
-            "482193".forEachIndexed { index, digit ->
+            "482103".forEachIndexed { index, digit ->
                 tree.add(800, digit.toString(), hint = hint, left = index * 150, right = index * 150 + 120, editable = true, className = "android.widget.EditText")
             }
 
@@ -335,7 +348,7 @@ class ObservationBuilderTest {
         }
         val empty = TestTree()
         empty.add(600, "Enter the verification code")
-        repeat(6) { index -> empty.add(800, "0", hint = "0", left = index * 150, right = index * 150 + 120, editable = true, className = "android.widget.EditText") }
+        repeat(6) { index -> empty.add(800, hint = "0", left = index * 150, right = index * 150 + 120, editable = true, className = "android.widget.EditText") }
 
         val text = builder.build(ObservationInput(1, empty.snapshot(), "Bank")).text
 

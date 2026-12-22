@@ -1195,3 +1195,11 @@ One primary cause per failed instance, first reading only. Each trial's `causes.
 - `9f73c6af`: automatic route advice was absent, the mode stayed at `SUGGEST`, the store held zero instead of 20, and Review had no setting. The hook accepted an out-of-scope override, the manifest omitted `auto`, and a target trial with no setting was not refused.
 
 The agent, customization, app debug and evaluation JVM suites passed, as did `kestrelAudit`, `kestrelCheckDebugClassesRelease` and `scripts\test-scripts.ps1`. The three-run dry suite on the clean twin (`kestrel-api37b-20261220-194509`) matched round 2: 15 passed, 68 skipped, none failed.
+
+### A68. Fix round 4 and the first two follow-ups, 22 December 2026
+
+Screen-only (b) passed **62.4%** on average (62.1%, 62.1%, 62.9%). The leading causes were navigation (29), list iteration (23), incorrect completion (21), the step budget (21), date navigation (13), audit rejection (10) and consent (6).
+
+**MarkorCreateNote.** All three trials passed, but the targeted run at 16:38 failed. The extension field already held its default value. The screen reader removes placeholders when Android sets `isShowingHintText`, but the observation also removed real values equal to the hint. This time the model added the extension to the name as well. The observation now keeps the screen reader's value. Before the fix, the new field test showed two empty fields instead of one, and the strengthened redaction test lost a zero that matched its hint and exposed the last digit. All 40 observation tests then passed.
+
+**TasksDueNextWeek remains open.** In the 16:28 run the answer was 14. Replaying step 9 three times gave 20 each time. The six pages covered all 26 rows after accounting for overlap. Eighteen dates showed only a weekday. Two other dates fell unambiguously in the requested week. Counting all 18 as upcoming gives 20, but the evaluator expects six. The tree gives no indication of which week a weekday belongs to. Grouping by due date can expose overdue rows, but opening the app, changing the grouping and repeating the recorded scan would exceed the ten-step budget. No rule based on the benchmark's seed, task titles or row order was added.

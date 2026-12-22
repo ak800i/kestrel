@@ -439,7 +439,7 @@ class ObservationBuilder(
         val state = element.stateDescription?.trim()?.takeIf { it.isNotEmpty() }
         if (element.editable) {
             val name = fieldName(element)
-            val value = fieldValue(element).takeUnless { element.password }
+            val value = element.text.orEmpty().takeUnless { element.password }
             return LineTexts(true, name?.first, name?.second == true, value, null, false, emptyList(), null, state)
         }
         val own = ownLabel(element)
@@ -595,14 +595,6 @@ class ObservationBuilder(
                 ?.let { return it to false }
             element.hint?.trim()?.takeIf(::named)?.let { return it to true }
             return element.tooltip?.trim()?.takeIf(::named)?.let { it to false }
-        }
-
-        /** A field's value apart from its hint: a field that shows only its hint is empty (spec 9.2). */
-        private fun fieldValue(element: ScreenElement): String? {
-            if (element.password) return null
-            val text = element.text ?: return ""
-            val hint = element.hint?.trim()
-            return if (hint != null && text.trim() == hint) "" else text
         }
 
         private fun area(bounds: IntRect): Long = bounds.width.toLong() * bounds.height
