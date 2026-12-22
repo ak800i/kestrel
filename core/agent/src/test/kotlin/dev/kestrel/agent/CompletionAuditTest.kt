@@ -214,6 +214,19 @@ class CompletionAuditTest {
         assertEquals(AuditOutcome.Accepted, report.audit)
     }
 
+    // Plan 9B's fast loop, the audit that was unavailable in TasksDueNextWeek: a reasoning model counts its reasoning in the
+    // output limit, and with six read pages of evidence it reasoned through 1,024 tokens without a verdict. The audit's
+    // model has the limit that the run's steps give the same model.
+    @Test
+    fun theAuditsModelHasTheOutputLimitOfTheRunsStepsForItsReasoning() = runTest {
+        val harness = harness(finish("Read it.", "See you tomorrow!"), accepted)
+
+        harness.run("Read Ana's last message")
+
+        val steps = harness.model.requests.filterNot(CompletionAudits::isAudit).map { it.maxOutputTokens }.distinct()
+        assertEquals(steps, audits(harness).map { it.maxOutputTokens })
+    }
+
     // The reply is read strictly: one call of the audit's tool with a known verdict; anything else is no verdict.
     @Test
     fun theVerdictIsReadStrictly() {

@@ -37,7 +37,6 @@ object VisionParses {
     val ROLES = OcrLine.VISION_ROLES
 
     private const val SCALE = 1000
-    private const val MAX_OUTPUT_TOKENS = 4_096
     private const val MAX_ELEMENTS = 80
 
     private val SYSTEM = """
@@ -91,7 +90,7 @@ object VisionParses {
         messages = listOf(ChatMessage.User(listOf(Part.Text("The screenshot:"), image))),
         tools = listOf(SPEC),
         toolChoice = ToolChoice.REQUIRED,
-        maxOutputTokens = MAX_OUTPUT_TOKENS,
+        maxOutputTokens = Conversation.MAX_OUTPUT_TOKENS,
     )
 
     // A JSON number that is a whole number, also when it is written with a fraction (100.0).

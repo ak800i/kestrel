@@ -73,7 +73,6 @@ object CompletionAudits {
     /** A run takes at most this many rejections; its next claim ends the task as unverified. */
     const val MAX_REJECTIONS = 3
 
-    private const val MAX_OUTPUT_TOKENS = 1_024
     private const val MISSING_LIMIT = 5
 
     private val SYSTEM = """
@@ -144,7 +143,7 @@ object CompletionAudits {
             messages = listOf(ChatMessage.User(parts)),
             tools = listOf(SPEC),
             toolChoice = ToolChoice.REQUIRED,
-            maxOutputTokens = MAX_OUTPUT_TOKENS,
+            maxOutputTokens = Conversation.MAX_OUTPUT_TOKENS,
         )
     }
 
