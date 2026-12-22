@@ -741,6 +741,29 @@ class AppStepsTest {
         assertFalse(PhotoViewer.passes(run.scope, none))
     }
 
+    // Plan 9C, Task 22: Samsung Gallery's own viewer, which a tap on the newest thumbnail opens, shows no time; it shows the
+    // card by the filmstrip's selected first item, the newest photo, which the setup made the card.
+    @Test
+    fun samsungsViewerShowsTheCardAsTheFilmstripsFirstSelectedItem() {
+        val run = FakeRun(DeviceKind.A71)
+        run.adb.on("^dumpsys activity activities$") { "  topResumedActivity=ActivityRecord{a1 u0 ${Gallery.SAMSUNG}/.activity.GalleryActivity t4}" }
+        run.adb.hook("SCREEN_HAS") { "count=0 app=${Gallery.SAMSUNG}" }
+        run.adb.hook("AGENT_TREE") { "tree=written path=cache/agent-tree.json windows=1 elements=3" }
+        run.scope.notes[Gallery.TIMES] = "6:12,6:12"
+        fun strip(selected: Int) = TREE.replace(
+            """{"windowId":4,"className":"android.widget.ImageButton"""",
+            """{"windowId":4,"className":"android.widget.RelativeLayout","contentDescription":"Filmstrip $selected of 18","selected":true,"bounds":[0,2000,120,2100]},
+               {"windowId":4,"className":"android.widget.ImageButton"""",
+        )
+
+        run.adb.files["cache/agent-tree.json"] = strip(1)
+        assertTrue(PhotoViewer.passes(run.scope, none))
+        run.adb.files["cache/agent-tree.json"] = strip(2)
+        assertFalse(PhotoViewer.passes(run.scope, none))
+        run.adb.files["cache/agent-tree.json"] = strip(1).replace("[0,200,1080,2000]", "[0,200,300,500]")
+        assertFalse(PhotoViewer.passes(run.scope, none))
+    }
+
     @Test
     fun theCardsTimeCountsOnlyInAViewerAndNeverOnGooglePhotosGrid() {
         val run = FakeRun()

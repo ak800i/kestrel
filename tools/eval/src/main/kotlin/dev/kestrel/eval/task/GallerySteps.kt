@@ -187,14 +187,21 @@ data object ViewNewestPhoto : Setup {
 data object PhotoViewer : Check {
     override val wire: String get() = "photo-viewer"
 
+    // Samsung Gallery's viewer names each item of its filmstrip by its place, as the A71 shows it.
+    private const val SAMSUNG_FIRST = "Filmstrip 1 of "
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val activity = Dumps.resumedActivity(scope.device.read("dumpsys activity activities")) ?: return false
         val front = activity.substringBefore('/')
         if (front !in Gallery.PACKAGES) return false
         val times = scope.notes[Gallery.TIMES]?.split(',').orEmpty()
-        if (times.none { scope.hooks.screenHas(packageName = front, contains = it).int("count") >= 1 }) return false
-        if (Gallery.viewer(activity)) return true
+        val timeShown = times.any { scope.hooks.screenHas(packageName = front, contains = it).int("count") >= 1 }
+        if (timeShown && Gallery.viewer(activity)) return true
+        // Samsung Gallery's own viewer shows no time: there the card is the filmstrip's selected first item, the newest
+        // photo, which the setup made the card (plan 9C, Task 22).
+        if (!timeShown && front != Gallery.SAMSUNG) return false
         val path = scope.hooks.agentTree()["path"] ?: return false
-        return Dumps.largeImageCount(scope.device.read("run-as dev.kestrel cat $path").joinToString("\n")) == 1
+        val tree = scope.device.read("run-as dev.kestrel cat $path").joinToString("\n")
+        return Dumps.largeImageCount(tree) == 1 && (timeShown || Dumps.selectedDescription(tree)?.startsWith(SAMSUNG_FIRST) == true)
     }
 }

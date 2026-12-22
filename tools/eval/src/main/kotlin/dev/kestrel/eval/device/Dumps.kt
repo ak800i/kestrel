@@ -120,6 +120,17 @@ object Dumps {
         } ?: 0
     }
 
+    /** The content description of the selected element in the active application window of the agent's tree [json], or null. */
+    fun selectedDescription(json: String): String? {
+        val tree = Json.parseToJsonElement(json).jsonObject
+        val front = tree["windows"]?.jsonArray?.map { it.jsonObject }
+            ?.firstOrNull { it.text("kind") == "APPLICATION" && it["active"]?.jsonPrimitive?.contentOrNull == "true" } ?: return null
+        val id = front["id"]?.jsonPrimitive?.int ?: return null
+        return tree["elements"]?.jsonArray?.map { it.jsonObject }?.firstOrNull { element ->
+            element["windowId"]?.jsonPrimitive?.int == id && element["selected"]?.jsonPrimitive?.contentOrNull == "true"
+        }?.text("contentDescription")
+    }
+
     /** The area of `[left, top, right, bottom]`, or null for anything else. */
     private fun area(bounds: JsonElement?): Long? {
         val values = (bounds as? JsonArray)?.mapNotNull { it.jsonPrimitive.intOrNull } ?: return null
