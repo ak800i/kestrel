@@ -25,21 +25,24 @@ internal object TextInk {
     sealed interface Reading {
         data class Seen(val marks: Set<TextMark>) : Reading
 
-        data object Unclear : Reading
+        /** No answer, and [why], which the run's log counts. */
+        data class Unclear(val why: Why) : Reading
     }
+
+    enum class Why { BACKGROUND, NO_INK, BOXED, NO_GLYPHS, SOLID, PART_STRUCK }
 
     fun read(pixels: IntArray, width: Int): Reading {
         val height = pixels.size / width
-        if (width < MIN_SIDE || height < MIN_SIDE) return Reading.Unclear
-        val background = background(pixels, width, height) ?: return Reading.Unclear
+        if (width < MIN_SIDE || height < MIN_SIDE) return Reading.Unclear(Why.NO_GLYPHS)
+        val background = background(pixels, width, height) ?: return Reading.Unclear(Why.BACKGROUND)
         val ink = BooleanArray(pixels.size) { contrast(pixels[it], background) >= INK }
         val count = ink.count { it }
-        if (count == 0 || count * 2 > pixels.size) return Reading.Unclear
+        if (count == 0 || count * 2 > pixels.size) return Reading.Unclear(Why.NO_INK)
         val box = Area(width, height, ink)
-        if (box.boxed()) return Reading.Unclear
-        val text = box.textColumns() ?: return Reading.Unclear
-        if (box.solid(text)) return Reading.Unclear
-        val struck = box.struck(text) ?: return Reading.Unclear
+        if (box.boxed()) return Reading.Unclear(Why.BOXED)
+        val text = box.textColumns() ?: return Reading.Unclear(Why.NO_GLYPHS)
+        if (box.solid(text)) return Reading.Unclear(Why.SOLID)
+        val struck = box.struck(text) ?: return Reading.Unclear(Why.PART_STRUCK)
         val red = red(pixels, width, background, text, box)
         return Reading.Seen(setOfNotNull(TextMark.STRUCK.takeIf { struck }, TextMark.RED.takeIf { red }))
     }

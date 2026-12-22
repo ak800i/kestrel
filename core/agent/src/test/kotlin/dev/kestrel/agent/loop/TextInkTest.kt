@@ -56,8 +56,8 @@ class TextInkTest {
 
     @Test
     fun aRectangleDrawnAroundTheTextOrAPartlyHighlightedBoxGivesNoAnswer() {
-        assertEquals(Reading.Unclear, read(InkBox(WHITE).text(GREY, letters = 4).outline(RED)))
-        assertEquals(Reading.Unclear, read(InkBox(WHITE).fill(HIGHLIGHT, 0, 120).text(GREY)))
+        assertEquals(Reading.Unclear(TextInk.Why.BOXED), read(InkBox(WHITE).text(GREY, letters = 4).outline(RED)))
+        assertEquals(Reading.Unclear(TextInk.Why.BACKGROUND), read(InkBox(WHITE).fill(HIGHLIGHT, 0, 120).text(GREY)))
     }
 
     private fun seen(vararg marks: TextMark) = Reading.Seen(marks.toSet())

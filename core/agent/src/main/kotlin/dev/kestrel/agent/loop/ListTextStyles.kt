@@ -20,6 +20,8 @@ internal class ListFormatting(
     val looked: Boolean,
     val checked: Set<Int> = emptySet(),
     val marks: Map<Int, Set<TextMark>> = emptyMap(),
+    /** How many texts the pixels gave no answer for, by why, which only the run's log counts. */
+    val unclear: Map<TextInk.Why, Int> = emptyMap(),
 ) {
     /** Whether this reading belongs to [other], the same screen in the same state. */
     fun of(other: ScreenSnapshot): Boolean = other.windows == snapshot.windows && other.elements == snapshot.elements
@@ -91,10 +93,11 @@ internal class ListTextStyles(private val run: TaskRun) {
                 }
                 else -> unread
             }
+            val unclear = reading.unclear.entries.joinToString { "${it.key.name.lowercase()} ${it.value}" }
             run.log(
                 TaskLog.Kind.ACTION,
-                "list formatting: ${reading.checked.size} of ${boxes.size} texts checked, ${reading.marks.size} marked " +
-                    "(${run.ports.clock.elapsedMillis() - started} ms)",
+                "list formatting: ${reading.checked.size} of ${boxes.size} texts checked, ${reading.marks.size} marked" +
+                    (if (unclear.isEmpty()) "" else ", unclear: $unclear") + " (${run.ports.clock.elapsedMillis() - started} ms)",
             )
             reading
         }
@@ -123,15 +126,20 @@ internal class ListTextStyles(private val run: TaskRun) {
         val image = IntRect(0, 0, capture.image.width, capture.image.height)
         val checked = mutableSetOf<Int>()
         val marks = mutableMapOf<Int, Set<TextMark>>()
+        val unclear = sortedMapOf<TextInk.Why, Int>()
         for ((index, box) in boxes) {
             if (capture.blocked.any { it.intersect(box) != null } || capture.appPixels.none { it.contains(box) }) continue
             val local = IntRect(box.left - capture.originX, box.top - capture.originY, box.right - capture.originX, box.bottom - capture.originY)
             if (!image.contains(local)) continue
             val pixels = capture.image.pixels(local) ?: continue
-            val reading = TextInk.read(pixels, local.width) as? TextInk.Reading.Seen ?: continue
-            checked += index
-            if (reading.marks.isNotEmpty()) marks[index] = reading.marks
+            when (val reading = TextInk.read(pixels, local.width)) {
+                is TextInk.Reading.Seen -> {
+                    checked += index
+                    if (reading.marks.isNotEmpty()) marks[index] = reading.marks
+                }
+                is TextInk.Reading.Unclear -> unclear.merge(reading.why, 1, Int::plus)
+            }
         }
-        return ListFormatting(snapshot, list, looked = true, checked, marks)
+        return ListFormatting(snapshot, list, looked = true, checked, marks, unclear)
     }
 }
