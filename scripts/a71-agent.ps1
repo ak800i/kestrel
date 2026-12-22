@@ -373,7 +373,7 @@ function New-SittingStop([string]$Message) {
 
 function Test-SittingStop($ErrorRecord) { [bool]$ErrorRecord.Exception.Data['KestrelSittingStop'] }
 
-# One item of the owner's: this computer beeps, and the prompt says what he does and what the phone shows; Enter starts
+# One item of the owner's: the prompt says what he does and what the phone shows; Enter starts
 # it, s skips it and q stops the sitting. A dry run answers $DryRunAnswer itself.
 function Request-OwnerItem([string]$Prompt, [string]$DryRunAnswer = 'go') {
     $answer = Request-OwnerItemAnswer -Prompt $Prompt -DryRunAnswer $DryRunAnswer -DryRun:$DryRun
@@ -859,9 +859,9 @@ function Invoke-FingerCheck([string]$Device) {
         Invoke-DeviceHook $Device agent-touch-source @{ Rule = $source['rule']; Branch = $try } | Out-Null
         Invoke-Device $Device 'am start -n dev.kestrel.testapp/.FixturesActivity' | Out-Null
         $prompt = if ($try -eq 'A') {
-            'Item 5, about 2 minutes: press Enter when you are at the A71. A few seconds later this computer beeps; then touch the middle of the A71''s screen once. The bar shows "Cancelled" within a second.'
+            'Item 5, about 2 minutes: press Enter when you are at the A71. When this computer shows "Touch now", touch the middle of the A71''s screen once. The bar shows "Cancelled" within a second.'
         } else {
-            'The watcher did not see that touch. Press Enter; when this computer beeps, tap the button "Views" on the A71''s screen once. The bar shows "Cancelled" within a second.'
+            'The watcher did not see that touch. Press Enter; when this computer shows "Touch now", tap the button "Views" on the A71''s screen once. The bar shows "Cancelled" within a second.'
         }
         if ((Request-OwnerItem $prompt) -eq 'skip') {
             $skipped = $true
@@ -883,7 +883,8 @@ function Invoke-FingerCheck([string]$Device) {
             $size = "$(Invoke-Device $Device 'wm size')"
             if ($size -match '(\d+)x(\d+)') { Invoke-Device $Device "input tap $([int]$Matches[1] / 2) $([int]$Matches[2] / 2)" | Out-Null }
         } else {
-            try { [console]::Beep(1320, 400) } catch { Write-Verbose 'This console cannot beep.' }
+            Write-OwnerConsole 'Touch now'
+            Invoke-Beep -OwnerItem -Reason 'touch the phone' -Frequency 1320 -Duration 400
         }
         $result = Wait-AgentTask -Tag $tag -Seconds 15
         if ($result -and $result['state'] -eq 'done' -and $result['end'] -eq 'CANCELLED') {
@@ -1084,7 +1085,7 @@ function Invoke-OwnerStep {
     $branch = Invoke-FingerCheck $a71
     Add-Result owner "the real finger: $(switch ($branch) { 'A' { 'branch A, the touch watcher saw it' } 'B' { 'branch B, the watcher did not see it, and OwnerSignal cancelled the task' } 'skipped' { 'skipped' } default { 'neither the watcher nor OwnerSignal cancelled the task; branch A kept, a finding for the controller' } })"
     if (-not $DryRun) {
-        try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' }
+        Invoke-Beep -OwnerItem -Reason 'owner items complete in sitting 1'
         Write-Host 'You may leave now. The rest of sitting 1 runs without you for about 1 3/4 hours; please do not touch the A71 or the emulator.'
     }
 }
@@ -1997,7 +1998,7 @@ function Invoke-OwnerStep2 {
         if ($asked) { Request-OwnerItem "$compareRefused Press q to stop the sitting and start it again with another -CompareModel, or Enter to go on without the comparison." | Out-Null }
     }
     if ($asked) {
-        try { [console]::Beep(880, 300) } catch { Write-Verbose 'This console cannot beep.' }
+        Invoke-Beep -OwnerItem -Reason 'owner items complete in sitting 2'
         Write-Host 'You may leave now. The rest of sitting 2 runs without you for about 3 1/2 to 4 hours; please do not touch the A71 or the emulator.'
     }
 }

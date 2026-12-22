@@ -20,6 +20,87 @@ BeforeAll {
     }
 }
 
+Describe 'Owner audio' {
+    It 'keeps native playback calls inside the one guarded output function' {
+        $unguarded = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..') -Filter '*.ps1' -File -Recurse) {
+            $tree = [Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
+            $calls = $tree.FindAll({
+                param($node)
+                $node -is [Management.Automation.Language.InvokeMemberExpressionAst] -and
+                    $node.Member.Value -in 'Beep','Play','PlaySync','PlayLooping'
+            }, $true)
+            foreach ($call in $calls) {
+                $parent = $call.Parent
+                while ($parent -and $parent -isnot [Management.Automation.Language.FunctionDefinitionAst]) { $parent = $parent.Parent }
+                if ($file.Name -ne 'Session.ps1' -or $parent.Name -ne 'Invoke-PhysicalSound') {
+                    "$($file.Name):$($call.Extent.StartLineNumber)"
+                }
+            }
+        }
+        $unguarded | Should -BeNullOrEmpty
+    }
+
+    It 'never starts a player or emits a beep under Pester, even for an owner item' {
+        Mock Invoke-PhysicalSound { throw 'reached sound output' }
+        Mock Get-ScaledClip { throw 'read a clip' }
+        Invoke-Beep -OwnerItem -Reason 'owner prompt'
+        Invoke-Clip -Path 'unused' -OwnerItem | Should -BeNullOrEmpty
+        Start-ClipLoop -Path 'unused' -OwnerItem | Should -BeNullOrEmpty
+        Should -Invoke Invoke-PhysicalSound -Times 0 -Exactly
+        Should -Invoke Get-ScaledClip -Times 0 -Exactly
+    }
+
+    It 'requires an attended interactive owner item and honors the silent override' {
+        $saved = $env:KESTREL_SILENT
+        try {
+            $env:KESTREL_SILENT = $null
+            Mock Test-InteractiveConsole { $true }
+            Mock Get-Module { $null } -ParameterFilter { $Name -eq 'Pester' }
+            Test-OwnerSound | Should -BeFalse
+            Test-OwnerSound -OwnerItem | Should -BeTrue
+            $env:KESTREL_SILENT = '1'
+            Test-OwnerSound -OwnerItem | Should -BeFalse
+            $env:KESTREL_SILENT = $null
+            Mock Test-InteractiveConsole { $false }
+            Test-OwnerSound -OwnerItem | Should -BeFalse
+        } finally { $env:KESTREL_SILENT = $saved }
+    }
+
+    It 'logs just the reason once after a successful beep' {
+        Mock Test-OwnerSound { $true }
+        Mock Invoke-PhysicalSound { }
+        Mock Write-Host { }
+        Invoke-Beep -OwnerItem -Reason 'touch the clock'
+        Should -Invoke Invoke-PhysicalSound -Times 1 -Exactly
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -eq 'beep: touch the clock' }
+    }
+
+    It 'fails the entire gate if a test catches a real playback attempt' {
+        $fixture = Join-Path $TestDrive 'guard'
+        $tests = Join-Path $fixture 'tests'
+        New-Item -ItemType Directory -Path $tests | Out-Null
+        Copy-Item -LiteralPath "$PSScriptRoot\..\test-scripts.ps1" -Destination $fixture
+        Copy-Item -LiteralPath "$PSScriptRoot\..\lib" -Destination $fixture -Recurse
+        Copy-Item -LiteralPath "$PSScriptRoot\WindowsNative.ps1","$PSScriptRoot\WindowsNative.psd1" -Destination $tests
+        Set-Content -LiteralPath (Join-Path $tests 'Trip.Tests.ps1') -Value @'
+Describe 'Sound tripwire' {
+    It 'catches the error' {
+        . "$PSScriptRoot\..\lib\Session.ps1"
+        $env:KESTREL_SILENT | Should -Be '1'
+        try { Invoke-PhysicalSound -Player ([pscustomobject]@{}) } catch { Write-Verbose 'caught' }
+    }
+}
+'@
+        $previous = $env:KESTREL_SILENT
+        try {
+            $env:KESTREL_SILENT = $null
+            $output = & pwsh -NoProfile -File "$fixture\test-scripts.ps1" -Part Tests
+            $output -join ' ' | Should -Match 'A test reached physical sound output'
+            $LASTEXITCODE | Should -Be 1
+        } finally { $env:KESTREL_SILENT = $previous }
+    }
+}
+
 Describe 'The speaker''s clips' {
     It 'writes and reads a clip, and finds where its speech ends before the silence' {
         $samples = [byte[]]((New-Samples 200 0) + (New-Samples 500 8000) + (New-Samples 300 -20000) + (New-Samples 1000 100))

@@ -10,6 +10,7 @@ param(
     [string]$JobName,
     [int]$GraceSeconds = 180
 )
+$env:KESTREL_SILENT = '1'
 . "$PSScriptRoot\Kestrel.ps1"
 $code = Invoke-WatchedCommand -Command ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($EncodedCommand))) -WatchdogId $WatchdogId -JobName $JobName -GraceSeconds $GraceSeconds
 # Unlike a completed runspace, Environment.Exit or a killed worker must not release its descendants.

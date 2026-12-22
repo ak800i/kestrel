@@ -116,13 +116,14 @@ function Get-ScaledClip([string]$Path, [double]$Gain) {
 # Plays a clip through this computer's default speakers with the gain, and returns when it started and when it ended on
 # the clock of Get-PcMilliseconds. PlaySync returns when the sound has ended; Load reads the whole clip first, so that the
 # start is not delayed.
-function Invoke-Clip([string]$Path, [double]$Gain = 1) {
+function Invoke-Clip([string]$Path, [double]$Gain = 1, [switch]$OwnerItem) {
+    if (!(Test-OwnerSound -OwnerItem:$OwnerItem)) { return }
     $stream = New-Object IO.MemoryStream(, (Get-ScaledClip -Path $Path -Gain $Gain))
     $player = New-Object System.Media.SoundPlayer($stream)
     try {
         $player.Load()
         $start = Get-PcMilliseconds
-        $player.PlaySync()
+        Invoke-PhysicalSound -OwnerItem -Player $player
         $end = Get-PcMilliseconds
     } finally {
         $player.Dispose()
@@ -133,10 +134,11 @@ function Invoke-Clip([string]$Path, [double]$Gain = 1) {
 
 # Starts playing a clip over and over through this computer's default speakers, such as the room-sound track, and returns
 # the player for Stop-ClipLoop.
-function Start-ClipLoop([string]$Path, [double]$Gain = 1) {
+function Start-ClipLoop([string]$Path, [double]$Gain = 1, [switch]$OwnerItem) {
+    if (!(Test-OwnerSound -OwnerItem:$OwnerItem)) { return }
     $player = New-Object System.Media.SoundPlayer((New-Object IO.MemoryStream(, (Get-ScaledClip -Path $Path -Gain $Gain))))
     $player.Load()
-    $player.PlayLooping()
+    Invoke-PhysicalSound -OwnerItem -Player $player -Loop
     $player
 }
 

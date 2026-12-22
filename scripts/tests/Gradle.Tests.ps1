@@ -11,7 +11,8 @@ Describe 'gradle.ps1' {
         New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\gradle.ps1') -Destination (Join-Path $root 'scripts')
         . "$PSScriptRoot\ScriptLibrary.ps1"
-        Copy-ScriptLibrary -Root $root -Library 'Repository.ps1', 'DeviceGuard.ps1'
+        Copy-ScriptLibrary -Root $root -Library 'Repository.ps1', 'DeviceGuard.ps1', 'Session.ps1'
+        git -C $root init -q
         . "$PSScriptRoot/../lib/Host.ps1"
         # This computer for the memory guard (Wait-GradleMemory), from the files of Set-FakeHostRoom.
         Set-FakeHostRoom -Root $root
@@ -38,7 +39,8 @@ Describe 'gradle.ps1' {
         )
         # Use-KestrelToolchain needs an Android SDK folder, which the fake Gradle does not use.
         $saved = @{}
-        foreach ($name in 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+        foreach ($name in 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME', 'ANDROID_SERIAL', 'KESTREL_LOCK_TIMEOUT_SECONDS') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+        $env:KESTREL_LOCK_TIMEOUT_SECONDS = '1'
         $env:ANDROID_HOME = $TestDrive
         $env:ANDROID_SDK_ROOT = $null
 
@@ -53,6 +55,24 @@ Describe 'gradle.ps1' {
 
     BeforeEach {
         Remove-Item -LiteralPath $arguments, $serial, $folder, $emulators, $memory -ErrorAction SilentlyContinue
+    }
+
+    It 'times out without running a build when another job keeps the lock' {
+        $busy = Join-Path $root '.superpowers\sdd\gradle.lock'
+        New-Item -ItemType File -Path $busy -Force -Value 'another, since yesterday' | Out-Null
+        try {
+            (Invoke-Gradle -Arguments @('check')).Output | Should -Match 'timed out.*another'
+            $arguments | Should -Not -Exist
+        } finally { Remove-Item -LiteralPath $busy }
+    }
+
+    It 'stops Gradle without taking another build job''s lock' {
+        $busy = Join-Path $root '.superpowers\sdd\gradle.lock'
+        New-Item -ItemType File -Path $busy -Force -Value 'another, since yesterday' | Out-Null
+        try {
+            (Invoke-Gradle -Arguments @('--stop')).Code | Should -Be 0
+            Get-Content -LiteralPath $busy | Should -Be 'another, since yesterday'
+        } finally { Remove-Item -LiteralPath $busy }
     }
 
     It 'refuses a build beside two emulators when this computer has no room for it, and does not start Gradle' {
