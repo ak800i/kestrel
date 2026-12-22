@@ -25,14 +25,24 @@ internal class ChecklistSteps(private val run: TaskRun) {
     // Whether the newest step saved the checklist.
     private var savedLast = false
 
+    /** A ride's check before it is saved: the sentence of its refusal, or the checklist that it would save. */
+    sealed interface RideCheck {
+        data class Refused(val sentence: String) : RideCheck
+
+        data class Accepted(val saved: ChecklistCheck.Saved) : RideCheck
+    }
+
     /** The run starts with [started], the checklist that a resumed goal brings, inside the run's own end and report. */
     fun start(started: Checklist?) {
         state = started?.let(ChecklistState::atStart)
     }
 
-    /** Why `finish` may not end the run yet: the items that are still to do or being done; null when none is. */
-    fun finishRefusal(): String? {
-        val open = checklist?.open.orEmpty().map { it.id }
+    /**
+     * Why `finish` may not end the run yet: the items that are still to do or being done, in [closing], the checklist that
+     * the finish's ride would save, or else in the run's checklist; null when none is.
+     */
+    fun finishRefusal(closing: Checklist? = null): String? {
+        val open = (closing ?: checklist)?.open.orEmpty().map { it.id }
         return when (open.size) {
             0 -> null
             1 -> "the checklist has an open item ${open.single()}; mark it done, skipped or failed"
@@ -60,13 +70,32 @@ internal class ChecklistSteps(private val run: TaskRun) {
 
     /**
      * The checklist's update [call] that rides along with the step's own call ([Tools.RIDE]; spec 11.4): checked by the same
-     * rules as update_checklist, except that the step's call stands between it and the last update, and saved before that
-     * call runs. Its sentence goes into that call's result; a refused update leaves the checklist as it was, and the call
-     * still runs.
+     * rules as update_checklist, except that the step's call stands between it and the last update, and saved after that
+     * call ran, with [steps] holding the call's own step when it acted without failing or gave a result (plan 9B's fix
+     * round 4). Its sentence goes into that call's result; a refused update leaves the checklist as it was.
      */
-    suspend fun ride(call: AgentCall.UpdateChecklist, steps: Set<Int>): String = when (val check = check(call, steps)) {
-        is ChecklistCheck.Refused -> "Checklist not saved: ${check.reason.trimEnd('.')}."
-        is ChecklistCheck.Saved -> "${save(check).replaceFirstChar(Char::uppercase)}."
+    suspend fun ride(call: AgentCall.UpdateChecklist, steps: Set<Int>): String = when (val check = checkRide(call, steps)) {
+        is RideCheck.Refused -> check.sentence
+        is RideCheck.Accepted -> keep(check)
+    }
+
+    /**
+     * [call]'s check without saving it: `finish` checks its ride before its own checks, with the finish's own step among
+     * [steps], because the finish gives the answer that an item may be done by, and keeps it ([keep]) only when it is
+     * accepted (plan 9B's fix round 4).
+     */
+    fun checkRide(call: AgentCall.UpdateChecklist, steps: Set<Int>): RideCheck = when (val check = check(call, steps)) {
+        is ChecklistCheck.Refused -> RideCheck.Refused("Checklist not saved: ${check.reason.trimEnd('.')}.")
+        is ChecklistCheck.Saved -> RideCheck.Accepted(check)
+    }
+
+    /** Saves the ride that [checkRide] accepted, and says so. */
+    suspend fun keep(ride: RideCheck.Accepted): String = "${save(ride.saved).replaceFirstChar(Char::uppercase)}."
+
+    /** The sentence of a finish's ride when the finish did not end the run: its refusal, or that it was not saved. */
+    fun notKept(ride: RideCheck): String = when (ride) {
+        is RideCheck.Refused -> ride.sentence
+        is RideCheck.Accepted -> FINISH_NOT_ACCEPTED
     }
 
     private fun check(call: AgentCall.UpdateChecklist, steps: Set<Int>): ChecklistCheck {
@@ -91,5 +120,6 @@ internal class ChecklistSteps(private val run: TaskRun) {
 
     private companion object {
         const val TWICE = "it came right after the last update; act on the screen or with another tool before you update the checklist again"
+        const val FINISH_NOT_ACCEPTED = "Checklist not saved: the finish was not accepted."
     }
 }

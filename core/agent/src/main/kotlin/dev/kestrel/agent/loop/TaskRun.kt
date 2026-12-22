@@ -563,19 +563,22 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             typedSecret = true
             trace.secretTyped()
         }
-        // The checklist's update that rides along with a call that runs is saved first, so that `finish` sees its closed items.
         val gated = TaskScope.ofTool(reply.name)?.let(::held)
-        val rode = if (gated == null) reply.ride?.let { checklists.ride(it, doneSteps()) } else null
-        val done = gated?.let { Done(reply.name, held = it, executed = false) } ?: execute(reply.call)
+        // A finish's ride is checked before the finish's own checks, with the finish's own step, and kept only when the
+        // finish is accepted; any other ride is checked after its call ran (plan 9B's fix round 4).
+        val finishing = gated == null && call is AgentCall.Finish
+        val riding = if (finishing) reply.ride?.let { checklists.checkRide(it, doneSteps() + replies) } else null
+        val done = gated?.let { Done(reply.name, held = it, executed = false) } ?: execute(call, riding)
         done.held?.let { held ->
             path.ended()
-            notYet(message, reply, held, started, rode)
+            notYet(message, reply, held, started)
             return
         }
         val failed = done.failed
         if (done.outcome is Outcome.DataOk || done.read) resultSteps += replies
         if (done.result == OWNER_DID_IT_RESULT) ownerSteps += replies
         if (done.executed && !failed && done.tool in Tools.ACTING && !done.read) actedSteps += replies
+        val rode = if (finishing) riding?.let(checklists::notKept) else reply.ride?.let { checklists.ride(it, doneSteps()) }
         path.acted(done.outcome)
         done.fault?.let(path::broke)
         path.ended()
@@ -657,9 +660,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // guidance, and the model calls again with it in view; the call counts neither as progress nor as a step without
     // progress, as update_checklist does not, and its reply's other calls are not run. The step has no observation, so
     // its result never shrinks.
-    private suspend fun notYet(message: ChatMessage.Assistant, reply: Reply.Act, held: Held, started: Long, rode: String? = null) {
+    private suspend fun notYet(message: ChatMessage.Assistant, reply: Reply.Act, held: Held, started: Long) {
         val summary = StepResult.line(replies, GuidanceText.notYet(held.kind))
-        val line = listOfNotNull(summary, rode, held.part.text.text).joinToString("\n")
+        val line = listOfNotNull(summary, held.part.text.text).joinToString("\n")
         conversation.add(Step(replies, message, listOf(ResultText(reply.callId, reply.name, Redacted.kestrel(line))) + reply.notRun, summary = Redacted.kestrel(summary)))
         pendingPrompt = line
         events.resultSent(CallStatus.NOT_RUN, line, null, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started)
@@ -742,7 +745,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         trace.ledger(ledger.lines)
     }
 
-    internal suspend fun execute(call: AgentCall): Done = when (call) {
+    internal suspend fun execute(call: AgentCall, ride: ChecklistSteps.RideCheck? = null): Done = when (call) {
         is AgentCall.Tap, is AgentCall.LongPress, is AgentCall.TypeText, is AgentCall.Scroll, is AgentCall.Swipe, is AgentCall.SetSlider,
         is AgentCall.Back, is AgentCall.Home,
         -> screenSteps.element(call)
@@ -753,7 +756,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.LookCloser -> looks.step(call)
         is AgentCall.AskUser -> dialogue.askUser(call)
         is AgentCall.Say -> dialogue.say(call)
-        is AgentCall.Finish -> finish(call)
+        is AgentCall.Finish -> finish(call, ride)
         is AgentCall.Fail -> throw Ended(EndReason.FAILED_BY_MODEL, RunCourse.AGENT_FAILED, detail = spoken(call.reason), claim = Claim.IMPOSSIBLE)
         is AgentCall.Memory -> memories.step(call)
         is AgentCall.UpdateChecklist -> checklists.update(call, doneSteps())
@@ -1166,10 +1169,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     // --- Finishing ---
 
-    private suspend fun finish(call: AgentCall.Finish): Done {
+    private suspend fun finish(call: AgentCall.Finish, ride: ChecklistSteps.RideCheck?): Done {
         // An open item of the checklist refuses the finish before anything else, so that a pause cannot end the run as
-        // unverified while an item is open (design 7.2 of sub-project 7).
-        checklists.finishRefusal()?.let { return finishFailed(call, it, CallFault(CallRule.FINISH_OPEN_ITEMS), after = null) }
+        // unverified while an item is open (design 7.2 of sub-project 7); the finish's own ride may close items, the
+        // finish's own step among them, and is kept only when the finish is accepted (plan 9B's fix round 4).
+        val closing = (ride as? ChecklistSteps.RideCheck.Accepted)?.saved?.state?.checklist
+        checklists.finishRefusal(closing)?.let { return finishFailed(call, it, CallFault(CallRule.FINISH_OPEN_ITEMS), after = null) }
         // A lock or a call while the model answered: the check cannot run on the screen that the model saw (D21).
         if (gate()) throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary), claim = Claim.COMPLETE)
         // Kestrel's own screen in front is waited for as before every observation; when it stays, the task ends as
@@ -1190,6 +1195,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         // Plan 9B, Task 11: the host's check passed; the audit judges whether the evidence shows what the owner asked for.
         audits.check(call, spoken(call.summary))?.let { return it }
+        (ride as? ChecklistSteps.RideCheck.Accepted)?.let { checklists.keep(it) }
         // Spec 22.5.7 and 22.8.1: the verified task's memory entries of the owner's own words and its routes go to the
         // context's learning, which returns the suggestions that they made, memory entries first (plan 8H, "Changes to the
         // design" 16); a command that typed a vault value, in this round or an earlier one of its goal, learns nothing

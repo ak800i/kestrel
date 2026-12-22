@@ -99,7 +99,8 @@ object RuleStatements {
     internal const val DONE_TEXT = "A done step's text cannot change."
     internal const val DONE_STEPS = "It is a step that acted on the screen without failing, a data step with a result or a step that the owner did."
     internal const val RIDE = "Optional: the checklist's update that this step makes, as the items of ${Tools.UPDATE_CHECKLIST} and by its rules, so " +
-        "that it costs no reply of its own. Kestrel saves it before it runs this call, and the result says whether it was saved."
+        "that it costs no reply of its own. Kestrel checks it after this call ran, so a done step may name this call's own step when it acted " +
+        "without failing; with finish, it may name finish's own step and is saved only when the finish is accepted. The result says whether it was saved."
     internal const val WHY = "Required for skipped or failed: why; at most ${ChecklistRules.TEXT_LIMIT} characters."
 
     private fun stated(tool: String?, argument: String?, sentence: String) = Statement.Stated(tool, argument, sentence)

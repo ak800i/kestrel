@@ -435,7 +435,7 @@ class AgentGoalTest {
     }
 
     // Plan 9B's fix round 1: the checklist's update rides along with the step's own action or with finish, in the same
-    // reply, so that keeping the checklist costs no reply; the update is saved before the call runs.
+    // reply, so that keeping the checklist costs no reply; fix round 4: it is checked after its call ran.
     @Test
     fun aChecklistUpdateRidesAlongWithAnActionAndWithFinishInTheSameReply() = runTest {
         val open = call(
@@ -463,7 +463,7 @@ class AgentGoalTest {
     fun aRidingUpdateThatBreaksARuleIsNotSavedAndItsCallStillRuns() = runTest {
         val open = call(
             "tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading",
-            "checklist" to listOf(item("Open Ana's chat", "done", "step" to 1)),
+            "checklist" to listOf(item("Open Ana's chat", "done")),
         )
         val harness = Harness(Screens.chats(), listOf(open, fail()))
         harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
@@ -472,8 +472,64 @@ class AgentGoalTest {
 
         val result = harness.requestText(1)
         assertTrue(result, result.contains("Result (step 1): tapped \"Ana Petrović\""))
-        assertTrue(result, result.contains("Checklist not saved: Step 1 cannot mark c1 done"))
+        assertTrue(result, result.contains("Checklist not saved: c1 is done, so it needs the step that did it."))
         assertEquals(emptyList<Checklist>(), harness.goal.checklists)
+    }
+
+    // Fix round 4: a ride is checked after its own call ran, so it may mark an item done by the step that it rides with
+    // when that step acted without failing, and only then.
+    @Test
+    fun aRideMarksAnItemDoneByItsOwnStepOnlyWhenThatStepActed() = runTest {
+        val open = call(
+            "tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading",
+            "checklist" to listOf(item("Open Ana's chat", "done", "step" to 1)),
+        )
+        val worked = Harness(Screens.chats(), listOf(open, fail()))
+        worked.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
+
+        worked.run("Read Ana's newest message")
+
+        assertTrue(worked.requestText(1), worked.requestText(1).contains("Checklist saved, 1 of 1 done (c1)."))
+        assertEquals(listOf(Checklist(listOf(ChecklistItem("c1", "Open Ana's chat", ItemState.DONE, step = 1)))), worked.goal.checklists)
+
+        val failed = Harness(Screens.chats(), listOf(open, fail()))
+        failed.screen.outcome = { ActionOutcome(done = false, method = "fake") }
+
+        failed.run("Read Ana's newest message")
+
+        assertTrue(failed.requestText(1), failed.requestText(1).contains("Checklist not saved: Step 1 cannot mark c1 done"))
+        assertEquals(emptyList<Checklist>(), failed.goal.checklists)
+    }
+
+    // Fix round 4: finish's ride may close an item by the finish itself, the step that gives the answer; it is saved only
+    // when the finish is accepted, and a refused finish leaves the checklist as it was.
+    @Test
+    fun finishsRideClosesAnItemByTheFinishItselfOnlyWhenTheFinishIsAccepted() = runTest {
+        val open = call(
+            "tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading",
+            "checklist" to listOf(item("Open Ana's chat", "doing"), item("Tell the owner what she wrote", "todo")),
+        )
+        fun finish(evidence: Map<String, Any?>) = call(
+            "finish", null, null, null, "summary" to "Ana wrote Hi.", "evidence" to listOf(evidence),
+            "checklist" to listOf(item("Open Ana's chat", "done", "id" to "c1", "step" to 1), item("Tell the owner what she wrote", "done", "id" to "c2", "step" to 2)),
+        )
+        val accepted = Harness(Screens.chats(), listOf(open, finish(mapOf("target" to mapOf("label" to "Hi")))))
+        accepted.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
+
+        val report = accepted.run("Read Ana's newest message")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        val closed = Checklist(listOf(ChecklistItem("c1", "Open Ana's chat", ItemState.DONE, step = 1), ChecklistItem("c2", "Tell the owner what she wrote", ItemState.DONE, step = 2)))
+        assertEquals(closed, report.checklist)
+
+        // Step 1 acted on the screen, which is no evidence, so the completion check refuses this finish.
+        val refused = Harness(Screens.chats(), listOf(open, finish(mapOf("step" to 1)), fail()))
+        refused.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
+
+        val after = refused.run("Read Ana's newest message")
+
+        assertTrue(refused.requestText(2), refused.requestText(2).contains("Result (step 2): finish failed"))
+        assertTrue(after.checklist?.open.orEmpty().isNotEmpty())
     }
 
     // An item comes into the checklist at the step of its update, so no earlier step can have done it.
