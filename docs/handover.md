@@ -67,7 +67,7 @@ What is Windows-specific and needs your attention (a starting list, not complete
 
 **The emulator in the cloud.** The Android emulator needs hardware acceleration (KVM, `/dev/kvm`) to be usable. Find out whether your environment has it. If it has, make the test AVDs (`scripts/create-avd.ps1`, the registry `scripts/lib/test-avds.json`) work there, x86_64, API 37, 6 CPUs, `-gpu swiftshader`, cold starts only (`-no-snapshot-load -no-snapshot-save`, as the scripts now always pass). If it has not, say so, with the evidence, and propose where the clean device suites could run instead (for example a GitHub Actions runner with KVM enabled).
 
-A cloud emulator can only be a **clean** AVD, like the twin `kestrel-api37b`: it never holds the owner's Google account or a Copilot profile. AGENTS.md says which suites run on a clean AVD and which need the owner's AVD.
+A cloud emulator can only be a **clean** AVD, like the twin `kestrel-api37b`: it never holds the owner's Google account or a Copilot profile. [The test AVDs](testing.md#the-test-avds) says which suites run on a clean AVD and which need the owner's AVD.
 
 **Report what you did**: what works now on Linux, what you changed, what stays Windows-only and why, and what needs the owner's PC.
 
