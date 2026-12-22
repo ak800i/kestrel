@@ -393,11 +393,13 @@ internal object AgentHookAnswers {
     /**
      * What agent-tree keeps of an element's label (design D28; review C I10): the label only when it is one of the [safe]
      * strings (the self-chats' fixed texts and the owner's configured names) or, in SystemUI, a Quick Settings tile's label
-     * of [TILES]; otherwise null, and the tree keeps only its length and [status].
+     * of [TILES], or, in Samsung Gallery, a filmstrip item's label, which names only its place ([FILMSTRIP]; plan 9C,
+     * Task 22); otherwise null, and the tree keeps only its length and [status].
      */
     fun safeLabel(label: String?, packageName: String?, safe: Set<String>): String? = when {
         label == null -> null
         packageName == SYSTEM_UI -> label.takeIf { it in TILES }
+        packageName == SAMSUNG_GALLERY -> label.takeIf { FILMSTRIP.matches(it) }
         label in safe -> label
         else -> null
     }
@@ -436,6 +438,11 @@ internal object AgentHookAnswers {
     }
 
     private fun callOrEmergency(text: String?): Boolean = LabelWords.holds(text, Category.CALLS) || EmergencyGuard.namesEmergency(text)
+
+    private const val SAMSUNG_GALLERY = "com.sec.android.gallery3d"
+
+    /** A filmstrip item of Samsung Gallery's viewer, as the A71 names it: "Filmstrip 1 of 18". */
+    private val FILMSTRIP = Regex("Filmstrip [0-9]+ of [0-9]+")
 
     /** The self-chats' fixed texts that agent-tree may keep (design D28). */
     val FIXED_SAFE = setOf("Saved Messages", "forward here to save", "Forward here to save.", "Message yourself", "My Notes")

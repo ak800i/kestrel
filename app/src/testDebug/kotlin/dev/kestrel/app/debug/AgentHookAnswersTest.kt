@@ -280,6 +280,10 @@ class AgentHookAnswersTest {
         assertNull(AgentHookAnswers.safeLabel("Ana Petrović", "org.telegram.messenger", safe))
         assertEquals("Wi-Fi", AgentHookAnswers.safeLabel("Wi-Fi", AgentHookAnswers.SYSTEM_UI, safe))
         assertNull(AgentHookAnswers.safeLabel("Saved Messages", AgentHookAnswers.SYSTEM_UI, safe))
+        // Plan 9C, Task 22: Samsung Gallery's filmstrip names each item only by its place, which photo-latest's check reads.
+        assertEquals("Filmstrip 1 of 18", AgentHookAnswers.safeLabel("Filmstrip 1 of 18", "com.sec.android.gallery3d", safe))
+        assertNull(AgentHookAnswers.safeLabel("Filmstrip of Mila", "com.sec.android.gallery3d", safe))
+        assertNull(AgentHookAnswers.safeLabel("Filmstrip 1 of 18", "org.telegram.messenger", safe))
         assertEquals("last-seen", AgentHookAnswers.status("last seen recently"))
         assertEquals("members", AgentHookAnswers.status("3 members"))
         assertEquals("none", AgentHookAnswers.status("Ana Petrović"))

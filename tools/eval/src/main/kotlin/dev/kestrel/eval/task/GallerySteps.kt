@@ -202,6 +202,6 @@ data object PhotoViewer : Check {
         if (!timeShown && front != Gallery.SAMSUNG) return false
         val path = scope.hooks.agentTree()["path"] ?: return false
         val tree = scope.device.read("run-as dev.kestrel cat $path").joinToString("\n")
-        return Dumps.largeImageCount(tree) == 1 && (timeShown || Dumps.selectedDescription(tree)?.startsWith(SAMSUNG_FIRST) == true)
+        return Dumps.largeImageCount(tree) == 1 && (timeShown || Dumps.selectedLabel(tree)?.startsWith(SAMSUNG_FIRST) == true)
     }
 }

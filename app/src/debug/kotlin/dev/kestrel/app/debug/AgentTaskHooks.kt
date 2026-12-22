@@ -365,6 +365,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
                                 put("checked", element.checked)
                                 put("scrollable", element.scrollable)
                                 put("password", element.password)
+                                put("selected", element.selected)
                                 val label = element.label
                                 val shown = AgentHookAnswers.safeLabel(label, element.packageName, safe)
                                 if (shown != null) {

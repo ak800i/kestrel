@@ -752,7 +752,7 @@ class AppStepsTest {
         run.scope.notes[Gallery.TIMES] = "6:12,6:12"
         fun strip(selected: Int) = TREE.replace(
             """{"windowId":4,"className":"android.widget.ImageButton"""",
-            """{"windowId":4,"className":"android.widget.RelativeLayout","contentDescription":"Filmstrip $selected of 18","selected":true,"bounds":[0,2000,120,2100]},
+            """{"windowId":4,"className":"android.widget.RelativeLayout","label":"Filmstrip $selected of 18","selected":true,"bounds":[0,2000,120,2100]},
                {"windowId":4,"className":"android.widget.ImageButton"""",
         )
 
