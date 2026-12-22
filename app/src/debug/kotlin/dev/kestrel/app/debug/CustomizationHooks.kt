@@ -187,7 +187,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     // Plan 9B, decision 7: a benchmark session that a restart of Kestrel's process left, reconnected by its id, with the same
     // checks as its open; its stored overrides are answered for the trial's manifest, which the caller compares (R2-8).
     private suspend fun reopen(session: String): String {
-        val overrides = BenchmarkSessions.install(graph).overrides(session)
+        val overrides = BenchmarkSessions.install(graph, context.filesDir).overrides(session)
         benchmarkAdmitted(overrides, session, BenchmarkAttestation.REOPEN)
         return "session=$session reopened=yes " + CustomizationHookAnswers.overridesText(overrides)
     }
@@ -199,7 +199,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         if (overrides.testMode == TestModeOverride.OFF && !BenchmarkAttestation.current.consume(session, operation)) {
             throw HookError("a benchmark session with test mode off needs the device's fresh attestation of this $operation (benchmark-attest)")
         }
-        BenchmarkSessions.install(graph)
+        BenchmarkSessions.install(graph, context.filesDir)
     }
 
     // The fixture that the script pushed, read within its limit; the file goes on every path, also when the read or the

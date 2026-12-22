@@ -71,7 +71,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
     // Refuses unless [tag] names a command of the benchmark session [session] on kestrel-aw (plan 9B).
     private suspend fun benchmarkCommand(session: String?, tag: String) {
         BenchmarkDevice.refusal()?.let { throw HookError("the run's answer is a benchmark session's, on kestrel-aw only: $it") }
-        val sessions = BenchmarkSessions.install(graph)
+        val sessions = BenchmarkSessions.install(graph, context.filesDir)
         sessions.overrides(session ?: throw HookError("the run's answer is a benchmark session's: add --es session"))
         if (sessions.record(session).accepted.none { it.tag == tag }) throw HookError("the tag $tag names no command of the benchmark session $session")
     }

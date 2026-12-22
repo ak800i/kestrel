@@ -49,7 +49,8 @@ import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.RoleModel
 import dev.kestrel.agent.port.TaskLog
-import dev.kestrel.agent.prompt.SystemPrompt
+import dev.kestrel.agent.replay.JudgeInputs
+import dev.kestrel.agent.replay.RequestRecord
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.agent.tools.Tools
@@ -454,9 +455,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         sent(message.text)
         // Spec 11.7: the model's first observation counts as seen; the screens of a routine's replay before it reached no model.
         progress = Progress(observation.fingerprint)
+        val frame = StepFrame.of(settings)
         conversation = Conversation(
-            system = SystemPrompt.of(capabilities, quoting.marked),
-            tools = Tools.offered(capabilities),
+            system = frame.system,
+            tools = frame.tools,
             context = shared?.text,
             task = message,
             first = observation,
@@ -785,7 +787,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             guidance.sent()
             memory.sent()
             try {
-                return ports.model.call(role, request, replies + 1)
+                val step = replies + 1
+                val priced = ports.model.call(role, request, step)
+                ports.requests.recorded(
+                    RequestRecord.Step(step, role, current.id, request, settings, JudgeInputs(snapshot, observation.table, observation.appLabel, safety)),
+                    priced.response,
+                )
+                return priced
             } catch (e: ProviderException) {
                 val error = e.error
                 events.requestFailed(RequestFailure.of(error))
@@ -802,11 +810,15 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     /**
-     * The completion audit's one request to the lightweight model (plan 9B, Task 11), whose cost counts as the run's; a
-     * provider's error, a timeout or a reply that is no verdict gives [Audit.Unavailable].
+     * The completion audit's one request to the lightweight model for [evidence] (plan 9B, Task 11), whose cost counts as
+     * the run's; a provider's error, a timeout or a reply that is no verdict gives [Audit.Unavailable].
      */
-    suspend fun audited(request: ChatRequest): Audit =
-        aside(request, "audit", ModelRole.LIGHTWEIGHT)?.let { CompletionAudits.verdict(it.response) } ?: Audit.Unavailable
+    suspend fun audited(evidence: AuditEvidence): Audit {
+        val request = CompletionAudits.request(evidence)
+        val response = aside(request, "audit", ModelRole.LIGHTWEIGHT)?.response
+        ports.requests.recorded(RequestRecord.Audit(replies, ModelRole.LIGHTWEIGHT, roleModel(ModelRole.LIGHTWEIGHT).id, request, evidence), response)
+        return response?.let(CompletionAudits::verdict) ?: Audit.Unavailable
+    }
 
     // One request beside the run's steps to [role]'s model (plan 9B, Tasks 10 and 11), whose cost counts as the run's; null
     // after a provider's error or a timeout.
@@ -835,7 +847,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val shot = looks.parseShot(roleModel(role), after) ?: return emptyList()
         repeat(PARSES) {
             visionCounts = visionCounts.copy(asked = visionCounts.asked + 1)
-            val response = aside(VisionParses.request(shot.image), "parse", role)
+            val request = VisionParses.request(shot.image)
+            val response = aside(request, "parse", role)
+            ports.requests.recorded(RequestRecord.Parse(replies + 1, role, roleModel(role).id, request), response?.response)
             if (response == null) {
                 visionCounts = visionCounts.copy(failed = visionCounts.failed + 1)
                 return emptyList()

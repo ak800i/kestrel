@@ -65,7 +65,7 @@ internal class TestHooks(private val graph: AppGraph, private val context: Conte
         if (command in ProviderHooks.COMMANDS) return ProviderHooks(graph).run(command, extras)
         if (command in AgentHooks.COMMANDS) return AgentHooks(graph, context).run(command, extras)
         if (command in GoalServiceHooks.COMMANDS) return GoalServiceHooks(graph, context).run(command, extras)
-        if (command in ConversationHooks.COMMANDS) return ConversationHooks(graph).run(command, extras)
+        if (command in ConversationHooks.COMMANDS) return ConversationHooks(graph, context).run(command, extras)
         if (command in CustomizationHooks.COMMANDS) return CustomizationHooks(graph, context).run(command, extras)
         if (command in BenchmarkHooks.COMMANDS) return BenchmarkHooks(graph, context).run(command, extras)
         if (command in FoundContactsHooks.COMMANDS) return FoundContactsHooks(graph).run(command, extras)

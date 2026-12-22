@@ -2,6 +2,7 @@ package dev.kestrel.app.agent
 
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.port.RequestRecorder
 import dev.kestrel.agent.port.ScreenAction
 
 /**
@@ -25,6 +26,9 @@ internal interface BenchmarkRounds {
 
     /** The gate of each screen action of the command, by its [options], right before it is dispatched (R3-2); null lets every action through. */
     fun actions(options: Map<String, String>, context: CustomizationContext): ActionGate?
+
+    /** Where the command, by its [options], records each request that its run sends to a model; null records none. */
+    fun requests(options: Map<String, String>, context: CustomizationContext): RequestRecorder?
 }
 
 /**

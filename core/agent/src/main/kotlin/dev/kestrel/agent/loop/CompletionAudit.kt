@@ -241,7 +241,7 @@ internal class AuditSteps(private val run: TaskRun) {
             image = run.auditImage(),
             steps = steps.toList(),
         )
-        val audit = run.audited(CompletionAudits.request(evidence))
+        val audit = run.audited(evidence)
         run.log(TaskLog.Kind.REPLY, "audit: ${audit::class.simpleName}")
         return when (audit) {
             Audit.Accepted -> {

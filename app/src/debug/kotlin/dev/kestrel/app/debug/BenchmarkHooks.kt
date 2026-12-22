@@ -34,7 +34,11 @@ import java.io.File
  * - `benchmark-clock [--el utc <ms> | --ez clear true]`: sets the network time to the PC's UTC time, unsets it, or reads it
  *   (decision 8, [BenchmarkClock]); `clock=set skewMs=<device minus network time>` or `clock=device`. It needs no session.
  * - `benchmark-transcript --es session <id> --es tag <k> --es into <name>`: writes the tagged command's run as JSON lines into
- *   `files/benchmark-transcripts/<name>.jsonl` and answers `transcript=<path> lines=<n>`.
+ *   `files/benchmark-transcripts/<name>.jsonl` and answers `transcript=<path> lines=<n>`; the command's requests are in
+ *   `files/benchmark-requests/<attempt>.jsonl` ([BenchmarkRequests]), which its run wrote.
+ * - `benchmark-replay --es record <name> [--ei samples <n>] [--ez poll true]`: starts the replay of the request record that
+ *   `:tools:eval` put into `files/benchmark-replays/<name>.jsonl`, with 1 to [BenchmarkReplays.MAX_SAMPLES] replies, and with
+ *   `poll` reads whether it ended ([BenchmarkReplays]). It needs no session; it runs on kestrel-aw only.
  */
 internal class BenchmarkHooks(private val graph: AppGraph, private val context: Context) {
     suspend fun run(command: String, extras: Bundle): String {
@@ -52,7 +56,8 @@ internal class BenchmarkHooks(private val graph: AppGraph, private val context: 
             return BenchmarkClock.current.hook(if (extras.containsKey(EXTRA_UTC)) extras.getLong(EXTRA_UTC) else null, extras.getBoolean(EXTRA_CLEAR, false))
         }
         BenchmarkDevice.refusal()?.let { throw HookError("the benchmark hooks run only on kestrel-aw: $it") }
-        val sessions = BenchmarkSessions.install(graph)
+        if (command == "BENCHMARK_REPLAY") return replay(extras)
+        val sessions = BenchmarkSessions.install(graph, context.filesDir)
         val session = extras.getString(EXTRA_SESSION) ?: throw HookError("add --es session with the benchmark session's id")
         sessions.overrides(session)
         return when (command) {
@@ -113,6 +118,16 @@ internal class BenchmarkHooks(private val graph: AppGraph, private val context: 
         return "transcript=files/$FOLDER/$name.jsonl lines=${lines.size}"
     }
 
+    // Starts a replay, or with poll reads whether it ended.
+    private fun replay(extras: Bundle): String {
+        val name = extras.getString(EXTRA_RECORD)?.takeIf { NAME.matches(it) } ?: throw HookError("add --es record with a file name of letters, digits, '-' and '_'")
+        val replays = BenchmarkReplays(graph, context)
+        if (extras.getBoolean(EXTRA_POLL, false)) return replays.state(name)
+        val samples = extras.getInt(EXTRA_SAMPLES, 1)
+        if (samples !in 1..BenchmarkReplays.MAX_SAMPLES) throw HookError("add --ei samples with 1 to ${BenchmarkReplays.MAX_SAMPLES}")
+        return replays.start(name, samples)
+    }
+
     private suspend fun events(id: ConversationId): List<EventSummary> {
         val events = mutableListOf<EventSummary>()
         do {
@@ -126,7 +141,7 @@ internal class BenchmarkHooks(private val graph: AppGraph, private val context: 
         extras.getString(EXTRA_ATTEMPT)?.takeIf { BenchmarkAttestation.ATTEMPT.matches(it) } ?: throw HookError("add --es attempt with the attempt's id")
 
     companion object {
-        val COMMANDS = setOf("BENCHMARK_CLOCK", "BENCHMARK_ATTEST", "BENCHMARK_ATTEMPT", "BENCHMARK_FENCE", "BENCHMARK_QUIESCE", "BENCHMARK_ACTIONS", "BENCHMARK_TRANSCRIPT")
+        val COMMANDS = setOf("BENCHMARK_CLOCK", "BENCHMARK_ATTEST", "BENCHMARK_ATTEMPT", "BENCHMARK_FENCE", "BENCHMARK_QUIESCE", "BENCHMARK_ACTIONS", "BENCHMARK_TRANSCRIPT", "BENCHMARK_REPLAY")
         private const val EXTRA_SESSION = "session"
         private const val EXTRA_BOUND = "bound"
         private const val EXTRA_BOOT_ID = "bootId"
@@ -138,6 +153,9 @@ internal class BenchmarkHooks(private val graph: AppGraph, private val context: 
         private const val EXTRA_INTO = "into"
         private const val EXTRA_UTC = "utc"
         private const val EXTRA_CLEAR = "clear"
+        private const val EXTRA_RECORD = "record"
+        private const val EXTRA_SAMPLES = "samples"
+        private const val EXTRA_POLL = "poll"
         private const val FOLDER = "benchmark-transcripts"
         private val NAME = Regex("[A-Za-z0-9_-]{1,64}")
         private val JSON = Json { encodeDefaults = true }

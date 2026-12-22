@@ -30,7 +30,7 @@ class BenchmarkTaskTest {
 
     private fun task(hooks: dev.kestrel.eval.hook.Hooks = world.hooks.inSession("b1")) = BenchmarkTask(
         world.device, hooks, world.clock, BenchmarkAvdGuard(world.adb, world.hooks), BenchmarkServices(world.device, world.hooks, world.clock),
-        { attested.add(it) }, lock, world.trial.resolve("transcripts"), {}, { reports.add(it) }, { PC_TIME },
+        { attested.add(it) }, lock, world.trial.resolve("transcripts"), world.trial.resolve("requests"), {}, { reports.add(it) }, { PC_TIME },
     )
 
     private fun run() = task().run("Add a contact named Ana.", "a-1", LIMITS, 60, null)
@@ -141,6 +141,27 @@ class BenchmarkTaskTest {
 
         assertEquals(3, calls)
         assertTrue(Files.exists(world.trial.resolve("transcripts").resolve("a-1.jsonl")))
+    }
+
+    // Plan 9B's fast loop: the record of the run's requests goes into the trial's requests and leaves Kestrel's files.
+    @Test
+    fun theRecordOfTheRunsRequestsIsPulledIntoTheTrialAndRemovedFromKestrel() {
+        world.adb.on("""^run-as dev\.kestrel sh -c 'test -f files/benchmark-requests/a-1\.jsonl .*""") { "present" }
+        world.adb.on("""^run-as dev\.kestrel cat files/benchmark-requests/a-1\.jsonl$""") { "{\"kind\":\"step\"}\n{\"kind\":\"audit\"}\n" }
+
+        run()
+
+        assertEquals("{\"kind\":\"step\"}\n{\"kind\":\"audit\"}\n", Files.readString(world.trial.resolve("requests").resolve("a-1.jsonl")))
+        assertTrue(world.adb.commands.any { it == "run-as dev.kestrel rm -f files/benchmark-requests/a-1.jsonl" })
+    }
+
+    @Test
+    fun aRunWithoutARecordOfItsRequestsWritesNone() {
+        world.adb.on("""^run-as dev\.kestrel sh -c 'test -f files/benchmark-requests/a-1\.jsonl .*""") { "absent" }
+
+        run()
+
+        assertTrue(Files.notExists(world.trial.resolve("requests").resolve("a-1.jsonl")))
     }
 
     @Test

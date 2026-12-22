@@ -1,5 +1,6 @@
 package dev.kestrel.eval.command
 
+import dev.kestrel.eval.androidworld.BenchmarkReplay
 import dev.kestrel.eval.report.BuildDecision
 import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.SeriesName
@@ -92,7 +93,8 @@ sealed interface Command {
      * operation that it attests and `--session` with its session, `new` by default; every other action takes the trial's
      * folder with `--trial`: `attempt-state` and `quiesce` also `--attempt`, `quiesce` `--bridge-job`, the bridge's root
      * process; `task` the goal's file (`--goal-file`), the task's budget in Kestrel's steps (`--budget`), its attempt and
-     * the file of its line (`--out`); `probe` `--frozen-date`; `close` `--end-trial`; `services` takes nothing; `actions` the trial.
+     * the file of its line (`--out`); `probe` `--frozen-date`; `close` `--end-trial`; `services` takes nothing; `actions` the trial;
+     * `replay` the trial's [task], the request's [step], its [kind] (`step` by default, or `audit`) and its [samples] (1 by default).
      */
     data class AndroidWorld(
         val action: String,
@@ -107,6 +109,10 @@ sealed interface Command {
         val out: String? = null,
         val frozenDate: Boolean = false,
         val endTrial: Boolean = false,
+        val task: String? = null,
+        val step: Int? = null,
+        val kind: String? = null,
+        val samples: Int? = null,
     ) : Command {
         companion object {
             const val DEVICE_CHECK = "device-check"
@@ -119,7 +125,8 @@ sealed interface Command {
             const val CLOSE = "close"
             const val SERVICES = "services"
             const val ACTION_RECORD = "actions"
-            val ACTIONS = setOf(DEVICE_CHECK, EGRESS_CHECK, ATTEMPT_STATE, QUIESCE, OPEN, TASK, PROBE, CLOSE, SERVICES, ACTION_RECORD)
+            const val REPLAY = "replay"
+            val ACTIONS = setOf(DEVICE_CHECK, EGRESS_CHECK, ATTEMPT_STATE, QUIESCE, OPEN, TASK, PROBE, CLOSE, SERVICES, ACTION_RECORD, REPLAY)
 
             /** The options that each action takes besides `--device`, and of them the ones that it needs. */
             val OPTIONS = mapOf(
@@ -133,6 +140,7 @@ sealed interface Command {
                 CLOSE to (setOf("--trial", "--end-trial") to setOf("--trial")),
                 SERVICES to (emptySet<String>() to emptySet()),
                 ACTION_RECORD to (setOf("--trial") to setOf("--trial")),
+                REPLAY to (setOf("--trial", "--task", "--step", "--kind", "--samples") to setOf("--trial", "--task", "--step")),
             )
         }
     }
@@ -180,6 +188,7 @@ object Arguments {
     private val VALUES = setOf(
         "--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations", "--credit-budget", "--since",
         "--offers", "--accept-builds", "--from", "--attest", "--session", "--trial", "--attempt", "--bridge-job", "--goal-file", "--budget", "--out",
+        "--step", "--kind", "--samples",
     ) + REPEATED
     private val ALLOWED = mapOf(
         "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations"),
@@ -199,6 +208,7 @@ object Arguments {
         "list" to setOf("--device"),
         "androidworld" to setOf(
             "--device", "--attest", "--session", "--trial", "--attempt", "--bridge-job", "--goal-file", "--budget", "--out", "--frozen-date", "--end-trial",
+            "--task", "--step", "--kind", "--samples",
         ),
     )
 
@@ -301,9 +311,14 @@ object Arguments {
                 needs.firstOrNull { it !in options }?.let { throw UsageError("androidworld $action needs $it.") }
                 val job = options["--bridge-job"]?.let { it.toLongOrNull() ?: throw UsageError("--bridge-job takes the bridge's process ID, not $it.") }
                 val budget = options["--budget"]?.let { value -> value.toIntOrNull()?.takeIf { it in 1..MAX_BUDGET } ?: throw UsageError("--budget takes 1 to $MAX_BUDGET steps, not $value.") }
+                val step = options["--step"]?.let { value -> value.toIntOrNull()?.takeIf { it >= 0 } ?: throw UsageError("--step takes a step's number, not $value.") }
+                val kind = options["--kind"]?.let { value -> value.takeIf { it in BenchmarkReplay.KINDS } ?: throw UsageError("--kind takes ${BenchmarkReplay.KINDS.joinToString(" or ")}, not $value.") }
+                val samples = options["--samples"]?.let { value ->
+                    value.toIntOrNull()?.takeIf { it in 1..BenchmarkReplay.MAX_SAMPLES } ?: throw UsageError("--samples takes 1 to ${BenchmarkReplay.MAX_SAMPLES}, not $value.")
+                }
                 Command.AndroidWorld(
                     action, device(), attest, options["--session"], options["--trial"], options["--attempt"], job, options["--goal-file"], budget, options["--out"],
-                    options["--frozen-date"] == "true", options["--end-trial"] == "true",
+                    options["--frozen-date"] == "true", options["--end-trial"] == "true", options["--task"], step, kind, samples,
                 )
             }
             "offers" -> Command.Offers(device(), options["--since"]?.let(::instant))

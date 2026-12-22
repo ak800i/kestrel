@@ -10,6 +10,7 @@ import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.RecentContacts
+import dev.kestrel.agent.port.RequestRecorder
 import dev.kestrel.agent.port.ScreenPort
 import dev.kestrel.agent.port.ScreenshotConsent
 import dev.kestrel.agent.port.TaskLog
@@ -19,7 +20,8 @@ import dev.kestrel.agent.port.TaskLog
  * [goal] is the goal around the run and [history] the search over past conversations (plan 7A; design 5.4 of
  * sub-project 7), which the caller chooses; [guidance] is the owner's instructions as the command pinned them (spec
  * 22.5; plan 8C), the only way by which a run reads them, and its routines and their writes too (plan 8F). [contacts] and
- * [screenshots] keep the found contacts and the screenshot approvals, which are no customizations (plan 8F).
+ * [screenshots] keep the found contacts and the screenshot approvals, which are no customizations (plan 8F). [requests]
+ * keeps a debug build's record of each request to the models, which a replay sends again; a release build records none.
  */
 class AgentPorts(
     val screen: ScreenPort,
@@ -35,6 +37,7 @@ class AgentPorts(
     val goal: GoalPort,
     val history: HistoryPort,
     val guidance: GuidancePort,
+    val requests: RequestRecorder = RequestRecorder.NONE,
 ) {
     /** These ports with [owner] in the owner's place: a run's own owner port, which traces its dialogue (plan 7A). */
     internal fun withOwner(owner: OwnerPort): AgentPorts = AgentPorts(
@@ -51,6 +54,7 @@ class AgentPorts(
         goal,
         history,
         guidance,
+        requests,
     )
 
     override fun toString(): String = "AgentPorts"

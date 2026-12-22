@@ -28,7 +28,8 @@ import kotlin.time.Duration.Companion.seconds
  * the attempt, a new conversation, and the goal typed with the attempt's ID and its explicit limits. The bridge reports
  * Kestrel's acknowledgment through [report] as soon as it has it (`accepted`, `refused`, `unknown`) and keeps no state
  * that recovery depends on. Then it waits, answering each question at once with `timeout` and recording its kind, reads
- * the run's result with its answer, pulls the transcript into the trial's folder, and checks the guard again. The wait
+ * the run's result with its answer, pulls the transcript and the record of its requests (Kestrel's debug-only record, which a
+ * replay sends again, [BenchmarkReplay]) into the trial's folder, and checks the guard again. The wait
  * has a limit, the command's working minutes and [GRACE] more; past it, the run is stopped and the line records
  * `fault=timeout-after-start`, and a device lost after the acceptance records `fault=connection-lost-after-start`.
  */
@@ -41,6 +42,7 @@ class BenchmarkTask(
     private val attest: (bound: String) -> Unit,
     private val forwarderLock: Path,
     private val transcripts: Path,
+    private val requests: Path,
     private val progress: (String) -> Unit,
     private val report: (String) -> Unit,
     private val pcTime: () -> Long = System::currentTimeMillis,
@@ -81,7 +83,10 @@ class BenchmarkTask(
             null to FAULT_CONNECTION_LOST
         }
         val ended = result?.let { line(started.copy(phase = PHASE_ENDED), it, asked, decisions(attempt)) } ?: started.copy(asked = asked)
-        if (result != null) pullTranscript(tag, attempt)
+        if (result != null) {
+            pullTranscript(tag, attempt)
+            pullRequests(attempt)
+        }
         val line = ended.copy(fault = fault)
         // A device that was lost cannot be read: the line is kept, and the guard of the next task or of the close, which
         // read the device first, aborts the run.
@@ -198,7 +203,26 @@ class BenchmarkTask(
         }
     }
 
+    // The record of [attempt]'s requests, which Kestrel's run wrote as it went, into the trial's requests; a record that is
+    // not there (a run that sent no request) or cannot be pulled is reported and changes nothing of the line.
+    private fun pullRequests(attempt: String) {
+        val file = "$REQUESTS/$attempt.jsonl"
+        try {
+            if (device.read("run-as $KESTREL sh -c 'test -f $file && echo present || echo absent'").lastOrNull()?.trim() != "present") {
+                progress("The requests of $attempt were not recorded.")
+                return
+            }
+            val text = device.execOut(listOf("run-as", KESTREL, "cat", file))
+            Files.writeString(Files.createDirectories(requests).resolve("$attempt.jsonl"), text)
+            device.idempotent("run-as $KESTREL rm -f $file")
+        } catch (e: HookLost) {
+            progress("The requests of $attempt were not pulled: ${e.message}")
+        }
+    }
+
     companion object {
+        /** Kestrel's folder of the commands' request records (its BenchmarkSessions.REQUESTS). */
+        const val REQUESTS = "files/benchmark-requests"
         const val PHASE_DELIVERING = "delivering"
         const val PHASE_STARTED = "started"
         const val PHASE_ENDED = "ended"

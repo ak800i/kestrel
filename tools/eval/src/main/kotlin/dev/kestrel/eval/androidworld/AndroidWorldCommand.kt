@@ -20,7 +20,8 @@ import java.nio.file.StandardOpenOption
  * probe of decision 27's B3 in a probe's folder, inside its capture, with `--frozen-date` under AndroidWorld's clock.
  * `services` sets Kestrel's service and the forwarder again (decision 9), for the platform gate after AndroidWorld's
  * controller connected, which turns Kestrel's off. `actions` appends the session's action record to the trial's
- * `actions.txt` before each close, because the uptimes that it holds are of one boot.
+ * `actions.txt` before each close, because the uptimes that it holds are of one boot. `replay` sends one recorded request of a
+ * trial's task again with the installed build's code ([BenchmarkReplay]), with no AndroidWorld and no run (plan 9B's fast loop).
  */
 class AndroidWorldCommand(private val environment: Environment, private val command: Command.AndroidWorld) {
     fun execute(): Int {
@@ -97,6 +98,13 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
                 session.console.line("services restored=${if (restored) 1 else 0} kestrel=bound")
                 0
             }
+            Command.AndroidWorld.REPLAY -> {
+                BenchmarkReplay(session.device, session.hooks, environment.clock, session.console::line, environment::stamp).replay(
+                    environment.root.resolve(requireNotNull(command.trial)), requireNotNull(command.task), requireNotNull(command.step),
+                    command.kind ?: BenchmarkReplay.STEP, command.samples ?: 1,
+                )
+                0
+            }
             else -> throw IllegalStateException("Arguments takes only the actions of AndroidWorld.ACTIONS")
         }
     }
@@ -119,7 +127,7 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
         return BenchmarkTask(
             session.device, session.hooks.inSession(id), environment.clock, BenchmarkAvdGuard(session.adb, session.hooks),
             BenchmarkServices(session.device, session.hooks, environment.clock), { bound -> attest(session, id, bound) },
-            environment.root.resolve(BenchmarkServices.LOCK), folder.resolve(TRANSCRIPTS), session.console::line, session.console::line,
+            environment.root.resolve(BenchmarkServices.LOCK), folder.resolve(TRANSCRIPTS), folder.resolve(REQUESTS), session.console::line, session.console::line,
         ).run(goal, attempt, manifest.limits.forReplies(budget), manifest.limits.minutes, manifest.model)
     }
 
@@ -144,6 +152,9 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
 
         /** The folder of a trial's transcripts. */
         const val TRANSCRIPTS = "transcripts"
+
+        /** The folder of a trial's request records, one file for each attempt ([BenchmarkReplay] reads them). */
+        const val REQUESTS = "requests"
 
         /** The trial's action records, one line for each boot of kestrel-aw, which summary.py holds against the quiet times (R3-2). */
         const val ACTIONS_FILE = "actions.txt"

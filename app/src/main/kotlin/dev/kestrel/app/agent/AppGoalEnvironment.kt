@@ -16,6 +16,7 @@ import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.NoEyes
 import dev.kestrel.agent.port.NoRecentContacts
 import dev.kestrel.agent.port.NoScreenshotConsent
+import dev.kestrel.agent.port.RequestRecorder
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.commands.AndroidDialer
@@ -150,6 +151,7 @@ internal class AppGoalEnvironment(
         val testModeLifted = overrides.testMode == TestModeOverride.OFF && bench?.liftsTestMode(start.options, space.context) == true
         val limits = bench?.limits(start.options)
         val gate = bench?.actions(start.options, space.context)
+        val requests = bench?.requests(start.options, space.context) ?: RequestRecorder.NONE
         val taskId = newId(start.command)
         val log = LogTaskLog(taskId, appendLog, report)
         backstop.forget()
@@ -193,6 +195,7 @@ internal class AppGoalEnvironment(
                 WatchedGoal(start.goal, watcher),
                 start.history,
                 guidance,
+                requests,
             )
             RoundSetup.Ready(
                 ports, agentSettings, taskId, names, touches, asksAfterReport = !debuggable, context = space.context, pin = pin,

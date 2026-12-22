@@ -3,6 +3,7 @@ package dev.kestrel.app.debug
 import android.os.SystemClock
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.guidance.CustomizationContext
+import dev.kestrel.agent.port.RequestRecorder
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.agent.ActionGate
@@ -11,6 +12,7 @@ import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.debug.TestHooks.HookError
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -22,7 +24,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * for a command that consumed its attestation, takes the command's own limits, is refused once its attempt is fenced, and
  * each of its screen actions is checked against the fence right before it is dispatched, and recorded.
  */
-internal class BenchmarkSessions(private val graph: AppGraph, private val attestations: BenchmarkAttestation, private val uptime: () -> Long) : BenchmarkRounds {
+internal class BenchmarkSessions(
+    private val graph: AppGraph,
+    private val attestations: BenchmarkAttestation,
+    private val uptime: () -> Long,
+    private val files: File,
+) : BenchmarkRounds {
     private val lock = Mutex()
 
     // The actions of each attempt that passed the gate and have not ended yet.
@@ -82,6 +89,12 @@ internal class BenchmarkSessions(private val graph: AppGraph, private val attest
         }
     }
 
+    override fun requests(options: Map<String, String>, context: CustomizationContext): RequestRecorder? {
+        if (context !is CustomizationContext.Evaluation) return null
+        val attempt = options[ATTEMPT] ?: return null
+        return BenchmarkRequests.FileRecorder(requestsFile(files, attempt))
+    }
+
     private suspend fun read(session: String): BenchmarkRecord = settings(session).get(BenchmarkRecord.KEY)
 
     private suspend fun settings(session: String) = EvaluationSessions.of(graph).settings(session) ?: throw HookError("the session $session is not open")
@@ -97,9 +110,9 @@ internal class BenchmarkSessions(private val graph: AppGraph, private val attest
         @Volatile
         private var installed: BenchmarkSessions? = null
 
-        /** Installs the benchmark rounds into [graph]'s rounds once, and returns them. */
+        /** Installs the benchmark rounds into [graph]'s rounds once, with Kestrel's [files] folder, and returns them. */
         @Synchronized
-        fun install(graph: AppGraph): BenchmarkSessions = installed ?: BenchmarkSessions(graph, BenchmarkAttestation.current, SystemClock::elapsedRealtime).also {
+        fun install(graph: AppGraph, files: File): BenchmarkSessions = installed ?: BenchmarkSessions(graph, BenchmarkAttestation.current, SystemClock::elapsedRealtime, files).also {
             graph.goalEnvironment.benchmark = it
             installed = it
         }
@@ -116,6 +129,12 @@ internal class BenchmarkSessions(private val graph: AppGraph, private val attest
             val credits = ConversationHookAnswers.creditLimit(pairs.getValue("credits")) ?: return null
             return GoalLimits(replies, minutes, credits)
         }
+
+        /** The record of [attempt]'s requests in Kestrel's [files] folder ([BenchmarkRequests]), which :tools:eval pulls and removes. */
+        fun requestsFile(files: File, attempt: String): File = File(files, "$REQUESTS/$attempt.jsonl")
+
+        /** The folder of the requests' records under Kestrel's files folder. */
+        const val REQUESTS = "benchmark-requests"
 
         /** The most replies that a benchmark command's limits may give, the most that a round allows by default. */
         const val MAX_REPLIES = 500

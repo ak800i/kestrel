@@ -85,6 +85,13 @@ class Hooks(
     fun benchmarkTranscript(tag: String, into: String): HookAnswer =
         read("benchmark-transcript", sessionOrFail(), Extra.Text("tag", tag), Extra.Text("into", into))
 
+    /** benchmark-replay (plan 9B's fast loop): starts the replay of Kestrel's `files/benchmark-replays/<record>.jsonl` with [samples] replies. */
+    fun benchmarkReplay(record: String, samples: Int): HookAnswer =
+        act("benchmark-replay", Extra.Text("record", record), Extra.Number("samples", samples))
+
+    /** benchmark-replay's poll: `replay=running`, or `replay=done result=<path>`. */
+    fun benchmarkReplayState(record: String): HookAnswer = read("benchmark-replay", Extra.Text("record", record), Extra.Flag("poll", true))
+
     /**
      * benchmark-clock (plan 9B, decision 8): with [utc], sets Kestrel's network time on kestrel-aw to the PC's UTC time at
      * the call, `clock=set skewMs=<device minus network time>`; with [clear], unsets it, `clock=device`; it sets the same
