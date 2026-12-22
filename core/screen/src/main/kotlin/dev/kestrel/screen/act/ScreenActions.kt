@@ -252,10 +252,13 @@ class ScreenActions internal constructor(
     }
 
     /**
-     * Puts the slider with [key] at [percent] of its range (design D19 of sub-project 6): with its set-progress action at
-     * `min + percent ÷ 100 × (max − min)`, rounded for a range of whole numbers, or else with its scroll-forward and
-     * scroll-backward steps toward that value, reading the range again after each step, at most [MAX_SLIDER_STEPS] steps,
-     * stopping at the step that comes closest. It then reads the value back, also after Android refused the action, and
+     * Puts the slider with [key] at [percent] of its range (design D19 of sub-project 6): first as a finger does, with a
+     * press on its track at the place of `min + percent ÷ 100 × (max − min)`, rounded for a range of whole numbers, and a
+     * second press corrected for the ends of the track that the first one revealed ([pressSlider]), because some apps take
+     * a slider's value only at the end of a touch, as One UI's Font size does (plan 9C, Task 22); when the presses do not
+     * set it, with its set-progress action at that value, or else with its scroll-forward and scroll-backward steps toward
+     * it, reading the range again after each step, at most [MAX_SLIDER_STEPS] steps, stopping at the step that comes
+     * closest. It then reads the value back, also after Android refused the action, and
      * answers as [SliderMath.readBack] says: [ActionResult.Done] within [SliderMath.TOLERANCE] points or at the whole
      * number nearest to [percent], "The slider stopped at N %." or "The slider didn't move." otherwise, and
      * [ActionResult.GONE] when the slider left the screen. Its actions are Kestrel's own, which the touch watcher's rules
@@ -269,7 +272,13 @@ class ScreenActions internal constructor(
         val node = live.node(key) ?: return NOT_ON_SCREEN
         if (!node.isEnabled) return DISABLED
         val range = node.rangeInfo ?: return SliderMath.NOT_A_SLIDER
-        val target = SliderMath.value(range.min, range.max, percent, range.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT)
+        val integer = range.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT
+        val target = SliderMath.value(range.min, range.max, percent, integer)
+        val element = live.snapshot.element(key) ?: return NOT_ON_SCREEN
+        if (pressSlider(node, element.bounds, live.snapshot.coversAbove(element.windowId), range.min, range.max, target, integer, percent)) {
+            return ActionResult.Done(ActionMethod.ACTION)
+        }
+        if (!node.refresh()) return ActionResult.GONE
         val moved = if (node.offers(SET_PROGRESS)) {
             val arguments = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, target) }
             node.perform(SET_PROGRESS, arguments)
@@ -280,6 +289,38 @@ class ScreenActions internal constructor(
         val gone = !node.refresh()
         val after = if (gone) null else node.rangeInfo?.let { SliderMath.Range(it.min, it.max, it.current, it.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT) }
         return SliderMath.readBack(gone, after, percent, moved)
+    }
+
+    /**
+     * Presses the slider [node] on its track, within [bounds] and where [covers] leave it uncovered, at the place of
+     * [target], and, when it did not reach [target] exactly, once more at the place corrected for the ends of the track that
+     * the first press revealed ([SliderMath.inset]). True when the value read back counts as set to [percent]
+     * ([SliderMath.readBack]); false when a press could not be made or did not set it.
+     */
+    private suspend fun pressSlider(
+        node: AccessibilityNodeInfo,
+        bounds: IntRect,
+        covers: List<IntRect>,
+        min: Float,
+        max: Float,
+        target: Float,
+        integer: Boolean,
+        percent: Int,
+    ): Boolean {
+        if (bounds.isEmpty || !(max > min)) return false
+        val fraction = (target - min) / (max - min)
+        var x = SliderMath.pressX(bounds.left, bounds.width, fraction)
+        repeat(SLIDER_PRESSES) { press ->
+            val y = Uncovered.line(bounds, covers, x, x) ?: return false
+            if (gesture(listOf(ScreenPoint(x, y))) { arrayOf(Gestures.tap(x, y)) } !is ActionResult.Done) return false
+            if (!node.refresh()) return false
+            val now = node.rangeInfo?.current ?: return false
+            if (abs(now - target) <= (max - min) * EXACT) return true
+            val inset = if (press < SLIDER_PRESSES - 1) SliderMath.inset(bounds.left, bounds.width, x, (now - min) / (max - min)) else null
+            if (inset == null) return SliderMath.readBack(false, SliderMath.Range(min, max, now, integer), percent, moved = true) is ActionResult.Done
+            x = SliderMath.pressX(bounds.left, bounds.width, fraction, inset)
+        }
+        return false
     }
 
     /**
@@ -837,6 +878,12 @@ class ScreenActions internal constructor(
         const val SLIDER_STEPS = 20f
         const val MAX_SLIDER_STEPS = 100
         const val SLIDER_STEP_MILLIS = 50L
+
+        // A press, and one corrected for the ends of the track.
+        const val SLIDER_PRESSES = 2
+
+        // A press that put the slider at the value itself, as a fraction of its range.
+        const val EXACT = 0.001f
         const val INPUT_START_MILLIS = 2_000L
 
         // Five reads of a field's text, 50 ms apart.
