@@ -2064,6 +2064,11 @@ function Invoke-LookCloserChecks {
             Assert-CreditsLeft
             Invoke-Device $device 'am start -W -S -n dev.kestrel.testapp/.OcrCanvasActivity' | Out-Null
             Start-Sleep -Seconds 3
+            # A task that starts anywhere else, such as on the home screen when the fixture app is missing, looks for the canvas
+            # and spends credits for nothing (plan 9C, B20): the step stops before the command.
+            if ((Get-ResumedPackage @(Invoke-Device $device 'dumpsys activity activities')) -ne 'dev.kestrel.testapp') {
+                throw (New-SittingStop "The OCR fixture is not in front on $name, so look_closer did not run; install the fixture app with scripts\install.ps1 -Serial $device -TestApp.")
+            }
             $tag = New-CheckTag
             $with = @{ Send = 'heard'; Text = 'Kestrel, press Show details on the test canvas.'; Named = $true; Tag = $tag; Session = $session }
             if ($DryRun) {

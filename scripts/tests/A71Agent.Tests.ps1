@@ -13,6 +13,7 @@ BeforeAll {
     . "$PSScriptRoot\..\lib\AgentChecks.ps1"
     . "$PSScriptRoot\..\lib\RealTouch.ps1"
     . "$PSScriptRoot\..\lib\Corpus.ps1"
+    . "$PSScriptRoot\..\lib\Oracle.ps1"
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../a71-agent.ps1'), [ref]$tokens, [ref]$errors)
@@ -662,7 +663,7 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         $script:creditCeiling = 1
         Add-SittingResults
         Mock Unlock-Device { $true }
-        Mock Invoke-Device {}
+        Mock Invoke-Device { if ($Command -eq 'dumpsys activity activities') { '  topResumedActivity=ActivityRecord{a1 u0 dev.kestrel.testapp/.OcrCanvasActivity t4}' } }
         Mock Invoke-DeviceHook {
             switch ($Command) {
                 'state' { 'contextAnswer=yes testMode=on' }
@@ -680,13 +681,39 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $Command -eq 'voice' -and $With.Live -and $With.Session -eq '1234567890abcdef' }
         (Read-AgentRecord $recordFile).sitting2Credits | Should -Be 1
     }
+    # Plan 9C, B20: without the fixture app, the canvas never came to the front, and a live task on the home screen
+    # looked for it for 17 AI Credits.
+    It 'stops before any command when the OCR fixture is not in front' {
+        $Serial = $A71
+        $Step = @('look-closer')
+        $NewRecord = $true
+        $script:creditCeiling = 10
+        Add-SittingResults
+        Mock Unlock-Device { $true }
+        Mock Invoke-Device { if ($Command -eq 'dumpsys activity activities') { '  topResumedActivity=ActivityRecord{a1 u0 com.sec.android.app.launcher/.activities.LauncherActivity t4}' } }
+        Mock Invoke-DeviceHook {
+            switch ($Command) {
+                'state' { 'contextAnswer=yes testMode=on' }
+                'agent-live' { 'live=on' }
+                'agent-approvals' { 'approvals=0' }
+                'customization-eval' { 'session=1234567890abcdef fixture=none approved=0' }
+            }
+        }
+        Mock Start-Listening {}
+        Mock Register-Restore { [pscustomobject]@{ What = $What } }
+        Mock Complete-Restore {}
+        Mock Wait-LiveTask {}
+        { Invoke-LookCloserStep } | Should -Throw '*OCR fixture is not in front*'
+        Should -Invoke Invoke-DeviceHook -Times 0 -Exactly -ParameterFilter { $Command -eq 'voice' }
+        Should -Invoke Wait-LiveTask -Times 0 -Exactly
+    }
 
     It 'runs the dry look-closer with its script in the sitting''s evaluation session, and refuses an end without its context (plan 9C)' {
         $Serial = $A71
         $DryRun = $true
         $script:credits = 0.0
         Mock Unlock-Device { $true }
-        Mock Invoke-Device {}
+        Mock Invoke-Device { if ($Command -eq 'dumpsys activity activities') { '  topResumedActivity=ActivityRecord{a1 u0 dev.kestrel.testapp/.OcrCanvasActivity t4}' } }
         Mock Invoke-DeviceHook { 'approvals=0' } -ParameterFilter { $Command -eq 'agent-approvals' }
         Mock Invoke-DeviceHook { 'sent heard' } -ParameterFilter { $Command -eq 'voice' }
         Mock Invoke-DeviceHook { 'script=none' } -ParameterFilter { $Command -eq 'agent-script' }
@@ -716,7 +743,7 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         $Serial = $A71
         $script:credits = 150.0
         Mock Unlock-Device { $true }
-        Mock Invoke-Device { }
+        Mock Invoke-Device { if ($Command -eq 'dumpsys activity activities') { '  topResumedActivity=ActivityRecord{a1 u0 dev.kestrel.testapp/.OcrCanvasActivity t4}' } }
         Mock Invoke-DeviceHook { 'approvals=0' }
         Mock Register-Restore { [pscustomobject]@{ What = $What } }
         Mock Complete-Restore { }
@@ -778,7 +805,7 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         $Step = @()
         Add-SittingResults
         Mock Unlock-Device { $true }
-        Mock Invoke-Device { }
+        Mock Invoke-Device { if ($Command -eq 'dumpsys activity activities') { '  topResumedActivity=ActivityRecord{a1 u0 dev.kestrel.testapp/.OcrCanvasActivity t4}' } }
         Mock Start-Listening {}
         Mock Invoke-DeviceHook { 'approvals=0 contextAnswer=yes testMode=on live=on session=1234567890abcdef fixture=none approved=0' }
         Mock Register-Restore { [pscustomobject]@{ What = $What } }
@@ -800,7 +827,7 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         $Step = @()
         Add-SittingResults
         Mock Unlock-Device { $true }
-        Mock Invoke-Device { }
+        Mock Invoke-Device { if ($Command -eq 'dumpsys activity activities') { '  topResumedActivity=ActivityRecord{a1 u0 dev.kestrel.testapp/.OcrCanvasActivity t4}' } }
         Mock Start-Listening {}
         Mock Invoke-DeviceHook { 'approvals=0 contextAnswer=yes testMode=on live=on session=1234567890abcdef fixture=none approved=0' }
         Mock Register-Restore { [pscustomobject]@{ What = $What } }
