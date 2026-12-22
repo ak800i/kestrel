@@ -66,13 +66,19 @@ Describe 'gradle.ps1' {
         } finally { Remove-Item -LiteralPath $busy }
     }
 
-    It 'stops Gradle without taking another build job''s lock' {
+    # Plan 9C, 2026-12-22: one job's --stop, which took no lock, ended the Gradle daemon of another job's build in the
+    # middle. A stop waits for the build jobs' lock as a build does.
+    It 'stops Gradle only once no other job keeps the lock, and never stops another job''s build' {
         $busy = Join-Path $root '.superpowers\sdd\gradle.lock'
         New-Item -ItemType File -Path $busy -Force -Value 'another, since yesterday' | Out-Null
         try {
-            (Invoke-Gradle -Arguments @('--stop')).Code | Should -Be 0
+            (Invoke-Gradle -Arguments @('--stop')).Output | Should -Match 'timed out.*another'
+            $arguments | Should -Not -Exist
             Get-Content -LiteralPath $busy | Should -Be 'another, since yesterday'
         } finally { Remove-Item -LiteralPath $busy }
+
+        (Invoke-Gradle -Arguments @('--stop')).Code | Should -Be 0
+        (Get-Content -LiteralPath $arguments) | Should -BeExactly '--console=plain --stop'
     }
 
     It 'refuses a build beside two emulators when this computer has no room for it, and does not start Gradle' {
