@@ -25,6 +25,12 @@ Describe 'The A71 prompts that reach the run log' {
         }
 
         function Find-UnsafeItemText($Tree, [string]$File) {
+            if ($File -eq 'a71-agent.ps1') {
+                $model = $Tree.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'CompareModel' }
+                if ('ValidatePattern' -notin $model.Attributes.TypeName.FullName) {
+                    "$File needs a validated CompareModel parameter"
+                }
+            }
             $nodes = $Tree.FindAll({
                 param($Node)
                 $Node -is [AssignmentStatementAst] -or ($Node -is [FunctionDefinitionAst] -and $Node.Name -eq 'Get-RealTouchPreview') -or
@@ -56,7 +62,8 @@ Describe 'The A71 prompts that reach the run log' {
                         'a71-agent.ps1/Invoke-FingerCheck/$preview' { $node.Right.Extent.Text -eq 'Get-RealTouchPreview -Target $target -Seconds $seconds -Device ''the A71''' }
                         'a71-agent.ps1/Invoke-OwnerStep2/$prompt' { Test-ItemAssignment $node.Right '$name' }
                         'a71-agent.ps1/Invoke-OwnerStep2/$name' { $node.Right.Extent.Text -eq 'Get-DeviceName $device' }
-                        'a71-agent.ps1//$compareRefused' { Test-ItemAssignment $node.Right @() }
+                        'a71-agent.ps1//$CompareModel' { $false }
+                        'a71-agent.ps1//$compareRefused' { Test-ItemAssignment $node.Right '$CompareModel' }
                         'lib/Session.ps1/Request-OwnerItemAnswer/$mode' { Test-ItemAssignment $node.Right @() }
                         'lib/Session.ps1/Request-OwnerItemAnswer/$Prompt' { $false }
                         default { $true }

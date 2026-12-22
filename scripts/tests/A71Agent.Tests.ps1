@@ -59,6 +59,15 @@ Describe 'The helpers of the sittings of sub-project 5' {
         @($functions).Count | Should -Be $helpers.Count
     }
 
+    It 'accepts a comparison model ID but refuses free text before the sitting starts' {
+        $bind = [scriptblock]::Create($tree.ParamBlock.Extent.Text + "`n" + '$CompareModel')
+        & $bind -CompareModel 'gpt-6-astra' | Should -BeExactly 'gpt-6-astra'
+        & $bind -CompareModel 'gemini-3.8-flash' | Should -BeExactly 'gemini-3.8-flash'
+        foreach ($invalid in 'model with spaces', 'test@fixture', "test`n", 'UPPERCASE', ('a' * 65)) {
+            { & $bind -CompareModel $invalid } | Should -Throw '*CompareModel*'
+        }
+    }
+
     It 'takes the steps also as one text separated by commas, and refuses an unknown one' {
         $names = @('prepare', 'owner', 'speech', 'end')
 
