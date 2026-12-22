@@ -28,7 +28,7 @@ BeforeAll {
         'Enable-WifiSharing', 'Register-WifiSharingRestore', 'Invoke-TaskRuns', 'Invoke-EvalTool', 'Invoke-Eval', 'Wait-LiveTask', 'Get-SittingResultFiles', 'Add-SittingResults',
         'Get-VoiceState', 'Register-ListeningRestore', 'Test-GmailAccount', 'Test-StepCalls', 'Get-StandInText',
         'Get-SpentCredits', 'Assert-CreditsLeft', 'Invoke-LookCloserStep', 'Get-A71', 'Invoke-SittingSteps', 'Invoke-EndStep2', 'Invoke-Restore',
-        'Get-UnknownCreditCount', 'Test-SittingCreditsUnknown', 'Get-UnknownRunCount', 'Get-AssumedUnknownCount', 'Add-AssumedCreditsResult')
+        'Get-UnknownCreditCount', 'Test-SittingCreditsUnknown', 'Get-UnknownRunCount', 'Get-AssumedUnknownCount', 'Add-AssumedCreditsResult', 'Get-SittingDevices')
     # The injection step, which runs the fixtures that :tools:eval's catalogue names (fix-7g-coldboot-sync).
     $helpers += @('Invoke-EvalList', 'Get-EvalTaskNames', 'Invoke-InjectionStep')
     # The owner's decisions for the sittings (fix-5c-owner), and the helpers that their steps call, which the tests mock.
@@ -463,6 +463,8 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         $EmulatorSerial = 'emulator-5554'
         $A71 = 'R58N66RVD7Z'
         $DryRun = $false
+        $PhoneOnly = $false
+        $devices = @($EmulatorSerial, $A71)
         $Step = @()
         $config = [pscustomobject]@{ gmailAddress = 'pera.test@example.com' }
         $owner = $TestDrive
@@ -707,6 +709,47 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         { Invoke-LookCloserStep } | Should -Throw '*OCR fixture is not in front*'
         Should -Invoke Invoke-DeviceHook -Times 0 -Exactly -ParameterFilter { $Command -eq 'voice' }
         Should -Invoke Wait-LiveTask -Times 0 -Exactly
+    }
+
+    # Plan 9C, B20: kestrel-api37 may be another job's while the A71's look_closer needs a run of its own.
+    It 'runs look-closer on the A71 alone with -PhoneOnly, and refuses -PhoneOnly for any other step' {
+        $Serial = $A71
+        $Sitting = '2'
+        $PhoneOnly = $true
+        $Step = @('look-closer')
+        $devices = @(Get-SittingDevices)
+        $devices | Should -Be @($A71)
+        $NewRecord = $true
+        $script:creditCeiling = 10
+        Add-SittingResults
+        Mock Unlock-Device { $true }
+        Mock Invoke-Device { if ($Command -eq 'dumpsys activity activities') { '  topResumedActivity=ActivityRecord{a1 u0 dev.kestrel.testapp/.OcrCanvasActivity t4}' } }
+        Mock Invoke-DeviceHook {
+            switch ($Command) {
+                'state' { 'contextAnswer=yes testMode=on' }
+                'agent-live' { 'live=on' }
+                'agent-approvals' { 'approvals=0' }
+                'customization-eval' { 'session=1234567890abcdef fixture=none approved=0 clockPolicy=installed active=none closed=yes' }
+            }
+        }
+        Mock Start-Listening {}
+        Mock Register-Restore { [pscustomobject]@{ What = $What } }
+        Mock Complete-Restore {}
+        Mock Get-ScreenCount { 1 }
+        Mock Wait-LiveTask { [pscustomobject]@{ Result = @{ context = 'evaluation'; credits = '0.10'; end = 'FINISHED' }; Asked = 1; Other = 0; Stopped = $null } }
+
+        Invoke-LookCloserStep
+
+        Should -Invoke Invoke-DeviceHook -Times 2 -Exactly -ParameterFilter { $Command -eq 'voice' -and $Device -eq $A71 }
+        Should -Invoke Invoke-Device -Times 0 -Exactly -ParameterFilter { $Device -eq $EmulatorSerial }
+        Should -Invoke Invoke-DeviceHook -Times 0 -Exactly -ParameterFilter { $Device -eq $EmulatorSerial }
+        foreach ($other in @('prepare', 'look-closer'), @('a71-runs'), @()) {
+            $Step = $other
+            { Get-SittingDevices } | Should -Throw '*-PhoneOnly*'
+        }
+        $Step = @('look-closer')
+        $Sitting = '1'
+        { Get-SittingDevices } | Should -Throw '*-PhoneOnly*'
     }
 
     It 'runs the dry look-closer with its script in the sitting''s evaluation session, and refuses an end without its context (plan 9C)' {

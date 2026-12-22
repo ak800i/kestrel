@@ -28,6 +28,7 @@
 # for that job), or because kestrel-api37 is not set up for a run or its setup could not be read (its exit code 6, with
 # the advice to follow scripts\eval.ps1's warning and set it up). A partial sitting 2 starts its own credit record
 # with -NewRecord -CreditCeiling <n>. A later call without -NewRecord keeps that ceiling and the earlier costs.
+# -PhoneOnly with -Step look-closer runs that step on the A71 alone, without kestrel-api37 and its lock.
 # The script checks for calls around each step without ending a call.
 # The A71's test PIN is typed only by Unlock-TestPhone (scripts\lib\Session.ps1), which alone reads the key "pin" of
 # corpus\owner\a71-config.json; this script reads the file only through Read-A71Config, which leaves the key out. The
@@ -68,6 +69,8 @@ param(
     # A call of sitting 2 with -Step after a stop at a run whose AI Credits are unknown: each such run of the earlier calls
     # counts as this many AI Credits, which the owner approves, and the ceiling of 150 applies to the sum.
     [Parameter(Position = 5)][ValidateScript({ $_ -gt 0 })][double]$AssumeUnknownCredits = 0,
+    # Sitting 2's look-closer on the A71 alone, without kestrel-api37 or its lock (plan 9C, B20); only with -Step look-closer.
+    [switch]$PhoneOnly,
     [Nullable[int]]$WatchIntervalMinutes,
     [switch]$ProofInterval
 )
@@ -84,6 +87,13 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\RealTouch.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it.
 function Get-SittingDevices {
+    if ($PhoneOnly) {
+        $chosen = @($Step | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($DryRun -or $Sitting -ne '2' -or -not $chosen -or @($chosen | Where-Object { $_ -ne 'look-closer' }).Count) {
+            throw '-PhoneOnly runs only sitting 2''s -Step look-closer, live, on the A71.'
+        }
+        return $Serial
+    }
     if ($DryRun) { return $EmulatorSerial }
     $Serial
     if ($Sitting -ne '1' -or -not $Items -or -not $Step -or @(($Step -split ',') | Where-Object { $_.Trim() -notin 'prepare','owner' }).Count) {
@@ -2044,7 +2054,7 @@ function Invoke-LookCloserStep {
 
 function Invoke-LookCloserChecks {
     Assert-CreditsLeft
-    foreach ($device in @($EmulatorSerial, (Get-A71)) | Select-Object -Unique) {
+    foreach ($device in @($EmulatorSerial, (Get-A71)) | Where-Object { $_ -in $devices } | Select-Object -Unique) {
         $name = Get-DeviceName $device
         if (-not (Unlock-Device $device)) { throw "$name is locked, and the sitting could not unlock it" }
         Invoke-Device $device 'am start -n dev.kestrel/.app.MainActivity' | Out-Null
@@ -2306,7 +2316,7 @@ try {
         # (design D28): AGENT_LIVE_SESSION goes back to off, which each sitting set first.
         try {
             if ($Sitting -eq '2' -and -not $DryRun) {
-                foreach ($device in @($EmulatorSerial, $Serial) | Select-Object -Unique) {
+                foreach ($device in @($EmulatorSerial, $Serial) | Where-Object { $_ -in $devices } | Select-Object -Unique) {
                     try { Close-LiveSession $device } catch { Write-Warning "Could not close the live session on $device. Run: scripts\hook.ps1 -Serial $device agent-live -On false" }
                 }
             }
