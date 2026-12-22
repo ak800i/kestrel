@@ -59,7 +59,7 @@ function Invoke-RealTouch {
         [Parameter(Mandatory)][scriptblock]$Ready,
         [Parameter(Mandatory)][scriptblock]$Watch,
         [scriptblock]$Touch,
-        [scriptblock]$Mirror = { param($Line) Write-Host $Line },
+        [scriptblock]$Mirror = { param($Line) Write-OwnerItemLine "touch: $Line" },
         [double]$ReadySeconds = 15
     )
     if ($Seconds -lt (Get-RealTouchMinimum)) { throw "A real touch gets at least $(Get-RealTouchMinimum) seconds, not $Seconds." }
@@ -70,6 +70,10 @@ function Invoke-RealTouch {
     }
     $armed = Send-TouchPrompt $Device ([ordered]@{ do = 'arm'; target = $Target; seconds = $Seconds })
     if ($armed.Pairs['phase'] -ne 'armed') { throw 'The real-touch screen did not show TOUCH NOW.' }
+    $instructions = @('TOUCH NOW;Touch the middle of the screen once.', 'TOUCH NOW;Tap the button TAP HERE once.')
+    if (!$instructions.Contains("$($armed.Big);$($armed.Small)")) {
+        throw 'Unexpected real-touch words at the start of the window.'
+    }
     Invoke-Beep -OwnerItem -Reason 'touch now'
     & $Mirror "The phone now shows $($armed.Big) and counts down from ${Seconds}: $($armed.Small)"
     if ($Touch) { & $Touch }
@@ -83,6 +87,11 @@ function Invoke-RealTouch {
     $touches = [int]$state['touches']
     $outcome = if ($touches -le 0) { 'no-touch' } elseif ($ended -and $ended.Acted) { 'acted' } else { 'not-acted' }
     $shown = Send-TouchPrompt $Device ([ordered]@{ do = 'finish'; outcome = $outcome })
+    $results = @('TOUCH REGISTERED;Touch registered. Kestrel stopped its task.',
+        'TOUCH REGISTERED;Touch registered, but Kestrel did not stop its task.', 'NO TOUCH;No touch was detected.')
+    if (!$results.Contains("$($shown.Big);$($shown.Small)")) {
+        throw 'Unexpected real-touch words at the end of the window.'
+    }
     & $Mirror "The phone now shows $($shown.Big): $($shown.Small)"
     [pscustomobject]@{
         Outcome = $outcome

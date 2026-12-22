@@ -784,12 +784,8 @@ Describe 'An item of the owner''s' {
         Mock Invoke-Beep { }
     }
 
-    It 'shows its prompt, also the echo of a dry run or an unattended run, on the console only' {
-        Request-OwnerItemAnswer -Prompt 'Set Home to Privet Drive 4' -DryRunAnswer 'go' -DryRun | Should -BeExactly 'go'
-        Request-OwnerItemAnswer -Prompt 'Set Home to Privet Drive 4' -DryRunAnswer 'go' -Unattended | Should -BeExactly 'skip'
-
-        Should -Invoke Write-OwnerConsole -Times 1 -Exactly -ParameterFilter { $Text -eq '[dry run] Set Home to Privet Drive 4' }
-        Should -Invoke Write-OwnerConsole -Times 1 -Exactly -ParameterFilter { $Text -eq '[unattended] Set Home to Privet Drive 4' }
+    It 'rejects an arbitrary dry answer before it can reach the log' {
+        { Request-OwnerItemAnswer -Prompt 'Test item' -DryRunAnswer 'private fixture' -DryRun } | Should -Throw
         Should -Invoke Write-Host -Times 0 -Exactly
     }
 
@@ -801,6 +797,6 @@ Describe 'An item of the owner''s' {
             Request-OwnerItemAnswer -Prompt 'Unlock the A71' -DryRunAnswer 'skip' | Should -BeExactly $expected
         }
         Should -Invoke Invoke-Beep -Times 5 -Exactly
-        Should -Invoke Read-OwnerAnswer -Times 5 -Exactly -ParameterFilter { $Prompt -eq 'Unlock the A71' }
+        Should -Invoke Read-OwnerAnswer -Times 5 -Exactly -ParameterFilter { $Prompt -eq 'Your answer' }
     }
 }

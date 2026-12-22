@@ -34,24 +34,31 @@ function Read-YesNoAnswer([string]$Prompt, [scriptblock]$Read = { param($Text) R
     Read-Choice -Prompt $Prompt -Choices @{ y = 'y'; yes = 'y'; n = 'n'; no = 'n' } -Again 'Type y or yes, or n or no, and press Enter' -Read $Read
 }
 
-# One item of the owner's in an A71 session or sitting (their Request-OwnerItem): $Prompt says
-# what he does and what the screens show. Returns 'go' for Enter, 'skip' for s or skip, and 'quit' for q, which each
-# script turns into its own stop. A dry run answers $DryRunAnswer and an unattended run 'skip', without asking. The
-# prompt, also its echo in a dry run or an unattended run, goes to the console only (Write-OwnerConsole), never to the run
-# log, because it can hold a value of the owner's (docs\testing.md, the watchdog of long runs).
-function Request-OwnerItemAnswer([string]$Prompt, [string]$DryRunAnswer, [switch]$DryRun, [switch]$Unattended) {
-    if ($DryRun) {
-        Write-OwnerConsole "[dry run] $Prompt"
-        return $DryRunAnswer
+# The watchdog echoes the child's output from the log. Only reviewed A71 instructions and fixed answers go here.
+function Write-OwnerItemLine([string]$Text) {
+    Write-Host "$(Format-WatchTime ([DateTime]::UtcNow)) owner $Text"
+}
+
+function Request-OwnerItemAnswer(
+    [string]$Prompt, [ValidateSet('go', 'skip', 'quit')][string]$DryRunAnswer = 'go', [switch]$DryRun, [switch]$Unattended
+) {
+    $mode = if ($DryRun) { '[dry run] ' } elseif ($Unattended) { '[unattended] ' } else { '' }
+    Write-OwnerItemLine "prompt: $mode$Prompt"
+    $choice = 'no answer'
+    try {
+        if ($DryRun) { $choice = $DryRunAnswer.ToLowerInvariant() }
+        elseif ($Unattended) { $choice = 'skip' }
+        else {
+            Invoke-Beep -OwnerItem -Reason 'owner prompt'
+            $answer = Read-OwnerAnswer 'Your answer'
+            if ($null -eq $answer) { throw "The owner's console gave no answer." }
+            $typed = $answer.Trim().ToLowerInvariant()
+            $choice = if ($typed -eq 'q') { 'quit' } elseif ($typed -in 's', 'skip') { 'skip' } else { 'go' }
+        }
+        $choice
+    } finally {
+        Write-OwnerItemLine "answer: $choice"
     }
-    if ($Unattended) {
-        Write-OwnerConsole "[unattended] $Prompt"
-        return 'skip'
-    }
-    Invoke-Beep -OwnerItem -Reason 'owner prompt'
-    $answer = "$(Read-OwnerAnswer $Prompt)".Trim().ToLowerInvariant()
-    if ($answer -eq 'q') { return 'quit' }
-    if ($answer -in 's', 'skip') { 'skip' } else { 'go' }
 }
 
 function Test-InteractiveConsole {

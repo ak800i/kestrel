@@ -49,6 +49,16 @@ Describe 'The real-touch helper' {
         { Send-TouchPrompt 'R58N66RVD7Z' @{ do = 'arm'; target = 'screen'; seconds = 25 } } | Should -Throw '*did not take*'
     }
 
+    It 'timestamps both fixture cues in the run output and refuses unfamiliar phone text' {
+        $lines = @(Invoke-RealTouch -Device fixture -Target screen -Ready { $true } -Watch { @{ Acted = $false } } 6>&1)
+        "$($lines[0])" | Should -Match '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d owner touch: The phone now shows TOUCH NOW and counts down from 25: Touch the middle'
+        "$($lines[1])" | Should -Match '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d owner touch: The phone now shows NO TOUCH: No touch was detected\.'
+
+        Mock Invoke-SettingsCommand { New-PromptAnswer 'phase=armed' 'TOUCH NOW' 'private fixture' }
+        { Invoke-RealTouch -Device fixture -Target screen -Ready { $true } -Watch { @{ Acted = $false } } -Mirror $mirror } | Should -Throw '*unexpected real-touch words*'
+        $script:shown.Count | Should -Be 0
+    }
+
     It 'sounds the owner''s cue, with its reason, when the phone shows TOUCH NOW' {
         Invoke-RealTouch -Device 'R58N66RVD7Z' -Target screen -Seconds 25 -Ready { $true } -Watch { [pscustomobject]@{ Acted = $true; Detail = 'end=INTERRUPTED' } } -Mirror $mirror | Out-Null
 

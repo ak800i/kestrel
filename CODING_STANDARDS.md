@@ -37,7 +37,7 @@ No prompt, reply, screen text, transcript, word that Kestrel heard, contact, mes
 
 - A test that reads the owner's real data asserts counts, hashes or fixed words only. JUnit's message for two lists or texts that differ prints every value, so such a test compares counts or hashes, never the values.
 - Fixtures and test texts are made up.
-- A script shows a prompt or any text that can hold an owner's value on the console only, with `Write-OwnerConsole` or `Read-OwnerAnswer` ([the watchdog](docs/testing.md#the-watchdog-of-long-runs)).
+- A script shows any text that can hold an owner's value on the console only, with `Write-OwnerConsole` or `Read-OwnerAnswer`. Only the reviewed A71 instructions and fixed answers may go into the run log ([the watchdog](docs/testing.md#the-watchdog-of-long-runs)).
 - A hook answers with counts, kinds and fixed words, never with screen text.
 - Text is redacted before it is cut, logged or sent to the model.
 
@@ -73,7 +73,7 @@ These rules have a check, so the review only confirms that the check ran and pas
 - PowerShell style and the scripts' tests: `scripts\test-scripts.ps1` (PSScriptAnalyzer and Pester).
 - The privacy audit and the hooks' absence from release builds: `kestrelAudit` and `kestrelCheckDebugClassesRelease`.
 - Every long device script starts under the watchdog: `scripts\tests\Watchdog.Tests.ps1`.
-- No prompt written past the console: `Find-PromptWrite` in `scripts\tests\Watchdog.Tests.ps1`.
+- Private prompts stay on the console: `Find-PromptWrite` in `scripts\tests\Watchdog.Tests.ps1`. The A71 instructions are checked by `scripts\tests\OwnerPrompts.Tests.ps1`.
 - Owner-only device tests carry `OwnerOnly`: `scripts\tests\OwnerOnly.Tests.ps1`.
 - Every script that accepts a clean AVD guards it: `scripts\tests\TestAvds.Tests.ps1`.
 - Device tests take `UiAutomation` from `DeviceAutomation`: `DeviceTestSourcesTest`.

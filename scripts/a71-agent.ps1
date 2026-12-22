@@ -337,7 +337,7 @@ $gmailChecked = $false
 # record (Q5); a call without -Step starts a new sitting 2 and sets them to 0 (Add-SittingResults).
 $savedCredits = (Read-AgentRecord $recordFile).sitting2Credits
 if ($Sitting -eq '2' -and $null -ne $savedCredits) { $credits = [double]$savedCredits }
-$compareRefused = "The owner's Copilot account does not list the model $CompareModel, so the comparison does not run; give -CompareModel one of the models that Kestrel's page ""Providers and profiles"" shows for the Copilot profile."
+$compareRefused = 'Copilot does not list the requested model, so the comparison does not run. Give -CompareModel one of the models that Kestrel''s page "Providers and profiles" shows for the Copilot profile.'
 # Whether a dry run registered the restore of kestrel-api37's touch rule and branch (Register-TouchSourceRestore).
 $touchSourceSaved = $false
 # The sitting's evaluation session on each device, by its serial (Open-AgentEvaluation).
@@ -1887,7 +1887,7 @@ function Invoke-OwnerStep2 {
             for ($try = 1; $try -le 3 -and $kind -ne 'copilot'; $try++) {
                 if ((Request-OwnerItem $prompt) -eq 'skip') { break }
                 $kind = (ConvertFrom-HookPairs (Invoke-DeviceHook $device provider-standin))['profile']
-                $prompt = "The default profile of $name is $kind, not a Copilot profile. Finish the sign-in on Kestrel's page, turn on ""Make default"" and save, then press Enter (s skips)."
+                $prompt = "The default profile of $name is not a Copilot profile. Finish the sign-in on Kestrel's page, turn on ""Make default"" and save, then press Enter (s skips)."
             }
             $kind
         }
@@ -2286,7 +2286,7 @@ try {
     }
     if (-not $phoneOnly -and -not (Test-OwnerAvdDevice -Serial $EmulatorSerial)) { throw "$EmulatorSerial is not kestrel-api37." }
     if (-not $DryRun -and -not $KestrelTestDevices[$Serial].A71) { throw "$Serial is not the Galaxy A71." }
-    Add-Result session "sitting $Sitting started$(if ($DryRun) { ' as a dry run on kestrel-api37' })$(if ($Sitting -eq '2') { "; the comparison's model is $CompareModel" })"
+    Add-Result session "sitting $Sitting started$(if ($DryRun) { ' as a dry run on kestrel-api37' })"
     if ($Sitting -eq '2') {
         Add-SittingResults
         Add-AssumedCreditsResult

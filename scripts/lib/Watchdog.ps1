@@ -46,10 +46,9 @@
 # Linux uses a private session and a child subreaper (WatchedRunLinux.py) instead of a Windows job. It observes its
 # parent with a pidfd, gives the same stop request and grace period, and cleans the worker group and its adopted
 # children unless the PowerShell runspace positively released them. Its cleanup report is kept in the watch folder.
-# The watchdog never stops an emulator, never ends a process by its name, and records no screen text, logcat, prompt,
+# The watchdog never stops an emulator, never ends a process by its name, and records no private screen text, logcat, prompt,
 # transcript or other value of the owner's: its evidence holds the run log's last $WatchdogTailLines lines and the answers
-# of its own probes, and the run log never holds a prompt or a value of the owner's, because the scripts show those on
-# the console only (Write-OwnerConsole).
+# of its own probes. A71 item instructions in the log are script text, never the owner's values.
 
 # The environment variable that names the run log in a watched run, and the one that names the controller's alert folder.
 $WatchdogLogVariable = 'KESTREL_WATCH_LOG'
@@ -339,8 +338,8 @@ function Read-OwnerAnswer([string]$Prompt) {
 }
 
 # Shows $Text to the operator on the console only. In a watched run it writes to the console itself (CONOUT$), so that
-# the run log, which keeps the run's output for days, never holds it; outside one it uses Write-Host. Every prompt, and
-# every text that can hold a value of the owner's, goes this way (docs\testing.md, the watchdog of long runs).
+# the run log, which keeps the run's output for days, never holds it; outside one it uses Write-Host. Every text that
+# can hold a value of the owner's goes this way (docs\testing.md, the watchdog of long runs).
 function Write-OwnerConsole([string]$Text, [switch]$NoNewline) {
     if (-not (Test-WatchedRun)) {
         Write-Host -NoNewline:$NoNewline $Text
