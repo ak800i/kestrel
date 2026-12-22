@@ -125,9 +125,20 @@ class SessionClockPolicyTest {
         policy.grantTimer("timer")
         assertNull(policy.dispatch("other", null, timer) { error("stale task") })
         assertNull(policy.dispatch("timer", null, ClockIntents.timer(301, null)) { error("wrong length") })
-        assertNull(policy.dispatch("timer", null, ClockIntents.timer(300, "tea")) { error("wrong label") })
         assertTrue(policy.dispatch("timer", null, timer) { ActionOutcome(true) }?.done == true)
         assertNull(policy.dispatch("timer", null, timer) { error("second timer") })
+    }
+
+    // Plan 9C, Task 22: GPT-6 Luna labels the A71's live timer ("5 minute timer"), as it may anywhere; the grant is for
+    // the five-minute timer, which a label does not change, and still for one only.
+    @Test fun theTimerGrantTakesTheTimerWithItsLabel() = runTest {
+        policy.install()
+        policy.start("timer")
+        policy.grantTimer("timer")
+        val labelled = ClockIntents.timer(300, "5 minute timer")
+        assertNull(policy.dispatch("timer", null, ClockIntents.timer(301, "5 minute timer")) { error("wrong length") })
+        assertTrue(policy.dispatch("timer", null, labelled) { ActionOutcome(true) }?.done == true)
+        assertNull(policy.dispatch("timer", null, labelled) { error("second timer") })
     }
 
     @Test fun unusedGrantsDoNotSurviveTheRun() = runTest {

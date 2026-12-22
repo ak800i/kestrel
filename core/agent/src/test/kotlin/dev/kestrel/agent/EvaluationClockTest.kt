@@ -174,6 +174,20 @@ class EvaluationClockTest {
         assertTrue(h.screen.sent.toString(), h.screen.sent.any { it.action == timer.action })
     }
 
+    // Plan 9C, Task 22: a clock intent that the policy refused said "the app did not open", which sent GPT-6 Luna to open
+    // the clock and try again; the result names the refusal.
+    @Test fun aRefusedClockIntentNamesTheRefusal() = runTest {
+        timerGranted = false
+        val timer = IntentSpec("android.intent.action.SET_TIMER", extras = mapOf("android.intent.extra.alarm.LENGTH" to IntentExtra.Number(300)))
+        val h = Harness(home, listOf(call("set_timer", null, null, null, "seconds" to 300), stop))
+        h.clockPolicy = policy
+        h.screen.resolver = { app }
+        h.screen.installed += app
+        h.data.answer("set_timer", DataResult.Opens(timer, "timer", front = false))
+        h.run("start a five minute timer")
+        assertTrue(h.lastRequestText().contains("This evaluation cannot change the clock."))
+    }
+
     // Plan 9C, Task 16: a read of the clock's list that fails gives the evaluation's policy its trace.
     @Test
     fun aFailedReadOfTheListGivesThePolicyItsTrace() = runTest {

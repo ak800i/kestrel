@@ -1,5 +1,6 @@
 package dev.kestrel.app.debug
 
+import android.provider.AlarmClock
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.AlarmIdentity
 import dev.kestrel.agent.port.ClockControl
@@ -93,7 +94,9 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val state = read() ?: return null
         if (run != state.active) return null
         if (operation == null) {
-            if (state.timer != Timer.READY || intent.copy(packageName = null) != ClockIntents.timer(300, null)) return null
+            // The grant is for the five-minute timer, which a label does not change (plan 9C, Task 22).
+            val unlabelled = intent.copy(packageName = null, extras = intent.extras - AlarmClock.EXTRA_MESSAGE)
+            if (state.timer != Timer.READY || unlabelled != ClockIntents.timer(300, null)) return null
             store.set(KEY, state.copy(timer = Timer.USED))
             return send()
         }

@@ -118,7 +118,11 @@ internal class DataSteps(private val run: TaskRun) {
                         stop = clock.stop
                         shown = clock.front ?: shown
                     }
-                    null -> if (!run.launches.open(launch).done) return Done(call.tool, Outcome.Failed(NOT_OPENED), detail = detail(call))
+                    null -> {
+                        // A refusal, such as the evaluation's clock policy's, names itself (plan 9C, Task 22).
+                        val opened = run.launches.open(launch)
+                        if (!opened.done) return Done(call.tool, Outcome.Failed(opened.reason ?: NOT_OPENED), detail = detail(call))
+                    }
                 }
                 Opened(shown, opens.done)
             }
