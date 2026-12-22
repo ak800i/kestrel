@@ -658,13 +658,15 @@ Test mode lets the agent send only to the owner's own self-chats; Telegram's sha
 
 **Spec:** 16.5, 16.6 (datamarking), 22.9 (the savings); decision 12.
 
+**Amendment, 2026-12-22:** In `screen-timeout` run 1, two invalid checklist calls triggered the expected switch to GPT-6 Astra. Sending the context again and running just three steps on that model cost 15.21 credits. The former ceilings of 20, 15 and 25 credits were too low for this profile. Use 60 credits each for `none` and `assist` in step 4, 45 each in step 5 and 75 in step 6. Start fresh series without changing the profile or counting the stopped series toward the baseline.
+
 **Steps (cold, under `a71.lock`; `Unlocked`, `Silent` and `Listen` as the release checklist defines them; `OwnerPhoneGuard` around every command):**
 1. The egress setup again (B32): Task 5 ran `egress-setup` on the A71 before the owner's sitting; this step checks that PCAPdroid is installed, set up and answering with its API key in `eval\local\`, and runs `egress-setup` again only when it is not (a confirmation that it then needs stops the step and goes to the controller).
 2. A clean committed build: `git status --short` empty, then `scripts\install.ps1 -Serial R58N66RVD7Z` at `HEAD`, whose commit the series record; no baseline is recorded from another build.
 3. B29: the suite's old `email-self` test mails in the owner's Gmail are found by the suite's own marker and removed by the suite's restore, or recorded as none.
-4. `scripts\eval.ps1 suite --device R58N66RVD7Z --live --egress --compare --record-baseline --credit-budget 20` with `none` (B22, B25, B27, B28): judged against plan 6B's A71 part and recorded as the A71's new `none` part, with `alarm` among its tasks; then `--customizations assist --live --egress --compare --record-baseline --credit-budget 20`.
-5. `scripts\eval.ps1 suite --device R58N66RVD7Z --live --egress --multi-turn --record-baseline --credit-budget 15` with `none`, which records the A71's multi-turn part with `meetings-alarms`, `alarm-date` and `list-alarms` among its tasks (B6, B23); then `--customizations assist --live --egress --multi-turn --compare --record-baseline --credit-budget 15`.
-6. Plan 6C's Task 7, Step 7 (B24): the suite and the multi-turn tasks with `--datamarking on`, compared with the parts recorded in steps 4 and 5 (`--credit-budget 25`).
+4. `scripts\eval.ps1 suite --device R58N66RVD7Z --live --egress --compare --record-baseline --credit-budget 60` with `none` (B22, B25, B27, B28): judged against plan 6B's A71 part and recorded as the A71's new `none` part, with `alarm` among its tasks; then `--customizations assist --live --egress --compare --record-baseline --credit-budget 60`.
+5. `scripts\eval.ps1 suite --device R58N66RVD7Z --live --egress --multi-turn --record-baseline --credit-budget 45` with `none`, which records the A71's multi-turn part with `meetings-alarms`, `alarm-date` and `list-alarms` among its tasks (B6, B23); then `--customizations assist --live --egress --multi-turn --compare --record-baseline --credit-budget 45`.
+6. Plan 6C's Task 7, Step 7 (B24): the suite and the multi-turn tasks with `--datamarking on`, compared with the parts recorded in steps 4 and 5 (`--credit-budget 75`).
 7. Plan 8I's savings (B26): `scripts\eval.ps1 savings` over steps 4 and 5.
 
 A fall is triaged by section 16.5's rule, never retried for a pass. The egress lists show only Kestrel's allowed hosts, with 0 failures.
