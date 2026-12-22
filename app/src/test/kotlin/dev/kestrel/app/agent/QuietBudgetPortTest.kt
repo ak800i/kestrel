@@ -38,6 +38,8 @@ class QuietBudgetPortTest {
         override suspend fun hideBadges() = Unit
 
         override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean = true.also { note("front") }
+
+        override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): Boolean = true.also { note("opened") }
     }
 
     @Test

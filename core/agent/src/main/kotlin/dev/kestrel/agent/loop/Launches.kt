@@ -47,8 +47,13 @@ internal class Launches(private val run: TaskRun) {
      */
     suspend fun returnTo(front: String): Boolean {
         if (run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS)) return true
-        (app(front) as? Launch.Go)?.let { open(it.launch) }
-        return run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS)
+        val before = run.fresh()
+        val opened = (app(front) as? Launch.Go)?.let { open(it.launch).done } == true
+        return if (opened) {
+            run.ports.screen.waitForOpened(front, ScreenSteps.FRONT_WAIT_MILLIS, before)
+        } else {
+            run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS)
+        }
     }
 
     private suspend fun launch(judgement: CheckedLaunch.Judgement): Launch = when (judgement) {

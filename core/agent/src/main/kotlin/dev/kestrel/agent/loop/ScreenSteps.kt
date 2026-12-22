@@ -461,7 +461,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         return Done(call.tool, Outcome.Failed("this phone has no such settings page"))
     }
 
-    // Opens what the launch check allowed, then waits up to 5 s until its app is in front (D11; review A M15, A2-N7).
+    // Opens what the launch check allowed, then waits up to 5 s for the screen that it opened (D11; review A M15, A2-N7).
     private suspend fun open(call: AgentCall, launch: CheckedLaunch, detail: String?): Done {
         val link = linkOf(call)
         val linkTarget = launch.target.takeIf { link != null }
@@ -481,7 +481,7 @@ internal class ScreenSteps(private val run: TaskRun) {
                     val outcome = run.launches.open(launch)
                     if (!outcome.done) return Done(call.tool, Outcome.Failed(outcome.reason ?: ACTION_FAILED), after = run.fresh())
                     if (link != null) sentLink = true
-                    run.ports.screen.waitForFront(launch.target, FRONT_WAIT_MILLIS, before = ScreenTree.frontWindow(before)?.packageName)
+                    run.ports.screen.waitForOpened(launch.target, FRONT_WAIT_MILLIS, before)
                     val after = run.fresh()
                     run.safety = SafetyCheck.afterAction(proposal, before, after, run.safety)
                     return Done(call.tool, Changes.outcome(before, after, null, run.settings::closed), detail = detail, after = after)

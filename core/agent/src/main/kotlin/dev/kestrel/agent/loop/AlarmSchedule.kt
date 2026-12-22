@@ -87,7 +87,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
      */
     suspend fun list(launch: CheckedLaunch, front: String?, today: LocalDate): Result {
         if (!knows(launch.target)) return Result.NotSet(Outcome.Failed(NOT_READABLE))
-        val read = if (open(launch, front)) scan(today, above = { true }, below = { true }) else Read.Unread(NO_LIST)
+        val read = if (open(launch)) scan(today, above = { true }, below = { true }) else Read.Unread(NO_LIST)
         // After a pause the screen is the owner's: the next turn observes it, and nothing shows the task's app again.
         val shown = if (read == Read.Paused) null else putBack(front, launch.target)
         return when (read) {
@@ -117,7 +117,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
                     if (run.launches.open(launch).done) Result.Set(line(asked.line(plan, at)), front = null) else Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED))
             }
         }
-        val listed = when (val read = read(asked.time, front, now.toLocalDate())) {
+        val listed = when (val read = read(asked.time, now.toLocalDate())) {
             is Read.Stop -> return Result.NotSet(read.outcome)
             Read.Paused -> return Result.NotSet(Outcome.Failed(unread(PAUSED)))
             is Read.Unread -> return Result.NotSet(Outcome.Failed(unread(read.why))).also { putBack(front, launch.target) }
@@ -133,9 +133,10 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
             putBack(front, launch.target)
             return Result.NotSet(Outcome.Failed(AlarmPlan.passed(call, plan, at.toLocalDate())))
         }
+        val shown = run.fresh()
         if (!run.launches.open(launch).done) return Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED)).also { putBack(front, launch.target) }
         if (!moves && plan is AlarmPlan.Intent) return Result.Set(line(asked.line(plan, at)), front = putBack(front, launch.target))
-        run.ports.screen.waitForFront(launch.target, ScreenSteps.FRONT_WAIT_MILLIS)
+        run.ports.screen.waitForOpened(launch.target, ScreenSteps.FRONT_WAIT_MILLIS, shown)
         // The clock's screen shows the alarm for its next time as the intent fired; the move takes it to its date.
         val existed = listed.cards.filter { !it.repeats && it.time == asked.time }
         val alarm = ClockAlarm(asked.time, call.label, checkNotNull(asked.date), AlarmDay.next(asked.time, at), at.toLocalDate(), existed)
@@ -149,19 +150,20 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String)
     // The clock's alarm list, opened by its own intent through the launch check, as far as it shows the alarms of [time]:
     // Google Clock sorts its alarms by their time of day, so a card before the time and one after it, or the list's ends,
     // enclose every alarm of that time.
-    private suspend fun read(time: LocalTime, front: String?, today: LocalDate): Read {
+    private suspend fun read(time: LocalTime, today: LocalDate): Read {
         val launch = when (val checked = run.launches.intent(run.ports.data.showAlarms())) {
             is Launches.Launch.Stop -> return Read.Stop(checked.outcome)
             is Launches.Launch.Go -> checked.launch
         }
-        if (!knows(launch.target) || !open(launch, front)) return Read.Unread(NO_LIST)
+        if (!knows(launch.target) || !open(launch)) return Read.Unread(NO_LIST)
         return scan(today, above = { cards -> cards.none { it.time < time } }, below = { cards -> cards.none { it.time > time } })
     }
 
-    // Opens the clock's list through [launch] and waits until the clock is in front; false when it did not open.
-    private suspend fun open(launch: CheckedLaunch, front: String?): Boolean {
+    // Opens the clock's list through [launch] and waits for the screen that it opened; false when it did not open.
+    private suspend fun open(launch: CheckedLaunch): Boolean {
+        val shown = run.fresh()
         if (!run.launches.open(launch).done) return false
-        run.ports.screen.waitForFront(launch.target, ScreenSteps.FRONT_WAIT_MILLIS, before = front)
+        run.ports.screen.waitForOpened(launch.target, ScreenSteps.FRONT_WAIT_MILLIS, shown)
         return true
     }
 

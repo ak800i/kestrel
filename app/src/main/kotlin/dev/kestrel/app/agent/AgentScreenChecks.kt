@@ -38,6 +38,16 @@ internal object AgentScreenChecks {
     }
 
     /**
+     * Whether [snapshot] shows the screen that a launch from [before] opened: a window in front that [before] did not have
+     * in front, as [inFront] says for [packageName]. A launch that opens another screen of the app in front shows a new
+     * window, and the window that was in front is no proof that the launch's screen has come.
+     */
+    fun opened(snapshot: ScreenSnapshot, packageName: String?, before: ScreenSnapshot): Boolean {
+        val was = front(before)
+        return front(snapshot)?.id != was?.id && inFront(snapshot, packageName, was?.packageName)
+    }
+
+    /**
      * Where a swipe goes: across the element that [key] names; with the shade open, across its tiles, where a downward
      * stroke opens all of Quick Settings (plan 9B's fix round 2, [SystemUiIds.quickSettingsArea]); or across the app window
      * in front, or the whole [screen].

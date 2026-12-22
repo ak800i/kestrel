@@ -34,6 +34,14 @@ interface ScreenPort {
      * null [packageName], until any app other than [before] is in front. False when the time ran out.
      */
     suspend fun waitForFront(packageName: String?, millis: Long, before: String? = null): Boolean
+
+    /**
+     * Waits up to [millis] for the screen that a launch opened (design D11): a window that was not [before]'s window in
+     * front, of [packageName] (of any app other than [before]'s when it is null), in front with an actionable element. An
+     * app that was in front before the launch is not the launch's screen, even when the launch opens another of its
+     * screens. False when the time ran out.
+     */
+    suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): Boolean
 }
 
 enum class Direction { UP, DOWN, LEFT, RIGHT }

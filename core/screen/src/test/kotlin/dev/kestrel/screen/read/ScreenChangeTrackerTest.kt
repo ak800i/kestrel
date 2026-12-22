@@ -49,6 +49,43 @@ class ScreenChangeTrackerTest {
         assertEquals(1_200, testScheduler.currentTime)
     }
 
+    // Plan 9B, ContactsAddContact: a tap that started another app's activity, whose process started cold, brought its first
+    // event about a second later, and a wait that called the screen quiet 200 ms after the tap reported that nothing changed.
+    @Test
+    fun aWaitAfterAnActionWaitsForTheFirstChangeOfAScreenThatReactsLate() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        delay(1_000)
+        val acted = tracker.now()
+        launch {
+            delay(900)
+            tracker.onScreenChanged(window = 7)
+        }
+
+        assertTrue(tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = acted, reactionMillis = ScreenChangeTracker.SETTLE_MAX_MILLIS))
+        assertEquals(acted + 900 + ScreenChangeTracker.ACTION_QUIET_MILLIS, testScheduler.currentTime)
+    }
+
+    @Test
+    fun aScreenThatReactsAtOnceIsQuietAfterItsQuietTimeAndOneThatNeverReactsAtTheLimit() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        delay(1_000)
+        val budget = QuietBudget()
+        withContext(budget) {
+            val tapped = tracker.now()
+            launch {
+                delay(50)
+                tracker.onScreenChanged()
+            }
+            assertTrue(tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = tapped, reactionMillis = ScreenChangeTracker.SETTLE_MAX_MILLIS))
+            assertEquals(tapped + 50 + ScreenChangeTracker.ACTION_QUIET_MILLIS, testScheduler.currentTime)
+
+            val pressed = tracker.now()
+            assertTrue(tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = pressed, reactionMillis = ScreenChangeTracker.SETTLE_MAX_MILLIS))
+            assertEquals(pressed + ScreenChangeTracker.SETTLE_MAX_MILLIS, testScheduler.currentTime)
+        }
+        assertEquals(QuietBudget.MILLIS, budget.remainingMillis)
+    }
+
     @Test
     fun theWaitsOfOneCommandOnAScreenThatNeverGoesQuietTakeItsBudgetInAll() = runTest {
         val tracker = ScreenChangeTracker { testScheduler.currentTime }

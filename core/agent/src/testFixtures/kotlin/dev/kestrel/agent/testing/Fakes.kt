@@ -166,6 +166,8 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
 
     override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean = inFront(packageName)
 
+    override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): Boolean = inFront(packageName)
+
     override fun toString(): String = "FakeScreen(actions=${actions.size})"
 
     companion object {

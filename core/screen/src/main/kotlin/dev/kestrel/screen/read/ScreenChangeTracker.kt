@@ -85,7 +85,12 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
     /**
      * Waits until the screen has had no change for [quietMillis], counted from [since] at the earliest, and
      * returns true. A wait after an action, which passes [since], never ends before `since + quietMillis`, whatever its
-     * budget has left, so that the app has time to react. Beyond that floor, the wait goes on only until the context's
+     * budget has left, so that the app has time to react. With [reactionMillis], such a wait also waits for the screen's
+     * first change after [since], for at most that long from [since]: an app's process that starts cold, or an activity
+     * that another app starts, can send its first event a second after the action, and a screen that has not reacted yet
+     * is not quiet; once it has reacted, [quietMillis] counts from its newest change, and a screen that never reacts is
+     * quiet at the limit. That wait has its own limit, as [awaitValue]'s has, and costs the budget nothing. Beyond that
+     * floor, the wait goes on only until the context's
      * [QuietBudget] (or a budget of this wait's own, outside a command) has run out, counted from the wait's start, and
      * then returns false. Only a wait that ends without quiet takes from the budget: the time that it waited beyond its
      * floor. A wait that ends because the screen went quiet costs nothing. A quiet screen counts only once [drainEvents]
@@ -93,10 +98,17 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
      * again within the same deadline, even when it sends no event. A read already in flight ends first.
      * [since] must come from [now], because only this tracker's clock fits its times.
      */
-    suspend fun awaitQuiet(quietMillis: Long, since: Long = Long.MIN_VALUE, ready: suspend () -> Boolean = { true }): Boolean {
+    suspend fun awaitQuiet(quietMillis: Long, since: Long = Long.MIN_VALUE, reactionMillis: Long = 0, ready: suspend () -> Boolean = { true }): Boolean {
         val budget = currentCoroutineContext()[QuietBudget] ?: QuietBudget()
         val started = clock()
-        val floor = if (since == Long.MIN_VALUE) started else maxOf(started, since + quietMillis)
+        var floor = if (since == Long.MIN_VALUE) started else maxOf(started, since + quietMillis)
+        if (since != Long.MIN_VALUE && reactionMillis > 0) {
+            val reactBy = since + reactionMillis
+            while (lastChangeAt < since && clock() < reactBy) delay(minOf(SETTLE_CHECK_MILLIS, reactBy - clock()))
+            // The wait for the reaction is part of the floor; a screen that reacted late still gets its quiet time after
+            // its first change, whatever the budget has left.
+            floor = maxOf(floor, if (lastChangeAt >= since) lastChangeAt + quietMillis else clock())
+        }
         val deadline = maxOf(floor, started + budget.remainingMillis)
         while (true) {
             val quietFor = clock() - maxOf(lastChangeAt, since)

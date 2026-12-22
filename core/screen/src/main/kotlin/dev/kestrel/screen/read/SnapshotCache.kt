@@ -78,8 +78,16 @@ class SnapshotCache<T : Any>(
     // Counts the calls of invalidate(), so that a snapshot whose build was already running is not kept.
     private val invalidations = AtomicLong()
 
-    /** The shared post-action wait: silence in the event stream is not readiness while the app shows a loading frame. */
-    suspend fun awaitAfterAction(): Boolean = tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = tracker.now()) {
+    /**
+     * The shared post-action wait: silence in the event stream is not readiness while the app shows a loading frame, and a
+     * screen that has not reacted to the action yet is not quiet, for up to [ScreenChangeTracker.SETTLE_MAX_MILLIS]: an
+     * activity that the action starts in another app's process, which starts cold, sends its first event that late.
+     */
+    suspend fun awaitAfterAction(): Boolean = tracker.awaitQuiet(
+        ScreenChangeTracker.ACTION_QUIET_MILLIS,
+        since = tracker.now(),
+        reactionMillis = ScreenChangeTracker.SETTLE_MAX_MILLIS,
+    ) {
         !loading(afterQuiet())
     }
 

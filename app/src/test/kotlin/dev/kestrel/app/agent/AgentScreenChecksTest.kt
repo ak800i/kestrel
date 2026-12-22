@@ -45,6 +45,20 @@ class AgentScreenChecksTest {
         assertFalse(AgentScreenChecks.inFront(chat, null, before = "com.viber.voip"))
     }
 
+    // Plan 9B, ContactsAddContact: open_app Contacts while another Contacts screen was in front ended at once, before the
+    // screen that the launch opened came.
+    @Test
+    fun aLaunchsScreenIsAWindowThatWasNotInFrontBeforeIt() {
+        val editor = ScreenBuilder("com.google.android.contacts", windowId = 5).apply { button("Save", 200) }.build()
+        val list = ScreenBuilder("com.google.android.contacts", windowId = 6).apply { button("Create contact", 2000) }.build()
+
+        assertFalse(AgentScreenChecks.opened(editor, "com.google.android.contacts", before = editor))
+        assertTrue(AgentScreenChecks.opened(list, "com.google.android.contacts", before = editor))
+        assertFalse(AgentScreenChecks.opened(list, "com.viber.voip", before = editor))
+        assertTrue(AgentScreenChecks.opened(chat, null, before = editor))
+        assertFalse(AgentScreenChecks.opened(list, null, before = editor))
+    }
+
     @Test
     fun aSwipeGoesAcrossItsElementOrTheAppWindow() {
         val screen = IntRect(0, 0, 1080, 2400)

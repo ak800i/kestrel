@@ -48,6 +48,23 @@ class SnapshotCacheTest {
         assertEquals("detail", cache.current())
     }
 
+    // Plan 9B, ContactsAddContact: the activity that a tap started in another app's process, which started cold, sent its
+    // first event about a second after the tap; the snapshot after the action must show it, not the screen before.
+    @Test
+    fun theSnapshotAfterAnActionShowsTheActivityThatItStartedInAColdProcess() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val cache = SnapshotCache(tracker) { if (tracker.now() < 1_900) "dialer" else "editor" }
+        assertEquals("dialer", cache.current())
+        delay(1_000)
+        launch {
+            delay(900)
+            tracker.onScreenChanged(window = 7)
+        }
+
+        assertTrue(cache.awaitAfterAction())
+        assertEquals("editor", cache.current())
+    }
+
     @Test
     fun aPersistentLoadingFrameSpendsOnlyTheCommandsQuietBudget() = runTest {
         val tracker = ScreenChangeTracker { testScheduler.currentTime }

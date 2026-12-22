@@ -74,10 +74,16 @@ internal class AppScreenPort private constructor(
         session()?.let { hideBadges(it) }
     }
 
-    override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean {
+    override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean =
+        waitFor(millis) { AgentScreenChecks.inFront(it, packageName, before) }
+
+    override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): Boolean =
+        waitFor(millis) { AgentScreenChecks.opened(it, packageName, before) }
+
+    private suspend fun waitFor(millis: Long, shown: (ScreenSnapshot) -> Boolean): Boolean {
         val screen = session() ?: return false
         return withTimeoutOrNull(millis) {
-            while (!AgentScreenChecks.inFront(screen.snapshots.current().snapshot, packageName, before)) delay(POLL_MILLIS)
+            while (!shown(screen.snapshots.current().snapshot)) delay(POLL_MILLIS)
             true
         } ?: false
     }

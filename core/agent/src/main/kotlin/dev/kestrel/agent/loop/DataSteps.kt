@@ -126,7 +126,7 @@ internal class DataSteps(private val run: TaskRun) {
             val opens = call is AgentCall.ShareMedia || call is AgentCall.ComposeSms
             val opened = launched?.front
             val after = if (opens || opened != null) {
-                run.ports.screen.waitForFront(opened ?: sharePackage, ScreenSteps.FRONT_WAIT_MILLIS, before = front)
+                run.ports.screen.waitForOpened(opened ?: sharePackage, ScreenSteps.FRONT_WAIT_MILLIS, before)
                 run.fresh().also { run.safety = SafetyCheck.afterAction(proposal, before, it, run.safety) }
             } else {
                 null

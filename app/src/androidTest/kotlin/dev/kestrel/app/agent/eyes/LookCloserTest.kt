@@ -81,6 +81,8 @@ class LookCloserTest {
         override suspend fun hideBadges() = session.hideBadges()
 
         override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean = true
+
+        override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): Boolean = true
     }
 
     @Test
