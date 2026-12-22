@@ -1148,6 +1148,29 @@ class AgentToolsTest {
         assertEquals(EndReason.AGENT_FREE, report.end)
     }
 
+    // Plan 9C, B20: on the A71 the model looked closer at one control first, whose OCR read one letter, and then at the whole
+    // canvas, which went straight to the screenshot, so the OCR line "Show details" never came. Each area of a screen
+    // gets its own OCR first: the whole screen after one element, and another element after the first.
+    @Test
+    fun lookingCloserAtAnotherAreaOfTheSameScreenReadsItsTextFirst() = runTest {
+        val screen = ScreenBuilder.screen("com.example.map") {
+            button(null, 300, viewId = "icon", suggestedName = "icon")
+            button(null, 900, viewId = "pay", suggestedName = "pay")
+        }
+        val lookAt = call("look_closer", null, null, null, "target" to 1, "reason" to "the icon has no label")
+        val harness = Harness(screen, listOf(lookAt, look, call("fail", null, null, null, "reason" to "Stop.")), model = withImages)
+        // The icon's OCR reads one letter; the whole screen's reads the button's words.
+        harness.eyes.lines = listOf(OcrLine("Q", IntRect(40, 300, 140, 420), 0.95))
+        var reads = 0
+        harness.eyes.onRead = { if (++reads == 2) harness.eyes.lines = listOf(OcrLine("Pay now", IntRect(40, 900, 1040, 1020), 0.95)) }
+
+        harness.run("Pay the bill")
+
+        assertEquals(2, reads)
+        assertTrue(harness.owner.asked.toString(), harness.owner.asked.none { it.first.startsWith("May I send a screenshot of") })
+        assertTrue(harness.lastRequestText().contains("OCR \"Pay now\""))
+    }
+
     @Test
     fun aScreenshotWithATargetHoldsOnlyTheTarget() = runTest {
         val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
