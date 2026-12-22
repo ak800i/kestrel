@@ -80,26 +80,39 @@ internal class ListFormatting(
  */
 internal class ListTextStyles(private val run: TaskRun) {
     suspend fun read(snapshot: ScreenSnapshot, list: Int, table: ObservationTable): ListFormatting {
-        val unread = ListFormatting(snapshot, list, looked = false)
+        val started = run.ports.clock.elapsedMillis()
         val boxes = eligible(snapshot, list, table)
-        if (boxes.isEmpty()) return unread
-        val target = run.frontCheck.approvedTarget(snapshot)?.takeIf { it.windowId == snapshot.elements[list].windowId } ?: return unread
-        return run.advisory("list formatting", unread) {
-            val started = run.ports.clock.elapsedMillis()
-            val reading = when (val capture = run.ports.eyes.capture(target)) {
-                is Capture.Captured -> capture.image.use {
-                    val now = run.ports.screen.snapshot()
-                    if (now == null || !ListFormatting(snapshot, list, looked = false).of(now)) unread else styles(snapshot, list, boxes, capture)
-                }
-                else -> unread
-            }
+        val reading = look(snapshot, list, boxes)
+        val millis = run.ports.clock.elapsedMillis() - started
+        run.formatting = run.formatting.let {
+            it.copy(
+                screens = it.screens + 1, looked = it.looked + (if (reading.looked) 1 else 0), texts = it.texts + boxes.size,
+                checked = it.checked + reading.checked.size, marked = it.marked + reading.marks.size, millis = it.millis + millis,
+            )
+        }
+        if (boxes.isNotEmpty()) {
             val unclear = reading.unclear.entries.joinToString { "${it.key.name.lowercase()} ${it.value}" }
             run.log(
                 TaskLog.Kind.ACTION,
-                "list formatting: ${reading.checked.size} of ${boxes.size} texts checked, ${reading.marks.size} marked" +
-                    (if (unclear.isEmpty()) "" else ", unclear: $unclear") + " (${run.ports.clock.elapsedMillis() - started} ms)",
+                "list formatting: ${if (reading.looked) "read" else "not read"}, ${reading.checked.size} of ${boxes.size} texts checked, " +
+                    "${reading.marks.size} marked" + (if (unclear.isEmpty()) "" else ", unclear: $unclear") + " ($millis ms)",
             )
-            reading
+        }
+        return reading
+    }
+
+    private suspend fun look(snapshot: ScreenSnapshot, list: Int, boxes: Map<Int, IntRect>): ListFormatting {
+        val unread = ListFormatting(snapshot, list, looked = false)
+        if (boxes.isEmpty()) return unread
+        val target = run.frontCheck.approvedTarget(snapshot)?.takeIf { it.windowId == snapshot.elements[list].windowId } ?: return unread
+        return run.advisory("list formatting", unread) {
+            when (val capture = run.ports.eyes.capture(target)) {
+                is Capture.Captured -> capture.image.use {
+                    val now = run.ports.screen.snapshot()
+                    if (now == null || !unread.of(now)) unread else styles(snapshot, list, boxes, capture)
+                }
+                else -> unread
+            }
         }
     }
 

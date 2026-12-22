@@ -196,6 +196,8 @@ data class TaskReport(
     val audit: AuditOutcome = AuditOutcome.NotRun,
     /** The vision parses of the run (plan 9B, Task 10), by their outcomes. */
     val vision: VisionCounts = VisionCounts(),
+    /** The run's readings of a list's formatting (spec 11.6), by counts and time. */
+    val formatting: FormattingCounts = FormattingCounts(),
 ) {
     init {
         require((end == EndReason.INTERRUPTED) == (interruption != null)) { "An interruption has a cause, and only it has one." }
@@ -261,4 +263,13 @@ sealed interface AuditOutcome {
  */
 data class VisionCounts(val asked: Int = 0, val failed: Int = 0, val malformed: Int = 0, val disagreed: Int = 0, val shown: Int = 0) {
     val wire: String get() = "$asked/$failed/$malformed/$disagreed/$shown"
+}
+
+/**
+ * How a run's readings of a list's formatting went (spec 11.6): of the [screens] that it read, at how many it [looked],
+ * how many eligible [texts] those had, how many of them it [checked] and found [marked], and the [millis] that the
+ * captures and readings took in all; [wire] is `screens/looked/texts/checked/marked/millis`, which a run's line names.
+ */
+data class FormattingCounts(val screens: Int = 0, val looked: Int = 0, val texts: Int = 0, val checked: Int = 0, val marked: Int = 0, val millis: Long = 0) {
+    val wire: String get() = "$screens/$looked/$texts/$checked/$marked/$millis"
 }

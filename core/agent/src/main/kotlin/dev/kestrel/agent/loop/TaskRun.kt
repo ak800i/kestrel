@@ -8,6 +8,7 @@ import dev.kestrel.agent.Claim
 import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.ErrorTrace
+import dev.kestrel.agent.FormattingCounts
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.MemoryCounts
@@ -238,6 +239,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     // How the run's vision parses went (plan 9B, Task 10), which its report names.
     private var visionCounts = VisionCounts()
+
+    /** The run's readings of a list's formatting (spec 11.6), which [ListTextStyles] counts. */
+    var formatting = FormattingCounts()
     private val dialogue = DialogueSteps(this)
     private val checklists = ChecklistSteps(this)
     private val searches = HistorySteps(this)
@@ -1359,6 +1363,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         failure = failure,
         audit = audits.outcome,
         vision = visionCounts,
+        formatting = formatting,
     ).also { ending = it to course }
 
     /** Writes [text] to the activity log; a failure of the log never ends the task. */

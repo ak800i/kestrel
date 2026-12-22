@@ -20,6 +20,7 @@ data class TaskLine(
     val claim: String = CLAIM_NONE,
     val audit: String = AUDIT_NOT_RUN,
     val vision: String? = null,
+    val formatting: String? = null,
     val done: Boolean = false,
     val steps: Int? = null,
     val workMs: Long? = null,

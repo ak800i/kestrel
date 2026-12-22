@@ -69,10 +69,12 @@ class ListFormattingTest {
         val harness = harness(listOf(Item(0, listOf("One")), Item(1, listOf("Two"))), next = listOf(listOf(Item(1, listOf("Two")), Item(2, listOf("Three")))))
         harness.ink("Two" to red, "Three" to struck)
 
-        harness.run(QUESTION)
+        val report = harness.run(QUESTION)
 
         val result = harness.requestText(1)
         assertTrue(result, "it stopped: list-end" in result)
+        // Two screens, both looked at, with four texts, all checked, and three marks; the fake clock does not move.
+        assertEquals("2/2/4/4/3/0", report.formatting.wire)
         assertTrue(result, pages(result).lines().any { "\"Two\"" in it && it.endsWith("[red text]") })
         assertTrue(result, current(result).lines().any { "\"Three\"" in it && it.endsWith("[strikethrough]") })
         assertTrue(result, "3 rows in reading order" in result)
