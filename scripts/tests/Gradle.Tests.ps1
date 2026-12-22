@@ -11,7 +11,8 @@ Describe 'gradle.ps1' {
         New-Item -ItemType Directory -Path (Join-Path $root 'scripts\lib') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\gradle.ps1') -Destination (Join-Path $root 'scripts')
         . "$PSScriptRoot\ScriptLibrary.ps1"
-        Copy-ScriptLibrary -Root $root -Library 'Repository.ps1', 'DeviceGuard.ps1'
+        Copy-ScriptLibrary -Root $root -Library 'Repository.ps1', 'DeviceGuard.ps1', 'Session.ps1'
+        git -C $root init -q
         . "$PSScriptRoot/../lib/Host.ps1"
         # This computer for the memory guard (Wait-GradleMemory), from the files of Set-FakeHostRoom.
         Set-FakeHostRoom -Root $root
@@ -53,6 +54,15 @@ Describe 'gradle.ps1' {
 
     BeforeEach {
         Remove-Item -LiteralPath $arguments, $serial, $folder, $emulators, $memory -ErrorAction SilentlyContinue
+    }
+
+    It 'refuses another job while the Gradle lock is held' {
+        $busy = Join-Path $root '.superpowers\sdd\gradle.lock'
+        New-Item -ItemType File -Path $busy -Force -Value 'another, since yesterday' | Out-Null
+        try {
+            (Invoke-Gradle -Arguments @('check')).Output | Should -Match 'another'
+            $arguments | Should -Not -Exist
+        } finally { Remove-Item -LiteralPath $busy }
     }
 
     It 'refuses a build beside two emulators when this computer has no room for it, and does not start Gradle' {

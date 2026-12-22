@@ -1171,6 +1171,7 @@ Describe 'The scripts of scripts\' {
             $Matches[1] | Should -Not -Be '@()' -Because "$($script.Name) must give the watchdog its device"
             foreach ($before in $statements[0..$at] | Select-Object -SkipLast 1) {
                 $allowed = $before -is [System.Management.Automation.Language.FunctionDefinitionAst] -or
+                    ($script.Name -eq 'eval.ps1' -and $before.Extent.Text -ceq 'Assert-EvalInputs @($EvalArguments)') -or
                     $before.Extent.Text -match '^\$ErrorActionPreference = ''Stop''$' -or
                     $before.Extent.Text -match '^\. "\$PSScriptRoot\\lib\\\w+\.ps1"$'
                 $allowed | Should -BeTrue -Because "$($script.Name) runs '$($before.Extent.Text)' before the watchdog's entry point"

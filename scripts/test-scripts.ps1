@@ -14,7 +14,9 @@
 param(
     # The script runs each part in a shell of its own, by starting itself with -Part.
     [ValidateSet('All', 'Tests', 'Analysis', 'Text')][string]$Part = 'All',
-    [ValidateSet('All', 'powershell', 'pwsh')][string]$Shell = 'All'
+    [ValidateSet('All', 'powershell', 'pwsh')][string]$Shell = 'All',
+    [string[]]$AnalysisFiles,
+    [string]$AnalysisRoot = $PSScriptRoot
 )
 $ErrorActionPreference = 'Stop'
 $dependencies = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'lib/ScriptDependencies.psd1')
@@ -58,8 +60,9 @@ if ($Part -eq 'Tests') {
 if ($Part -eq 'Analysis') {
     Import-Module PSScriptAnalyzer -RequiredVersion $dependencies.PSScriptAnalyzer
     $settings = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'PSScriptAnalyzerSettings.psd1')
-    $tests = Join-Path $PSScriptRoot 'tests'
-    $findings = @(foreach ($file in Get-ChildItem $PSScriptRoot -Recurse -Filter *.ps1) {
+    $tests = Join-Path $AnalysisRoot 'tests'
+    $files = if ($AnalysisFiles) { Get-Item -LiteralPath $AnalysisFiles -Force } else { Get-ChildItem $PSScriptRoot -Recurse -Filter *.ps1 }
+    $findings = @(foreach ($file in $files) {
         $fileSettings = @{}
         foreach ($key in $settings.Keys) { $fileSettings[$key] = $settings[$key] }
         $rules = @{}

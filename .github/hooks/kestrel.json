@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "matcher": "^(edit|create|write|str_replace_editor|apply_patch)$",
+        "powershell": "pwsh -NoProfile -NonInteractive -File (Join-Path (git rev-parse --show-toplevel) 'scripts/copilot-edit.ps1')",
+        "bash": "pwsh -NoProfile -NonInteractive -File \"$(git rev-parse --show-toplevel)/scripts/copilot-edit.ps1\"",
+        "timeoutSec": 15
+      }
+    ]
+  }
+}

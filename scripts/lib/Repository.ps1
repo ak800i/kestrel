@@ -33,13 +33,43 @@ function Get-RepositoryRoot {
 # (Enter-AvdLock in scripts\lib\Session.ps1). It is the one place that names that folder. git's common folder, the .git of
 # the main worktree, names the main worktree from any linked one. Throws when git cannot name it.
 function Get-LockFolder {
+    Join-Path (Get-MainWorktree) '.superpowers\sdd'
+}
+
+function Get-MainWorktree {
     $root = Get-RepositoryRoot
     $common = & git -C $root rev-parse --path-format=absolute --git-common-dir
     if ($LASTEXITCODE -ne 0 -or -not $common) { throw "git cannot name the common folder of the repository $root, so the main worktree's lock folder is unknown." }
     $commonFolder = [IO.DirectoryInfo]::new([IO.Path]::GetFullPath("$common".Trim()))
     if ($commonFolder.Name -cne '.git') { throw "git's common folder $($commonFolder.FullName) of $root is not the .git of a main worktree." }
-    Join-Path $commonFolder.Parent.FullName '.superpowers\sdd'
+    $commonFolder.Parent.FullName
 }
+
+function Get-KestrelWorktrees {
+    $listing = git -C (Get-RepositoryRoot) -c core.quotePath=false worktree list --porcelain -z
+    if ($LASTEXITCODE) { throw 'Could not list Git worktrees.' }
+    foreach ($entry in ($listing -join '') -split "`0") {
+        if ($entry.StartsWith('worktree ')) { [IO.Path]::GetFullPath($entry.Substring(9)) }
+    }
+}
+
+function Assert-TreePath([string]$Root, [string]$Path) {
+    $comparison = if (Test-KestrelWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $prefix = [IO.Path]::GetFullPath($Root) + [IO.Path]::DirectorySeparatorChar
+    $full = [IO.Path]::GetFullPath($Path)
+    if (!$full.StartsWith($prefix, $comparison)) { throw "Path outside $Root." }
+    $part = $Root
+    foreach ($name in $full.Substring($prefix.Length).Split([IO.Path]::DirectorySeparatorChar)) {
+        if ($name -eq '.git' -or $name.Contains(':')) { throw 'Not an ordinary worktree path.' }
+        $part = Join-Path $part $name
+        if ((Test-Path -LiteralPath $part) -and ([IO.File]::GetAttributes($part) -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing a linked path: $part."
+        }
+    }
+}
+
+function Get-OwnerConfigFile { 'corpus\owner\a71-config.json' }
+function Get-CaptureKeysFile { 'eval\local\pcapdroid-keys.json' }
 
 # Runs the repository's Gradle wrapper with $GradleConsoleArgument and the arguments, in the repository's root folder, so
 # that Gradle builds this repository's project. It is the scripts' one way to Gradle (scripts\gradle.ps1, connected-test.ps1

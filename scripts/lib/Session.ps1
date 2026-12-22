@@ -105,6 +105,57 @@ function Test-AvdLockHeld([string]$AvdName, [string]$Folder) {
     @(Get-AvdLockPaths -AvdName $AvdName -Folder $Folder | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0
 }
 
+# Serialize the owner check and the removal, including both names of an AVD.
+function Set-JobLock([string]$Name, [string]$Job, [switch]$Release, [switch]$Borrow) {
+    if ($Job -notmatch '^[a-zA-Z0-9_.:-]+\z') { throw 'Give -Job a unique name using letters, digits, dots, colons, dashes or underscores.' }
+    $folder = Get-LockFolder
+    $avd = $null
+    if ($Name -cmatch '^avd:(.+)$') {
+        $avd = $Matches[1]
+        $paths = @(Get-AvdLockPaths $avd $folder)
+        if (!$paths.Count) { throw "$avd has no lock." }
+    } elseif ($Name -cin 'gradle', 'a71') {
+        $paths = @(Join-Path $folder "$Name.lock")
+    } else { throw "Unknown lock: $Name. Use gradle, a71 or avd:<name>." }
+
+    $mutex = [Threading.Mutex]::new($false, 'Global\KestrelJobLocks')
+    try {
+        try { $null = $mutex.WaitOne() } catch [Threading.AbandonedMutexException] { Write-Verbose 'Previous lock operation interrupted.' }
+        try {
+            $owners = @(foreach ($path in $paths) {
+                if (Test-Path -LiteralPath $path) {
+                    ([IO.File]::ReadAllText($path).Trim() -split ', since ', 2)[0]
+                }
+            })
+            if ($owners.Count) {
+                if ($owners.Count -ne $paths.Count -or @($owners -cne $Job).Count -or !($Borrow -or $Release)) {
+                    throw "$Name is held by $($owners -join ', ')."
+                }
+                if (!$Release) { return $false }
+                foreach ($path in $paths) { Remove-Item -LiteralPath $path -ErrorAction Stop }
+                return
+            }
+            if ($Release) { throw "$Name is not held." }
+            $taken = if ($avd) { Enter-AvdLock $avd $folder $Job } else { Enter-EmulatorLock $paths[0] $Job }
+            if (!$taken) { throw "Another job holds $Name." }
+            $true
+        } finally { $mutex.ReleaseMutex() }
+    } finally { $mutex.Dispose() }
+}
+
+function Invoke-JobLock([string]$Name, [scriptblock]$Run, [string]$Job = $env:KESTREL_JOB) {
+    if (!$Job) { $Job = "process-$PID-$([guid]::NewGuid())" }
+    $previousJob = $env:KESTREL_JOB
+    $taken = Set-JobLock $Name $Job -Borrow
+    try {
+        $env:KESTREL_JOB = $Job
+        & $Run
+    } finally {
+        $env:KESTREL_JOB = $previousJob
+        if ($taken) { Set-JobLock $Name $Job -Release }
+    }
+}
+
 # The names of the lock files of the test AVD $AvdName, for a message, as '.superpowers\sdd\emulator-kestrel-api37.lock or
 # .superpowers\sdd\emulator.lock'.
 function Format-AvdLockNames([string]$AvdName) {

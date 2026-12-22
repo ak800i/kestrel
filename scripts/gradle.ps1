@@ -21,6 +21,7 @@
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
+. "$PSScriptRoot\lib\Session.ps1"
 Assert-GradleBuildArguments -Arguments $args
 Use-KestrelToolchain
 # The script runs in the caller's PowerShell, so ANDROID_SERIAL is put back afterwards.
@@ -28,8 +29,13 @@ $callerSerial = $env:ANDROID_SERIAL
 $code = 1
 try {
     $env:ANDROID_SERIAL = 'kestrel-no-device'
-    Invoke-RepositoryGradle $args
-    $code = $LASTEXITCODE
+    $gradleArguments = $args
+    $result = @{ Code = 1 }
+    Invoke-JobLock gradle {
+        Invoke-RepositoryGradle $gradleArguments
+        $result.Code = $LASTEXITCODE
+    }
+    $code = $result.Code
 } finally {
     $env:ANDROID_SERIAL = $callerSerial
 }
