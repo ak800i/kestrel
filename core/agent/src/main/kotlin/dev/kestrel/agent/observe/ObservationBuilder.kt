@@ -92,6 +92,11 @@ class ObservationBuilder(
         val split = snapshot.windows.any { it.kind == WindowKind.SPLIT_SCREEN_DIVIDER }
         val dialogs = windows.filter { it.kind != WindowKind.SPLIT_SCREEN_DIVIDER && !isSystemUi(it) && !split && area(it.bounds) < largest * 0.9 }
             .map { it.id }.toSet()
+        val keyboard = snapshot.windows.any { it.kind == WindowKind.INPUT_METHOD }
+        // The focus counts where typing goes: a text field's, or any element's while the keyboard shows. Outside touch mode
+        // Android focuses an app's first focusable view, which only keys move, and a model reads that as the one to press
+        // (plan 9C, B20).
+        val typingFocus = { element: ScreenElement -> element.focused && (element.editable || keyboard) }
 
         val visible = BooleanArray(elements.size)
         var notifications = 0
@@ -185,8 +190,8 @@ class ObservationBuilder(
                 )
                 val position = pass.elementLine(index)
                 line.redacted = redaction.changed(position)
-                describe(line, element, texts.with(redaction.lines[position]), texts)
-                line.isProtected = element.focused || element.editable || window.id in dialogs || element.key == input.lastTargetKey ||
+                describe(line, element, texts.with(redaction.lines[position]), texts, typingFocus(element))
+                line.isProtected = typingFocus(element) || element.editable || window.id in dialogs || element.key == input.lastTargetKey ||
                     LabelWords.categoryOf(raw) != null
                 line.decoration = !line.actionable && (ScreenText.shortClass(element.className) == "Image" || (raw?.trim()?.length ?: 0) <= 1)
                 line.list = ScreenTree.ancestors(snapshot, index).firstOrNull { elements[it].scrollable }
@@ -224,12 +229,12 @@ class ObservationBuilder(
         // The launcher label comes from the app, so it is redacted like screen text (review 3 nit 3).
         val shownApp = input.appLabel?.let { redactor.redact(quoting.clean(it)) }
         val header = { numbers: Map<Line, Int> ->
-            val focus = lines.firstOrNull { it.element?.focused == true && it.element.editable } ?: lines.firstOrNull { it.element?.focused == true }
+            val focus = lines.firstOrNull { it.element?.editable == true && typingFocus(it.element) } ?: lines.firstOrNull { it.element?.let(typingFocus) == true }
             listOfNotNull(
                 "Observation ${input.step}",
                 "App: " + appText(shownApp, front?.packageName),
                 title?.let { "Screen: " + quoting.quote(it, ScreenText.LABEL_LIMIT) },
-                "Keyboard: " + if (snapshot.windows.any { it.kind == WindowKind.INPUT_METHOD }) "shown" else "hidden",
+                "Keyboard: " + if (keyboard) "shown" else "hidden",
                 focus?.let { numbers[it] }?.let { "Focus: [$it]" },
                 "Dialog".takeIf { snapshot.windows.firstOrNull { it.active }?.id in dialogs },
             ).joinToString(" · ")
@@ -270,7 +275,7 @@ class ObservationBuilder(
             rendered = render()
         }
         if (!fits()) {
-            val anchors = lines.filter { it.element?.focused == true || (input.lastTargetKey != null && it.element?.key == input.lastTargetKey) }.map { it.bounds }
+            val anchors = lines.filter { it.element?.let(typingFocus) == true || (input.lastTargetKey != null && it.element?.key == input.lastTargetKey) }.map { it.bounds }
             val order = lines.filter { !it.isProtected && it.leftOutAfter == 0 }.sortedByDescending { line ->
                 if (anchors.isEmpty()) line.order.toLong() else anchors.minOf { distance(it, line.bounds) }
             }
@@ -452,7 +457,7 @@ class ObservationBuilder(
      * Fills the line's text after its number and before its region, and the label that the table keeps, from its redacted
      * [texts]; [unredacted] gives the short form's label as the model sees it, unredacted, beside its shown form.
      */
-    private fun describe(line: Line, element: ScreenElement, texts: LineTexts, unredacted: LineTexts) {
+    private fun describe(line: Line, element: ScreenElement, texts: LineTexts, unredacted: LineTexts, focused: Boolean) {
         val kind = ScreenText.shortClass(element.className)
         val words = mutableListOf(kind)
         if (element.editable) {
@@ -487,17 +492,17 @@ class ObservationBuilder(
                 }
             }
         }
-        val states = states(element, texts.state)
+        val states = states(element, texts.state, focused)
         line.body = (words + states).joinToString(" ")
         line.shortShown?.let { line.shortBody = (listOf(kind, it) + states).joinToString(" ") }
     }
 
-    private fun states(element: ScreenElement, state: String?): List<String> = buildList {
+    private fun states(element: ScreenElement, state: String?, focused: Boolean): List<String> = buildList {
         if (element.slider) element.sliderPercent?.let { add("value $it%") }
         if (element.checkable) add(if (element.checked) "checked" else "unchecked")
         if (element.selected) add("selected")
         if (!element.enabled) add("disabled")
-        if (element.focused) add("focused")
+        if (focused) add("focused")
         if (ElementAction.COLLAPSE in element.actions) {
             add("expanded")
         } else if (ElementAction.EXPAND in element.actions) {
