@@ -482,12 +482,13 @@ object Tools {
             "Read multiple pages of a list without tapping (effect read, category reading), or do the same action on many rows: tap the control in each row " +
                 "that holds match (every row when left out), scrolls the list when no such row is visible, and stops at count, at a row that " +
                 "holds stop_text, at the list's end, or when it cannot tell which row changed. Every action passes the same safety checks as a " +
-                "tap, and each counts as a step. The result names the rows done, why it stopped and whether it reached the list's end.",
+                "tap, and each action counts as a step, the first one being this call's own. The result names the rows done, why it stopped and " +
+                "whether it reached the list's end, and for read and open-and-return what it read.",
             listOf(
                 "list" to integer("The number of the list in the newest observation."),
                 "effect" to string(
                     "read (scroll down and return visible pages for counting, comparing or finding duplicates; no taps), remove (the row leaves the list), state (a state such as checked or starred changes), " +
-                        "edit (a text of the row changes) or open-and-return (it opens the row and Kestrel goes back).",
+                        "edit (a text of the row changes) or open-and-return (it opens each row, returns what the opened screen shows, and Kestrel goes back).",
                     RowEffect.entries.map { it.wire },
                 ),
                 "control" to string("The label of the control within each row, such as Delete; leave it out to tap the row itself."),

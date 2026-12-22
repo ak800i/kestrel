@@ -94,6 +94,36 @@ class RepeatTest {
         assertTrue(text, "First" in text && "Middle" in text && "Last" in text)
     }
 
+    // Fix round 4: open-and-return brings back what each opened row showed, so the details of many records come back in
+    // one call, and its step is evidence as a read's is.
+    @Test
+    fun openAndReturnBringsBackWhatEachOpenedRowShowed() = runTest {
+        val titles = listOf("Pasta", "Soup")
+        fun recipes() = ScreenBuilder.screen("com.example.recipes", "Recipes") {
+            val list = list("Recipes", 200, 2200, viewId = "recipes")
+            titles.forEachIndexed { index, title -> namedRow(listOf(title), 200 + index * 200, parent = list) }
+        }
+        val harness = Harness(
+            recipes(),
+            listOf(
+                call("repeat", null, null, null, "list" to mapOf("label" to "Recipes"), "effect" to "open-and-return",
+                    "reason" to "read each recipe", "category" to "reading"),
+                call("finish", null, null, null, "summary" to "Soup", "evidence" to listOf(mapOf("step" to 5))),
+            ),
+        )
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label in titles }) { snapshot ->
+            val title = snapshot.element((harness.screen.actions.last() as ScreenAction.Tap).key)!!.label!!
+            ScreenBuilder.screen("com.example.recipes", title) { text("Directions for $title: add black garlic", 400) }
+        }
+        harness.screen.on({ action, _ -> action is ScreenAction.Global }) { recipes() }
+
+        val report = harness.run("Which recipe uses black garlic?")
+
+        val result = harness.requestText(1)
+        assertTrue(result, "Directions for Pasta" in result && "Directions for Soup" in result)
+        assertEquals(EndReason.FINISHED, report.end)
+    }
+
     // A notes app's list of [titles], each row with its title and a "Delete" button.
     private fun notes(titles: List<String>): ScreenSnapshot = ScreenBuilder.screen("com.example.notes", "Notes") {
         val list = list("Notes", 200, 2200, viewId = "notes")

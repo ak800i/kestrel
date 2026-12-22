@@ -38,13 +38,13 @@ internal class RepeatSteps(private val run: TaskRun) {
             active = null
             covered = null
         }
-        val reading = call.effect == RowEffect.READ
-        val brief = if (reading) "repeat read ${screen.pages.size} pages" else "repeat did ${record.handled.size} rows"
+        val brief = if (call.effect == RowEffect.READ) "repeat read ${screen.pages.size} pages" else "repeat did ${record.handled.size} rows"
         val result = line(record, brief)
-        val line = if (reading) result + "\n" + screen.pages.joinToString("\n") else result
-        // The audit reads the loop's record, and a read's pages with it: what Kestrel read is evidence (fix round 4).
+        val line = listOf(result).plus(screen.pages).joinToString("\n")
+        // The audit reads the loop's record with the pages that it read: what Kestrel read is evidence (fix round 4). Only
+        // a read and an opened row's return read pages, and neither changes anything.
         run.auditNote(Tools.REPEAT, line)
-        return Done(call.tool, result = line, summary = "Step ${run.replies}: $brief.", last = brief, after = run.fresh(), read = reading && screen.pages.isNotEmpty())
+        return Done(call.tool, result = line, summary = "Step ${run.replies}: $brief.", last = brief, after = run.fresh(), read = screen.pages.isNotEmpty())
     }
 
     /** The question of a loop's first delete, which says that its yes covers the loop's deletes; [confirmation] unchanged otherwise. */
@@ -110,6 +110,8 @@ internal class RepeatSteps(private val run: TaskRun) {
         }
 
         override suspend fun back() {
+            // An opened row is read before the loop goes back, so that the loop returns what each row showed (fix round 4).
+            if (call.effect == RowEffect.OPEN_AND_RETURN) run.fresh().let { pages += run.observe(it, last = null, targetKey = null).earlier() }
             step()
             run.screenStep(AgentCall.Back(call.reason))
         }
