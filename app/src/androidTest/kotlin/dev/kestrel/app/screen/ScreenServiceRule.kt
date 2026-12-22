@@ -174,9 +174,17 @@ class ScreenServiceRule : ExternalResource() {
      * input channel, so its line alone does not count.
      */
     suspend fun awaitInputWindow(title: String) {
+        var dump = ""
         withTimeoutOrNull(5_000) {
-            while (!InputWindow.takesInput(shell("dumpsys input"), title)) delay(50)
-        } ?: throw AssertionError("Android's input dispatcher could not give input to a window $title within 5 s")
+            while (true) {
+                dump = shell("dumpsys input")
+                if (InputWindow.takesInput(dump, title)) break
+                delay(50)
+            }
+        } ?: throw AssertionError(
+            "Android's input dispatcher could not give input to a window $title within 5 s; its lines of that window: " +
+                dump.lines().filter { title in it }.joinToString(" | ") { it.trim().take(400) },
+        )
     }
 
     /**
