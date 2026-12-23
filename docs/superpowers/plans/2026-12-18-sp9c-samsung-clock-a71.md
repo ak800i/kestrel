@@ -656,6 +656,8 @@ Test mode lets the agent send only to the owner's own self-chats; Telegram's sha
 
 ## Task 22: The A71's live series, with egress
 
+**Owner's decision, 2026-12-23 10:50 CET:** Use the A71 only to validate Samsung-specific behaviour. Never run full suites on it again. This supersedes the full-series instructions below and in Task 25. Keep the four completed baseline parts from steps 4 and 5. In step 6 the suite passed at 94.2% against 94.2%. The multi-turn series stopped at the next run boundary under this rule. It was not judged and will not resume. Step 7 used the completed series offline.
+
 **Spec:** 16.5, 16.6 (datamarking), 22.9 (the savings); decision 12.
 
 **Amendment, 2026-12-22:** In `screen-timeout` run 1, two invalid checklist calls triggered the expected switch to GPT-6 Astra. Sending the context again and running just three steps on that model cost 15.21 credits. The former ceilings of 20, 15 and 25 credits were too low for this profile. Use 60 credits each for `none` and `assist` in step 4, 45 each in step 5 and 75 in step 6. Start fresh series without changing the profile or counting the stopped series toward the baseline.
