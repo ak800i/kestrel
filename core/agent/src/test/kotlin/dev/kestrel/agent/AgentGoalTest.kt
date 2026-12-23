@@ -525,6 +525,65 @@ class AgentGoalTest {
         assertTrue(harness.requestText(2).contains("finish can complete only answer items"))
     }
 
+    // ExpenseDeleteSingle's calls in androidworld-run-20261223-060715: each closing stated twice, once by its step and once
+    // by completes, and a doing and a focus on the item that the same call completes.
+    @Test
+    fun aClosingStatedByItsStepAndByCompletesIsNoConflict() = runTest {
+        val plan = checklist(item("Find it", "todo"), item("Delete it", "todo"))
+        val find = call("tap", "Ana Petrović", null, null, "reason" to "open", "category" to "reading", "focus_id" to "c1")
+        fun tap(completes: String) = call(
+            "tap", "Hi", null, null, "reason" to "delete", "category" to "reading", "focus_id" to "c2", "completes" to listOf(completes),
+            "checklist" to listOf(mapOf("id" to "c1", "state" to "done", "step" to 2), mapOf("id" to "c2", "state" to "doing")),
+        )
+        val finish = call(
+            "finish", null, null, null, "summary" to "Deleted.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
+            "checklist" to listOf(mapOf("id" to "c2", "state" to "done", "step" to 4)), "completes" to listOf("c2"),
+        )
+        val harness = Harness(Screens.chats(), listOf(plan, find, tap("c1"), tap("c2"), finish, fail()))
+        harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
+
+        val report = harness.run("Delete it")
+
+        val results = (1..4).joinToString("\n") { harness.requestText(it) }
+        assertFalse(results, "twice" in results || "Focus must" in results)
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(listOf(2, 4), report.checklist?.items?.map { it.step })
+    }
+
+    // Spec 11.4: conflicting edits leave the item alone, also when the decoder refused one of them.
+    @Test
+    fun aMalformedEditBesideCompletesLeavesItsItemAloneAndAnotherEditApplies() = runTest {
+        val plan = checklist(item("Open", "todo"), item("Read", "todo"))
+        val tap = call(
+            "tap", "Ana Petrović", null, null, "reason" to "open", "category" to "reading", "completes" to listOf("c1"),
+            "checklist" to listOf(mapOf("id" to "c1", "state" to "failed", "why" to "x".repeat(121)), mapOf("id" to "c2", "text" to "Read Ana's reply", "state" to "todo")),
+        )
+        val harness = Harness(Screens.chats(), listOf(plan, tap, fail()))
+        harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
+
+        val report = harness.run("Read")
+
+        assertEquals(listOf(ItemState.TODO, ItemState.TODO), report.checklist?.items?.map { it.state })
+        assertEquals("Read Ana's reply", report.checklist?.items?.last()?.text)
+        assertTrue(harness.requestText(2), harness.requestText(2).contains("longer than 120 characters"))
+    }
+
+    // Spec 11.7: a standalone update that saves right after another saved one counts as a step without progress, so moving
+    // the focus back and forth cannot evade the model switch or the stuck question.
+    @Test
+    fun alternatingTheFocusOnStandaloneUpdatesReachesTheSwitchAndTheStuckQuestion() = runTest {
+        val plan = checklist(item("Read", "todo"), item("Count", "todo"))
+        fun focus(id: String) = call("update_checklist", null, null, null, "items" to emptyList<Any>(), "focus_id" to id)
+        val harness = Harness(Screens.chats(), listOf(plan) + List(6) { focus(if (it % 2 == 0) "c2" else "c1") })
+        harness.owner.answers += Answer.No
+
+        val report = harness.run("Count")
+
+        assertEquals(EndReason.STUCK, report.end)
+        assertEquals(List(4) { ModelRole.LIGHTWEIGHT } + List(3) { ModelRole.VERSATILE }, harness.model.roles)
+        assertEquals(7, harness.goal.checklists.size)
+    }
+
     @Test
     fun repeatedNoOpEditsDoNotWriteOrEvadeTheStuckLimit() = runTest {
         val edit = checklist(item("Read", "todo", "id" to "c1"))
@@ -595,7 +654,7 @@ class AgentGoalTest {
 
         val result = harness.requestText(1)
         assertTrue(result, result.contains("Result (step 1): tapped \"Ana Petrović\""))
-        assertTrue(result, result.contains("Checklist not saved: c1 is done, so it needs the step that did it."))
+        assertTrue(result, result.contains("Checklist not saved: Entry 1 is done, so it needs the step that did it."))
         assertEquals(emptyList<Checklist>(), harness.goal.checklists)
     }
 
@@ -620,7 +679,7 @@ class AgentGoalTest {
 
         failed.run("Read Ana's newest message")
 
-        assertTrue(failed.requestText(1), failed.requestText(1).contains("Checklist not saved: Step 1 cannot mark c1 done"))
+        assertTrue(failed.requestText(1), failed.requestText(1).contains("Checklist not saved: Step 1 cannot mark entry 1 done"))
         assertEquals(emptyList<Checklist>(), failed.goal.checklists)
     }
 
@@ -670,7 +729,7 @@ class AgentGoalTest {
 
         harness.run("Read my newest SMS")
 
-        assertTrue(harness.requestText(2).contains("Result (step 2): update_checklist failed: Step 1 cannot mark c1 done: c1 was added at step 2, after it."))
+        assertTrue(harness.requestText(2).contains("Result (step 2): update_checklist failed: Step 1 cannot mark entry 1 done: entry 1 was added at step 2, after it."))
         assertEquals(emptyList<Checklist>(), harness.goal.checklists)
     }
 
@@ -727,10 +786,10 @@ class AgentGoalTest {
         assertEquals(List(4) { ModelRole.LIGHTWEIGHT }, harness.model.roles)
         assertTrue(
             harness.requestText(2).contains(
-                "Result (step 2): update_checklist failed: Step 1 cannot mark c1 done: name a step that acted on the screen without failing, a data step with a result or a step that the owner did.",
+                "Result (step 2): update_checklist failed: Step 1 cannot mark entry 1 done: name a step that acted on the screen without failing, a data step with a result or a step that the owner did.",
             ),
         )
-        assertTrue(harness.requestText(3).contains("c1 is failed, so it needs why."))
+        assertTrue(harness.requestText(3).contains("Entry 1 is failed, so it needs why."))
         assertTrue(harness.goal.checklists.isEmpty())
     }
 

@@ -266,8 +266,16 @@ sealed interface AgentCall {
         }
     }
 
-    /** The checklist's [items] as they were read, before `ChecklistRules` checks the list (design 7.2 of sub-project 7). */
-    data class UpdateChecklist(val items: List<ChecklistDraft>, val focus: String? = null, val errors: List<ParsedCall.Invalid> = emptyList()) : AgentCall {
+    /**
+     * The checklist's [items] as they were read, before `ChecklistRules` checks the list (design 7.2 of sub-project 7); [errors]
+     * are the entries that the decoder refused, and [rejected] the ids that those entries named.
+     */
+    data class UpdateChecklist(
+        val items: List<ChecklistDraft>,
+        val focus: String? = null,
+        val errors: List<ParsedCall.Invalid> = emptyList(),
+        val rejected: Set<String> = emptySet(),
+    ) : AgentCall {
         override val tool: String get() = Tools.UPDATE_CHECKLIST
 
         override fun toString(): String = "UpdateChecklist(items=${items.size})"

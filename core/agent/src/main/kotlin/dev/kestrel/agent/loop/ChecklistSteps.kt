@@ -42,7 +42,7 @@ internal class ChecklistSteps(private val run: TaskRun) {
 
     fun checkRide(call: AgentCall.UpdateChecklist, steps: Set<Int>, finishing: Boolean = false): RideCheck {
         val edits = call.items.map { it.copy(text = it.text?.let(run.vault::spoken), why = it.why?.let(run.vault::spoken)) }
-        val check = ChecklistRules.check(edits, state, steps, run.replies, call.focus, finishing)
+        val check = ChecklistRules.check(edits, state, steps, run.replies, call.focus, finishing, call.rejected)
         val issues = when (check) {
             is ChecklistCheck.Saved -> check.issues
             is ChecklistCheck.Refused -> if (edits.isEmpty() && call.errors.isNotEmpty()) emptyList() else listOf(check) + check.others
@@ -62,7 +62,9 @@ internal class ChecklistSteps(private val run: TaskRun) {
                 val items = saved.state.checklist
                 run.trace.checklist(items)
                 val ids = saved.sent.takeIf { it.isNotEmpty() }?.joinToString(", ", " (", ")").orEmpty()
-                "$prefix saved, ${items.done} of ${items.items.size} done$ids."
+                val assigned = saved.assigned.entries.joinToString(", ") { (entry, id) -> "entry $entry became $id" }
+                    .takeIf { it.isNotEmpty() }?.let { " ${it.replaceFirstChar(Char::uppercase)}." }.orEmpty()
+                "$prefix saved, ${items.done} of ${items.items.size} done$ids.$assigned"
             }
         }
         return (listOf(line) + check.errors).joinToString(" ")

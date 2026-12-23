@@ -332,8 +332,9 @@ object ToolArguments {
         if (items.size + completes.size > ChecklistRules.MAX_ITEMS) {
             return AgentCall.UpdateChecklist(emptyList(), errors = listOf(ParsedCall.Invalid("Too many checklist edits.", CallFault(CallRule.CHECKLIST_SIZE))))
         }
-        val drafts = items.mapNotNull { item ->
-            readField {
+        val rejected = mutableSetOf<String>()
+        val drafts = items.mapIndexedNotNull { index, item ->
+            val draft = readField {
                 val fields = Reader(item as? JsonObject ?: r.bad("Each item of $name must be an object.", CallRule.NOT_OBJECT, name), r.table, name)
                 placeholder(Tools.UPDATE_CHECKLIST, JsonObject(mapOf("items" to item)), vault)
                 val key = fields.optionalString("id")?.let { id(it, "$name.id") }
@@ -344,8 +345,12 @@ object ToolArguments {
                     step = fields.optionalInt("step", 1..Int.MAX_VALUE),
                     why = fields.optionalString("why", ChecklistRules.TEXT_LIMIT),
                     answer = fields.optionalBoolean("answer"),
+                    entry = index + 1,
                 )
             }
+            // A refused entry's id still names the item that it edits, so that its other edits in this call are left out.
+            if (draft == null) ((item as? JsonObject)?.get("id") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(ChecklistItem::isId)?.let(rejected::add)
+            draft
         }
         val results = completes.mapNotNull { value ->
             readField {
@@ -353,7 +358,7 @@ object ToolArguments {
                 ChecklistDraft(id(key, "completes"), null, ItemState.DONE, onSuccess = true)
             }
         }
-        return AgentCall.UpdateChecklist(drafts + results, focus, errors)
+        return AgentCall.UpdateChecklist(drafts + results, focus, errors, rejected)
     }
 
     /** search_conversations' words and days (design 9.4 of sub-project 7): the last day is never before the first. */

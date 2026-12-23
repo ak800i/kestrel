@@ -287,14 +287,14 @@ class ToolArgumentsTest {
     @Test
     fun aChecklistsItemsAreReadAndTheirIdsChecked() {
         assertEquals(
-            AgentCall.UpdateChecklist(listOf(ChecklistDraft("c1", "Open Viber", ItemState.DONE, 3), ChecklistDraft(null, "Reply", ItemState.SKIPPED, why = "No reply needed"))),
+            AgentCall.UpdateChecklist(listOf(ChecklistDraft("c1", "Open Viber", ItemState.DONE, 3, entry = 1), ChecklistDraft(null, "Reply", ItemState.SKIPPED, why = "No reply needed", entry = 2))),
             valid("update_checklist", """{"items": [{"id": "c1", "text": "Open Viber", "state": "done", "step": 3}, {"text": "Reply", "state": "skipped", "why": "No reply needed"}]}"""),
         )
         assertEquals("An item's id must be an id from the last checklist result, such as c3.", checklistError("""{"items": [{"id": "x1", "text": "A", "state": "todo"}]}""").reason)
         assertEquals("An item's id must be an id from the last checklist result, such as c3.", checklistError("""{"items": [{"id": "c07", "text": "A", "state": "todo"}]}""").reason)
         // A long goal's ids have no upper limit.
         assertEquals(
-            AgentCall.UpdateChecklist(listOf(ChecklistDraft("c1234567", "Reply to Mila", ItemState.DOING))),
+            AgentCall.UpdateChecklist(listOf(ChecklistDraft("c1234567", "Reply to Mila", ItemState.DOING, entry = 1))),
             valid("update_checklist", """{"items": [{"id": "c1234567", "text": "Reply to Mila", "state": "doing"}]}"""),
         )
         assertEquals("The argument state is missing; give one of: todo, done, skipped, failed.", checklistError("""{"items": [{"text": "A"}]}""").reason)
