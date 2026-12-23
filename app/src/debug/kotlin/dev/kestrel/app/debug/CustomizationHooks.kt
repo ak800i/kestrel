@@ -185,11 +185,12 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         if (action == "state") return policy.status()
         val run = field(EXTRA_RUN)
         try {
-            // Every grant ends at the instant that the evaluation gives with it (the review of plan 9C).
+            // Every grant ends at the instant that the evaluation gives with it (the review of plan 9C), and an alarm's grant
+            // is accepted only up to its cutoff (the review of 23cca8b1..3f03015e); the policy reads its own clock for both.
             fun until() = Instant.parse(field("until"))
             when (action) {
                 "start" -> policy.start(run)
-                "grant-timer" -> policy.grantTimer(run, until(), Instant.now())
+                "grant-timer" -> policy.grantTimer(run, until())
                 // The revocation's own answer: the ended run's evidence, read under the policy's lock (the review of plan 9C).
                 "end", "revoke" -> return policy.revoke(run)
                 "grant" -> {
@@ -198,7 +199,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
                         field("label"), LocalTime.parse(field("time")), days, LocalDate.parse(field("first")),
                         extras.getString("date")?.let { LocalDate.parse(it) },
                     )
-                    policy.grant(run, field("id"), alarm, until(), Instant.now())
+                    policy.grant(run, field("id"), alarm, until(), Instant.parse(field("cutoff")))
                 }
                 else -> throw HookError("Unknown clock-policy operation.")
             }

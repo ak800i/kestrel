@@ -35,15 +35,18 @@ class EvaluationClockTest {
     private var revoked = false
     private var timerGranted = false
     private val states = mutableListOf<OperationState>()
+
+    // The harness's clock, which the policy reads as its own.
+    private var time: () -> ZonedDateTime = { now.atZone(ZoneId.of("UTC")) }
     private val policy = object : EvaluationClockPolicy {
         override suspend fun activeRun() = "test"
-        override suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, now: ZonedDateTime, send: suspend () -> ActionOutcome): ActionOutcome? {
+        override suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, send: suspend () -> ActionOutcome): ActionOutcome? {
             if (revoked || (operation != "id" && !timerGranted)) return null
             return send().also { if (operation != null && it.done) states += OperationState.LAUNCHED }
         }
 
-        override suspend fun authorize(plan: AlarmIdentity, now: ZonedDateTime): String? {
-            if (used || plan != identity || plan.firstRing.atTime(plan.time) < now.toLocalDateTime().plusHours(3)) return null
+        override suspend fun authorize(plan: AlarmIdentity): String? {
+            if (used || plan != identity || plan.firstRing.atTime(plan.time) < time().toLocalDateTime().plusHours(3)) return null
             used = true
             states += OperationState.LAUNCHING
             return "id"
@@ -65,6 +68,7 @@ class EvaluationClockTest {
         val h = Harness(home, listOf(call("set_alarm", null, null, null, *arguments.toTypedArray()), stop))
         h.clockPolicy = policy
         h.clock.time = now.atZone(ZoneId.of("UTC"))
+        time = { h.clock.time }
         h.screen.resolver = {
             if (used && revokeOnResolve) revoked = true
             app

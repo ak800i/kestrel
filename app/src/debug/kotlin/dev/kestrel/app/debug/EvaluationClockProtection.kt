@@ -16,22 +16,22 @@ import kotlinx.serialization.json.jsonPrimitive
  * session holds [SessionClockPolicy] from its creation on, and opens with it again after a restart, so that a policy that
  * was lost denies.
  */
-internal class EvaluationClockProtection(val protects: Boolean) {
+internal class EvaluationClockProtection(val protects: Boolean, private val clock: PolicyClock) {
     /** Installs a new session's policy when the device is protected, before any model action. */
     suspend fun created(settings: SettingsStore) {
-        if (protects) SessionClockPolicy(settings).install()
+        if (protects) SessionClockPolicy(settings, clock).install()
     }
 
     /** The policy of a session over [settings], created or opened again; none on a registered test AVD. */
-    fun policy(settings: SettingsStore): SessionClockPolicy? = if (protects) SessionClockPolicy(settings) else null
+    fun policy(settings: SettingsStore): SessionClockPolicy? = if (protects) SessionClockPolicy(settings, clock) else null
 
     companion object {
         /** The debug build's copy of the test AVDs' registry. */
         const val ASSET = "testavds/test-avds.json"
 
         /** The rule: only an emulator ([VoiceHooks.emulator]) whose AVD [avd] is one of [registered] is not protected. */
-        fun of(hardware: String, avd: String?, registered: Set<String>) =
-            EvaluationClockProtection(!(VoiceHooks.emulator(hardware) && !avd.isNullOrEmpty() && avd in registered))
+        fun of(hardware: String, avd: String?, registered: Set<String>, clock: PolicyClock) =
+            EvaluationClockProtection(!(VoiceHooks.emulator(hardware) && !avd.isNullOrEmpty() && avd in registered), clock)
 
         /** The registered AVDs' names of the registry's [json]; none when it cannot be read, which protects. */
         fun registered(json: String?): Set<String> = runCatching {
@@ -41,7 +41,7 @@ internal class EvaluationClockProtection(val protects: Boolean) {
         /** This device's protection, by its hardware, its AVD name (`ro.boot.qemu.avd_name`) and the registry's asset. */
         fun ofDevice(context: Context): EvaluationClockProtection {
             val json = runCatching { context.assets.open(ASSET).bufferedReader().use { it.readText() } }.getOrNull()
-            return of(Build.HARDWARE, property("ro.boot.qemu.avd_name"), registered(json))
+            return of(Build.HARDWARE, property("ro.boot.qemu.avd_name"), registered(json), PolicyClock.ofDevice(context))
         }
 
         // Android's system property [name], or null when it cannot be read.

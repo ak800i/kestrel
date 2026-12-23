@@ -224,6 +224,31 @@ class EvaluationClockRunTest {
         }
     }
 
+    // The review of 23cca8b1..3f03015e: a run whose setup granted no alarm, the timer task's or another task's, holds no
+    // operation, so every check of its active policy and its revocation read the operations strictly too and require
+    // exactly `none`: an operation, a malformed answer or none at all is no evidence of such a run.
+    @Test fun aRunWithoutAlarmGrantsRefusesAnyOperationOrAMalformedOne() {
+        val missing = "clockPolicy=installed timerPolicy=record-1 active=${scope.runId} ended=none timer=none timers=none clockPath=none clockTraces=none"
+        for (timer in listOf(true, false)) {
+            scope.notes.remove(dev.kestrel.eval.task.TimerCleanup.GRANT)
+            if (timer) scope.notes[dev.kestrel.eval.task.TimerCleanup.GRANT] = scope.runId
+            for (operations in listOf("g0:launched", "garbage", "none,g0:done", "")) {
+                phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(scope.runId, operations = operations) }
+                scope.policyActive = true
+                assertThrows("timer=$timer $operations", Refusal::class.java) { EvaluationClockRun.check(scope) }
+                phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(null, scope.runId, operations) }
+                assertThrows("timer=$timer $operations", Refusal::class.java) { EvaluationClockRun.requireRevoked(scope) }
+            }
+            phone.adb.hook("CUSTOMIZATION_EVAL") { missing }
+            scope.policyActive = true
+            assertThrows("timer=$timer missing", Refusal::class.java) { EvaluationClockRun.check(scope) }
+            phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(scope.runId) }
+            EvaluationClockRun.check(scope)
+            phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(null, scope.runId) }
+            EvaluationClockRun.requireRevoked(scope)
+        }
+    }
+
     @Test fun ownerHooksAreNotASessionAndAvdsRemainUnrestricted() {
         val avd = FakeRun()
         EvaluationClockRun.start(avd.scope)

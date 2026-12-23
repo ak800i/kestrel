@@ -58,11 +58,19 @@ interface EvaluationClockPolicy {
         val reached = if (target != null) listOf(target.packageName, windowPackage(target.windowId)) else screen.windows.map { it.packageName }
         return reached.none { it in clocks }
     }
-    suspend fun authorize(plan: AlarmIdentity, now: ZonedDateTime): String?
+
+    /**
+     * Authorizes [plan] once, when the active run holds a grant of it in every field that has not ended and its first ring
+     * keeps the lead, by the policy's own time.
+     */
+    suspend fun authorize(plan: AlarmIdentity): String?
     suspend fun activeRun(): String?
 
-    /** Sends [intent] when the active run [run] may: [now] is the device's time right before the send, in its zone. */
-    suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, now: ZonedDateTime, send: suspend () -> ActionOutcome): ActionOutcome?
+    /**
+     * Sends [intent] when the active run [run] may, by the policy's own time, which it reads right before the send (the
+     * review of 23cca8b1..3f03015e): a caller's earlier time could carry a send past its grant's end.
+     */
+    suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, send: suspend () -> ActionOutcome): ActionOutcome?
     suspend fun advance(id: String, state: OperationState): Boolean
     suspend fun moving(id: String): Boolean
     fun observed(control: ClockControl) = Unit

@@ -40,6 +40,7 @@ class PhoneMeetingsTest {
     private var active: String? = null
     private var ended: String? = null
     private var hasCalendar = true
+    private var grantDelay = java.time.Duration.ZERO
 
     private inner class Phone(var now: LocalDateTime, val cards: MutableList<PhoneAlarm>) : PhoneAlarmUi {
         private var selection = emptyList<PhoneAlarm>()
@@ -123,7 +124,7 @@ class PhoneMeetingsTest {
     }
 
     init {
-        run.adb.hook("CUSTOMIZATION_EVAL") { extras ->
+        run.adb.hookWith("CUSTOMIZATION_EVAL") { extras ->
             when (extras["action"]) {
                 "start" -> {
                     active = extras["run"]
@@ -134,10 +135,16 @@ class PhoneMeetingsTest {
                     ended = active
                     active = null
                 }
-                "grant" -> grants += extras
+                // A grant reaches Kestrel [grantDelay] later, whose policy refuses it after the cutoff that it carries.
+                "grant" -> {
+                    phone.now += grantDelay
+                    val cutoff = extras["cutoff"]?.let(java.time.Instant::parse)
+                    if (cutoff != null && phone.now().toInstant() > cutoff) return@hookWith 1 to "error: Clock-policy change refused."
+                    grants += extras
+                }
             }
             val operations = grants.joinToString(",") { "${it["id"]}:none" }.ifEmpty { "none" }
-            FakeAdb.clockState(active, ended, operations)
+            0 to FakeAdb.clockState(active, ended, operations)
         }
         scope.phoneClock = phone
         scope.recovery = PhoneAlarmStore(root, scope.runId)
@@ -250,6 +257,37 @@ class PhoneMeetingsTest {
         assertEquals(2, grants.size)
         assertTrue(grants.toString(), grants.all { it["until"] == start.plus(java.time.Duration.ofMinutes(40)).toString() })
         assertTrue(run.restores.runAll().isEmpty())
+    }
+
+    // The review of 23cca8b1..3f03015e: a grant reaches Kestrel some time after the setup checked its bound, so each grant
+    // carries the setup's bound as its cutoff, which Kestrel's policy enforces when it accepts the grant. A grant checked
+    // a minute before the bound that arrives a minute after it is refused, and the setup fails with nothing left.
+    @Test
+    fun eachGrantCarriesTheSetupsBoundAsItsCutoff() {
+        val start = phone.now
+        assertTrue(setUp().all { it == SetupResult.Ready })
+        val bound = start.plusMinutes(30).atZone(zone).toInstant().toString()
+        assertTrue(grants.toString(), grants.size == 2 && grants.all { it["cutoff"] == bound })
+        assertTrue(run.restores.runAll().isEmpty())
+    }
+
+    @Test
+    fun aGrantThatReachesKestrelAfterTheSetupsBoundIsRefused() {
+        val start = phone.now
+        val failure = runCatching {
+            for (step in phoneSteps()) {
+                if (step is AlarmGrants) {
+                    phone.now = start.plusMinutes(29)
+                    grantDelay = java.time.Duration.ofMinutes(2)
+                }
+                assertEquals("$step", SetupResult.Ready, step.apply(scope))
+            }
+        }.exceptionOrNull()
+        assertTrue("$failure", failure != null && failure !is AssertionError)
+        assertTrue(grants.toString(), grants.isEmpty())
+        val failures = run.restores.runAll()
+        assertTrue(failures.map { "${it.what}: ${it.reason}" }.toString(), failures.isEmpty())
+        assertEquals(listOf(owner), phone.cards)
     }
 
     // The twelve alarms that only lengthen the list take free times, so an owner's alarm at one of the emulator's times for

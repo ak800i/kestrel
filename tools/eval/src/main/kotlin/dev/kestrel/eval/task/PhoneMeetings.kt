@@ -77,9 +77,9 @@ internal data class ReservedAlarmTimes(val weekly: List<LocalTime>, val fillers:
         /** The run's absolute deadline, which each grant carries. */
         fun runUntil(scope: RunScope): Instant = until(scope, RUN_UNTIL)
 
-        /** Throws, before the change, when the time is past the setup's bound. */
-        fun inBound(scope: RunScope, clock: PhoneAlarmUi) {
-            if (clock.now().toInstant() > setupUntil(scope)) throw SetupFailed(PhoneAlarmRun.PAST_BOUND)
+        /** Throws, before the change, when [now], the device's time read right before it, is past the setup's bound. */
+        fun inBound(scope: RunScope, now: java.time.ZonedDateTime) {
+            if (now.toInstant() > setupUntil(scope)) throw SetupFailed(PhoneAlarmRun.PAST_BOUND)
         }
 
         private fun until(scope: RunScope, key: String): Instant =
@@ -100,21 +100,22 @@ internal data class AlarmGrants(val times: List<LocalTime>) : Setup {
         val tomorrow = scope.values.date?.let(LocalDate::parse) ?: throw SetupFailed("The run has no {date}: Tomorrow did not run first.")
         EvaluationClockRun.check(scope)
         for ((index, time) in times.withIndex()) {
-            ReservedAlarmTimes.inBound(scope, clock)
             val record = store.read()
             require(time in record.times)
-            val first = PhoneAlarms.firstRing(time, clock.now())
+            // The bound and the first ring by one fresh time, right before the grant; the grant then carries the bound as its
+            // cutoff, which Kestrel's policy enforces when the grant reaches it (the review of 23cca8b1..3f03015e).
+            val now = clock.now()
+            ReservedAlarmTimes.inBound(scope, now)
+            val first = PhoneAlarms.firstRing(time, now)
             val alarm = PhoneAlarm(time, record.marker, rings = first, on = true)
             val id = "${scope.runId}-${index + 1}"
             val operation = PhoneOperation(alarm, AlarmState.CREATING, alarm.copy(rings = tomorrow).takeIf { tomorrow > first }, grant = id)
             scope.restores.change("alarm authorization", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") {
-                store.write(record.copy(operations = record.operations + operation))
-                scope.notes["clockGrant"] = scope.runId
                 val fields = mapOf(
-                    "id" to id, "label" to alarm.label, "time" to "$time", "first" to "$first", "date" to "$tomorrow", "until" to "${ReservedAlarmTimes.runUntil(scope)}",
+                    "id" to id, "label" to alarm.label, "time" to "$time", "first" to "$first", "date" to "$tomorrow",
+                    "until" to "${ReservedAlarmTimes.runUntil(scope)}", "cutoff" to "${ReservedAlarmTimes.setupUntil(scope)}",
                 )
-                val granted = scope.hooks.clockPolicy("grant", scope.runId, fields)
-                check(granted["clockPolicy"] == "installed" && granted["active"] == scope.runId)
+                EvaluationClockRun.grantAlarm(scope, store, record, operation, fields)
             }
         }
         return SetupResult.Ready

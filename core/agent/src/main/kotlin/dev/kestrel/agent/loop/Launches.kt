@@ -48,7 +48,7 @@ internal class Launches(private val run: TaskRun) {
             when (activity.intent.action) {
                 "android.intent.action.SET_ALARM", "android.intent.action.SET_TIMER" -> {
                     if (target != clock || target != ClockApps.ownerPhonePackage) return denied
-                    policy.dispatch(run.clockRun ?: return denied, alarmOperation, activity.intent, run.ports.clock.now(), ::send) ?: return denied
+                    policy.dispatch(run.clockRun ?: return denied, alarmOperation, activity.intent, ::send) ?: return denied
                 }
                 "android.intent.action.SHOW_ALARMS" -> send()
                 // An intent without a target opens Android's chooser, from which any of its handlers may take it.

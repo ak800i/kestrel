@@ -86,8 +86,10 @@ Describe 'The A71 prompts that reach the run log' {
             'Set-Content', 'Add-Content', 'Clear-Content', 'Set-ItemProperty', 'New-ItemProperty'
         $script:VariableParameters = '^(?i)(OutVariable|ov|PipelineVariable|pv|ErrorVariable|ev|WarningVariable|wv|InformationVariable|iv)$'
 
-        # A command's name as PowerShell runs it: an alias resolved to its command, also a quoted name after &.
+        # A command's name as PowerShell runs it: an alias resolved to its command, also a quoted name after &, and a
+        # module-qualified name, such as Microsoft.PowerShell.Utility\Set-Variable, resolved to the command that it names.
         function Resolve-CommandName([string]$Name) {
+            if ($Name -match '^[A-Za-z0-9_.-]+\\(?<command>[^\\]+)$') { return Resolve-CommandName $Matches.command }
             $alias = Get-Alias -Name $Name -ErrorAction Ignore
             if ($alias) { return $alias.ResolvedCommandName }
             $Name
@@ -264,6 +266,17 @@ Describe 'The A71 prompts that reach the run log' {
     # The script scope's protected variables can be set from any function of the file, with -Scope Script.
     It 'refuses a variable-writing command on a protected variable anywhere in its file' {
         $source = (Get-Content -Raw -LiteralPath "$PSScriptRoot\..\a71-agent.ps1") + "`nfunction Set-Refusal { Set-Variable -Scope Script -Name compareRefused -Value `$args[0] }`n"
+        $tree = [Parser]::ParseInput($source, [ref]$null, [ref]$null)
+        Find-UnsafeItemText $tree 'a71-agent.ps1' | Should -Match 'variable-writing command'
+    }
+
+    # The review of 23cca8b1..3f03015e: outside the prompt wrapper only the variable-writing rule applies, so a
+    # module-qualified name must resolve to the cmdlet that it runs.
+    It 'refuses the module-qualified <Command> on a protected variable outside the prompt wrapper' -ForEach @(
+        @{ Command = 'Microsoft.PowerShell.Utility\Set-Variable'; Arguments = '-Scope Script -Name compareRefused -Value $args[0]' }
+        @{ Command = 'Microsoft.PowerShell.Management\Set-Item'; Arguments = '-Path variable:script:compareRefused -Value $args[0]' }
+    ) {
+        $source = (Get-Content -Raw -LiteralPath "$PSScriptRoot\..\a71-agent.ps1") + "`nfunction Set-Refusal { $Command $Arguments }`n"
         $tree = [Parser]::ParseInput($source, [ref]$null, [ref]$null)
         Find-UnsafeItemText $tree 'a71-agent.ps1' | Should -Match 'variable-writing command'
     }

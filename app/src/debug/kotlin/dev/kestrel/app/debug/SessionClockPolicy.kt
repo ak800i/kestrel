@@ -21,9 +21,11 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZonedDateTime
 
-internal class SessionClockPolicy(private val store: SettingsStore) : EvaluationClockPolicy {
+/**
+ * [clock] is the policy's own clock, read inside its lock right before each decision (the review of 23cca8b1..3f03015e).
+ */
+internal class SessionClockPolicy(private val store: SettingsStore, private val clock: PolicyClock) : EvaluationClockPolicy {
     @Serializable
     internal data class Grant(
         val run: String,
@@ -34,12 +36,12 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val first: String,
         val final: String?,
         val state: String? = null,
-        val until: String? = null,
+        val deadline: Deadline? = null,
     ) {
         fun matches(plan: AlarmIdentity) = label == plan.label && time == plan.time.toString() &&
             days == plan.days.map { it.value }.toSet() && first == plan.firstRing.toString() && final == plan.finalDate?.toString()
 
-        fun usable(now: ZonedDateTime) = within(until, now)
+        fun usable(now: PolicyTime) = deadline?.open(now) == true
 
         override fun toString() = "Grant(state=$state)"
     }
@@ -54,10 +56,10 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
     }
 
     /**
-     * [timer] says that the active run may set a timer until [timerUntil], [timers] are the ones that it asked for. [ended]
-     * is the run that the last revocation ended: its grants and timers stay, unusable without an active run, as the evidence
-     * of what it did until the next run starts (the review of plan 9C). Every grant ends at its own instant, which the
-     * evaluation gives with it, at most [MAX_GRANT] after the grant; a grant stored without one is never usable.
+     * [timer] says that the active run may set a timer until [timerDeadline], [timers] are the ones that it asked for.
+     * [ended] is the run that the last revocation ended: its grants and timers stay, unusable without an active run, as the
+     * evidence of what it did until the next run starts (the review of plan 9C). Every grant ends at its own [Deadline],
+     * which the evaluation gives with it, at most [MAX_GRANT] after the grant; a grant stored without one is never usable.
      */
     @Serializable
     internal data class State(
@@ -66,7 +68,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val timer: Boolean = false,
         val timers: List<RecordedTimer> = emptyList(),
         val ended: String? = null,
-        val timerUntil: String? = null,
+        val timerDeadline: Deadline? = null,
     )
 
     private val lock = Mutex()
@@ -100,40 +102,46 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         store.set(KEY, State(run, emptyList()))
     }
 
-    suspend fun grant(run: String, id: String, alarm: AlarmIdentity, until: Instant, now: Instant) = lock.withLock {
+    /**
+     * Grants [run] the alarm [alarm] until [until]. [cutoff] is the latest instant at which the evaluation's setup lets
+     * the grant be accepted (the review of 23cca8b1..3f03015e): a grant that reaches Kestrel after it is refused.
+     */
+    suspend fun grant(run: String, id: String, alarm: AlarmIdentity, until: Instant, cutoff: Instant) = lock.withLock {
         val state = current()
         check(state.active == run && !state.timer && state.grants.none { it.id == id || it.matches(alarm) })
         require(ID.matches(id))
-        requireUntil(until, now)
+        val now = clock.now()
+        require(!now.wall.toInstant().isAfter(cutoff))
+        val deadline = Deadline.of(until, now, MAX_GRANT)
         val label = requireNotNull(alarm.label)
         require(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}").matches(label))
         alarm.finalDate?.let { require(alarm.days.isEmpty() && it >= alarm.firstRing) }
         val grant = Grant(
             run, id, label, alarm.time.toString(), alarm.days.map { it.value }.toSet(), alarm.firstRing.toString(), alarm.finalDate?.toString(),
-            until = until.toString(),
+            deadline = deadline,
         )
         store.set(KEY, state.copy(grants = state.grants + grant))
     }
 
-    suspend fun grantTimer(run: String, until: Instant, now: Instant) = lock.withLock {
+    suspend fun grantTimer(run: String, until: Instant) = lock.withLock {
         val state = current()
         check(state.active == run && state.grants.isEmpty() && !state.timer)
-        requireUntil(until, now)
-        store.set(KEY, state.copy(timer = true, timerUntil = until.toString()))
+        store.set(KEY, state.copy(timer = true, timerDeadline = Deadline.of(until, clock.now(), MAX_GRANT)))
     }
-
-    private fun requireUntil(until: Instant, now: Instant) = require(until > now && !until.isAfter(now.plus(MAX_GRANT)))
 
     override suspend fun activeRun() = read()?.active
 
-    override suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, now: ZonedDateTime, send: suspend () -> ActionOutcome): ActionOutcome? = lock.withLock {
+    override suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, send: suspend () -> ActionOutcome): ActionOutcome? = lock.withLock {
         val state = read() ?: return null
         if (run != state.active) return null
+        // The time of the send, read after the stored state (the review of 23cca8b1..3f03015e): a slow read of the state
+        // must not carry a send past its grant's end or its first ring.
+        val now = clock.now()
         if (operation == null) {
             // Decision 19: on an owner's phone no evaluation starts a real timer, because only its owner could stop one that
             // rings (the A71's of 2026-12-23 rang until someone dismissed it). The run's SET_TIMER is recorded instead, as it
             // came, for the timer task's check, and answered as a send that succeeded.
-            if (!state.timer || !within(state.timerUntil, now) || intent.action != AlarmClock.ACTION_SET_TIMER || state.timers.size >= MAX_TIMERS) return null
+            if (!state.timer || state.timerDeadline?.open(now) != true || intent.action != AlarmClock.ACTION_SET_TIMER || state.timers.size >= MAX_TIMERS) return null
             val seconds = (intent.extras[AlarmClock.EXTRA_LENGTH] as? IntentExtra.Number)?.value ?: return null
             val skipUi = (intent.extras[AlarmClock.EXTRA_SKIP_UI] as? IntentExtra.Flag)?.value == true
             val label = (intent.extras[AlarmClock.EXTRA_MESSAGE] as? IntentExtra.Text)?.value
@@ -146,8 +154,8 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         // the zone since the authorization may have moved, and the read of the list took a while.
         val first = LocalDate.parse(grant.first)
         val time = LocalTime.parse(grant.time)
-        if (AlarmDay.first(time, grant.days.map(DayOfWeek::of).toSet(), now.toLocalDateTime()) != first) return null
-        if (!AlarmLead.holds(first, time, now)) return null
+        if (AlarmDay.first(time, grant.days.map(DayOfWeek::of).toSet(), now.wall.toLocalDateTime()) != first) return null
+        if (!AlarmLead.holds(first, time, now.wall)) return null
         send().also { if (it.done) persist(state, grant, OperationState.LAUNCHED) }
     }
 
@@ -175,19 +183,26 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val state = current()
         check(state.active == null || state.active == run)
         if (state.active == null) return describe(state)
-        val ended = State(null, state.grants.filter { it.run == run }, state.timer, state.timers.filter { it.run == run }, ended = run, timerUntil = state.timerUntil)
+        val ended = State(null, state.grants.filter { it.run == run }, state.timer, state.timers.filter { it.run == run }, ended = run, timerDeadline = state.timerDeadline)
         store.set(KEY, ended)
         describe(ended)
     }
 
-    override suspend fun authorize(plan: AlarmIdentity, now: ZonedDateTime): String? = lock.withLock {
+    override suspend fun authorize(plan: AlarmIdentity): String? = lock.withLock {
         val state = read() ?: return null
+        val now = clock.now()
         val grant = state.grants.singleOrNull { it.run == state.active && it.state == null && it.matches(plan) && it.usable(now) } ?: return null
-        if (!AlarmLead.holds(plan.firstRing, plan.time, now)) return null
+        if (!AlarmLead.holds(plan.firstRing, plan.time, now.wall)) return null
         persist(state, grant, OperationState.LAUNCHING)
         grant.id
     }
 
+    /**
+     * Moves operation [id] to [state]. LAUNCHED and SAVED record a press that the policy let happen; MOVING, which lets the
+     * editor's presses run ([moving]), and DONE, which says that the operation ended as it should, need a grant that has
+     * not ended (the review of 23cca8b1..3f03015e). So an operation that its grant's end cuts short keeps the state in
+     * which the end found it, as the recovery's evidence.
+     */
     override suspend fun advance(id: String, state: OperationState): Boolean = lock.withLock {
         val record = read() ?: return false
         val grant = record.grants.singleOrNull { it.run == record.active && it.id == id } ?: return false
@@ -195,9 +210,9 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val valid = when (state) {
             OperationState.LAUNCHING -> false
             OperationState.LAUNCHED -> previous == OperationState.LAUNCHING
-            OperationState.MOVING -> previous == OperationState.LAUNCHED && grant.final != null
+            OperationState.MOVING -> previous == OperationState.LAUNCHED && grant.final != null && grant.usable(clock.now())
             OperationState.SAVED -> previous == OperationState.MOVING
-            OperationState.DONE -> previous in setOf(OperationState.LAUNCHED, OperationState.MOVING, OperationState.SAVED)
+            OperationState.DONE -> previous in setOf(OperationState.LAUNCHED, OperationState.MOVING, OperationState.SAVED) && grant.usable(clock.now())
         }
         if (valid) persist(record, grant, state)
         valid
@@ -207,9 +222,11 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         store.set(KEY, state.copy(grants = state.grants.map { if (it.id == grant.id) grant.copy(state = next.name) else it }))
     }
 
-    override suspend fun moving(id: String): Boolean {
+    /** Whether the editor's next press, Save among them, may run for operation [id]: it is moving, and its grant has not ended. */
+    override suspend fun moving(id: String): Boolean = lock.withLock {
         val state = read() ?: return false
-        return state.grants.any { it.run == state.active && it.id == id && it.state == OperationState.MOVING.name }
+        val grant = state.grants.singleOrNull { it.run == state.active && it.id == id && it.state == OperationState.MOVING.name } ?: return false
+        grant.usable(clock.now())
     }
 
     companion object {
@@ -225,9 +242,6 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
 
         /** The longest that a grant may last: the evaluation's setup and run of the task that it serves. */
         val MAX_GRANT: Duration = Duration.ofHours(1)
-
-        // Whether [now] is not after the grant's end [until]; a grant without an end is never usable.
-        private fun within(until: String?, now: ZonedDateTime) = until != null && !now.toInstant().isAfter(Instant.parse(until))
 
         // ClockListReading.trace's form: scrolls, numbers and fixed words, never a text of the screen.
         private val TRACE = Regex("[a-z0-9;,:^?|!-]{1,4000}")

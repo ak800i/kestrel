@@ -2,11 +2,15 @@ package dev.kestrel.eval.run
 
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.hook.HookClient
 import dev.kestrel.eval.hook.HookError
 import dev.kestrel.eval.hook.HookLost
 import dev.kestrel.eval.hook.Hooks
+import dev.kestrel.eval.task.PhoneAlarmRecord
 import dev.kestrel.eval.task.PhoneAlarmStore
+import dev.kestrel.eval.task.PhoneOperation
 import dev.kestrel.eval.task.RunScope
+import dev.kestrel.eval.task.SetupFailed
 import dev.kestrel.eval.task.TimerCleanup
 import java.time.Instant
 import kotlin.time.Duration.Companion.minutes
@@ -29,7 +33,6 @@ internal object EvaluationClockRun {
         if (!scope.policyActive) throw Refusal("Missing active clock policy.")
         val answer = scope.hooks.clockPolicy("state", scope.runId)
         if (answer["clockPolicy"] != "installed" || answer["active"] != scope.runId) throw Refusal("Evaluation clock policy lost.")
-        if (!scope.notes.containsKey("clockGrant")) return
         val states = granted(scope, answer)
         if (states.values.any { it != "none" }) {
             val path = answer["clockPath"]?.takeIf { it.matches(Regex("[A-Z_,]{1,600}")) } ?: "none"
@@ -50,10 +53,12 @@ internal object EvaluationClockRun {
     }
 
     // The policy's operations of the run, which must name exactly the grants that the recovery record holds (the review of
-    // plan 9C): a grant that the policy does not name, or one that the record does not, is no evidence of either.
+    // plan 9C): a grant that the policy does not name, or one that the record does not, is no evidence of either. A run
+    // whose setup granted no alarm, such as the timer task's or any other task's, has no record of grants, so its policy
+    // must answer exactly `none` (the review of 23cca8b1..3f03015e).
     private fun granted(scope: RunScope, answer: HookAnswer): Map<String, String> {
         val states = operations(answer["operations"])
-        val recorded = checkNotNull(scope.recovery).read().operations.mapNotNull { it.grant }
+        val recorded = if (scope.notes.containsKey("clockGrant")) checkNotNull(scope.recovery).read().operations.mapNotNull { it.grant } else emptyList()
         if (states.keys != recorded.toSet() || recorded.toSet().size != recorded.size) throw Refusal(UNMATCHED)
         return states
     }
@@ -99,6 +104,31 @@ internal object EvaluationClockRun {
     fun grantUntil(now: Instant): Instant = now.plus(Runner.LIMIT.plus(AFTER_GRANT).toJavaDuration())
 
     /**
+     * The latest instant at which Kestrel accepts a grant that its setup checked at [checked]: within the one hook call that
+     * carries it, so that a grant that arrives late is refused (the review of 23cca8b1..3f03015e). meetings-alarms gives its
+     * setup's bound instead ([dev.kestrel.eval.task.ReservedAlarmTimes]).
+     */
+    fun grantCutoff(checked: Instant): Instant = checked.plus(HookClient.TIMEOUT.toJavaDuration())
+
+    /**
+     * Grants the alarm of [operation] in Kestrel's policy with [fields], after it is recorded in [record], the run's
+     * recovery record in [store] (decision 9). Kestrel's refusal, such as of a grant that reached it after its cutoff,
+     * changes nothing in its policy, so the operation leaves the record again and the setup fails; a lost answer keeps it,
+     * and the revocation's evidence settles it.
+     */
+    fun grantAlarm(scope: RunScope, store: PhoneAlarmStore, record: PhoneAlarmRecord, operation: PhoneOperation, fields: Map<String, String>) {
+        store.write(record.copy(operations = record.operations + operation))
+        scope.notes["clockGrant"] = scope.runId
+        val granted = try {
+            scope.hooks.clockPolicy("grant", scope.runId, fields)
+        } catch (e: HookError) {
+            store.write(record)
+            throw SetupFailed("Kestrel's clock policy refused the run's alarm grant: ${e.message}")
+        }
+        check(granted["clockPolicy"] == "installed" && granted["active"] == scope.runId)
+    }
+
+    /**
      * Pushes the restore that removes the run's test alarms by its recovery record ([recover]), and above it the revocation
      * of the run's clock grants, which runs first. The removal runs only once the revocation is confirmed ([requireRevoked]):
      * a grant that is still usable could add an alarm after the reconciliation, which would then delete the record that
@@ -122,7 +152,8 @@ internal object EvaluationClockRun {
         if (!OwnerPhoneGuard.required(scope.device) || !scope.policyActive) return
         val ended = revoke(scope.hooks, scope.runId)
         scope.policyActive = false
-        if (scope.notes.containsKey("clockGrant")) mirror(scope, granted(scope, ended))
+        val states = granted(scope, ended)
+        if (scope.notes.containsKey("clockGrant")) mirror(scope, states)
         if (scope.notes.containsKey(TimerCleanup.GRANT)) scope.console.line("clock-timer=${ended["timers"]?.takeIf(TIMERS::matches) ?: "unknown"}")
     }
 
