@@ -131,18 +131,26 @@ class ScannedRowsTest {
         assertTrue(result, "6 rows in reading order" in result)
     }
 
+    // A list reports as visible only the rows inside its padding, while Kestrel also sees the rows in the padding. On every
+    // page the reported range lies within the mapped rows, at one offset between the list's positions and the merged list's.
     @Test
-    fun theLastVisibleItemMustMoveAsTheRowsDo() = runTest {
+    fun theLastVisibleItemMustLieWithinTheMappedRows() = runTest {
         val result = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, 8, 1, 4), ScrollMotion(300, 900, 8, 2, 6)))
-        assertEquals(result, "No merged list of rows: the last visible item disagrees with the measured scroll.", merged(result))
+        assertEquals(result, "No merged list of rows: $RANGE.", merged(result))
     }
 
     @Test
-    fun theFirstVisibleItemMustMoveAsTheRowsDo() = runTest {
-        val consistent = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, 8, 1, 4), ScrollMotion(300, 900, 8, 2, 5)))
-        assertEquals(consistent, "6 rows in reading order", merged(consistent).substringBefore(","))
-        val result = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, 8, 1, 4), ScrollMotion(300, 900, 8, 3, 5)))
-        assertEquals(result, "No merged list of rows: the first visible item disagrees with the measured scroll.", merged(result))
+    fun theFirstVisibleItemMustLieWithinTheMappedRows() = runTest {
+        val result = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, 8, 1, 4), ScrollMotion(300, 900, 8, 1, 5)))
+        assertEquals(result, "No merged list of rows: $RANGE.", merged(result))
+    }
+
+    // Plan 9B's A75: on kestrel-aw, Tasks.org's list kept a row in its bottom padding on one page and none on the next, so
+    // its reported last item stayed while the rows moved by one.
+    @Test
+    fun aRowInTheListsPaddingIsOutsideItsReportedRange() = runTest {
+        val result = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, 8, 1, 4), ScrollMotion(300, 900, 8, 2, 4)))
+        assertEquals(result, "6 rows in reading order", merged(result).substringBefore(","))
     }
 
     @Test
@@ -377,6 +385,7 @@ class ScannedRowsTest {
     private companion object {
         const val APP = "com.example.tasks"
         const val BACKWARDS = "the list scrolled backwards during the drag"
+        const val RANGE = "the visible items that the list reports disagree with the measured scroll"
         val EIGHT = listOf("A", "B", "C", "D", "E", "F", "G", "H").map { Item(null, it) }
     }
 }

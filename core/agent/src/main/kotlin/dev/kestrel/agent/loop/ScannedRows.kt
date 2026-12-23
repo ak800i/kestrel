@@ -57,17 +57,18 @@ internal class ScannedRows {
         val viewport = elements[list]
         val bounds = listed.map { elements[it.index].bounds }
         val before = previous
-        val start = if (before == null || indexed) {
-            0
+        val follow = if (before == null || indexed) {
+            Follow.At(0, null)
         } else {
             if (listed.any { elements[it.index].listRow != null }) return stop(NO_POSITIONS)
-            when (val follow = before.next(viewport, bounds, measured)) {
-                is Follow.Conflict -> return stop(follow.why)
-                is Follow.At -> follow.start
+            when (val next = before.next(viewport, bounds, measured)) {
+                is Follow.Conflict -> return stop(next.why)
+                is Follow.At -> next
             }
         }
+        val start = follow.start
         val motion = (measured?.evidence as? ScrollEvidence.Valid)?.motion
-        previous = ListPage(viewport, bounds, start, motion)
+        previous = ListPage(viewport, bounds, start, motion, follow.offsets)
         val page = sortedMapOf<Int, Row>()
         for ((order, row) in listed.withIndex()) {
             val position = if (indexed) elements[row.index].listRow!! else start + order

@@ -9,9 +9,11 @@ import dev.kestrel.screen.model.ScrollMotion
 
 /**
  * One page of a read of a list without row positions (spec 11.4): the [list], its rows' bounds in reading order, the place
- * of its first row in the merged list ([start]), and the measured [motion] of the drag that reached it, null for the first.
+ * of its first row in the merged list ([start]), the measured [motion] of the drag that reached it, null for the first, and
+ * the offsets between the list's own item positions and the merged list's that every page's reported range allows so far
+ * ([offsets], null before any range).
  */
-internal class ListPage(val list: ScreenElement, val rows: List<IntRect>, val start: Int, val motion: ScrollMotion?) {
+internal class ListPage(val list: ScreenElement, val rows: List<IntRect>, val start: Int, val motion: ScrollMotion?, val offsets: IntRange? = null) {
     /**
      * Where the page [rows] of [list], which the drag [measured] reached from this page and measured, starts in the merged
      * list: both pages are compared in the new page's coordinates, in the strip that both show, and each row keeps its own
@@ -45,11 +47,12 @@ internal class ListPage(val list: ScreenElement, val rows: List<IntRect>, val st
         }
         val at = start + shared.first().index - visible.first().index
         if (previous != null && previous.count >= 0 && move.count >= 0 && previous.count != move.count) return Follow.Conflict(COUNT_CHANGED)
-        if (previous != null && previous.first >= 0 && move.first >= 0 && move.first - previous.first != at - start) return Follow.Conflict(FIRST)
-        if (previous != null && previous.last >= 0 && move.last >= 0 && move.last - previous.last != (at + rows.size) - (start + this.rows.size)) {
-            return Follow.Conflict(LAST)
-        }
-        return Follow.At(at)
+        // A list reports only the items inside its padding as visible, so its range lies within the rows that Kestrel maps on
+        // the page, at one offset between its positions and the merged list's on every page.
+        val reported = if (move.first >= 0 && move.last >= 0) (move.last - (at + rows.size - 1))..(move.first - at) else null
+        val allowed = if (offsets != null && reported != null) maxOf(offsets.first, reported.first)..minOf(offsets.last, reported.last) else offsets ?: reported
+        if (allowed != null && allowed.isEmpty()) return Follow.Conflict(RANGE)
+        return Follow.At(at, allowed)
     }
 
     // Whether the drag started on this page: the list and its rows where this page saw them.
@@ -68,14 +71,13 @@ internal class ListPage(val list: ScreenElement, val rows: List<IntRect>, val st
         const val NO_SHARED_ROWS = "the rows have no overlap"
         const val BOUNDS = "the row bounds disagree with the measured scroll"
         const val COUNT_CHANGED = "the list's item count changed"
-        const val FIRST = "the first visible item disagrees with the measured scroll"
-        const val LAST = "the last visible item disagrees with the measured scroll"
+        const val RANGE = "the visible items that the list reports disagree with the measured scroll"
     }
 }
 
 /** Where a page starts in the merged list ([At]), or why it cannot join it ([Conflict]). */
 internal sealed interface Follow {
-    class At(val start: Int) : Follow
+    class At(val start: Int, val offsets: IntRange?) : Follow
 
     class Conflict(val why: String) : Follow
 }
