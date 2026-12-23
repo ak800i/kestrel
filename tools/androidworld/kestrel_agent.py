@@ -3,8 +3,9 @@
 At the first `step` of an episode, `KestrelAgent` hands the goal to Kestrel once through `:tools:eval`'s `androidworld
 task` with the task's AndroidWorld budget as its step limit, passes the run's answer to AndroidWorld as an `answer`
 action, quiesces the attempt (R3-2), and returns `done` exactly when the run made a final claim (decision 25). The later
-steps of the episode return `done=False` at once and touch nothing. `reset` resets the environment and forgets the
-episode, so that nothing of one episode reaches the next (I5).
+steps of the episode return `done=False` at once and touch nothing. `reset` resets the environment, hides the pointer
+location that android_env shows, as AndroidWorld's own agents do, and forgets the episode, so that nothing of one episode
+reaches the next (I5).
 """
 
 from __future__ import annotations
@@ -46,6 +47,9 @@ class KestrelAgent(base_agent.EnvironmentInteractingAgent):
 
   def reset(self, go_home: bool = False) -> None:
     super().reset(go_home)
+    # android_env turns on Android's pointer location, which draws each gesture's trail and the coordinates over every app,
+    # so they would be in Kestrel's screenshots; AndroidWorld's own agents hide it at each reset (plan 9B, A71).
+    self.env.hide_automation_ui()
     self._forget()
     self._attempt = self._context.prepared()
 

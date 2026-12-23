@@ -58,6 +58,18 @@ def test_the_first_step_runs_the_tool_once_with_the_goal_and_the_budget_and_late
   assert tool.quiesced == ['a0']
 
 
+def test_each_reset_hides_the_pointer_location_that_android_env_shows_as_androidworlds_own_agents_do(tmp_path):
+  # android_env turns on Android's pointer location, whose trails and coordinates are drawn over every app; AndroidWorld's
+  # agents hide it at each reset (plan 9B, A71), and Kestrel's screenshots must not hold it either.
+  tool = Tool([DONE, DONE])
+  agent, context, env = agent_of(tmp_path, tool)
+
+  episode(agent, context, 'First goal.', 10, 'First_0')
+  episode(agent, context, 'Second goal.', 10, 'Second_0')
+
+  assert env.events == ['reset', 'hide-automation-ui'] * 2
+
+
 def test_a_second_episode_on_the_same_agent_gets_nothing_of_a_first_one_that_failed(tmp_path):
   failed = {'phase': 'started', 'claim': 'none', 'done': False, 'answerFrom': 'say', 'answer': 'stale', 'fault': lifecycle.TIMEOUT_AFTER_START}
   quiet = {'phase': 'ended', 'claim': 'complete', 'done': True, 'answerFrom': 'none', 'answer': '', 'fault': None}

@@ -21,6 +21,9 @@ class FakeEnv:
     self.interaction_cache = ''
     self.events.append('reset')
 
+  def hide_automation_ui(self) -> None:
+    self.events.append('hide-automation-ui')
+
   def execute_action(self, action: json_action.JSONAction) -> None:
     if action.action_type == json_action.ANSWER:
       self.interaction_cache = action.text
