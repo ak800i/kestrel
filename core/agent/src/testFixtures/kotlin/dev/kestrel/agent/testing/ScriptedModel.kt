@@ -168,7 +168,8 @@ class ScriptedModel(
         val credits = if (scripted == null) 0.0 else scripted["credits"]?.jsonPrimitive?.doubleOrNull ?: DEFAULT_CREDITS
         val id = if (role == ModelRole.LIGHTWEIGHT) model.lightweight.id else model.versatile.id
         val usage = Usage(input = RequestTokens.of(request).toLong(), output = RequestTokens.of(message).toLong())
-        return PricedResponse(ChatResponse(message, StopReason.TOOL_CALL, usage, id, null), Cost(credits / 100, credits, estimated = false, priceKnown = true, planUsage = false), RequestStyle.CHAT_COMPLETIONS)
+        val stop = scripted?.get("stop")?.jsonPrimitive?.contentOrNull?.let { StopReason.valueOf(it) } ?: StopReason.TOOL_CALL
+        return PricedResponse(ChatResponse(message, stop, usage, id, null), Cost(credits / 100, credits, estimated = false, priceKnown = true, planUsage = false), RequestStyle.CHAT_COMPLETIONS)
     }
 
     /** [reply] when [request] holds each of its `requires` and none of its `refuses`, else a fail call with [MISMATCH]. */

@@ -18,6 +18,7 @@ import dev.kestrel.providers.discovery.DiscoveredModel
 import dev.kestrel.providers.profiles.HistoryBudgetChoice
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
+import dev.kestrel.providers.styles.DefaultReasoning
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -117,6 +118,7 @@ internal object ModelInfos {
                 takesImages = InputKind.IMAGE in entry.input,
                 signedThinking = !copilot && SIGNED_THINKING.containsMatchIn(entry.id.lowercase().replace(Regex("[._\\s]+"), "-")),
                 unusable = ProfileChecks.unusable(profile, provider?.style, entry),
+                reasonsUnasked = DefaultReasoning.reasonsUnasked(entry.id, entry.reasoning),
             )
         }
         return ModelInfo(

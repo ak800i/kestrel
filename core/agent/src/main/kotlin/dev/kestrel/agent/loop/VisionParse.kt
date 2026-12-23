@@ -8,6 +8,7 @@ import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.ChatResponse
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.chat.ReasoningLevel
+import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.chat.ToolChoice
 import dev.kestrel.providers.chat.ToolSpec
 import dev.kestrel.screen.model.IntRect
@@ -91,14 +92,17 @@ object VisionParses {
         ),
     )
 
-    // The parse transcribes what the picture shows, so it asks for the least reasoning: reasoning shares the output limit
-    // with the elements, and a reply cut at that limit is no parse.
-    fun request(image: Part.Image): ChatRequest = ChatRequest(
+    /**
+     * The parse's request. It transcribes what the picture shows, so it asks a model that reasons unasked ([reasonsUnasked])
+     * for the least reasoning, which shares the output limit with the elements, as a reply cut at that limit is no parse; a
+     * model that does not reason unasked gets no level, which would turn its reasoning on (plan 9B, A77).
+     */
+    fun request(image: Part.Image, reasonsUnasked: Boolean): ChatRequest = ChatRequest(
         system = SYSTEM,
         messages = listOf(ChatMessage.User(listOf(Part.Text("The screenshot:"), image))),
         tools = listOf(SPEC),
         toolChoice = ToolChoice.REQUIRED,
-        reasoning = ReasoningLevel.MINIMAL,
+        reasoning = ReasoningLevel.MINIMAL.takeIf { reasonsUnasked },
         maxOutputTokens = OUTPUT_TOKENS,
     )
 
@@ -112,6 +116,17 @@ object VisionParses {
 
     /** Whether [request] is a parse's request: the scripted model answers it apart from its script. */
     fun isParse(request: ChatRequest): Boolean = request.tools.singleOrNull()?.name == TOOL
+
+    /**
+     * Whether a malformed [response] is worth asking for once more (plan 9B, A77): only a reply that ended whole, with no more
+     * elements than the cap, as one that wrote a box as "..." did. A reply cut at the output limit, filtered, or over the cap
+     * would come back so again.
+     */
+    fun worthAsking(response: ChatResponse): Boolean {
+        if (response.stop != StopReason.END && response.stop != StopReason.TOOL_CALL) return false
+        val call = response.message.parts.filterIsInstance<AssistantPart.ToolCall>().singleOrNull { it.name == TOOL } ?: return true
+        return ((call.arguments["elements"] as? JsonArray)?.size ?: 0) <= MAX_ELEMENTS
+    }
 
     /** The elements of [response] in screen coordinates of [area], the picture's place on the screen; null when malformed. */
     fun elements(response: ChatResponse, area: IntRect): List<ParsedElement>? {

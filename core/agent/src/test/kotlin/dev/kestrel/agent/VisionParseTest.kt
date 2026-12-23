@@ -241,6 +241,28 @@ class VisionParseTest {
         assertFalse(twice.requestText(0).contains("VISION"))
     }
 
+    // A77: a reply cut at the output limit, a filtered one or one over the cap would come back so again, so it is asked once.
+    @Test
+    fun aParseThatCannotComeBackWholeIsAskedOnce() = runTest {
+        val cells = (0 until 201).joinToString(",") { """{"text": "${it + 1}", "role": "text", "box": [0, 0, 10, 10]}""" }
+        val replies = listOf(
+            buildJsonObject {
+                put("parse", Json.parseToJsonElement("""[{"text": "Search", "role": "icon", "box": [30, 90, 120, 110]}, {"role": "icon"}]"""))
+                put("stop", "MAX_TOKENS")
+            },
+            buildJsonObject {
+                put("parse", Json.parseToJsonElement("""[{"role": "icon"}]"""))
+                put("stop", "FILTERED")
+            },
+            buildJsonObject { put("parse", Json.parseToJsonElement("[$cells]")) },
+        )
+        for (reply in replies) {
+            val harness = drawing(reply)
+            assertEquals(VisionCounts(asked = 1, malformed = 1), harness.run("Draw a circle").vision)
+            assertEquals(1, harness.model.parses.size)
+        }
+    }
+
     // Behaviour 4: a recorded reply becomes elements in screen coordinates, and a malformed one is refused.
     @Test
     fun aReplyIsParsedStrictly() {
@@ -281,10 +303,12 @@ class VisionParseTest {
 
     // A76: the parse transcribes, so its reasoning spent the output that the elements needed; with 1,464 and 1,577
     // reasoning tokens two month grids were cut at the output limit before their list of elements ended.
+    // A77: a model that does not reason unasked, as adaptive Claude 4.6 models, gets no level, which would turn its thinking on.
     @Test
     fun theParseAsksForTheLeastReasoning() {
-        val request = VisionParses.request(Part.Image(ImageType.PNG, ByteArray(4)))
+        val image = Part.Image(ImageType.PNG, ByteArray(4))
 
-        assertEquals(ReasoningLevel.MINIMAL, request.reasoning)
+        assertEquals(ReasoningLevel.MINIMAL, VisionParses.request(image, reasonsUnasked = true).reasoning)
+        assertNull(VisionParses.request(image, reasonsUnasked = false).reasoning)
     }
 }

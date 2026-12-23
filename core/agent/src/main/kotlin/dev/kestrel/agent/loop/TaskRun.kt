@@ -864,8 +864,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /**
      * The vision parse's lines for [after] (plan 9B, Task 10): on a screen that the tree cannot show ([TreeQuality.poor]),
      * where Kestrel may take a screenshot without asking and a model of the profile takes images ([imageRole]), the parse of the picture,
-     * repaired with OCR on the same picture and requested once more when its reply is malformed or too few of its texts agree
-     * with OCR; the elements that the tree already has are left out. None otherwise, after a failed parse, or when the second
+     * repaired with OCR on the same picture and requested once more when too few of its texts agree with OCR, or when its reply
+     * is malformed though whole ([VisionParses.worthAsking]); the elements that the tree already has are left out. None otherwise, after a failed parse, or when the second
      * reply is malformed or disagrees too.
      */
     private suspend fun vision(after: ScreenSnapshot): List<OcrLine> {
@@ -875,7 +875,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         var disagreed = false
         repeat(PARSES) {
             visionCounts = visionCounts.copy(asked = visionCounts.asked + 1)
-            val request = VisionParses.request(shot.image)
+            val request = VisionParses.request(shot.image, roleModel(role).reasonsUnasked)
             val response = aside(request, "parse", role)
             ports.requests.recorded(RequestRecord.Parse(replies + 1, role, roleModel(role).id, request), response?.response)
             if (response == null) {
@@ -886,6 +886,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             if (parsed == null) {
                 visionCounts = visionCounts.copy(malformed = visionCounts.malformed + 1)
                 log(TaskLog.Kind.ACTION, "parse: the reply was no list of elements")
+                if (!VisionParses.worthAsking(response.response)) return emptyList()
                 disagreed = false
                 return@repeat
             }
