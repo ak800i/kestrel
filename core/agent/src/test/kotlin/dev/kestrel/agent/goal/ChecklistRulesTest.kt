@@ -166,6 +166,11 @@ class ChecklistRulesTest {
             assertEquals(emptyList<String>(), six.issues.map { it.reason })
             assertEquals(DONE to 5, six.state.checklist.items[1].let { it.state to it.step })
         }
+
+        // TasksDueNextWeek in androidworld-run-20261223-074601, step 2: the focus stayed on c1, which the same call closes.
+        val moved = saved(ChecklistRules.check(listOf(ChecklistDraft("c1", null, DONE, step = 2), ChecklistDraft("c2", null, DOING)), plan, setOf(2), step = 2, focus = "c1"))
+        assertEquals(emptyList<String>(), moved.issues.map { it.reason })
+        assertEquals(listOf(DONE, DOING), moved.state.checklist.items.map { it.state })
     }
 
     // A failed action completes nothing, so the state that the same call gave the item stays, and the refusal says why.

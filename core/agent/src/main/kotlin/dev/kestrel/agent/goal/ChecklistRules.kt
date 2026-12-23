@@ -111,12 +111,14 @@ object ChecklistRules {
             val edits = all.filter { it.draft.id == null } +
                 all.filter { it.draft.id != null }.groupBy { it.draft.id!! }.flatMap { (id, group) -> reduce(id, group, rejected) }
             val doing = edits.filter { it.draft.state == ItemState.DOING }
-            val ambiguous = doing.size > 1 || doing.any { focus != null && it.draft.id != focus }
+            // A focus on an item that the same call closes is the state before the action, which another item's doing replaces.
+            val target = focus?.takeUnless { id -> edits.any { it.draft.id == id && closes(it.draft) } }
+            val ambiguous = doing.size > 1 || doing.any { target != null && it.draft.id != target }
             if (ambiguous) reject("At most one item may be doing.", CallRule.CHECKLIST_DOING)
             // Resolve existing closures first: they free space even for additions earlier in the same call.
             val changes = edits.filterNot { ambiguous && it.draft.state == ItemState.DOING }
             changes.sortedBy { it.draft.id == null || it.draft.state.open }.forEach(::edit)
-            val selected = if (ambiguous) null else focus ?: doing.firstOrNull()?.let { accepted[it.index] }
+            val selected = if (ambiguous) null else target ?: doing.firstOrNull()?.let { accepted[it.index] } ?: focus
             if (selected != null) {
                 val closedHere = selected in accepted.values && items[selected]?.state?.open == false
                 if (selected in conflicts || (items[selected]?.state?.open != true && !closedHere)) {
@@ -166,6 +168,16 @@ object ChecklistRules {
         }
 
         private fun different(id: String) = "The call gives $id two different changes; send one edit for $id."
+
+        // Whether [draft] closes its existing item, by the same proof and reason that [edit] checks.
+        private fun closes(draft: ChecklistDraft): Boolean {
+            val before = items[draft.id] ?: return false
+            return when (draft.state) {
+                ItemState.DONE -> proof(before, draft, Named(before.id, null), before.answer) !is Proof.No
+                ItemState.SKIPPED, ItemState.FAILED -> !draft.why.isNullOrBlank()
+                ItemState.TODO, ItemState.DOING -> false
+            }
+        }
 
         private fun conflict(id: String, reason: String): List<Edit> {
             conflicts += id
