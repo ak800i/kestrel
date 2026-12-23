@@ -100,6 +100,8 @@ class RepeatTest {
         assertTrue(harness.screen.actions.all { it is ScreenAction.Scroll })
         val result = harness.requestText(1)
         assertTrue(result, "Middle" in result && "Last" in result && "list's end was reached" in result)
+        // A77: the read leaves the list at its end and says that one far scroll brings back its top.
+        assertTrue(result, "To go back to the list's top, scroll up with far." in result)
     }
 
     @Test

@@ -183,7 +183,7 @@ object ToolArguments {
         Tools.TAP -> AgentCall.Tap(r.target(), reason(r), category(r))
         Tools.LONG_PRESS -> AgentCall.LongPress(r.target(pressed = true), reason(r), category(r))
         Tools.TYPE_TEXT -> AgentCall.TypeText(r.target(typed = true), textOf(r), reason(r), category(r), r.optionalChoice("at", PLACES) ?: TextPlace.WHOLE)
-        Tools.SCROLL -> AgentCall.Scroll(r.choice("direction", DIRECTIONS), r.optionalTarget(pressed = true), reason(r), category(r))
+        Tools.SCROLL -> AgentCall.Scroll(r.choice("direction", DIRECTIONS), r.optionalTarget(pressed = true), reason(r), category(r), r.optionalBoolean("far") == true)
         Tools.SWIPE -> AgentCall.Swipe(r.choice("direction", DIRECTIONS), r.optionalTarget(pressed = true), reason(r), category(r))
         Tools.BACK -> AgentCall.Back(reason(r))
         Tools.HOME -> AgentCall.Home(reason(r))

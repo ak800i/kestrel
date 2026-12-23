@@ -60,10 +60,11 @@ sealed interface AgentCall {
         override fun toString(): String = "TypeText(target=$target, text=${text.length} chars, at=$at, category=$category, reason=${reason.length} chars)"
     }
 
-    data class Scroll(val direction: Direction, val target: Int?, override val reason: String, val category: Category) : AgentCall {
+    /** A scroll of one page, or with [far] a fling that moves the element many pages in one action (plan 9B, A77). */
+    data class Scroll(val direction: Direction, val target: Int?, override val reason: String, val category: Category, val far: Boolean = false) : AgentCall {
         override val tool: String get() = Tools.SCROLL
 
-        override fun toString(): String = "Scroll(direction=$direction, target=$target, category=$category, reason=${reason.length} chars)"
+        override fun toString(): String = "Scroll(direction=$direction, target=$target, far=$far, category=$category, reason=${reason.length} chars)"
     }
 
     data class Swipe(val direction: Direction, val target: Int?, override val reason: String, val category: Category) : AgentCall {

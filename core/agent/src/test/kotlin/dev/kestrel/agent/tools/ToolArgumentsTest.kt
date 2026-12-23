@@ -146,6 +146,9 @@ class ToolArgumentsTest {
         assertEquals(LoopStart.HERE, (valid("repeat", """{"list": 1, "effect": "remove", "from": "here", "reason": "r", "category": "deleting"}""") as AgentCall.Repeat).from)
         assertEquals(LoopStart.TOP, (valid("repeat", """{"list": 1, "effect": "remove", "reason": "r", "category": "deleting"}""") as AgentCall.Repeat).from)
         assertEquals(CallFault(CallRule.NOT_IN_LIST, "from"), fault("repeat", """{"list": 1, "effect": "remove", "from": "bottom", "reason": "r", "category": "deleting"}"""))
+        // Plan 9B, A77: a scroll flings many pages only when far says so.
+        assertEquals(true, (valid("scroll", """{"direction": "up", "target": 1, "far": true, "reason": "r", "category": "reading"}""") as AgentCall.Scroll).far)
+        assertEquals(false, (valid("scroll", """{"direction": "up", "target": 1, "reason": "r", "category": "reading"}""") as AgentCall.Scroll).far)
         assertEquals(AgentCall.OpenUrl("https://example.com", Browser.DEFAULT, "read"), valid("open_url", """{"url": "https://example.com", "reason": "read"}"""))
         assertEquals(
             AgentCall.OpenDeepLink("geo:0,0?q=Kalemegdan", "show it", "Google Maps"),

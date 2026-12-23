@@ -100,7 +100,7 @@ object ActionMapper {
         is AgentCall.TypeText -> table.entry(call.target)?.let { entry -> entry.key?.let { ScreenAction.SetText(it, entry.expect, text ?: call.text, call.at) } }
         is AgentCall.Scroll -> {
             val entry = call.target?.let(table::entry) ?: largestScrollable(table)
-            ScreenAction.Scroll(entry?.key, call.direction, entry?.expect)
+            ScreenAction.Scroll(entry?.key, call.direction, entry?.expect, fling = call.far)
         }
         is AgentCall.Swipe -> {
             val entry = call.target?.let(table::entry)

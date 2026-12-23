@@ -101,6 +101,9 @@ class ActionMapperTest {
         assertEquals("Chats", scroll.expect?.label)
         val empty = builder.build(ObservationInput(1, TestTree().snapshot(), "Chat")).table
         assertEquals(ScreenAction.Scroll(null, Direction.DOWN, null), ActionMapper.screenAction(AgentCall.Scroll(Direction.DOWN, null, "more", Category.READING), empty, press = Press.VERIFIED))
+        // Plan 9B, A77: a far scroll reaches the screen as a fling.
+        val far = ActionMapper.screenAction(AgentCall.Scroll(Direction.UP, null, "top", Category.READING, far = true), empty, press = Press.VERIFIED)
+        assertEquals(ScreenAction.Scroll(null, Direction.UP, null, fling = true), far)
         assertNull(ActionMapper.screenAction(AgentCall.Wait(2, "load"), table, press = Press.VERIFIED))
     }
 

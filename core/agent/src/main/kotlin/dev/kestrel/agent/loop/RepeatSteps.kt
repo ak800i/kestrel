@@ -31,10 +31,6 @@ internal class RepeatSteps(private val run: TaskRun) {
     /** How the scroll that a read sends now should be measured: only for a list whose pages join by a measured drag (spec 11.4). */
     var scrollMeasure: ScrollMeasure? = null
         private set
-
-    /** Whether the scroll that a loop sends now is a fling: a loop's way back to the list's top, which reads no page (plan 9B, A77). */
-    var scrollFling: Boolean = false
-        private set
     private var covered: Category? = null
 
     // Where the newest loop that acted on rows ended, so that a call right after it can go on from there.
@@ -64,7 +60,7 @@ internal class RepeatSteps(private val run: TaskRun) {
             continued != null -> "it went on after the rows that the repeat before it did; "
             else -> "it began at the rows that show, with no rows done before; "
         }
-        val result = line(record, brief, start)
+        val result = line(record, brief, start, read = call.effect == RowEffect.READ)
         // Each page is named by the loop's own step, the one that the checklist and finish take as the read's evidence, not
         // by the step at which its screen was read: the loop's later actions count as steps that prove nothing.
         val pages = screen.pages.mapIndexed { index, page -> page.earlier("Page ${index + 1} of ${screen.pages.size} of the read at step ${run.replies}") }
@@ -137,12 +133,14 @@ internal class RepeatSteps(private val run: TaskRun) {
     }
 
     // The record in fixed words, with each item's key quoted as screen text, after what the loop began from ([start]).
-    private fun line(record: LoopRecord, brief: String, start: String = ""): String {
+    private fun line(record: LoopRecord, brief: String, start: String, read: Boolean): String {
         val items = record.handled.joinToString("; ") { run.quoting.untrusted(it, ScreenText.VALUE_LIMIT) { text -> run.redactor.redact(text) } }
         val detail = record.detail?.let { " ($it)" }.orEmpty()
         val rewound = if (record.rewound > 0) "it first scrolled up ${record.rewound} ${if (record.rewound == 1) "time" else "times"} to the list's top; " else ""
+        // A read that reached the list's end leaves the list there, and one fling, not a scroll per page, brings back its top.
+        val back = if (record.listEnd && read) " To go back to the list's top, scroll up with far." else ""
         return "$brief${if (items.isEmpty()) "" else ": $items"}; $start${rewound}it stopped: ${record.stop.wire}$detail; " +
-            "the list's end ${if (record.listEnd) "was reached" else "was not reached"}; ${record.actions} actions."
+            "the list's end ${if (record.listEnd) "was reached" else "was not reached"}; ${record.actions} actions.$back"
     }
 
     private inner class Screen(private val call: AgentCall.Repeat, private val origin: ScreenElement, val tracking: Tracking) : LoopScreen {
@@ -283,12 +281,7 @@ internal class RepeatSteps(private val run: TaskRun) {
         override suspend fun scrollUp(snapshot: ScreenSnapshot, list: Int): LoopStop? {
             val number = run.observe(snapshot, last = null, targetKey = null).table.byKey(snapshot.elements[list].key)?.number ?: return LoopStop.LIST_GONE
             step()
-            scrollFling = true
-            val done = try {
-                run.screenStep(AgentCall.Scroll(Direction.UP, number, call.reason, Category.READING))
-            } finally {
-                scrollFling = false
-            }
+            val done = run.screenStep(AgentCall.Scroll(Direction.UP, number, call.reason, Category.READING, far = true))
             return when {
                 done.held != null -> LoopStop.PAUSED
                 !done.executed || done.failed -> LoopStop.REFUSED

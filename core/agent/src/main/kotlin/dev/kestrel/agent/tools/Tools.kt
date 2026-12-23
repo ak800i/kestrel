@@ -201,7 +201,14 @@ object Tools {
         tool(
             SCROLL,
             "Scroll an element, or the largest scrollable element of the screen, to show more content in the given direction: down shows what is below.",
-            listOf(direction, optionalTarget, reason, category),
+            listOf(
+                direction, optionalTarget,
+                "far" to boolean(
+                    "Fling it many pages at once, as to go back to a list's top or reach its end without reading the pages between; each fling " +
+                        "is one step. Leave it out to scroll one page.",
+                ),
+                reason, category,
+            ),
             listOf("direction", "reason", "category"),
         ),
         tool(
