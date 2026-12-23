@@ -18,28 +18,30 @@ import org.junit.Test
 import java.time.DayOfWeek
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 
 class SessionClockPolicyTest {
     private val table = MemorySettings.table()
     private val now = LocalDateTime.of(2031, 2, 2, 9, 0)
+    private val zoned = now.atZone(ZoneId.of("Europe/Belgrade"))
     private val alarm = AlarmIdentity("K123abcd", LocalTime.NOON, emptySet(), now.toLocalDate(), now.plusDays(3).toLocalDate())
-    private val policy = SessionClockPolicy(table.store)
+    private val policy = SessionClockPolicy(table.store) { 0L }
 
     @Test fun installationIsClosedUntilTheExactActiveRunGrantsAnAlarm() = runTest {
         assertFalse(policy.installed())
         policy.install()
-        assertNull(policy.authorize(alarm, now))
+        assertNull(policy.authorize(alarm, zoned))
         policy.start("one")
         policy.grant("one", "first", alarm)
-        assertNull(policy.authorize(alarm.copy(label = null), now))
-        assertNull(policy.authorize(alarm.copy(label = "aK123abcd"), now))
-        assertNull(policy.authorize(alarm.copy(time = LocalTime.MIDNIGHT), now))
-        assertNull(policy.authorize(alarm.copy(firstRing = now.toLocalDate().plusDays(1)), now))
-        assertNull(policy.authorize(alarm.copy(finalDate = null), now))
-        assertNull(policy.authorize(alarm.copy(days = setOf(DayOfWeek.SUNDAY)), now))
-        assertNull(policy.authorize(alarm, now.plusSeconds(1)))
-        assertEquals("first", policy.authorize(alarm, now))
-        assertNull(policy.authorize(alarm, now))
+        assertNull(policy.authorize(alarm.copy(label = null), zoned))
+        assertNull(policy.authorize(alarm.copy(label = "aK123abcd"), zoned))
+        assertNull(policy.authorize(alarm.copy(time = LocalTime.MIDNIGHT), zoned))
+        assertNull(policy.authorize(alarm.copy(firstRing = now.toLocalDate().plusDays(1)), zoned))
+        assertNull(policy.authorize(alarm.copy(finalDate = null), zoned))
+        assertNull(policy.authorize(alarm.copy(days = setOf(DayOfWeek.SUNDAY)), zoned))
+        assertNull(policy.authorize(alarm, zoned.plusSeconds(1)))
+        assertEquals("first", policy.authorize(alarm, zoned))
+        assertNull(policy.authorize(alarm, zoned))
     }
 
     @Test fun theStateNamesEachGrantOfTheRunByItsId() = runTest {
@@ -49,9 +51,9 @@ class SessionClockPolicyTest {
         val later = alarm.copy(time = LocalTime.of(13, 0))
         policy.grant("one", "first", alarm)
         policy.grant("one", "second", later)
-        assertEquals("first", policy.authorize(alarm, now))
+        assertEquals("first", policy.authorize(alarm, zoned))
         assertTrue(policy.status(), " operations=first:launching,second:none " in policy.status())
-        assertEquals("second", policy.authorize(later, now))
+        assertEquals("second", policy.authorize(later, zoned))
         assertTrue(policy.advance("second", OperationState.LAUNCHED))
         assertTrue(policy.status(), " operations=first:launching,second:launched " in policy.status())
     }
@@ -75,7 +77,7 @@ class SessionClockPolicyTest {
         policy.install()
         policy.start("one")
         policy.grant("one", "first", alarm)
-        assertEquals("first", policy.authorize(alarm, now))
+        assertEquals("first", policy.authorize(alarm, zoned))
         val restarted = SessionClockPolicy(table.store)
         assertEquals(OperationState.LAUNCHING, restarted.operation("one"))
         assertTrue(restarted.advance("first", OperationState.LAUNCHED))
@@ -92,12 +94,12 @@ class SessionClockPolicyTest {
         policy.install()
         policy.start("one")
         policy.grant("one", "id", alarm)
-        val id = policy.authorize(alarm, now)
+        val id = policy.authorize(alarm, zoned)
         val release = CompletableDeferred<Unit>()
         val entered = CompletableDeferred<Unit>()
         val intent = IntentSpec("android.intent.action.SET_ALARM")
         val launch = async {
-            policy.dispatch("one", id, intent) {
+            policy.dispatch("one", id, intent, zoned) {
                 entered.complete(Unit)
                 release.await()
                 ActionOutcome(true)
@@ -112,21 +114,51 @@ class SessionClockPolicyTest {
         }
         assertTrue(launch.await()!!.done)
         revoke.await()
-        assertNull(policy.dispatch("one", id, intent) { error("dispatch after revoke") })
+        assertNull(policy.dispatch("one", id, intent, zoned) { error("dispatch after revoke") })
     }
 
     @Test fun theTimerGrantIsExactSingleUseAndCannotFollowAnotherTask() = runTest {
         policy.install()
         policy.start("other")
         val timer = ClockIntents.timer(300, null)
-        assertNull(policy.dispatch("other", null, timer) { error("unrelated task") })
+        assertNull(policy.dispatch("other", null, timer, zoned) { error("unrelated task") })
         policy.revoke("other")
         policy.start("timer")
         policy.grantTimer("timer")
-        assertNull(policy.dispatch("other", null, timer) { error("stale task") })
-        assertNull(policy.dispatch("timer", null, ClockIntents.timer(301, null)) { error("wrong length") })
-        assertTrue(policy.dispatch("timer", null, timer) { ActionOutcome(true) }?.done == true)
-        assertNull(policy.dispatch("timer", null, timer) { error("second timer") })
+        assertTrue(policy.status(), " timer=ready" in policy.status())
+        assertNull(policy.dispatch("other", null, timer, zoned) { error("stale task") })
+        assertNull(policy.dispatch("timer", null, ClockIntents.timer(301, null), zoned) { error("wrong length") })
+        assertTrue(policy.dispatch("timer", null, timer, zoned) { ActionOutcome(true) }?.done == true)
+        assertNull(policy.dispatch("timer", null, timer, zoned) { error("second timer") })
+    }
+
+    // Review of plan 9C: the evaluation deletes a timer only when it is the one that Kestrel sent, so the policy says when,
+    // on the elapsed clock that the clock's timers use: from before the send to after it.
+    @Test fun theStateSaysWhenKestrelSentTheTimer() = runTest {
+        var elapsed = 990_000L
+        val timed = SessionClockPolicy(table.store) { elapsed }
+        timed.install()
+        timed.start("timer")
+        timed.grantTimer("timer")
+        timed.dispatch("timer", null, ClockIntents.timer(300, null), zoned) {
+            elapsed = 990_400L
+            ActionOutcome(true)
+        }
+        assertTrue(timed.status(), " timer=sent:990000-990400" in timed.status())
+    }
+
+    // A send whose outcome is not confirmed may still have started the timer, so its window is recorded all the same.
+    @Test fun theStateSaysWhenKestrelSentTheTimerAlsoWithoutAConfirmedOutcome() = runTest {
+        var elapsed = 990_000L
+        val timed = SessionClockPolicy(table.store) { elapsed }
+        timed.install()
+        timed.start("timer")
+        timed.grantTimer("timer")
+        timed.dispatch("timer", null, ClockIntents.timer(300, null), zoned) {
+            elapsed = 990_400L
+            ActionOutcome(false)
+        }
+        assertTrue(timed.status(), " timer=sent:990000-990400" in timed.status())
     }
 
     // Plan 9C, Task 22: GPT-6 Luna labels the A71's live timer ("5 minute timer"), as it may anywhere; the grant is for
@@ -136,9 +168,38 @@ class SessionClockPolicyTest {
         policy.start("timer")
         policy.grantTimer("timer")
         val labelled = ClockIntents.timer(300, "5 minute timer")
-        assertNull(policy.dispatch("timer", null, ClockIntents.timer(301, "5 minute timer")) { error("wrong length") })
-        assertTrue(policy.dispatch("timer", null, labelled) { ActionOutcome(true) }?.done == true)
-        assertNull(policy.dispatch("timer", null, labelled) { error("second timer") })
+        assertNull(policy.dispatch("timer", null, ClockIntents.timer(301, "5 minute timer"), zoned) { error("wrong length") })
+        assertTrue(policy.dispatch("timer", null, labelled, zoned) { ActionOutcome(true) }?.done == true)
+        assertNull(policy.dispatch("timer", null, labelled, zoned) { error("second timer") })
+    }
+
+    // Review of plan 9C: the lead is three hours of elapsed time in the device's zone. Belgrade's spring change makes 00:30
+    // to 03:30 two hours, its autumn change makes 00:30 to 03:00 three and a half, and a time that the change skips or
+    // repeats has no single instant.
+    @Test fun theLeadCountsElapsedTimeAcrossTheChangesOfTime() = runTest {
+        val belgrade = ZoneId.of("Europe/Belgrade")
+        policy.install()
+        policy.start("one")
+        fun alarm(day: LocalDateTime, hour: Int, minute: Int) = AlarmIdentity("K123abcd", LocalTime.of(hour, minute), emptySet(), day.toLocalDate(), null)
+        val spring = LocalDateTime.of(2031, 3, 30, 0, 30)
+        val autumn = LocalDateTime.of(2031, 10, 26, 0, 30)
+        val cases = listOf(
+            Triple(alarm(spring, 3, 30), spring, null),
+            Triple(alarm(autumn, 3, 0), autumn, "autumn"),
+            Triple(alarm(spring, 2, 30), spring.minusHours(6), null),
+            Triple(alarm(autumn, 2, 30), autumn.minusHours(6), null),
+        )
+        for ((index, case) in cases.withIndex()) policy.grant("one", "autumn".takeIf { index == 1 } ?: "case$index", case.first)
+        assertEquals(listOf(null, "autumn", null, null), cases.map { (alarm, at) -> policy.authorize(alarm, at.atZone(belgrade)) })
+    }
+
+    @Test fun theDispatchChecksTheLeadAgainRightBeforeTheSend() = runTest {
+        policy.install()
+        policy.start("one")
+        policy.grant("one", "first", alarm)
+        val id = policy.authorize(alarm, zoned)
+        assertEquals("first", id)
+        assertNull(policy.dispatch("one", id, IntentSpec("android.intent.action.SET_ALARM"), zoned.plusSeconds(1)) { error("late send") })
     }
 
     @Test fun unusedGrantsDoNotSurviveTheRun() = runTest {
@@ -147,7 +208,7 @@ class SessionClockPolicyTest {
         policy.grant("one", "first", alarm)
         policy.revoke("one")
         policy.start("two")
-        assertNull(policy.authorize(alarm, now))
+        assertNull(policy.authorize(alarm, zoned))
         assertNull(policy.operation("one"))
     }
 
@@ -158,9 +219,9 @@ class SessionClockPolicyTest {
         table.damage(SessionClockPolicy.KEY.name)
         val restarted = SessionClockPolicy(table.store)
         assertFalse(restarted.installed())
-        assertNull(restarted.authorize(alarm, now))
+        assertNull(restarted.authorize(alarm, zoned))
         table.delete(SessionClockPolicy.KEY.name)
         assertFalse(restarted.installed())
-        assertNull(restarted.authorize(alarm, now))
+        assertNull(restarted.authorize(alarm, zoned))
     }
 }

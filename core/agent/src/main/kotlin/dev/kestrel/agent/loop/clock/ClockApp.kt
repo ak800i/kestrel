@@ -53,6 +53,9 @@ internal object ClockApps {
     ).associateBy { it.app.packageName }
 
     fun of(packageName: String?): RegisteredClock? = registered[packageName]
+
+    /** Every registered clock app's package. */
+    val packages: Set<String> = registered.keys
 }
 
 internal data class FiringPlan(val time: LocalTime, val label: String?, val days: Set<DayOfWeek>, val next: LocalDate, val date: LocalDate?) {

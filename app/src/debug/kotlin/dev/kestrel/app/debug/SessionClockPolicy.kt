@@ -1,8 +1,10 @@
 package dev.kestrel.app.debug
 
+import android.os.SystemClock
 import android.provider.AlarmClock
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.AlarmIdentity
+import dev.kestrel.agent.port.AlarmLead
 import dev.kestrel.agent.port.ClockControl
 import dev.kestrel.agent.port.EvaluationClockPolicy
 import dev.kestrel.agent.port.IntentSpec
@@ -15,9 +17,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.serializer
-import java.time.LocalDateTime
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZonedDateTime
 
-internal class SessionClockPolicy(private val store: SettingsStore) : EvaluationClockPolicy {
+internal class SessionClockPolicy(private val store: SettingsStore, private val elapsed: () -> Long = SystemClock::elapsedRealtime) : EvaluationClockPolicy {
     @Serializable
     internal data class Grant(
         val run: String,
@@ -37,8 +41,9 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
 
     internal enum class Timer { READY, USED }
 
+    /** [sent] is when Kestrel sent the run's timer, `<from>-<to>` in ms of the elapsed clock that the clock's timers use. */
     @Serializable
-    internal data class State(val active: String?, val grants: List<Grant>, val timer: Timer? = null)
+    internal data class State(val active: String?, val grants: List<Grant>, val timer: Timer? = null, val sent: String? = null)
 
     private val lock = Mutex()
     private val controls = java.util.concurrent.CopyOnWriteArrayList<ClockControl>()
@@ -90,7 +95,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
 
     override suspend fun activeRun() = read()?.active
 
-    override suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, send: suspend () -> ActionOutcome): ActionOutcome? = lock.withLock {
+    override suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, now: ZonedDateTime, send: suspend () -> ActionOutcome): ActionOutcome? = lock.withLock {
         val state = read() ?: return null
         if (run != state.active) return null
         if (operation == null) {
@@ -98,10 +103,14 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
             val unlabelled = intent.copy(packageName = null, extras = intent.extras - AlarmClock.EXTRA_MESSAGE)
             if (state.timer != Timer.READY || unlabelled != ClockIntents.timer(300, null)) return null
             store.set(KEY, state.copy(timer = Timer.USED))
-            return send()
+            val from = elapsed()
+            // Recorded also when the outcome is unconfirmed: the clock may have started the timer all the same.
+            return send().also { store.set(KEY, state.copy(timer = Timer.USED, sent = "$from-${elapsed()}")) }
         }
         val grant = state.grants.singleOrNull { it.run == run && it.id == operation && it.state == OperationState.LAUNCHING.name }
         if (grant == null || intent.action != "android.intent.action.SET_ALARM") return null
+        // The lead is checked again in the device's zone right before the send: the read of the list took a while.
+        if (!AlarmLead.holds(LocalDate.parse(grant.first), LocalTime.parse(grant.time), now)) return null
         send().also { if (it.done) persist(state, grant, OperationState.LAUNCHED) }
     }
 
@@ -112,7 +121,8 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val state = read() ?: return "clockPolicy=missing"
         val grants = state.grants.filter { it.run == state.active }
         val operations = grants.joinToString(",") { "${it.id}:${it.state?.lowercase() ?: "none"}" }.ifEmpty { "none" }
-        return "clockPolicy=installed active=${state.active ?: "none"} operations=$operations " +
+        val timer = state.sent?.let { "sent:$it" } ?: state.timer?.name?.lowercase() ?: "none"
+        return "clockPolicy=installed active=${state.active ?: "none"} operations=$operations timer=$timer " +
             "clockPath=${controls.joinToString(",") { it.name }.ifEmpty { "none" }} clockTraces=${traces.joinToString("~").ifEmpty { "none" }}"
     }
 
@@ -122,10 +132,10 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         store.set(KEY, State(null, state.grants.filterNot { it.run == run }))
     }
 
-    override suspend fun authorize(plan: AlarmIdentity, now: LocalDateTime): String? = lock.withLock {
+    override suspend fun authorize(plan: AlarmIdentity, now: ZonedDateTime): String? = lock.withLock {
         val state = read() ?: return null
         val grant = state.grants.singleOrNull { it.run == state.active && it.state == null && it.matches(plan) } ?: return null
-        if (plan.firstRing.atTime(plan.time) < now.plusHours(3)) return null
+        if (!AlarmLead.holds(plan.firstRing, plan.time, now)) return null
         persist(state, grant, OperationState.LAUNCHING)
         grant.id
     }

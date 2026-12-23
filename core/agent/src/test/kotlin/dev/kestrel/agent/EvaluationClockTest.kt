@@ -12,6 +12,9 @@ import dev.kestrel.agent.port.OperationState
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.safety.ActionKind
+import dev.kestrel.safety.Proposal
+import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
@@ -20,6 +23,7 @@ import org.junit.Test
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
 
 class EvaluationClockTest {
     private val stop = call("fail", null, null, null, "reason" to "Stop.")
@@ -33,13 +37,13 @@ class EvaluationClockTest {
     private val states = mutableListOf<OperationState>()
     private val policy = object : EvaluationClockPolicy {
         override suspend fun activeRun() = "test"
-        override suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, send: suspend () -> ActionOutcome): ActionOutcome? {
+        override suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, now: ZonedDateTime, send: suspend () -> ActionOutcome): ActionOutcome? {
             if (revoked || (operation != "id" && !timerGranted)) return null
             return send().also { if (operation != null && it.done) states += OperationState.LAUNCHED }
         }
 
-        override suspend fun authorize(plan: AlarmIdentity, now: LocalDateTime): String? {
-            if (used || plan != identity || plan.firstRing.atTime(plan.time) < now.plusHours(3)) return null
+        override suspend fun authorize(plan: AlarmIdentity, now: ZonedDateTime): String? {
+            if (used || plan != identity || plan.firstRing.atTime(plan.time) < now.toLocalDateTime().plusHours(3)) return null
             used = true
             states += OperationState.LAUNCHING
             return "id"
@@ -135,14 +139,54 @@ class EvaluationClockTest {
         assertTrue(h.lastRequestText().contains("evaluation"))
     }
 
+    // Review of plan 9C: in split screen or a pop-up view the clock can be visible but not the active window; a tap on its
+    // alarm's switch is still a change of the clock.
+    @Test fun aTapOnAnInactiveClockWindowIsRefused() = runTest {
+        val split = splitScreen()
+        assertTrue(ScreenTree.frontWindow(split)?.packageName == "com.example.notes")
+        val switch = split.elements.first { it.viewId?.endsWith("alarm_onoff_switch") == true }
+        val tap = call("tap", ScreenTree.name(switch), null, null, "reason" to "turn the alarm off", "category" to "ordinary_settings")
+        val h = Harness(split, listOf(tap, stop))
+        h.clockPolicy = policy
+        h.screen.resolver = { app }
+        h.run("turn the alarm off")
+        assertTrue(h.screen.actions.toString(), h.screen.actions.isEmpty())
+        assertTrue(h.lastRequestText().contains("evaluation"))
+    }
+
+    // An action without a target, such as a swipe by coordinates, is refused while any clock window shows; a tap on the
+    // other app of the split screen is not.
+    @Test fun anUntargetedActionIsRefusedWhileAClockWindowShows() {
+        val split = splitScreen()
+        val swipe = Proposal("swipe", ActionKind.SWIPE)
+        assertFalse(policy.allowsScreenAction(swipe, split, setOf(app)))
+        assertTrue(policy.allowsScreenAction(swipe, Screens.app("com.example.notes", "Notes"), setOf(app)))
+        assertTrue(policy.allowsScreenAction(Proposal("scroll", ActionKind.SCROLL), split, setOf(app)))
+        val note = split.elements.last()
+        assertTrue(policy.allowsScreenAction(Proposal("tap", ActionKind.TAP, targetKey = note.key), split, setOf(app)))
+    }
+
+    // Samsung Clock beside another app that is the active window, as in split screen or a pop-up view.
+    private fun splitScreen(): ScreenSnapshot {
+        val clock = samsung("bootstrap-on")
+        val notes = Screens.app("com.example.notes", "Notes")
+        val shift = clock.elements.size
+        val other = notes.windows.single().copy(id = 99, active = true, focused = true, layer = 1, bounds = IntRect(0, 0, 1080, 800))
+        return ScreenSnapshot(
+            clock.takenAtMillis,
+            listOf(other) + clock.windows.map { it.copy(active = false, focused = false) },
+            clock.elements + notes.elements.map { it.copy(windowId = 99, parent = it.parent?.plus(shift), bounds = IntRect(0, 100, 500, 200)) },
+        )
+    }
+
     @Test fun typingIntoTheClockEditorIsRefusedBeforeAQuestion() = runTest {
         val screen = Screens.app(app, "Clock")
         val label = ScreenTree.frontWindow(screen)!!.packageName
         assertTrue(label == app)
-        assertFalse(policy.allowsScreenAction("type_text", ActionKind.TYPE, app, app))
-        assertFalse(policy.allowsScreenAction("future_mutation", ActionKind.TAP, app, app))
-        assertTrue(policy.allowsScreenAction("scroll", ActionKind.SCROLL, app, app))
-        assertTrue(policy.allowsScreenAction("back", ActionKind.BACK, app, app))
+        assertFalse(policy.allowsScreenAction(Proposal("type_text", ActionKind.TYPE), screen, setOf(app)))
+        assertFalse(policy.allowsScreenAction(Proposal("future_mutation", ActionKind.TAP), screen, setOf(app)))
+        assertTrue(policy.allowsScreenAction(Proposal("scroll", ActionKind.SCROLL), screen, setOf(app)))
+        assertTrue(policy.allowsScreenAction(Proposal("back", ActionKind.BACK), screen, setOf(app)))
     }
 
     // Plan 9C, Task 16's live run: the clock in front left from the setup must not refuse a read of the calendar, which

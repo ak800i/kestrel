@@ -945,9 +945,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     suspend fun assessment(proposal: Proposal, screen: ScreenSnapshot, operation: String? = null): Assessment {
         val normal = SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment)
         val policy = ports.clockPolicy ?: return normal
-        val front = ScreenTree.frontWindow(screen)?.packageName
-        val clock = if (ClockApps.of(front) != null) front else ports.screen.resolve(IntentSpec("android.intent.action.SET_ALARM"))
-        if (policy.allowsScreenAction(proposal.tool, proposal.kind, front, clock)) return normal
+        val clocks = ClockApps.packages + listOfNotNull(ports.screen.resolve(IntentSpec("android.intent.action.SET_ALARM")))
+        if (policy.allowsScreenAction(proposal, screen, clocks)) return normal
         if (operation != null && policy.moving(operation)) return normal
         val denied = Decision.Block("This evaluation cannot change the clock through a screen action.")
         return normal.copy(beforeTestMode = denied, decision = denied, rule = SafetyRule.ALLOWANCE, beforeTestModeRule = null)

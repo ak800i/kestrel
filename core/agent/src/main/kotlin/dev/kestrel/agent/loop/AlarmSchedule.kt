@@ -159,7 +159,8 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             is Read.Unread -> return notSet(unread(read.words), read.why.wire)
             is Read.Listed -> read
         }
-        val at = firing()
+        val zoned = run.ports.clock.now()
+        val at = zoned.toLocalDateTime()
         val plan = asked.plan(at)
         if (plan is AlarmPlan.Passed) {
             return notSet(AlarmPlan.passed(call, plan, at.toLocalDate()))
@@ -179,7 +180,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         if (refusal != null) return notSet(refusal)
         run.ports.clockPolicy?.let { policy ->
             val requested = AlarmIdentity(firing.label, firing.time, firing.days, firing.next, firing.date)
-            operation = if (call.label == firing.label) policy.authorize(requested, at) else null
+            operation = if (call.label == firing.label) policy.authorize(requested, zoned) else null
             if (operation == null) return notSet(EvaluationClockPolicy.REFUSAL)
         }
         if (!run.launches.open(launch, operation).done) return notSet(DataSteps.NOT_OPENED)
