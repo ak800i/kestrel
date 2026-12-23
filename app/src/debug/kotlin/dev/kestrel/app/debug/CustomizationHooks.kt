@@ -188,7 +188,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             when (action) {
                 "start" -> policy.start(run)
                 "grant-timer" -> policy.grantTimer(run)
-                "end", "revoke" -> policy.revoke(run)
+                // The revocation's own answer: the ended run's evidence, read under the policy's lock (the review of plan 9C).
+                "end", "revoke" -> return policy.revoke(run)
                 "grant" -> {
                     val days = extras.getString("days")?.split(',')?.map { DayOfWeek.of(it.toInt()) }?.toSet().orEmpty()
                     val alarm = AlarmIdentity(

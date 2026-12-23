@@ -1,8 +1,8 @@
 package dev.kestrel.app.debug
 
-import android.os.SystemClock
 import android.provider.AlarmClock
 import dev.kestrel.agent.port.ActionOutcome
+import dev.kestrel.agent.port.AlarmDay
 import dev.kestrel.agent.port.AlarmIdentity
 import dev.kestrel.agent.port.AlarmLead
 import dev.kestrel.agent.port.ClockControl
@@ -17,11 +17,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.serializer
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
 
-internal class SessionClockPolicy(private val store: SettingsStore, private val elapsed: () -> Long = SystemClock::elapsedRealtime) : EvaluationClockPolicy {
+internal class SessionClockPolicy(private val store: SettingsStore) : EvaluationClockPolicy {
     @Serializable
     internal data class Grant(
         val run: String,
@@ -39,11 +40,15 @@ internal class SessionClockPolicy(private val store: SettingsStore, private val 
         override fun toString() = "Grant(state=$state)"
     }
 
-    internal enum class Timer { READY, USED }
+    /** The run's timer: granted and unused, being sent (also after a send that a process death interrupted), or sent. */
+    internal enum class Timer { READY, PENDING, SENT }
 
-    /** [sent] is when Kestrel sent the run's timer, `<from>-<to>` in ms of the elapsed clock that the clock's timers use. */
+    /**
+     * [ended] is the run that the last revocation ended: its grants and its timer stay, unusable without an active run, as
+     * the evidence of what it did until the next run starts (the review of plan 9C).
+     */
     @Serializable
-    internal data class State(val active: String?, val grants: List<Grant>, val timer: Timer? = null, val sent: String? = null)
+    internal data class State(val active: String?, val grants: List<Grant>, val timer: Timer? = null, val ended: String? = null)
 
     private val lock = Mutex()
     private val controls = java.util.concurrent.CopyOnWriteArrayList<ClockControl>()
@@ -70,10 +75,10 @@ internal class SessionClockPolicy(private val store: SettingsStore, private val 
     suspend fun start(run: String) = lock.withLock {
         require(ID.matches(run))
         val state = current()
-        check(state.active == null && state.grants.isEmpty() && state.timer == null)
+        check(state.active == null && (state.ended != null || (state.grants.isEmpty() && state.timer == null)))
         controls.clear()
         traces.clear()
-        store.set(KEY, state.copy(active = run))
+        store.set(KEY, State(run, emptyList()))
     }
 
     suspend fun grant(run: String, id: String, alarm: AlarmIdentity) = lock.withLock {
@@ -102,34 +107,47 @@ internal class SessionClockPolicy(private val store: SettingsStore, private val 
             // The grant is for the five-minute timer, which a label does not change (plan 9C, Task 22).
             val unlabelled = intent.copy(packageName = null, extras = intent.extras - AlarmClock.EXTRA_MESSAGE)
             if (state.timer != Timer.READY || unlabelled != ClockIntents.timer(300, null)) return null
-            store.set(KEY, state.copy(timer = Timer.USED))
-            val from = elapsed()
-            // Recorded also when the outcome is unconfirmed: the clock may have started the timer all the same.
-            return send().also { store.set(KEY, state.copy(timer = Timer.USED, sent = "$from-${elapsed()}")) }
+            // Pending before the send, so that a process death during it leaves the evidence that the timer may run.
+            store.set(KEY, state.copy(timer = Timer.PENDING))
+            return send().also { store.set(KEY, state.copy(timer = Timer.SENT)) }
         }
         val grant = state.grants.singleOrNull { it.run == run && it.id == operation && it.state == OperationState.LAUNCHING.name }
         if (grant == null || intent.action != "android.intent.action.SET_ALARM") return null
-        // The lead is checked again in the device's zone right before the send: the read of the list took a while.
-        if (!AlarmLead.holds(LocalDate.parse(grant.first), LocalTime.parse(grant.time), now)) return null
+        // Right before the send, in the device's zone: the undated intent sets the alarm's next occurrence, which a change of
+        // the zone since the authorization may have moved, and the read of the list took a while.
+        val first = LocalDate.parse(grant.first)
+        val time = LocalTime.parse(grant.time)
+        if (AlarmDay.first(time, grant.days.map(DayOfWeek::of).toSet(), now.toLocalDateTime()) != first) return null
+        if (!AlarmLead.holds(first, time, now)) return null
         send().also { if (it.done) persist(state, grant, OperationState.LAUNCHED) }
     }
 
     suspend fun operation(run: String): OperationState? =
         current().grants.lastOrNull { it.run == run }?.state?.let(OperationState::valueOf)
 
-    suspend fun status(): String {
-        val state = read() ?: return "clockPolicy=missing"
-        val grants = state.grants.filter { it.run == state.active }
+    /** The policy's whole state, read under the lock, so never in the middle of a send: the active run's, or the ended run's. */
+    suspend fun status(): String = lock.withLock { describe(read()) }
+
+    private fun describe(state: State?): String {
+        if (state == null) return "clockPolicy=missing"
+        val grants = state.grants.filter { it.run == (state.active ?: state.ended) }
         val operations = grants.joinToString(",") { "${it.id}:${it.state?.lowercase() ?: "none"}" }.ifEmpty { "none" }
-        val timer = state.sent?.let { "sent:$it" } ?: state.timer?.name?.lowercase() ?: "none"
-        return "clockPolicy=installed active=${state.active ?: "none"} operations=$operations timer=$timer " +
-            "clockPath=${controls.joinToString(",") { it.name }.ifEmpty { "none" }} clockTraces=${traces.joinToString("~").ifEmpty { "none" }}"
+        return "clockPolicy=installed active=${state.active ?: "none"} ended=${state.ended ?: "none"} operations=$operations " +
+            "timer=${state.timer?.name?.lowercase() ?: "none"} clockPath=${controls.joinToString(",") { it.name }.ifEmpty { "none" }} " +
+            "clockTraces=${traces.joinToString("~").ifEmpty { "none" }}"
     }
 
-    suspend fun revoke(run: String) = lock.withLock {
+    /**
+     * Ends [run]: no grant of it can be used any more. Its grants and its timer stay as the ended run's evidence, which the
+     * answer gives, read under the same lock after any send in flight. Revoking a run that is not active changes nothing.
+     */
+    suspend fun revoke(run: String): String = lock.withLock {
         val state = current()
         check(state.active == null || state.active == run)
-        store.set(KEY, State(null, state.grants.filterNot { it.run == run }))
+        if (state.active == null) return describe(state)
+        val ended = State(null, state.grants.filter { it.run == run }, state.timer, ended = run)
+        store.set(KEY, ended)
+        describe(ended)
     }
 
     override suspend fun authorize(plan: AlarmIdentity, now: ZonedDateTime): String? = lock.withLock {

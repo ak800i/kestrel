@@ -62,11 +62,8 @@ internal data class FiringPlan(val time: LocalTime, val label: String?, val days
     override fun toString() = "FiringPlan(label=${label?.length ?: 0} chars, days=${days.size})"
 
     companion object {
-        fun of(asked: AlarmPlan.Asked, storedLabel: String?, at: LocalDateTime): FiringPlan {
-            val first = AlarmDay.next(asked.time, at)
-            val next = if (asked.days.isEmpty()) first else (0L..6L).map(first::plusDays).first { it.dayOfWeek in asked.days }
-            return FiringPlan(asked.time, storedLabel, asked.days, next, asked.date)
-        }
+        fun of(asked: AlarmPlan.Asked, storedLabel: String?, at: LocalDateTime): FiringPlan =
+            FiringPlan(asked.time, storedLabel, asked.days, AlarmDay.first(asked.time, asked.days, at), asked.date)
     }
 }
 

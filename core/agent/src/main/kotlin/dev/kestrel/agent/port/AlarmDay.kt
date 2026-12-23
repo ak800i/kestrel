@@ -19,6 +19,12 @@ object AlarmDay {
     fun next(time: LocalTime, now: LocalDateTime): LocalDate =
         if (time > now.toLocalTime()) now.toLocalDate() else now.toLocalDate().plusDays(1)
 
+    /** The day on which the clock app first rings an alarm at [time] on [days], or once when they are empty, that it sets at [now]. */
+    fun first(time: LocalTime, days: Set<DayOfWeek>, now: LocalDateTime): LocalDate {
+        val next = next(time, now)
+        return if (days.isEmpty()) next else (0L..6L).map(next::plusDays).first { it.dayOfWeek in days }
+    }
+
     /** [date] as a result line names it from [today]: "today", "tomorrow", "on Friday 18 December", with its year when not [today]'s. */
     fun words(date: LocalDate, today: LocalDate): String = when (date) {
         today -> "today"
