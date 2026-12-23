@@ -1,5 +1,6 @@
 package dev.kestrel.screen.read
 
+import android.view.accessibility.AccessibilityEvent
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.WindowKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -44,25 +45,49 @@ class SnapshotCacheTest {
             tracker.onScreenChanged()
         }
 
-        assertTrue(cache.awaitAfterAction())
+        assertTrue(cache.awaitAfterAction(cache.now()))
         assertEquals("detail", cache.current())
     }
 
     // Plan 9B, ContactsAddContact: the activity that a tap started in another app's process, which started cold, sent its
-    // first event about a second after the tap; the snapshot after the action must show it, not the screen before.
+    // first event about a second after the tap; the snapshot after the action must show it, not the screen before. The
+    // tapped view's own click event came first, about 200 ms after the tap, as on kestrel-api37 and kestrel-aw.
     @Test
     fun theSnapshotAfterAnActionShowsTheActivityThatItStartedInAColdProcess() = runTest {
         val tracker = ScreenChangeTracker { testScheduler.currentTime }
         val cache = SnapshotCache(tracker) { if (tracker.now() < 1_900) "dialer" else "editor" }
         assertEquals("dialer", cache.current())
         delay(1_000)
+        val tapped = cache.now()
         launch {
-            delay(900)
+            delay(200)
+            tracker.onScreenChanged(reaction = ScreenEvents.reacts(AccessibilityEvent.TYPE_VIEW_CLICKED))
+            delay(700)
             tracker.onScreenChanged(window = 7)
         }
 
-        assertTrue(cache.awaitAfterAction())
+        assertTrue(cache.awaitAfterAction(tapped))
         assertEquals("editor", cache.current())
+        assertEquals(tapped + 900 + ScreenChangeTracker.ACTION_QUIET_MILLIS, tracker.now())
+    }
+
+    // A swipe's list scrolled while the finger was still on the screen, and its events ended before the gesture did: the
+    // wait after it counts that reaction and does not wait for another one until the limit.
+    @Test
+    fun aReactionDuringTheActionCountsForTheWaitAfterIt() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val cache = SnapshotCache(tracker) { "list" }
+        delay(1_000)
+        val dispatched = cache.now()
+        launch {
+            delay(100)
+            tracker.onScreenChanged()
+        }
+        // The gesture ends 300 ms after its dispatch.
+        delay(300)
+
+        assertTrue(cache.awaitAfterAction(dispatched))
+        assertEquals(dispatched + 300 + ScreenChangeTracker.ACTION_QUIET_MILLIS, tracker.now())
     }
 
     @Test
@@ -71,7 +96,7 @@ class SnapshotCacheTest {
         val cache = SnapshotCache(tracker, loading = { frame: String -> frame == "loading" }) { "loading" }
         val budget = QuietBudget(800)
         withContext(budget) {
-            assertFalse(cache.awaitAfterAction())
+            assertFalse(cache.awaitAfterAction(cache.now()))
             assertEquals(800, tracker.now())
             assertEquals(ScreenChangeTracker.ACTION_QUIET_MILLIS, budget.remainingMillis)
             assertEquals("loading", cache.current())

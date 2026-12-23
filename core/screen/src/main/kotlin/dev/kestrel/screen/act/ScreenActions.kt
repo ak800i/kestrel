@@ -119,8 +119,9 @@ class ScreenActions internal constructor(
             val arguments = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
+            val sent = tracker.now()
             if (node.perform(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments) && node.shows(text, element.password)) {
-                return settled(ActionMethod.ACTION)
+                return settled(ActionMethod.ACTION, sent)
             }
             if (!node.refresh()) {
                 // The field has gone, so the app refused nothing: look for it again once (design spec, section 14.3).
@@ -162,14 +163,16 @@ class ScreenActions internal constructor(
             // Inside a Firefox page, the root's action scrolls the whole page, and a region of the page needs a swipe (r57).
             val region = node.selfOrParent { it.isScrollable }?.node.let { it != null && it != page }
             val action = FirefoxPages.rootAction(direction, region)
+            val sent = tracker.now()
             if (action != null && page.perform(action, kind = OwnActions.Kind.SCROLL)) {
-                return settled(if (page == node) ActionMethod.ACTION else ActionMethod.PARENT_ACTION)
+                return settled(if (page == node) ActionMethod.ACTION else ActionMethod.PARENT_ACTION, sent)
             }
         }
         val target = node?.selfOrParent { it.scrollAction(direction) != null }
         val action = target?.node?.scrollAction(direction)
+        val sent = tracker.now()
         if (target != null && action != null && target.node.perform(action, kind = OwnActions.Kind.SCROLL)) {
-            return settled(if (target.isSelf) ActionMethod.ACTION else ActionMethod.PARENT_ACTION)
+            return settled(if (target.isSelf) ActionMethod.ACTION else ActionMethod.PARENT_ACTION, sent)
         }
         val window = live.snapshot.windows.firstOrNull { it.id == element?.windowId }
             ?: live.snapshot.windows.firstOrNull { it.kind == WindowKind.APPLICATION }
@@ -223,7 +226,8 @@ class ScreenActions internal constructor(
         // A number can name an element that is no slider, such as a list, whose scroll action would move it instead.
         val range = node.rangeInfo ?: return ActionResult.Failed("It isn't a slider.")
         val step = if (increase) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        if (node.offers(step) && node.perform(step)) return settled(ActionMethod.ACTION)
+        val sent = tracker.now()
+        if (node.offers(step) && node.perform(step)) return settled(ActionMethod.ACTION, sent)
         if (node.offers(SET_PROGRESS)) {
             // A range of whole numbers that has fewer than 20 steps would round a twentieth back to the same value.
             val change = ((range.max - range.min) / SLIDER_STEPS).let {
@@ -232,8 +236,9 @@ class ScreenActions internal constructor(
             val value = (range.current + if (increase) change else -change).coerceIn(range.min, range.max)
             if (value != range.current) {
                 val arguments = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, value) }
+                val progressSent = tracker.now()
                 return if (node.perform(SET_PROGRESS, arguments)) {
-                    settled(ActionMethod.ACTION)
+                    settled(ActionMethod.ACTION, progressSent)
                 } else {
                     ActionResult.Failed("The slider didn't move.")
                 }
@@ -262,13 +267,14 @@ class ScreenActions internal constructor(
         if (!node.isEnabled) return DISABLED
         val range = node.rangeInfo ?: return SliderMath.NOT_A_SLIDER
         val target = SliderMath.value(range.min, range.max, percent, range.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT)
+        val sent = tracker.now()
         val moved = if (node.offers(SET_PROGRESS)) {
             val arguments = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, target) }
             node.perform(SET_PROGRESS, arguments)
         } else {
             stepToward(node, target)
         }
-        if (moved) settled(ActionMethod.ACTION)
+        if (moved) settled(ActionMethod.ACTION, sent)
         val gone = !node.refresh()
         val after = if (gone) null else node.rangeInfo?.let { SliderMath.Range(it.min, it.max, it.current, it.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT) }
         return SliderMath.readBack(gone, after, percent, moved)
@@ -321,7 +327,8 @@ class ScreenActions internal constructor(
         val element = live.snapshot.element(key) ?: return NOT_ON_SCREEN
         val node = live.node(key) ?: return NOT_ON_SCREEN
         if (!node.isEnabled) return DISABLED
-        if (node.offers(action) && node.perform(action)) return settled(ActionMethod.ACTION)
+        val sent = tracker.now()
+        if (node.offers(action) && node.perform(action)) return settled(ActionMethod.ACTION, sent)
         val expanding = action == AccessibilityNodeInfo.ACTION_EXPAND
         // An element that offers only the other action is already as the owner wants it: a tap would toggle it back.
         val other = if (expanding) AccessibilityNodeInfo.ACTION_COLLAPSE else AccessibilityNodeInfo.ACTION_EXPAND
@@ -343,8 +350,9 @@ class ScreenActions internal constructor(
         val element = live.snapshot.element(key) ?: return NOT_ON_SCREEN
         val node = live.node(key) ?: return NOT_ON_SCREEN
         if (!node.isEnabled) return DISABLED
+        val sent = tracker.now()
         if (node.offers(AccessibilityNodeInfo.ACTION_DISMISS) && node.perform(AccessibilityNodeInfo.ACTION_DISMISS)) {
-            return settled(ActionMethod.ACTION)
+            return settled(ActionMethod.ACTION, sent)
         }
         return if (element.notificationRow) swipeAway(key, expected) else NOT_DISMISSIBLE
     }
@@ -416,7 +424,7 @@ class ScreenActions internal constructor(
      * no later event clears the cache, and every snapshot would keep the old positions.
      */
     private suspend fun magnified(refused: ActionResult, change: () -> Boolean): ActionResult =
-        changeMagnification(change, refused, tracker::onScreenChanged, { settled(ActionMethod.MAGNIFICATION) }) {
+        changeMagnification(change, refused, tracker, { sent -> settled(ActionMethod.MAGNIFICATION, sent) }) {
             service.clearCache()
             tracker.onScreenChanged()
         }
@@ -428,9 +436,10 @@ class ScreenActions internal constructor(
      * [ActionResult.SHADE_OPEN] instead of success.
      */
     suspend fun global(action: GlobalAction): ActionResult {
+        val sent = tracker.now()
         if (!service.performGlobalAction(action.id)) return action.refused
-        if (action != GlobalAction.DISMISS_SHADE) return settled(ActionMethod.GLOBAL_ACTION)
-        val result = ShadeWindows.closed(tracker, locked(), ::shadeListed) { settled(ActionMethod.GLOBAL_ACTION) }
+        if (action != GlobalAction.DISMISS_SHADE) return settled(ActionMethod.GLOBAL_ACTION, sent)
+        val result = ShadeWindows.closed(tracker, locked(), ::shadeListed) { settled(ActionMethod.GLOBAL_ACTION, sent) }
         // Only the outcome's kind and the wait's limit, never a word of the screen.
         if (result == ActionResult.SHADE_OPEN) Log.w(TAG, "The shade was still listed ${ShadeWindows.CLOSE_MILLIS} ms after Android took its dismiss")
         return result
@@ -447,8 +456,9 @@ class ScreenActions internal constructor(
         val intent = service.packageManager.getLaunchIntentForPackage(packageName)
             ?: return ActionResult.Failed("No app with the package $packageName can be opened.")
         return try {
+            val sent = tracker.now()
             service.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            settled(ActionMethod.INTENT)
+            settled(ActionMethod.INTENT, sent)
         } catch (e: ActivityNotFoundException) {
             ActionResult.Failed("No app with the package $packageName can be opened.")
         } catch (e: SecurityException) {
@@ -463,8 +473,9 @@ class ScreenActions internal constructor(
      * Android does not let an app hand one to another app.
      */
     suspend fun openIntent(intent: Intent): ActionResult = try {
+        val sent = tracker.now()
         service.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        settled(ActionMethod.INTENT)
+        settled(ActionMethod.INTENT, sent)
     } catch (e: ActivityNotFoundException) {
         ActionResult.Failed("No app can open it.")
     } catch (e: FileUriExposedException) {
@@ -554,12 +565,13 @@ class ScreenActions internal constructor(
         val target = if (gecko) null else node.touchTarget(action)
         if (target != null && !target.node.isEnabled) return DISABLED
         if (target != null && target.node.offers(action)) {
+            val sent = tracker.now()
             if (target.node.press(action, dispatch)) {
-                return settled(if (target.isSelf) ActionMethod.ACTION else ActionMethod.PARENT_ACTION)
+                return settled(if (target.isSelf) ActionMethod.ACTION else ActionMethod.PARENT_ACTION, sent)
             }
             // Android answered no, but some apps act all the same, so a second press could send twice (D32 item 29).
             if (policy == PressPolicy.ONCE) return ActionResult.UNCERTAIN
-            return pressAgain(key, action, fallback, expected, guard, dispatch, live.snapshot, windowId, target.node)
+            return pressAgain(key, action, fallback, expected, guard, dispatch, live.snapshot, windowId, target.node, sent)
         }
         if (!gecko && node.refresh() && node.isVisibleToUser) {
             // The element is still there, but what a touch on it reaches does not offer the action: a gesture presses it.
@@ -576,9 +588,10 @@ class ScreenActions internal constructor(
         val freshTarget = if (gecko) null else fresh.node(key)?.touchTarget(action)
         if (freshTarget != null && !freshTarget.node.isEnabled) return DISABLED
         if (freshTarget != null && freshTarget.node.offers(action)) {
-            if (freshTarget.node.press(action, dispatch)) return settled(ActionMethod.RETRY_ACTION)
+            val sent = tracker.now()
+            if (freshTarget.node.press(action, dispatch)) return settled(ActionMethod.RETRY_ACTION, sent)
             if (policy == PressPolicy.ONCE) return ActionResult.UNCERTAIN
-            return pressAgain(key, action, fallback, expected, guard, dispatch, fresh.snapshot, element.windowId, freshTarget.node)
+            return pressAgain(key, action, fallback, expected, guard, dispatch, fresh.snapshot, element.windowId, freshTarget.node, sent)
         }
         return pressed(fallbackAt(element.bounds, fresh.snapshot.coversAbove(element.windowId), fallback, dispatch))
     }
@@ -587,6 +600,7 @@ class ScreenActions internal constructor(
      * The second and last press of [PressPolicy.VERIFIED] after the node [refusedNode] answered no: only when a fresh
      * snapshot, taken after the screen went quiet, shows the press's window exactly as [before] did. It taps with a gesture
      * when the node is still the view that refused, and uses the fresh node's action when the app replaced the view.
+     * [refusedAt] is when the refused press went to Android.
      */
     private suspend fun pressAgain(
         key: String,
@@ -598,8 +612,9 @@ class ScreenActions internal constructor(
         before: ScreenSnapshot,
         windowId: Int?,
         refusedNode: AccessibilityNodeInfo,
+        refusedAt: Long,
     ): ActionResult {
-        snapshots.awaitAfterAction()
+        snapshots.awaitAfterAction(refusedAt)
         snapshots.invalidate()
         val fresh = snapshots.current()
         if (!Presses.unchanged(before, fresh.snapshot, windowId)) return ActionResult.UNCERTAIN
@@ -608,7 +623,8 @@ class ScreenActions internal constructor(
         if (guard != null && !guard(fresh.snapshot)) return ActionResult.CHANGED
         val freshTarget = fresh.node(key)?.touchTarget(action)
         if (freshTarget != null && freshTarget.node.isEnabled && freshTarget.node.offers(action) && freshTarget.node != refusedNode) {
-            return if (freshTarget.node.press(action, dispatch)) settled(ActionMethod.RETRY_ACTION) else ActionResult.UNCERTAIN
+            val sent = tracker.now()
+            return if (freshTarget.node.press(action, dispatch)) settled(ActionMethod.RETRY_ACTION, sent) else ActionResult.UNCERTAIN
         }
         return pressed(fallbackAt(element.bounds, fresh.snapshot.coversAbove(element.windowId), fallback, dispatch))
     }
@@ -646,12 +662,13 @@ class ScreenActions internal constructor(
         // The input method's typing is Kestrel's own action, so its text change never counts as the owner's (design D19 of sub-project 5).
         own.begin()
         try {
+            val sent = tracker.now()
             withContext(Dispatchers.Main) {
                 connection.performContextMenuAction(android.R.id.selectAll)
                 connection.commitText(text, 1, null)
             }
             return if (node.shows(text, element.password)) {
-                settled(ActionMethod.INPUT_METHOD)
+                settled(ActionMethod.INPUT_METHOD, sent)
             } else {
                 ActionResult.Failed("The text field did not take the text.")
             }
@@ -676,6 +693,7 @@ class ScreenActions internal constructor(
             return OFF_SCREEN
         }
         val strokes = build()
+        val sent = tracker.now()
         own.begin()
         val outcome = try {
             gestures.perform(*strokes, press = dispatch)
@@ -683,7 +701,7 @@ class ScreenActions internal constructor(
             own.end()
         }
         return when (outcome) {
-            GestureOutcome.COMPLETED -> settled(ActionMethod.GESTURE)
+            GestureOutcome.COMPLETED -> settled(ActionMethod.GESTURE, sent)
             GestureOutcome.CANCELLED -> {
                 // On Android 13 to 15 only a touch on the screen cancels Kestrel's gesture: the owner's (design D19 of sub-project 5).
                 own.gestureCancelled()
@@ -696,14 +714,16 @@ class ScreenActions internal constructor(
 
     /**
      * Waits until the screen has been quiet after the action, within the command's `QuietBudget` (design spec, section
-     * 9.3). Call it right after the action: the quiet time counts from the call, so that it cannot run out before the app
-     * has reacted. Gestures call it once the finger has been lifted.
+     * 9.3). Call it right after the action, with [sent], the tracker's time right before the action went to Android: the
+     * quiet time counts from the call, so that it cannot run out before the app has reacted, and the app's first reaction
+     * counts from [sent], so that one that came during a gesture or a read-back of the field is not missed. Gestures call
+     * it once the finger has been lifted.
      */
-    private suspend fun settled(method: ActionMethod): ActionResult {
+    private suspend fun settled(method: ActionMethod, sent: Long): ActionResult {
         // The settle wait belongs to the action, so that no event of it counts as the owner's (design D19 of sub-project 5).
         own.begin()
         try {
-            snapshots.awaitAfterAction()
+            snapshots.awaitAfterAction(sent)
         } finally {
             own.end()
         }

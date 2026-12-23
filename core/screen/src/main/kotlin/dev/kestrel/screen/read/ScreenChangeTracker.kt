@@ -25,6 +25,10 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
     @Volatile
     private var lastChangeAt = clock()
 
+    // The newest change that was a reaction of the screen, not only a view's acknowledgement of Kestrel's press.
+    @Volatile
+    private var lastReactionAt = lastChangeAt
+
     // An event of another app's window: when it came, how many window events came up to it, and when the newest event
     // that may have moved the window itself came, not only a pane of it (null when none did since the window settled).
     private class WindowEvent(val at: Long, val count: Long, val movedAt: Long?)
@@ -48,9 +52,11 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
     /**
      * Notes a change of the screen. A [window] ID says that the change is an event of that window of another app,
      * which may still be sliding into place for a while, see [movingWindows]; [pane] says that the event named only a
-     * pane of the window, whose content may slide while the window stays where it is.
+     * pane of the window, whose content may slide while the window stays where it is. A change that is no [reaction],
+     * such as the tapped view's own click event ([ScreenEvents.reacts]), makes the screen busy but does not end
+     * [awaitQuiet]'s wait for an action's reaction.
      */
-    fun onScreenChanged(window: Int? = null, pane: Boolean = false) {
+    fun onScreenChanged(window: Int? = null, pane: Boolean = false, reaction: Boolean = true) {
         val now = clock()
         if (window != null) {
             windowEvents.values.removeIf { now - it.at >= SETTLE_MAX_MILLIS }
@@ -58,6 +64,7 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
             windowEvents[window] = WindowEvent(now, windowEventCount.incrementAndGet(), movedAt)
         }
         lastChangeAt = now
+        if (reaction) lastReactionAt = now
         versions.update { it + 1 }
     }
 
@@ -84,30 +91,32 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
 
     /**
      * Waits until the screen has had no change for [quietMillis], counted from [since] at the earliest, and
-     * returns true. A wait after an action, which passes [since], never ends before `since + quietMillis`, whatever its
-     * budget has left, so that the app has time to react. With [reactionMillis], such a wait also waits for the screen's
-     * first change after [since], for at most that long from [since]: an app's process that starts cold, or an activity
-     * that another app starts, can send its first event a second after the action, and a screen that has not reacted yet
-     * is not quiet; once it has reacted, [quietMillis] counts from its newest change, and a screen that never reacts is
-     * quiet at the limit. That wait has its own limit, as [awaitValue]'s has, and costs the budget nothing. Beyond that
-     * floor, the wait goes on only until the context's
+     * returns true. A wait after an action, which passes [since], the moment that the action completed, never ends before
+     * `since + quietMillis`, whatever its budget has left, so that the app has time to react. With a [reaction], such a
+     * wait also waits for the screen's first reaction ([onScreenChanged]'s `reaction`) after the action was dispatched,
+     * for at most [Reaction.millis] from the dispatch: an app's process that starts cold, or an activity that another app
+     * starts, can send its first event a second after the action, and a screen that has only acknowledged the press has
+     * not reacted yet. A reaction that came between the dispatch and [since], during a gesture or while Kestrel read a
+     * field back, counts. Once the screen has reacted, [quietMillis] counts from its newest change, and a screen that
+     * never reacts is quiet at the limit. That wait has its own limit, as [awaitValue]'s has, and costs the budget
+     * nothing. Beyond that floor, the wait goes on only until the context's
      * [QuietBudget] (or a budget of this wait's own, outside a command) has run out, counted from the wait's start, and
      * then returns false. Only a wait that ends without quiet takes from the budget: the time that it waited beyond its
      * floor. A wait that ends because the screen went quiet costs nothing. A quiet screen counts only once [drainEvents]
      * has found no further change and [ready] confirms that the app has drawn its content. A loading frame is checked
      * again within the same deadline, even when it sends no event. A read already in flight ends first.
-     * [since] must come from [now], because only this tracker's clock fits its times.
+     * [since] and the reaction's dispatch must come from [now], because only this tracker's clock fits their times.
      */
-    suspend fun awaitQuiet(quietMillis: Long, since: Long = Long.MIN_VALUE, reactionMillis: Long = 0, ready: suspend () -> Boolean = { true }): Boolean {
+    suspend fun awaitQuiet(quietMillis: Long, since: Long = Long.MIN_VALUE, reaction: Reaction? = null, ready: suspend () -> Boolean = { true }): Boolean {
         val budget = currentCoroutineContext()[QuietBudget] ?: QuietBudget()
         val started = clock()
         var floor = if (since == Long.MIN_VALUE) started else maxOf(started, since + quietMillis)
-        if (since != Long.MIN_VALUE && reactionMillis > 0) {
-            val reactBy = since + reactionMillis
-            while (lastChangeAt < since && clock() < reactBy) delay(minOf(SETTLE_CHECK_MILLIS, reactBy - clock()))
+        if (since != Long.MIN_VALUE && reaction != null) {
+            val reactBy = reaction.dispatchedAt + reaction.millis
+            while (lastReactionAt < reaction.dispatchedAt && clock() < reactBy) delay(minOf(SETTLE_CHECK_MILLIS, reactBy - clock()))
             // The wait for the reaction is part of the floor; a screen that reacted late still gets its quiet time after
-            // its first change, whatever the budget has left.
-            floor = maxOf(floor, if (lastChangeAt >= since) lastChangeAt + quietMillis else clock())
+            // its newest change, whatever the budget has left.
+            floor = maxOf(floor, if (lastReactionAt >= reaction.dispatchedAt) lastChangeAt + quietMillis else clock())
         }
         val deadline = maxOf(floor, started + budget.remainingMillis)
         while (true) {
@@ -155,6 +164,9 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
     /** Waits as [awaitValue] does until [condition] holds; whether it held within [limitMillis]. */
     suspend fun awaitCondition(limitMillis: Long, pollMillis: Long, condition: suspend () -> Boolean): Boolean =
         awaitValue(limitMillis, pollMillis) { if (condition()) Unit else null } != null
+
+    /** [awaitQuiet]'s wait for the first reaction to an action that went to Android at [dispatchedAt], for at most [millis]. */
+    class Reaction(val dispatchedAt: Long, val millis: Long)
 
     companion object {
         /** How long the screen must be quiet before Kestrel builds a new snapshot. */

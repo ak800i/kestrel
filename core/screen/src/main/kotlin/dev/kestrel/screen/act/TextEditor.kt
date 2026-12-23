@@ -98,6 +98,7 @@ class TextEditor(
         val expected = before.substring(0, start) + replacement + before.substring(end)
         val phone = phone(field)
         if (connection != null) {
+            val sent = snapshots.now()
             withContext(Dispatchers.Main) {
                 connection.setSelection(start, end)
                 connection.commitText(replacement, 1, null)
@@ -106,7 +107,7 @@ class TextEditor(
                     connection.setSelection(selectionStart, selectionEnd)
                 }
             }
-            if (shows(field.node, expected, password, phone)) return settled(ActionMethod.INPUT_METHOD)
+            if (shows(field.node, expected, password, phone)) return settled(ActionMethod.INPUT_METHOD, sent)
         }
         if (password && expected.isNotEmpty()) return NOT_TAKEN
         if (!field.node.refresh() || !same(field.node.shownText().orEmpty(), before, password)) return NOT_TAKEN
@@ -145,8 +146,9 @@ class TextEditor(
         val typed = !field.node.isMultiLine &&
             withContext(Dispatchers.Main) { startedEditor(field)?.let { InputTypes.breakByAction(it.inputType, it.imeOptions) } } == true
         if (connection != null) {
+            val sent = snapshots.now()
             withContext(Dispatchers.Main) { if (typed) connection.commitText("\n", 1, null) else connection.enter() }
-            if (changes(field.node, before)) return settled(ActionMethod.INPUT_METHOD)
+            if (changes(field.node, before)) return settled(ActionMethod.INPUT_METHOD, sent)
         }
         if (password(field)) return NOT_TAKEN
         return setText(field, before.substring(0, start) + "\n" + before.substring(end), start + 1, start + 1)
@@ -159,9 +161,10 @@ class TextEditor(
     suspend fun select(key: String, start: Int, end: Int): ActionResult {
         val field = field(key) ?: return NOT_ON_SCREEN
         if (!field.node.isEnabled) return DISABLED
+        val sent = snapshots.now()
         val done = setSelection(field.node, start, end)
-        if (selects(field.node, start, end)) return settled(ActionMethod.ACTION)
-        return if (done) settled(ActionMethod.ACTION) else ActionResult.Failed("The text field refused the selection.")
+        if (selects(field.node, start, end)) return settled(ActionMethod.ACTION, sent)
+        return if (done) settled(ActionMethod.ACTION, sent) else ActionResult.Failed("The text field refused the selection.")
     }
 
     /**
@@ -182,18 +185,21 @@ class TextEditor(
             // Android gives every field without an action of its own "next" or "done", also a field with more lines,
             // where Kestrel submits only with an action that sends something.
             if (action in (if (multiLine) SENDING_ACTIONS else REAL_ACTIONS)) {
+                val sent = snapshots.now()
                 withContext(Dispatchers.Main) { connection.performEditorAction(action) }
-                return settled(ActionMethod.INPUT_METHOD)
+                return settled(ActionMethod.INPUT_METHOD, sent)
             }
             if (multiLine) return NO_ACTION
+            val sent = snapshots.now()
             withContext(Dispatchers.Main) { connection.enter() }
-            return settled(ActionMethod.INPUT_METHOD)
+            return settled(ActionMethod.INPUT_METHOD, sent)
         }
         if (field.node.isMultiLine) return NO_ACTION
         // A Compose node says one line also when its field has more, so without the input Kestrel cannot tell.
         if (composed(field.node)) return NOT_CONNECTED
+        val sent = snapshots.now()
         return if (field.node.performAction(IME_ENTER)) {
-            settled(ActionMethod.ACTION)
+            settled(ActionMethod.ACTION, sent)
         } else {
             ActionResult.Failed("The text field refused to submit.")
         }
@@ -256,11 +262,12 @@ class TextEditor(
             ClipboardKind.COPY -> AccessibilityNodeInfo.ACTION_COPY
             ClipboardKind.PASTE -> AccessibilityNodeInfo.ACTION_PASTE
         }
+        val sent = snapshots.now()
         if (!field.node.performAction(action)) return ActionResult.Failed("The text field refused the action.")
         // A cut, and a paste at the cursor, must change the text; a paste over a selection may put back the same text.
         val changing = kind == ClipboardKind.CUT || (kind == ClipboardKind.PASTE && start == end)
         if (changing && !changes(field.node, before)) return NOT_TAKEN
-        return settled(ActionMethod.ACTION)
+        return settled(ActionMethod.ACTION, sent)
     }
 
     /**
@@ -277,9 +284,10 @@ class TextEditor(
         val before = field.node.shownText().orEmpty()
         if (before.length != first) return CHANGED
         val (start, end) = selection(field.node, before)
+        val sent = snapshots.now()
         withContext(Dispatchers.Main) { connection.commitText(text, 1, null) }
         return if (hasLength(field.node, before.length - (end - start) + text.length)) {
-            settled(ActionMethod.INPUT_METHOD)
+            settled(ActionMethod.INPUT_METHOD, sent)
         } else {
             NOT_TAKEN
         }
@@ -300,10 +308,11 @@ class TextEditor(
         val (start, end) = selection(field.node, before)
         val removed = if (end > start) end - start else minOf(count, start)
         if (removed == 0) return ActionResult.Failed("There is nothing before the cursor.")
+        val sent = snapshots.now()
         withContext(Dispatchers.Main) {
             if (end > start) connection.commitText("", 1, null) else connection.deleteSurroundingText(removed, 0)
         }
-        return if (hasLength(field.node, before.length - removed)) settled(ActionMethod.INPUT_METHOD) else NOT_TAKEN
+        return if (hasLength(field.node, before.length - removed)) settled(ActionMethod.INPUT_METHOD, sent) else NOT_TAKEN
     }
 
     private class Field(val element: ScreenElement, val node: AccessibilityNodeInfo)
@@ -403,9 +412,10 @@ class TextEditor(
         if (!field.node.refresh()) return NOT_ON_SCREEN
         // Compose reads the argument as a String, so it must be one (research r17).
         val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        val sent = snapshots.now()
         if (!field.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) return NOT_TAKEN
         setSelection(field.node, selectionStart, selectionEnd)
-        return if (shows(field.node, text, password(field), phone(field))) settled(ActionMethod.ACTION) else NOT_TAKEN
+        return if (shows(field.node, text, password(field), phone(field))) settled(ActionMethod.ACTION, sent) else NOT_TAKEN
     }
 
     /**
@@ -480,9 +490,12 @@ class TextEditor(
         sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0))
     }
 
-    /** Waits until the screen has been quiet after the action, within the command's `QuietBudget` (design spec, section 9.3). */
-    private suspend fun settled(method: ActionMethod): ActionResult {
-        snapshots.awaitAfterAction()
+    /**
+     * Waits until the screen has been quiet after the action, within the command's `QuietBudget` (design spec, section 9.3),
+     * counting the app's first reaction from [sent], right before the action went to Android, also during its read-back.
+     */
+    private suspend fun settled(method: ActionMethod, sent: Long): ActionResult {
+        snapshots.awaitAfterAction(sent)
         return ActionResult.Done(method)
     }
 
