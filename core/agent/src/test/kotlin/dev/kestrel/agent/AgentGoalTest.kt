@@ -445,6 +445,34 @@ class AgentGoalTest {
     }
 
     @Test
+    fun completingTheCurrentFocusIsNotAConflictEvenWhenTheActionIsCitedTwice() = runTest {
+        val plan = checklist(item("Open", "todo"), item("Read", "todo"))
+        val open = call(
+            "open_app", null, null, null, "name" to "Viber", "reason" to "open", "focus_id" to "c1", "completes" to listOf("c1"),
+            "checklist" to listOf(item("Open", "done", "id" to "c1", "step" to 2)),
+        )
+        val read = call("list_sms", null, null, null, "focus_id" to "c2", "completes" to listOf("c2"))
+        val harness = Harness(Screens.chats(), listOf(plan, open, read, fail()))
+        harness.screen.onOpen(Screens.app("com.viber.voip", "Chats"))
+        harness.data.answer(Tools.LIST_SMS, sms("Hi"))
+        val report = harness.run("Read")
+        assertEquals(listOf(2, 3), report.checklist?.items?.map { it.step })
+        assertFalse(harness.requestText(3).contains("Focus must"))
+        assertFalse(harness.requestText(3).contains("twice"))
+    }
+
+    @Test
+    fun anActionThatClosesTheCurrentItemAlsoClearsItsFocus() = runTest {
+        val plan = checklist(item("Read", "todo"))
+        val read = call("list_sms", null, null, null, "focus_id" to "c1", "completes" to listOf("c1"))
+        val harness = Harness(Screens.chats(), listOf(plan, read, fail()))
+        harness.data.answer(Tools.LIST_SMS, sms("Hi"))
+        val report = harness.run("Read")
+        assertEquals(2, report.checklist?.items?.single()?.step)
+        assertFalse(harness.requestText(2).contains("Focus must"))
+    }
+
+    @Test
     fun aFocusNeedsAnAssignedIdRatherThanAPlanInWords() = runTest {
         val plan = call("update_checklist", null, null, null, "items" to listOf(item("Count", "todo")), "focus_id" to "Count")
         val harness = Harness(Screens.chats(), listOf(plan, fail()))

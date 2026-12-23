@@ -61,9 +61,21 @@ object ChecklistRules {
         private var next = original.nextId
         private var open = original.checklist.open.size
 
+        // Compare the requested results, not whether the model repeated the text or supplied the action's number.
+        private fun resolved(edit: ChecklistDraft): ChecklistDraft {
+            val before = items[edit.id] ?: return edit
+            val bind = edit.onSuccess && !finishing && step in steps && before.state != ItemState.DONE
+            return edit.copy(
+                text = edit.text ?: before.text,
+                answer = edit.answer ?: before.answer,
+                step = if (bind) step else edit.step,
+                onSuccess = edit.onSuccess && !bind,
+            )
+        }
+
         fun applyEdits(drafts: List<ChecklistDraft>, focus: String?): ChecklistCheck {
             val named = mutableSetOf<ChecklistDraft>()
-            val edits = drafts.filter { it.id == null || named.add(it) }
+            val edits = drafts.map(::resolved).filter { it.id == null || named.add(it) }
             val conflicts = edits.mapNotNull { it.id }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
             conflicts.forEach { reject("The call names $it twice.", CallRule.CHECKLIST_NAMED_TWICE) }
             val doing = edits.filter { it.state == ItemState.DOING }
@@ -76,9 +88,10 @@ object ChecklistRules {
             }
             val selected = if (ambiguous) null else focus ?: accepted[edits.indexOfFirst { it.state == ItemState.DOING }]
             if (selected != null) {
-                if (selected in conflicts || items[selected]?.state?.open != true) {
+                val closedHere = selected in accepted.values && items[selected]?.state?.open == false
+                if (selected in conflicts || (items[selected]?.state?.open != true && !closedHere)) {
                     reject("Focus must name one open item.", CallRule.CHECKLIST_DOING)
-                } else {
+                } else if (!closedHere) {
                     items.replaceAll { id, item ->
                         when {
                             id == selected -> item.copy(state = ItemState.DOING)
