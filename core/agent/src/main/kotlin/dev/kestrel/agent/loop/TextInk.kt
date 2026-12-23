@@ -24,7 +24,8 @@ internal enum class TextMark(val wire: String) {
  * the box cuts, which are left out, or this text cut by the list's edge or joined by a line drawn across the screen, such
  * as Android's pointer location draws, whose rows would move the middle that a strike must cross. It gives no answer
  * ([Reading.Unclear]) when it cannot isolate the glyphs: an uneven background, a rectangle around the text, a solid fill
- * where the glyphs should be, or no line of text that lies wholly inside the box.
+ * where the glyphs should be, or no line of text that lies wholly inside the box. A line of one colour along an edge of the
+ * box, which another view drew over the text's, is not its background and is left out first.
  */
 internal object TextInk {
     sealed interface Reading {
@@ -42,8 +43,7 @@ internal object TextInk {
     fun read(pixels: IntArray, width: Int): Reading = measure(pixels, width).reading
 
     fun measure(pixels: IntArray, width: Int): Measured {
-        val height = pixels.size / width
-        var trace = InkTrace(width, height)
+        var trace = InkTrace(width, pixels.size / width)
         fun answer(reading: Reading): Measured {
             val decision = when (reading) {
                 is Reading.Seen -> if (reading.marks.isEmpty()) "seen" else "seen ${TextMark.said(reading.marks)}"
@@ -51,15 +51,16 @@ internal object TextInk {
             }
             return Measured(reading, trace.copy(decision = decision))
         }
-        if (width < MIN_SIDE || height < MIN_SIDE) return answer(Reading.Unclear(Why.NO_GLYPHS))
-        val (background, flat) = background(pixels, width, height)
-        trace = trace.copy(flatBorder = flat)
+        if (width < MIN_SIDE || pixels.size / width < MIN_SIDE) return answer(Reading.Unclear(Why.NO_GLYPHS))
+        val inner = Inner.of(pixels, width)
+        val (background, flat) = background(inner.pixels, inner.width)
+        trace = trace.copy(edges = inner.edges.takeIf { edges -> edges.any { it > 0 } }, flatBorder = flat)
         if (flat < FLAT_BORDER) return answer(Reading.Unclear(Why.BACKGROUND))
-        val contrasts = IntArray(pixels.size) { contrast(pixels[it], background) }
-        val box = Area(width, height, contrasts)
+        val contrasts = IntArray(inner.pixels.size) { contrast(inner.pixels[it], background) }
+        val box = Area(inner.width, inner.height, contrasts)
         val count = box.inkCount
         trace = trace.copy(ink = count)
-        if (count == 0 || count * 2 > pixels.size) return answer(Reading.Unclear(Why.NO_INK))
+        if (count == 0 || count * 2 > inner.pixels.size) return answer(Reading.Unclear(Why.NO_INK))
         if (box.boxed()) return answer(Reading.Unclear(Why.BOXED))
         val text = box.textColumns() ?: return answer(Reading.Unclear(Why.NO_GLYPHS))
         trace = trace.copy(text = listOf(text.first, text.last))
@@ -68,7 +69,7 @@ internal object TextInk {
         trace = trace.copy(lines = lines)
         val whole = lines.filterNot { it.cut }
         if (whole.isEmpty()) return answer(Reading.Unclear(Why.CUT))
-        val (strong, red) = red(pixels, width, background, text, box, whole)
+        val (strong, red) = red(inner.pixels, inner.width, background, text, box, whole)
         trace = trace.copy(strong = strong, red = red)
         val crossed = whole.mapNotNull { it.crossed }
         val struck = when {
@@ -79,9 +80,42 @@ internal object TextInk {
         return answer(Reading.Seen(setOfNotNull(TextMark.STRUCK.takeIf { struck }, TextMark.RED.takeIf { red * 10 >= strong * 6 })))
     }
 
+    /**
+     * A text box without the lines along its edges that are one colour from end to end and not the background's, such as
+     * the edge or shadow of an app bar that lies over a list's first row: at most [EDGE_LINES] on each side. [edges] counts
+     * the lines left out at the top, bottom, left and right; coordinates within the box count from what is left.
+     */
+    private class Inner(val pixels: IntArray, val width: Int, val height: Int, val edges: List<Int>) {
+        companion object {
+            fun of(box: IntArray, width: Int): Inner {
+                val height = box.size / width
+                fun row(y: Int) = IntArray(width) { box[y * width + it] }
+                fun column(x: Int) = IntArray(height) { box[it * width + x] }
+                fun uniform(line: IntArray): Int? = line[0].takeIf { colour -> line.all { contrast(it, colour) < FLAT } }
+                val lines = listOf<(Int) -> IntArray>({ row(it) }, { row(height - 1 - it) }, { column(it) }, { column(width - 1 - it) })
+                val sides = listOf(height, height, width, width)
+                // The uniform lines from each edge inward, and the background of the box without them.
+                val colours = lines.mapIndexed { side, line ->
+                    (0 until EDGE_LINES).map { uniform(line(it)) }.takeWhile { it != null }.filterNotNull().takeIf { it.size * 2 + MIN_SIDE <= sides[side] }.orEmpty()
+                }
+                val ground = background(crop(box, width, colours.map { it.size }), width - colours[2].size - colours[3].size).first
+                // Only lines that differ from the background are left out, from the edge inward.
+                val edges = colours.map { line -> line.takeWhile { contrast(it, ground) >= FLAT }.size }
+                return Inner(crop(box, width, edges), width - edges[2] - edges[3], height - edges[0] - edges[1], edges)
+            }
+
+            private fun crop(box: IntArray, width: Int, edges: List<Int>): IntArray {
+                val (top, bottom, left, right) = edges
+                val height = box.size / width
+                val inner = width - left - right
+                return IntArray(inner * (height - top - bottom)) { box[(top + it / inner) * width + left + it % inner] }
+            }
+        }
+    }
+
     // The colour of most of the border, and the share of the border near it in per mille; an uneven border, as a partly
     // highlighted box's is, has too small a share.
-    private fun background(pixels: IntArray, width: Int, height: Int): Pair<Int, Int> {
+    private fun background(pixels: IntArray, width: Int, height: Int = pixels.size / width): Pair<Int, Int> {
         val border = buildList {
             for (x in 0 until width) {
                 add(pixels[x])
@@ -225,6 +259,7 @@ internal object TextInk {
     private val Int.b get() = this and 255
 
     private const val MIN_SIDE = 4
+    private const val EDGE_LINES = 3
     private const val MIN_LINE = 6
     private const val INK = 40
     private const val FLAT = 24

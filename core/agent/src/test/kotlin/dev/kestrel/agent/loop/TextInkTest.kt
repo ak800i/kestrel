@@ -91,6 +91,22 @@ class TextInkTest {
         assertEquals(seen(), read(InkBox(WHITE, height = 72).trail(BLUE, TRAIL_X, 0, 8).text(GREY, down = 10)))
     }
 
+    // Plan 9B's A75: in androidworld-run-20261223-101144 the first row's title box, 809 × 99 pixels with its glyphs in rows
+    // 55 to 95, began on the list's top edge, where the app bar's edge line filled the box's whole top row. Only 551 per
+    // mille of the border matched the background, and the title stayed unchecked on every page; a box 6 pixels lower read
+    // normally. A uniform line along any edge of the box is not the text's background.
+    @Test
+    fun aUniformLineAlongAnEdgeOfTheBoxIsNotItsBackground() {
+        fun title() = InkBox(WHITE, TITLE_WIDTH, TITLE_HEIGHT).text(GREY, letters = 28, down = TITLE_DOWN + 5)
+        assertEquals(seen(), read(title().row(APP_BAR_EDGE, 0)))
+        assertEquals(seen(), read(title().row(APP_BAR_EDGE, 0).row(SHADOW, 1)))
+        assertEquals(seen(TextMark.STRUCK), read(title().strike(GREY, letters = 28, down = TITLE_DOWN + 5).row(APP_BAR_EDGE, 0)))
+        assertEquals(seen(TextMark.RED), read(InkBox(WHITE, TITLE_WIDTH, TITLE_HEIGHT).text(RED, letters = 28, down = TITLE_DOWN + 5).row(APP_BAR_EDGE, TITLE_HEIGHT - 1)))
+        assertEquals(seen(), read(InkBox(WHITE).text(GREY).column(APP_BAR_EDGE, 0).column(APP_BAR_EDGE, 239)))
+        // A line of the background's own colour stays, so glyphs that start one row below the top are not cut.
+        assertEquals(seen(), read(InkBox(WHITE).text(GREY, down = -5)))
+    }
+
     private fun seen(vararg marks: TextMark) = Reading.Seen(marks.toSet())
 
     private fun read(box: InkBox): Reading = TextInk.read(box.pixels, box.width)
@@ -104,6 +120,8 @@ class TextInkTest {
         const val LIGHT_PINK = 0xFFF48FB1.toInt()
         const val HIGHLIGHT = 0xFFBBDEFB.toInt()
         const val PEACH = 0xFFFFE0B2.toInt()
+        const val APP_BAR_EDGE = 0xFFC8C8C8.toInt()
+        const val SHADOW = 0xFFE6E6E6.toInt()
 
         // The measured title: its box, the rows above its glyphs, and a column of its text.
         const val TITLE_WIDTH = 811

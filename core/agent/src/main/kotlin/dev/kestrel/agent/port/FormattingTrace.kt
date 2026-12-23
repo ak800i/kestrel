@@ -44,14 +44,16 @@ data class BoxTrace(val element: Int, val entry: Int?, val bounds: List<Int>, va
 }
 
 /**
- * The measurements of one text box's pixels: its size, the share of its border near the background's colour in per mille
- * ([flatBorder]), its ink pixels, the strong ink of its glyphs and how much of that is red, the columns of its glyphs
+ * The measurements of one text box's pixels: its size, the uniform lines left out along its top, bottom, left and right
+ * edges ([edges], null when none, after which the other coordinates count), the share of its border near the background's
+ * colour in per mille ([flatBorder]), its ink pixels, the strong ink of its glyphs and how much of that is red, the columns of its glyphs
  * ([text], first and last), each line of text, and the [decision]: the marks that it saw, or why it gave no answer.
  */
 @Serializable
 data class InkTrace(
     val width: Int,
     val height: Int,
+    val edges: List<Int>? = null,
     val flatBorder: Int? = null,
     val ink: Int? = null,
     val strong: Int? = null,

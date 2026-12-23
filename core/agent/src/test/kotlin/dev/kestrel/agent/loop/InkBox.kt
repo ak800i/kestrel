@@ -56,6 +56,15 @@ internal class InkBox(background: Int, val width: Int = 240, val height: Int = 4
         for (y in 0 until height) for (x in left until right) put(x, y, colour)
     }
 
+    // A line across the whole box along row [y] or column [x], such as an app bar's edge drawn over the list's first row.
+    fun row(colour: Int, y: Int): InkBox = apply {
+        for (x in 0 until width) put(x, y, colour)
+    }
+
+    fun column(colour: Int, x: Int): InkBox = apply {
+        for (y in 0 until height) put(x, y, colour)
+    }
+
     private fun stem(x: Int, top: Int, bottom: Int, colour: Int) {
         for (y in top..bottom) {
             for (dx in 0..2) put(x + dx, y, colour)
