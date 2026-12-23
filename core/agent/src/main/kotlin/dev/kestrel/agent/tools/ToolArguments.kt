@@ -322,7 +322,11 @@ object ToolArguments {
             if (!ChecklistItem.isId(value)) r.bad("An item's id must be an id from the last checklist result, such as c3.", CallRule.BAD_FORMAT, field)
             return value
         }
-        val focus = readField { r.optionalString("focus")?.let { id(it, "focus") } }
+        val focus = readField {
+            r.optionalString(Tools.FOCUS)?.also {
+                if (!ChecklistItem.isId(it)) r.bad("${Tools.FOCUS} needs an open id such as c2; omit it until ids are assigned.", CallRule.BAD_FORMAT, Tools.FOCUS)
+            }
+        }
         val items = readField { r.array(name) }.orEmpty()
         val completes = if (name == Tools.RIDE) readField { r.array("completes") }.orEmpty() else emptyList()
         if (items.size + completes.size > ChecklistRules.MAX_ITEMS) {

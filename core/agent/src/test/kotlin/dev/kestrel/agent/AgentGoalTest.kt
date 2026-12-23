@@ -428,9 +428,9 @@ class AgentGoalTest {
     @Test
     fun partialEditsMoveFocusAndOnlySuccessfulResultsCompleteItems() = runTest {
         val plan = checklist(item("Read", "todo"), item("Count", "todo"), item("Report", "todo"))
-        val read = call("list_sms", null, null, null, "completes" to listOf("c1"), "focus" to "c2")
+        val read = call("list_sms", null, null, null, "completes" to listOf("c1"), "focus_id" to "c2")
         val repair = call(
-            "update_checklist", null, null, null, "focus" to "c3",
+            "update_checklist", null, null, null, "focus_id" to "c3",
             "items" to listOf(mapOf("id" to "c2", "state" to "done", "step" to 8), mapOf("id" to "c1", "state" to "done")),
         )
         val harness = Harness(Screens.chats(), listOf(plan, read, repair, fail()))
@@ -442,6 +442,15 @@ class AgentGoalTest {
         assertTrue(harness.requestText(3).contains("Eligible steps: 2"))
         assertTrue(harness.requestText(3).contains("Open: c2, c3"))
         assertTrue(harness.requestText(3).contains("Step 8 cannot mark c2 done"))
+    }
+
+    @Test
+    fun aFocusNeedsAnAssignedIdRatherThanAPlanInWords() = runTest {
+        val plan = call("update_checklist", null, null, null, "items" to listOf(item("Count", "todo")), "focus_id" to "Count")
+        val harness = Harness(Screens.chats(), listOf(plan, fail()))
+        val report = harness.run("Count")
+        assertEquals(ItemState.TODO, report.checklist?.open?.single()?.state)
+        assertTrue(harness.requestText(1).contains("focus_id needs an open id"))
     }
 
     @Test

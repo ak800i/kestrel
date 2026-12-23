@@ -80,7 +80,8 @@ object Tools {
     /** The argument of a checklist's update that rides along with another call of the same reply. */
     const val RIDE = "checklist"
 
-    internal val CHECKLIST_FIELDS = setOf(RIDE, "completes", "focus")
+    internal const val FOCUS = "focus_id"
+    internal val CHECKLIST_FIELDS = setOf(RIDE, "completes", FOCUS)
 
     internal const val REASON_LIMIT = 120
     internal const val QUESTION_LIMIT = 200
@@ -137,7 +138,7 @@ object Tools {
 
     internal val itemStates = ItemState.entries.filterNot { it == ItemState.DOING }.associateBy { it.wire }
     private val states = itemStates.keys.toList()
-    private val focus = "focus" to string("The one open id to work on now; replaces the previous focus.")
+    private val focus = FOCUS to string("One existing open id, e.g. c2. Omit until Kestrel assigns ids.")
     private val ridingItem = objectOf(
         listOf(
             "id" to JsonObject(mapOf("type" to JsonPrimitive("string"))),
