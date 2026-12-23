@@ -42,7 +42,26 @@ Describe 'The A71 prompts that reach the run log' {
             $sets = @($parameter.Attributes | Where-Object { $_ -is [AttributeAst] -and $_.TypeName.FullName -eq 'ValidateSet' })
             if ($sets.Count -ne 1 -or $sets[0].NamedArguments.Count) { return $false }
             $values = @($sets[0].PositionalArguments)
-            $values.Count -gt 0 -and !($values | Where-Object { $_ -isnot [StringConstantExpressionAst] -or $_.Value -notin 'go', 'skip', 'quit' })
+            if ($values.Count -eq 0 -or ($values | Where-Object { $_ -isnot [StringConstantExpressionAst] -or $_.Value -notin 'go', 'skip', 'quit' })) {
+                return $false
+            }
+            # PowerShell never checks a parameter's default against its ValidateSet, so the default must be a fixed answer too.
+            $default = $parameter.DefaultValue
+            !$default -or ($default -is [StringConstantExpressionAst] -and $default.Value -in 'go', 'skip', 'quit')
+        }
+
+        # The variables that an assignment's target or a foreach sets, without their scope: also typed, parenthesized and
+        # several targets, and the variable whose element or member a target sets.
+        function Get-AssignedName($Target) {
+            if ($Target -is [AttributedExpressionAst]) { return Get-AssignedName $Target.Child }
+            if ($Target -is [ParenExpressionAst]) { return Get-AssignedName $Target.Pipeline }
+            if ($Target -is [PipelineAst]) { return $Target.PipelineElements | ForEach-Object { Get-AssignedName $_ } }
+            if ($Target -is [CommandExpressionAst]) { return Get-AssignedName $Target.Expression }
+            if ($Target -is [ArrayLiteralAst]) { return $Target.Elements | ForEach-Object { Get-AssignedName $_ } }
+            if ($Target -is [MemberExpressionAst]) { return Get-AssignedName $Target.Expression }
+            if ($Target -is [IndexExpressionAst]) { return Get-AssignedName $Target.Target }
+            if ($Target -is [VariableExpressionAst]) { return '$' + ($Target.VariablePath.UserPath -replace '^(?i)(local|script|global|private|variable):', '') }
+            '?'
         }
 
         function Find-UnsafeItemText($Tree, [string]$File) {
@@ -54,7 +73,7 @@ Describe 'The A71 prompts that reach the run log' {
             }
             $nodes = $Tree.FindAll({
                 param($Node)
-                $Node -is [AssignmentStatementAst] -or ($Node -is [FunctionDefinitionAst] -and $Node.Name -eq 'Get-RealTouchPreview') -or
+                $Node -is [AssignmentStatementAst] -or $Node -is [ForEachStatementAst] -or ($Node -is [FunctionDefinitionAst] -and $Node.Name -eq 'Get-RealTouchPreview') -or
                     ($Node -is [CommandAst] -and
                     ($Node.GetCommandName() -in 'Request-OwnerItem', 'Request-OwnerItemAnswer', 'Write-OwnerItemLine' -or
                         $Node.CommandElements[0].Extent.Text -eq '$Mirror'))
@@ -73,24 +92,28 @@ Describe 'The A71 prompts that reach the run log' {
                     }
                     continue
                 }
-                if ($node -is [AssignmentStatementAst]) {
-                    if ($parent.Name -eq 'Request-OwnerItem' -and $node.Left.Extent.Text -eq '$Prompt') {
-                        "$where wrapper changes the reviewed prompt"
+                if ($node -is [AssignmentStatementAst] -or $node -is [ForEachStatementAst]) {
+                    $targets = @(if ($node -is [ForEachStatementAst]) { Get-AssignedName $node.Variable } else { Get-AssignedName $node.Left })
+                    # A foreach variable, one of several targets or a compound assignment takes no value that one right side gives.
+                    $value = if ($node -is [AssignmentStatementAst] -and $targets.Count -eq 1 -and $node.Operator -eq 'Equals') { $node.Right }
+                    foreach ($target in $targets) {
+                        if ($parent.Name -eq 'Request-OwnerItem' -and $target -eq '$Prompt') {
+                            "$where wrapper changes the reviewed prompt"
+                        }
+                        $safe = switch ("$scope/$target") {
+                            'a71-agent.ps1/Invoke-FingerCheck/$prompt' { Test-ItemAssignment $value '$preview' }
+                            'a71-agent.ps1/Invoke-FingerCheck/$preview' { $value.Extent.Text -eq 'Get-RealTouchPreview -Target $target -Seconds $seconds -Device ''the A71''' }
+                            'a71-agent.ps1/Invoke-OwnerStep2/$prompt' { Test-ItemAssignment $value '$name' }
+                            'a71-agent.ps1/Invoke-OwnerStep2/$name' { $value.Extent.Text -eq 'Get-DeviceName $device' }
+                            'a71-agent.ps1//$CompareModel' { $false }
+                            'a71-agent.ps1//$compareRefused' { Test-ItemAssignment $value '$CompareModel' }
+                            'lib/Session.ps1/Request-OwnerItemAnswer/$mode' { Test-ItemAssignment $value @() }
+                            'lib/Session.ps1/Request-OwnerItemAnswer/$choice' { Test-ChoiceAssignment $value $parent }
+                            'lib/Session.ps1/Request-OwnerItemAnswer/$Prompt' { $false }
+                            default { $true }
+                        }
+                        if (!$safe) { "$where unapproved source for $target" }
                     }
-                    $key = "$scope/$($node.Left.Extent.Text)"
-                    $safe = switch ($key) {
-                        'a71-agent.ps1/Invoke-FingerCheck/$prompt' { Test-ItemAssignment $node.Right '$preview' }
-                        'a71-agent.ps1/Invoke-FingerCheck/$preview' { $node.Right.Extent.Text -eq 'Get-RealTouchPreview -Target $target -Seconds $seconds -Device ''the A71''' }
-                        'a71-agent.ps1/Invoke-OwnerStep2/$prompt' { Test-ItemAssignment $node.Right '$name' }
-                        'a71-agent.ps1/Invoke-OwnerStep2/$name' { $node.Right.Extent.Text -eq 'Get-DeviceName $device' }
-                        'a71-agent.ps1//$CompareModel' { $false }
-                        'a71-agent.ps1//$compareRefused' { Test-ItemAssignment $node.Right '$CompareModel' }
-                        'lib/Session.ps1/Request-OwnerItemAnswer/$mode' { Test-ItemAssignment $node.Right @() }
-                        'lib/Session.ps1/Request-OwnerItemAnswer/$choice' { Test-ChoiceAssignment $node.Right $parent }
-                        'lib/Session.ps1/Request-OwnerItemAnswer/$Prompt' { $false }
-                        default { $true }
-                    }
-                    if (!$safe) { "$where unapproved source for $($node.Left.Extent.Text)" }
                     continue
                 }
                 $argsGiven = @($node.CommandElements | Select-Object -Skip 1)
@@ -145,6 +168,27 @@ Describe 'The A71 prompts that reach the run log' {
     It 'refuses a dry-run answer that its parameter does not limit to the fixed answers' {
         $source = (Get-Content -Raw -LiteralPath "$PSScriptRoot\..\lib\Session.ps1").Replace(
             "[ValidateSet('go', 'skip', 'quit')][string]`$DryRunAnswer", "[string]`$DryRunAnswer")
+        $tree = [Parser]::ParseInput($source, [ref]$null, [ref]$null)
+        Find-UnsafeItemText $tree 'lib/Session.ps1' | Should -Match 'unapproved source for \$choice'
+    }
+
+    # PowerShell checks a ValidateSet against the arguments that a caller gives, never against the parameter's default.
+    It 'refuses a dry-run answer whose default is not one of the fixed answers' {
+        $source = (Get-Content -Raw -LiteralPath "$PSScriptRoot\..\lib\Session.ps1").Replace(
+            "[string]`$DryRunAnswer = 'go'", "[string]`$DryRunAnswer = `$Prompt")
+        $tree = [Parser]::ParseInput($source, [ref]$null, [ref]$null)
+        Find-UnsafeItemText $tree 'lib/Session.ps1' | Should -Match 'unapproved source for \$choice'
+    }
+
+    It 'refuses the owner''s typed text in the logged answer through <Case>' -ForEach @(
+        @{ Case = 'a typed assignment'; Statement = '[string]$choice = $answer' }
+        @{ Case = 'a parenthesized target'; Statement = '($choice) = $answer' }
+        @{ Case = 'a scoped variable'; Statement = '$local:choice = $answer' }
+        @{ Case = 'a multiple assignment'; Statement = '$unused, $choice = $answer, $typed' }
+        @{ Case = 'a foreach variable'; Statement = 'foreach ($choice in $typed) { }' }
+    ) {
+        $source = (Get-Content -Raw -LiteralPath "$PSScriptRoot\..\lib\Session.ps1").Replace(
+            "`$choice = if (`$typed -eq 'q')", "$Statement`n            `$unused = if (`$typed -eq 'q')")
         $tree = [Parser]::ParseInput($source, [ref]$null, [ref]$null)
         Find-UnsafeItemText $tree 'lib/Session.ps1' | Should -Match 'unapproved source for \$choice'
     }
