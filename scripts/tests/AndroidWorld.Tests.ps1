@@ -441,3 +441,41 @@ Describe 'The fast loop of plan 9B' {
         { Assert-BenchmarkBuildCommitted -Root $root } | Should -Throw '*core/Fix.kt*commit*'
     }
 }
+
+Describe 'The scoreboard of plan 9B' {
+    BeforeEach {
+        Mock Write-Host {}
+        $root = Join-Path $TestDrive "repo-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path (Join-Path $root 'eval-results') -Force | Out-Null
+    }
+
+    It 'uses no device' {
+        Get-BenchmarkWatchSerial -Command scoreboard | Should -BeExactly ''
+    }
+
+    It 'runs scoreboard.py over the results folder into a new file of this worktree''s eval-results, and returns that file' {
+        Mock Invoke-AndroidWorldPython { $script:arguments = $Arguments; 0 }
+
+        $out = Invoke-BenchmarkScoreboard -Root $root -Results 'H:\other\eval-results' -Configuration a -Model 'm1' -Head 'abc'
+
+        $out | Should -BeLike (Join-Path $root 'eval-results\androidworld-scoreboard-*.json')
+        $script:arguments[0] | Should -BeLike '*tools\androidworld\scoreboard.py'
+        ($script:arguments -join ' ') | Should -BeLike "* --results H:\other\eval-results --out $out --configuration a --model m1 --head abc"
+
+        Mock Invoke-AndroidWorldPython { 2 }
+        { Invoke-BenchmarkScoreboard -Root $root -Results $root -Configuration b } | Should -Throw '*scoreboard.py ended with exit code 2*'
+    }
+
+    It 'targets the scoreboard''s tasks to measure again in its order, or the first n of them' {
+        $board = Join-Path $root 'eval-results\androidworld-scoreboard-1.json'
+        [IO.File]::WriteAllText($board, (@{ remeasure = @(@{ task = 'Quick' }, @{ task = 'Middle' }, @{ task = 'Slow' }) } | ConvertTo-Json -Depth 3))
+        Mock Invoke-BenchmarkScoreboard { $board }
+
+        Get-BenchmarkStaleTasks -Root $root -Configuration b | Should -Be @('Quick', 'Middle', 'Slow')
+        Get-BenchmarkStaleTasks -Root $root -Configuration b -First 2 | Should -Be @('Quick', 'Middle')
+        { Get-BenchmarkStaleTasks -Root $root -Configuration b -First 4 } | Should -Throw '*-First takes 1 to 3*'
+
+        [IO.File]::WriteAllText($board, (@{ remeasure = @() } | ConvertTo-Json -Depth 3))
+        { Get-BenchmarkStaleTasks -Root $root -Configuration b } | Should -Throw '*every task is measured at HEAD*'
+    }
+}
