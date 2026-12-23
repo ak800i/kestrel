@@ -8,6 +8,9 @@ import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.task.PhoneAlarmStore
 import dev.kestrel.eval.task.RunScope
 import dev.kestrel.eval.task.TimerCleanup
+import java.time.Instant
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.toJavaDuration
 
 internal object EvaluationClockRun {
     fun start(scope: RunScope) {
@@ -26,8 +29,9 @@ internal object EvaluationClockRun {
         if (!scope.policyActive) throw Refusal("Missing active clock policy.")
         val answer = scope.hooks.clockPolicy("state", scope.runId)
         if (answer["clockPolicy"] != "installed" || answer["active"] != scope.runId) throw Refusal("Evaluation clock policy lost.")
-        val states = operations(answer["operations"])
-        if (states.values.any { it != "none" } && scope.notes.containsKey("clockGrant")) {
+        if (!scope.notes.containsKey("clockGrant")) return
+        val states = granted(scope, answer)
+        if (states.values.any { it != "none" }) {
             val path = answer["clockPath"]?.takeIf { it.matches(Regex("[A-Z_,]{1,600}")) } ?: "none"
             for (state in states.values.filter { it != "none" }) {
                 scope.console.line("clock-operation=${state.takeIf { it in MODEL_STATES } ?: "unknown"} controls=$path")
@@ -43,6 +47,15 @@ internal object EvaluationClockRun {
         val store = checkNotNull(scope.recovery)
         val record = store.read()
         store.write(record.copy(operations = record.operations.map { operation -> states[operation.grant]?.takeIf { it != "none" }?.let { operation.copy(modelState = it) } ?: operation }))
+    }
+
+    // The policy's operations of the run, which must name exactly the grants that the recovery record holds (the review of
+    // plan 9C): a grant that the policy does not name, or one that the record does not, is no evidence of either.
+    private fun granted(scope: RunScope, answer: HookAnswer): Map<String, String> {
+        val states = operations(answer["operations"])
+        val recorded = checkNotNull(scope.recovery).read().operations.mapNotNull { it.grant }
+        if (states.keys != recorded.toSet() || recorded.toSet().size != recorded.size) throw Refusal(UNMATCHED)
+        return states
     }
 
     /** A SET_TIMER that Kestrel's policy recorded for the run instead of sending it (decision 19). */
@@ -61,9 +74,29 @@ internal object EvaluationClockRun {
         return timers.split(',').map { it.split(':') }.map { (seconds, skip) -> RecordedTimer(seconds.toLong(), skip == "skip") }
     }
 
-    // The policy's `operations=<id>:<state>,…` (or `none`): each authorization of the run with its state.
-    private fun operations(value: String?): Map<String, String> =
-        value?.takeIf { it != "none" }?.split(',')?.associate { it.substringBefore(':') to it.substringAfter(':', "unknown") }.orEmpty()
+    // The policy's `operations=<id>:<state>,…` (or `none`): each authorization of the run with its state, read strictly:
+    // a malformed entry, an unknown state or a repeated id refuses the whole answer (the review of plan 9C).
+    private fun operations(value: String?): Map<String, String> {
+        if (value == null || !OPERATIONS.matches(value)) throw Refusal(MALFORMED)
+        if (value == "none") return emptyMap()
+        val entries = value.split(',').map { it.substringBefore(':') to it.substringAfter(':') }
+        if (entries.map { it.first }.toSet().size != entries.size) throw Refusal(MALFORMED)
+        return entries.toMap()
+    }
+
+    /**
+     * Refuses a policy whose answer does not name the recording-only timer capability (the review of plan 9C): an older
+     * Kestrel build answers as installed and active but really sends SET_TIMER, which on the A71 starts a timer that rings
+     * until someone dismisses it (decision 19). [what] says where the answer came from.
+     */
+    fun requireRecordingTimers(answer: HookAnswer, what: String) {
+        if (answer["timerPolicy"] != TIMER_POLICY) {
+            throw Refusal("Kestrel's clock policy in $what does not record timers instead of sending them (timerPolicy=$TIMER_POLICY), so its build could start a real timer on the A71; install this build first.")
+        }
+    }
+
+    /** The end of a grant that its setup gives right before its run: the run's command limit, and the setup's steps after the grant. */
+    fun grantUntil(now: Instant): Instant = now.plus(Runner.LIMIT.plus(AFTER_GRANT).toJavaDuration())
 
     /**
      * Pushes the restore that removes the run's test alarms by its recovery record ([recover]), and above it the revocation
@@ -89,7 +122,7 @@ internal object EvaluationClockRun {
         if (!OwnerPhoneGuard.required(scope.device) || !scope.policyActive) return
         val ended = revoke(scope.hooks, scope.runId)
         scope.policyActive = false
-        if (scope.notes.containsKey("clockGrant")) mirror(scope, operations(ended["operations"]))
+        if (scope.notes.containsKey("clockGrant")) mirror(scope, granted(scope, ended))
         if (scope.notes.containsKey(TimerCleanup.GRANT)) scope.console.line("clock-timer=${ended["timers"]?.takeIf(TIMERS::matches) ?: "unknown"}")
     }
 
@@ -133,6 +166,7 @@ internal object EvaluationClockRun {
     private fun complete(state: HookAnswer): HookAnswer {
         if (STATE_FIELDS.any { state[it] == null }) throw Refusal(NOT_REVOKED)
         if (listOf("active", "ended").any { state[it].let { value -> value != "none" && !PhoneAlarmStore.RUN.matches(value!!) } }) throw Refusal(NOT_REVOKED)
+        operations(state["operations"])
         return state
     }
 
@@ -150,12 +184,22 @@ internal object EvaluationClockRun {
         return answer
     }
 
+    private const val MALFORMED = "Kestrel's clock policy answered operations that are not well formed, so they are no evidence of the run."
+    private const val UNMATCHED = "Kestrel's clock policy did not name exactly the run's recorded grants, so its operations are no evidence of the run."
+
+    /** The recording-only timer capability that the evaluation requires of Kestrel's policy on the A71 (SessionClockPolicy.TIMER_POLICY). */
+    const val TIMER_POLICY = "record-1"
+
+    // The setup's steps that may follow a grant before its run starts.
+    private val AFTER_GRANT = 5.minutes
+
     private const val NOT_REVOKED = "The run's clock grants could not be revoked, so its test alarms were not reconciled and its recovery record is kept."
 
     // The debug hook's refusal for a session that has no owner phone's clock policy (CustomizationHooks.clock).
     private const val NO_POLICY = "No owner-phone evaluation clock policy"
 
     private val MODEL_STATES = setOf("launching", "launched", "moving", "saved", "done")
+    private val OPERATIONS = Regex("""none|[A-Za-z0-9_-]{1,80}:(none|launching|launched|moving|saved|done)(,[A-Za-z0-9_-]{1,80}:(none|launching|launched|moving|saved|done)){0,49}""")
     private val TIMERS = Regex("""none|\d{1,6}:(skip|ui):(labelled|unlabelled)(,\d{1,6}:(skip|ui):(labelled|unlabelled)){0,4}""")
     private val STATE_FIELDS = listOf("clockPolicy", "active", "ended", "operations", "timer", "timers", "clockPath", "clockTraces")
     private val SESSION = Regex("[A-Za-z0-9]{1,64}")

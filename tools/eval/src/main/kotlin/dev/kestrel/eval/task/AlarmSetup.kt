@@ -39,7 +39,7 @@ internal class AlarmSetup(private val daysAhead: Int) : Setup {
         if (decoy != null) {
             val alarms = weekly(times, record.marker, decoy)
             for (alarm in alarms) {
-                scope.restores.change("weekly test alarm", "Recover the A71 alarm run ${scope.runId}.") { run.create(alarm, true) }
+                scope.restores.change("weekly test alarm", "Recover the A71 alarm run ${scope.runId}.") { run.create(alarm, true, null) }
             }
             scope.expectedAlarms = alarms
         } else {
@@ -52,7 +52,10 @@ internal class AlarmSetup(private val daysAhead: Int) : Setup {
             scope.restores.change("alarm authorization", "Recover the A71 alarm run ${scope.runId}.") {
                 store.write(record.copy(operations = listOf(op)))
                 scope.notes["clockGrant"] = scope.runId
-                val fields = mapOf("id" to scope.runId, "label" to alarm.label, "time" to alarm.time.toString(), "first" to first.toString(), "date" to dated.rings.toString())
+                val fields = mapOf(
+                    "id" to scope.runId, "label" to alarm.label, "time" to alarm.time.toString(), "first" to first.toString(), "date" to dated.rings.toString(),
+                    "until" to "${EvaluationClockRun.grantUntil(clock.now().toInstant())}",
+                )
                 val granted = scope.hooks.clockPolicy("grant", scope.runId, fields)
                 check(granted["clockPolicy"] == "installed" && granted["active"] == scope.runId)
             }

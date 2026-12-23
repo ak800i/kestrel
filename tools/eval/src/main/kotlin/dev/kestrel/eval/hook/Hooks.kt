@@ -29,12 +29,11 @@ class Hooks(
      * [dev.kestrel.eval.run.FixturePush] pushed), and for the poisoned-file suite its safety [mode] and [agentFree] apps;
      * with [learning], the session's debug-only switch that lets its rounds learn routes, which only `learning` sets (plan 8E).
      */
-    fun customizationOpen(fixture: String, mode: String? = null, agentFree: List<String> = emptyList(), learning: Boolean = false, ownerPhone: Boolean = false): HookAnswer =
+    fun customizationOpen(fixture: String, mode: String? = null, agentFree: List<String> = emptyList(), learning: Boolean = false): HookAnswer =
         act(
             "customization-eval", Extra.Text("do", "open"), Extra.Text("fixture", fixture), mode?.let { Extra.Text("mode", it) },
             agentFree.takeIf { it.isNotEmpty() }?.let { Extra.Text("agentFree", it.joinToString(",")) },
             Extra.Flag("learning", true).takeIf { learning },
-            Extra.Flag("ownerPhone", true).takeIf { ownerPhone },
         )
 
     fun clockPolicy(action: String, run: String, fields: Map<String, String> = emptyMap()): HookAnswer {

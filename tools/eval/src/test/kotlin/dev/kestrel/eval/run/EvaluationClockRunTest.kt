@@ -169,16 +169,16 @@ class EvaluationClockRunTest {
             store.create(reserved.copy(operations = operations))
             EvaluationClockRun.check(scope)
             assertEquals(listOf("launched", "done"), store.read().operations.map { it.modelState })
-            answer = "operations=g1:saved clockTraces=start;0,300;;10-140:1!no-anchor~!no-list"
+            answer = "operations=g0:launched,g1:saved clockTraces=start;0,300;;10-140:1!no-anchor~!no-list"
             EvaluationClockRun.check(scope)
             assertEquals(listOf("launched", "saved"), store.read().operations.map { it.modelState })
             // Plan 9C, Task 16: Kestrel's traces of its failed reads, each on its own line; one of another form is not printed.
             assertEquals(listOf("clock-trace=start;0,300;;10-140:1!no-anchor", "clock-trace=!no-list"), phone.console.lines.filter { it.startsWith("clock-trace=") })
-            answer = "operations=g1:saved clockTraces=A Private Text"
+            answer = "operations=g0:launched,g1:saved clockTraces=A Private Text"
             EvaluationClockRun.check(scope)
             assertEquals(2, phone.console.lines.count { it.startsWith("clock-trace=") })
             assertEquals(
-                listOf("launched", "done", "saved", "saved").map { "clock-operation=$it controls=none" },
+                listOf("launched", "done", "launched", "saved", "launched", "saved").map { "clock-operation=$it controls=none" },
                 phone.console.lines.filter { it.startsWith("clock-operation=") },
             )
             // Review of plan 9C (A3): the revocation's answer is the run's final evidence, which the record and the console take.
@@ -187,6 +187,38 @@ class EvaluationClockRunTest {
             EvaluationClockRun.requireRevoked(scope)
             assertEquals(listOf("done", "done"), store.read().operations.map { it.modelState })
             assertEquals(listOf("clock-timer=300:skip:unlabelled"), phone.console.lines.filter { it.startsWith("clock-timer=") })
+        } finally {
+            java.nio.file.Files.deleteIfExists(root.resolve("eval/local/recovery/${scope.runId}.json"))
+        }
+    }
+
+    // The review of plan 9C: the policy's operations are the run's evidence, so a malformed entry, an unknown state, a
+    // repeated grant, or a set of grants that is not exactly the record's is refused before the record or console takes
+    // it, mid-run and in the revocation's final answer alike.
+    @Test fun theOperationsAreReadStrictlyAndMustNameExactlyTheRecordedGrants() {
+        val root = dev.kestrel.eval.task.RecoveryRoot.fresh()
+        val now = java.time.LocalDateTime.of(2031, 2, 3, 9, 0)
+        val store = dev.kestrel.eval.task.PhoneAlarmStore(root, scope.runId)
+        val reserved = dev.kestrel.eval.task.PhoneAlarms.reserve(scope.runId, emptyList(), 2, now.atZone(dev.kestrel.eval.task.BELGRADE))
+        fun alarm(index: Int) = dev.kestrel.eval.task.PhoneAlarm(reserved.times[index], reserved.marker, rings = now.toLocalDate(), on = true)
+        val operations = listOf(0, 1).map { dev.kestrel.eval.task.PhoneOperation(alarm(it), dev.kestrel.eval.task.AlarmState.CREATING, grant = "g$it") }
+        scope.recovery = store
+        scope.notes["clockGrant"] = scope.runId
+        val bad = listOf("garbage", "g0:launched,g0:done,g1:done", "g0:launched,g1:exploded", "g0:done", "g0:done,g1:done,g2:done", "g0:done,,g1:done", "g0,g1:done")
+        try {
+            store.create(reserved.copy(operations = operations))
+            for (answer in bad) {
+                phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(scope.runId, operations = answer) }
+                scope.policyActive = true
+                assertThrows(answer, Refusal::class.java) { EvaluationClockRun.check(scope) }
+                phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(null, scope.runId, answer) }
+                assertThrows(answer, Refusal::class.java) { EvaluationClockRun.requireRevoked(scope) }
+                assertEquals(answer, listOf(null, null), store.read().operations.map { it.modelState })
+            }
+            phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(null, scope.runId, "g1:done,g0:saved") }
+            scope.policyActive = true
+            EvaluationClockRun.requireRevoked(scope)
+            assertEquals(listOf("saved", "done"), store.read().operations.map { it.modelState })
         } finally {
             java.nio.file.Files.deleteIfExists(root.resolve("eval/local/recovery/${scope.runId}.json"))
         }

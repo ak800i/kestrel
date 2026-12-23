@@ -270,10 +270,13 @@ data object TimerCleanup : Setup {
         }
         if (scope.policyActive) {
             EvaluationClockRun.armRestore(scope)
+            // The review of plan 9C: a timer is granted only to a policy that records it instead of sending it.
+            EvaluationClockRun.requireRecordingTimers(scope.hooks.clockPolicy("state", scope.runId), "this session")
+            val until = EvaluationClockRun.grantUntil(DeviceTime.now(scope).toInstant())
             scope.restores.change("timer authorization", "Close the evaluation session.") {
                 scope.notes[GRANT] = scope.runId
-                val grant = scope.hooks.clockPolicy("grant-timer", scope.runId)
-                check(grant["clockPolicy"] == "installed" && grant["active"] == scope.runId)
+                val grant = scope.hooks.clockPolicy("grant-timer", scope.runId, mapOf("until" to "$until"))
+                check(grant["clockPolicy"] == "installed" && grant["active"] == scope.runId && grant["timerPolicy"] == EvaluationClockRun.TIMER_POLICY)
             }
         }
         return SetupResult.Ready
@@ -524,10 +527,10 @@ data class TestAlarms(val times: List<LocalTime>, val fillers: Boolean = false) 
         val all = times + fill
         if (!record.times.containsAll(all) || all.distinct().size != all.size) throw SetupFailed("The test alarms' times were not reserved.")
         val run = PhoneAlarmRun(store, clock)
+        val until = ReservedAlarmTimes.setupUntil(scope)
         for (time in all) {
-            ReservedAlarmTimes.inBound(scope, clock)
             val alarm = PhoneAlarm(time, record.marker, setOf(tomorrow), on = true)
-            scope.restores.change("weekly test alarm", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") { run.create(alarm, true) }
+            scope.restores.change("weekly test alarm", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") { run.create(alarm, true, until) }
         }
         return SetupResult.Ready
     }

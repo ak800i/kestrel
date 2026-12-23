@@ -125,11 +125,14 @@ class PhoneMeetingsTest {
     init {
         run.adb.hook("CUSTOMIZATION_EVAL") { extras ->
             when (extras["action"]) {
-                "start" -> active = extras["run"]
+                "start" -> {
+                    active = extras["run"]
+                    grants.clear()
+                }
+                // As Kestrel's policy does, the revocation keeps the ended run's grants as its evidence.
                 "revoke" -> {
                     ended = active
                     active = null
-                    grants.clear()
                 }
                 "grant" -> grants += extras
             }
@@ -212,6 +215,41 @@ class PhoneMeetingsTest {
         assertTrue(grants.isEmpty())
         assertTrue(run.restores.runAll().isEmpty())
         assertEquals(listOf(owner), phone.cards)
+    }
+
+    // The review of plan 9C: the setup's own bound is 30 minutes after its start, separately from the run's 40: a weekly
+    // test alarm or a grant after 30 minutes is refused, also while the 40 minutes for the run still hold.
+    @Test
+    fun noSetupAlarmAndNoGrantAfterTheSetupsThirtyMinutes() {
+        val start = phone.now
+        for (late in listOf(TestAlarms::class, AlarmGrants::class)) {
+            val steps = phoneSteps()
+            val failure = runCatching {
+                for (step in steps) {
+                    if (late.isInstance(step)) phone.now = start.plusMinutes(30).plusSeconds(1)
+                    assertEquals("$step", SetupResult.Ready, step.apply(scope))
+                }
+            }.exceptionOrNull()
+            assertTrue("${late.simpleName}: $failure", failure is SetupFailed)
+            assertTrue(grants.isEmpty())
+            if (late == AlarmGrants::class) assertEquals(14, (phone.cards - owner).size) else assertEquals(listOf(owner), phone.cards)
+            assertTrue(run.restores.runAll().isEmpty())
+            assertEquals(listOf(owner), phone.cards)
+            phone.now = start
+            EvaluationClockRun.start(scope)
+        }
+    }
+
+    // The run's own deadline, 40 minutes after the setup's start, goes with each grant, so that Kestrel's policy itself
+    // refuses the model's alarm after it (SessionClockPolicy).
+    @Test
+    fun eachGrantEndsAtTheRunsAbsoluteDeadline() {
+        val start = phone.now.atZone(zone).toInstant()
+        val results = setUp()
+        assertTrue("$results", results.all { it == SetupResult.Ready })
+        assertEquals(2, grants.size)
+        assertTrue(grants.toString(), grants.all { it["until"] == start.plus(java.time.Duration.ofMinutes(40)).toString() })
+        assertTrue(run.restores.runAll().isEmpty())
     }
 
     // The twelve alarms that only lengthen the list take free times, so an owner's alarm at one of the emulator's times for

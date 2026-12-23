@@ -232,6 +232,26 @@ class EvaluationClockTest {
         assertTrue(h.lastRequestText().contains("This evaluation cannot change the clock."))
     }
 
+    // The review of plan 9C: an intent that names no app and that several apps take opens Android's chooser, from which the
+    // clock could take it, such as a timer's dismissal; in an evaluation session it is refused when a clock is among them.
+    @Test fun anIntentWhoseChooserOffersTheClockIsRefused() = runTest {
+        val dismiss = IntentSpec("android.intent.action.DISMISS_TIMER")
+        val h = Harness(home, listOf(call("set_timer", null, null, null, "seconds" to 300), stop))
+        h.clockPolicy = policy
+        h.screen.installed += setOf(app, "com.example.other")
+        h.screen.resolver = { intent ->
+            when {
+                intent.packageName != null -> intent.packageName
+                intent.action == "android.intent.action.SET_ALARM" -> app
+                else -> null
+            }
+        }
+        h.data.answer("set_timer", DataResult.Opens(dismiss, "timer", front = false))
+        h.run("dismiss the timer")
+        assertTrue(h.screen.sent.toString(), h.screen.sent.none { it.action == dismiss.action })
+        assertTrue(h.lastRequestText().contains("This evaluation cannot change the clock."))
+    }
+
     // Plan 9C, Task 16: a read of the clock's list that fails gives the evaluation's policy its trace.
     @Test
     fun aFailedReadOfTheListGivesThePolicyItsTrace() = runTest {

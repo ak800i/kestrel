@@ -563,7 +563,29 @@ class ClockStepsTest {
         dev.kestrel.eval.run.EvaluationClockRun.start(scope)
         assertEquals(SetupResult.Ready, TimerCleanup.apply(scope))
         assertTrue(run.restores.runAll().isEmpty())
-        assertEquals(listOf("start", "grant-timer", "state", "revoke"), events)
+        assertEquals(listOf("start", "state", "grant-timer", "state", "revoke"), events)
+        // The grant ends at the run's own deadline: the command's limit and the setup's steps after it (the review of plan 9C).
+        val until = run.adb.hookCalls("CUSTOMIZATION_EVAL").single { it["action"] == "grant-timer" }.getValue("until")
+        assertEquals(java.time.Instant.ofEpochSecond(1795431600).plusSeconds(15 * 60).toString(), until)
+    }
+
+    // The review of plan 9C: an older Kestrel build (eb9b9013) answers its policy's state in this very form, as installed and
+    // active for the run, and really sends SET_TIMER; the timer is never granted to it, before any change.
+    @Test
+    fun onTheA71APolicyWithoutTheRecordingCapabilityIsNeverGrantedATimer() {
+        val run = FakeRun(DeviceKind.A71)
+        ClockPhone(run, ClockApp.SAMSUNG)
+        val scope = run.sessionScope()
+        run.adb.hook("CUSTOMIZATION_EVAL") {
+            if (it["action"] == "revoke") {
+                "clockPolicy=installed active=none operations=none timer=none clockPath=none clockTraces=none"
+            } else {
+                "clockPolicy=installed active=${scope.runId} operations=none timer=none clockPath=none clockTraces=none"
+            }
+        }
+        dev.kestrel.eval.run.EvaluationClockRun.start(scope)
+        assertThrows(dev.kestrel.eval.device.Refusal::class.java) { TimerCleanup.apply(scope) }
+        assertTrue(run.adb.hookCalls("CUSTOMIZATION_EVAL").none { it["action"] == "grant-timer" })
     }
 
     // Decision 19: on the A71 the evaluation never starts a real timer. Kestrel's policy records the run's SET_TIMER instead

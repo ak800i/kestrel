@@ -44,13 +44,15 @@ internal class Launches(private val run: TaskRun) {
             val denied = ActionOutcome(false, reason = "This evaluation cannot change the clock.")
             val target = launch.target
             val clock = run.ports.screen.resolve(IntentSpec("android.intent.action.SET_ALARM"))
+            fun isClock(app: String?) = app != null && (app == clock || ClockApps.of(app) != null)
             when (activity.intent.action) {
                 "android.intent.action.SET_ALARM", "android.intent.action.SET_TIMER" -> {
                     if (target != clock || target != ClockApps.ownerPhonePackage) return denied
                     policy.dispatch(run.clockRun ?: return denied, alarmOperation, activity.intent, run.ports.clock.now(), ::send) ?: return denied
                 }
                 "android.intent.action.SHOW_ALARMS" -> send()
-                else -> if (target == clock || ClockApps.of(target) != null) return denied else send()
+                // An intent without a target opens Android's chooser, from which any of its handlers may take it.
+                else -> if (isClock(target) || (target == null && run.ports.screen.handlers(activity.intent).any(::isClock))) return denied else send()
             }
         } else {
             send()

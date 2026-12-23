@@ -60,6 +60,7 @@ internal class EvaluationSessions(
     private val context: Context,
     internal val owner: OwnerFolderAccess,
     internal val report: (String, Throwable) -> Unit,
+    internal val clock: EvaluationClockProtection = EvaluationClockProtection.ofDevice(context),
 ) : EvaluationSpaces {
     // [converted] says whether the session's old memory was moved into its store, which its first use does ([openLocked]).
     private class Opened(val storage: SessionStore, val space: CustomizationSpace, val folder: SessionFolder, var converted: Boolean)
@@ -72,17 +73,17 @@ internal class EvaluationSessions(
      * A new session with [overrides], and with [learning] the debug-only switch that lets its rounds learn routes (plan
      * 8E; spec 22.8.3's amendment); its first write makes its file. A new session holds no old memory, so it is only
      * marked as converted, and nothing is converted (review M2 of Task 10); when a write fails, the session's file and keys
-     * end again, so that no session is left that no caller knows.
+     * end again, so that no session is left that no caller knows. On a device that [clock] protects, the session's clock
+     * policy is installed before any model action (plan 9C, decision 14).
      */
-    suspend fun create(overrides: RoundOverrides, learning: Boolean = false, ownerPhone: Boolean = false): String = lock.withLock {
+    suspend fun create(overrides: RoundOverrides, learning: Boolean = false): String = lock.withLock {
         val session = newId()
         val storage = SessionStore.open(context, session)
         val entry = try {
             MemoryConversion(RoomCustomizationRows(storage.customizations), System::currentTimeMillis).markNew()
             storage.settings.set(OVERRIDES, overrides)
             storage.settings.set(LEARNING, learning)
-            storage.settings.set(SessionClockPolicy.OWNER_PHONE, ownerPhone)
-            if (ownerPhone) SessionClockPolicy(storage.settings).install()
+            clock.created(storage.settings)
             opened(session, storage, converted = true)
         } catch (e: Throwable) {
             withContext(NonCancellable) { storage.close() }
@@ -96,8 +97,8 @@ internal class EvaluationSessions(
      * A new session with [overrides] and [learning] ([create]), which [prepare] fills; when [prepare] fails, also by its
      * cancellation, the session is closed again, so that no half-made session stays open (review M1 of plan 8C's Task 12).
      */
-    suspend fun <T> withNew(overrides: RoundOverrides, learning: Boolean = false, ownerPhone: Boolean = false, prepare: suspend (session: String) -> T): T {
-        val session = create(overrides, learning, ownerPhone)
+    suspend fun <T> withNew(overrides: RoundOverrides, learning: Boolean = false, prepare: suspend (session: String) -> T): T {
+        val session = create(overrides, learning)
         try {
             return prepare(session)
         } catch (e: Throwable) {
@@ -222,14 +223,13 @@ internal class EvaluationSessions(
 
     // The one builder of a session's instance (plan 8E's amendment "8D as built", 3), which create and keptLocked call: the
     // session's space has the learning loop's full scope by the switch in its own settings, and else none (plan 8H), so a
-    // session opened again after a restart keeps it.
+    // session opened again after a restart keeps it; on a device that [clock] protects, it opens with its clock policy.
     private suspend fun opened(session: String, storage: SessionStore, converted: Boolean): Opened {
         val evaluation = CustomizationContext.Evaluation(session)
         val store = CustomizationStore(evaluation, RoomCustomizationRows(storage.customizations), System::currentTimeMillis, LearningGroupSteps.all)
         val folder = SessionFolder(session, storage, store, context.contentResolver, owner)
         val learning = storage.settings.get(LEARNING)
-        val ownerPhone = storage.settings.read(SessionClockPolicy.OWNER_PHONE) != dev.kestrel.privacy.settings.StoredSetting.Value(false)
-        return Opened(storage, space(evaluation, storage, store, folder, learning, ownerPhone), folder, converted)
+        return Opened(storage, space(evaluation, storage, store, folder, learning), folder, converted)
     }
 
     private suspend fun convert(storage: SessionStore) {
@@ -241,7 +241,7 @@ internal class EvaluationSessions(
     // The session's space over its store and its own folder, whose deletion the learning loop's removal of a due skill
     // folder runs inside (plan 8H), and its debug-only learning switch as the session was opened with it (plan 8E). A
     // session's folder syncs only when its hook asks for it (plan 8D), so a change requests no sync of it.
-    private fun space(evaluation: CustomizationContext.Evaluation, storage: SessionStore, store: CustomizationStore, folder: SessionFolder, learning: Boolean, ownerPhone: Boolean) =
+    private fun space(evaluation: CustomizationContext.Evaluation, storage: SessionStore, store: CustomizationStore, folder: SessionFolder, learning: Boolean) =
         CustomizationSpace(
             evaluation,
             store,
@@ -249,7 +249,7 @@ internal class EvaluationSessions(
             ScreenshotApprovals(storage.settings),
             ContextFolder(folder.sync, folder.choice) {},
             learningSwitch = { learning },
-            clockPolicy = if (ownerPhone) SessionClockPolicy(storage.settings) else null,
+            clockPolicy = clock.policy(storage.settings),
         ) { storage.settings.get(OVERRIDES) }
 
     override fun toString(): String = "EvaluationSessions(opened=${opened.size}, closing=${closing.size})"

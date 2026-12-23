@@ -67,13 +67,13 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
                     val alarm = PhoneAlarm(action.time, label, rings = PhoneAlarms.firstRing(action.time, now), on = true)
                     val weekly = action.scenario in setOf("weekly", "weekly-same")
                     val base = if (weekly) alarm.copy(rings = null, days = setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY)) else alarm
-                    run.create(base, action.skipUi, interrupt = action.scenario == "interrupted")
+                    run.create(base, action.skipUi, null, interrupt = action.scenario == "interrupted")
                     val taken = when (action.scenario) {
                         "edges" -> {
                             check(inventory.size <= 40)
                             for (suffix in 'B'..'J') {
                                 if (clock.scrolled) break
-                                run.create(alarm.copy(label = record.marker + suffix), action.skipUi)
+                                run.create(alarm.copy(label = record.marker + suffix), action.skipUi, null)
                                 session.console.line("probe=edges verified=${suffix - 'A' + 1}")
                             }
                             check(clock.scrolled) { "No scrolling list within the probe bound." }
@@ -82,7 +82,7 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
                         "interrupted" -> null
                         "distinct" -> {
                             run.disable(base)
-                            run.create(alarm.copy(label = record.marker + "B"), action.skipUi)
+                            run.create(alarm.copy(label = record.marker + "B"), action.skipUi, null)
                             false
                         }
                         "same", "weekly", "weekly-same" -> {

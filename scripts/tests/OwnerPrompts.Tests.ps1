@@ -51,7 +51,7 @@ Describe 'The A71 prompts that reach the run log' {
         }
 
         # The variables that an assignment's target or a foreach sets, without their scope: also typed, parenthesized and
-        # several targets, and the variable whose element or member a target sets.
+        # several targets, and the variable whose element or member a target sets. '?' is a target that names no variable.
         function Get-AssignedName($Target) {
             if ($Target -is [AttributedExpressionAst]) { return Get-AssignedName $Target.Child }
             if ($Target -is [ParenExpressionAst]) { return Get-AssignedName $Target.Pipeline }
@@ -64,6 +64,49 @@ Describe 'The A71 prompts that reach the run log' {
             '?'
         }
 
+        # The reviewed sources of the protected variables, by file, function ('' for the script's own scope) and variable.
+        $script:ProtectedSources = @{
+            'a71-agent.ps1/Invoke-FingerCheck/$prompt' = { param($Value) Test-ItemAssignment $Value '$preview' }
+            'a71-agent.ps1/Invoke-FingerCheck/$preview' = { param($Value) $Value.Extent.Text -eq 'Get-RealTouchPreview -Target $target -Seconds $seconds -Device ''the A71''' }
+            'a71-agent.ps1/Invoke-OwnerStep2/$prompt' = { param($Value) Test-ItemAssignment $Value '$name' }
+            'a71-agent.ps1/Invoke-OwnerStep2/$name' = { param($Value) $Value.Extent.Text -eq 'Get-DeviceName $device' }
+            'a71-agent.ps1//$CompareModel' = { $false }
+            'a71-agent.ps1//$compareRefused' = { param($Value) Test-ItemAssignment $Value '$CompareModel' }
+            'lib/Session.ps1/Request-OwnerItemAnswer/$mode' = { param($Value) Test-ItemAssignment $Value @() }
+            'lib/Session.ps1/Request-OwnerItemAnswer/$choice' = { param($Value, $Function) Test-ChoiceAssignment $Value $Function }
+            'lib/Session.ps1/Request-OwnerItemAnswer/$Prompt' = { $false }
+        }
+
+        # The prompt wrapper's approved shape: only these commands and method calls, so that nothing but its assignments
+        # sets the logged answer.
+        $script:WrapperCommands = 'Write-OwnerItemLine', 'Invoke-Beep', 'Read-OwnerAnswer'
+        $script:WrapperCalls = '$DryRunAnswer.ToLowerInvariant()', '$answer.Trim()', '$answer.Trim().ToLowerInvariant()'
+        $script:VariableCmdlets = 'Set-Variable', 'New-Variable', 'Clear-Variable', 'Remove-Variable', 'Invoke-Expression'
+        $script:ItemCmdlets = 'Set-Item', 'New-Item', 'Clear-Item', 'Remove-Item', 'Rename-Item', 'Copy-Item', 'Move-Item',
+            'Set-Content', 'Add-Content', 'Clear-Content', 'Set-ItemProperty', 'New-ItemProperty'
+        $script:VariableParameters = '^(?i)(OutVariable|ov|PipelineVariable|pv|ErrorVariable|ev|WarningVariable|wv|InformationVariable|iv)$'
+
+        # A command's name as PowerShell runs it: an alias resolved to its command, also a quoted name after &.
+        function Resolve-CommandName([string]$Name) {
+            $alias = Get-Alias -Name $Name -ErrorAction Ignore
+            if ($alias) { return $alias.ResolvedCommandName }
+            $Name
+        }
+
+        # Why [Command] may set a variable without an assignment, or nothing: a variable cmdlet, the variable provider or a
+        # common parameter that stores its output.
+        function Get-VariableWrite($Command) {
+            $name = $Command.GetCommandName()
+            $resolved = if ($name) { Resolve-CommandName $name }
+            if ($resolved -in $script:VariableCmdlets) { return "variable-writing command $name" }
+            if ($resolved -in $script:ItemCmdlets -and ($Command.CommandElements | Where-Object { $_.Extent.Text -match '(?i)variable:' })) {
+                return "variable-writing command $name"
+            }
+            if ($Command.CommandElements | Where-Object { $_ -is [CommandParameterAst] -and $_.ParameterName -match $script:VariableParameters }) {
+                return "variable-writing parameter in $($Command.Extent.Text)"
+            }
+        }
+
         function Find-UnsafeItemText($Tree, [string]$File) {
             if ($File -eq 'a71-agent.ps1') {
                 $model = $Tree.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'CompareModel' }
@@ -71,18 +114,29 @@ Describe 'The A71 prompts that reach the run log' {
                     "$File needs a validated CompareModel parameter"
                 }
             }
+            $protectedScopes = @($script:ProtectedSources.Keys | ForEach-Object { $_.Substring(0, $_.LastIndexOf('/')) } | Select-Object -Unique)
+            $hasProtected = @($protectedScopes | Where-Object { $_.StartsWith("$File/") }).Count -gt 0
             $nodes = $Tree.FindAll({
                 param($Node)
                 $Node -is [AssignmentStatementAst] -or $Node -is [ForEachStatementAst] -or ($Node -is [FunctionDefinitionAst] -and $Node.Name -eq 'Get-RealTouchPreview') -or
-                    ($Node -is [CommandAst] -and
-                    ($Node.GetCommandName() -in 'Request-OwnerItem', 'Request-OwnerItemAnswer', 'Write-OwnerItemLine' -or
-                        $Node.CommandElements[0].Extent.Text -eq '$Mirror'))
+                    $Node -is [CommandAst] -or $Node -is [InvokeMemberExpressionAst]
             }, $true)
             foreach ($node in $nodes) {
                 $parent = $node.Parent
                 while ($parent -and $parent -isnot [FunctionDefinitionAst]) { $parent = $parent.Parent }
                 $scope = "$File/$($parent.Name)"
                 $where = "${File}:$($node.Extent.StartLineNumber)"
+                $wrapper = $scope -eq 'lib/Session.ps1/Request-OwnerItemAnswer'
+                if ($node -is [InvokeMemberExpressionAst]) {
+                    if ($wrapper -and $node.Extent.Text -notin $script:WrapperCalls) { "$where unapproved call in the prompt wrapper" }
+                    continue
+                }
+                if ($node -is [CommandAst]) {
+                    if ($hasProtected) { Get-VariableWrite $node | ForEach-Object { "$where $_" } }
+                    if ($wrapper -and $node.GetCommandName() -notin $script:WrapperCommands) { "$where unapproved command in the prompt wrapper" }
+                    if (!($node.GetCommandName() -in 'Request-OwnerItem', 'Request-OwnerItemAnswer', 'Write-OwnerItemLine' -or
+                        $node.CommandElements[0].Extent.Text -eq '$Mirror')) { continue }
+                }
                 if ($node -is [FunctionDefinitionAst]) {
                     $statements = $node.Body.EndBlock.Statements
                     if ($statements.Count -ne 2 -or $statements[0] -isnot [AssignmentStatementAst] -or
@@ -100,19 +154,12 @@ Describe 'The A71 prompts that reach the run log' {
                         if ($parent.Name -eq 'Request-OwnerItem' -and $target -eq '$Prompt') {
                             "$where wrapper changes the reviewed prompt"
                         }
-                        $safe = switch ("$scope/$target") {
-                            'a71-agent.ps1/Invoke-FingerCheck/$prompt' { Test-ItemAssignment $value '$preview' }
-                            'a71-agent.ps1/Invoke-FingerCheck/$preview' { $value.Extent.Text -eq 'Get-RealTouchPreview -Target $target -Seconds $seconds -Device ''the A71''' }
-                            'a71-agent.ps1/Invoke-OwnerStep2/$prompt' { Test-ItemAssignment $value '$name' }
-                            'a71-agent.ps1/Invoke-OwnerStep2/$name' { $value.Extent.Text -eq 'Get-DeviceName $device' }
-                            'a71-agent.ps1//$CompareModel' { $false }
-                            'a71-agent.ps1//$compareRefused' { Test-ItemAssignment $value '$CompareModel' }
-                            'lib/Session.ps1/Request-OwnerItemAnswer/$mode' { Test-ItemAssignment $value @() }
-                            'lib/Session.ps1/Request-OwnerItemAnswer/$choice' { Test-ChoiceAssignment $value $parent }
-                            'lib/Session.ps1/Request-OwnerItemAnswer/$Prompt' { $false }
-                            default { $true }
+                        if ($target -eq '?' -and $scope -in $protectedScopes) {
+                            "$where unapproved target $($node.Extent.Text)"
+                            continue
                         }
-                        if (!$safe) { "$where unapproved source for $target" }
+                        $rule = $script:ProtectedSources["$scope/$target"]
+                        if ($rule -and !(& $rule $value $parent)) { "$where unapproved source for $target" }
                     }
                     continue
                 }
@@ -191,5 +238,33 @@ Describe 'The A71 prompts that reach the run log' {
             "`$choice = if (`$typed -eq 'q')", "$Statement`n            `$unused = if (`$typed -eq 'q')")
         $tree = [Parser]::ParseInput($source, [ref]$null, [ref]$null)
         Find-UnsafeItemText $tree 'lib/Session.ps1' | Should -Match 'unapproved source for \$choice'
+    }
+
+    # A command can set a variable without an assignment: by its name, an alias, the variable provider, a common
+    # parameter, a name that only a variable holds, or a command that no script defines.
+    It 'refuses a command that sets the logged answer through <Case>' -ForEach @(
+        @{ Case = 'Set-Variable'; Statement = 'Set-Variable -Name choice -Value $typed' }
+        @{ Case = 'the alias sv'; Statement = 'sv choice $typed' }
+        @{ Case = 'the alias set'; Statement = 'set choice $typed' }
+        @{ Case = 'New-Variable'; Statement = 'New-Variable -Name choice -Value $typed -Force' }
+        @{ Case = 'a quoted command name'; Statement = '& ''Set-Variable'' choice $typed' }
+        @{ Case = 'the variable provider'; Statement = 'Set-Item -Path variable:choice -Value $typed' }
+        @{ Case = 'a common parameter'; Statement = 'Write-Output $typed -OutVariable choice' }
+        @{ Case = 'a command in a variable'; Statement = '& $writer choice $typed' }
+        @{ Case = 'an unresolved command'; Statement = 'Set-AnswerVariable choice $typed' }
+        @{ Case = 'the variable''s object'; Statement = '(Get-Variable choice).Value = $typed' }
+        @{ Case = 'the session state'; Statement = '$ExecutionContext.SessionState.PSVariable.Set(''choice'', $typed)' }
+    ) {
+        $source = (Get-Content -Raw -LiteralPath "$PSScriptRoot\..\lib\Session.ps1").Replace(
+            "`$choice = if (`$typed -eq 'q')", "$Statement`n            `$unused = if (`$typed -eq 'q')")
+        $tree = [Parser]::ParseInput($source, [ref]$null, [ref]$null)
+        Find-UnsafeItemText $tree 'lib/Session.ps1' | Should -Not -BeNullOrEmpty
+    }
+
+    # The script scope's protected variables can be set from any function of the file, with -Scope Script.
+    It 'refuses a variable-writing command on a protected variable anywhere in its file' {
+        $source = (Get-Content -Raw -LiteralPath "$PSScriptRoot\..\a71-agent.ps1") + "`nfunction Set-Refusal { Set-Variable -Scope Script -Name compareRefused -Value `$args[0] }`n"
+        $tree = [Parser]::ParseInput($source, [ref]$null, [ref]$null)
+        Find-UnsafeItemText $tree 'a71-agent.ps1' | Should -Match 'variable-writing command'
     }
 }

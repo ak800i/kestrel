@@ -402,7 +402,7 @@ class FakeAdb(
         }
         "list" -> "sessions=0 ids=none"
         "open" -> "session=$EVALUATION_SESSION fixture=${extras["fixture"]} approved=${if (extras["fixture"] == "none") 0 else fixtureFiles}" +
-            if (extras["ownerPhone"] == "true") " clockPolicy=installed" else ""
+            if (props["ro.boot.qemu.avd_name"].isNullOrEmpty()) " " + clockState(null) else ""
         "close" -> "closed=yes"
         "owner-check" -> "store=0 memory=0 settings=0 usage=0 folder=0 ownerFolder=none"
         "owner-canaries" -> "present=4"
@@ -433,7 +433,7 @@ class FakeAdb(
             timer: String = "none",
             timers: String = "none",
             rest: String = "clockPath=none clockTraces=none",
-        ) = "clockPolicy=installed active=${active ?: "none"} ended=${ended ?: "none"} operations=$operations timer=$timer timers=$timers $rest"
+        ) = "clockPolicy=installed timerPolicy=record-1 active=${active ?: "none"} ended=${ended ?: "none"} operations=$operations timer=$timer timers=$timers $rest"
 
         /** conversation-state's answer while no conversation is open (design 14.4 of sub-project 7). */
         const val NO_CONVERSATION = "open=no continued=no commands=0 goal=none request=none quiet=off quietLeft=none replyChannel=voice testMode=on typed=no"

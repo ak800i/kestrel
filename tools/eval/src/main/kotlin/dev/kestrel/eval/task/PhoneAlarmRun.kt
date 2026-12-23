@@ -1,5 +1,6 @@
 package dev.kestrel.eval.task
 
+import java.time.Instant
 import java.time.ZonedDateTime
 
 internal interface PhoneAlarmUi {
@@ -58,7 +59,12 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
             ),
         )
     }
-    fun create(alarm: PhoneAlarm, skipUi: Boolean, interrupt: Boolean = false) {
+    /**
+     * Sets [alarm] as a test alarm of the record. [until] is the bound of a setup that reserved the alarm's lead for the
+     * latest time at which it can be set (null for none): it is checked against the same fresh time as the lead, after the
+     * read of the whole list, right before the alarm is set, so that a slow read cannot carry an alarm past it.
+     */
+    fun create(alarm: PhoneAlarm, skipUi: Boolean, until: Instant?, interrupt: Boolean = false) {
         val record = store.read()
         require(alarm.on && record.ownsLabel(alarm.label) && alarm.label.matches(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}")))
         require(record.operations.none { it.alarm == alarm })
@@ -69,6 +75,7 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
         require(clock.inFront())
         val creating = planned.transition(alarm, AlarmState.CREATING)
         val now = clock.now()
+        if (until != null && now.toInstant() > until) throw SetupFailed(PAST_BOUND)
         if (alarm.days.isEmpty()) require(alarm.rings == PhoneAlarms.firstRing(alarm.time, now)) else PhoneAlarms.requireLead(PhoneAlarms.nextRing(alarm, now.toLocalDateTime()), now)
         clock.create(alarm, skipUi)
         if (interrupt) return
@@ -153,4 +160,9 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
 
     private fun PhoneAlarmRecord.transition(alarm: PhoneAlarm, state: AlarmState): PhoneAlarmRecord =
         copy(operations = operations.map { if (it.alarm == alarm) it.copy(state = state) else it }).also(store::write)
+
+    companion object {
+        /** Why a setup sets no more alarms once its bound has passed. */
+        const val PAST_BOUND = "The setup took longer than the bound for which its alarms' lead was reserved, so it set no more of them."
+    }
 }

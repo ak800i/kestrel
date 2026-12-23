@@ -21,6 +21,7 @@ import org.apache.commons.compress.utils.SeekableInMemoryByteChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -167,10 +168,9 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val bytes = fixture?.let { pushed(it) }
         val overrides = CustomizationHookAnswers.overrides(extras.getString(EXTRA_MODE), extras.getString(EXTRA_AGENT_FREE))
         val learning = extras.getBoolean(EXTRA_LEARNING, false)
-        val ownerPhone = extras.getBoolean("ownerPhone", false)
-        return sessions.withNew(overrides, learning, ownerPhone) { session ->
+        return sessions.withNew(overrides, learning) { session ->
             val approved = if (fixture == null || bytes == null) 0 else load(session, fixture, bytes)
-            val policy = if (ownerPhone) " " + clock(session).status() else ""
+            val policy = if (sessions.clock.protects) " " + clock(session).status() else ""
             "session=$session fixture=${fixture ?: "none"} approved=$approved$policy"
         }
     }
@@ -185,9 +185,11 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         if (action == "state") return policy.status()
         val run = field(EXTRA_RUN)
         try {
+            // Every grant ends at the instant that the evaluation gives with it (the review of plan 9C).
+            fun until() = Instant.parse(field("until"))
             when (action) {
                 "start" -> policy.start(run)
-                "grant-timer" -> policy.grantTimer(run)
+                "grant-timer" -> policy.grantTimer(run, until(), Instant.now())
                 // The revocation's own answer: the ended run's evidence, read under the policy's lock (the review of plan 9C).
                 "end", "revoke" -> return policy.revoke(run)
                 "grant" -> {
@@ -196,7 +198,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
                         field("label"), LocalTime.parse(field("time")), days, LocalDate.parse(field("first")),
                         extras.getString("date")?.let { LocalDate.parse(it) },
                     )
-                    policy.grant(run, field("id"), alarm)
+                    policy.grant(run, field("id"), alarm, until(), Instant.now())
                 }
                 else -> throw HookError("Unknown clock-policy operation.")
             }

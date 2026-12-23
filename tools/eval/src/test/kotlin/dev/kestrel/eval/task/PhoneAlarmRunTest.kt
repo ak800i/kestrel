@@ -30,13 +30,17 @@ class PhoneAlarmRunTest {
     private val cards = mutableListOf(owner)
     private val states = mutableListOf<AlarmState>()
     private var current = now
+    private var perRead = java.time.Duration.ZERO
     private var complete = true
     private var selected = listOf(alarm)
     private var front = true
     private var takesExisting = false
     private val clock = object : PhoneAlarmUi {
         override fun now() = current.atZone(BELGRADE)
-        override fun read() = if (complete) cards.toList() else null
+        override fun read(): List<PhoneAlarm>? {
+            current += perRead
+            return if (complete) cards.toList() else null
+        }
         override fun inFront() = front
         override fun create(alarm: PhoneAlarm, skipUi: Boolean) {
             states += store.read().operations.last().state
@@ -63,9 +67,11 @@ class PhoneAlarmRunTest {
         scope.phoneClock = clock
         scope.recovery = PhoneAlarmStore(root, scope.runId)
         var grants = 0
+        var granted = "none"
         fixture.adb.hook("CUSTOMIZATION_EVAL") { extras ->
             if (extras["action"] == "grant") {
                 grants++
+                granted = "${extras["id"]}:none"
                 val op = scope.recovery!!.read().operations.single()
                 assertEquals(op.alarm.label, extras["label"])
                 assertEquals(op.alarm.time.toString(), extras["time"])
@@ -73,7 +79,7 @@ class PhoneAlarmRunTest {
                 assertEquals(op.destination!!.rings.toString(), extras["date"])
                 assertTrue(op.alarm.time >= now.toLocalTime().plusHours(3))
             }
-            if (extras["action"] == "revoke") FakeAdb.clockState(null, scope.runId) else FakeAdb.clockState(scope.runId)
+            if (extras["action"] == "revoke") FakeAdb.clockState(null, scope.runId, granted) else FakeAdb.clockState(scope.runId, operations = granted)
         }
         fixture.adb.on("^input keyevent KEYCODE_HOME$") { "" }
         try {
@@ -121,7 +127,7 @@ class PhoneAlarmRunTest {
 
     @Test fun longProbeRecoveryRequiresTheExactSentLabelAndAllOtherFields() = withRecord {
         val sent = alarm.copy(label = record.marker + "12345678901234567")
-        session.create(sent, true, interrupt = true)
+        session.create(sent, true, null, interrupt = true)
         assertEquals(sent, store.read().operations.single().alarm)
         cards[1] = sent.copy(label = sent.label.take(20))
         assertThrows(IllegalStateException::class.java) { session.recover() }
@@ -138,7 +144,7 @@ class PhoneAlarmRunTest {
     }
 
     @Test fun aProbeCanDistinguishReactivationFromCreation() = withRecord {
-        session.create(alarm, false)
+        session.create(alarm, false, null)
         session.disable(alarm)
         takesExisting = true
         assertTrue(session.probe(alarm, true))
@@ -150,7 +156,7 @@ class PhoneAlarmRunTest {
     private fun inventoryWith(test: PhoneAlarm) = listOf(owner, test)
 
     @Test fun anInterruptedDateMoveAcceptsOnlyTheOriginalOrAuthorizedFinalDate() = withRecord {
-        session.create(alarm, true)
+        session.create(alarm, true, null)
         val dated = alarm.copy(rings = now.toLocalDate().plusDays(7))
         assertThrows(IllegalStateException::class.java) {
             session.move(alarm, dated) {
@@ -166,7 +172,7 @@ class PhoneAlarmRunTest {
     }
 
     @Test fun statesAreDurableBeforeEachAction() = withRecord {
-        session.create(alarm, true)
+        session.create(alarm, true, null)
         assertEquals(AlarmState.CREATED, store.read().operations.single().state)
         session.recover()
         assertEquals(listOf(AlarmState.CREATING, AlarmState.SELECTING, AlarmState.DELETING), states)
@@ -176,18 +182,34 @@ class PhoneAlarmRunTest {
 
     @Test fun anIncompleteReadStopsBeforeAnyAction() = withRecord {
         complete = false
-        assertThrows(IllegalStateException::class.java) { session.create(alarm, true) }
+        assertThrows(IllegalStateException::class.java) { session.create(alarm, true, null) }
         assertTrue(states.isEmpty())
     }
 
     @Test fun leadTimeIsCheckedAgainAfterReservation() = withRecord {
         current = now.plusHours(2)
-        assertThrows(IllegalArgumentException::class.java) { session.create(alarm, true) }
+        assertThrows(IllegalArgumentException::class.java) { session.create(alarm, true, null) }
         assertTrue(states.isEmpty())
     }
 
+    // The review of plan 9C: a read of the whole list can take minutes on the A71, so the setup's bound is checked against
+    // the same fresh time as the lead, after the read, right before the alarm is set.
+    @Test fun aReadThatCarriesTheCreationPastItsBoundSetsNothing() = withRecord {
+        val bound = now.atZone(BELGRADE).toInstant().plusSeconds(60)
+        perRead = java.time.Duration.ofMinutes(2)
+        assertThrows(SetupFailed::class.java) { session.create(alarm, true, bound) }
+        assertTrue(states.isEmpty())
+        assertEquals(listOf(owner), cards)
+        perRead = java.time.Duration.ZERO
+        current = now
+        store.write(record)
+        session.create(alarm, true, bound.minusSeconds(60))
+        assertEquals(inventoryWith(alarm), cards)
+        session.recover()
+    }
+
     @Test fun neitherAnUnmarkedAdditionNorAnOwnerChangeIsDeleted() = withRecord {
-        session.create(alarm, true)
+        session.create(alarm, true, null)
         cards += alarm.copy(label = "other")
         assertThrows(IllegalStateException::class.java) { session.recover() }
         cards.removeAt(cards.lastIndex)
@@ -198,7 +220,7 @@ class PhoneAlarmRunTest {
     }
 
     @Test fun refusesTheWrongCardOrMultipleCardsOrAnotherApp() = withRecord {
-        session.create(alarm, true)
+        session.create(alarm, true, null)
         for (selection in listOf(listOf(owner), listOf(owner, alarm), emptyList())) {
             selected = selection
             assertThrows(IllegalStateException::class.java) { session.recover() }
@@ -246,7 +268,7 @@ class PhoneAlarmRunTest {
         val weekly = PhoneAlarm(near, reserved.marker, setOf(tomorrow.dayOfWeek), on = true)
         try {
             store.create(reserved.copy(operations = listOf(PhoneOperation(granted, AlarmState.CREATING, granted.copy(rings = tomorrow), grant = "g1"))))
-            session.create(weekly, true)
+            session.create(weekly, true, null)
             assertEquals(listOf(owner, weekly), cards)
             assertEquals(listOf(AlarmState.CREATING, AlarmState.CREATED), store.read().operations.map { it.state })
             selected = listOf(weekly)
@@ -275,7 +297,7 @@ class PhoneAlarmRunTest {
         try {
             store.create(reserved)
             cards[0] = dated
-            PhoneAlarmRun(store, reading).create(test, true)
+            PhoneAlarmRun(store, reading).create(test, true, null)
             current = now.plusDays(2)
             selected = listOf(test)
             PhoneAlarmRun(store, reading).recover()

@@ -16,8 +16,9 @@ import dev.kestrel.privacy.settings.StoredSetting
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.serializer
 import java.time.DayOfWeek
+import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
@@ -33,9 +34,12 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val first: String,
         val final: String?,
         val state: String? = null,
+        val until: String? = null,
     ) {
         fun matches(plan: AlarmIdentity) = label == plan.label && time == plan.time.toString() &&
             days == plan.days.map { it.value }.toSet() && first == plan.firstRing.toString() && final == plan.finalDate?.toString()
+
+        fun usable(now: ZonedDateTime) = within(until, now)
 
         override fun toString() = "Grant(state=$state)"
     }
@@ -50,9 +54,10 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
     }
 
     /**
-     * [timer] says that the active run may set a timer, [timers] are the ones that it asked for. [ended] is the run that
-     * the last revocation ended: its grants and timers stay, unusable without an active run, as the evidence of what it did
-     * until the next run starts (the review of plan 9C).
+     * [timer] says that the active run may set a timer until [timerUntil], [timers] are the ones that it asked for. [ended]
+     * is the run that the last revocation ended: its grants and timers stay, unusable without an active run, as the evidence
+     * of what it did until the next run starts (the review of plan 9C). Every grant ends at its own instant, which the
+     * evaluation gives with it, at most [MAX_GRANT] after the grant; a grant stored without one is never usable.
      */
     @Serializable
     internal data class State(
@@ -61,6 +66,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val timer: Boolean = false,
         val timers: List<RecordedTimer> = emptyList(),
         val ended: String? = null,
+        val timerUntil: String? = null,
     )
 
     private val lock = Mutex()
@@ -94,22 +100,29 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         store.set(KEY, State(run, emptyList()))
     }
 
-    suspend fun grant(run: String, id: String, alarm: AlarmIdentity) = lock.withLock {
+    suspend fun grant(run: String, id: String, alarm: AlarmIdentity, until: Instant, now: Instant) = lock.withLock {
         val state = current()
         check(state.active == run && !state.timer && state.grants.none { it.id == id || it.matches(alarm) })
         require(ID.matches(id))
+        requireUntil(until, now)
         val label = requireNotNull(alarm.label)
         require(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}").matches(label))
         alarm.finalDate?.let { require(alarm.days.isEmpty() && it >= alarm.firstRing) }
-        val grant = Grant(run, id, label, alarm.time.toString(), alarm.days.map { it.value }.toSet(), alarm.firstRing.toString(), alarm.finalDate?.toString())
+        val grant = Grant(
+            run, id, label, alarm.time.toString(), alarm.days.map { it.value }.toSet(), alarm.firstRing.toString(), alarm.finalDate?.toString(),
+            until = until.toString(),
+        )
         store.set(KEY, state.copy(grants = state.grants + grant))
     }
 
-    suspend fun grantTimer(run: String) = lock.withLock {
+    suspend fun grantTimer(run: String, until: Instant, now: Instant) = lock.withLock {
         val state = current()
         check(state.active == run && state.grants.isEmpty() && !state.timer)
-        store.set(KEY, state.copy(timer = true))
+        requireUntil(until, now)
+        store.set(KEY, state.copy(timer = true, timerUntil = until.toString()))
     }
+
+    private fun requireUntil(until: Instant, now: Instant) = require(until > now && !until.isAfter(now.plus(MAX_GRANT)))
 
     override suspend fun activeRun() = read()?.active
 
@@ -120,7 +133,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
             // Decision 19: on an owner's phone no evaluation starts a real timer, because only its owner could stop one that
             // rings (the A71's of 2026-12-23 rang until someone dismissed it). The run's SET_TIMER is recorded instead, as it
             // came, for the timer task's check, and answered as a send that succeeded.
-            if (!state.timer || intent.action != AlarmClock.ACTION_SET_TIMER || state.timers.size >= MAX_TIMERS) return null
+            if (!state.timer || !within(state.timerUntil, now) || intent.action != AlarmClock.ACTION_SET_TIMER || state.timers.size >= MAX_TIMERS) return null
             val seconds = (intent.extras[AlarmClock.EXTRA_LENGTH] as? IntentExtra.Number)?.value ?: return null
             val skipUi = (intent.extras[AlarmClock.EXTRA_SKIP_UI] as? IntentExtra.Flag)?.value == true
             val label = (intent.extras[AlarmClock.EXTRA_MESSAGE] as? IntentExtra.Text)?.value
@@ -128,7 +141,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
             return ActionOutcome(true)
         }
         val grant = state.grants.singleOrNull { it.run == run && it.id == operation && it.state == OperationState.LAUNCHING.name }
-        if (grant == null || intent.action != "android.intent.action.SET_ALARM") return null
+        if (grant == null || !grant.usable(now) || intent.action != "android.intent.action.SET_ALARM") return null
         // Right before the send, in the device's zone: the undated intent sets the alarm's next occurrence, which a change of
         // the zone since the authorization may have moved, and the read of the list took a while.
         val first = LocalDate.parse(grant.first)
@@ -149,7 +162,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val grants = state.grants.filter { it.run == (state.active ?: state.ended) }
         val operations = grants.joinToString(",") { "${it.id}:${it.state?.lowercase() ?: "none"}" }.ifEmpty { "none" }
         val timers = state.timers.filter { it.run == (state.active ?: state.ended) }.joinToString(",") { it.wire }.ifEmpty { "none" }
-        return "clockPolicy=installed active=${state.active ?: "none"} ended=${state.ended ?: "none"} operations=$operations " +
+        return "clockPolicy=installed timerPolicy=$TIMER_POLICY active=${state.active ?: "none"} ended=${state.ended ?: "none"} operations=$operations " +
             "timer=${if (state.timer) "granted" else "none"} timers=$timers clockPath=${controls.joinToString(",") { it.name }.ifEmpty { "none" }} " +
             "clockTraces=${traces.joinToString("~").ifEmpty { "none" }}"
     }
@@ -162,14 +175,14 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val state = current()
         check(state.active == null || state.active == run)
         if (state.active == null) return describe(state)
-        val ended = State(null, state.grants.filter { it.run == run }, state.timer, state.timers.filter { it.run == run }, ended = run)
+        val ended = State(null, state.grants.filter { it.run == run }, state.timer, state.timers.filter { it.run == run }, ended = run, timerUntil = state.timerUntil)
         store.set(KEY, ended)
         describe(ended)
     }
 
     override suspend fun authorize(plan: AlarmIdentity, now: ZonedDateTime): String? = lock.withLock {
         val state = read() ?: return null
-        val grant = state.grants.singleOrNull { it.run == state.active && it.state == null && it.matches(plan) } ?: return null
+        val grant = state.grants.singleOrNull { it.run == state.active && it.state == null && it.matches(plan) && it.usable(now) } ?: return null
         if (!AlarmLead.holds(plan.firstRing, plan.time, now)) return null
         persist(state, grant, OperationState.LAUNCHING)
         grant.id
@@ -201,8 +214,20 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
 
     companion object {
         val KEY = SettingKey("evaluation-clock", State.serializer(), State(null, emptyList()))
-        val OWNER_PHONE = SettingKey("evaluation-owner-phone", Boolean.serializer(), true)
         private val ID = Regex("[A-Za-z0-9_-]{1,80}")
+
+        /**
+         * What this policy does with a granted timer, which the evaluation requires before it grants one (the review of plan
+         * 9C): `record-1` records the run's SET_TIMER and never sends it (decision 19). An older build, which sends it,
+         * names no such capability.
+         */
+        const val TIMER_POLICY = "record-1"
+
+        /** The longest that a grant may last: the evaluation's setup and run of the task that it serves. */
+        val MAX_GRANT: Duration = Duration.ofHours(1)
+
+        // Whether [now] is not after the grant's end [until]; a grant without an end is never usable.
+        private fun within(until: String?, now: ZonedDateTime) = until != null && !now.toInstant().isAfter(Instant.parse(until))
 
         // ClockListReading.trace's form: scrolls, numbers and fixed words, never a text of the screen.
         private val TRACE = Regex("[a-z0-9;,:^?|!-]{1,4000}")
