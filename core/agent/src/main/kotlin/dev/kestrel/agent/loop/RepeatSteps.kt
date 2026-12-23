@@ -6,8 +6,10 @@ import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.Tools
+import dev.kestrel.safety.ActionKind
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
+import dev.kestrel.safety.Proposal
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.MeasuredScroll
 import dev.kestrel.screen.model.ScreenElement
@@ -97,28 +99,64 @@ internal class RepeatSteps(private val run: TaskRun) {
     fun covers(confirmation: Confirmation): Boolean = active != null && covered != null && confirmation.category == covered
 
     /**
-     * Where a loop that acted on rows ended (plan 9B, A77): its call, the rows of its list on the screen that it ended on, the
-     * step that it ended at, what it knew of the rows that it did, and the places of its list's rows. A call from the rows
-     * that show goes on from it only when it is the very next step, on the same list with the same effect, control and match,
-     * and the list shows the same rows in the same places, so that no other action can have changed what the loop knew.
+     * Where a loop that acted on rows ended (plan 9B, A77 and A78): its call, what the screen showed of its list when it ended,
+     * the step that it ended at, what it knew of the rows that it did, and the places of its list's rows. A call from the
+     * rows that show goes on from it only when it is the very next step, on the same list with the same effect, control and
+     * match, and the screen shows the same [Shown]: so that no other action, and no change that the app made by itself,
+     * can have changed what the loop knew.
      */
     private class Cursor(private val call: AgentCall.Repeat, end: ScreenSnapshot, list: Int, private val step: Int, val memory: LoopMemory, val tracking: Tracking) {
         private val window = end.elements[list].windowId
         private val listKey = end.elements[list].key
-        private val rows = shown(end, list)
+        private val shown = Shown.of(end, list)
 
         fun continues(next: AgentCall.Repeat, snapshot: ScreenSnapshot, list: Int, nextStep: Int): Boolean =
             nextStep == step + 1 && next.effect == call.effect && next.control == call.control && next.match == call.match &&
-                snapshot.elements[list].key == listKey && snapshot.elements[list].windowId == window && shown(snapshot, list) == rows
-
-        // The list's bounds, its rows' keys, and the bounds of every element of its rows.
-        private fun shown(snapshot: ScreenSnapshot, list: Int): Triple<IntRect, List<String?>, List<IntRect>> {
-            val listed = ListRows.of(snapshot, list, call.effect, call.control)
-            val bounds = listed.flatMap { row -> (listOf(row.index) + ListRows.descendants(snapshot, row.index)).map { snapshot.elements[it].bounds } }
-            return Triple(snapshot.elements[list].bounds, listed.map { it.key }, bounds)
-        }
+                snapshot.elements[list].key == listKey && snapshot.elements[list].windowId == window && Shown.of(snapshot, list) == shown
 
         override fun toString(): String = "Cursor(step=$step, effect=${call.effect})"
+    }
+
+    /**
+     * What a screen shows of a loop's list, for [Cursor]: the list's bounds; each element of its rows with its bounds, its
+     * texts, its state and the row's position in the list, so that rows in other places, at other positions or in another
+     * state differ, also where the operation leaves them out of a row's key; and the screen's context around the list in its
+     * window, each other element by its class, view ID, texts and state, with the window's title, so that another tab or
+     * screen that shows the same list view with the same rows differs.
+     */
+    private data class Shown(val window: String?, val list: IntRect, val rows: List<Part>, val context: List<Part>) {
+        data class Part(
+            val bounds: IntRect?,
+            val className: String?,
+            val viewId: String?,
+            val texts: List<String?>,
+            val checked: Boolean,
+            val selected: Boolean,
+            val position: Int?,
+        ) {
+            override fun toString(): String = "Part(texts=${texts.count { it != null }}, checked=$checked, selected=$selected, position=$position)"
+        }
+
+        override fun toString(): String = "Shown(rows=${rows.size}, context=${context.size})"
+
+        companion object {
+            fun of(snapshot: ScreenSnapshot, list: Int): Shown {
+                val elements = snapshot.elements
+                val windowId = elements[list].windowId
+                val listed = ListRows.of(snapshot, list, RowEffect.READ, null)
+                val inRows = listed.flatMap { row -> listOf(row.index) + ListRows.descendants(snapshot, row.index) }
+                val rows = inRows.map { part(elements[it], withBounds = true) }
+                val inside = (inRows + list + ListRows.descendants(snapshot, list)).toSet()
+                val context = elements.indices.filter { elements[it].windowId == windowId && it !in inside }.map { part(elements[it], withBounds = false) }
+                return Shown(snapshot.windows.firstOrNull { it.id == windowId }?.title, elements[list].bounds, rows, context)
+            }
+
+            // The context leaves out bounds, so that a toolbar that collapses as the list moves changes nothing.
+            private fun part(element: ScreenElement, withBounds: Boolean) = Part(
+                element.bounds.takeIf { withBounds }, element.className, element.viewId,
+                listOf(element.text, element.contentDescription, element.stateDescription), element.checked, element.selected, element.listRow,
+            )
+        }
     }
 
     /**
@@ -196,6 +234,12 @@ internal class RepeatSteps(private val run: TaskRun) {
             val done = run.screenStep(AgentCall.Tap(number, call.reason, call.category))
             if (done.held != null || !done.executed) return LoopScreen.Acted(ran = false, LoopStop.PAUSED)
             return LoopScreen.Acted(ran = !done.failed, if (done.failed) LoopStop.REFUSED else null)
+        }
+
+        // The safety check's rating of a tap on the control with the call's declared category, as the tap itself would get it.
+        override fun deletes(snapshot: ScreenSnapshot, control: Int): Boolean {
+            val proposal = Proposal(Tools.TAP, ActionKind.TAP, call.category, targetKey = snapshot.elements[control].key, frontAppLabel = run.observation.appLabel)
+            return run.category(proposal, snapshot) == Category.DELETING
         }
 
         override suspend fun scroll(snapshot: ScreenSnapshot, list: Int): LoopStop? {

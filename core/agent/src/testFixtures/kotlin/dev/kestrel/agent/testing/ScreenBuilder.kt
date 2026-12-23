@@ -94,6 +94,10 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
     fun checkbox(checked: Boolean, top: Int, parent: Int): Int =
         add(null, top, null, parent, "android.widget.CheckBox", clickable = true, checkable = true, checked = checked, left = 40, right = 120, actions = setOf(ElementAction.CLICK))
 
+    /** A tab of a tab bar, from [left] to [right], which shows its page while it is [selected]. */
+    fun tab(label: String, top: Int, selected: Boolean, left: Int = 40, right: Int = 540): Int =
+        add(label, top, null, null, "android.widget.TextView", clickable = true, left = left, right = right, actions = setOf(ElementAction.CLICK), selected = selected)
+
     /** A picture without a label. */
     fun image(top: Int, viewId: String? = null, parent: Int? = null): Int = add(null, top, viewId, parent, "android.widget.ImageView")
 
@@ -130,6 +134,7 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
         sliderPercent: Int? = null,
         ownText: Boolean = true,
         listRow: Int? = null,
+        selected: Boolean = false,
     ): Int {
         val id = viewId?.let { "$packageName:id/$it" }
         elements += ScreenElement(
@@ -161,6 +166,7 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
             slider = slider,
             sliderPercent = sliderPercent,
             listRow = listRow,
+            selected = selected,
         )
         return elements.size - 1
     }

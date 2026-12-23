@@ -44,17 +44,28 @@ class ListLoopTest {
         // Whether the rows carry the list's positions, and the list its count of items, as a list's collection info gives them.
         var positioned = false
         var counted = false
+
+        // A count that the list reports and never updates, as a list whose collection info lags behind its rows.
+        var staleCount: Int? = null
+
+        // Whether the list itself does not scroll and a scrolling container around it does, as a plain list in a ScrollView.
+        var inScrollingParent = false
         var scrolls = 0
         var scrollsUp = 0
 
+        private val listIndex get() = if (inScrollingParent) 1 else 0
+
         override suspend fun read(): ScreenSnapshot = snapshot()
 
-        override fun list(snapshot: ScreenSnapshot): Int? = 0.takeIf { snapshot.elements.isNotEmpty() }
+        override fun list(snapshot: ScreenSnapshot): Int? = listIndex.takeIf { snapshot.elements.size > it }
 
         override fun places(snapshot: ScreenSnapshot, list: Int): List<Int>? = if (placed) rowOrder(snapshot).indices.map { offset + it } else null
 
+        // The control deletes when it is the row's "Delete" button, as the safety check rates that label.
+        override fun deletes(snapshot: ScreenSnapshot, control: Int): Boolean = snapshot.elements[control].contentDescription == "Delete"
+
         override suspend fun act(snapshot: ScreenSnapshot, control: Int): LoopScreen.Acted {
-            val row = snapshot.elements[control].parent.takeIf { it != 0 } ?: control
+            val row = snapshot.elements[control].parent.takeIf { it != listIndex } ?: control
             val item = items[offset + rowOrder(snapshot).indexOf(row)]
             acted += item
             actions++
@@ -93,28 +104,37 @@ class ListLoopTest {
 
         override fun elapsedMillis(): Long = 0
 
-        private fun rowOrder(snapshot: ScreenSnapshot): List<Int> = snapshot.elements.indices.filter { snapshot.elements[it].parent == 0 }
+        private fun rowOrder(snapshot: ScreenSnapshot): List<Int> = snapshot.elements.indices.filter { snapshot.elements[it].parent == listIndex }
 
         fun snapshot(): ScreenSnapshot {
             if (offset > maxOf(0, items.size - window)) offset = maxOf(0, items.size - window)
             // The list offers a scroll back while rows lie above it and one on while rows lie below it, and it scrolls only when
-            // it offers one, as a RecyclerView reports them.
+            // it offers one, as a RecyclerView reports them; in a scrolling parent, the parent offers them and the list none.
             val scrolls = setOfNotNull(ElementAction.SCROLL_BACKWARD.takeIf { offset > 0 }, ElementAction.SCROLL_FORWARD.takeIf { offset + window < items.size })
-            val elements = mutableListOf(
-                element(
-                    0, null, IntRect(0, 0, 1000, 2000), className = "androidx.recyclerview.widget.RecyclerView", scrollable = scrolls.isNotEmpty(), actions = scrolls,
-                    listCount = items.size.takeIf { counted },
-                ),
-            )
+            val count = staleCount ?: items.size.takeIf { counted }
+            val elements = if (inScrollingParent) {
+                mutableListOf(
+                    element(0, null, IntRect(0, 0, 1000, 2000), className = "android.widget.ScrollView", scrollable = scrolls.isNotEmpty(), actions = scrolls),
+                    element(1, 0, IntRect(0, 0, 1000, 2000), className = "android.widget.ListView", listCount = count),
+                )
+            } else {
+                mutableListOf(
+                    element(
+                        0, null, IntRect(0, 0, 1000, 2000), className = "androidx.recyclerview.widget.RecyclerView", scrollable = scrolls.isNotEmpty(), actions = scrolls,
+                        listCount = count,
+                    ),
+                )
+            }
             items.drop(offset).take(window).forEachIndexed { position, item ->
                 val top = position * 200
                 val row = elements.size
-                elements += element(row, 0, IntRect(0, top, 1000, top + 200), clickable = true, listRow = (offset + position).takeIf { positioned })
+                elements += element(row, listIndex, IntRect(0, top, 1000, top + 200), clickable = true, listRow = (offset + position).takeIf { positioned })
                 // A row that shows nothing yet, as a row half outside the list's edge does.
                 if (item.blank) return@forEachIndexed
                 elements += element(elements.size, row, IntRect(0, top, 600, top + 100), text = item.title)
                 item.note?.let { elements += element(elements.size, row, IntRect(0, top + 100, 600, top + 200), text = it) }
-                elements += element(elements.size, row, IntRect(600, top, 800, top + 200), className = "android.widget.CheckBox", checkable = true, checked = item.checked, clickable = true)
+                elements += element(elements.size, row, IntRect(600, top, 700, top + 200), className = "android.widget.CheckBox", checkable = true, checked = item.checked, clickable = true)
+                elements += element(elements.size, row, IntRect(700, top, 800, top + 200), description = "Rename", className = "android.widget.ImageButton", clickable = true)
                 elements += element(elements.size, row, IntRect(800, top, 1000, top + 200), description = "Delete", className = "android.widget.ImageButton", clickable = true)
             }
             return ScreenSnapshot(0, listOf(WindowSummary(1, WindowKind.APPLICATION, PACKAGE, null, IntRect(0, 0, 1000, 2000), active = true, focused = true)), elements)
@@ -200,17 +220,22 @@ class ListLoopTest {
         assertEquals(20, list.items.size)
     }
 
-    // Behaviour 2: a control that does nothing ends the loop after 8 actions without progress.
+    // Behaviour 2: a control that does nothing ends the loop after 8 actions without progress; a delete that shows no effect is
+    // never tapped again (A78), so a dead delete stops the loop after its one tap.
     @Test
     fun aControlThatDoesNothingEndsTheLoopAfterEightActions() = runTest {
         val items = mutableListOf(Item("A", "marked", dead = true), Item("B", "marked", dead = true), Item("C", "plain"))
-        val list = FakeList(items, onAct = remove)
+        val list = FakeList(items, onAct = { it.checked = !it.checked })
 
-        val record = run(list, RowEffect.REMOVE, "Delete", "marked")
+        val record = run(list, RowEffect.STATE, null, "marked")
 
         assertEquals(LoopStop.NO_PROGRESS, record.stop)
         assertEquals(LoopSpec.WITHOUT_PROGRESS, list.actions)
         assertFalse(record.listEnd)
+
+        val dead = FakeList(items, onAct = remove)
+        val stopped = run(dead, RowEffect.REMOVE, "Delete", "marked")
+        assertEquals(LoopStop.AMBIGUOUS to 1, stopped.stop to dead.actions)
     }
 
     // Behaviour 5 (I11): two marked rows with the same texts are both removed for every row, each by the key's count; with
@@ -269,14 +294,14 @@ class ListLoopTest {
     fun anEditThatRenamesTheRowIsNotHandledAgainAndARowWithoutTextStopsTheLoop() = runTest {
         val rename = FakeList(mutableListOf(Item("Milk", "marked"), Item("Bread", "plain"), Item("Eggs", "marked")), onAct = { it.title = it.title + " (done)" })
 
-        val record = run(rename, RowEffect.EDIT, "Delete", "marked")
+        val record = run(rename, RowEffect.EDIT, "Rename", "marked")
 
         assertEquals(2, record.handled.size)
         assertEquals(listOf("Milk (done)", "Bread", "Eggs (done)"), rename.items.map { it.title })
         assertEquals(LoopStop.LIST_END, record.stop)
 
-        val bare = FakeList(mutableListOf(Item("", null)), onAct = { it.title = "x" })
-        val stopped = ListLoop(LoopSpec(RowEffect.OPEN_AND_RETURN, "Delete", null, null, null), bare).run()
+        val bare = FakeList(mutableListOf(Item("", blank = true)), onAct = { it.title = "x" })
+        val stopped = ListLoop(LoopSpec(RowEffect.OPEN_AND_RETURN, null, null, null, null), bare).run()
         assertEquals(LoopStop.AMBIGUOUS to 0, stopped.stop to bare.actions)
     }
 
@@ -462,5 +487,80 @@ class ListLoopTest {
 
         assertEquals(LoopStop.LIST_END to true, record.stop to record.listEnd)
         assertEquals(2, list.scrolls)
+    }
+
+    // A78: a list whose count lags behind its rows reports the same count after a delete, and an equal row slides into the
+    // removed row's place, so the rows look as before. The delete is never tapped again: one tap, and the loop stops as
+    // ambiguous, under the count of one that it was asked for.
+    @Test
+    fun aStaleCountAfterADeleteNeverLeadsToASecondDelete() = runTest {
+        val list = FakeList(MutableList(3) { Item("Milk", "marked") }, window = 2, onAct = remove).apply { staleCount = 3 }
+
+        val record = run(list, RowEffect.REMOVE, "Delete", "marked", count = 1)
+
+        assertEquals(1, list.acted.size)
+        assertEquals(2, list.items.size)
+        assertEquals(LoopStop.AMBIGUOUS to 0, record.stop to record.handled.size)
+    }
+
+    // A78: a list that shows all of its rows and adds an equal row after a delete, as an app that loads more rows does, looks as
+    // before; the loop deletes once and stops rather than take the equal row for the one that it deleted.
+    @Test
+    fun aListReplenishedByAnEqualRowIsDeletedFromOnce() = runTest {
+        val list = FakeList(mutableListOf(Item("Milk", "marked"), Item("Bread", "plain")), onAct = {
+            items.remove(it)
+            items += Item("Milk", "marked")
+        })
+
+        val record = run(list, RowEffect.REMOVE, "Delete", "marked", count = 1)
+
+        assertEquals(1, list.acted.size)
+        assertEquals(LoopStop.AMBIGUOUS to 0, record.stop to record.handled.size)
+    }
+
+    // A78: a list that does not scroll inside a parent that does shows neither all of its rows nor its end. A read scrolls on
+    // to the end that the parent reports, and a removal that an equal row replaces deletes once.
+    @Test
+    fun aListInsideAScrollingParentShowsNeitherItsEndNorAllItsRows() = runTest {
+        val read = FakeList(MutableList(20) { Item("Item $it") }, onAct = remove).apply { inScrollingParent = true }
+
+        val record = run(read, RowEffect.READ, null, null)
+
+        assertEquals(LoopStop.LIST_END to true, record.stop to record.listEnd)
+        assertEquals(2, read.scrolls)
+
+        val removal = FakeList(MutableList(3) { Item("Milk", "marked") }, window = 2, onAct = remove).apply { inScrollingParent = true }
+        val removed = run(removal, RowEffect.REMOVE, "Delete", "marked", count = 1)
+        assertEquals(1, removal.acted.size)
+        assertEquals(LoopStop.AMBIGUOUS to 0, removed.stop to removed.handled.size)
+    }
+
+    // A78: whether an action deletes comes from its control, as the safety check rates it, never from the declared effect. A
+    // delete declared as an edit, a state or an opening is refused before it runs.
+    @Test
+    fun aDeletingControlDeclaredAsAnotherEffectIsRefusedBeforeItRuns() = runTest {
+        for (effect in listOf(RowEffect.EDIT, RowEffect.STATE, RowEffect.OPEN_AND_RETURN)) {
+            val list = FakeList(marked(4, setOf(1, 2)), onAct = remove)
+
+            val record = run(list, effect, "Delete", "marked")
+
+            assertEquals(effect.wire, 0, list.acted.size)
+            assertEquals(effect.wire, LoopStop.REFUSED, record.stop)
+        }
+    }
+
+    // A78: a list whose count says that more items exist than the positions of its rows reach does not show its end, whatever
+    // its scroll actions say; a read scrolls on instead of ending there.
+    @Test
+    fun anEndThatTheListsCountContradictsIsNotTheEnd() = runTest {
+        val list = FakeList(MutableList(6) { Item("Item $it") }, onAct = remove).apply {
+            positioned = true
+            staleCount = 9
+        }
+
+        val record = run(list, RowEffect.READ, null, null)
+
+        assertEquals(1, list.scrolls)
+        assertEquals(LoopStop.NO_PROGRESS to false, record.stop to record.listEnd)
     }
 }

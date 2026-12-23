@@ -1134,6 +1134,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     suspend fun assess(proposal: Proposal, screen: ScreenSnapshot): Assessment =
         SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment).also { noted(proposal, it) }
 
+    /** The category that the safety check rates [proposal] with on [screen], the one that its decision and question use, unlogged. */
+    fun category(proposal: Proposal, screen: ScreenSnapshot): Category =
+        SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment).category
+
     // The safety check's [assessment] of [proposal] in the activity log and the count of test mode (D25, D27).
     private suspend fun noted(proposal: Proposal, assessment: Assessment) {
         val before = assessment.beforeTestMode

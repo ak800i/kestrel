@@ -237,15 +237,38 @@ class RepeatTest {
         assertEquals(listOf("Pasta", "Pasta"), twoOpenings(moved = true).first)
     }
 
+    // A78: the rows that show prove what the loop before knew only in the same screen context, at the same positions and in the
+    // same state. A switch to another tab with the same list view and rows, rows that the list now gives other positions in
+    // the same places, and a checkbox that changed each make the second call begin again.
+    @Test
+    fun aLoopBeginsAgainAfterAChangeOfTabPositionsOrState() = runTest {
+        for (change in Change.entries) {
+            val (opened, second) = twoOpenings(change = change)
+            assertEquals(change.name, listOf("Pasta", "Pasta"), opened)
+            assertTrue(second, "it began at the rows that show, with no rows done before" in second)
+        }
+    }
+
+    // What changes on the screen of [twoOpenings] once its second call was made, while every row keeps its bounds and texts.
+    private enum class Change { TAB, POSITIONS, CHECKBOX }
+
     // The titles that two open-and-return calls of one row each opened, the first from the top and the second from the rows
     // that show, with [between] as a step between them; with [moved], the app moves its rows 10 pixels lower by itself once the
-    // second call was made. The second value is the second call's result.
-    private suspend fun twoOpenings(between: kotlinx.serialization.json.JsonObject? = null, moved: Boolean = false): Pair<List<String>, String> {
+    // second call was made, and with [change], it changes that on its screen instead. The second value is the second call's
+    // result.
+    private suspend fun twoOpenings(between: kotlinx.serialization.json.JsonObject? = null, moved: Boolean = false, change: Change? = null): Pair<List<String>, String> {
         val titles = listOf("Pasta", "Soup", "Stew")
         var lowered = 0
+        var changed = false
         fun recipes() = ScreenBuilder.screen("com.example.recipes", "Recipes") {
+            tab("Lunch", 80, selected = !(changed && change == Change.TAB))
+            tab("Dinner", 80, selected = changed && change == Change.TAB, left = 540, right = 1040)
             val list = list("Recipes", 200, 2200, viewId = "recipes", atTop = true)
-            titles.forEachIndexed { index, title -> namedRow(listOf(title), 200 + lowered + index * 200, parent = list) }
+            titles.forEachIndexed { index, title ->
+                val top = 200 + lowered + index * 200
+                val row = namedRow(listOf(title), top, parent = list, listRow = index + if (changed && change == Change.POSITIONS) 3 else 0)
+                checkbox(changed && change == Change.CHECKBOX && index == 1, top + 60, parent = row)
+            }
         }
         fun open(vararg from: Pair<String, Any>) = call(
             "repeat", null, null, null, "list" to mapOf("label" to "Recipes"), "effect" to "open-and-return", "count" to 1,
@@ -263,6 +286,10 @@ class RepeatTest {
         harness.screen.onSnapshot = {
             if (moved && lowered == 0 && harness.model.left <= 1) {
                 lowered = 10
+                harness.screen.current = recipes()
+            }
+            if (change != null && !changed && harness.model.left <= 1) {
+                changed = true
                 harness.screen.current = recipes()
             }
         }
@@ -453,5 +480,26 @@ class RepeatTest {
         val text = harness.model.audits.single().messages.filterIsInstance<dev.kestrel.providers.chat.ChatMessage.User>()
             .flatMap { it.parts }.filterIsInstance<dev.kestrel.providers.chat.Part.Text>().joinToString { it.text }
         assertTrue(audit, "repeat did 2 rows" in text && "the list's end was reached" in text)
+    }
+
+    // A78: the safety check rates a row's "Delete" button as deleting, whatever the call declared. A loop that declares that
+    // button's action as an edit, in the reading category, is refused before its first tap, and no row is deleted.
+    @Test
+    fun aDeleteDeclaredAsAnEditIsRefusedBeforeItsFirstTap() = runTest {
+        val harness = harness(
+            listOf("old 1", "keep", "old 2"),
+            call(
+                "repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "edit", "control" to "Delete", "match" to "old",
+                "reason" to "tidy the old notes", "category" to "reading",
+            ),
+            call("fail", null, null, null, "reason" to "Stopped"),
+        )
+        harness.owner.confirms += ConfirmEnd.YES
+
+        harness.run("Tidy my old notes")
+
+        assertEquals(0, harness.screen.actions.count { it is ScreenAction.Tap })
+        val result = harness.requestText(1)
+        assertTrue(result, "repeat did 0 rows" in result && "it stopped: refused" in result)
     }
 }
