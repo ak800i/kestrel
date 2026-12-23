@@ -8,8 +8,10 @@ import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
+import dev.kestrel.screen.model.MeasuredScroll
 import dev.kestrel.screen.model.ScreenSnapshot
-import dev.kestrel.screen.model.ScrollMotion
+import dev.kestrel.screen.model.ScrollEvidence
+import dev.kestrel.screen.model.ScrollMeasure
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -23,7 +25,10 @@ import kotlinx.coroutines.ensureActive
  */
 internal class RepeatSteps(private val run: TaskRun) {
     private var active: AgentCall.Repeat? = null
-    val measuringScroll: Boolean get() = active?.effect == RowEffect.READ
+
+    /** How the scroll that a read sends now should be measured: only for a list whose pages join by a measured drag (spec 11.4). */
+    var scrollMeasure: ScrollMeasure? = null
+        private set
     private var covered: Category? = null
 
     suspend fun step(call: AgentCall.Repeat): Done {
@@ -47,9 +52,9 @@ internal class RepeatSteps(private val run: TaskRun) {
         // Each page is named by the loop's own step, the one that the checklist and finish take as the read's evidence, not
         // by the step at which its screen was read: the loop's later actions count as steps that prove nothing.
         val pages = screen.pages.mapIndexed { index, page -> page.earlier("Page ${index + 1} of ${screen.pages.size} of the read at step ${run.replies}") }
-        val end = run.fresh()
-        // The screen that the loop ended on is the newest observation; a read reads its rows too, unless it read that screen
-        // as its last page already.
+        // The screen that the loop ended on is the newest observation, after a measured drag the screen that the drag measured;
+        // a read reads its rows too, unless it read that screen as its last page already.
+        val end = screen.read()
         val formatting = if (call.effect == RowEffect.READ) screen.last(end) else null
         val rows = if (call.effect == RowEffect.READ) screen.rows.summary().let { if (it.length + pages.sumOf(String::length) <= PAGE_CHARS) it else TOO_LONG } else null
         val line = listOfNotNull(result, screen.formattingLine(), rows).plus(pages).joinToString("\n")
@@ -89,19 +94,25 @@ internal class RepeatSteps(private val run: TaskRun) {
     private inner class Screen(private val call: AgentCall.Repeat, private val listKey: String, private val className: String?) : LoopScreen {
         val pages = mutableListOf<Observation>()
         val rows = ScannedRows()
-        private var motion: ScrollMotion? = null
-        override val moved: Boolean get() = (motion?.delta ?: 0) > 0
+
+        // The newest measured drag, until its page is taken, and the drag whose page the rows took last.
+        private var pending: MeasuredScroll? = null
+        private var lastDrag: Long? = null
+        override val moved: Boolean get() = ((pending?.evidence as? ScrollEvidence.Valid)?.motion?.delta ?: 0) > 0
         private val styles = ListTextStyles(run)
 
-        // The newest screen whose rows the read took, how many it took, and at how many Kestrel could look for formatting.
+        // The newest screen whose rows the read took, how many it took, at how many Kestrel could look for formatting, and how
+        // many of their texts it could not check.
         private var newest: ListFormatting? = null
         private var screens = 0
         private var looked = 0
+        private var uncheckedTexts = 0
 
         // The loop's actions so far: the first is the step of the call itself, as a tap is, and each later one a step of its own.
         private var actions = 0
 
-        override suspend fun read(): ScreenSnapshot? = run.fresh()
+        // After a measured drag, the screen that the drag measured, so that its rows join by that measurement alone.
+        override suspend fun read(): ScreenSnapshot = pending?.after ?: run.fresh()
 
         // The list by its key, or after a change of keys the front window's one list of the same class.
         override fun list(snapshot: ScreenSnapshot): Int? {
@@ -127,13 +138,22 @@ internal class RepeatSteps(private val run: TaskRun) {
                 pages += observation.withNotes(formatting.notes(observation.table, run::quoted))
             }
             step()
-            val done = run.screenStep(AgentCall.Scroll(Direction.DOWN, number, call.reason, Category.READING))
-            motion = done.motion
+            scrollMeasure = if (call.effect == RowEffect.READ && rows.needsMeasure) ScrollMeasure(lastDrag) else null
+            val done = try {
+                run.screenStep(AgentCall.Scroll(Direction.DOWN, number, call.reason, Category.READING))
+            } finally {
+                scrollMeasure = null
+            }
+            pending = done.measured
+            val evidence = done.measured?.evidence
+            // Evidence that contradicts itself proves no movement, so it ends the merged list and never the list.
+            if (evidence is ScrollEvidence.Invalid) rows.void(evidence.why)
             return when {
                 done.held != null -> LoopStop.PAUSED
                 !done.executed || done.failed -> LoopStop.REFUSED
-                done.outcome == Outcome.NothingChanged && !moved -> LoopStop.LIST_END
-                else -> null
+                done.outcome != Outcome.NothingChanged || moved -> null
+                evidence is ScrollEvidence.Invalid -> LoopStop.NO_PROGRESS
+                else -> LoopStop.LIST_END
             }
         }
 
@@ -151,20 +171,30 @@ internal class RepeatSteps(private val run: TaskRun) {
         // The rows of one screen of the list and their formatting, read once per screen.
         private suspend fun take(snapshot: ScreenSnapshot, list: Int, table: ObservationTable): ListFormatting {
             val formatting = styles.read(snapshot, list, table)
-            rows.add(snapshot, list, table, formatting, run::quoted, motion)
-            motion = null
+            rows.add(snapshot, list, table, formatting, run::quoted, pending)
+            pending?.let { lastDrag = it.id }
+            pending = null
             newest = formatting
             screens++
             if (formatting.looked) looked++
+            uncheckedTexts += formatting.texts(table).values.sumOf { texts -> texts.count { !formatting.looked || it !in formatting.checked } }
             return formatting
         }
 
-        /** Which screens of the read Kestrel looked at for formatting; a line without a mark there showed none that it read. */
-        fun formattingLine(): String? = when {
-            call.effect != RowEffect.READ || screens == 0 -> null
-            looked == screens -> "Formatting (red text, strikethrough) was read on every screen of this read; a text without a mark showed none."
-            looked == 0 -> "Formatting (red text, strikethrough) was not read on this list; its lines say nothing about it."
-            else -> "Formatting (red text, strikethrough) was read on $looked of $screens screens of this read; lines without a mark on the others say nothing about it."
+        /**
+         * What the read says of formatting as a whole: true for every text only when each row of the merged list, or without
+         * one each text of its screens, was checked; otherwise which reading can still check the rest.
+         */
+        fun formattingLine(): String? {
+            if (call.effect != RowEffect.READ || screens == 0) return null
+            if (looked == 0) return "$FORMATTING was not read on this list; its lines say nothing about it."
+            val rowsLeft = rows.unchecked()
+            val left = rowsLeft ?: uncheckedTexts
+            if (left == 0) return "$FORMATTING was read for every text of this read; a text without a mark showed none."
+            val what = if (rowsLeft != null) (if (left == 1) "row" else "rows") else (if (left == 1) "text" else "texts")
+            return "$FORMATTING was read on $looked of $screens screens of this read, but $left $what stayed unchecked: a text without a mark " +
+                "showed none, and one marked \"${ListFormatting.NOT_CHECKED}\" says nothing. Only another list read (repeat with effect read) " +
+                "that shows those rows can check them; scrolling or looking at the screen cannot."
         }
 
         override suspend fun back() {
@@ -191,6 +221,7 @@ internal class RepeatSteps(private val run: TaskRun) {
 
     private companion object {
         const val PAGE_CHARS = 16_000
+        const val FORMATTING = "Formatting (red text, strikethrough)"
         const val NOT_A_LIST = "That element is no list."
         const val TOO_LONG = "No merged list of rows: it would not fit in one result beside the pages."
     }

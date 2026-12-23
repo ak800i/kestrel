@@ -1,6 +1,6 @@
 package dev.kestrel.screen.act
 
-import dev.kestrel.screen.model.ScrollMotion
+import dev.kestrel.screen.model.MeasuredScroll
 
 /** How Kestrel performed an action (design spec, section 9.3). */
 enum class ActionMethod {
@@ -22,7 +22,7 @@ enum class ActionMethod {
 }
 
 sealed interface ActionResult {
-    data class Done(val method: ActionMethod, val motion: ScrollMotion? = null) : ActionResult
+    data class Done(val method: ActionMethod, val measured: MeasuredScroll? = null) : ActionResult
 
     data class Failed(val reason: String) : ActionResult
 

@@ -1,13 +1,19 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.loop.InkBox
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScreenBuilder
+import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.screen.model.MeasuredScroll
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScrollEvidence
+import dev.kestrel.screen.model.ScrollMeasure
 import dev.kestrel.screen.model.ScrollMotion
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -85,20 +91,20 @@ class ScannedRowsTest {
 
     @Test
     fun noOverlapIsNotEvidenceEvenWhenTheTextsRepeat() = runTest {
-        val result = measured(ScrollMotion(1200, 1200))
-        assertTrue(result, "no overlap" in result)
+        assertEquals("No merged list of rows: the pages have no overlap.", merged(measured(ScrollMotion(1200, 1200))))
     }
 
     @Test
     fun aFlingPastTheEndOfTheDragIsNotOneMeasuredPage() = runTest {
-        val result = measured(ScrollMotion(300, 250))
-        assertTrue(result, "farther than the drag" in result)
+        assertEquals("No merged list of rows: the rows moved farther than the drag.", merged(measured(ScrollMotion(300, 250))))
     }
 
+    // Review of A74: a successful merge also says "by measured row bounds", so the reason is checked whole.
     @Test
     fun anEventThatDisagreesWithEvenOneRowIsNotProof() = runTest {
         val result = measured(ScrollMotion(300, 750), changed = true)
-        assertTrue(result, "bounds" in result)
+        assertEquals(result, "No merged list of rows: the row bounds disagree with the measured scroll.", merged(result))
+        assertFalse(result, "rows in reading order" in result)
     }
 
     @Test
@@ -107,6 +113,157 @@ class ScannedRowsTest {
         val b = listOf(Item(null, "B"), Item(null, "C"), Item(null, "D", "Friday"), Item(null, "E"))
         val result = read(a, b, motions = listOf(ScrollMotion(350, 500)), clipped = true)
         assertTrue(result, "5 rows in reading order" in result && "Row 4: \"D\" [formatting not checked] · \"Friday\"" in result)
+    }
+
+    // Review of A74: the rows that two pages share need not be the newest rows read. When the list's bottom moves up by more
+    // than it scrolled, the earlier page's last rows lie below the shared strip, and each row keeps its own occurrence.
+    @Test
+    fun aViewportThatShrinksMapsEachRowToItsOwnOccurrence() = runTest {
+        val rows = List(8) { Item(null, "A") }
+        val result = readScreens(scrolled(rows, 0), scrolled(rows, 300, bottom = 800), scrolled(rows, 600, bottom = 800), motions = listOf(ScrollMotion(300, 900), ScrollMotion(300, 900)))
+        assertTrue(result, "4 rows in reading order" in result)
+    }
+
+    @Test
+    fun aViewportThatExpandsAgainDoesNotCountItsRowsTwice() = runTest {
+        val rows = List(8) { Item(null, "A") }
+        val result = readScreens(scrolled(rows, 0), scrolled(rows, 300, bottom = 800), scrolled(rows, 600), motions = listOf(ScrollMotion(300, 900), ScrollMotion(300, 900)))
+        assertTrue(result, "6 rows in reading order" in result)
+    }
+
+    @Test
+    fun theLastVisibleItemMustMoveAsTheRowsDo() = runTest {
+        val result = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, 8, 1, 4), ScrollMotion(300, 900, 8, 2, 6)))
+        assertEquals(result, "No merged list of rows: the last visible item disagrees with the measured scroll.", merged(result))
+    }
+
+    @Test
+    fun theFirstVisibleItemMustMoveAsTheRowsDo() = runTest {
+        val consistent = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, 8, 1, 4), ScrollMotion(300, 900, 8, 2, 5)))
+        assertEquals(consistent, "6 rows in reading order", merged(consistent).substringBefore(","))
+        val result = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, 8, 1, 4), ScrollMotion(300, 900, 8, 3, 5)))
+        assertEquals(result, "No merged list of rows: the first visible item disagrees with the measured scroll.", merged(result))
+    }
+
+    @Test
+    fun theItemCountMustStayTheSame() = runTest {
+        val result = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, 8, 1, 4), ScrollMotion(300, 900, 9, 2, 5)))
+        assertEquals(result, "No merged list of rows: the list's item count changed.", merged(result))
+    }
+
+    @Test
+    fun aMergedListHoldsNoMoreRowsThanTheListReports() = runTest {
+        val rows = listOf("A", "B", "C", "D", "E").map { Item(null, it) }
+        val result = readScreens(scrolled(rows, 0), scrolled(rows, 300), motions = listOf(ScrollMotion(300, 900, 4)))
+        assertEquals(result, "No merged list of rows: the pages hold more rows than the list reports.", merged(result))
+    }
+
+    @Test
+    fun anotherListIsNoNextPage() = runTest {
+        val next = scrolled(EIGHT, 300).let { screen -> screen.copy(elements = screen.elements.map { if (it.scrollable) it.copy(bounds = it.bounds.copy(left = 60)) else it }) }
+        val result = readScreens(scrolled(EIGHT, 0), next, motions = listOf(ScrollMotion(300, 900)))
+        assertEquals(result, "No merged list of rows: the list changed.", merged(result))
+    }
+
+    // The list's content did not report a scroll, although the list itself moved up 300 pixels over the same rows; and it
+    // reported one, but the list moved down as far, so its rows did not move on the screen.
+    @Test
+    fun onlyAForwardScrollMovesThePage() = runTest {
+        val still = readScreens(scrolled(EIGHT, 0, top = 500), scrolled(EIGHT, 0), motions = listOf(ScrollMotion(0, 900)))
+        assertEquals(still, "No merged list of rows: the list did not report a forward scroll.", merged(still))
+        val inPlace = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300, top = 500), motions = listOf(ScrollMotion(300, 900)))
+        assertEquals(inPlace, "No merged list of rows: the list did not report a forward scroll.", merged(inPlace))
+    }
+
+    // Review of A74: a cut row at the page's edge may show fewer texts and no checkbox, but a row that both pages show whole
+    // must show the same texts, and a text that both pages checked must show the same marks.
+    @Test
+    fun aRowCutAtThePagesEdgeMayShowFewerTextsOrNoCheckbox() = runTest {
+        val rows = listOf("A", "B", "C", "D", "E").map { Item(null, listOf(it, "$it day"), false) }
+        val fewer = readScreens(scrolled(rows, 0, bottom = 1240), scrolled(rows, 300, bottom = 1240), motions = listOf(ScrollMotion(300, 900)))
+        assertTrue(fewer, "Row 4: \"D\" [formatting not checked] · \"D day\" [formatting not checked]" in fewer)
+        val unchecked = readScreens(scrolled(rows, 0), scrolled(rows, 450), motions = listOf(ScrollMotion(450, 900)))
+        assertEquals(unchecked, "5 rows in reading order", merged(unchecked).substringBefore(","))
+        // The first page shows only 10 pixels of its last row: no text and no checkbox yet.
+        val sliver = readScreens(scrolled(rows, 0, bottom = 1110), scrolled(rows, 300, bottom = 1110), motions = listOf(ScrollMotion(300, 900)))
+        assertEquals(sliver, "4 rows in reading order", merged(sliver).substringBefore(","))
+    }
+
+    @Test
+    fun aWholeRowWithAnotherTextCountIsAnotherRow() = runTest {
+        val before = listOf("A", "B", "C", "D", "E").map { Item(null, it) }
+        val after = before.map { if (it.texts.single() == "C") Item(null, "C", "Extra") else it }
+        val result = readScreens(scrolled(before, 0), scrolled(after, 300), motions = listOf(ScrollMotion(300, 900)))
+        assertEquals(result, "No merged list of rows: a row showed other texts or another state on another page.", merged(result))
+    }
+
+    @Test
+    fun aTextCheckedOnBothPagesMustShowTheSameMarks() = runTest {
+        val rows = listOf("A", "B", "C", "D", "E").map { Item(null, it) }
+        val harness = harness(scrolled(rows, 0), Drag(ScrollEvidence.Valid(ScrollMotion(300, 900)), scrolled(rows, 300)))
+        harness.screenshots.approvals += APP to ScriptedModel.INFO.providerId
+        harness.eyes.draw = { box ->
+            val ink = InkBox(InkBox.WHITE, box.width, box.height)
+            val label = harness.screen.current?.elements?.firstOrNull { it.bounds == box }?.text
+            (if (label == "C" && harness.screen.actions.isEmpty()) ink.text(InkBox.RED) else ink.text(InkBox.GREY)).pixels
+        }
+        val result = run(harness)
+        assertEquals(result, "No merged list of rows: a row showed other texts or another state on another page.", merged(result))
+    }
+
+    // Review of A74: a scroll event that came after the drag's evidence was read moved the screen past the page that the
+    // evidence describes. The page that joins is the screen that the drag measured, never a newer one.
+    @Test
+    fun aPageJoinsAsTheScreenThatTheDragMeasured() = runTest {
+        val drag = Drag(ScrollEvidence.Valid(ScrollMotion(300, 900)), after = scrolled(EIGHT, 300), current = scrolled(EIGHT, 600))
+        val result = run(harness(scrolled(EIGHT, 0), drag, count = 1))
+        assertEquals(result, "5 rows in reading order", merged(result).substringBefore(","))
+    }
+
+    // Review of A74: a drag of +601 and −1 pixels, after which the page repeated, proved no movement and no end.
+    @Test
+    fun contradictoryEvidenceEndsTheMergedListButNeverTheList() = runTest {
+        val first = scrolled(EIGHT, 0)
+        val result = run(harness(first, Drag(ScrollEvidence.Invalid(BACKWARDS), after = first)))
+        assertEquals(result, "No merged list of rows: $BACKWARDS.", merged(result))
+        assertTrue(result, "the list's end was not reached" in result)
+    }
+
+    @Test
+    fun aDragThatStartedAfterTheListMovedIsNoEvidence() = runTest {
+        val drag = Drag(ScrollEvidence.Valid(ScrollMotion(300, 900)), after = scrolled(EIGHT, 450), before = scrolled(EIGHT, 150))
+        val result = run(harness(scrolled(EIGHT, 0), drag))
+        assertEquals(result, "No merged list of rows: the list moved between its last page and the next drag.", merged(result))
+        val offsets = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, from = 0, to = 300), ScrollMotion(300, 900, from = 310, to = 610)))
+        assertEquals(offsets, "No merged list of rows: the list moved between its last page and the next drag.", merged(offsets))
+    }
+
+    @Test
+    fun onlyAListWithoutPositionsIsReadWithAMeasuredDrag() = runTest {
+        val positioned = Harness(tasks(listOf(Item(0, "A"), Item(1, "B"))), readCalls())
+        positioned.screen.on({ action, _ -> action is ScreenAction.Scroll && positioned.screen.actions.size == 1 }) { tasks(listOf(Item(1, "B"), Item(2, "C"))) }
+        positioned.run("How many tasks are there?")
+        val positionedScrolls = positioned.screen.actions.filterIsInstance<ScreenAction.Scroll>()
+        assertEquals(positionedScrolls.toString(), listOf(null, null), positionedScrolls.map { it.measure })
+
+        val unpositioned = harness(scrolled(EIGHT, 0), Drag(ScrollEvidence.Valid(ScrollMotion(300, 900)), scrolled(EIGHT, 300)))
+        run(unpositioned)
+        val drags = unpositioned.screen.actions.filterIsInstance<ScreenAction.Scroll>().map { it.measure }
+        assertEquals(listOf(ScrollMeasure(null), ScrollMeasure(1)), drags)
+
+        // Once the pages cannot merge, a drag would measure nothing that the read uses.
+        val broken = harness(scrolled(EIGHT, 0), Drag(ScrollEvidence.Valid(ScrollMotion(1200, 1200)), scrolled(EIGHT, 1200)), Drag(null, scrolled(EIGHT, 1500)))
+        run(broken)
+        assertEquals(listOf(ScrollMeasure(null), null, null), broken.screen.actions.filterIsInstance<ScreenAction.Scroll>().map { it.measure })
+    }
+
+    // The step of a measured drag is judged on the screen that the drag measured: the list sent no scroll event, so a change
+    // that showed only after its page was read is not the drag's.
+    @Test
+    fun aMeasuredDragIsJudgedOnTheScreenThatItMeasured() = runTest {
+        val first = scrolled(EIGHT, 0)
+        val result = run(harness(first, Drag(ScrollEvidence.Absent, after = first, current = scrolled(EIGHT, 300))))
+        assertTrue(result, "it stopped: list-end; the list's end was reached" in result)
     }
 
     private suspend fun measured(motion: ScrollMotion, changed: Boolean = false): String {
@@ -134,20 +291,77 @@ class ScannedRowsTest {
             }
             return snapshot.copy(elements = elements)
         }
-        val harness = Harness(
-            page(0),
-            listOf(
-                call("repeat", null, null, null, "list" to mapOf("label" to "Tasks"), "effect" to "read", "reason" to "read all", "category" to "reading"),
-                call("fail", null, null, null, "reason" to "Read only."),
-            ),
-        )
-        val next = ArrayDeque(pages.indices.drop(1))
+        return readScreens(*pages.indices.map(::page).toTypedArray(), motions = motions)
+    }
+
+    // A read of [screens], one after another; each later one is reached by a measured drag that reports its motion, and with
+    // no motion for it, by a drag that Android could not measure.
+    private suspend fun readScreens(vararg screens: ScreenSnapshot, motions: List<ScrollMotion>): String {
+        val drags = screens.drop(1).mapIndexed { index, screen -> motions.getOrNull(index)?.let { Drag(ScrollEvidence.Valid(it), screen) } ?: Drag(null, screen) }
+        return run(harness(screens.first(), *drags.toTypedArray()))
+    }
+
+    /**
+     * One drag of a read: its [evidence] (none when Android could not measure it), the screen that it measured ([after]),
+     * the screen that it started on ([before], the screen at the time when null), and the screen that shows afterwards
+     * ([current]), which a scroll event after the measurement can move past [after].
+     */
+    private class Drag(val evidence: ScrollEvidence?, val after: ScreenSnapshot, val current: ScreenSnapshot = after, val before: ScreenSnapshot? = null)
+
+    // A read that starts on [first] and moves by [drags]; a drag after the last finds the list's end.
+    private fun harness(first: ScreenSnapshot, vararg drags: Drag, count: Int? = null): Harness {
+        val harness = Harness(first, readCalls(count))
+        val next = ArrayDeque(drags.toList())
+        var id = 0L
         harness.screen.outcome = { action ->
-            ActionOutcome(done = true, motion = if (action is ScreenAction.Scroll && action.measure) next.firstOrNull()?.let { motions.getOrNull(it - 1) } else null)
+            val start = harness.screen.current!!
+            val drag = next.firstOrNull()
+            val measured = (action as? ScreenAction.Scroll)?.measure?.let {
+                val evidence = if (drag == null) ScrollEvidence.Absent else drag.evidence
+                evidence?.let { MeasuredScroll(++id, it, drag?.before ?: start, drag?.after ?: start) }
+            }
+            ActionOutcome(done = true, measured = measured)
         }
-        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && next.isNotEmpty() }) { page(next.removeFirst()) }
+        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && next.isNotEmpty() }) { next.removeFirst().current }
+        return harness
+    }
+
+    private suspend fun run(harness: Harness): String {
         harness.run("How many tasks are there?")
         return harness.requestText(1).substringAfter("Result (step").substringBefore("\nEarlier screen")
+    }
+
+    // The line that says whether the read's pages merged: the merged list's first line, or why there is none.
+    private fun merged(result: String): String = result.lines().first { it.startsWith("No merged list of rows") || " rows in reading order" in it }
+
+    private fun readCalls(count: Int? = null) = listOf(
+        call(
+            "repeat", null, null, null,
+            *listOfNotNull("list" to mapOf("label" to "Tasks"), "effect" to "read", "reason" to "read all", "category" to "reading", count?.let { "count" to it }).toTypedArray(),
+        ),
+        call("fail", null, null, null, "reason" to "Read only."),
+    )
+
+    // [items], 300 pixels each, seen through a list from [top] to [bottom] that has scrolled [offset] pixels: Android reports
+    // only the rows, checkboxes and texts that show, each clipped to the list.
+    private fun scrolled(items: List<Item>, offset: Int, top: Int = 200, bottom: Int = 1400): ScreenSnapshot {
+        fun shows(at: Int) = at + ScreenBuilder.ROW > top && at < bottom
+        val screen = ScreenBuilder.screen(APP, "Tasks") {
+            // The list keeps its key, which the builder makes from its top, wherever its top moves.
+            val list = list("Tasks", 200, 2200, viewId = "tasks")
+            items.forEachIndexed { index, item ->
+                val rowTop = top + index * 300 - offset
+                if (rowTop + 300 <= top || rowTop >= bottom) return@forEachIndexed
+                val row = group("task", rowTop, rowTop + 300, parent = list, listRow = item.position)
+                item.checked?.takeIf { shows(rowTop + 20) }?.let { checkbox(it, rowTop + 20, row) }
+                item.texts.forEachIndexed { at, text -> if (shows(rowTop + 20 + at * 130)) text(text, rowTop + 20 + at * 130, parent = row) }
+            }
+        }
+        return screen.copy(
+            elements = screen.elements.map {
+                it.copy(bounds = if (it.scrollable) it.bounds.copy(top = top, bottom = bottom) else it.bounds.copy(top = maxOf(top, it.bounds.top), bottom = minOf(bottom, it.bounds.bottom)))
+            },
+        )
     }
 
     private fun tasks(items: List<Item>): ScreenSnapshot = ScreenBuilder.screen(APP, "Tasks") {
@@ -162,5 +376,7 @@ class ScannedRowsTest {
 
     private companion object {
         const val APP = "com.example.tasks"
+        const val BACKWARDS = "the list scrolled backwards during the drag"
+        val EIGHT = listOf("A", "B", "C", "D", "E", "F", "G", "H").map { Item(null, it) }
     }
 }

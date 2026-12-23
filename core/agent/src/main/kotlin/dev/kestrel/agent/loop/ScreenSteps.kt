@@ -279,13 +279,14 @@ internal class ScreenSteps(private val run: TaskRun) {
         val press = ActionMapper.press(category, confirmed)
         val action = ActionMapper.screenAction(call, run.observation.table, revealed, press)
             ?: return Done(call.tool, Outcome.Failed(NOTHING_TO_ACT_ON), entry, after = before)
-        val requested = if (action is ScreenAction.Scroll && run.measuringScroll) action.copy(measure = true) else action
+        val requested = if (action is ScreenAction.Scroll) action.copy(measure = run.scrollMeasure) else action
         val outcome = run.ports.screen.act(guarded(requested, proposal))
         if (!confirmed && category in WATCHED) run.unconfirmed++
         if (outcome.done) pressed()
         val key = entry?.key ?: (action as? ScreenAction.Scroll)?.key ?: (action as? ScreenAction.Swipe)?.key
         val acted = proposal.copy(text = revealed ?: proposal.text)
-        var after = run.fresh()
+        // A measured drag is judged on the screen that it measured, so that its result and its evidence are one screen.
+        var after = outcome.measured?.after ?: run.fresh()
         var changed = Changes.outcome(before, after, key, run.settings::closed)
         var safety = SafetyCheck.afterAction(acted, before, after, run.safety)
         // A share target can show the chat that a press sent to only after the press has settled, such as a chat that opens
@@ -318,7 +319,7 @@ internal class ScreenSteps(private val run: TaskRun) {
             else -> changed
         }
         val extra = if (result == Outcome.Uncertain) Redacted.kestrel(UNCERTAIN) else null
-        return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra, motion = outcome.motion)
+        return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra, measured = outcome.measured)
     }
 
     // In test mode, a press carries test mode's check, which the port runs again on the snapshot that it presses on: the

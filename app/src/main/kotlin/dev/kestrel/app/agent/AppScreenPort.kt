@@ -170,7 +170,7 @@ internal class AppScreenPort private constructor(
          * press by the screen, and the next press of a send needs a new yes (design D32 item 29 of sub-project 5).
          */
         fun outcome(result: ActionResult): ActionOutcome = when (result) {
-            is ActionResult.Done -> ActionOutcome(done = true, method = result.method.name.lowercase(), motion = result.motion)
+            is ActionResult.Done -> ActionOutcome(done = true, method = result.method.name.lowercase(), measured = result.measured)
             ActionResult.UNCERTAIN -> ActionOutcome(done = true, uncertain = true)
             is ActionResult.Failed -> ActionOutcome(done = false, reason = result.reason)
         }

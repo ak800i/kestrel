@@ -17,8 +17,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.MeasuredScroll
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScrollEvidence
+import dev.kestrel.screen.model.ScrollMeasure
 import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.read.AccessibilityWindowData
@@ -34,6 +37,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 /**
@@ -52,12 +56,20 @@ class ScreenActions internal constructor(
     /** Apps that refused the set-text action or did not show the text afterwards (design spec, section 9.7). */
     private val inputMethodApps = ConcurrentHashMap.newKeySet<String>()
     private val pageLock = Mutex()
+    private val drags = AtomicLong()
+
+    // The list of the newest measured drag, whose scroll events go to its trace until the next measured drag replaces it.
+    // An event older than the new drag goes to the drag before it, as a movement after that drag's page (spec 11.4).
+    private class Watch(val trace: ScrollTrace, val windowId: Int, val node: AccessibilityNodeInfo, val since: Long, val before: ScrollTrace?)
 
     @Volatile
-    private var reading: ((AccessibilityEvent) -> Unit)? = null
+    private var watch: Watch? = null
 
     internal fun onScroll(event: AccessibilityEvent) {
-        reading?.invoke(event)
+        val current = watch ?: return
+        if (Build.VERSION.SDK_INT < 28 || event.windowId != current.windowId || event.source != current.node) return
+        val trace = if (event.eventTime >= current.since) current.trace else current.before ?: return
+        trace.record(event.scrollDeltaY, event.scrollY, event.maxScrollY, event.itemCount, event.fromIndex, event.toIndex)
     }
 
     /**
@@ -160,7 +172,7 @@ class ScreenActions internal constructor(
      * the window when no list moves that way (design spec, section 9.3). [expected] checks the element with [key] as
      * [tap] does.
      */
-    suspend fun scroll(direction: ScrollDirection, key: String? = null, expected: ((ScreenElement) -> Boolean)? = null, measure: Boolean = false): ActionResult {
+    suspend fun scroll(direction: ScrollDirection, key: String? = null, expected: ((ScreenElement) -> Boolean)? = null, measure: ScrollMeasure? = null): ActionResult {
         cardOpen()?.let { return it }
         val live = snapshots.current()
         val element = when (key) {
@@ -169,8 +181,8 @@ class ScreenActions internal constructor(
         }
         if (key != null && element != null && expected?.invoke(element) == false) return ActionResult.CHANGED
         val node = element?.let { live.node(it.key) ?: return NOT_ON_SCREEN }
-        if (measure && direction == ScrollDirection.DOWN && node != null && Build.VERSION.SDK_INT >= 28) {
-            return readPage(live.snapshot, element, node)
+        if (measure != null && direction == ScrollDirection.DOWN && node != null && Build.VERSION.SDK_INT >= 28) {
+            return readPage(live.snapshot, element, node, measure.after)
         }
         val page = node?.firefoxPage(element.packageName)
         if (node != null && page != null) {
@@ -203,26 +215,38 @@ class ScreenActions internal constructor(
         return gesture(listOf(from, to)) { arrayOf(Gestures.swipe(from, to)) }
     }
 
-    private suspend fun readPage(snapshot: ScreenSnapshot, list: ScreenElement, node: AccessibilityNodeInfo): ActionResult = pageLock.withLock {
+    /**
+     * A measured drag of [list] (spec 11.4): it drags through the middle three fifths of the list's clear area, slowing before
+     * it lifts, and returns the list's scroll events bound to the settled screen that Kestrel read after them. A drag that
+     * continues the page of drag [after] is evidence only when the list sent no scroll event since that page.
+     */
+    private suspend fun readPage(snapshot: ScreenSnapshot, list: ScreenElement, node: AccessibilityNodeInfo, after: Long?): ActionResult = pageLock.withLock {
         val window = snapshot.windows.firstOrNull { it.id == list.windowId } ?: return ActionResult.GONE
         val area = list.bounds.intersect(window.bounds) ?: return ActionResult.COVERED
         val shortest = SwipePaths.shortestScrollArea(ViewConfiguration.get(service).scaledTouchSlop)
         val clear = Uncovered.area(area, snapshot.coversAbove(window.id), true, shortest) ?: return ActionResult.COVERED
         val from = ScreenPoint(clear.centerX, clear.bottom - clear.height / 5)
         val to = ScreenPoint(clear.centerX, clear.top + clear.height / 5)
-        val trace = ScrollTrace(from.y - to.y)
-        val start = tracker.now()
-        reading = { event ->
-            if (event.eventTime >= start && event.windowId == window.id && event.source == node && Build.VERSION.SDK_INT >= 28) {
-                trace.record(event.scrollDeltaY, event.itemCount, event.fromIndex, event.toIndex)
-            }
+        val previous = watch?.trace?.takeIf { watch?.node == node }
+        val trace = ScrollTrace(drags.incrementAndGet(), from.y - to.y)
+        watch = Watch(trace, window.id, node, tracker.now(), previous)
+        var quiet = false
+        val result = gesture(listOf(from, to), settle = { sent ->
+            quiet = awaitSettled(sent)
+            ActionResult.Done(ActionMethod.GESTURE)
+        }) { Gestures.readPage(from, to) }
+        if (result !is ActionResult.Done) {
+            watch = null
+            return result
         }
-        try {
-            val result = gesture(listOf(from, to)) { Gestures.readPage(from, to) }
-            if (result is ActionResult.Done) result.copy(motion = trace.motion()) else result
-        } finally {
-            reading = null
+        val (evidence, page) = trace.bind(quiet) { snapshots.current().snapshot }
+        val between = when {
+            after == null -> null
+            previous == null || previous.id != after -> ScrollTrace.UNWATCHED
+            previous.movedSinceBound() -> ScrollTrace.MOVED_BETWEEN
+            else -> null
         }
+        result.copy(measured = MeasuredScroll(trace.id, between?.let(ScrollEvidence::Invalid) ?: evidence, snapshot, page))
     }
 
     suspend fun swipe(fromX: Int, fromY: Int, toX: Int, toY: Int): ActionResult {
@@ -720,9 +744,14 @@ class ScreenActions internal constructor(
      * Runs the gesture that [build] makes, after checking that its [points] lie on the screen: Android's gesture builder
      * throws for a negative point, and a gesture beyond the screen's edge reaches nothing. [dispatch] learns, in
      * [GestureRunner]'s turn, the moment that the gesture goes to Android and whether Android refused it or its hand-over
-     * failed.
+     * failed. [settle] waits for the screen once the gesture has completed.
      */
-    private suspend fun gesture(points: List<ScreenPoint>, dispatch: PressDispatch? = null, build: () -> Array<GestureDescription>): ActionResult {
+    private suspend fun gesture(
+        points: List<ScreenPoint>,
+        dispatch: PressDispatch? = null,
+        settle: suspend (Long) -> ActionResult = { settled(ActionMethod.GESTURE, it) },
+        build: () -> Array<GestureDescription>,
+    ): ActionResult {
         cardOpen()?.let { return it }
         val screen = displayBounds()
         if (points.any { it.x < screen.left || it.x >= screen.right || it.y < screen.top || it.y >= screen.bottom }) {
@@ -737,7 +766,7 @@ class ScreenActions internal constructor(
             own.end()
         }
         return when (outcome) {
-            GestureOutcome.COMPLETED -> settled(ActionMethod.GESTURE, sent)
+            GestureOutcome.COMPLETED -> settle(sent)
             GestureOutcome.CANCELLED -> {
                 // On Android 13 to 15 only a touch on the screen cancels Kestrel's gesture: the owner's (design D19 of sub-project 5).
                 own.gestureCancelled()
@@ -756,14 +785,19 @@ class ScreenActions internal constructor(
      * it once the finger has been lifted.
      */
     private suspend fun settled(method: ActionMethod, sent: Long): ActionResult {
+        awaitSettled(sent)
+        return ActionResult.Done(method)
+    }
+
+    // The wait of [settled]: whether the screen went quiet within the command's budget.
+    private suspend fun awaitSettled(sent: Long): Boolean {
         // The settle wait belongs to the action, so that no event of it counts as the owner's (design D19 of sub-project 5).
         own.begin()
         try {
-            snapshots.awaitAfterAction(sent)
+            return snapshots.awaitAfterAction(sent)
         } finally {
             own.end()
         }
-        return ActionResult.Done(method)
     }
 
     /**

@@ -64,6 +64,9 @@ class ListFormattingTest {
         assertTrue(partly, "Rows with no formatting detected: 1\n" in partly)
         assertTrue(partly, "Row 2: \"Beta\" [formatting not checked]" in partly)
         assertTrue(partly, current(partly).lines().any { "\"Beta\"" in it && it.endsWith("[formatting not checked]") })
+        // Plan 9B's A75: the screen was read, but not every text on it, so the result may not say that every screen was.
+        val line = partly.lines().single { it.startsWith("Formatting (red text, strikethrough)") }
+        assertEquals(PARTLY_READ, line)
     }
 
     @Test
@@ -333,6 +336,9 @@ class ListFormattingTest {
     private companion object {
         const val APP = "com.example.tasks"
         const val QUESTION = "Which tasks need attention?"
+        const val PARTLY_READ = "Formatting (red text, strikethrough) was read on 1 of 1 screens of this read, but 1 row stayed unchecked: a text " +
+            "without a mark showed none, and one marked \"formatting not checked\" says nothing. Only another list read (repeat with effect " +
+            "read) that shows those rows can check them; scrolling or looking at the screen cannot."
 
         // The box of the second row's text.
         val FORBIDDEN = IntRect(40, 410, 1040, 530)

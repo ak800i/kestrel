@@ -1,8 +1,9 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.observe.ObservationTable
+import dev.kestrel.screen.model.MeasuredScroll
 import dev.kestrel.screen.model.ScreenSnapshot
-import dev.kestrel.screen.model.ScrollMotion
+import dev.kestrel.screen.model.ScrollEvidence
 
 /** Row identity comes from adapter positions or measured movement, never from labels (spec 11.4). */
 internal class ScannedRows {
@@ -37,8 +38,14 @@ internal class ScannedRows {
     private var previous: ListPage? = null
     private var positioned: Boolean? = null
 
-    /** Adds the page [snapshot] of [list], whose [formatting] Kestrel read, with each text quoted by [quote]. */
-    fun add(snapshot: ScreenSnapshot, list: Int, table: ObservationTable, formatting: ListFormatting, quote: (String) -> String, motion: ScrollMotion?) {
+    /** Whether the next page can join only by a measured drag: the pages so far have rows without positions and still merge. */
+    val needsMeasure: Boolean get() = broken == null && positioned == false
+
+    /**
+     * Adds the page [snapshot] of [list], whose [formatting] Kestrel read, with each text quoted by [quote]; [measured] is the
+     * drag that reached it, which a page of a list without row positions needs, and [snapshot] is the screen that it measured.
+     */
+    fun add(snapshot: ScreenSnapshot, list: Int, table: ObservationTable, formatting: ListFormatting, quote: (String) -> String, measured: MeasuredScroll?) {
         if (broken != null) return
         val elements = snapshot.elements
         val texts = formatting.texts(table)
@@ -48,19 +55,19 @@ internal class ScannedRows {
         if (positioned != null && positioned != indexed) return stop(NO_POSITIONS)
         positioned = indexed
         val viewport = elements[list]
-        val current = ListPage(viewport, listed.map { elements[it.index].bounds }, motion)
+        val bounds = listed.map { elements[it.index].bounds }
         val before = previous
         val start = if (before == null || indexed) {
             0
         } else {
             if (listed.any { elements[it.index].listRow != null }) return stop(NO_POSITIONS)
-            when (val overlap = current.after(before)) {
-                Overlap.Missing -> return stop(NO_POSITIONS)
-                is Overlap.Conflict -> return stop(overlap.why)
-                is Overlap.Shared -> rows.size - overlap.size
+            when (val follow = before.next(viewport, bounds, measured)) {
+                is Follow.Conflict -> return stop(follow.why)
+                is Follow.At -> follow.start
             }
         }
-        previous = current
+        val motion = (measured?.evidence as? ScrollEvidence.Valid)?.motion
+        previous = ListPage(viewport, bounds, start, motion)
         val page = sortedMapOf<Int, Row>()
         for ((order, row) in listed.withIndex()) {
             val position = if (indexed) elements[row.index].listRow!! else start + order
@@ -76,14 +83,24 @@ internal class ScannedRows {
             }
             if (page.put(position, Row(shown, row.checked, redacted, edge)) != null) return stop(NO_POSITIONS)
         }
-        if (page.isEmpty()) return
         if (page.lastKey() - page.firstKey() + 1 != page.size) return stop(GAP)
         if (rows.isNotEmpty() && (page.firstKey() > rows.lastKey() + 1 || page.firstKey() < rows.firstKey())) return stop(GAP)
         for ((position, row) in page) {
             val known = rows[position]
             rows[position] = if (known == null) row else known.join(row, !indexed) ?: return stop(CHANGED)
         }
+        if (motion != null && motion.count >= 0 && rows.size > motion.count) return stop(TOO_MANY)
     }
+
+    /** Leaves no merged list, because a drag's evidence was invalid ([why]): its pages stay, but no row count holds. */
+    fun void(why: String) {
+        if (broken == null) stop(why)
+    }
+
+    /** How many rows of the merged list stayed without a reading of their formatting, or null when there is no merged list. */
+    fun unchecked(): Int? = if (broken != null) null else shownRows().count { !it.checked }
+
+    private fun shownRows() = rows.values.filter { it.texts.isNotEmpty() || it.redacted != null }
 
     private fun stop(why: String) {
         broken = why
@@ -92,7 +109,7 @@ internal class ScannedRows {
     /** The joined rows with their formatting, or the sentence that says why no joined list could be made. */
     fun summary(): String {
         broken?.let { return "No merged list of rows: $it." }
-        val shown = rows.values.filter { it.texts.isNotEmpty() || it.redacted != null }
+        val shown = shownRows()
         if (shown.isEmpty()) return "No merged list of rows: the pages showed no rows with text."
         fun numbers(rows: List<IndexedValue<Row>>) = rows.joinToString { (it.index + 1).toString() }
         val numbered = shown.withIndex().toList()
@@ -134,5 +151,6 @@ internal class ScannedRows {
         const val NO_POSITIONS = "the list does not give each row a position of its own"
         const val GAP = "a page did not continue the rows before it without a gap"
         const val CHANGED = "a row showed other texts or another state on another page"
+        const val TOO_MANY = "the pages hold more rows than the list reports"
     }
 }
