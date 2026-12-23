@@ -16,7 +16,8 @@
 # A call that builds waits first, while two emulators run, until this computer has the memory and the commit headroom of
 # a Gradle run beside them, for at most 30 minutes with a progress line, and refuses with the numbers after that, as
 # every Gradle run of the scripts does (Invoke-RepositoryGradle, Wait-GradleMemory in scripts\lib\EmulatorCapacity.ps1).
-# A call without a task, such as --stop, does not wait.
+# A call without a task, such as --stop, does not wait for memory. A build and a --stop take the build jobs' lock
+# (gradle.lock), so that no job's --stop ends another job's build.
 # Example: scripts\gradle.ps1 check kestrelAudit
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
@@ -35,7 +36,8 @@ try {
         Invoke-RepositoryGradle $gradleArguments
         $result.Code = $LASTEXITCODE
     }
-    if (Test-GradleArgumentsNameTask -Arguments $gradleArguments) {
+    # A stop waits for the lock too: without it, one job's --stop ends the daemon of another job's build.
+    if ((Test-GradleArgumentsNameTask -Arguments $gradleArguments) -or $gradleArguments -ccontains '--stop') {
         Invoke-JobLock gradle $run
     } else { & $run }
     $code = $result.Code

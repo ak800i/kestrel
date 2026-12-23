@@ -180,7 +180,7 @@ try {
 .\scripts\lock.ps1 with gradle -Job review-42 -- .\scripts\gradle.ps1 check
 ```
 
-`with` runs one command, passes its job name in `KESTREL_JOB`, returns the command's exit code and releases the lock even on failure. Gradle builds and `cold-boot.ps1` do this automatically. They reuse a lock that the same job already holds without releasing it. If you took the lock explicitly, pass the same name with `with`. Do not put a whole device suite under the Gradle lock. Calls without a Gradle task, including `--stop`, skip the lock.
+`with` runs one command, passes its job name in `KESTREL_JOB`, returns the command's exit code and releases the lock even on failure. Gradle builds and `cold-boot.ps1` do this automatically. They reuse a lock that the same job already holds without releasing it. If you took the lock explicitly, pass the same name with `with`. Do not put a whole device suite under the Gradle lock. A `--stop` takes the lock too, so that one job's stop never ends another job's build; other calls without a Gradle task, such as `--status`, skip it.
 
 If another job holds the lock, the caller waits up to 30 minutes. Set `$env:KESTREL_LOCK_TIMEOUT_SECONDS` to change that limit for the current shell and its children. The same wait applies to the commit hook's Kotlin check. If the process named in an automatic `process-<pid>-...` lock has exited, the next caller logs the stale owner and reclaims the lock. Use a different naming scheme for explicit jobs.
 
