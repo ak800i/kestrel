@@ -908,9 +908,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     private fun roleModel(role: ModelRole): RoleModel = if (role == ModelRole.LIGHTWEIGHT) ports.model.model.lightweight else ports.model.model.versatile
 
-    /** The run's checklist as the audit reads it, one item a line, or null without one. */
-    fun checklistText(): String? = checklists.checklist?.items?.joinToString("\n") { "${it.id} ${it.state.wire}: ${it.text}" }
-
     /** A screenshot of the newest screen for the audit, only where Kestrel may take one without asking (spec 11.6). */
     suspend fun auditImage(): Part.Image? = looks.approvedShot(ports.model.model.lightweight)
 

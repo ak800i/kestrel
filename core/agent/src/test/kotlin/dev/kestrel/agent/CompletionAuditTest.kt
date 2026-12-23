@@ -206,6 +206,30 @@ class CompletionAuditTest {
         assertTrue(text, "typed \"Running late\"" in text)
     }
 
+    // Plan 9B, ExpenseDeleteSingle: the audit read the agent's checklist, whose own words widened the owner's ("the matching
+    // expense(s)") and which still showed open the items that the finish was closing, and it rejected a correct delete for not
+    // proving that every matching entry was gone. The audit judges the owner's words by what Kestrel recorded; the agent's
+    // plan is no evidence.
+    @Test
+    fun theAuditJudgesTheOwnersWordsAndNotTheAgentsChecklist() = runTest {
+        val plan = call(
+            "update_checklist", null, null, null,
+            "items" to listOf(mapOf("text" to "Open every matching chat", "state" to "doing"), mapOf("text" to "Verify that no matching chat is left", "state" to "todo")),
+        )
+        val close = listOf(mapOf("id" to "c1", "text" to "Open every matching chat", "state" to "done", "step" to 2), mapOf("id" to "c2", "text" to "Verify that no matching chat is left", "state" to "done", "step" to 2))
+        val harness = Harness(
+            Screens.chats(),
+            listOf(plan, tap, call("finish", null, null, null, "summary" to "Opened it.", "evidence" to listOf(mapOf("target" to mapOf("label" to "See you tomorrow!"))), "checklist" to close)),
+        )
+        harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "See you tomorrow!"))
+
+        harness.run("Open Ana's chat")
+
+        val text = text(audits(harness).single())
+        assertTrue(text, "Open Ana's chat" in text)
+        assertFalse(text, "matching" in text)
+    }
+
     // Behaviour 4: the run's answer, its say before finish, goes to the audit, which judges whether the evidence holds it.
     @Test
     fun theRunsAnswerGoesToTheAudit() = runTest {

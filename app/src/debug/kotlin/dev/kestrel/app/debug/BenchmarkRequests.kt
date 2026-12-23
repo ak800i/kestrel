@@ -387,11 +387,11 @@ internal object BenchmarkRequests {
         }
     }
 
-    // The audit's evidence; its screenshot is its size only, so a replay sends none.
+    // The audit's evidence; its screenshot is its size only, so a replay sends none. A record from before the audit left out
+    // the agent's checklist still has it, which the reader ignores.
     @Serializable
     private data class Evidence(
         val words: String,
-        val checklist: String?,
         val newest: String,
         val screens: List<Screen>,
         val data: List<String>,
@@ -405,12 +405,12 @@ internal object BenchmarkRequests {
         data class Screen(val app: String, val step: Int, val text: String)
 
         fun restore() = AuditEvidence(
-            words, checklist, newest, screens.map { ResultScreen(it.app, it.step, it.text) }, data, answer, summary, image = null, steps = steps, today = today,
+            words, newest, screens.map { ResultScreen(it.app, it.step, it.text) }, data, answer, summary, image = null, steps = steps, today = today,
         )
 
         companion object {
             fun of(e: AuditEvidence) = Evidence(
-                e.words, e.checklist, e.newest, e.screens.map { Screen(it.app, it.step, it.text) }, e.data, e.answer, e.summary, e.image?.bytes?.size, e.steps, e.today,
+                e.words, e.newest, e.screens.map { Screen(it.app, it.step, it.text) }, e.data, e.answer, e.summary, e.image?.bytes?.size, e.steps, e.today,
             )
         }
     }

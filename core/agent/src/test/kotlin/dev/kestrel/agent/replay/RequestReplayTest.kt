@@ -68,7 +68,7 @@ class RequestReplayTest {
 
     @Test
     fun anAuditIsBuiltAgainFromItsEvidence() {
-        val evidence = AuditEvidence("How many tasks are due?", null, observation.text, emptyList(), emptyList(), "3", "3")
+        val evidence = AuditEvidence("How many tasks are due?", observation.text, emptyList(), emptyList(), "3", "3")
         val stale = ChatRequest("an older audit prompt", messages, maxOutputTokens = 1)
 
         assertEquals(CompletionAudits.request(evidence), RequestReplay.rebuild(RequestRecord.Audit(9, ModelRole.LIGHTWEIGHT, "model", stale, evidence)))
@@ -90,7 +90,7 @@ class RequestReplayTest {
 
     @Test
     fun anAuditsChoiceIsItsVerdictAndAReplyWithoutOneIsUnavailable() {
-        val evidence = AuditEvidence("words", null, "screen", emptyList(), emptyList(), "3", "3")
+        val evidence = AuditEvidence("words", "screen", emptyList(), emptyList(), "3", "3")
         val record = RequestRecord.Audit(9, ModelRole.LIGHTWEIGHT, "model", CompletionAudits.request(evidence), evidence)
         val verdict = buildJsonObject {
             put("verdict", "accepted")

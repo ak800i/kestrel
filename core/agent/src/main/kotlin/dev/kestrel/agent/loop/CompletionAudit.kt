@@ -41,14 +41,15 @@ data class ResultScreen(val app: String, val step: Int, val text: String) {
 
 /**
  * The evidence of one claim of completion, every text as the run already sent it to the model (redacted and quoted):
- * the owner's [words], the run's [checklist], the [newest] observation, the [screens] of every app that the run read,
+ * the owner's [words], the [newest] observation, the [screens] of every app that the run read,
  * the [data] results of its data tools, the [answer] that the run gave with `say`, the [summary] of its `finish`, a
  * screenshot of the newest screen ([image]) only where Kestrel may take one, and the result lines of the run's [steps], as
  * the model read them, which prove an action whose result no screen shows any more, such as a delete or a photo taken.
+ * The agent's checklist is none of it: it is the agent's own reading of the owner's words, which can widen them, and the
+ * items that a `finish` closes still show open while the audit runs.
  */
 data class AuditEvidence(
     val words: String,
-    val checklist: String?,
     val newest: String,
     val screens: List<ResultScreen>,
     val data: List<String>,
@@ -59,7 +60,7 @@ data class AuditEvidence(
     val today: String? = null,
 ) {
     override fun toString(): String =
-        "AuditEvidence(words=${words.length} chars, checklist=${checklist != null}, screens=${screens.size}, data=${data.size}, " +
+        "AuditEvidence(words=${words.length} chars, screens=${screens.size}, data=${data.size}, " +
             "answer=${answer.length} chars, image=${image != null})"
 }
 
@@ -84,12 +85,13 @@ object CompletionAudits {
         something that the words ask to remove or change still shows its old state, when a part of the task was not done,
         or when a list was not read to its end for a task about every item.
         For a question, derive the answer independently from the observed screens and data, then compare the exact
-        answer to check. Never use the agent's checklist, summary, earlier verdicts or assertions as proof. Check
+        answer to check. Never use the agent's summary, earlier verdicts or assertions as proof. Check
         filters, dates, units and arithmetic, counting overlapping rows only once. ${SystemPrompt.ROW_CUES} Distinguish an item's type from
         its state (a checkbox can identify a task even when unchecked). Reject answers that lack evidence, omit or
         add items, or violate an explicit format, including extra prose. State the specific discrepancy and step.
         For actions, compare earlier source values with the final result; a later screen supersedes an older state.
-        Do not invent extra requirements: a newline need not be a blank line, an informational hint need not be a
+        Do not invent extra requirements: a task that names an item asks about that item, not about every item of that name,
+        unless its words say every or all; a newline need not be a blank line, an informational hint need not be a
         blocking permission dialog, and a device display alias alone does not prove a different storage volume.
         A result that no screen shows any more, such as a photo taken, a recording made, an item that a delete
         removed, or a value that a step typed or chose, is proved by the steps that the agent did and their results; do not
@@ -132,7 +134,6 @@ object CompletionAudits {
         val text = buildString {
             appendLine("The owner's words: ${evidence.words}")
             evidence.today?.let { appendLine("Today is $it.") }
-            evidence.checklist?.let { appendLine("The agent's checklist:\n$it") }
             appendLine("The agent's finish summary: ${evidence.summary}")
             if (evidence.steps.isNotEmpty()) appendLine("The steps that the agent did, as Kestrel recorded them:\n${evidence.steps.joinToString("\n")}")
             for (screen in evidence.screens) appendLine("Observed in ${screen.app} (step ${screen.step}):\n${screen.text}")
@@ -234,7 +235,6 @@ internal class AuditSteps(private val run: TaskRun) {
         }
         val evidence = AuditEvidence(
             words = run.task.text,
-            checklist = run.checklistText(),
             newest = run.observation.text,
             screens = screens.filterNot { it.text == run.observation.text },
             data = data.toList(),
