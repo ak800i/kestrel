@@ -7,6 +7,12 @@ import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -25,6 +31,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZonedDateTime
 
 private object TimeFormat : KSerializer<LocalTime> {
     override val descriptor = PrimitiveSerialDescriptor("time", PrimitiveKind.STRING)
@@ -82,11 +89,15 @@ internal data class PhoneAlarmRecord(
     val marker: String,
     val times: List<@Serializable(with = TimeFormat::class) LocalTime>,
     val operations: List<PhoneOperation>,
-    val started: String,
+    /** When the inventory was read: the device's instant with its zone, or null for a record of the old form ([LegacyRecord]). */
+    val started: String?,
     val decoy: String? = null,
 ) {
+    /** When the inventory was read, in the device's zone, or null when the record does not say. */
+    val start: ZonedDateTime? get() = started?.let(ZonedDateTime::parse)
+
     init {
-        LocalDateTime.parse(started)
+        started?.let(ZonedDateTime::parse)
         require(Regex("K[0-9a-f]{7}").matches(marker))
         if (decoy != null) require(decoy != marker && Regex("K[0-9a-f]{7}").matches(decoy) && inventory.none { decoy in it.label })
         require(times.isNotEmpty() && times.distinct().size == times.size)
@@ -99,9 +110,41 @@ internal data class PhoneAlarmRecord(
     override fun toString() = "PhoneAlarmRecord(cards=${inventory.size}, operations=${operations.size})"
 }
 
+/**
+ * The records that runs before the review of plan 9C wrote (eb9b9013 and earlier), read into the current form: a card may
+ * hold the obsolete `specificDate`, a boolean that was true only for a card with a ring date, which is checked by that
+ * rule and dropped; and `started` is a local time without its zone, which becomes unknown, so that [PhoneAlarms.compare]
+ * excuses no ring for it. Every other field is decoded and checked as usual.
+ */
+private object LegacyRecord {
+    fun upgrade(element: JsonElement): JsonElement {
+        val record = element as? JsonObject ?: return element
+        val upgraded = record.toMutableMap()
+        (record["inventory"] as? JsonArray)?.let { cards -> upgraded["inventory"] = JsonArray(cards.map(::card)) }
+        (record["operations"] as? JsonArray)?.let { operations ->
+            upgraded["operations"] = JsonArray(
+                operations.map { operation ->
+                    (operation as? JsonObject)?.let { fields -> JsonObject(fields.mapValues { (key, value) -> if (key == "alarm" || key == "destination") card(value) else value }) } ?: operation
+                },
+            )
+        }
+        val started = (record["started"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (started != null && runCatching { LocalDateTime.parse(started) }.isSuccess) upgraded["started"] = JsonNull
+        return JsonObject(upgraded)
+    }
+
+    private fun card(element: JsonElement): JsonElement {
+        val card = element as? JsonObject ?: return element
+        val flag = card["specificDate"] ?: return element
+        val dated = (flag as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+        require(dated != null && (!dated || card["rings"].let { it != null && it !is JsonNull })) { "Invalid obsolete field." }
+        return JsonObject(card - "specificDate")
+    }
+}
+
 internal class PhoneAlarmStore(root: Path, private val run: String) {
     init {
-        require(Regex("[A-Za-z0-9_-]{1,80}").matches(run))
+        require(RUN.matches(run))
     }
 
     private val folder = root.resolve("eval/local/recovery")
@@ -172,16 +215,16 @@ internal class PhoneAlarmStore(root: Path, private val run: String) {
         check(Files.isRegularFile(file, NOFOLLOW_LINKS)) { "Missing alarm recovery record." }
         privateAccess(file)
         return try {
-            Json.decodeFromString<PhoneAlarmRecord>(Files.readString(file)).also { check(it.run == run) }
+            Json.decodeFromJsonElement(PhoneAlarmRecord.serializer(), LegacyRecord.upgrade(Json.parseToJsonElement(Files.readString(file)))).also { check(it.run == run) }
         } catch (_: Exception) {
             // Serialization exceptions include parts of the input, even in the cause.
             error("Corrupt alarm recovery record.")
         }
     }
 
-    fun finish(after: List<PhoneAlarm>, now: LocalDateTime) {
+    fun finish(after: List<PhoneAlarm>, now: ZonedDateTime) {
         val record = read()
-        check(PhoneAlarms.compare(record.inventory, after, LocalDateTime.parse(record.started), now) != null) {
+        check(PhoneAlarms.compare(record.inventory, after, record.start, now) != null) {
             "The alarm inventory changed. Recovery record retained."
         }
         val copies = pending()
@@ -211,8 +254,11 @@ internal class PhoneAlarmStore(root: Path, private val run: String) {
         }
     }
 
-    private companion object {
-        const val LOCK = "create.lock"
-        val OUTSTANDING = Regex(""".+\.(json|pending)""")
+    internal companion object {
+        /** The form of a run's id, which names its recovery record and its clock grants. */
+        val RUN = Regex("[A-Za-z0-9_-]{1,80}")
+
+        private const val LOCK = "create.lock"
+        private val OUTSTANDING = Regex(""".+\.(json|pending)""")
     }
 }

@@ -5,6 +5,7 @@ import dev.kestrel.eval.command.ClockAlarmsCommand
 import dev.kestrel.eval.command.Command
 import dev.kestrel.eval.command.Environment
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.Processes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -72,7 +73,7 @@ class PhoneAlarmRunTest {
                 assertEquals(op.destination!!.rings.toString(), extras["date"])
                 assertTrue(op.alarm.time >= now.toLocalTime().plusHours(3))
             }
-            "clockPolicy=installed active=${if (extras["action"] == "revoke") "none" else scope.runId} operations=none"
+            if (extras["action"] == "revoke") FakeAdb.clockState(null, scope.runId) else FakeAdb.clockState(scope.runId)
         }
         fixture.adb.on("^input keyevent KEYCODE_HOME$") { "" }
         try {

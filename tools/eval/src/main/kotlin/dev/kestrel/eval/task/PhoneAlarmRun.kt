@@ -1,6 +1,5 @@
 package dev.kestrel.eval.task
 
-import java.time.LocalDateTime
 import java.time.ZonedDateTime
 
 internal interface PhoneAlarmUi {
@@ -127,14 +126,14 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
             check(operation.alarm !in remaining && remaining == found - operation.alarm) { "Alarm deletion not verified." }
             record = record.transition(operation.alarm, AlarmState.DELETED)
         }
-        store.finish(current, clock.now().toLocalDateTime())
+        store.finish(current, clock.now())
     }
 
     private fun inventory() = checkNotNull(clock.read()) { "Incomplete alarm list." }
 
     private fun owned(record: PhoneAlarmRecord, current: List<PhoneAlarm>): Map<PhoneAlarm, PhoneAlarm> {
         val (test, other) = current.partition { record.ownsLabel(it.label) }
-        check(PhoneAlarms.compare(record.inventory, other, LocalDateTime.parse(record.started), clock.now().toLocalDateTime()) != null) {
+        check(PhoneAlarms.compare(record.inventory, other, record.start, clock.now()) != null) {
             "Alarm inventory mismatch. No automatic removal."
         }
         val verified = mutableMapOf<PhoneAlarm, PhoneAlarm>()

@@ -20,7 +20,7 @@ class PhoneAlarmRecordTest {
     private val run = "unit-${UUID.randomUUID()}"
     private val path = root.resolve("eval/local/recovery/$run.json")
     private val owner = PhoneAlarm(LocalTime.of(14, 17), "synthetic-private", rings = LocalDate.of(2031, 2, 3), on = true)
-    private val now = LocalDate.of(2031, 2, 3).atStartOfDay()
+    private val now = LocalDate.of(2031, 2, 3).atStartOfDay(BELGRADE)
     private val record = PhoneAlarmRecord(run, listOf(owner), "K123abcd", listOf(LocalTime.NOON), emptyList(), now.toString())
     private val store = PhoneAlarmStore(root, run)
 
@@ -119,6 +119,28 @@ class PhoneAlarmRecordTest {
             assertTrue(Files.notExists(path.resolveSibling("$next.json")))
         } finally {
             Files.move(pending, path)
+        }
+    }
+
+    // Review of plan 9C: a record written before eb9b9013 holds each one-time card's obsolete specificDate. Its record and
+    // a pending copy of it are read without it, and the recovery finishes them; every other check still holds.
+    @Test fun aRecordOfTheOldSchemaIsReadWithoutItsObsoleteField() = withRecord {
+        val old = """{"run":"$run","inventory":[{"time":"14:17","label":"synthetic-private","rings":"2031-02-03","specificDate":true,"on":true}],""" +
+            """"marker":"K123abcd","times":["12:00"],"operations":[],"started":"2031-02-03T00:00"}"""
+        // The obsolete field keeps its old rule: a boolean, true only for a card with a ring date.
+        for (invalid in listOf(old.replace("\"specificDate\":true", "\"specificDate\":\"yes\""), old.replace("\"rings\":\"2031-02-03\"", "\"days\":[\"MONDAY\"]"))) {
+            Files.writeString(path, invalid)
+            assertThrows(IllegalStateException::class.java) { store.read() }
+        }
+        Files.writeString(path, old)
+        val pending = path.resolveSibling("$run-1.pending")
+        Files.createLink(pending, path)
+        try {
+            assertEquals(record.inventory, store.read().inventory)
+            PhoneAlarmStore(root, run).finish(record.inventory, now)
+            assertTrue(Files.notExists(path) && Files.notExists(pending))
+        } finally {
+            Files.deleteIfExists(pending)
         }
     }
 

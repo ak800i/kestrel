@@ -10,7 +10,7 @@ import dev.kestrel.eval.task.PhoneAlarmUi
 import dev.kestrel.eval.task.PhoneAlarms
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
-import java.time.LocalDateTime
+import java.time.ZonedDateTime
 
 internal fun requireNoOwnerFolder(answer: HookAnswer) {
     when (answer["ownerFolder"]) {
@@ -39,8 +39,8 @@ internal class OwnerPhoneGuard(private val device: Device, private val hooks: Ho
         fun compareAlarms(
             before: List<PhoneAlarm>,
             after: List<PhoneAlarm>,
-            start: LocalDateTime,
-            end: LocalDateTime,
+            start: ZonedDateTime?,
+            end: ZonedDateTime,
             console: Console,
         ) {
             fun hash(cards: List<PhoneAlarm>): String {
@@ -57,13 +57,13 @@ internal class OwnerPhoneGuard(private val device: Device, private val hooks: Ho
 
     fun watchAlarms(clock: PhoneAlarmUi, console: Console) {
         requireUnlocked(device)
-        val start = clock.now().toLocalDateTime()
+        val start = clock.now()
         val before = clock.read() ?: throw Refusal("Initial alarm inventory incomplete.")
         device.idempotent("input keyevent KEYCODE_HOME")
         verifyAlarms = {
             val after = clock.read() ?: throw AccountsChanged("Final alarm inventory incomplete.")
             device.idempotent("input keyevent KEYCODE_HOME")
-            compareAlarms(before, after, start, clock.now().toLocalDateTime(), console)
+            compareAlarms(before, after, start, clock.now(), console)
         }
     }
 

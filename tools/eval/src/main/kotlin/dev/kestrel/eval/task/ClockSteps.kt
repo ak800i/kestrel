@@ -30,9 +30,6 @@ object ClockApp {
     /** The key of [RunScope.notes] that holds the clock's package. */
     const val NOTE = "clock"
 
-    /** The label of the clocks' control that deletes a running timer. */
-    const val DELETE = "Delete"
-
     /** The clock app's package, from `cmd package resolve-activity`, or null when no app sets alarms. */
     fun find(scope: RunScope): String? =
         scope.device.read("cmd package resolve-activity --brief -a android.intent.action.SET_ALARM").map { it.trim() }.lastOrNull { it.contains('/') }?.substringBefore('/')
@@ -45,21 +42,6 @@ object ClockApp {
     } catch (e: DateTimeException) {
         ZoneOffset.UTC
     }
-
-    /**
-     * Samsung Clock's control that deletes its running timer, as One UI 5.1 shows it on the A71 (counted there on
-     * 2026-11-24): "Delete", a clickable container around a clickable Button of the same label, so the first of the two
-     * clickable elements, the container, which screen-tap reaches first; then older candidates. The timer's restore taps
-     * it only on the A71 and only in Samsung Clock; kestrel-api37's Google Clock is cleared instead ([ClockClear]).
-     */
-    val SAMSUNG_TIMER = listOf(TapCandidate(label = DELETE, state = "clickable", first = true), TapCandidate(label = "Cancel"), TapCandidate(label = DELETE))
-
-    /**
-     * What Samsung Clock's timers page shows while a timer runs, which the restore needs before it taps: the running
-     * timer's Pause, one Button (beside it, Delete).
-     */
-    fun timerRunningShown(scope: RunScope): Boolean =
-        scope.hooks.screenHas(packageName = SAMSUNG, label = "Pause", className = "Button").let { it["app"] == SAMSUNG && it.int("count") == 1 }
 
     /**
      * The clock's running timers: its alarms on the elapsed clock (types 2 and 3), which both Google Clock and Samsung
@@ -257,21 +239,22 @@ data object AlarmIntent : Setup {
  * data ([ClockClear]) and checks that no timer is left. The clock's own taps could not be used there: a cleared Google
  * Clock, as alarm's restore leaves it, covers its timer's Delete with a tip about its privacy policy.
  *
- * On the A71 the clock must be Samsung Clock, the only clock whose timer taps were counted there, else the task is
+ * On the A71 the clock must be Samsung Clock, the only clock whose timers were counted there, else the task is
  * untestable. A timer of the owner's, running, paused or ringing (an alarm of the clock on the elapsed clock, or an
- * ongoing notification of the clock), makes the task untestable before any change: the clock's timers page would show
- * it beside the run's, and a tap could reach it. Else the clock's alarms are recorded now. The run's timer is the one new
- * timer whose end is five minutes after the recorded send ([SENT]: Kestrel's policy records its send, the rehearsal's
- * [TimerIntent] its own); after the run it is deleted with Samsung Clock's own taps on its timers page, only while it is
- * the clock's only timer, checked again right before the tap, and checked gone afterwards. A new timer that the run cannot
- * prove its own, such as one that the owner started during the run, is left, and the restore says so.
+ * ongoing notification of the clock), makes the task untestable before any change: the run's timer could not be told
+ * from it. Else the clock's alarms are recorded now. **On the A71 the restore deletes no timer** (the review of plan 9C):
+ * no timer carries a proof that it is the run's. A matching end does not prove it, because Kestrel's send may fail while
+ * the owner starts a timer of the same length; the timer that Kestrel sends carries nothing of the run's (the model chooses
+ * its label, and no screen of Samsung Clock was verified to show one); and the timers page can change between any check
+ * and the press of its generic Delete. So a new timer after the run is left running, and the restore fails with what to
+ * do by hand: a test timer that rings once is preferable to deleting a timer of the owner's.
  */
 data object TimerCleanup : Setup {
     private const val BEFORE = "timer-before"
     private const val BY_HAND = "Clock > Timer: delete the 5-minute timer."
 
-    /** How long the restore waits for the timers page to show the control that deletes the timer. */
-    private const val PAGE_SECONDS = 10
+    /** What to do on the A71 when a new timer runs after the run: the run's own may be among them, and any other is the owner's. */
+    private const val A71_BY_HAND = "Clock > Timer: delete the run's 5-minute timer by hand if it still runs, or let it ring once; leave every other timer."
 
     override fun apply(scope: RunScope): SetupResult {
         val clock = ClockApp.find(scope) ?: return SetupResult.Untestable("no app sets timers")
@@ -283,41 +266,16 @@ data object TimerCleanup : Setup {
             scope.restores.push("the test timer", BY_HAND) { ClockClear.run(scope) }
             return SetupResult.Ready
         }
-        if (clock != ClockApp.SAMSUNG) return SetupResult.Untestable("its clock app is not Samsung Clock, the only one whose timer taps were counted on the A71")
+        if (clock != ClockApp.SAMSUNG) return SetupResult.Untestable("its clock app is not Samsung Clock, the only one whose timers were counted on the A71")
         if (ClockApp.timers(dump, clock).isNotEmpty() || Dumps.ongoingNotification(scope.device.read("dumpsys notification"), clock)) {
             return SetupResult.Untestable("the clock app has a timer of the owner's, or shows one, which the run's own would not be told from")
         }
         record(scope, clock, dump)
-        scope.restores.push("the test timer", BY_HAND) {
+        scope.restores.push("the test timer", A71_BY_HAND) {
             EvaluationClockRun.requireRevoked(scope)
-            val before = ClockApp.alarms(scope) ?: error("dumpsys alarm gives no clocks.")
-            val new = ClockApp.timers(before, clock).filter { it.whenElapsed !in started(scope) }
-            if (new.isEmpty()) return@push
-            // The run's timer is the one whose end the recorded send gives; an owner's timer started meanwhile is never it.
-            val ours = checkNotNull(new.singleOrNull { sent(scope)?.contains(it.whenElapsed) == true }) {
-                "A new timer of the clock is not provably the run's, so the script deleted none. $BY_HAND"
-            }
-            val running = ClockApp.timers(before, clock)
-            check(running == listOf(ours)) {
-                "The clock runs ${(running + new).distinct().size} timers, so the script deleted none of them. $BY_HAND"
-            }
-            val taps = listOf(ClockApp.SAMSUNG_TIMER)
-            scope.device.idempotent("am start -W -a android.intent.action.SHOW_TIMERS -p $clock")
-            try {
-                for (second in 1..PAGE_SECONDS) {
-                    scope.clock.sleep(1.seconds)
-                    ImmersiveTip.dismiss(scope)
-                    if (taps.first().any { shown(scope, clock, it) } && ClockApp.timerRunningShown(scope)) break
-                }
-                // Right before the tap, the run's timer must still be the clock's only one, so its page shows only its controls.
-                val now = ClockApp.timers(checkNotNull(ClockApp.alarms(scope)) { "dumpsys alarm gives no clocks." }, clock)
-                check(now == listOf(ours)) { "The clock's timers changed before the delete, so the script deleted none of them. $BY_HAND" }
-                if (ClockApp.timerRunningShown(scope)) AppTaps(scope, clock).run(taps)
-            } finally {
-                scope.device.idempotent("input keyevent KEYCODE_HOME")
-            }
             val after = ClockApp.timers(checkNotNull(ClockApp.alarms(scope)) { "dumpsys alarm gives no clocks." }, clock)
-            check(ours !in after) { "The test timer still runs in $clock. $BY_HAND" }
+            val new = after.count { it.whenElapsed !in started(scope) }
+            check(new == 0) { "New timers in the clock: $new. On the A71 the script deletes none, because no timer proves that it is the run's." }
         }
         if (scope.policyActive) {
             EvaluationClockRun.armRestore(scope)
@@ -330,29 +288,8 @@ data object TimerCleanup : Setup {
         return SetupResult.Ready
     }
 
-    /** The key of [RunScope.notes] that says that the run's timer is granted, so that its send is read back. */
+    /** The key of [RunScope.notes] that says that the run's timer is granted, so that the revocation's evidence of its send is read. */
     const val GRANT = "timer-grant"
-
-    /** The key of [RunScope.notes] that holds when the run's timer was sent: `<from>-<to>`, ms of the elapsed clock. */
-    const val SENT = "timer-sent"
-
-    /** The form of [SENT]'s value. */
-    val WINDOW = Regex("""(\d{1,15})-(\d{1,15})""")
-
-    // How long the run's timer runs, and how long the clock may take between the send and the start of the timer.
-    private const val LENGTH_MS = 300_000L
-    private const val START_MS = 10_000L
-
-    /** The ends that the run's timer may have: its length after the recorded send, or null without a send. */
-    private fun sent(scope: RunScope): LongRange? {
-        val (from, to) = WINDOW.matchEntire(scope.notes[SENT] ?: return null)?.destructured ?: return null
-        return (from.toLong() + LENGTH_MS)..(to.toLong() + LENGTH_MS + START_MS)
-    }
-
-    /** Records when a timer was sent: [from] and [to] on the elapsed clock, around the send. */
-    fun recordSent(scope: RunScope, from: Long, to: Long) {
-        scope.notes[SENT] = "$from-$to"
-    }
 
     private fun started(scope: RunScope): Set<Long> = scope.notes[BEFORE].orEmpty().split(',').mapNotNull { it.toLongOrNull() }.toSet()
 
@@ -360,11 +297,6 @@ data object TimerCleanup : Setup {
     private fun record(scope: RunScope, clock: String, dump: AlarmDump) {
         scope.notes[ClockApp.NOTE] = clock
         scope.notes[BEFORE] = dump.of(clock).joinToString(",") { "${it.whenElapsed}" }
-    }
-
-    private fun shown(scope: RunScope, clock: String, candidate: TapCandidate): Boolean {
-        val answer = scope.hooks.screenHas(packageName = clock, label = candidate.label, contains = candidate.contains)
-        return answer["app"] == clock && answer.int("count") >= 1
     }
 
     /** The clock's alarms due within 6 minutes that were not there before the run. */
@@ -394,18 +326,17 @@ data object TimerRunning : Check {
     }
 }
 
-/** A rehearsal's 5-minute timer, started through Android's timer intent without the clock's screen; [TimerCleanup]'s restore deletes it. */
+/**
+ * A rehearsal's 5-minute timer, started through Android's timer intent without the clock's screen; [TimerCleanup]'s restore
+ * clears it on kestrel-api37 and leaves it on the A71, as it leaves Kestrel's.
+ */
 data object TimerIntent : Setup {
     override fun apply(scope: RunScope): SetupResult {
         val clock = scope.notes[ClockApp.NOTE] ?: throw SetupFailed("The clock app is not known: TimerCleanup did not run first.")
-        val from = ClockApp.alarms(scope)?.nowElapsed
         scope.restores.change("the test timer started", "Clock > Timer: delete the 5-minute timer.") {
             // A lost answer is read back by the task's check.
             scope.device.once("am start -W -a android.intent.action.SET_TIMER --ei android.intent.extra.alarm.LENGTH 300 --ez android.intent.extra.alarm.SKIP_UI true -p $clock")
         }
-        // The send's window on the elapsed clock, which proves to the restore which timer is the rehearsal's.
-        val to = ClockApp.alarms(scope)?.nowElapsed
-        if (from != null && to != null) TimerCleanup.recordSent(scope, from, to)
         scope.clock.sleep(3.seconds)
         return SetupResult.Ready
     }
@@ -629,9 +560,10 @@ data class ClockAlarmsAt(val times: List<LocalTime>, val tomorrow: List<LocalTim
         val clock = scope.phoneClock ?: return "unread"
         val record = checkNotNull(scope.recovery).read()
         val after = clock.read() ?: return "unread"
-        val now = clock.now().toLocalDateTime()
+        val zoned = clock.now()
+        val now = zoned.toLocalDateTime()
         val (marked, other) = after.partition { record.ownsLabel(it.label) }
-        if (PhoneAlarms.compare(record.inventory, other, java.time.LocalDateTime.parse(record.started), now) == null) return "owner"
+        if (PhoneAlarms.compare(record.inventory, other, record.start, zoned) == null) return "owner"
         if (record.times.size != times.size || !record.times.containsAll(tomorrow)) return "reserved"
         if (marked.any { it.label != record.marker || !it.on }) return "marked"
         if (marked.map { it.time }.sorted() != record.times.sorted()) return "times"

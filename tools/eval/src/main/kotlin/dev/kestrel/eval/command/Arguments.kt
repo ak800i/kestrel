@@ -5,6 +5,7 @@ import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.SeriesName
 import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.EvaluationSession
+import dev.kestrel.eval.task.PhoneAlarmStore
 import java.time.Instant
 import java.time.LocalTime
 import java.time.format.DateTimeParseException
@@ -250,7 +251,7 @@ object Arguments {
     }
 
     private fun alarmAction(action: String?, options: Map<String, String>): AlarmAction {
-        val run = options["--run"]?.takeIf { Regex("[A-Za-z0-9_-]{1,80}").matches(it) }
+        val run = options["--run"]?.takeIf { PhoneAlarmStore.RUN.matches(it) }
         return when {
             action == "count" && options.size == 1 -> AlarmAction.Count
             action == "recover" && run != null && options.size == 2 -> AlarmAction.Recover(run)

@@ -49,9 +49,9 @@ class PhoneAlarmsTest {
     }
 
     @Test fun ownerComparisonIgnoresOrderButNotMultiplicityOrLeftovers() {
-        assertEquals(0, PhoneAlarms.compare(inventory, inventory.reversed(), local, local))
-        assertEquals(null, PhoneAlarms.compare(inventory, inventory + first, local, local))
-        assertEquals(null, PhoneAlarms.compare(inventory, listOf(first, first), local, local))
+        assertEquals(0, PhoneAlarms.compare(inventory, inventory.reversed(), now, now))
+        assertEquals(null, PhoneAlarms.compare(inventory, inventory + first, now, now))
+        assertEquals(null, PhoneAlarms.compare(inventory, listOf(first, first), now, now))
     }
 
     @Test fun comparisonIncludesEveryField() {
@@ -60,14 +60,51 @@ class PhoneAlarmsTest {
             first.copy(rings = today.plusDays(1)),
             first.copy(days = setOf(DayOfWeek.FRIDAY), rings = null),
         )
-        for (changed in changes) assertEquals(null, PhoneAlarms.compare(inventory, listOf(changed, second), local, local))
+        for (changed in changes) assertEquals(null, PhoneAlarms.compare(inventory, listOf(changed, second), now, now))
     }
 
     @Test fun onlyAOneTimeAlarmThatRangBetweenReadsMayTurnOff() {
         val after = listOf(first.copy(on = false), second)
-        assertEquals(1, PhoneAlarms.compare(inventory, after, local, local.plusHours(1)))
-        assertEquals(null, PhoneAlarms.compare(inventory, after, local.plusHours(2), local.plusHours(3)))
-        assertEquals(null, PhoneAlarms.compare(listOf(second.copy(on = true)), listOf(second), local, local.plusDays(7)))
+        assertEquals(1, PhoneAlarms.compare(inventory, after, now, now.plusHours(1)))
+        assertEquals(null, PhoneAlarms.compare(inventory, after, now.plusHours(2), now.plusHours(3)))
+        assertEquals(null, PhoneAlarms.compare(listOf(second.copy(on = true)), listOf(second), now, now.plusDays(7)))
+    }
+
+    // Review of plan 9C: the window between the two reads is two instants with their zone. Belgrade's autumn change of 2031
+    // repeats 02:00 to 03:00, so a later read can show an earlier local time and an unchanged list still matches.
+    @Test fun anUnchangedListMatchesAcrossTheAutumnChange() {
+        val first = LocalDate.of(2031, 10, 26).atTime(2, 50).atZone(BELGRADE).withEarlierOffsetAtOverlap()
+        val second = first.plusMinutes(20)
+        assertEquals(LocalTime.of(2, 10), second.toLocalTime())
+        assertEquals(0, PhoneAlarms.compare(inventory, inventory, first, second))
+    }
+
+    // A ring is excused only when its one instant, or each instant of a repeated local time, fell between the reads in the
+    // zone of both reads: never a local time that the spring change skips, and never across a change of the zone.
+    @Test fun anOwnersAlarmIsExcusedAsRungOnlyWhenItsInstantFellBetweenTheReads() {
+        val spring = LocalDate.of(2031, 3, 30)
+        val skipped = PhoneAlarm(LocalTime.of(2, 30), "synthetic", rings = spring, on = true)
+        val start = spring.atTime(1, 50).atZone(BELGRADE)
+        assertEquals(null, PhoneAlarms.compare(listOf(skipped), listOf(skipped.copy(on = false)), start, start.plusMinutes(20)))
+
+        val autumn = LocalDate.of(2031, 10, 26)
+        val repeated = PhoneAlarm(LocalTime.of(2, 30), "synthetic", rings = autumn, on = true)
+        val before = autumn.atTime(1, 50).atZone(BELGRADE)
+        assertEquals(1, PhoneAlarms.compare(listOf(repeated), listOf(repeated.copy(on = false)), before, before.plusHours(2)))
+
+        val london = today.atTime(10, 0).atZone(java.time.ZoneId.of("Europe/London"))
+        val moved = london.plusMinutes(5).withZoneSameInstant(BELGRADE)
+        val ringing = PhoneAlarm(LocalTime.of(10, 30), "synthetic", rings = today, on = true)
+        assertEquals(null, PhoneAlarms.compare(listOf(ringing), listOf(ringing.copy(on = false)), london, moved))
+        // Back across a change of the zone, a local time that both zones' clocks passed is still no proof that it rang.
+        val belgrade = today.atTime(11, 0).atZone(BELGRADE)
+        val back = belgrade.plusMinutes(5).withZoneSameInstant(java.time.ZoneId.of("Europe/London"))
+        val passed = PhoneAlarm(LocalTime.of(10, 3), "synthetic", rings = today, on = true)
+        assertEquals(null, PhoneAlarms.compare(listOf(passed), listOf(passed.copy(on = false)), belgrade, back))
+
+        // A record of the old form does not know its start: an unchanged list still matches, and no ring is excused.
+        assertEquals(0, PhoneAlarms.compare(inventory, inventory, null, now))
+        assertEquals(null, PhoneAlarms.compare(inventory, listOf(first.copy(on = false), second), null, now.plusHours(1)))
     }
 
     @Test fun ambiguousOrInterruptedWindowsDoNotProveAnInventory() {

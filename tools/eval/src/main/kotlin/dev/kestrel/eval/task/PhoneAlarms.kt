@@ -65,16 +65,27 @@ internal object PhoneAlarms {
             .filter { it !in occupied && it !in fixed && runCatching { firstRing(it, now) }.isSuccess }.take(count - fixed.size).toList()
         val times = fixed + free
         check(times.size == count)
-        return PhoneAlarmRecord(run, inventory, prefix, times, emptyList(), now.toLocalDateTime().toString())
+        return PhoneAlarmRecord(run, inventory, prefix, times, emptyList(), now.toString())
     }
 
-    fun compare(before: List<PhoneAlarm>, after: List<PhoneAlarm>, start: LocalDateTime, end: LocalDateTime): Int? {
-        if (before.size != after.size || end < start) return null
+    /**
+     * Whether [after] is the owner's inventory [before], read at [start] and [end] (decision 8): the same cards as a
+     * multiset, except one-time alarms that were on, rang between the two reads and turned themselves off; their number,
+     * or null. A ring is excused only between two instants of one zone: [start] must be known and in [end]'s zone, and
+     * each instant that the alarm's local time has in that zone must fall between them, so a local time that the zone's
+     * change skips, a change of the zone and a clock set back excuse nothing.
+     */
+    fun compare(before: List<PhoneAlarm>, after: List<PhoneAlarm>, start: ZonedDateTime?, end: ZonedDateTime): Int? {
+        if (before.size != after.size) return null
         val remaining = after.toMutableList()
         val missing = before.filterNot(remaining::remove)
+        if (missing.isEmpty()) return 0
+        if (start == null || start.zone != end.zone) return null
         for (alarm in missing) {
             val ring = alarm.rings?.atTime(alarm.time) ?: return null
-            if (!alarm.on || ring <= start || ring > end || !remaining.remove(alarm.copy(on = false))) return null
+            val instants = end.zone.rules.getValidOffsets(ring).map { ring.toInstant(it) }
+            val between = instants.isNotEmpty() && instants.all { it > start.toInstant() && it <= end.toInstant() }
+            if (!alarm.on || !between || !remaining.remove(alarm.copy(on = false))) return null
         }
         return missing.size
     }

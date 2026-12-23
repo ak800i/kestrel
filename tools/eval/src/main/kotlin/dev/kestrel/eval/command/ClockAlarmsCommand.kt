@@ -22,7 +22,6 @@ import dev.kestrel.eval.task.PhoneAlarms
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.time.Duration.Companion.milliseconds
@@ -37,21 +36,23 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
     fun execute(): Int = session.guarded {
         if (device.kind != DeviceKind.A71) throw Refusal("Clock inventory requires the A71.")
         OwnerPhoneGuard.requireUnlocked(device)
-        var start: LocalDateTime? = null
+        var start: ZonedDateTime? = null
         val before = when (action) {
-            AlarmAction.Count -> clock.read()
+            AlarmAction.Count -> {
+                start = clock.now()
+                clock.read()
+            }
             is AlarmAction.Recover -> {
                 val store = PhoneAlarmStore(environment.root, action.run)
                 val record = store.read()
-                EvaluationClockRun.revokeEverywhere(session.hooks, action.run)
-                start = LocalDateTime.parse(record.started)
-                PhoneAlarmRun(store, clock).recover()
+                start = record.start
+                EvaluationClockRun.recoverEverywhere(session.hooks, action.run) { PhoneAlarmRun(store, clock).recover() }
                 record.inventory
             }
             is AlarmAction.Probe -> {
                 val inventory = clock.read()
                 val now = clock.now()
-                start = now.toLocalDateTime()
+                start = now
                 val record = PhoneAlarms.reserve(action.run, inventory, 1, now, listOf(action.time))
                 val store = PhoneAlarmStore(environment.root, action.run)
                 val run = PhoneAlarmRun(store, clock)
@@ -112,8 +113,8 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
             }
         }
         val after = clock.read()
-        val end = clock.now().toLocalDateTime()
-        OwnerPhoneGuard.compareAlarms(before, after, start ?: end, end, session.console)
+        val end = clock.now()
+        OwnerPhoneGuard.compareAlarms(before, after, start, end, session.console)
         0
     }
 }

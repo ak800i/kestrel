@@ -1,6 +1,7 @@
 package dev.kestrel.eval.run
 
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.task.FakeRun
 import org.junit.Assert.assertEquals
@@ -13,6 +14,7 @@ class EvaluationClockRunTest {
     private val scope = phone.sessionScope()
     private var installed = true
     private var active: String? = null
+    private var ended: String? = null
     private val calls = mutableListOf<String>()
 
     init {
@@ -21,8 +23,8 @@ class EvaluationClockRunTest {
             val action = extras.getValue("action")
             calls += action
             if (action == "start") active = extras["run"]
-            if (action == "revoke") active = null
-            "clockPolicy=${if (installed) "installed" else "missing"} active=${active ?: "none"} operations=none"
+            if (action == "revoke") ended = active.also { active = null }
+            if (installed) FakeAdb.clockState(active, ended) else "clockPolicy=missing"
         }
     }
 
@@ -59,8 +61,8 @@ class EvaluationClockRunTest {
             val action = extras.getValue("action")
             calls += action
             if (action == "start") active = extras["run"]
-            if (action == "revoke" && revokes) active = null
-            0 to "clockPolicy=installed active=${active ?: "none"} operations=none"
+            if (action == "revoke" && revokes) ended = active.also { active = null }
+            0 to FakeAdb.clockState(active, ended)
         }
         EvaluationClockRun.start(scope)
         revokes = false
@@ -83,12 +85,12 @@ class EvaluationClockRunTest {
             when {
                 extras["do"] == "list" -> 0 to "sessions=3 ids=s1,s2,s3"
                 extras["session"] == "s1" -> 1 to "error: No owner-phone evaluation clock policy."
-                extras["session"] == "s2" -> 0 to "clockPolicy=installed active=other operations=none"
+                extras["session"] == "s2" -> 0 to FakeAdb.clockState("other")
                 extras["action"] == "revoke" -> {
                     revoked += extras.getValue("session")
-                    0 to "clockPolicy=installed active=${if (revokes) "none" else "r1"} operations=none"
+                    0 to if (revokes) FakeAdb.clockState(null, "r1", "r1:launched") else FakeAdb.clockState("r1", operations = "r1:launched")
                 }
-                else -> 0 to "clockPolicy=installed active=r1 operations=r1:launched"
+                else -> 0 to FakeAdb.clockState("r1", operations = "r1:launched")
             }
         }
         EvaluationClockRun.revokeEverywhere(scope.hooks, "r1")
@@ -99,6 +101,56 @@ class EvaluationClockRunTest {
             if (extras["do"] == "list") 0 to "sessions=1 ids=s1" else 1 to "error: Clock-policy change refused."
         }
         assertThrows(Refusal::class.java) { EvaluationClockRun.revokeEverywhere(scope.hooks, "r1") }
+    }
+
+    // Review of plan 9C (A4): the standalone recovery revokes only on a complete answer for each distinct session: a policy
+    // without its active run, an empty one, a repeated or empty session id, or a count that the ids do not give, stops it.
+    @Test fun standaloneRecoveryRefusesAnIncompleteOrRepeatedAnswer() {
+        val answers = listOf(
+            "sessions=1 ids=s1" to "clockPolicy=installed operations=none",
+            "sessions=1 ids=s1" to FakeAdb.clockState(""),
+            "sessions=1 ids=s1" to FakeAdb.clockState("r1,r2"),
+            "sessions=1 ids=s1" to FakeAdb.clockState("other", ended = "r/1"),
+            "sessions=2 ids=s1,s1" to FakeAdb.clockState(null),
+            "sessions=2 ids=s1," to FakeAdb.clockState(null),
+        )
+        for ((list, state) in answers) {
+            phone.adb.hookWith("CUSTOMIZATION_EVAL") { extras -> 0 to if (extras["do"] == "list") list else state }
+            assertThrows("$list $state", Refusal::class.java) { EvaluationClockRun.revokeEverywhere(scope.hooks, "r1") }
+        }
+    }
+
+    // The recovery record stays when one answer is cut short or when one session's revocation fails after another's held.
+    @Test fun theStandaloneRecoveryKeepsTheRecordUnlessEveryRevocationIsConfirmed() {
+        val root = dev.kestrel.eval.task.RecoveryRoot.fresh()
+        val now = java.time.LocalDateTime.of(2031, 2, 3, 9, 0).atZone(dev.kestrel.eval.task.BELGRADE)
+        val store = dev.kestrel.eval.task.PhoneAlarmStore(root, "r1")
+        val record = dev.kestrel.eval.task.PhoneAlarms.reserve("r1", emptyList(), 1, now)
+        val path = root.resolve("eval/local/recovery/r1.json")
+        val revoked = mutableListOf<String>()
+        val truncated: (Map<String, String>) -> Pair<Int, String> = { extras ->
+            0 to if (extras["do"] == "list") "sessions=1 ids=s1" else "clockPolicy=installed"
+        }
+        val partial: (Map<String, String>) -> Pair<Int, String> = { extras ->
+            when {
+                extras["do"] == "list" -> 0 to "sessions=2 ids=s1,s2"
+                extras["action"] == "revoke" && extras["session"] == "s2" -> 1 to "error: Clock-policy change refused."
+                extras["action"] == "revoke" -> 0 to FakeAdb.clockState(null, "r1").also { revoked += extras.getValue("session") }
+                else -> 0 to FakeAdb.clockState("r1")
+            }
+        }
+        try {
+            store.create(record)
+            for (answer in listOf(truncated, partial)) {
+                phone.adb.hookWith("CUSTOMIZATION_EVAL", answer)
+                var recovered = false
+                assertThrows(Refusal::class.java) { EvaluationClockRun.recoverEverywhere(scope.hooks, "r1") { recovered = true } }
+                assertTrue(!recovered && java.nio.file.Files.exists(path))
+            }
+            assertEquals(listOf("s1"), revoked)
+        } finally {
+            java.nio.file.Files.deleteIfExists(path)
+        }
     }
 
     @Test fun eachRecordedOperationTakesTheStateOfItsOwnGrant() {
@@ -129,6 +181,12 @@ class EvaluationClockRunTest {
                 listOf("launched", "done", "saved", "saved").map { "clock-operation=$it controls=none" },
                 phone.console.lines.filter { it.startsWith("clock-operation=") },
             )
+            // Review of plan 9C (A3): the revocation's answer is the run's final evidence, which the record and the console take.
+            phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(null, scope.runId, "g0:done,g1:done", timer = "pending") }
+            scope.notes[dev.kestrel.eval.task.TimerCleanup.GRANT] = scope.runId
+            EvaluationClockRun.requireRevoked(scope)
+            assertEquals(listOf("done", "done"), store.read().operations.map { it.modelState })
+            assertEquals(listOf("clock-timer=pending"), phone.console.lines.filter { it.startsWith("clock-timer=") })
         } finally {
             java.nio.file.Files.deleteIfExists(root.resolve("eval/local/recovery/${scope.runId}.json"))
         }

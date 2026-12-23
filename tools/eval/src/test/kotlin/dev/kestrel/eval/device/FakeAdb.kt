@@ -390,14 +390,15 @@ class FakeAdb(
 
     // customization-eval's default answers (plan 8C), by its action.
     private var clockRun: String? = null
+    private var clockEnded: String? = null
     private fun evaluation(extras: Map<String, String>): String = when (extras["do"]) {
         "clock-policy" -> {
             check(extras["session"] != null)
             when (extras["action"]) {
-                "start" -> clockRun = extras["run"]
-                "revoke" -> clockRun = null
+                "start" -> clockRun = extras["run"].also { clockEnded = null }
+                "revoke" -> clockEnded = clockRun.also { clockRun = null }
             }
-            "clockPolicy=installed active=${clockRun ?: "none"} operations=none"
+            clockState(clockRun, clockEnded)
         }
         "list" -> "sessions=0 ids=none"
         "open" -> "session=$EVALUATION_SESSION fixture=${extras["fixture"]} approved=${if (extras["fixture"] == "none") 0 else fixtureFiles}" +
@@ -424,6 +425,10 @@ class FakeAdb(
     }
 
     companion object {
+        /** The clock policy's whole state, as Kestrel's SessionClockPolicy.status gives it (plan 9C). */
+        fun clockState(active: String?, ended: String? = null, operations: String = "none", timer: String = "none", rest: String = "clockPath=none clockTraces=none") =
+            "clockPolicy=installed active=${active ?: "none"} ended=${ended ?: "none"} operations=$operations timer=$timer $rest"
+
         /** conversation-state's answer while no conversation is open (design 14.4 of sub-project 7). */
         const val NO_CONVERSATION = "open=no continued=no commands=0 goal=none request=none quiet=off quietLeft=none replyChannel=voice testMode=on typed=no"
 

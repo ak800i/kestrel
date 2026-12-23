@@ -2,6 +2,7 @@ package dev.kestrel.eval.task
 
 import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.hook.HookAnswer
 import dev.kestrel.eval.run.EvaluationClockRun
 import dev.kestrel.eval.run.ScriptInstaller
@@ -36,6 +37,7 @@ class PhoneMeetingsTest {
     private val calendar = OwnerCalendar()
     private val grants = mutableListOf<Map<String, String>>()
     private var active: String? = null
+    private var ended: String? = null
     private var hasCalendar = true
 
     private inner class Phone(var now: LocalDateTime, val cards: MutableList<PhoneAlarm>) : PhoneAlarmUi {
@@ -120,13 +122,14 @@ class PhoneMeetingsTest {
             when (extras["action"]) {
                 "start" -> active = extras["run"]
                 "revoke" -> {
+                    ended = active
                     active = null
                     grants.clear()
                 }
                 "grant" -> grants += extras
             }
             val operations = grants.joinToString(",") { "${it["id"]}:none" }.ifEmpty { "none" }
-            "clockPolicy=installed active=${active ?: "none"} operations=$operations"
+            FakeAdb.clockState(active, ended, operations)
         }
         scope.phoneClock = phone
         scope.recovery = PhoneAlarmStore(root, scope.runId)

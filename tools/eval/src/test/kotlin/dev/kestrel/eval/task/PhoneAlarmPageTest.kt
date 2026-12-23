@@ -154,7 +154,7 @@ class PhoneAlarmPageTest {
         val nextDay = PhoneAlarmPage.read(UiDump.parse(SamsungListXml.dated("Tomorrow, 5 February", "Wed, 5 Feb")), today.plusDays(1))!!.cards.single()
         assertEquals(today.plusDays(2), onTheDay.rings)
         assertEquals(true, onTheDay == nextDay)
-        assertEquals(0, PhoneAlarms.compare(listOf(onTheDay), listOf(nextDay), today.atTime(9, 0), today.plusDays(1).atTime(9, 0)))
+        assertEquals(0, PhoneAlarms.compare(listOf(onTheDay), listOf(nextDay), today.atTime(9, 0).atZone(BELGRADE), today.plusDays(1).atTime(9, 0).atZone(BELGRADE)))
     }
 
     @Test fun recoveryCancelsOnlyThePickerOrTheRecordedEditorNotAnotherAlarm() {
