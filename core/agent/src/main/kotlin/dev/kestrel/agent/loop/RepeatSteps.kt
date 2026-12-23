@@ -87,7 +87,8 @@ internal class RepeatSteps(private val run: TaskRun) {
     private fun line(record: LoopRecord, brief: String): String {
         val items = record.handled.joinToString("; ") { run.quoting.untrusted(it, ScreenText.VALUE_LIMIT) { text -> run.redactor.redact(text) } }
         val detail = record.detail?.let { " ($it)" }.orEmpty()
-        return "$brief${if (items.isEmpty()) "" else ": $items"}; it stopped: ${record.stop.wire}$detail; " +
+        val rewound = if (record.rewound > 0) "it first scrolled up ${record.rewound} ${if (record.rewound == 1) "time" else "times"} to the list's top; " else ""
+        return "$brief${if (items.isEmpty()) "" else ": $items"}; ${rewound}it stopped: ${record.stop.wire}$detail; " +
             "the list's end ${if (record.listEnd) "was reached" else "was not reached"}; ${record.actions} actions."
     }
 
@@ -222,6 +223,19 @@ internal class RepeatSteps(private val run: TaskRun) {
             return "$FORMATTING was read on $looked of $screens screens of this read, but $left $what stayed unchecked: a text without a mark " +
                 "showed none, and one marked \"${ListFormatting.NOT_CHECKED}\" says nothing. Only another list read (repeat with effect read) " +
                 "that shows those rows can check them; scrolling or looking at the screen cannot."
+        }
+
+        // A loop that acts on rows begins at the list's top; these scrolls read no page and measure nothing.
+        override suspend fun scrollUp(snapshot: ScreenSnapshot, list: Int): LoopStop? {
+            val number = run.observe(snapshot, last = null, targetKey = null).table.byKey(snapshot.elements[list].key)?.number ?: return LoopStop.LIST_GONE
+            step()
+            val done = run.screenStep(AgentCall.Scroll(Direction.UP, number, call.reason, Category.READING))
+            return when {
+                done.held != null -> LoopStop.PAUSED
+                !done.executed || done.failed -> LoopStop.REFUSED
+                done.outcome == Outcome.NothingChanged -> LoopStop.LIST_END
+                else -> null
+            }
         }
 
         override suspend fun back() {

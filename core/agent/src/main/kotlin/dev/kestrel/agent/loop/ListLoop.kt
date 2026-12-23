@@ -1,9 +1,11 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.commands.text.Normalizer
+import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
+import dev.kestrel.screen.model.ScrollAxis
 
 /**
  * What one operation of `repeat` does to the row that it acts on (plan 9B, Task 15, I11 and R2-6): the row leaves the list
@@ -89,6 +91,13 @@ object ListRows {
         return inside.firstOrNull { elements[it].clickable || elements[it].longClickable }
     }
 
+    /**
+     * Whether [list] can scroll back towards its top: it offers a scroll up, or a backward scroll and no horizontal axis, as a
+     * list that gives no axis does, such as a recipe list that offered its backward scroll only once it was scrolled down.
+     */
+    fun canScrollUp(list: ScreenElement): Boolean =
+        ElementAction.SCROLL_UP in list.actions || (list.scrollAxis != ScrollAxis.HORIZONTAL && ElementAction.SCROLL_BACKWARD in list.actions)
+
     /** Whether [element] is a list that the loop can read: it scrolls or holds rows. */
     fun isList(element: ScreenElement): Boolean = element.scrollable || element.className?.let { "RecyclerView" in it || "ListView" in it } == true
 }
@@ -137,6 +146,12 @@ interface LoopScreen {
     val moved: Boolean get() = false
 
     /**
+     * One scroll of [list] towards its top, before the loop acts on rows: null when the list moved, [LoopStop.LIST_END] when
+     * it did not, or another stop.
+     */
+    suspend fun scrollUp(snapshot: ScreenSnapshot, list: Int): LoopStop? = LoopStop.LIST_END
+
+    /**
      * Where each row of [list] on [snapshot] lies in the list, in the order of [ListRows.of], so that equal rows that an
      * operation leaves unchanged stay apart ([RowPlaces]); null when Kestrel cannot place them.
      */
@@ -154,13 +169,17 @@ interface LoopScreen {
     data class Acted(val ran: Boolean, val stop: LoopStop? = null)
 }
 
-/** The loop's record: the handled items by their keys, the stop's reason, whether the list's end was reached, and the actions. */
-data class LoopRecord(val handled: List<String>, val stop: LoopStop, val listEnd: Boolean, val actions: Int, val detail: String? = null) {
-    override fun toString(): String = "LoopRecord(handled=${handled.size}, stop=$stop, listEnd=$listEnd, actions=$actions)"
+/**
+ * The loop's record: the handled items by their keys, the stop's reason, whether the list's end was reached, the actions, and
+ * how many of them scrolled the list up to its top before the loop acted on rows ([rewound]).
+ */
+data class LoopRecord(val handled: List<String>, val stop: LoopStop, val listEnd: Boolean, val actions: Int, val detail: String? = null, val rewound: Int = 0) {
+    override fun toString(): String = "LoopRecord(handled=${handled.size}, stop=$stop, listEnd=$listEnd, actions=$actions, rewound=$rewound)"
 }
 
 /**
- * `repeat`'s loop over list items (plan 9B, Task 15; Coati 3.4): it finds the control in the first matching unhandled row,
+ * `repeat`'s loop over list items (plan 9B, Task 15; Coati 3.4): from the list's top, unless it only reads ([rewind]), it finds the
+ * control in the first matching unhandled row,
  * acts, and records the item only when the list read again shows the operation's effect, matched by keys, never by
  * positions ([reconcile]); it scrolls when no unhandled match is visible, and stops at the count, the stop text, the
  * list's end, after [LoopSpec.WITHOUT_PROGRESS] actions without a handled item, when the change cannot be attributed to
@@ -179,11 +198,13 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
     private val opened = mutableSetOf<Int>()
     private var target: Boolean? = null
     private var actions = 0
+    private var rewound = 0
     private var withoutProgress = 0
 
     suspend fun run(): LoopRecord {
         val started = screen.elapsedMillis()
         var listEnd = false
+        if (spec.effect != RowEffect.READ) rewind(started)?.let { return it }
         while (true) {
             screen.interrupted()?.let { return record(it, listEnd) }
             if (spec.count != null && handled.size >= spec.count) return record(LoopStop.COUNT, listEnd)
@@ -242,6 +263,28 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
     }
 
     private enum class Reconciled { HANDLED, NONE, AMBIGUOUS }
+
+    // A loop that acts on rows works on the whole list, so it first scrolls the list to its top while the list can scroll up:
+    // a row above the screen that the call began on was otherwise never visited, while the record said that the list's end was
+    // reached (plan 9B, A76). Null when the list's top shows, or else the loop's record.
+    private suspend fun rewind(started: Long): LoopRecord? {
+        while (true) {
+            screen.interrupted()?.let { return record(it, false) }
+            if (actions >= spec.maxActions || screen.elapsedMillis() - started >= spec.maxMillis || screen.stepsLeft() <= 0) return record(LoopStop.BOUND, false)
+            val before = screen.read() ?: return record(LoopStop.LIST_GONE, false)
+            val list = screen.list(before) ?: return record(LoopStop.LIST_GONE, false)
+            if (!ListRows.canScrollUp(before.elements[list])) return null
+            actions++
+            when (val stop = screen.scrollUp(before, list)) {
+                null -> Unit
+                LoopStop.LIST_END -> return null
+                else -> return record(stop, false)
+            }
+            val after = screen.read() ?: return record(LoopStop.LIST_GONE, false)
+            if (keys(after) == keys(before)) return null
+            rewound++
+        }
+    }
 
     // The list read again after the action, matched by keys (R2-6).
     private fun reconcile(before: ScreenSnapshot, after: ScreenSnapshot, key: String, row: LoopRow): Reconciled {
@@ -352,7 +395,7 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
     private fun keys(snapshot: ScreenSnapshot): List<String?> =
         screen.list(snapshot)?.let { list -> ListRows.of(snapshot, list, spec.effect, spec.control).map { it.key } }.orEmpty()
 
-    private fun record(stop: LoopStop, listEnd: Boolean, detail: String? = null) = LoopRecord(handled.toList(), stop, listEnd, actions, detail)
+    private fun record(stop: LoopStop, listEnd: Boolean, detail: String? = null) = LoopRecord(handled.toList(), stop, listEnd, actions, detail, rewound)
 
     override fun toString(): String = "ListLoop(spec=$spec, handled=${handled.size}, actions=$actions)"
 }

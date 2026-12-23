@@ -3,6 +3,7 @@ package dev.kestrel.agent
 import dev.kestrel.agent.loop.Redacted
 import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.ConfirmEnd
+import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
@@ -163,7 +164,7 @@ class RepeatTest {
     fun openAndReturnBringsBackWhatEachOpenedRowShowed() = runTest {
         val titles = listOf("Pasta", "Soup")
         fun recipes() = ScreenBuilder.screen("com.example.recipes", "Recipes") {
-            val list = list("Recipes", 200, 2200, viewId = "recipes")
+            val list = list("Recipes", 200, 2200, viewId = "recipes", atTop = true)
             titles.forEachIndexed { index, title -> namedRow(listOf(title), 200 + index * 200, parent = list) }
         }
         val harness = Harness(
@@ -222,7 +223,7 @@ class RepeatTest {
     private suspend fun openAndReturn(titles: List<String>, shift: Int = 0, detail: (String) -> ScreenSnapshot): String {
         var lowered = 0
         fun tracks() = ScreenBuilder.screen("com.example.tracks", "Tracks") {
-            val list = list("Tracks", 200, 2200, viewId = "tracks")
+            val list = list("Tracks", 200, 2200, viewId = "tracks", atTop = true)
             titles.forEachIndexed { index, title -> namedRow(listOf(title), 200 + lowered + index * 200, parent = list) }
         }
         val harness = Harness(
@@ -246,9 +247,36 @@ class RepeatTest {
         return harness.requestText(1)
     }
 
+    // A76: a loop that acts on rows begins at the list's top, so after a read left the list at its end, the matching rows
+    // above it are handled too, and the result says that it scrolled up first.
+    @Test
+    fun aLoopThatActsOnRowsBeginsAtTheListsTop() = runTest {
+        var shown = listOf("keep 3", "old 4")
+        var top = false
+        val harness = Harness(notes(shown), listOf(repeatDelete, call("fail", null, null, null, "reason" to "Stopped")))
+        harness.owner.confirms += ConfirmEnd.YES
+        harness.screen.on({ action, _ -> (action as? ScreenAction.Scroll)?.direction == Direction.UP && !top }) {
+            top = true
+            shown = listOf("old 1", "keep 2") + shown
+            notes(shown, atTop = true)
+        }
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "Delete" }) { snapshot ->
+            val tap = harness.screen.actions.last() as ScreenAction.Tap
+            val row = snapshot.element(tap.key)!!.let { delete -> snapshot.elements.first { it.key == delete.key }.parent!! }
+            shown = shown - snapshot.elements.first { it.parent == row && it.label != "Delete" }.label!!
+            notes(shown, atTop = top)
+        }
+
+        harness.run("Delete my old notes")
+
+        val result = harness.requestText(1)
+        assertTrue(result, "repeat did 2 rows" in result && "it first scrolled up 1 time to the list's top" in result)
+        assertEquals(listOf("keep 2", "keep 3"), shown)
+    }
+
     // A notes app's list of [titles], each row with its title and a "Delete" button.
-    private fun notes(titles: List<String>): ScreenSnapshot = ScreenBuilder.screen("com.example.notes", "Notes") {
-        val list = list("Notes", 200, 2200, viewId = "notes")
+    private fun notes(titles: List<String>, atTop: Boolean = false): ScreenSnapshot = ScreenBuilder.screen("com.example.notes", "Notes") {
+        val list = list("Notes", 200, 2200, viewId = "notes", atTop = atTop)
         titles.forEachIndexed { index, title ->
             val row = group("note_$index", 200 + index * 200, 400 + index * 200, parent = list)
             text(title, 210 + index * 200, parent = row)

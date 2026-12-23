@@ -1,8 +1,10 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScrollAxis
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
 import kotlinx.coroutines.test.runTest
@@ -33,6 +35,9 @@ class ListLoopTest {
         var actions = 0
         val acted = mutableListOf<Item>()
 
+        // The axis that the list reports, if any.
+        var axis: ScrollAxis? = ScrollAxis.VERTICAL
+
         // Whether the screen can place its rows, as a list with positions or with measured drags can.
         var placed = false
 
@@ -60,6 +65,13 @@ class ListLoopTest {
             return null
         }
 
+        override suspend fun scrollUp(snapshot: ScreenSnapshot, list: Int): LoopStop? {
+            steps--
+            if (offset == 0) return LoopStop.LIST_END
+            offset = maxOf(0, offset - (window - 1))
+            return null
+        }
+
         override suspend fun back() = Unit
 
         override suspend fun interrupted(): LoopStop? = LoopStop.CANCELLED.takeIf { stopAfter != null && actions >= stopAfter!! }
@@ -72,7 +84,9 @@ class ListLoopTest {
 
         fun snapshot(): ScreenSnapshot {
             if (offset > maxOf(0, items.size - window)) offset = maxOf(0, items.size - window)
-            val elements = mutableListOf(element(0, null, IntRect(0, 0, 1000, 2000), className = "androidx.recyclerview.widget.RecyclerView", scrollable = true))
+            // The list can scroll up while rows lie above it, as a RecyclerView offers its backward scroll.
+            val up = if (offset > 0) setOf(ElementAction.SCROLL_BACKWARD) else emptySet()
+            val elements = mutableListOf(element(0, null, IntRect(0, 0, 1000, 2000), className = "androidx.recyclerview.widget.RecyclerView", scrollable = true, actions = up))
             items.drop(offset).take(window).forEachIndexed { position, item ->
                 val top = position * 200
                 val row = elements.size
@@ -98,6 +112,7 @@ class ListLoopTest {
             checkable: Boolean = false,
             checked: Boolean = false,
             scrollable: Boolean = false,
+            actions: Set<ElementAction> = emptySet(),
         ) = ScreenElement(
             key = "$PACKAGE|$index|${text ?: description ?: className}",
             windowId = 1,
@@ -112,6 +127,8 @@ class ListLoopTest {
             checkable = checkable,
             checked = checked,
             scrollable = scrollable,
+            scrollAxis = axis.takeIf { scrollable },
+            actions = actions,
         )
 
         companion object {
@@ -303,5 +320,33 @@ class ListLoopTest {
         val stopped = run(unplaced, RowEffect.OPEN_AND_RETURN, null, "Milk")
         assertEquals(LoopStop.AMBIGUOUS to "equal rows cannot be told apart after one of them was opened", stopped.stop to stopped.detail)
         assertEquals(1, unplaced.acted.size)
+    }
+
+    // A76: a loop that acts on rows starts at the list's top, so a matching row above the screen that the call began on is
+    // handled too, as after a read that left the list at its end; a read starts where the list shows.
+    @Test
+    fun aLoopThatActsOnRowsStartsAtTheListsTop() = runTest {
+        val list = FakeList(marked(12, setOf(1, 10)), window = 4, onAct = remove).apply { offset = 8 }
+
+        val record = run(list, RowEffect.REMOVE, "Delete", "marked")
+
+        assertEquals(LoopStop.LIST_END to 2, record.stop to record.handled.size)
+        assertEquals(3, record.rewound)
+        assertTrue(list.items.none { it.note == "marked" })
+
+        // A list that gives no axis scrolls back as a vertical one does; a sideways list's backward scroll is no way up.
+        val unknown = FakeList(marked(12, setOf(1, 10)), window = 4, onAct = remove).apply {
+            offset = 8
+            axis = null
+        }
+        assertEquals(3 to 2, run(unknown, RowEffect.REMOVE, "Delete", "marked").let { it.rewound to it.handled.size })
+        val sideways = FakeList(marked(12, setOf(1, 10)), window = 4, onAct = remove).apply {
+            offset = 8
+            axis = ScrollAxis.HORIZONTAL
+        }
+        assertEquals(0 to 1, run(sideways, RowEffect.REMOVE, "Delete", "marked").let { it.rewound to it.handled.size })
+
+        val read = FakeList(marked(12, emptySet()), window = 4, onAct = remove).apply { offset = 8 }
+        assertEquals(0, run(read, RowEffect.READ, null, null).rewound)
     }
 }

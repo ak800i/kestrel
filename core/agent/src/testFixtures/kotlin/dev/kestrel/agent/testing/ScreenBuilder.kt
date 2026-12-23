@@ -54,10 +54,12 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
             actions = setOf(ElementAction.CLICK),
         )
 
-    fun list(label: String?, top: Int, bottom: Int, viewId: String? = null): Int =
+    /** A vertical list, which can scroll down, and up unless it shows its top ([atTop]), as a RecyclerView offers its scrolls. */
+    fun list(label: String?, top: Int, bottom: Int, viewId: String? = null, atTop: Boolean = false): Int =
         add(
             label, top, viewId, null, "androidx.recyclerview.widget.RecyclerView", scrollable = true, bottom = bottom,
-            scrollAxis = ScrollAxis.VERTICAL, actions = setOf(ElementAction.SCROLL_FORWARD, ElementAction.SCROLL_BACKWARD),
+            scrollAxis = ScrollAxis.VERTICAL,
+            actions = if (atTop) setOf(ElementAction.SCROLL_FORWARD) else setOf(ElementAction.SCROLL_FORWARD, ElementAction.SCROLL_BACKWARD),
         )
 
     /** A clickable row of a list; [checked] makes it checkable, as a picker's row is once it is picked. */

@@ -492,7 +492,7 @@ object Tools {
         // Plan 9B, Task 15 (Coati 3.4): one action over many rows of a list, which Kestrel runs and checks row by row.
         tool(
             REPEAT,
-            "Read multiple pages of a list without tapping (effect read, category reading), or do the same action on many rows: tap the control in each row " +
+            "Read multiple pages of a list from where it shows now, without tapping (effect read, category reading), or do the same action on many rows from the list's top: tap the control in each row " +
                 "that holds match (every row when left out), scrolls the list when no such row is visible, and stops at count, at a row that " +
                 "holds stop_text, at the list's end, or when it cannot tell which row changed. Every action passes the same safety checks as a " +
                 "tap, and each action counts as a step, the first one being this call's own. The result names the rows done, why it stopped and " +
