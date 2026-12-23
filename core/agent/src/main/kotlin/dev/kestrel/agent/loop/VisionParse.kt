@@ -7,6 +7,7 @@ import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.ChatResponse
 import dev.kestrel.providers.chat.Part
+import dev.kestrel.providers.chat.ReasoningLevel
 import dev.kestrel.providers.chat.ToolChoice
 import dev.kestrel.providers.chat.ToolSpec
 import dev.kestrel.screen.model.IntRect
@@ -37,7 +38,12 @@ object VisionParses {
     val ROLES = OcrLine.VISION_ROLES
 
     private const val SCALE = 1000
-    private const val MAX_ELEMENTS = 80
+
+    // A month grid with its events parsed into 119 to 138 elements on kestrel-aw (plan 9B, A76), about 20 output tokens each.
+    private const val MAX_ELEMENTS = 200
+
+    // Room for [MAX_ELEMENTS] elements beside the least reasoning that the model does.
+    private const val OUTPUT_TOKENS = 8_192
 
     private val SYSTEM = """
         You read a screenshot of an Android app for an agent that cannot see pictures, canvases or web pages in the app's
@@ -85,12 +91,15 @@ object VisionParses {
         ),
     )
 
+    // The parse transcribes what the picture shows, so it asks for the least reasoning: reasoning shares the output limit
+    // with the elements, and a reply cut at that limit is no parse.
     fun request(image: Part.Image): ChatRequest = ChatRequest(
         system = SYSTEM,
         messages = listOf(ChatMessage.User(listOf(Part.Text("The screenshot:"), image))),
         tools = listOf(SPEC),
         toolChoice = ToolChoice.REQUIRED,
-        maxOutputTokens = Conversation.MAX_OUTPUT_TOKENS,
+        reasoning = ReasoningLevel.MINIMAL,
+        maxOutputTokens = OUTPUT_TOKENS,
     )
 
     // A JSON number that is a whole number, also when it is written with a fraction (100.0).

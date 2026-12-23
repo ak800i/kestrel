@@ -11,6 +11,9 @@ import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatResponse
+import dev.kestrel.providers.chat.ImageType
+import dev.kestrel.providers.chat.Part
+import dev.kestrel.providers.chat.ReasoningLevel
 import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.chat.Usage
 import dev.kestrel.providers.profiles.ModelRole
@@ -246,5 +249,27 @@ class VisionParseTest {
             VisionParses.elements(response("""{"elements": [{"text": "Save", "role": "button", "box": [100.0, 100, 300, 150.0]}]}"""), area),
         )
         assertNull(VisionParses.elements(response("""{"elements": [{"text": "Save", "role": "button", "box": [100.5, 100, 300, 150]}]}"""), area))
+    }
+
+    // A76: a month grid of 42 days, its weekday names and its events parsed into 132 elements on kestrel-aw, and the
+    // parse was dropped whole, so its days had no labels and the model tapped the wrong day. A dense screen keeps its parse.
+    @Test
+    fun aDenseScreensParseIsKept() {
+        val cells = (0 until 132).joinToString(",") { """{"text": "${it + 1}", "role": "text", "box": [${it % 7 * 140}, ${it / 7 * 50}, ${it % 7 * 140 + 100}, ${it / 7 * 50 + 40}]}""" }
+        val response = ChatResponse(
+            ChatMessage.Assistant(listOf(AssistantPart.ToolCall("c", VisionParses.TOOL, Json.parseToJsonElement("""{"elements": [$cells]}""") as JsonObject))),
+            StopReason.TOOL_CALL, Usage(0, 0), "m", null,
+        )
+
+        assertEquals(132, VisionParses.elements(response, IntRect(0, 0, 1000, 1000))?.size)
+    }
+
+    // A76: the parse transcribes, so its reasoning spent the output that the elements needed; with 1,464 and 1,577
+    // reasoning tokens two month grids were cut at the output limit before their list of elements ended.
+    @Test
+    fun theParseAsksForTheLeastReasoning() {
+        val request = VisionParses.request(Part.Image(ImageType.PNG, ByteArray(4)))
+
+        assertEquals(ReasoningLevel.MINIMAL, request.reasoning)
     }
 }
