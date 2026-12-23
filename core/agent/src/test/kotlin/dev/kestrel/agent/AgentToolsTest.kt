@@ -159,23 +159,25 @@ class AgentToolsTest {
     }
 
     // A78: look_closer on a field whose value the line cut reads the field's whole text in pages, before any OCR or picture:
-    // each page names its characters, a later call goes on with a small overlap, and the last page says that it is the end.
+    // each page names its characters, a later call goes on with a small overlap, the last page says that it is the end, and
+    // each page is progress, so that reading a long text in four pages neither switches models nor ends as stuck.
     @Test
     fun lookCloserOnACutValueReadsItsWholeTextInPages() = runTest {
-        val note = (1..800).joinToString(" ") { "word$it" }
+        val note = (1..1600).joinToString(" ") { "word$it" }
         val screen = ScreenBuilder.screen("com.example.notes") { field("Note", note, 300, viewId = "editor") }
         val closer = call("look_closer", "Note", null, null, "reason" to "read the whole note")
         val harness = Harness(screen, listOf(closer, closer, closer, closer, call("fail", null, null, null, "reason" to "Stop.")))
 
-        harness.run("Read my note")
+        val report = harness.run("Read my note")
 
         val first = harness.requestText(1)
-        assertTrue(first, "characters 1–2000 of ${note.length}" in first && "word1 word2" in first)
+        assertTrue(first, "characters 1–4000 of ${note.length}" in first && "word1 word2" in first)
         assertEquals(0, harness.eyes.captures)
-        val second = harness.requestText(2)
-        assertTrue(second, "characters 1901–3900 of ${note.length}" in second)
+        assertTrue(harness.requestText(2), "characters 3901–7900 of ${note.length}" in harness.requestText(2))
         val last = harness.requestText(4)
-        assertTrue(last, "of ${note.length}" in last && "the end of the text" in last && "word800" in last)
+        assertTrue(last, "characters 11701–${note.length} of ${note.length}" in last && "the end of the text" in last && "word1600" in last)
+        assertEquals(EndReason.FAILED_BY_MODEL, report.end)
+        assertEquals(null, report.modelSwitch)
     }
 
     // A78: a tap on a key that shows one digit names the readout's digits before and after it, and says when they are not

@@ -40,7 +40,8 @@ internal class LookCloser(private val run: TaskRun) {
 
     /**
      * The text step (plan 9B, A78): on a target whose line cut its text ([TableEntry.fullText]), the text that the tree holds,
-     * redacted, in pages of [PAGE] characters, before any OCR or picture. A later call on the same text goes on where the
+     * redacted, in pages of [PAGE] characters, before any OCR or picture; each page reads new characters, so it is progress, as a
+     * list read's page is. A later call on the same text goes on where the
      * last page ended, [OVERLAP] characters back, so that the model can join the pages; a text that changed since starts
      * again at its first character, and says so. Null when the target's line cut nothing, or its text was read to its end.
      */
@@ -60,7 +61,7 @@ internal class LookCloser(private val run: TaskRun) {
             run.quoting.quoteWhole(whole.substring(from, end))
         run.auditNote(Tools.LOOK_CLOSER, line)
         return Done(
-            call.tool, target = target, result = line, after = run.fresh(), read = true,
+            call.tool, target = target, result = line, after = run.fresh(), read = true, progress = true,
             summary = "Step ${run.replies}: look_closer read characters ${from + 1} to $end of a text.",
             last = "look_closer read characters ${from + 1}–$end of a text",
         )
@@ -330,7 +331,7 @@ internal class LookCloser(private val run: TaskRun) {
         private const val CAPTURES = 2
 
         // A page of a cut text and the characters that the next page repeats of it (plan 9B, A78).
-        const val PAGE = 2_000
+        const val PAGE = 4_000
         const val OVERLAP = 100
 
         // Kestrel learns of a move about 150 ms after it: an app's content-change events come at most every 100 ms, and
