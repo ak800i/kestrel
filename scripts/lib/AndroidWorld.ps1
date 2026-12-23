@@ -10,9 +10,9 @@ function Get-BenchmarkSerial {
 }
 
 # The device that the watchdog of scripts\androidworld.ps1 -Command $Command watches: kestrel-aw, or none for the
-# commands that use no device (install, test and results).
+# commands that use no device (install, test, results and scoreboard).
 function Get-BenchmarkWatchSerial([string]$Command) {
-    if ($Command -in 'install', 'test', 'results') { return '' }
+    if ($Command -in 'install', 'test', 'results', 'scoreboard') { return '' }
     Get-BenchmarkSerial
 }
 # Whether Kestrel's profiles on the benchmark AVD (Get-KestrelProfiles) have a Copilot profile with its credential as
@@ -606,6 +606,31 @@ function Get-BenchmarkTargetedTasks([string]$Root, [string]$Cause, [int]$Sample,
     Write-Host "The causes are read from $($folders -join ', ')."
     $tasks = @(Get-BenchmarkCauseTasks -Folders $folders -Cause $Cause)
     @($tasks) + @(Get-BenchmarkRegressionSample -Root $Root -Count $Sample | Where-Object { $_ -notin $tasks })
+}
+
+# The per-task scoreboard (tools\androidworld\scoreboard.py, docs\evaluation.md) of the trials under $Results of
+# configuration $Configuration and model $Model at the commit $Head (HEAD by default) of $Root's repository, written into
+# a new file eval-results\androidworld-scoreboard-<stamp>.json of $Root, whose path it returns; its summary goes to the
+# console. Throws when scoreboard.py fails.
+function Invoke-BenchmarkScoreboard([string]$Root, [string]$Results, [string]$Configuration, [string]$Model, [string]$Head) {
+    $out = Join-Path $Root "eval-results\androidworld-scoreboard-$(Get-Date -Format 'yyyyMMdd-HHmmss').json"
+    $arguments = @((Join-Path (Get-AndroidWorldPaths $Root).Folder 'scoreboard.py'), '--root', $Root, '--results', $Results, '--out', $out, '--configuration', $Configuration)
+    if ($Model) { $arguments += @('--model', $Model) }
+    if ($Head) { $arguments += @('--head', $Head) }
+    $code = Invoke-AndroidWorldPython -Root $Root -Arguments $arguments
+    if ($code -ne 0) { throw "scoreboard.py ended with exit code $code." }
+    $out
+}
+
+# The scoreboard's tasks to measure again (its remeasure list: the stale and the never measured tasks, quickest first)
+# over this worktree's eval-results, or the first $First of them; throws when there is none.
+function Get-BenchmarkStaleTasks([string]$Root, [string]$Configuration, [string]$Model, [Nullable[int]]$First) {
+    $board = Invoke-BenchmarkScoreboard -Root $Root -Results (Join-Path $Root 'eval-results') -Configuration $Configuration -Model $Model
+    $tasks = @((Get-Content -LiteralPath $board -Raw | ConvertFrom-Json).remeasure | ForEach-Object { $_.task })
+    if ($tasks.Count -eq 0) { throw 'The scoreboard has no task to measure again: every task is measured at HEAD.' }
+    if ($null -eq $First) { return $tasks }
+    if ($First -lt 1 -or $First -gt $tasks.Count) { throw "-First takes 1 to $($tasks.Count), the scoreboard's tasks to measure again, not $First." }
+    @($tasks[0..($First - 1)])
 }
 
 # A run's lines, one for each task of each trial in $Trials: its trial, task, attempt, whether AndroidWorld scored it a

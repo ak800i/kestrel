@@ -39,18 +39,24 @@
 #   targeted   the fast loop's targeted set: -Cause <id> [-Sample <n>, 10 by default] [-Trials <folders>] [-Repeat <n>]
 #              runs, as run does without -Trial, the tasks whose cause in causes.jsonl is <id> in the newest three full
 #              trials of the configuration (or in -Trials), and the first n tasks of the stored regression sample
-#              (tools\androidworld\regression-sample.json).
+#              (tools\androidworld\regression-sample.json). With -Stale [-First <n>] instead of -Cause, it runs the
+#              scoreboard's tasks to measure again over this worktree's eval-results, or the first n of them in its order.
 #   replay     the fast loop's replay of one recorded request (Invoke-BenchmarkReplay): -Trials <trial folder> -Tasks <task>
 #              -Step <n> [-Request step|audit, step by default] [-Samples <n>, 1 by default] installs this worktree's build
 #              when its APK changed and sends the task's request at that step again with it, n times at once, through
 #              Kestrel's Copilot profile (scripts\eval.ps1 androidworld replay); it needs no AndroidWorld and no reset.
 #   results    tools\androidworld\summary.py over -Trials <folders>.
+#   scoreboard the per-task scoreboard (tools\androidworld\scoreboard.py) of the trials under -Results <folder> (this
+#              worktree's eval-results by default) of the configuration (b by default) and -Model, at -Head <commit> (HEAD
+#              by default): the projected score, whether a full run may start, the failing tasks by cause and the tasks
+#              to measure again; into a new eval-results\androidworld-scoreboard-<stamp>.json of this worktree.
 # Example: scripts\androidworld.ps1 -Command run -Tasks TasksDueNextWeek
 # Example: scripts\androidworld.ps1 -Command targeted -Cause 'Unavailable check'
+# Example: scripts\androidworld.ps1 -Command targeted -Stale -First 10
 # Example: scripts\androidworld.ps1 -Command replay -Trials eval-results\androidworld-run-<stamp>\trial-1 -Tasks TasksDueNextWeek -Step 9 -Request audit -Samples 5
 #Requires -Version 7.3
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('profile', 'probe', 'install', 'test', 'forwarder', 'gate', 'setup', 'run', 'targeted', 'replay', 'results')][string]$Command,
+    [Parameter(Mandatory = $true)][ValidateSet('profile', 'probe', 'install', 'test', 'forwarder', 'gate', 'setup', 'run', 'targeted', 'replay', 'results', 'scoreboard')][string]$Command,
     [switch]$FrozenDate,
     [ValidateSet('native', 'wsl')][string]$Platform = 'native',
     [switch]$Record,
@@ -66,6 +72,10 @@ param(
     [int]$Repeat = 1,
     [string]$Cause,
     [int]$Sample = 10,
+    [switch]$Stale,
+    [Nullable[int]]$First,
+    [string]$Results,
+    [string]$Head,
     [Nullable[int]]$Step,
     [ValidateSet('step', 'audit')][string]$Request = 'step',
     [int]$Samples = 1,
@@ -101,6 +111,12 @@ switch ($Command) {
         if (-not $Trials) { throw 'results needs -Trials <folders>.' }
         exit (Invoke-AndroidWorldPython -Root $root -Arguments (@((Join-Path (Get-AndroidWorldPaths $root).Folder 'summary.py')) + $Trials))
     }
+    'scoreboard' {
+        if (-not (Test-Path -LiteralPath (Get-AndroidWorldPaths $root).Installed)) { throw (Get-AndroidWorldPhaseProblem -Root $root -Phase gate) }
+        $folder = if ($Results) { (Resolve-Path -LiteralPath $Results).Path } else { Join-Path $root 'eval-results' }
+        Invoke-BenchmarkScoreboard -Root $root -Results $folder -Configuration (Get-BenchmarkRunConfiguration $Configuration) -Model $Model -Head $Head | Out-Null
+        exit 0
+    }
 }
 $phase = switch ($Command) { 'forwarder' { 'forwarder' } 'gate' { 'gate' } 'setup' { 'setup' } 'run' { 'run' } 'targeted' { 'run' } default { $null } }
 # A run of named tasks and the targeted set start on the running kestrel-aw, which Invoke-BenchmarkRun checks before each
@@ -109,7 +125,9 @@ $fast = ($Command -in @('targeted', 'replay')) -or ($Command -eq 'run' -and -not
 if ($fast -and ($Kind -or $AfterAbort)) { throw 'A run of named tasks takes no -Kind and no -AfterAbort; a trial takes -Trial <name> -Kind <kind>.' }
 if (-not $fast -and $Repeat -ne 1) { throw '-Repeat is the number of trials of a run of named tasks or of the targeted set.' }
 if ($Command -eq 'replay' -and (@($Trials).Count -ne 1 -or -not $Tasks -or $null -eq $Step)) { throw 'replay needs -Trials <trial folder> -Tasks <task> -Step <n>.' }
-if ($Command -eq 'targeted' -and -not $Cause) { throw 'targeted needs -Cause <id>, a cause of causes.jsonl, such as ''Unavailable check''.' }
+if ($Command -eq 'targeted' -and [bool]$Cause -eq [bool]$Stale) { throw 'targeted needs either -Cause <id>, a cause of causes.jsonl, such as ''Unavailable check'', or -Stale [-First <n>].' }
+if (($Stale -or $null -ne $First) -and $Command -ne 'targeted') { throw '-Stale and -First choose the targeted set (-Command targeted).' }
+if ($null -ne $First -and -not $Stale) { throw '-First takes the first tasks of the scoreboard''s tasks to measure again (-Stale).' }
 $configuration = Get-BenchmarkRunConfiguration $Configuration
 if ($phase) {
     $problem = Get-AndroidWorldPhaseProblem -Root $root -Phase $phase -Record:($Record -or $RecordAppData)
@@ -153,8 +171,13 @@ try {
                 $code = Invoke-BenchmarkReplay -Serial $serial -Trial $Trials[0] -Task $Tasks -Step $Step -Request $Request -Samples $Samples
             }
             'targeted' {
-                $names = Get-BenchmarkTargetedTasks -Root $root -Cause $Cause -Sample $Sample -Trials $Trials -Configuration $configuration
-                $slug = ($Cause.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
+                if ($Stale) {
+                    $names = Get-BenchmarkStaleTasks -Root $root -Configuration $configuration -Model $Model -First $First
+                    $slug = 'stale'
+                } else {
+                    $names = Get-BenchmarkTargetedTasks -Root $root -Cause $Cause -Sample $Sample -Trials $Trials -Configuration $configuration
+                    $slug = ($Cause.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
+                }
                 $code = Invoke-BenchmarkRun -Root $root -Serial $serial -Names $names -Repeat $Repeat -Configuration $configuration -Model $Model `
                     -Name "targeted-$slug" -LockFolder $LockFolder
             }
