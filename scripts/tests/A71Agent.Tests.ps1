@@ -1518,7 +1518,7 @@ Describe 'The owner''s decisions for the sittings (fix-5c-owner)' {
         Mock Register-Restore { [pscustomobject]@{ Data = $Data } }
         { Open-AgentEvaluation 'R58N66RVD7Z' } | Should -Throw '*clock policy*'
         Should -Invoke Register-Restore -Times 1 -Exactly
-        Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $With.OwnerPhone }
+        Should -Invoke Invoke-DeviceHook -Times 1 -Exactly -ParameterFilter { $With.Do -eq 'open' -and -not $With.ContainsKey('OwnerPhone') }
         $script:agentEvaluations.Count | Should -Be 0
     }
 

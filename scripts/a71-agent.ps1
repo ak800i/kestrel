@@ -443,9 +443,7 @@ function Complete-Restore($Restore) {
 # memory. A session holds its own store, memory and usage, so the owner's stay as they were.
 function Open-AgentEvaluation([string]$Device) {
     if ($script:agentEvaluations.ContainsKey($Device)) { return $script:agentEvaluations[$Device].Data.Session }
-    $options = @{ Do = 'open'; Fixture = 'none' }
-    if ($Device -ne $EmulatorSerial) { $options.OwnerPhone = $true }
-    $opened = ConvertFrom-HookPairs (Invoke-DeviceHook $Device customization-eval $options)
+    $opened = ConvertFrom-HookPairs (Invoke-DeviceHook $Device customization-eval @{ Do = 'open'; Fixture = 'none' })
     $session = "$($opened['session'])"
     if ($session -cnotmatch '^[a-z0-9]{16,32}$') { throw "No evaluation session opened on $(Get-DeviceName $Device)." }
     $restore = Register-Restore "the evaluation session on $(Get-DeviceName $Device)" "Run: scripts\hook.ps1 -Serial $Device customization-eval -Do close -Session $session" @{ Device = $Device; Session = $session } {
@@ -455,7 +453,8 @@ function Open-AgentEvaluation([string]$Device) {
         $script:agentEvaluations.Remove($Data.Device)
     }
     if ($opened['fixture'] -ne 'none' -or $opened['approved'] -ne '0') { throw 'Unexpected evaluation fixture.' }
-    if ($options.OwnerPhone) { Assert-IdleClockPolicy $opened }
+    # Kestrel installs the policy by itself on every device that is not a registered test AVD (EvaluationClockProtection).
+    if ($Device -ne $EmulatorSerial) { Assert-IdleClockPolicy $opened }
     $script:agentEvaluations[$Device] = $restore
     $session
 }

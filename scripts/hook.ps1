@@ -410,7 +410,7 @@
 #   conversation-type and voice -Send heard take -Session with -Tag: the evaluation's session whose context the command
 #                                           runs in (plan 8C)
 # sub-project 8: customization hooks (plan 8C; main spec 22.9.1). No answer holds a file's text, a canary or the owner's data:
-#   customization-eval -Do open -Fixture none|<name> [-Mode standard|relaxed|full-auto] [-AgentFree 'a,b'] [-OwnerPhone]
+#   customization-eval -Do open -Fixture none|<name> [-Mode standard|relaxed|full-auto] [-AgentFree 'a,b']
 #   customization-eval -Do clock-policy -Session <session>   (state only)
 #                                           a new evaluation session, with the fixture that :tools:eval pushed to Kestrel's
 #                                           files/customization-fixtures/<name>.zip approved in the session's own store;
@@ -641,7 +641,6 @@ param(
     [ValidatePattern('^(none|[a-z0-9-]{1,40})$')][string]$Fixture,
     [ValidateSet('standard', 'relaxed', 'full-auto')][string]$Mode,
     [string]$AgentFree,
-    [switch]$OwnerPhone,
     [string]$ItemPath,
     # plan 8H: the run id of the owner's store snapshot that owner-store-restore puts back
     [string]$Run,
@@ -694,7 +693,6 @@ if ($Do -and $Command -notin @('conversation-control', 'goal-control', 'customiz
 if (($Parent -or $Child) -and -not ($Command -eq 'folder-spike' -and $Do -in @('relation', 'ids'))) { throw '-Parent and -Child need folder-spike -Do relation or ids.' }
 if ($ReadOnly -and -not ($Command -eq 'folder-spike' -and $Do -eq 'pick')) { throw '-ReadOnly needs folder-spike -Do pick.' }
 # Plan 8C: each of customization-eval's actions takes only its own arguments; a session goes with a tagged input or the memory.
-if ($OwnerPhone -and -not ($Command -eq 'customization-eval' -and $Do -eq 'open')) { throw '-OwnerPhone needs customization-eval -Do open.' }
 if (($Mode -or $AgentFree) -and -not ($Command -eq 'customization-eval' -and $Do -eq 'open')) { throw '-Mode and -AgentFree need customization-eval -Do open.' }
 if ($Fixture -and -not ($Command -eq 'customization-eval' -and $Do -in @('open', 'import'))) { throw '-Fixture needs customization-eval -Do open or import.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'open' -and -not $Fixture) { throw 'customization-eval -Do open needs -Fixture none or a fixture''s name.' }
@@ -742,7 +740,6 @@ if ($PSBoundParameters.ContainsKey('Text')) { $extras += Format-HookExtra $textE
 if ($Direction) { $extras += Format-HookExtra direction s $Direction }
 if ($Do -eq 'clock-policy') { $extras += Format-HookExtra action s state }
 elseif ($Action) { $extras += Format-HookExtra action s $Action }
-if ($OwnerPhone) { $extras += Format-HookExtra ownerPhone b true }
 if ($Show) { $extras += Format-HookExtra show s $Show }
 if ($On) { $extras += Format-HookExtra on b $On }
 if ($Source) { $extras += Format-HookExtra source s $Source }
@@ -852,7 +849,7 @@ Use-KestrelToolchain
 # Each hook states what it needs: those that call a provider or change profiles or accounts run only on kestrel-api37
 # and the A71, the others on every test AVD (Get-HookNeeds).
 Assert-TestDevice -Serial $Serial -Needs (Get-HookNeeds -Command $Command -On $On -Live $Live.IsPresent)
-$call = Format-HookCall -Command $Command -Extras $extras -OwnerPhone:([bool]$KestrelTestDevices[$Serial].A71)
+$call = Format-HookCall -Command $Command -Extras $extras
 if ($Command -eq 'clipboard' -and $Clear -and $KestrelTestDevices[$Serial].Property -ne 'ro.boot.qemu.avd_name') { throw $clipboardClearRefused }
 # kestrel-api37 keeps Kestrel's Copilot profile, so provider-delete never runs there.
 Assert-OwnerDataCommand -Serial $Serial -Command $Command

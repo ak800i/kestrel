@@ -33,10 +33,7 @@ function Format-HookExtra {
 
 # The device command of the hook -Command, such as goal-control, whose method is its name in capitals with '_' for '-'
 # (GOAL_CONTROL), with the arguments from Format-HookExtra.
-function Format-HookCall([string]$Command, [string[]]$Extras = @(), [switch]$OwnerPhone) {
-    if ($OwnerPhone -and $Command -eq 'customization-eval' -and $Extras -contains (Format-HookExtra do s open)) {
-        $Extras += Format-HookExtra ownerPhone b true
-    }
+function Format-HookCall([string]$Command, [string[]]$Extras = @()) {
     $method = $Command.ToUpperInvariant().Replace('-', '_')
     (@("content call --uri $KestrelHookUri --method $method") + $Extras) -join ' '
 }
