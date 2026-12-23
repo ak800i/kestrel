@@ -118,9 +118,9 @@ object VisionParses {
     fun isParse(request: ChatRequest): Boolean = request.tools.singleOrNull()?.name == TOOL
 
     /**
-     * Whether a malformed [response] is worth asking for once more (plan 9B, A77): only a reply that ended whole, with no more
-     * elements than the cap, as one that wrote a box as "..." did. A reply cut at the output limit, filtered, or over the cap
-     * would come back so again.
+     * Whether a [response] that gave no usable parse, malformed or disagreeing with OCR, is worth asking for once more (plan 9B,
+     * A77 and A78): only a reply that ended whole, with no more elements than the cap, as one that wrote a box as "..." did. A
+     * reply cut at the output limit, filtered, or over the cap would come back so again.
      */
     fun worthAsking(response: ChatResponse): Boolean {
         if (response.stop != StopReason.END && response.stop != StopReason.TOOL_CALL) return false

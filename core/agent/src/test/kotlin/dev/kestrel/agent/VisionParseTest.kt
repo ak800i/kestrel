@@ -263,6 +263,24 @@ class VisionParseTest {
         }
     }
 
+    // A78: a well-formed reply that disagrees with OCR is asked for again only when it ended whole, as a malformed one is; cut
+    // at the output limit or filtered, it would come back so again, and it costs one request.
+    @Test
+    fun aDisagreeingParseThatEndedCutOrFilteredIsAskedOnce() = runTest {
+        val words = (1..10).joinToString(",", "[", "]") { """{"text": "Word $it", "role": "text", "box": [0, ${it * 50}, 200, ${it * 50 + 20}]}""" }
+        for (stop in listOf("MAX_TOKENS", "FILTERED")) {
+            val disagreeing = buildJsonObject {
+                put("parse", Json.parseToJsonElement(words))
+                put("stop", stop)
+            }
+            val harness = drawing(disagreeing, disagreeing)
+            harness.eyes.lines = listOf(OcrLine("Word 1", IntRect(0, 100, 200, 150), 0.9))
+
+            assertEquals(stop, VisionCounts(asked = 1, disagreed = 1), harness.run("Draw a circle").vision)
+            assertEquals(stop, 1, harness.model.parses.size)
+        }
+    }
+
     // Behaviour 4: a recorded reply becomes elements in screen coordinates, and a malformed one is refused.
     @Test
     fun aReplyIsParsedStrictly() {
