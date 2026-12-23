@@ -251,7 +251,7 @@ object Tools {
         ),
         tool(
             LOOK_CLOSER,
-            "When the observation misses something that the screen shows: the first call reads text with OCR, the second may send a screenshot, the third asks the owner to pick a number.",
+            "When the observation misses something that the screen shows: the first call reads text with OCR, the second may send a screenshot, the third asks the owner to pick a number. On a target whose text was cut, each call first reads that whole text in pages.",
             listOf(optionalTarget, reason),
             listOf("reason"),
         ),

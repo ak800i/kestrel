@@ -11,6 +11,7 @@ import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.RoleModel
 import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.screen.model.IntRect
@@ -32,11 +33,48 @@ internal class LookCloser(private val run: TaskRun) {
     private val calls = mutableMapOf<Signature, Int>()
     private var ocrMissing = false
 
+    // How far look_closer read each cut text, by the element's key: the text that it read and the character after its last page.
+    private class Reading(val text: String, val next: Int)
+
+    private val readings = mutableMapOf<String, Reading>()
+
+    /**
+     * The text step (plan 9B, A78): on a target whose line cut its text ([TableEntry.fullText]), the text that the tree holds,
+     * redacted, in pages of [PAGE] characters, before any OCR or picture. A later call on the same text goes on where the
+     * last page ended, [OVERLAP] characters back, so that the model can join the pages; a text that changed since starts
+     * again at its first character, and says so. Null when the target's line cut nothing, or its text was read to its end.
+     */
+    private suspend fun text(call: AgentCall.LookCloser, target: TableEntry): Done? {
+        val whole = target.fullText ?: return null
+        val key = target.key ?: return null
+        val before = readings[key]
+        val changed = before != null && before.text != whole
+        val start = if (before == null || changed) 0 else before.next
+        if (start >= whole.length) return null
+        val from = safe(whole, if (start == 0) 0 else start - OVERLAP)
+        val end = safe(whole, minOf(whole.length, from + PAGE))
+        readings[key] = Reading(whole, end)
+        val again = if (changed) " The text changed since the last read, so this starts again at its first character." else ""
+        val next = if (end >= whole.length) "This is the end of the text." else "look_closer on [${target.number}] again reads on from character ${end - OVERLAP + 1}."
+        val line = "look_closer read characters ${from + 1}–$end of ${whole.length} of [${target.number}]'s text.$again $next\n" +
+            run.quoting.quoteWhole(whole.substring(from, end))
+        run.auditNote(Tools.LOOK_CLOSER, line)
+        return Done(
+            call.tool, target = target, result = line, after = run.fresh(), read = true,
+            summary = "Step ${run.replies}: look_closer read characters ${from + 1} to $end of a text.",
+            last = "look_closer read characters ${from + 1}–$end of a text",
+        )
+    }
+
+    // [index] moved back off the second half of a surrogate pair, so that a page never splits a character.
+    private fun safe(text: String, index: Int): Int = if (index in 1 until text.length && text[index].isLowSurrogate()) index - 1 else index
+
     /** Why a capture gave no picture: a secure window, or Kestrel's fixed sentence of `Capture.NotNow`. */
     private class NoCapture(val secure: Boolean, val reason: String) : Exception(null, null, false, false)
 
     suspend fun step(call: AgentCall.LookCloser): Done {
         val target = call.target?.let(run.observation.table::entry)
+        target?.let { text(call, it) }?.let { return it }
         val signature = run.observation.signature
         val count = calls.getOrDefault(signature, 0)
         calls[signature] = count + 1
@@ -290,6 +328,10 @@ internal class LookCloser(private val run: TaskRun) {
         const val CHANGED = "The screen changed while the owner answered, so Kestrel took no screenshot."
         const val MOVED = "The screen moved while Kestrel captured it, so Kestrel took no screenshot."
         private const val CAPTURES = 2
+
+        // A page of a cut text and the characters that the next page repeats of it (plan 9B, A78).
+        const val PAGE = 2_000
+        const val OVERLAP = 100
 
         // Kestrel learns of a move about 150 ms after it: an app's content-change events come at most every 100 ms, and
         // Android delivers them 50 ms later (the service's notificationTimeout). Once the event is in, the snapshot cache

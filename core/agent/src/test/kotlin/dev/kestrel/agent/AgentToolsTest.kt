@@ -158,6 +158,26 @@ class AgentToolsTest {
         assertEquals(listOf(0, 0, numbers.size), harness.owner.highest)
     }
 
+    // A78: look_closer on a field whose value the line cut reads the field's whole text in pages, before any OCR or picture:
+    // each page names its characters, a later call goes on with a small overlap, and the last page says that it is the end.
+    @Test
+    fun lookCloserOnACutValueReadsItsWholeTextInPages() = runTest {
+        val note = (1..800).joinToString(" ") { "word$it" }
+        val screen = ScreenBuilder.screen("com.example.notes") { field("Note", note, 300, viewId = "editor") }
+        val closer = call("look_closer", "Note", null, null, "reason" to "read the whole note")
+        val harness = Harness(screen, listOf(closer, closer, closer, closer, call("fail", null, null, null, "reason" to "Stop.")))
+
+        harness.run("Read my note")
+
+        val first = harness.requestText(1)
+        assertTrue(first, "characters 1–2000 of ${note.length}" in first && "word1 word2" in first)
+        assertEquals(0, harness.eyes.captures)
+        val second = harness.requestText(2)
+        assertTrue(second, "characters 1901–3900 of ${note.length}" in second)
+        val last = harness.requestText(4)
+        assertTrue(last, "of ${note.length}" in last && "the end of the text" in last && "word800" in last)
+    }
+
     // Plan 7F: with more than 4 numbers on the screen, the card offers none; the owner gives the number on its keypad,
     // which keeps to the highest number.
     @Test
