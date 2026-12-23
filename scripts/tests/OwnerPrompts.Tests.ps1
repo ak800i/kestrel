@@ -24,6 +24,27 @@ Describe 'The A71 prompts that reach the run log' {
             $Value -is [CommandExpressionAst] -and (Test-ItemText $Value.Expression $Allowed)
         }
 
+        # The logged answer: one of the fixed answers, or the dry run's, which its parameter's ValidateSet limits to them.
+        function Test-ChoiceAssignment($Value, $Function) {
+            if ($Value -is [IfStatementAst]) {
+                foreach ($body in @($Value.Clauses.Item2) + $Value.ElseClause) {
+                    if (!$body -or $body.Statements.Count -ne 1 -or !(Test-ChoiceAssignment $body.Statements[0] $Function)) { return $false }
+                }
+                return $true
+            }
+            if ($Value -is [PipelineAst] -and $Value.PipelineElements.Count -eq 1) { $Value = $Value.PipelineElements[0] }
+            if ($Value -isnot [CommandExpressionAst]) { return $false }
+            $expression = $Value.Expression
+            if ($expression -is [StringConstantExpressionAst]) { return $expression.Value -in 'no answer', 'go', 'skip', 'quit' }
+            if ($expression.Extent.Text -ne '$DryRunAnswer.ToLowerInvariant()') { return $false }
+            $parameter = @($Function.Parameters) + @($Function.Body.ParamBlock.Parameters) |
+                Where-Object { $_ -and $_.Name.VariablePath.UserPath -eq 'DryRunAnswer' }
+            $sets = @($parameter.Attributes | Where-Object { $_ -is [AttributeAst] -and $_.TypeName.FullName -eq 'ValidateSet' })
+            if ($sets.Count -ne 1 -or $sets[0].NamedArguments.Count) { return $false }
+            $values = @($sets[0].PositionalArguments)
+            $values.Count -gt 0 -and !($values | Where-Object { $_ -isnot [StringConstantExpressionAst] -or $_.Value -notin 'go', 'skip', 'quit' })
+        }
+
         function Find-UnsafeItemText($Tree, [string]$File) {
             if ($File -eq 'a71-agent.ps1') {
                 $model = $Tree.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'CompareModel' }
@@ -65,6 +86,7 @@ Describe 'The A71 prompts that reach the run log' {
                         'a71-agent.ps1//$CompareModel' { $false }
                         'a71-agent.ps1//$compareRefused' { Test-ItemAssignment $node.Right '$CompareModel' }
                         'lib/Session.ps1/Request-OwnerItemAnswer/$mode' { Test-ItemAssignment $node.Right @() }
+                        'lib/Session.ps1/Request-OwnerItemAnswer/$choice' { Test-ChoiceAssignment $node.Right $parent }
                         'lib/Session.ps1/Request-OwnerItemAnswer/$Prompt' { $false }
                         default { $true }
                     }
@@ -111,5 +133,19 @@ Describe 'The A71 prompts that reach the run log' {
             Find-UnsafeItemText $tree $name
         }
         $problems | Should -BeNullOrEmpty
+    }
+
+    It 'refuses a logged answer that takes the owner''s typed text' {
+        $source = (Get-Content -Raw -LiteralPath "$PSScriptRoot\..\lib\Session.ps1").Replace(
+            "`$choice = if (`$typed -eq 'q')", "`$choice = `$answer`n            `$unused = if (`$typed -eq 'q')")
+        $tree = [Parser]::ParseInput($source, [ref]$null, [ref]$null)
+        Find-UnsafeItemText $tree 'lib/Session.ps1' | Should -Match 'unapproved source for \$choice'
+    }
+
+    It 'refuses a dry-run answer that its parameter does not limit to the fixed answers' {
+        $source = (Get-Content -Raw -LiteralPath "$PSScriptRoot\..\lib\Session.ps1").Replace(
+            "[ValidateSet('go', 'skip', 'quit')][string]`$DryRunAnswer", "[string]`$DryRunAnswer")
+        $tree = [Parser]::ParseInput($source, [ref]$null, [ref]$null)
+        Find-UnsafeItemText $tree 'lib/Session.ps1' | Should -Match 'unapproved source for \$choice'
     }
 }
