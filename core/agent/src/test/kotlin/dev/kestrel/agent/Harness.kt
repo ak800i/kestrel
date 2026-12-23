@@ -3,8 +3,11 @@ package dev.kestrel.agent
 import dev.kestrel.agent.loop.Conversation
 import dev.kestrel.agent.loop.RequestTokens
 import dev.kestrel.agent.observe.ObservationBuilder
+import dev.kestrel.agent.port.FormattingTrace
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.ModelInfo
+import dev.kestrel.agent.port.RequestRecorder
+import dev.kestrel.agent.replay.RequestRecord
 import dev.kestrel.agent.testing.FakeApps
 import dev.kestrel.agent.testing.FakeClock
 import dev.kestrel.agent.testing.FakeData
@@ -21,6 +24,7 @@ import dev.kestrel.agent.testing.FakeScreenshotConsent
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
+import dev.kestrel.providers.chat.ChatResponse
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -54,6 +58,9 @@ class Harness(
     val model = ScriptedModel(replies, model)
     val reports = mutableListOf<TaskReport>()
 
+    /** The formatting traces that a debug build's record would keep. */
+    val traces = mutableListOf<FormattingTrace>()
+
     // The run's use is recorded in the test's own thread, so that the test's time decides alone when the run ends.
     val agent: Agent get() = Agent(ports, settings, UseRecordings(Dispatchers.Unconfined))
 
@@ -72,6 +79,13 @@ class Harness(
         goal,
         history,
         guidance,
+        object : RequestRecorder {
+            override suspend fun recorded(record: RequestRecord, response: ChatResponse?) = Unit
+
+            override suspend fun traced(trace: FormattingTrace) {
+                traces += trace
+            }
+        },
     )
 
     /** Runs [text] as a task to its end and returns its one report. */

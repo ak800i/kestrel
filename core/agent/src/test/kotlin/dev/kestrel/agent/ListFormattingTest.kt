@@ -3,6 +3,7 @@ package dev.kestrel.agent
 import dev.kestrel.agent.loop.InkBox
 import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.CaptureTarget
+import dev.kestrel.agent.port.FormattingTrace
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
@@ -10,6 +11,7 @@ import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -177,6 +179,25 @@ class ListFormattingTest {
 
     @Test
     fun noPixelOfAPasswordFieldIsRead() = privacy(extra = { field("Password", "", FORBIDDEN.top, password = true) })
+
+    // Plan 9B's A71: a debug build's record keeps each reading's measurements, so that a misread mark can be explained
+    // after the run, and only coordinates and counts: no text of the screen.
+    @Test
+    fun aDebugRecordTracesEachTextsBoxAndReadingWithoutItsText() = runTest {
+        val harness = harness(listOf(Item(0, listOf("Alpha")), Item(1, listOf("Beta")))) { button("Add", 470, left = 900, right = 1040) }
+        harness.ink("Alpha" to struck)
+
+        harness.run(QUESTION)
+
+        val trace = harness.traces.single()
+        assertEquals(FormattingTrace.READ, trace.capture)
+        assertEquals(listOf("read" to "seen strikethrough", "covered" to null), trace.boxes.map { it.outcome to it.ink?.decision })
+        val alpha = trace.boxes.first().ink!!
+        assertEquals(listOf(false), alpha.lines.map { it.cut })
+        assertTrue(alpha.lines.single().longest > alpha.lines.single().rowInk.first())
+        val json = Json.encodeToString(FormattingTrace.serializer(), trace)
+        assertTrue(listOf("Alpha", "Beta", "Tasks", "Add").none { it in json })
+    }
 
     @Test
     fun noPixelOfADataSensitiveTextIsRead() = privacy(sensitive = "Beta")
