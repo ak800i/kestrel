@@ -511,7 +511,9 @@ object Tools {
                 "stop_text" to string("Stop when a row holding this text shows."),
                 "from" to string(
                     "Where an action on rows begins: top, the default, scrolls the list to its top first, so that the whole list is done; here begins " +
-                        "at the rows that show, as to go on after a repeat that stopped at count or a bound. A read always begins at the rows that show.",
+                        "at the rows that show: right after a repeat on the same list with the same effect, control and match, it goes on after the " +
+                        "rows that that repeat did, as after it stopped at count or a bound; otherwise at the first matching row that shows. " +
+                        "A read always begins at the rows that show.",
                     LoopStart.entries.map { it.wire },
                 ),
                 reason,

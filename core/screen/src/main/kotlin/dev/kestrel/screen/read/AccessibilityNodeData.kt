@@ -56,6 +56,16 @@ internal class AccessibilityNodeData(val info: AccessibilityNodeInfo) : NodeData
             ScrollActions.elementAxis(ScrollActions.axis(offered, className, info.collectionInfo?.rowCount, info.collectionInfo?.columnCount))
         }
     override val listRow: Int? get() = info.collectionItemInfo?.rowIndex
+
+    // A list of one column or one row counts its items in the other dimension; a grid's rows are no count of items.
+    override val listCount: Int?
+        get() = info.collectionInfo?.let { collection ->
+            when {
+                collection.columnCount == 1 && collection.rowCount >= 0 -> collection.rowCount
+                collection.rowCount == 1 && collection.columnCount >= 0 -> collection.columnCount
+                else -> null
+            }
+        }
     override val childCount: Int get() = info.childCount
 
     // The locations of all the text's characters (the texts asked are a few characters long), in screen coordinates; a

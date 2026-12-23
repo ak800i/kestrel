@@ -107,6 +107,16 @@ object ListRows {
     fun canScrollUp(list: ScreenElement): Boolean =
         ElementAction.SCROLL_UP in list.actions || (list.scrollAxis != ScrollAxis.HORIZONTAL && ElementAction.SCROLL_BACKWARD in list.actions)
 
+    /** Whether [list] shows all of its rows by its own report: it does not scroll and offers no scroll action. */
+    fun showsAll(list: ScreenElement): Boolean = !scrolls(list)
+
+    private fun scrolls(list: ScreenElement): Boolean = list.scrollable || list.actions.any { it in SCROLLS }
+
+    private val SCROLLS = setOf(
+        ElementAction.SCROLL_FORWARD, ElementAction.SCROLL_BACKWARD, ElementAction.SCROLL_UP, ElementAction.SCROLL_DOWN,
+        ElementAction.SCROLL_LEFT, ElementAction.SCROLL_RIGHT,
+    )
+
     /** Whether [element] is a list that the loop can read: it scrolls or holds rows. */
     fun isList(element: ScreenElement): Boolean = element.scrollable || element.className?.let { "RecyclerView" in it || "ListView" in it } == true
 }
@@ -188,25 +198,41 @@ data class LoopRecord(val handled: List<String>, val stop: LoopStop, val listEnd
 }
 
 /**
- * `repeat`'s loop over list items (plan 9B, Task 15; Coati 3.4): from the list's top, unless it only reads ([rewind]), it finds the
- * control in the first matching unhandled row,
- * acts, and records the item only when the list read again shows the operation's effect, matched by keys, never by
- * positions ([reconcile]); it scrolls when no unhandled match is visible, and stops at the count, the stop text, the
- * list's end, after [LoopSpec.WITHOUT_PROGRESS] actions without a handled item, when the change cannot be attributed to
- * one item ([LoopStop.AMBIGUOUS]), at its bounds or the task's step budget, and at once on a cancel or a pause. Two
- * visible rows with the same key are never told apart by their order on the screen: a [RowEffect.REMOVE] treats them as
- * one key with a count, a [RowEffect.STATE] or [RowEffect.EDIT] tells them apart by what the operation did to them, and an
- * [RowEffect.OPEN_AND_RETURN], which changes no row, by their places in the list ([LoopScreen.places]).
+ * What a loop that acts on rows knows of the rows that it did (plan 9B, A77): the keys that an operation made or did, the
+ * places of the opened rows with the key that each showed, the keys opened on the page that shows while it shows unchanged,
+ * and the state that a state operation sets. A call that goes on from the rows that show takes it over from the call right
+ * before it on the same list ([LoopStart.HERE]); every other call starts with none.
  */
-class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
+class LoopMemory {
+    // The keys that an operation made or did: an edited row's new key, a key whose rows now show the new state, an opened key.
+    internal val doneKeys = mutableMapOf<String, Int>()
+
+    // The places in the list of the rows that were opened, each with the key that it showed then ([LoopScreen.places]).
+    internal val opened = mutableMapOf<Int, String>()
+
+    // For rows without places: the keys opened on the page that shows, which hold only while that page shows unchanged.
+    internal val openedHere = mutableMapOf<String, Int>()
+    internal var page: List<String?>? = null
+    internal var target: Boolean? = null
+
+    override fun toString(): String = "LoopMemory(done=${doneKeys.size}, opened=${opened.size}, openedHere=${openedHere.size})"
+}
+
+/**
+ * `repeat`'s loop over list items (plan 9B, Task 15; Coati 3.4): from the list's top, unless it only reads or goes on from the
+ * rows that show ([rewind]), it finds the control in the first matching unhandled row, acts, and records the item only when
+ * the list read again shows the operation's effect, matched by keys, never by positions ([reconcile]); it scrolls when no
+ * unhandled match is visible, and stops at the count, the stop text, the list's end, after [LoopSpec.WITHOUT_PROGRESS]
+ * actions without a handled item, when the change cannot be attributed to one item ([LoopStop.AMBIGUOUS]), at its bounds or
+ * the task's step budget, and at once on a cancel or a pause. Two visible rows with the same key are never told apart by
+ * their order on the screen: a [RowEffect.REMOVE] treats them as one key with a count, a [RowEffect.STATE] or
+ * [RowEffect.EDIT] tells them apart by what the operation did to them, and an [RowEffect.OPEN_AND_RETURN], which changes no
+ * row, by their places in the list ([LoopScreen.places]) together with the keys that those places showed. A destructive
+ * action is never repeated on a guess: when a removal's result could also be an equal row that took the removed row's
+ * place, the loop stops as ambiguous unless the list's count or its showing all of its rows tells the two apart.
+ */
+class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen, private val memory: LoopMemory = LoopMemory()) {
     private val handled = mutableListOf<String>()
-
-    // The keys that an operation made, which are done: an edited row's new key, or a key whose rows now show the new state.
-    private val doneKeys = mutableMapOf<String, Int>()
-
-    // The places in the list of the rows that were opened ([LoopScreen.places]).
-    private val opened = mutableSetOf<Int>()
-    private var target: Boolean? = null
     private var actions = 0
     private var rewound = 0
     private var withoutProgress = 0
@@ -226,11 +252,23 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
             if (spec.stopText != null && rows.any { row -> row.texts.any { holds(it, spec.stopText) } }) return record(LoopStop.STOP_TEXT, listEnd)
             // An opened row comes back unchanged, so its place in the list tells it from an equal row.
             val places = if (spec.effect == RowEffect.OPEN_AND_RETURN) screen.places(before, list)?.takeIf { it.size == rows.size } else null
+            if (spec.effect == RowEffect.OPEN_AND_RETURN) {
+                // A place that was opened and now shows another row means that the list's order changed, so no place names its item.
+                if (places != null && rows.indices.any { memory.opened[places[it]]?.let { key -> key != rows[it].key } == true }) {
+                    return record(LoopStop.AMBIGUOUS, listEnd, REORDERED)
+                }
+                val shown = rows.map { it.key }
+                if (shown != memory.page) {
+                    memory.openedHere.clear()
+                    memory.page = shown
+                }
+            }
             // A read acts on no row, so no row is a candidate and none needs an identity, not even one that shows no text.
             val candidates = if (spec.effect == RowEffect.READ) emptyList() else rows.indices.filter { matches(rows[it]) && !done(rows[it], rows, places?.get(it)) }
             val at = candidates.firstOrNull()
             if (at == null) {
                 actions++
+                memory.page = null
                 screen.scroll(before, list)?.let { return record(it, listEnd = it == LoopStop.LIST_END) }
                 if (spec.effect == RowEffect.READ && spec.count != null && actions >= spec.count) return record(LoopStop.COUNT, listEnd)
                 val after = screen.read() ?: return record(LoopStop.LIST_GONE, listEnd)
@@ -246,9 +284,9 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
             if (key == null && spec.effect != RowEffect.REMOVE && spec.effect != RowEffect.STATE) {
                 return record(LoopStop.AMBIGUOUS, listEnd, "a matching row has no text that identifies it")
             }
-            // Without their places, equal rows that an opening operation leaves unchanged cannot be told apart once one of them was handled.
-            if (key != null && spec.effect == RowEffect.OPEN_AND_RETURN && place == null && (doneKeys[key] ?: 0) > 0) {
-                return record(LoopStop.AMBIGUOUS, listEnd, "equal rows cannot be told apart after one of them was opened")
+            // Without its place, a row equal to one that was opened, and not opened on this unchanged page, may be that row.
+            if (key != null && spec.effect == RowEffect.OPEN_AND_RETURN && place == null && (memory.doneKeys[key] ?: 0) > 0) {
+                return record(LoopStop.AMBIGUOUS, listEnd, UNPLACED)
             }
             val control = next.control ?: return record(LoopStop.AMBIGUOUS, listEnd, "a matching row has no control to act on")
             actions++
@@ -259,24 +297,35 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
                 screen.back()
                 after = screen.read() ?: return record(LoopStop.LIST_GONE, listEnd)
             }
-            val reconciled = if (key == null) proven(before, after, next) else reconcile(before, after, key, next)
-            when (reconciled) {
-                Reconciled.HANDLED -> {
+            when (val reconciled = if (key == null) proven(before, after, next) else reconcile(before, after, key, next)) {
+                Reconciled.Handled -> {
                     handled += key ?: LoopSpec.UNKEYED
-                    place?.let(opened::add)
+                    if (spec.effect == RowEffect.OPEN_AND_RETURN && key != null) {
+                        place?.let { memory.opened[it] = key }
+                        memory.openedHere[key] = (memory.openedHere[key] ?: 0) + 1
+                    }
                     withoutProgress = 0
                 }
-                Reconciled.NONE -> if (++withoutProgress >= LoopSpec.WITHOUT_PROGRESS) return record(LoopStop.NO_PROGRESS, listEnd)
-                Reconciled.AMBIGUOUS -> return record(LoopStop.AMBIGUOUS, listEnd, "the change after acting on a row cannot be attributed to one item")
+                Reconciled.None -> if (++withoutProgress >= LoopSpec.WITHOUT_PROGRESS) return record(LoopStop.NO_PROGRESS, listEnd)
+                is Reconciled.Ambiguous -> return record(LoopStop.AMBIGUOUS, listEnd, reconciled.why)
             }
         }
     }
 
-    private enum class Reconciled { HANDLED, NONE, AMBIGUOUS }
+    private sealed interface Reconciled {
+        data object Handled : Reconciled
+
+        data object None : Reconciled
+
+        data class Ambiguous(val why: String) : Reconciled
+    }
 
     // A loop that acts on rows works on the whole list, so it first scrolls the list to its top while the list can scroll up:
     // a row above the screen that the call began on was otherwise never visited, while the record said that the list's end was
-    // reached (plan 9B, A76). Null when the list's top shows, or else the loop's record.
+    // reached (plan 9B, A76). Each scroll must show that the list moved up, by rows with other texts or by the rows' positions;
+    // the list's top shows once the list offers no scroll up. A list that still offers one after a scroll that nothing shows
+    // to have moved, as when equal pages follow each other, leaves the top unknown, and the loop stops rather than claim the
+    // whole list (A77). Null when the list's top shows, or else the loop's record.
     private suspend fun rewind(started: Long): LoopRecord? {
         while (true) {
             screen.interrupted()?.let { return record(it, false) }
@@ -286,50 +335,58 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
             if (!ListRows.canScrollUp(before.elements[list])) return null
             actions++
             when (val stop = screen.scrollUp(before, list)) {
-                null -> Unit
-                LoopStop.LIST_END -> return null
+                null, LoopStop.LIST_END -> Unit
                 else -> return record(stop, false)
             }
             val after = screen.read() ?: return record(LoopStop.LIST_GONE, false)
-            if (keys(after) == keys(before)) return null
-            rewound++
+            val now = screen.list(after) ?: return record(LoopStop.LIST_GONE, false)
+            val rose = rose(before, list, after, now)
+            if (rose) rewound++
+            if (!ListRows.canScrollUp(after.elements[now])) return null
+            if (!rose) return record(LoopStop.NO_PROGRESS, false, TOP_UNKNOWN)
         }
+    }
+
+    // Whether the list moved towards its top between [before] and [after]: other rows show, or its first row's position fell.
+    private fun rose(before: ScreenSnapshot, list: Int, after: ScreenSnapshot, now: Int): Boolean {
+        val was = ListRows.of(before, list, RowEffect.READ, null)
+        val shown = ListRows.of(after, now, RowEffect.READ, null)
+        if (was.map { it.key } != shown.map { it.key }) return true
+        val from = was.firstOrNull()?.let { before.elements[it.index].listRow } ?: return false
+        val to = shown.firstOrNull()?.let { after.elements[it.index].listRow } ?: return false
+        return to < from
     }
 
     // The list read again after the action, matched by keys (R2-6).
     private fun reconcile(before: ScreenSnapshot, after: ScreenSnapshot, key: String, row: LoopRow): Reconciled {
-        val list = screen.list(after) ?: return Reconciled.AMBIGUOUS
-        val was = ListRows.of(before, screen.list(before)!!, spec.effect, spec.control)
+        val list = screen.list(after) ?: return Reconciled.Ambiguous(UNATTRIBUTED)
+        val listBefore = screen.list(before)!!
+        val was = ListRows.of(before, listBefore, spec.effect, spec.control)
         val now = ListRows.of(after, list, spec.effect, spec.control)
         val wasCounts = was.mapNotNull { it.key }.groupingBy { it }.eachCount()
         val nowCounts = now.mapNotNull { it.key }.groupingBy { it }.eachCount()
         return when (spec.effect) {
             RowEffect.READ -> error("Reading scrolls without acting on a row")
             RowEffect.REMOVE -> {
-                val dropped = (wasCounts[key] ?: 0) - (nowCounts[key] ?: 0)
                 // Rows that moved in at the list's edge are no change; a row that left without being the acted one is.
                 val othersLost = wasCounts.any { (other, count) -> other != key && (nowCounts[other] ?: 0) < count && !leftAtEdge(was, now, other) }
-                when {
-                    dropped == 1 && !othersLost -> Reconciled.HANDLED
-                    dropped == 0 && !othersLost -> Reconciled.NONE
-                    else -> Reconciled.AMBIGUOUS
-                }
+                if (othersLost) Reconciled.Ambiguous(UNATTRIBUTED) else removal(before.elements[listBefore], after.elements[list], (wasCounts[key] ?: 0) - (nowCounts[key] ?: 0))
             }
             RowEffect.STATE -> {
                 val wasOn = was.filter { it.key == key }.map { it.checked }
                 val nowOn = now.filter { it.key == key }.map { it.checked }
                 val flipped = row.checked?.let { !it }
-                if (flipped == null || wasOn.size != nowOn.size) return Reconciled.AMBIGUOUS
+                if (flipped == null || wasOn.size != nowOn.size) return Reconciled.Ambiguous(UNATTRIBUTED)
                 val gained = nowOn.count { it == flipped } - wasOn.count { it == flipped }
                 val othersChanged = was.filter { it.key != key }.any { other -> now.filter { it.key == other.key }.none { it.checked == other.checked } }
                 when {
                     gained == 1 && !othersChanged -> {
-                        target = flipped
-                        doneKeys[key] = (doneKeys[key] ?: 0) + 1
-                        Reconciled.HANDLED
+                        memory.target = flipped
+                        memory.doneKeys[key] = (memory.doneKeys[key] ?: 0) + 1
+                        Reconciled.Handled
                     }
-                    gained == 0 && !othersChanged -> Reconciled.NONE
-                    else -> Reconciled.AMBIGUOUS
+                    gained == 0 && !othersChanged -> Reconciled.None
+                    else -> Reconciled.Ambiguous(UNATTRIBUTED)
                 }
             }
             RowEffect.EDIT -> {
@@ -337,18 +394,18 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
                 val made = nowCounts.filter { (other, count) -> count > (wasCounts[other] ?: 0) }
                 when {
                     dropped == 1 && made.size == 1 && made.values.single() - (wasCounts[made.keys.single()] ?: 0) == 1 -> {
-                        doneKeys[made.keys.single()] = (doneKeys[made.keys.single()] ?: 0) + 1
-                        Reconciled.HANDLED
+                        memory.doneKeys[made.keys.single()] = (memory.doneKeys[made.keys.single()] ?: 0) + 1
+                        Reconciled.Handled
                     }
-                    dropped == 0 && made.isEmpty() -> Reconciled.NONE
-                    else -> Reconciled.AMBIGUOUS
+                    dropped == 0 && made.isEmpty() -> Reconciled.None
+                    else -> Reconciled.Ambiguous(UNATTRIBUTED)
                 }
             }
             RowEffect.OPEN_AND_RETURN -> if (now.mapNotNull { it.key }.toSet().containsAll(was.mapNotNull { it.key }.toSet())) {
-                doneKeys[key] = (doneKeys[key] ?: 0) + 1
-                Reconciled.HANDLED
+                memory.doneKeys[key] = (memory.doneKeys[key] ?: 0) + 1
+                Reconciled.Handled
             } else {
-                Reconciled.AMBIGUOUS
+                Reconciled.Ambiguous(UNATTRIBUTED)
             }
         }
     }
@@ -356,27 +413,42 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
     // Safe progress proved without an item's identity (R2-6): for a removal, the matching rows dropped by exactly one and no
     // other row changed; for a state, the matching rows in the new state rose by exactly one and no other row's state changed.
     private fun proven(before: ScreenSnapshot, after: ScreenSnapshot, row: LoopRow): Reconciled {
-        val list = screen.list(after) ?: return Reconciled.AMBIGUOUS
-        val was = ListRows.of(before, screen.list(before)!!, spec.effect, spec.control)
+        val list = screen.list(after) ?: return Reconciled.Ambiguous(UNATTRIBUTED)
+        val listBefore = screen.list(before)!!
+        val was = ListRows.of(before, listBefore, spec.effect, spec.control)
         val now = ListRows.of(after, list, spec.effect, spec.control)
         val othersWas = was.filterNot(::matches).map { it.key to it.checked }
         val othersNow = now.filterNot(::matches).map { it.key to it.checked }
         val othersSame = othersNow.containsAll(othersWas.filter { other -> other != othersWas.firstOrNull() && other != othersWas.lastOrNull() })
         return when (spec.effect) {
-            RowEffect.REMOVE -> when (was.count(::matches) - now.count(::matches)) {
-                1 -> if (othersSame) Reconciled.HANDLED else Reconciled.AMBIGUOUS
-                0 -> if (othersSame) Reconciled.NONE else Reconciled.AMBIGUOUS
-                else -> Reconciled.AMBIGUOUS
+            RowEffect.REMOVE -> {
+                val dropped = was.count(::matches) - now.count(::matches)
+                if (!othersSame || dropped !in 0..1) Reconciled.Ambiguous(UNATTRIBUTED) else removal(before.elements[listBefore], after.elements[list], dropped)
             }
             RowEffect.STATE -> {
-                val flipped = row.checked?.let { !it } ?: return Reconciled.AMBIGUOUS
+                val flipped = row.checked?.let { !it } ?: return Reconciled.Ambiguous(UNATTRIBUTED)
                 when (now.filter(::matches).count { it.checked == flipped } - was.filter(::matches).count { it.checked == flipped }) {
-                    1 -> if (othersWas == othersNow) Reconciled.HANDLED.also { target = flipped } else Reconciled.AMBIGUOUS
-                    0 -> if (othersWas == othersNow) Reconciled.NONE else Reconciled.AMBIGUOUS
-                    else -> Reconciled.AMBIGUOUS
+                    1 -> if (othersWas == othersNow) Reconciled.Handled.also { memory.target = flipped } else Reconciled.Ambiguous(UNATTRIBUTED)
+                    0 -> if (othersWas == othersNow) Reconciled.None else Reconciled.Ambiguous(UNATTRIBUTED)
+                    else -> Reconciled.Ambiguous(UNATTRIBUTED)
                 }
             }
-            else -> Reconciled.AMBIGUOUS
+            else -> Reconciled.Ambiguous(UNATTRIBUTED)
+        }
+    }
+
+    // Whether a removal took one item from the list, when the acted rows that show [dropped] by that many (A77). A drop of one
+    // is a removal unless the list's own count says that no item left. No drop is no removal only when nothing could have
+    // taken the removed row's place: the list's count stayed, or the list showed all of its rows before and after. Otherwise
+    // an equal row may have moved in, and a destructive action is never repeated on that guess.
+    private fun removal(was: ScreenElement, now: ScreenElement, dropped: Int): Reconciled {
+        val left = was.listCount?.let { count -> now.listCount?.let { count - it } }
+        return when {
+            dropped == 1 && (left == null || left == 1) -> Reconciled.Handled
+            dropped == 0 && left == 1 -> Reconciled.Handled
+            dropped == 0 && (left == 0 || (left == null && ListRows.showsAll(was) && ListRows.showsAll(now))) -> Reconciled.None
+            dropped == 0 && left == null -> Reconciled.Ambiguous(REPLACED)
+            else -> Reconciled.Ambiguous(UNATTRIBUTED)
         }
     }
 
@@ -385,16 +457,16 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
         was.firstOrNull()?.key == key || was.lastOrNull()?.key == key || now.isEmpty()
 
     // Whether a row with [row]'s key is done: a state row that shows the new state, an occurrence that an edit made, or an
-    // opened row, by its [place] when Kestrel knows it and else counted per key, so that equal rows are told apart by what
-    // was done to them.
+    // opened row: by its [place] when Kestrel knows it, where the place must still show the key that was opened there, and
+    // else only when it was opened on the page that shows, unchanged since.
     private fun done(row: LoopRow, rows: List<LoopRow>, place: Int?): Boolean {
         val key = row.key ?: return false
         return when (spec.effect) {
             RowEffect.READ -> error("A read has no candidates")
             RowEffect.REMOVE -> false
-            RowEffect.STATE -> target != null && row.checked == target
-            RowEffect.EDIT -> (doneKeys[key] ?: 0) > 0 && rows.count { it.key == key } <= (doneKeys[key] ?: 0)
-            RowEffect.OPEN_AND_RETURN -> if (place != null) place in opened else (doneKeys[key] ?: 0) >= rows.count { it.key == key }
+            RowEffect.STATE -> memory.target != null && row.checked == memory.target
+            RowEffect.EDIT -> (memory.doneKeys[key] ?: 0) > 0 && rows.count { it.key == key } <= (memory.doneKeys[key] ?: 0)
+            RowEffect.OPEN_AND_RETURN -> if (place != null) memory.opened[place] == key else (memory.openedHere[key] ?: 0) >= rows.count { it.key == key }
         }
     }
 
@@ -408,4 +480,12 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
     private fun record(stop: LoopStop, listEnd: Boolean, detail: String? = null) = LoopRecord(handled.toList(), stop, listEnd, actions, detail, rewound)
 
     override fun toString(): String = "ListLoop(spec=$spec, handled=${handled.size}, actions=$actions)"
+
+    companion object {
+        const val UNATTRIBUTED = "the change after acting on a row cannot be attributed to one item"
+        const val REPLACED = "the rows looked the same after a removal, so an equal row may have taken the removed row's place, and the list reports no count that tells"
+        const val REORDERED = "a row that was opened is no longer in its place, so the list's order changed"
+        const val UNPLACED = "a row equal to one that was opened shows, and without its place in the list it cannot be told from that row"
+        const val TOP_UNKNOWN = "scrolling up showed no movement while the list still offered to scroll up, so the list's top was not reached"
+    }
 }

@@ -1,5 +1,6 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.loop.ListLoop
 import dev.kestrel.agent.loop.Redacted
 import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.ConfirmEnd
@@ -215,7 +216,56 @@ class RepeatTest {
         assertTrue(same, "repeat did 3 rows" in same && "the list's end was reached" in same)
 
         val moved = openAndReturn(listOf("Avocado Toast", "Avocado Toast", "Bread"), shift = 10, detail = detail)
-        assertTrue(moved, "repeat did 1 rows" in moved && "equal rows cannot be told apart after one of them was opened" in moved)
+        assertTrue(moved, "repeat did 1 rows" in moved && ListLoop.UNPLACED in moved)
+    }
+
+    // A77: a call from the rows that show, right after a repeat on the same list with the same effect and rows unchanged, goes
+    // on after the rows that that repeat did; it does not open them again. After another step between them, or with the rows
+    // moved, nothing proves what the first repeat did, and the call begins at the first matching row that shows.
+    @Test
+    fun aLoopFromTheRowsThatShowGoesOnAfterTheRowsThatTheLoopBeforeItDid() = runTest {
+        val (opened, second) = twoOpenings()
+        assertEquals(listOf("Pasta", "Soup"), opened)
+        assertTrue(second, "it went on after the rows that the repeat before it did" in second && "Directions for Soup" in second)
+
+        val between = twoOpenings(between = call("update_checklist", null, null, null, "items" to listOf(mapOf("text" to "Read the recipes", "state" to "doing"))))
+        assertEquals(listOf("Pasta", "Pasta"), between.first)
+        assertTrue(between.second, "it began at the rows that show, with no rows done before" in between.second)
+
+        assertEquals(listOf("Pasta", "Pasta"), twoOpenings(moved = true).first)
+    }
+
+    // The titles that two open-and-return calls of one row each opened, the first from the top and the second from the rows
+    // that show, with [between] as a step between them; with [moved], the app moves its rows 10 pixels lower by itself once the
+    // second call was made. The second value is the second call's result.
+    private suspend fun twoOpenings(between: kotlinx.serialization.json.JsonObject? = null, moved: Boolean = false): Pair<List<String>, String> {
+        val titles = listOf("Pasta", "Soup", "Stew")
+        var lowered = 0
+        fun recipes() = ScreenBuilder.screen("com.example.recipes", "Recipes") {
+            val list = list("Recipes", 200, 2200, viewId = "recipes", atTop = true)
+            titles.forEachIndexed { index, title -> namedRow(listOf(title), 200 + lowered + index * 200, parent = list) }
+        }
+        fun open(vararg from: Pair<String, Any>) = call(
+            "repeat", null, null, null, "list" to mapOf("label" to "Recipes"), "effect" to "open-and-return", "count" to 1,
+            "reason" to "read each recipe", "category" to "reading", *from,
+        )
+        val replies = listOfNotNull(open(), between, open("from" to "here"), call("fail", null, null, null, "reason" to "Only inspected."))
+        val harness = Harness(recipes(), replies)
+        val opened = mutableListOf<String>()
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label in titles }) { snapshot ->
+            val title = snapshot.element((harness.screen.actions.last() as ScreenAction.Tap).key)!!.label!!
+            opened += title
+            ScreenBuilder("com.example.recipes", title, windowId = 2).apply { text("Directions for $title", 300) }.build()
+        }
+        harness.screen.on({ action, _ -> action is ScreenAction.Global }) { recipes() }
+        harness.screen.onSnapshot = {
+            if (moved && lowered == 0 && harness.model.left <= 1) {
+                lowered = 10
+                harness.screen.current = recipes()
+            }
+        }
+        harness.run("Which recipe uses black garlic?")
+        return opened to harness.requestText(if (between == null) 2 else 3)
     }
 
     // The result of one open-and-return over a list of [titles], whose rows open [detail]; Back shows the list again, its rows
@@ -253,7 +303,7 @@ class RepeatTest {
     fun aLoopThatActsOnRowsBeginsAtTheListsTop() = runTest {
         var shown = listOf("keep 3", "old 4")
         var top = false
-        val harness = Harness(notes(shown), listOf(repeatDelete, call("fail", null, null, null, "reason" to "Stopped")))
+        val harness = Harness(notes(shown, atTop = false), listOf(repeatDelete, call("fail", null, null, null, "reason" to "Stopped")))
         harness.owner.confirms += ConfirmEnd.YES
         harness.screen.on({ action, _ -> (action as? ScreenAction.Scroll)?.direction == Direction.UP && !top }) {
             top = true
@@ -275,7 +325,7 @@ class RepeatTest {
     }
 
     // A notes app's list of [titles], each row with its title and a "Delete" button.
-    private fun notes(titles: List<String>, atTop: Boolean = false): ScreenSnapshot = ScreenBuilder.screen("com.example.notes", "Notes") {
+    private fun notes(titles: List<String>, atTop: Boolean = true): ScreenSnapshot = ScreenBuilder.screen("com.example.notes", "Notes") {
         val list = list("Notes", 200, 2200, viewId = "notes", atTop = atTop)
         titles.forEachIndexed { index, title ->
             val row = group("note_$index", 200 + index * 200, 400 + index * 200, parent = list)
@@ -341,7 +391,8 @@ class RepeatTest {
                 call("fail", null, null, null, "reason" to "Stopped"),
             ),
         )
-        // Only the first delete removes its row; the others change nothing, so the loop stops without progress.
+        // Only the first delete removes its row; the next changes nothing that a list without a count can tell from an equal row
+        // that moved in, so the loop stops as ambiguous rather than delete again (A77).
         harness.screen.on({ action, snapshot -> shown.size == 2 && (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "Delete" }) {
             shown.removeAt(0)
             notes(shown)
@@ -352,7 +403,7 @@ class RepeatTest {
         val report = harness.run(TaskRequest(Harness.ID, "Delete them", conversation = Redacted.kestrel(block), recordedSteps = setOf(RecordedStep(1, 1)), command = 2))
 
         val loop = harness.requestText(1)
-        assertTrue(loop, "repeat did 1 rows" in loop && "it stopped: no-progress" in loop)
+        assertTrue(loop, "repeat did 1 rows" in loop && "it stopped: ambiguous" in loop)
         val refused = harness.lastRequestText()
         assertTrue(refused, "command 1's data note is no evidence for a task that acted on the screen" in refused)
         assertEquals(EndReason.FAILED_BY_MODEL, report.end)

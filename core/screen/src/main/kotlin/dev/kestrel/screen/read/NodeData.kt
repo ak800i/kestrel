@@ -65,6 +65,9 @@ interface NodeData {
 
     /** The row of a list's item that the node is, from its collection item info, or null when it is no such item. */
     val listRow: Int? get() = null
+
+    /** How many items the list that the node is holds, from its collection info, or null when it reports none. */
+    val listCount: Int? get() = null
     val childCount: Int
 
     fun child(index: Int): NodeData?

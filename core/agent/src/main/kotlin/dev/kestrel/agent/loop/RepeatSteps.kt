@@ -8,6 +8,7 @@ import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
+import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.MeasuredScroll
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -32,6 +33,9 @@ internal class RepeatSteps(private val run: TaskRun) {
         private set
     private var covered: Category? = null
 
+    // Where the newest loop that acted on rows ended, so that a call right after it can go on from there.
+    private var cursor: Cursor? = null
+
     suspend fun step(call: AgentCall.Repeat): Done {
         val entry = run.observation.table.entry(call.list)
         val listKey = entry?.key ?: return Done(call.tool, Outcome.Failed(NOT_A_LIST), entry)
@@ -39,22 +43,31 @@ internal class RepeatSteps(private val run: TaskRun) {
         val listIndex = first.elements.indexOfFirst { it.key == listKey }.takeIf { it >= 0 && ListRows.isList(first.elements[it]) }
             ?: return Done(call.tool, Outcome.Failed(NOT_A_LIST), entry)
         val spec = LoopSpec(call.effect, call.control, call.match, call.count, call.stopText, call.from)
+        val continued = cursor?.takeIf { call.from == LoopStart.HERE && it.continues(call, first, listIndex, run.replies) }
+        cursor = null
         active = call
-        val screen = Screen(call, first.elements[listIndex])
+        val screen = Screen(call, first.elements[listIndex], continued?.tracking ?: Tracking())
+        val memory = continued?.memory ?: LoopMemory()
         val record = try {
-            ListLoop(spec, screen).run()
+            ListLoop(spec, screen, memory).run()
         } finally {
             active = null
             covered = null
         }
         val brief = if (call.effect == RowEffect.READ) "repeat read ${screen.pages.size} pages" else "repeat did ${record.handled.size} rows"
-        val result = line(record, brief)
+        val start = when {
+            call.from != LoopStart.HERE || call.effect == RowEffect.READ -> ""
+            continued != null -> "it went on after the rows that the repeat before it did; "
+            else -> "it began at the rows that show, with no rows done before; "
+        }
+        val result = line(record, brief, start)
         // Each page is named by the loop's own step, the one that the checklist and finish take as the read's evidence, not
         // by the step at which its screen was read: the loop's later actions count as steps that prove nothing.
         val pages = screen.pages.mapIndexed { index, page -> page.earlier("Page ${index + 1} of ${screen.pages.size} of the read at step ${run.replies}") }
         // The screen that the loop ended on is the newest observation, after a measured drag the screen that the drag measured;
         // a read reads its rows too, unless it read that screen as its last page already.
         val end = screen.read()
+        if (call.effect != RowEffect.READ) cursor = screen.list(end)?.let { Cursor(call, end, it, run.replies, memory, screen.tracking) }
         val formatting = if (call.effect == RowEffect.READ) screen.last(end) else null
         val rows = if (call.effect == RowEffect.READ) screen.rows.summary().let { if (it.length + pages.sumOf(String::length) <= PAGE_CHARS) it else TOO_LONG } else null
         val line = listOfNotNull(result, screen.formattingLine(), rows).plus(pages).joinToString("\n")
@@ -83,26 +96,55 @@ internal class RepeatSteps(private val run: TaskRun) {
     /** Whether the loop's earlier yes covers [confirmation]: a delete inside the same loop. */
     fun covers(confirmation: Confirmation): Boolean = active != null && covered != null && confirmation.category == covered
 
-    // The record in fixed words, with each item's key quoted as screen text.
-    private fun line(record: LoopRecord, brief: String): String {
+    /**
+     * Where a loop that acted on rows ended (plan 9B, A77): its call, the rows of its list on the screen that it ended on, the
+     * step that it ended at, what it knew of the rows that it did, and the places of its list's rows. A call from the rows
+     * that show goes on from it only when it is the very next step, on the same list with the same effect, control and match,
+     * and the list shows the same rows in the same places, so that no other action can have changed what the loop knew.
+     */
+    private class Cursor(private val call: AgentCall.Repeat, end: ScreenSnapshot, list: Int, private val step: Int, val memory: LoopMemory, val tracking: Tracking) {
+        private val window = end.elements[list].windowId
+        private val listKey = end.elements[list].key
+        private val rows = shown(end, list)
+
+        fun continues(next: AgentCall.Repeat, snapshot: ScreenSnapshot, list: Int, nextStep: Int): Boolean =
+            nextStep == step + 1 && next.effect == call.effect && next.control == call.control && next.match == call.match &&
+                snapshot.elements[list].key == listKey && snapshot.elements[list].windowId == window && shown(snapshot, list) == rows
+
+        // The list's bounds, its rows' keys, and the bounds of every element of its rows.
+        private fun shown(snapshot: ScreenSnapshot, list: Int): Triple<IntRect, List<String?>, List<IntRect>> {
+            val listed = ListRows.of(snapshot, list, call.effect, call.control)
+            val bounds = listed.flatMap { row -> (listOf(row.index) + ListRows.descendants(snapshot, row.index)).map { snapshot.elements[it].bounds } }
+            return Triple(snapshot.elements[list].bounds, listed.map { it.key }, bounds)
+        }
+
+        override fun toString(): String = "Cursor(step=$step, effect=${call.effect})"
+    }
+
+    /**
+     * What a loop's screen tracks of its list across its scrolls: where the rows of an opening loop lie in the list ([places]),
+     * which no read's merge needs, the newest measured drag until its page is taken ([pending]), and the drag whose page the
+     * rows took last ([lastDrag]). A loop that goes on from another takes it over.
+     */
+    private class Tracking {
+        val places = RowPlaces()
+        var pending: MeasuredScroll? = null
+        var lastDrag: Long? = null
+    }
+
+    // The record in fixed words, with each item's key quoted as screen text, after what the loop began from ([start]).
+    private fun line(record: LoopRecord, brief: String, start: String = ""): String {
         val items = record.handled.joinToString("; ") { run.quoting.untrusted(it, ScreenText.VALUE_LIMIT) { text -> run.redactor.redact(text) } }
         val detail = record.detail?.let { " ($it)" }.orEmpty()
         val rewound = if (record.rewound > 0) "it first scrolled up ${record.rewound} ${if (record.rewound == 1) "time" else "times"} to the list's top; " else ""
-        return "$brief${if (items.isEmpty()) "" else ": $items"}; ${rewound}it stopped: ${record.stop.wire}$detail; " +
+        return "$brief${if (items.isEmpty()) "" else ": $items"}; $start${rewound}it stopped: ${record.stop.wire}$detail; " +
             "the list's end ${if (record.listEnd) "was reached" else "was not reached"}; ${record.actions} actions."
     }
 
-    private inner class Screen(private val call: AgentCall.Repeat, private val origin: ScreenElement) : LoopScreen {
+    private inner class Screen(private val call: AgentCall.Repeat, private val origin: ScreenElement, val tracking: Tracking) : LoopScreen {
         val pages = mutableListOf<Observation>()
         val rows = ScannedRows()
-
-        // Where the rows of an opening loop lie in the list, which no read's merge needs.
-        private val places = RowPlaces()
-
-        // The newest measured drag, until its page is taken, and the drag whose page the rows took last.
-        private var pending: MeasuredScroll? = null
-        private var lastDrag: Long? = null
-        override val moved: Boolean get() = ((pending?.evidence as? ScrollEvidence.Valid)?.motion?.delta ?: 0) > 0
+        override val moved: Boolean get() = ((tracking.pending?.evidence as? ScrollEvidence.Valid)?.motion?.delta ?: 0) > 0
         private val styles = ListTextStyles(run)
 
         // The newest screen whose rows the read took, how many it took, at how many Kestrel could look for formatting, and how
@@ -116,7 +158,7 @@ internal class RepeatSteps(private val run: TaskRun) {
         private var actions = 0
 
         // After a measured drag, the screen that the drag measured, so that its rows join by that measurement alone.
-        override suspend fun read(): ScreenSnapshot = pending?.after ?: run.fresh()
+        override suspend fun read(): ScreenSnapshot = tracking.pending?.after ?: run.fresh()
 
         // The list in the loop's window by its key, or after a change of keys the window's one list of the same class, view ID
         // and axis; a list on another screen, such as an opened row's, is not the loop's list, also with the same key.
@@ -134,13 +176,13 @@ internal class RepeatSteps(private val run: TaskRun) {
         // again after a row was opened and left keeps its places only when its rows are where they were.
         override fun places(snapshot: ScreenSnapshot, list: Int): List<Int>? {
             if (call.effect != RowEffect.OPEN_AND_RETURN) return null
-            val drag = pending
+            val drag = tracking.pending
             val placed = if (drag == null) {
-                if (places.needsMeasure) places.again(snapshot, list) else places.add(snapshot, list, null)
+                if (tracking.places.needsMeasure) tracking.places.again(snapshot, list) else tracking.places.add(snapshot, list, null)
             } else {
-                pending = null
-                lastDrag = drag.id
-                places.add(snapshot, list, drag)
+                tracking.pending = null
+                tracking.lastDrag = drag.id
+                tracking.places.add(snapshot, list, drag)
             }
             return placed?.places
         }
@@ -157,14 +199,11 @@ internal class RepeatSteps(private val run: TaskRun) {
         override suspend fun scroll(snapshot: ScreenSnapshot, list: Int): LoopStop? {
             val observation = run.observe(snapshot, last = null, targetKey = null)
             val number = observation.table.byKey(snapshot.elements[list].key)?.number ?: return LoopStop.LIST_GONE
-            if (call.effect == RowEffect.READ) {
-                val formatting = take(snapshot, list, observation.table)
-                pages += observation.withNotes(formatting.notes(observation.table, run::quoted))
-            }
+            page(snapshot, list, observation)
             step()
             scrollMeasure = when {
-                call.effect == RowEffect.READ && rows.needsMeasure -> ScrollMeasure(lastDrag)
-                call.effect == RowEffect.OPEN_AND_RETURN && places.needsMeasure -> ScrollMeasure(lastDrag)
+                call.effect == RowEffect.READ && rows.needsMeasure -> ScrollMeasure(tracking.lastDrag)
+                call.effect == RowEffect.OPEN_AND_RETURN && tracking.places.needsMeasure -> ScrollMeasure(tracking.lastDrag)
                 else -> null
             }
             val done = try {
@@ -172,7 +211,7 @@ internal class RepeatSteps(private val run: TaskRun) {
             } finally {
                 scrollMeasure = null
             }
-            pending = done.measured
+            tracking.pending = done.measured
             val evidence = done.measured?.evidence
             // Evidence that contradicts itself proves no movement, so it ends the merged list and never the list.
             if (evidence is ScrollEvidence.Invalid) rows.void(evidence.why)
@@ -183,6 +222,13 @@ internal class RepeatSteps(private val run: TaskRun) {
                 evidence is ScrollEvidence.Invalid -> LoopStop.NO_PROGRESS
                 else -> LoopStop.LIST_END
             }
+        }
+
+        // A read takes the rows and the formatting of each page that it leaves or ends on, once.
+        private suspend fun page(snapshot: ScreenSnapshot, list: Int, observation: Observation) {
+            if (call.effect != RowEffect.READ) return
+            val formatting = take(snapshot, list, observation.table)
+            pages += observation.withNotes(formatting.notes(observation.table, run::quoted))
         }
 
         /**
@@ -199,9 +245,9 @@ internal class RepeatSteps(private val run: TaskRun) {
         // The rows of one screen of the list and their formatting, read once per screen.
         private suspend fun take(snapshot: ScreenSnapshot, list: Int, table: ObservationTable): ListFormatting {
             val formatting = styles.read(snapshot, list, table)
-            rows.add(snapshot, list, table, formatting, run::quoted, pending)
-            pending?.let { lastDrag = it.id }
-            pending = null
+            rows.add(snapshot, list, table, formatting, run::quoted, tracking.pending)
+            tracking.pending?.let { tracking.lastDrag = it.id }
+            tracking.pending = null
             newest = formatting
             screens++
             if (formatting.looked) looked++

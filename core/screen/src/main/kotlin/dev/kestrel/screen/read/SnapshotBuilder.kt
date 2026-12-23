@@ -192,6 +192,7 @@ class SnapshotBuilder(
             scrollAxis = node.scrollAxis,
             sliderPercent = if (node.slider) node.sliderPercent else null,
             listRow = node.listRow,
+            listCount = node.listCount,
         )
     }
 

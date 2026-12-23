@@ -41,6 +41,12 @@ class ListLoopTest {
         // Whether the screen can place its rows, as a list with positions or with measured drags can.
         var placed = false
 
+        // Whether the rows carry the list's positions, and the list its count of items, as a list's collection info gives them.
+        var positioned = false
+        var counted = false
+        var scrolls = 0
+        var scrollsUp = 0
+
         override suspend fun read(): ScreenSnapshot = snapshot()
 
         override fun list(snapshot: ScreenSnapshot): Int? = 0.takeIf { snapshot.elements.isNotEmpty() }
@@ -58,15 +64,22 @@ class ListLoopTest {
             return LoopScreen.Acted(ran = true)
         }
 
+        // A scroll that moved the list says so, as a measured drag does, also between two equal pages.
+        override var moved = false
+
         override suspend fun scroll(snapshot: ScreenSnapshot, list: Int): LoopStop? {
             steps--
+            scrolls++
+            moved = false
             if (offset + window >= items.size) return LoopStop.LIST_END
             offset = minOf(offset + window - 1, maxOf(0, items.size - window))
+            moved = true
             return null
         }
 
         override suspend fun scrollUp(snapshot: ScreenSnapshot, list: Int): LoopStop? {
             steps--
+            scrollsUp++
             if (offset == 0) return LoopStop.LIST_END
             offset = maxOf(0, offset - (window - 1))
             return null
@@ -84,13 +97,19 @@ class ListLoopTest {
 
         fun snapshot(): ScreenSnapshot {
             if (offset > maxOf(0, items.size - window)) offset = maxOf(0, items.size - window)
-            // The list can scroll up while rows lie above it, as a RecyclerView offers its backward scroll.
-            val up = if (offset > 0) setOf(ElementAction.SCROLL_BACKWARD) else emptySet()
-            val elements = mutableListOf(element(0, null, IntRect(0, 0, 1000, 2000), className = "androidx.recyclerview.widget.RecyclerView", scrollable = true, actions = up))
+            // The list offers a scroll back while rows lie above it and one on while rows lie below it, and it scrolls only when
+            // it offers one, as a RecyclerView reports them.
+            val scrolls = setOfNotNull(ElementAction.SCROLL_BACKWARD.takeIf { offset > 0 }, ElementAction.SCROLL_FORWARD.takeIf { offset + window < items.size })
+            val elements = mutableListOf(
+                element(
+                    0, null, IntRect(0, 0, 1000, 2000), className = "androidx.recyclerview.widget.RecyclerView", scrollable = scrolls.isNotEmpty(), actions = scrolls,
+                    listCount = items.size.takeIf { counted },
+                ),
+            )
             items.drop(offset).take(window).forEachIndexed { position, item ->
                 val top = position * 200
                 val row = elements.size
-                elements += element(row, 0, IntRect(0, top, 1000, top + 200), clickable = true)
+                elements += element(row, 0, IntRect(0, top, 1000, top + 200), clickable = true, listRow = (offset + position).takeIf { positioned })
                 // A row that shows nothing yet, as a row half outside the list's edge does.
                 if (item.blank) return@forEachIndexed
                 elements += element(elements.size, row, IntRect(0, top, 600, top + 100), text = item.title)
@@ -113,6 +132,8 @@ class ListLoopTest {
             checked: Boolean = false,
             scrollable: Boolean = false,
             actions: Set<ElementAction> = emptySet(),
+            listRow: Int? = null,
+            listCount: Int? = null,
         ) = ScreenElement(
             key = "$PACKAGE|$index|${text ?: description ?: className}",
             windowId = 1,
@@ -129,6 +150,8 @@ class ListLoopTest {
             scrollable = scrollable,
             scrollAxis = axis.takeIf { scrollable },
             actions = actions,
+            listRow = listRow,
+            listCount = listCount,
         )
 
         companion object {
@@ -318,7 +341,7 @@ class ListLoopTest {
 
         val unplaced = FakeList(recipes(), window = 4, onAct = {})
         val stopped = run(unplaced, RowEffect.OPEN_AND_RETURN, null, "Milk")
-        assertEquals(LoopStop.AMBIGUOUS to "equal rows cannot be told apart after one of them was opened", stopped.stop to stopped.detail)
+        assertEquals(LoopStop.AMBIGUOUS to ListLoop.UNPLACED, stopped.stop to stopped.detail)
         assertEquals(1, unplaced.acted.size)
     }
 
@@ -352,5 +375,80 @@ class ListLoopTest {
         assertEquals(0 to 1, continued.rewound to continued.handled.size)
         val read = FakeList(marked(12, emptySet()), window = 4, onAct = remove).apply { offset = 8 }
         assertEquals(0, run(read, RowEffect.READ, null, null).rewound)
+    }
+
+    // A77, finding 1: after a removal an equal row can slide into view, so the visible rows look as before. A destructive loop
+    // never deletes again on that guess: without the list's count it stops ambiguous after one delete; with the count it
+    // knows that the item left, and a count of one stops at one delete.
+    @Test
+    fun aRemovalThatAnEqualRowReplacesIsNeverRepeatedOnAGuess() = runTest {
+        fun milk() = MutableList(3) { Item("Milk", "marked") }
+        val uncounted = FakeList(milk(), window = 2, onAct = remove)
+
+        val stopped = run(uncounted, RowEffect.REMOVE, "Delete", "marked", count = 1)
+
+        assertEquals(1, uncounted.acted.size)
+        assertEquals(LoopStop.AMBIGUOUS to 0, stopped.stop to stopped.handled.size)
+
+        val counted = FakeList(milk(), window = 2, onAct = remove).apply { this.counted = true }
+        val record = run(counted, RowEffect.REMOVE, "Delete", "marked", count = 1)
+        assertEquals(1, counted.acted.size)
+        assertEquals(LoopStop.COUNT to 1, record.stop to record.handled.size)
+        assertEquals(2, counted.items.size)
+    }
+
+    // A77, finding 2: an opened place remembers the row that it showed. A list that puts a new row at its top after a return,
+    // or that swaps two rows, shows another row at an opened place, and the loop stops instead of opening a row twice.
+    @Test
+    fun aListWhoseOrderChangesAfterAnOpeningStopsInsteadOfOpeningARowTwice() = runTest {
+        fun recipes() = listOf("Soup", "Pie", "Salad", "Stew").map { Item(it, "card") }.toMutableList()
+        var added = false
+        val shifted = FakeList(recipes(), onAct = {}, after = {
+            if (!added) items.add(0, Item("Bread", "card")).also { added = true }
+        }).apply { placed = true }
+
+        val shift = run(shifted, RowEffect.OPEN_AND_RETURN, null, null)
+
+        assertEquals(LoopStop.AMBIGUOUS to 1, shift.stop to shifted.acted.size)
+
+        val swapped = FakeList(recipes(), onAct = {}, after = { items.add(0, items.removeAt(1)) }).apply { placed = true }
+        val swap = run(swapped, RowEffect.OPEN_AND_RETURN, null, null)
+        assertEquals(swapped.acted.size, swapped.acted.map(System::identityHashCode).toSet().size)
+        assertEquals(LoopStop.AMBIGUOUS to 1, swap.stop to swapped.acted.size)
+    }
+
+    // A77, finding 3: equal pages that follow each other show no movement by their texts. Without positions the rewind
+    // stops rather than take a page in the middle for the top and claim the list's end; with positions it reaches the top
+    // and the matching row above.
+    @Test
+    fun equalPagesStopARewindThatCannotShowItsMovement() = runTest {
+        fun milk() = MutableList(9) { if (it == 0) Item("Bread", "marked") else Item("Milk", "plain") }
+        val unpositioned = FakeList(milk(), window = 2, onAct = remove).apply { offset = 7 }
+
+        val stopped = run(unpositioned, RowEffect.REMOVE, "Delete", "marked")
+
+        assertEquals(LoopStop.NO_PROGRESS to false, stopped.stop to stopped.listEnd)
+        assertEquals(0, unpositioned.acted.size)
+
+        val positioned = FakeList(milk(), window = 2, onAct = remove).apply {
+            offset = 7
+            this.positioned = true
+        }
+        val record = run(positioned, RowEffect.REMOVE, "Delete", "marked")
+        assertEquals(LoopStop.LIST_END to 1, record.stop to record.handled.size)
+        assertEquals(7, record.rewound)
+    }
+
+    // A77, finding 4: without places, an opened row counts as done only on the page that it was opened on, unchanged since.
+    // An equal row met alone on a later page may be another item, and the loop stops instead of passing it by.
+    @Test
+    fun anEqualRowMetAgainAfterAScrollWithoutPlacesStopsTheLoop() = runTest {
+        val items = listOf("Milk", "Soup", "Pie", "Salad", "Stew", "Milk", "Bread").map { Item(it, "card") }.toMutableList()
+        val list = FakeList(items, window = 3, onAct = {})
+
+        val record = run(list, RowEffect.OPEN_AND_RETURN, null, "Milk")
+
+        assertEquals(LoopStop.AMBIGUOUS to 1, record.stop to list.acted.size)
+        assertFalse(record.listEnd)
     }
 }

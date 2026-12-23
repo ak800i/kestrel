@@ -114,6 +114,11 @@ data class ScreenElement(
      * scrolls, so `repeat` joins the pages of a list by it (spec 11.4).
      */
     val listRow: Int? = null,
+    /**
+     * How many items a list holds, as its collection info reports them for one column or one row, or null when it reports
+     * none. `repeat` takes it as evidence that a removal took one item from the list (spec 11.4).
+     */
+    val listCount: Int? = null,
 ) {
     /** Counts and lengths only, never screen text (spec 13.5): an element can carry a code or a message. */
     override fun toString(): String =
