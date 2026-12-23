@@ -153,7 +153,11 @@ internal class Done(
     val counted: Boolean = true,
     val held: Held? = null,
     val read: Boolean = false,
-    val acted: Boolean = tool in Tools.ACTING && tool != Tools.REPEAT,
+    /**
+     * Whether a step that acted may complete a checklist item: a loop that stopped before it finished its work acted on the
+     * screen, which the completion check counts, but proves no item done (spec 11.4).
+     */
+    val completes: Boolean = true,
     /** What Kestrel read of the formatting of a list on [after], which the observation of [after] shows (spec 11.3). */
     val formatting: ListFormatting? = null,
 ) {
@@ -305,9 +309,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val resultSteps = mutableSetOf<Int>()
     private val ownerSteps = mutableSetOf<Int>()
 
-    // The steps that acted on the screen without failing, other than list reads; with the steps of [resultSteps] and the
-    // steps that the owner did, they are the steps that a done item of the checklist may name (design 7.2 of sub-project 7).
+    // The steps that acted on the screen without failing, other than list reads, which the completion check counts as the
+    // task's own action (spec 11.8); [workSteps] are those of them that may complete a checklist item.
     private val actedSteps = mutableSetOf<Int>()
+    private val workSteps = mutableSetOf<Int>()
+
     val lastChecked = mutableMapOf<String, Boolean>()
 
     /**
@@ -585,7 +591,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val failed = done.failed
         if (done.outcome is Outcome.DataOk || done.read) resultSteps += replies
         if (done.result == OWNER_DID_IT_RESULT) ownerSteps += replies
-        if (done.executed && !failed && done.acted && !done.read) actedSteps += replies
+        if (done.executed && !failed && done.tool in Tools.ACTING && !done.read) {
+            actedSteps += replies
+            if (done.completes) workSteps += replies
+        }
         val rode = if (finishing) riding?.let(checklists::notKept) else reply.ride?.let { checklists.keep(checklists.checkRide(it, doneSteps())) }
         path.acted(done.outcome)
         (done.fault ?: done.repair)?.let(path::broke)
@@ -889,9 +898,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         replies++
     }
 
-    // The steps that a done item of the checklist may name (design 7.2 of sub-project 7): the steps that acted on the
-    // screen without failing, the steps whose result Kestrel read, and the steps that the owner did.
-    private fun doneSteps(): Set<Int> = actedSteps + resultSteps + ownerSteps
+    // The steps that a done item of the checklist may name (design 7.2 of sub-project 7): the steps that did their work on
+    // the screen without failing, the steps whose result Kestrel read, and the steps that the owner did.
+    private fun doneSteps(): Set<Int> = workSteps + resultSteps + ownerSteps
 
     /** Whether the round's limits are reached at [step] (plan 9B, Task 15: each of a loop's actions is a step). */
     fun nextStepReachesLimit(): Boolean = limits.reached(taskSteps + 1) != null

@@ -1,5 +1,6 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.loop.Redacted
 import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.ScreenAction
@@ -237,6 +238,39 @@ class RepeatTest {
         )
         assertEquals(1, harness.run("Remove").checklist?.open?.size)
         assertTrue(harness.requestText(2).contains("cannot mark c1 done"))
+    }
+
+    // A loop that removed a row acted on the screen, whatever stopped it, so the task proves its own result and cannot cite
+    // an earlier command's data note; only its checklist completion needs the loop to have finished its work.
+    @Test
+    fun aLoopThatRemovedARowBeforeItStoppedStillActedForTheFinishsEvidence() = runTest {
+        val shown = mutableListOf("old 1", "old 2")
+        val harness = Harness(
+            notes(shown),
+            listOf(
+                call(
+                    "repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "remove", "control" to "Delete", "match" to "old",
+                    "reason" to "delete the old notes", "category" to "deleting",
+                ),
+                call("finish", null, null, null, "summary" to "Deleted.", "evidence" to listOf(mapOf("command" to 1, "step" to 1))),
+                call("fail", null, null, null, "reason" to "Stopped"),
+            ),
+        )
+        // Only the first delete removes its row; the others change nothing, so the loop stops without progress.
+        harness.screen.on({ action, snapshot -> shown.size == 2 && (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "Delete" }) {
+            shown.removeAt(0)
+            notes(shown)
+        }
+        harness.owner.confirms += ConfirmEnd.YES
+        val block = "${TaskRequest.CONVERSATION_HEADER}\n  Command 1: \"Which notes are old?\"\n    Data from list_sms at step 1: \"old 1, old 2\""
+
+        val report = harness.run(TaskRequest(Harness.ID, "Delete them", conversation = Redacted.kestrel(block), recordedSteps = setOf(RecordedStep(1, 1)), command = 2))
+
+        val loop = harness.requestText(1)
+        assertTrue(loop, "repeat did 1 rows" in loop && "it stopped: no-progress" in loop)
+        val refused = harness.lastRequestText()
+        assertTrue(refused, "command 1's data note is no evidence for a task that acted on the screen" in refused)
+        assertEquals(EndReason.FAILED_BY_MODEL, report.end)
     }
 
     @Test
