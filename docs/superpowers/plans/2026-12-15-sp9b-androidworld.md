@@ -1329,3 +1329,25 @@ Two reviews of `f7a1a2e0..25feaea8` and the root cause of ExpenseDeleteSingle's 
 Against A72's targeted run (`060715`), counted in the same way from the transcripts: 4 calls with a rejected edit instead of 22 (1 of them saved other changes, against 18), no conflict of edits instead of 8, no blocked finish instead of 1, no finish refused for a gone element instead of 1, 13 standalone updates instead of 18, 88 replies instead of 95, and no limit stop instead of 1. One run switched models instead of none: SystemWifiTurnOffVerify made no progress for three steps, two `look_closer` steps without an answer and a Back that changed nothing, and its stronger model's replies cost most of its 9.25 credits. Of the four remaining refusals, three were a focus on an item that an earlier call had closed, which changed nothing else, and one was the doing conflict that `0c4195e2` fixed.
 
 The gate passed: `scripts\test-scripts.ps1`, `testDebugUnitTest`, `lintDebug`, the agent's `ktlintCheck` and 801 JVM tests, and the 68 AndroidWorld host tests.
+
+### A74. Measuring how far a list moved, 23 December 2026
+
+`f5e75aa6` fixes the overlap problem of A73. [The merged row list in section 11.4](../specs/2026-11-12-kestrel-design.md#114-tools) gives the rule. No task or app name enters the decision.
+
+**Measurements on kestrel-aw, API 33.** A temporary hook recorded only coordinates, counts and times during a scroll and its settle wait. AndroidWorld seeded the apps. The gesture moved for 500 ms, then another 4 px over 240 ms so it ended slowly. The figures below are what the tested lists reported, not promises about every screen of an app.
+
+| List | `scrollDeltaY`, `scrollY/maxScrollY` | `itemCount`, `fromIndex..toIndex` | Collection and row bounds |
+|---|---|---|---|
+| Tasks.org | A 1,254 px drag gave sums of 1,049, 1,208, 1,209 and 320 px; absolute offsets stayed 0/0. | 26; final ranges 4..13, 10..19, 15..23 and 17..25. | Collection row count −1, no item positions. The list's top moved up 146, 0, 1 and 0 px. Shared row edges moved 1,195, 1,208, 1,210 and 320 px, exactly the sums plus those movements. The next drag gave no event and no movement. |
+| Pro Expense | A 904 px drag gave 112, −1, +1 px and the next −1, +1; 0/0. | 3, 0..2. | Count 3; only three children had positions, 0 to 2. The other children included overlapping labels. Content moved 112 px, then 0. |
+| Markor file list | No scroll event on the five-file fixture. | Not reported. | Row count −1, no positions. All five rows fit and stayed in place. This did not establish how a longer list reports motion. |
+| Android Settings | Two 904 px drags gave sums of 425 and 866; 425/2669 then 1291/2669. | All −1. | No collection or item positions. The list's top moved from 770 to 349 px, then stayed there. Row edges moved 846 and 866 px. |
+
+The requested distance was not the displacement, even before the last page. On Tasks.org the ordinary scroll first moved just the toolbar by 147 px with no list event. A 904 px drag that started 140 px above the bottom hit the navigation area and moved nothing. Starting above it gave five movements, including a final 494 px. The event range alone was not a row map: the first longer drag ended with twelve visible children but a range of ten items. Android clipped the last child to three pixels. The longer gesture took 1,003 to 1,474 ms per page including settling.
+
+**Test first.** In `ScannedRowsTest`, the repeated block stopped at one page and four rows instead of seven. The clamped movement and the clipped rows with a moving toolbar gave no list instead of five rows. The full jump, inconsistent bounds and overshoot gave the old missing-position explanation instead of the specific reason. `ScrollTraceTest` got 28 instead of 320 px when only the last event counted, and 210 instead of no evidence after a reversal. The restored implementation passed the agent and screen tests, Kotlin style, `scripts\test-scripts.ps1`, `testDebugUnitTest`, `lintDebug` and all 68 AndroidWorld host tests.
+
+**Runs under `9b-list-merge`.** The step 3 replay of `androidworld-run-20261223-074049` took 38 s. It chose the same list and `repeat` read with an explicit count of ten. A replay checks the choice, not the merge.
+
+- `androidworld-run-20261223-100006` and both trials of `androidworld-run-20261223-100415` passed in eight steps each (194, 189 and 201 s). Each answered 6 from 26 numbered rows on five pages. The reads took 10,373, 9,700 and 9,583 ms, or 1.98 s per page overall. Formatting accounted for 3,267, 3,138 and 3,157 ms, or 637 ms per page.
+- The one targeted run, `androidworld-run-20261223-101144`, passed 11 of 12 in 1,154 s (trial 1,128 s). Three of the five named tasks already belonged to the ten-task sample. Both egress captures passed. TasksDueNextWeek again answered 6 from 26 rows in five pages. TasksDueOnDate and TasksIncompleteTasksOnDate each read 23 merged rows in four pages and reached the end. The latter then used steps 7 to 10 scrolling back up to check status and the top of the list. It reached the limit without a finish or an audit. There was no rerun or full run.
