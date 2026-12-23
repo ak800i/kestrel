@@ -119,49 +119,6 @@ class SessionClockPolicyTest {
         assertTrue(policy.status(), " ended=one operations=id:launched " in policy.status())
     }
 
-    // Review of plan 9C (A3): a send that a process death interrupts leaves the evidence that Kestrel may have started the
-    // timer; the revocation keeps it until the next run starts.
-    @Test fun anInterruptedTimerSendLeavesItsEvidenceAfterTheRevocation() = runTest {
-        policy.install()
-        policy.start("timer")
-        policy.grantTimer("timer")
-        val died = runCatching { policy.dispatch("timer", null, ClockIntents.timer(300, null), zoned) { error("process died") } }
-        assertTrue(died.isFailure)
-        val restarted = SessionClockPolicy(table.store)
-        restarted.revoke("timer")
-        assertTrue(restarted.status(), " active=none ended=timer " in restarted.status() && " timer=pending " in restarted.status())
-        restarted.start("next")
-        assertTrue(restarted.status(), " ended=none " in restarted.status() && " timer=none " in restarted.status())
-    }
-
-    // Review of plan 9C (A3): the state and the revocation wait for a timer's send in flight, so neither reads it half done.
-    @Test fun theStateAndTheRevocationWaitForATimerSendInFlight() = runTest {
-        policy.install()
-        policy.start("timer")
-        policy.grantTimer("timer")
-        val release = CompletableDeferred<Unit>()
-        val entered = CompletableDeferred<Unit>()
-        val send = async {
-            policy.dispatch("timer", null, ClockIntents.timer(300, null), zoned) {
-                entered.complete(Unit)
-                release.await()
-                ActionOutcome(true)
-            }
-        }
-        entered.await()
-        val state = async(start = CoroutineStart.UNDISPATCHED) { policy.status() }
-        val revoke = async(start = CoroutineStart.UNDISPATCHED) { policy.revoke("timer") }
-        try {
-            assertFalse(state.isCompleted)
-        } finally {
-            release.complete(Unit)
-        }
-        send.await()
-        assertTrue(state.await(), " active=timer ended=none " in state.await() && " timer=sent " in state.await())
-        revoke.await()
-        assertTrue(policy.status(), " ended=timer " in policy.status() && " timer=sent " in policy.status())
-    }
-
     // Review of plan 9C (A5): the undated intent sets the alarm's next occurrence when it arrives. A change of the zone
     // backwards after the authorization makes that today, an hour away, instead of the authorized tomorrow.
     @Test fun theDispatchRefusesWhenTheNextOccurrenceIsNoLongerTheAuthorizedFirstRing() = runTest {
@@ -177,7 +134,11 @@ class SessionClockPolicyTest {
         assertTrue(policy.dispatch("one", id, IntentSpec("android.intent.action.SET_ALARM"), zoned) { ActionOutcome(true) }?.done == true)
     }
 
-    @Test fun theTimerGrantIsExactSingleUseAndCannotFollowAnotherTask() = runTest {
+    // Decision 19 (the A71's timer of 2026-12-23 rang until someone dismissed it): in an evaluation session on the A71 the
+    // policy records the granted run's SET_TIMER instead of sending it, so no real timer ever starts there, and answers as
+    // a send that succeeded. It records each such intent as it came, its length, skip-UI and whether it had a label, for
+    // the timer task's check to judge; without the run's grant it records and sends nothing.
+    @Test fun aGrantedTimerIsRecordedAndNeverSent() = runTest {
         policy.install()
         policy.start("other")
         val timer = ClockIntents.timer(300, null)
@@ -185,37 +146,15 @@ class SessionClockPolicyTest {
         policy.revoke("other")
         policy.start("timer")
         policy.grantTimer("timer")
-        assertTrue(policy.status(), " timer=ready" in policy.status())
         assertNull(policy.dispatch("other", null, timer, zoned) { error("stale task") })
-        assertNull(policy.dispatch("timer", null, ClockIntents.timer(301, null), zoned) { error("wrong length") })
-        assertTrue(policy.dispatch("timer", null, timer, zoned) { ActionOutcome(true) }?.done == true)
-        assertNull(policy.dispatch("timer", null, timer, zoned) { error("second timer") })
-    }
-
-    // Review of plan 9C: the state says that Kestrel sent the run's timer, also when the send's outcome is not confirmed,
-    // because the clock may have started the timer all the same.
-    @Test fun theStateSaysThatKestrelSentTheTimerWhateverTheOutcome() = runTest {
-        for (done in listOf(true, false)) {
-            val table = MemorySettings.table()
-            val policy = SessionClockPolicy(table.store)
-            policy.install()
-            policy.start("timer")
-            policy.grantTimer("timer")
-            policy.dispatch("timer", null, ClockIntents.timer(300, null), zoned) { ActionOutcome(done) }
-            assertTrue(policy.status(), " timer=sent " in policy.status())
-        }
-    }
-
-    // Plan 9C, Task 22: GPT-6 Luna labels the A71's live timer ("5 minute timer"), as it may anywhere; the grant is for
-    // the five-minute timer, which a label does not change, and still for one only.
-    @Test fun theTimerGrantTakesTheTimerWithItsLabel() = runTest {
-        policy.install()
-        policy.start("timer")
-        policy.grantTimer("timer")
-        val labelled = ClockIntents.timer(300, "5 minute timer")
-        assertNull(policy.dispatch("timer", null, ClockIntents.timer(301, "5 minute timer"), zoned) { error("wrong length") })
-        assertTrue(policy.dispatch("timer", null, labelled, zoned) { ActionOutcome(true) }?.done == true)
-        assertNull(policy.dispatch("timer", null, labelled, zoned) { error("second timer") })
+        assertTrue(policy.dispatch("timer", null, ClockIntents.timer(300, "5 minute timer"), zoned) { error("a real timer started") }?.done == true)
+        assertTrue(policy.dispatch("timer", null, ClockIntents.timer(301, null), zoned) { error("a real timer started") }?.done == true)
+        assertTrue(policy.status(), " timer=granted timers=300:skip:labelled,301:skip:unlabelled " in policy.status())
+        // The revocation keeps them as the ended run's evidence until the next run starts.
+        val ended = policy.revoke("timer")
+        assertTrue(ended, " ended=timer " in ended && " timers=300:skip:labelled,301:skip:unlabelled " in ended)
+        policy.start("next")
+        assertTrue(policy.status(), " timer=none timers=none " in policy.status())
     }
 
     // Review of plan 9C: the lead is three hours of elapsed time in the device's zone. Belgrade's spring change makes 00:30

@@ -7,9 +7,9 @@ import dev.kestrel.agent.port.AlarmIdentity
 import dev.kestrel.agent.port.AlarmLead
 import dev.kestrel.agent.port.ClockControl
 import dev.kestrel.agent.port.EvaluationClockPolicy
+import dev.kestrel.agent.port.IntentExtra
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.OperationState
-import dev.kestrel.datatools.clock.ClockIntents
 import dev.kestrel.privacy.settings.SettingKey
 import dev.kestrel.privacy.settings.SettingsStore
 import dev.kestrel.privacy.settings.StoredSetting
@@ -40,15 +40,28 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         override fun toString() = "Grant(state=$state)"
     }
 
-    /** The run's timer: granted and unused, being sent (also after a send that a process death interrupted), or sent. */
-    internal enum class Timer { READY, PENDING, SENT }
+    /** A SET_TIMER of [run] that the policy recorded instead of sending it (plan 9C, decision 19). */
+    @Serializable
+    internal data class RecordedTimer(val run: String, val seconds: Int, val skipUi: Boolean, val label: String?) {
+        /** Its length, whether it skips the clock's screen and whether it has a label, never the label's words. */
+        val wire: String get() = "$seconds:${if (skipUi) "skip" else "ui"}:${if (label == null) "unlabelled" else "labelled"}"
+
+        override fun toString() = "RecordedTimer($wire)"
+    }
 
     /**
-     * [ended] is the run that the last revocation ended: its grants and its timer stay, unusable without an active run, as
-     * the evidence of what it did until the next run starts (the review of plan 9C).
+     * [timer] says that the active run may set a timer, [timers] are the ones that it asked for. [ended] is the run that
+     * the last revocation ended: its grants and timers stay, unusable without an active run, as the evidence of what it did
+     * until the next run starts (the review of plan 9C).
      */
     @Serializable
-    internal data class State(val active: String?, val grants: List<Grant>, val timer: Timer? = null, val ended: String? = null)
+    internal data class State(
+        val active: String?,
+        val grants: List<Grant>,
+        val timer: Boolean = false,
+        val timers: List<RecordedTimer> = emptyList(),
+        val ended: String? = null,
+    )
 
     private val lock = Mutex()
     private val controls = java.util.concurrent.CopyOnWriteArrayList<ClockControl>()
@@ -75,7 +88,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
     suspend fun start(run: String) = lock.withLock {
         require(ID.matches(run))
         val state = current()
-        check(state.active == null && (state.ended != null || (state.grants.isEmpty() && state.timer == null)))
+        check(state.active == null && (state.ended != null || (state.grants.isEmpty() && !state.timer && state.timers.isEmpty())))
         controls.clear()
         traces.clear()
         store.set(KEY, State(run, emptyList()))
@@ -83,7 +96,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
 
     suspend fun grant(run: String, id: String, alarm: AlarmIdentity) = lock.withLock {
         val state = current()
-        check(state.active == run && state.timer == null && state.grants.none { it.id == id || it.matches(alarm) })
+        check(state.active == run && !state.timer && state.grants.none { it.id == id || it.matches(alarm) })
         require(ID.matches(id))
         val label = requireNotNull(alarm.label)
         require(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}").matches(label))
@@ -94,8 +107,8 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
 
     suspend fun grantTimer(run: String) = lock.withLock {
         val state = current()
-        check(state.active == run && state.grants.isEmpty() && state.timer == null)
-        store.set(KEY, state.copy(timer = Timer.READY))
+        check(state.active == run && state.grants.isEmpty() && !state.timer)
+        store.set(KEY, state.copy(timer = true))
     }
 
     override suspend fun activeRun() = read()?.active
@@ -104,12 +117,15 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val state = read() ?: return null
         if (run != state.active) return null
         if (operation == null) {
-            // The grant is for the five-minute timer, which a label does not change (plan 9C, Task 22).
-            val unlabelled = intent.copy(packageName = null, extras = intent.extras - AlarmClock.EXTRA_MESSAGE)
-            if (state.timer != Timer.READY || unlabelled != ClockIntents.timer(300, null)) return null
-            // Pending before the send, so that a process death during it leaves the evidence that the timer may run.
-            store.set(KEY, state.copy(timer = Timer.PENDING))
-            return send().also { store.set(KEY, state.copy(timer = Timer.SENT)) }
+            // Decision 19: on an owner's phone no evaluation starts a real timer, because only its owner could stop one that
+            // rings (the A71's of 2026-12-23 rang until someone dismissed it). The run's SET_TIMER is recorded instead, as it
+            // came, for the timer task's check, and answered as a send that succeeded.
+            if (!state.timer || intent.action != AlarmClock.ACTION_SET_TIMER || state.timers.size >= MAX_TIMERS) return null
+            val seconds = (intent.extras[AlarmClock.EXTRA_LENGTH] as? IntentExtra.Number)?.value ?: return null
+            val skipUi = (intent.extras[AlarmClock.EXTRA_SKIP_UI] as? IntentExtra.Flag)?.value == true
+            val label = (intent.extras[AlarmClock.EXTRA_MESSAGE] as? IntentExtra.Text)?.value
+            store.set(KEY, state.copy(timers = state.timers + RecordedTimer(run, seconds, skipUi, label)))
+            return ActionOutcome(true)
         }
         val grant = state.grants.singleOrNull { it.run == run && it.id == operation && it.state == OperationState.LAUNCHING.name }
         if (grant == null || intent.action != "android.intent.action.SET_ALARM") return null
@@ -132,8 +148,9 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         if (state == null) return "clockPolicy=missing"
         val grants = state.grants.filter { it.run == (state.active ?: state.ended) }
         val operations = grants.joinToString(",") { "${it.id}:${it.state?.lowercase() ?: "none"}" }.ifEmpty { "none" }
+        val timers = state.timers.filter { it.run == (state.active ?: state.ended) }.joinToString(",") { it.wire }.ifEmpty { "none" }
         return "clockPolicy=installed active=${state.active ?: "none"} ended=${state.ended ?: "none"} operations=$operations " +
-            "timer=${state.timer?.name?.lowercase() ?: "none"} clockPath=${controls.joinToString(",") { it.name }.ifEmpty { "none" }} " +
+            "timer=${if (state.timer) "granted" else "none"} timers=$timers clockPath=${controls.joinToString(",") { it.name }.ifEmpty { "none" }} " +
             "clockTraces=${traces.joinToString("~").ifEmpty { "none" }}"
     }
 
@@ -145,7 +162,7 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         val state = current()
         check(state.active == null || state.active == run)
         if (state.active == null) return describe(state)
-        val ended = State(null, state.grants.filter { it.run == run }, state.timer, ended = run)
+        val ended = State(null, state.grants.filter { it.run == run }, state.timer, state.timers.filter { it.run == run }, ended = run)
         store.set(KEY, ended)
         describe(ended)
     }
@@ -190,5 +207,8 @@ internal class SessionClockPolicy(private val store: SettingsStore) : Evaluation
         // ClockListReading.trace's form: scrolls, numbers and fixed words, never a text of the screen.
         private val TRACE = Regex("[a-z0-9;,:^?|!-]{1,4000}")
         private const val MAX_TRACES = 8
+
+        // The most timers that a run may ask for and the policy records; the timer task asks for one.
+        private const val MAX_TIMERS = 5
     }
 }
