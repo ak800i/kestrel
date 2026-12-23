@@ -10,6 +10,7 @@ import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.MeasuredScroll
 import dev.kestrel.screen.model.ScreenElement
@@ -201,21 +202,51 @@ class ScannedRowsTest {
         assertEquals(result, "No merged list of rows: the list changed.", merged(result))
     }
 
-    // The list's content did not report a scroll, although the list itself moved up 300 pixels over the same rows; and it
-    // reported one, but the list moved down as far, so its rows did not move on the screen.
+    // Plan 9B's A75: a list that moved up without scrolling its content, as when an app bar collapses, moved its rows only as
+    // far as its top; a list that scrolled 300 pixels while it moved down as far kept its rows in place; and rows that
+    // moved back down the screen are no next page.
     @Test
-    fun onlyAForwardScrollMovesThePage() = runTest {
-        val still = readScreens(scrolled(EIGHT, 0, top = 500), scrolled(EIGHT, 0), motions = listOf(ScrollMotion(0, 900)))
-        assertEquals(still, "No merged list of rows: the list did not report a forward scroll.", merged(still))
+    fun rowsMoveAsFarAsTheListsContentAndTopTogether() = runTest {
+        val collapsed = readScreens(scrolled(EIGHT, 0, top = 500), scrolled(EIGHT, 0), motions = listOf(ScrollMotion(0, 900)))
+        assertEquals(collapsed, "4 rows in reading order", merged(collapsed).substringBefore(","))
+        val withoutEvents = run(harness(scrolled(EIGHT, 0, top = 500), Drag(ScrollEvidence.Absent, scrolled(EIGHT, 0))))
+        assertEquals(withoutEvents, "4 rows in reading order", merged(withoutEvents).substringBefore(","))
         val inPlace = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300, top = 500), motions = listOf(ScrollMotion(300, 900)))
-        assertEquals(inPlace, "No merged list of rows: the list did not report a forward scroll.", merged(inPlace))
+        assertEquals(inPlace, "4 rows in reading order", merged(inPlace).substringBefore(","))
+        val back = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 100, top = 500), motions = listOf(ScrollMotion(100, 900)))
+        assertEquals(back, "No merged list of rows: the rows moved backwards.", merged(back))
     }
 
-    // The screen changed after the drag, but the list sent no scroll event, so by its own report its rows did not move.
+    // The screen changed after the drag, but the list sent no scroll event, so its rows are where they were, and rows that
+    // show other texts there are not the same rows.
     @Test
-    fun aDragWithoutScrollEventsMovesNoPage() = runTest {
+    fun rowsThatMovedWithoutAScrollEventAreNotTheRowsBefore() = runTest {
         val result = run(harness(scrolled(EIGHT, 0), Drag(ScrollEvidence.Absent, scrolled(EIGHT, 300))))
-        assertEquals(result, "No merged list of rows: the list did not report a forward scroll.", merged(result))
+        assertEquals(result, "No merged list of rows: a row showed other texts or another state on another page.", merged(result))
+    }
+
+    // Plan 9B's A75: on kestrel-aw, TasksIncompleteTasksOnDate's read reached Tasks.org's end, where the next drag sent no
+    // scroll event and the rows stayed in place, but the list's own node had changed. The read took that screen as the one
+    // that it ended on, and it joins as the last page read again.
+    @Test
+    fun theLastPageReadAgainWithoutAScrollEventJoinsInPlace() = runTest {
+        val end = scrolled(EIGHT, 300).let { screen -> screen.copy(elements = screen.elements.map { if (it.scrollable) it.copy(actions = setOf(ElementAction.SCROLL_BACKWARD)) else it }) }
+        val result = run(harness(scrolled(EIGHT, 0), Drag(ScrollEvidence.Valid(ScrollMotion(300, 900)), scrolled(EIGHT, 300)), Drag(ScrollEvidence.Absent, end)))
+        assertEquals(result, "5 rows in reading order", merged(result).substringBefore(","))
+        assertTrue(result, "the list's end was reached" in result)
+    }
+
+    // A drag without scroll events did not move the content, here while the list's top moved up 100 pixels, so what the list
+    // reported last still holds after it.
+    @Test
+    fun aDragWithoutEventsKeepsWhatTheListReportedLast() = runTest {
+        val drags = arrayOf(
+            Drag(ScrollEvidence.Valid(ScrollMotion(300, 900, 8)), scrolled(EIGHT, 300)),
+            Drag(ScrollEvidence.Absent, scrolled(EIGHT, 300, top = 100)),
+            Drag(ScrollEvidence.Valid(ScrollMotion(300, 900, 9)), scrolled(EIGHT, 600, top = 100)),
+        )
+        val result = run(harness(scrolled(EIGHT, 0), *drags))
+        assertEquals(result, "No merged list of rows: the list's item count changed.", merged(result))
     }
 
     // The first page's rows fill only the list's top, and the drag moved them out of the strip that both pages show.

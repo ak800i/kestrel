@@ -67,7 +67,12 @@ internal class ScannedRows {
             }
         }
         val start = follow.start
-        val motion = (measured?.evidence as? ScrollEvidence.Valid)?.motion
+        // A drag without scroll events left the list's content, and so what its last report said, as it was.
+        val motion = when (val evidence = measured?.evidence) {
+            is ScrollEvidence.Valid -> evidence.motion
+            ScrollEvidence.Absent -> before?.motion
+            else -> null
+        }
         previous = ListPage(viewport, bounds, start, motion, follow.offsets)
         val page = sortedMapOf<Int, Row>()
         for ((order, row) in listed.withIndex()) {
