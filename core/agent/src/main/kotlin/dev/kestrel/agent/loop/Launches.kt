@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.safety.ActionKind
 import dev.kestrel.safety.LinkCheck
@@ -49,7 +50,7 @@ internal class Launches(private val run: TaskRun) {
         val before = run.fresh()
         val opened = (app(front) as? Launch.Go)?.let { open(it.launch).done } == true
         return if (opened) {
-            run.ports.screen.waitForOpened(front, ScreenSteps.FRONT_WAIT_MILLIS, before)
+            run.ports.screen.waitForOpened(front, ScreenSteps.FRONT_WAIT_MILLIS, before) != LaunchShown.NOT_SHOWN
         } else {
             run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS)
         }

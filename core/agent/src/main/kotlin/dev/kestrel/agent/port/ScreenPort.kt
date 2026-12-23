@@ -36,12 +36,38 @@ interface ScreenPort {
     suspend fun waitForFront(packageName: String?, millis: Long, before: String? = null): Boolean
 
     /**
-     * Waits up to [millis] for the screen that a launch opened (design D11): a window that was not [before]'s window in
-     * front, of [packageName] (of any app other than [before]'s when it is null), in front with an actionable element. An
-     * app that was in front before the launch is not the launch's screen, even when the launch opens another of its
-     * screens. False when the time ran out.
+     * Waits up to [millis] for the screen that a launch from [before] opened (design D11), as [LaunchShown] tells: the app
+     * [packageName] (any app other than [before]'s when it is null) in front with an actionable element, in a window that
+     * was not in front before the launch or in the same window with other content. The same window unchanged, as when the
+     * launch reached a screen that was already in front, ends the wait after [LaunchShown.ALREADY_SHOWN]'s shorter limit.
      */
-    suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): Boolean
+    suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): LaunchShown
+}
+
+/** What a launch showed within its wait ([ScreenPort.waitForOpened]). */
+enum class LaunchShown {
+    /** The launch's app came to the front in a new window, or its window in front changed. */
+    OPENED,
+
+    /**
+     * The launch's app was already in front and its window stayed as it was, for [ALREADY_SHOWN_MILLIS] of the wait: an
+     * app that shows the launched screen already, such as one that is opened again, or one whose screen takes the launch
+     * without a change.
+     */
+    ALREADY_SHOWN,
+
+    /** The launch's app did not come to the front within the wait. */
+    NOT_SHOWN,
+    ;
+
+    companion object {
+        /**
+         * How long the launch's app must show its window unchanged before the launch counts as [ALREADY_SHOWN]: the
+         * launch's own wait has already waited up to 1.5 s for the screen's first reaction, and an app that is already
+         * running reacts within it.
+         */
+        const val ALREADY_SHOWN_MILLIS = 1_000L
+    }
 }
 
 enum class Direction { UP, DOWN, LEFT, RIGHT }

@@ -17,6 +17,7 @@ import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.ScreenPort
 import dev.kestrel.agent.testing.FakeApps
@@ -82,7 +83,7 @@ class LookCloserTest {
 
         override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean = true
 
-        override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): Boolean = true
+        override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): LaunchShown = LaunchShown.OPENED
     }
 
     @Test

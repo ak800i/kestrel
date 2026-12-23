@@ -1,12 +1,14 @@
 package dev.kestrel.app.agent
 
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.ScreenPort
@@ -77,8 +79,10 @@ internal class AppScreenPort private constructor(
     override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean =
         waitFor(millis) { AgentScreenChecks.inFront(it, packageName, before) }
 
-    override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): Boolean =
-        waitFor(millis) { AgentScreenChecks.opened(it, packageName, before) }
+    override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): LaunchShown {
+        val screen = session() ?: return LaunchShown.NOT_SHOWN
+        return AgentScreenChecks.awaitLaunch(packageName, millis, before, POLL_MILLIS, SystemClock::uptimeMillis) { screen.snapshots.current().snapshot }
+    }
 
     private suspend fun waitFor(millis: Long, shown: (ScreenSnapshot) -> Boolean): Boolean {
         val screen = session() ?: return false

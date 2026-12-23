@@ -4,6 +4,7 @@ import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.ScreenPort
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -39,7 +40,7 @@ class QuietBudgetPortTest {
 
         override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean = true.also { note("front") }
 
-        override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): Boolean = true.also { note("opened") }
+        override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): LaunchShown = LaunchShown.OPENED.also { note("opened") }
     }
 
     @Test

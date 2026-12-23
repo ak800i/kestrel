@@ -52,6 +52,7 @@ import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
@@ -74,6 +75,7 @@ import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.TextPlace
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScreenTree
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -167,7 +169,21 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
 
     override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean = inFront(packageName)
 
-    override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): Boolean = inFront(packageName)
+    /**
+     * How long the waits for a launch's screen took, as the app's wait takes them: no time for a new window, or for the
+     * window in front with other elements; [LaunchShown.ALREADY_SHOWN_MILLIS] for the window in front unchanged; the whole
+     * wait when [inFront] says that the app did not come.
+     */
+    var launchWaitMillis = 0L
+
+    override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): LaunchShown {
+        if (!inFront(packageName)) return LaunchShown.NOT_SHOWN.also { launchWaitMillis += millis }
+        val window = current?.let(ScreenTree::frontWindow)?.id
+        val shown = { screen: ScreenSnapshot? -> screen?.elements?.filter { it.windowId == window } }
+        if (window == null || window != ScreenTree.frontWindow(before)?.id || shown(current) != shown(before)) return LaunchShown.OPENED
+        launchWaitMillis += LaunchShown.ALREADY_SHOWN_MILLIS
+        return LaunchShown.ALREADY_SHOWN
+    }
 
     override fun toString(): String = "FakeScreen(actions=${actions.size})"
 
