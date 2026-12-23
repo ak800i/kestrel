@@ -154,7 +154,7 @@ try {
                 if ($fast) {
                     $names = @($Tasks -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
                     $code = Invoke-BenchmarkRun -Root $root -Serial $serial -Names $names -Repeat $Repeat -Configuration $configuration -Model $Model `
-                        -Name 'run' -LockFolder $LockFolder
+                        -Name 'run'
                 } else {
                     $folder = if ($Resume) {
                         (Resolve-Path -LiteralPath $Resume).Path
@@ -167,7 +167,7 @@ try {
             }
             'replay' {
                 # scripts\eval.ps1 checks kestrel-aw's health before the replay, as before every command of :tools:eval.
-                Install-BenchmarkBuild -Serial $serial -LockFolder $LockFolder
+                Install-BenchmarkBuild -Serial $serial
                 $code = Invoke-BenchmarkReplay -Serial $serial -Trial $Trials[0] -Task $Tasks -Step $Step -Request $Request -Samples $Samples
             }
             'targeted' {
@@ -179,7 +179,7 @@ try {
                     $slug = ($Cause.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
                 }
                 $code = Invoke-BenchmarkRun -Root $root -Serial $serial -Names $names -Repeat $Repeat -Configuration $configuration -Model $Model `
-                    -Name "targeted-$slug" -LockFolder $LockFolder
+                    -Name "targeted-$slug"
             }
         }
     } catch {

@@ -537,21 +537,29 @@ function Confirm-BenchmarkHealthy([string]$Serial) {
     Invoke-KestrelColdBoot -Serial $Serial
 }
 
-# Builds this worktree's Kestrel under gradle.lock in $LockFolder, the lock of every heavy job, and installs it on
-# kestrel-aw only when its APK is not the installed one (scripts\install.ps1 -OnlyWhenChanged); then stops Gradle's daemon.
-# Throws while another job holds gradle.lock, and when the install fails.
-function Install-BenchmarkBuild([string]$Serial, [string]$LockFolder) {
-    $lock = Join-Path $LockFolder 'gradle.lock'
-    if (-not (Enter-EmulatorLock -Path $lock -Owner 'androidworld.ps1 (the build of a run of named tasks)')) {
-        throw "gradle.lock is held ($((Get-Content -LiteralPath $lock -Raw).Trim())); wait until that job has ended."
+# Builds this worktree's Kestrel and installs it on kestrel-aw only when its APK is not the installed one (scripts\install.ps1
+# -OnlyWhenChanged), then stops Gradle's daemon, all under gradle.lock, the lock of every heavy job, which it waits for as
+# every job does (Invoke-JobLock). Its own scripts\gradle.ps1 --stop borrows that lock: under a lock taken by another name,
+# the stop waited for the job that held the lock, which was itself (plan 9B, A77). Throws when the install fails.
+function Install-BenchmarkBuild([string]$Serial) {
+    Invoke-JobLock gradle {
+        try {
+            Invoke-BenchmarkInstall -Serial $Serial
+        } finally {
+            Stop-BenchmarkGradle
+        }
     }
-    try {
-        & (Join-Path $PSScriptRoot '..\install.ps1') -Serial $Serial -OnlyWhenChanged
-        if ($LASTEXITCODE -ne 0) { throw "scripts\install.ps1 -Serial $Serial -OnlyWhenChanged ended with exit code $LASTEXITCODE." }
-    } finally {
-        & (Join-Path $PSScriptRoot '..\gradle.ps1') --stop | Out-Null
-        Remove-Item -LiteralPath $lock -Force
-    }
+}
+
+# Builds and installs this worktree's Kestrel on $Serial when its APK changed; throws when the install fails.
+function Invoke-BenchmarkInstall([string]$Serial) {
+    & (Join-Path $PSScriptRoot '..\install.ps1') -Serial $Serial -OnlyWhenChanged
+    if ($LASTEXITCODE -ne 0) { throw "scripts\install.ps1 -Serial $Serial -OnlyWhenChanged ended with exit code $LASTEXITCODE." }
+}
+
+# Stops Gradle's daemon through scripts\gradle.ps1, which takes gradle.lock or borrows the caller's.
+function Stop-BenchmarkGradle {
+    & (Join-Path $PSScriptRoot '..\gradle.ps1') --stop | Out-Null
 }
 
 # Throws, naming them, when the worktree $Root has changes that nobody committed in the paths that change a run of Kestrel:
@@ -669,12 +677,12 @@ function Format-BenchmarkRunLine($Line) {
 # eval-results\androidworld-<Name>-<stamp>, which starts without a cold boot (Invoke-BenchmarkTrial -Warm) after the health
 # check (Confirm-BenchmarkHealthy). It writes the run's lines into the run's results.json, prints a line for each task and
 # the time of each part, and returns the first trial's code that is not 0, or 0.
-function Invoke-BenchmarkRun([string]$Root, [string]$Serial, [string[]]$Names, [int]$Repeat, [string]$Configuration, [string]$Model, [string]$Name, [string]$LockFolder) {
+function Invoke-BenchmarkRun([string]$Root, [string]$Serial, [string[]]$Names, [int]$Repeat, [string]$Configuration, [string]$Model, [string]$Name) {
     if ($Names.Count -eq 0) { throw 'A run needs the tasks that it runs (-Tasks <a,b>).' }
     if ($Repeat -lt 1) { throw "-Repeat takes the number of trials, 1 or more, not $Repeat." }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Assert-BenchmarkBuildCommitted -Root $Root
-    Install-BenchmarkBuild -Serial $Serial -LockFolder $LockFolder
+    Install-BenchmarkBuild -Serial $Serial
     Write-Host ("The build took {0:N0} s." -f $clock.Elapsed.TotalSeconds)
     $run = Join-Path $Root "eval-results\androidworld-$Name-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
     New-Item -ItemType Directory -Path $run -Force | Out-Null

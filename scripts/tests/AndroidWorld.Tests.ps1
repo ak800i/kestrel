@@ -5,6 +5,7 @@ param()
 
 BeforeAll {
     . "$PSScriptRoot\..\lib\Kestrel.ps1"
+    . "$PSScriptRoot\..\lib\Repository.ps1"
     . "$PSScriptRoot\..\lib\Session.ps1"
     . "$PSScriptRoot\..\lib\DeviceGuard.ps1"
     . "$PSScriptRoot\..\lib\EvalTool.ps1"
@@ -75,6 +76,31 @@ Describe 'The lock of kestrel-aw' {
 
     It 'gives kestrel-aw''s serial from its fixed port' {
         Get-BenchmarkSerial | Should -BeExactly 'emulator-5570'
+    }
+}
+
+Describe 'The build of a run on kestrel-aw' {
+    BeforeEach {
+        $folder = Join-Path $TestDrive "sdd-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        Mock Get-LockFolder { $folder }
+        $env:KESTREL_LOCK_TIMEOUT_SECONDS = '2'
+        $script:stopped = $false
+    }
+
+    AfterEach {
+        Remove-Item Env:KESTREL_LOCK_TIMEOUT_SECONDS -ErrorAction SilentlyContinue
+    }
+
+    # Plan 9B, A77: the build took gradle.lock under another name, so its own gradle.ps1 --stop waited for itself.
+    It 'holds gradle.lock while it builds, and its own stop of Gradle borrows it' {
+        Mock Invoke-BenchmarkInstall { Test-Path -LiteralPath (Join-Path $folder 'gradle.lock') | Should -BeTrue }
+        Mock Stop-BenchmarkGradle { Invoke-JobLock gradle { $script:stopped = $true } }
+
+        Install-BenchmarkBuild -Serial 'emulator-5570'
+
+        $script:stopped | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $folder 'gradle.lock') | Should -BeFalse
     }
 }
 
