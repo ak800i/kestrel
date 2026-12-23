@@ -864,13 +864,15 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /**
      * The vision parse's lines for [after] (plan 9B, Task 10): on a screen that the tree cannot show ([TreeQuality.poor]),
      * where Kestrel may take a screenshot without asking and a model of the profile takes images ([imageRole]), the parse of the picture,
-     * repaired with OCR on the same picture and requested once more when too few of its texts agree with OCR; the elements
-     * that the tree already has are left out. None otherwise, after a failed or malformed parse, or when it disagrees twice.
+     * repaired with OCR on the same picture and requested once more when its reply is malformed or too few of its texts agree
+     * with OCR; the elements that the tree already has are left out. None otherwise, after a failed parse, or when the second
+     * reply is malformed or disagrees too.
      */
     private suspend fun vision(after: ScreenSnapshot): List<OcrLine> {
         if (!TreeQuality.poor(after)) return emptyList()
         val role = imageRole() ?: return emptyList()
         val shot = looks.parseShot(roleModel(role), after) ?: return emptyList()
+        var disagreed = false
         repeat(PARSES) {
             visionCounts = visionCounts.copy(asked = visionCounts.asked + 1)
             val request = VisionParses.request(shot.image)
@@ -884,7 +886,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             if (parsed == null) {
                 visionCounts = visionCounts.copy(malformed = visionCounts.malformed + 1)
                 log(TaskLog.Kind.ACTION, "parse: the reply was no list of elements")
-                return emptyList()
+                disagreed = false
+                return@repeat
             }
             // Without OCR on the phone nothing can check or repair the parse, which is then shown as it came.
             val ocr = shot.ocr
@@ -894,9 +897,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 log(TaskLog.Kind.ACTION, "parse: ${parsed.size} elements, ${ocr?.size ?: "no"} OCR lines, ${lines.size} shown")
                 return lines
             }
+            disagreed = true
         }
-        visionCounts = visionCounts.copy(disagreed = visionCounts.disagreed + 1)
-        log(TaskLog.Kind.ACTION, "parse: dropped, it disagreed with OCR twice")
+        if (disagreed) {
+            visionCounts = visionCounts.copy(disagreed = visionCounts.disagreed + 1)
+            log(TaskLog.Kind.ACTION, "parse: dropped, it disagreed with OCR")
+        }
         return emptyList()
     }
 

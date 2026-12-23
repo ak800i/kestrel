@@ -226,6 +226,21 @@ class VisionParseTest {
         assertFalse(harness.requestText(0).contains("VISION"))
     }
 
+    // A76: a reply that cut its list short, as a box written "...", is no parse, and it is asked for once more, as a parse that
+    // disagrees with OCR is; two such replies leave the screen without a parse.
+    @Test
+    fun aMalformedParseIsAskedForOnceMore() = runTest {
+        val cut = buildJsonObject { put("parse", Json.parseToJsonElement("""[{"text": "Search", "role": "icon", "box": [30, 90, 120, 110]}, {"role": "icon", "box": "..."}]""")) }
+
+        val again = drawing(cut, parsed)
+        assertEquals(VisionCounts(asked = 2, malformed = 1, shown = 1), again.run("Draw a circle").vision)
+        assertTrue(again.requestText(0), again.requestText(0).contains("VISION button \"Circle\""))
+
+        val twice = drawing(cut, cut)
+        assertEquals(VisionCounts(asked = 2, malformed = 2), twice.run("Draw a circle").vision)
+        assertFalse(twice.requestText(0).contains("VISION"))
+    }
+
     // Behaviour 4: a recorded reply becomes elements in screen coordinates, and a malformed one is refused.
     @Test
     fun aReplyIsParsedStrictly() {
