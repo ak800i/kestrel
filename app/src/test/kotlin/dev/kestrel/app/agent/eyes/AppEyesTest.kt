@@ -44,11 +44,13 @@ class AppEyesTest {
         val target = CaptureTarget(1, "com.example.notes")
         fun front(id: Int, app: String) = ScreenSnapshot(0, listOf(WindowSummary(id, WindowKind.APPLICATION, app, null, IntRect(0, 0, 1080, 2400), active = true)), emptyList())
 
-        assertNull(AppEyes.refusal(front(1, "com.example.notes"), target, emptySet()))
+        assertNull(AppEyes.refusal(front(1, "com.example.notes"), target, emptySet(), ANY))
         // Another app in front, or the same app's new window, is not what the owner's approval and Kestrel's checks were for.
-        assertEquals(AppEyes.MOVED_ON, AppEyes.refusal(front(7, "com.example.other"), target, emptySet())?.reason)
-        assertEquals(AppEyes.MOVED_ON, AppEyes.refusal(front(2, "com.example.notes"), target, emptySet())?.reason)
-        assertEquals(AppEyes.HOME, AppEyes.refusal(front(1, "com.example.notes"), target, setOf("com.example.notes"))?.reason)
+        assertEquals(AppEyes.MOVED_ON, AppEyes.refusal(front(7, "com.example.other"), target, emptySet(), ANY)?.reason)
+        assertEquals(AppEyes.MOVED_ON, AppEyes.refusal(front(2, "com.example.notes"), target, emptySet(), ANY)?.reason)
+        assertEquals(AppEyes.HOME, AppEyes.refusal(front(1, "com.example.notes"), target, setOf("com.example.notes"), ANY)?.reason)
+        // A screen that the caller's rule no longer lets Kestrel capture, such as one with a Play services window over it.
+        assertEquals(AppEyes.MOVED_ON, AppEyes.refusal(front(1, "com.example.notes"), target, emptySet()) { false }?.reason)
     }
 
     @Test
@@ -59,5 +61,9 @@ class AppEyesTest {
         val corner = OcrLine("Delete", IntRect(180, 230, 280, 270), 0.9)
 
         assertEquals(listOf(one, other, corner, two), AppEyes.once(listOf(one, other, corner, two)))
+    }
+
+    private companion object {
+        val ANY: (ScreenSnapshot) -> Boolean = { true }
     }
 }

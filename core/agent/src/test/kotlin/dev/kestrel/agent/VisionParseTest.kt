@@ -134,6 +134,29 @@ class VisionParseTest {
         assertEquals(0, notPoor.eyes.captures)
     }
 
+    // Review of plan 9B's list formatting: the parse's picture is masked by the tree from before the capture, so a secret
+    // that moved after the capture, as a row that a new message pushes down, would show beside its black box. The tree read
+    // after the capture, past every cache, shows the move, and no picture goes to the model.
+    @Test
+    fun aParseWhoseMaskedPartMovedAfterTheCaptureIsNotSent() = runTest {
+        val coded = ScreenBuilder.screen("com.example.draw", "Draw") {
+            button("Undo", 100)
+            text("Your code is 482193", 200)
+            image(400)
+        }.let { screen -> screen.copy(elements = screen.elements.mapIndexed { index, element -> if (index == 2) element.copy(bounds = IntRect(0, 300, 1080, 2000)) else element }) }
+        val moved = coded.copy(elements = coded.elements.mapIndexed { index, element -> if (index == 1) element.copy(bounds = IntRect(40, 260, 1040, 300)) else element })
+        val model = ScriptedModel.INFO.copy(lightweight = ScriptedModel.INFO.lightweight.copy(takesImages = true))
+        val harness = Harness(coded, listOf(parsed, call("fail", null, null, null, "reason" to "stop")), model = model)
+        harness.screenshots.approvals += "com.example.draw" to model.providerId
+        harness.eyes.onRead = { harness.screen.unreported = moved }
+
+        harness.run("Draw a circle")
+
+        assertEquals(1, harness.eyes.captures)
+        assertTrue(harness.model.parses.isEmpty())
+        assertTrue(harness.eyes.encoded.isEmpty())
+    }
+
     // Plan 9B's fix round 2: without OCR on the phone (its models missing, as on the benchmark AVD) the agreement cannot be
     // checked and nothing can be repaired, so the parse is shown as it came, rather than dropped as a disagreement.
     @Test

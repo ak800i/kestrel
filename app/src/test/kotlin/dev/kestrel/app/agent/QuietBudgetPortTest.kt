@@ -28,6 +28,8 @@ class QuietBudgetPortTest {
 
         override suspend fun snapshot(): ScreenSnapshot? = null.also { note("snapshot") }
 
+        override suspend fun reread(): ScreenSnapshot? = null.also { note("reread") }
+
         override suspend fun act(action: ScreenAction): ActionOutcome = ActionOutcome(done = true).also { note("act") }
 
         override suspend fun resolve(intent: IntentSpec): String? = null

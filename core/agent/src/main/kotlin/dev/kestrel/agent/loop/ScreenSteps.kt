@@ -172,7 +172,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         if (looksAlike(entry, lines)) return PointCheck.Owner(HandOver(HandOverKind.RECIPIENT, PRESS_YOURSELF), SafetyRule.RECIPIENT)
         if (!lines.filter { !it.ocr }.all { stillShown(it, before) }) return PointCheck.Changed(before)
         val front = CaptureTarget.of(before) ?: return PointCheck.Changed(before)
-        val capture = run.ports.eyes.capture(front) as? Capture.Captured ?: return PointCheck.Changed(before)
+        val capture = run.frontCheck.capture(front) as? Capture.Captured ?: return PointCheck.Changed(before)
         val exclude = before.elements.filter { it.password || it.dataSensitive }.map { it.bounds }
         val read = capture.image.use { run.ports.eyes.read(capture, listOf(band), exclude) } ?: return PointCheck.Changed(before)
         val same = lines.filter { it.ocr }.all { line -> read.any { it.text.trim() == line.label?.trim() && near(it.bounds, line.bounds, 0, 0) } }

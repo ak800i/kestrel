@@ -282,7 +282,7 @@ class ScreenCaptureTest {
         val keep = screen.awaitElement { it.label.equals("Keep", ignoreCase = true) && it.windowId == window.id }
         val title = screen.awaitElement { it.label == "Delete draft?" && it.windowId == window.id }
         val eyes = AppEyes({ session }, { VoiceTests.graph.models }, { emptySet() }) { _, _ -> }
-        val capture = eyes.capture(CaptureTarget(window.id, window.packageName!!)) as Capture.Captured
+        val capture = eyes.capture(CaptureTarget(window.id, window.packageName!!)) { true } as Capture.Captured
         capture.image.use {
             assertTrue(capture.originX > 0 || capture.originY > 0)
             val jpeg = eyes.encode(capture, listOf(keep.bounds), emptyList())

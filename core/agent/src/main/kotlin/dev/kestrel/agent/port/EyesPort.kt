@@ -12,9 +12,10 @@ import dev.kestrel.screen.model.ScreenTree
 interface EyesPort {
     /**
      * A capture of the window that [target] names, which the caller chose from a snapshot that it was allowed to capture;
-     * [Capture.NotNow] without a capture when that window is no longer the app's window in front (spec 11.6).
+     * [Capture.NotNow] without a capture when, right before any attempt of it, that window is no longer the app's window in
+     * front or the screen is no longer [eligible] by the caller's rule (spec 11.6).
      */
-    suspend fun capture(target: CaptureTarget): Capture
+    suspend fun capture(target: CaptureTarget, eligible: (ScreenSnapshot) -> Boolean): Capture
 
     /** The OCR lines in [regions] of the capture, with [exclude] blacked out first; null when OCR is unavailable. */
     suspend fun read(capture: Capture.Captured, regions: List<IntRect>, exclude: List<IntRect>): List<OcrLine>?
@@ -34,7 +35,7 @@ interface EyesPort {
 
 /** No screenshots and no OCR: what `:app` uses until plan 5C. */
 object NoEyes : EyesPort {
-    override suspend fun capture(target: CaptureTarget): Capture = Capture.NotNow("unavailable")
+    override suspend fun capture(target: CaptureTarget, eligible: (ScreenSnapshot) -> Boolean): Capture = Capture.NotNow("unavailable")
 
     override suspend fun read(capture: Capture.Captured, regions: List<IntRect>, exclude: List<IntRect>): List<OcrLine>? = null
 

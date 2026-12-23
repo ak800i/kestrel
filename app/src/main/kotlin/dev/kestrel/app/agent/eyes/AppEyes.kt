@@ -66,11 +66,16 @@ internal class AppEyes(
         override fun toString(): String = "Pixels(${width}x$height)"
     }
 
-    override suspend fun capture(target: CaptureTarget): Capture {
+    override suspend fun capture(target: CaptureTarget, eligible: (ScreenSnapshot) -> Boolean): Capture {
         val screen = session() ?: return Capture.NotNow(NO_SERVICE)
-        val snapshot = screen.snapshots.current().snapshot
-        refusal(snapshot, target, closedScreens())?.let { return it }
-        return when (val result = screen.capture.capture(target.windowId)) {
+        var snapshot = screen.snapshots.current().snapshot
+        // Checked right before every attempt, after the capture's wait for its turn: the target may have left the front,
+        // or something may have come over it, meanwhile (spec 11.6).
+        val checked = suspend {
+            snapshot = screen.snapshots.current().snapshot
+            refusal(snapshot, target, closedScreens(), eligible)?.let { CaptureResult.NotNow(it.reason) }
+        }
+        return when (val result = screen.capture.capture(target.windowId, refusal = checked)) {
             is CaptureResult.Image -> Capture.Captured(
                 Pixels(result.bitmap, cyrillic(snapshot, target.windowId)), result.originX, result.originY, result.appPixels, result.blocked,
             )
@@ -176,15 +181,16 @@ internal class AppEyes(
         const val MOVED_ON = "Another screen came to the front before the screenshot."
 
         /**
-         * Why [snapshot], read right before the capture, may not be captured for [target], or null when it may: the
-         * target's window must still be the app's window in front, of the same app, because the caller's checks and the
-         * owner's approval were for that window; the home screen and the recent apps are never captured; and a heads-up
-         * notification or the shade over the app (D9) must reach neither OCR nor a provider.
+         * Why [snapshot], read right before an attempt of the capture, may not be captured for [target], or null when it
+         * may: the target's window must still be the app's window in front, of the same app, because the caller's checks
+         * and the owner's approval were for that window, and the screen must still be [eligible] by the caller's rule;
+         * the home screen and the recent apps are never captured; and a heads-up notification or the shade over the app
+         * (D9) must reach neither OCR nor a provider.
          */
-        fun refusal(snapshot: ScreenSnapshot, target: CaptureTarget, closedScreens: Set<String>): Capture.NotNow? {
+        fun refusal(snapshot: ScreenSnapshot, target: CaptureTarget, closedScreens: Set<String>, eligible: (ScreenSnapshot) -> Boolean): Capture.NotNow? {
             val front = ScreenTree.frontWindow(snapshot) ?: return Capture.NotNow(NO_APP)
             if (front.packageName in closedScreens) return Capture.NotNow(HOME)
-            if (!target.inFront(snapshot)) return Capture.NotNow(MOVED_ON)
+            if (!target.inFront(snapshot) || !eligible(snapshot)) return Capture.NotNow(MOVED_ON)
             if (snapshot.elements.any { it.packageName == SystemUiIds.PACKAGE && SystemUiParts.DEFAULT.isNotification(it) }) {
                 return Capture.NotNow(ScreenCapture.IN_THE_WAY)
             }

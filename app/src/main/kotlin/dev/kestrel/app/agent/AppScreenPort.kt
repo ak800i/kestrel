@@ -51,6 +51,8 @@ internal class AppScreenPort private constructor(
         return screen.snapshots.current().snapshot
     }
 
+    override suspend fun reread(): ScreenSnapshot? = session()?.snapshots?.reread()?.snapshot
+
     override suspend fun act(action: ScreenAction): ActionOutcome {
         val screen = session() ?: return ActionOutcome(done = false, reason = AgentTexts.NO_SERVICE)
         afterCard(screen)

@@ -109,9 +109,9 @@ internal class ListTextStyles(private val run: TaskRun) {
         if (boxes.isEmpty()) return unread
         val target = run.frontCheck.approvedTarget(snapshot)?.takeIf { it.windowId == snapshot.elements[list].windowId } ?: return unread
         return run.advisory("list formatting", unread) {
-            when (val capture = run.ports.eyes.capture(target)) {
+            when (val capture = run.frontCheck.capture(target)) {
                 is Capture.Captured -> capture.image.use {
-                    val now = run.ports.screen.snapshot()
+                    val now = run.frontCheck.afterCapture(run.ports.clock.elapsedMillis())
                     if (now == null || !unread.of(now)) unread else styles(snapshot, list, boxes, capture)
                 }
                 else -> unread

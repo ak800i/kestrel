@@ -171,6 +171,16 @@ class SnapshotCache<T : Any>(
     fun latest(): T? = entry?.value
 
     /**
+     * A snapshot built now, past this cache and past what earlier reads cached ([PlaceCheck.forget]), without a wait for
+     * quiet and without keeping it: for a check that must see the screen as it is, also when no event has told the tracker
+     * of a change yet, such as the tree after a capture (design spec, section 11.6).
+     */
+    suspend fun reread(): T = mutex.withLock {
+        places?.forget()
+        build()
+    }
+
+    /**
      * Makes the next [current] call build a new snapshot, for example before an action is retried. This also holds
      * when another caller is building a snapshot at the same moment.
      */

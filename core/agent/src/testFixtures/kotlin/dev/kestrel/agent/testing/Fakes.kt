@@ -126,6 +126,17 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
         return current
     }
 
+    /**
+     * What a read past every cache shows when the screen changed without an event that Kestrel has handled yet: [snapshot]
+     * still gives [current], and [reread] gives this. Null: the screen is [current].
+     */
+    var unreported: ScreenSnapshot? = null
+
+    override suspend fun reread(): ScreenSnapshot? {
+        onSnapshot()
+        return unreported ?: current
+    }
+
     override suspend fun act(action: ScreenAction): ActionOutcome {
         actions += action
         val result = outcome(action)
@@ -438,9 +449,9 @@ class FakeEyes(var lines: List<OcrLine>? = emptyList(), var capture: Capture? = 
     /** The area of each call of [encode], null for the whole capture. */
     val areas = mutableListOf<IntRect?>()
 
-    override suspend fun capture(target: CaptureTarget): Capture {
+    override suspend fun capture(target: CaptureTarget, eligible: (ScreenSnapshot) -> Boolean): Capture {
         targets += target
-        front?.invoke()?.let { if (!target.inFront(it)) return Capture.NotNow("moved on") }
+        front?.invoke()?.let { if (!target.inFront(it) || !eligible(it)) return Capture.NotNow("moved on") }
         return (
             capture ?: Capture.Captured(
                 image = object : Capture.Image {

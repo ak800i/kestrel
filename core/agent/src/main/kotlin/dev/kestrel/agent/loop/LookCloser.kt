@@ -18,7 +18,6 @@ import dev.kestrel.screen.model.ScreenSignature
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.Signature
-import kotlinx.coroutines.delay
 
 /**
  * `look_closer`'s steps (design D20; spec 11.6), one per call on the same screen: OCR where the tree has no text, then a
@@ -86,11 +85,15 @@ internal class LookCloser(private val run: TaskRun) {
         val window = run.frontCheck.approvedTarget(now) ?: return null
         return try {
             withCapture(window) { capture ->
+                val capturedAt = run.ports.clock.elapsedMillis()
                 // OCR reads the whole window that the parse reads, so that their texts can agree (plan 9B's fix round 2).
                 val bounds = ScreenTree.frontWindow(now)?.bounds ?: return@withCapture null
                 val lines = run.ports.eyes.read(capture, listOf(bounds), secrets(now))
+                val masks = masks(now, lines.orEmpty())
+                // As for step 2's picture: a secret that moved after the capture would show beside its black box.
+                if (!masksHold(capturedAt, masks, lines.orEmpty())) return@withCapture null
                 val area = IntRect(capture.originX, capture.originY, capture.originX + capture.image.width, capture.originY + capture.image.height)
-                ParseShot(run.ports.eyes.encode(capture, masks(now, lines.orEmpty()), emptyList()), lines, area)
+                ParseShot(run.ports.eyes.encode(capture, masks, emptyList()), lines, area)
             }
         } catch (e: NoCapture) {
             null
@@ -163,21 +166,24 @@ internal class LookCloser(private val run: TaskRun) {
         data object Moved : Shot
     }
 
-    // The masks come from [now], read before the capture; when the masked parts are elsewhere after the capture and OCR,
-    // such as a chat row that a new message pushed up, the picture may show a secret beside its black box (review 5C-A M2).
-    // With a target, the picture holds only the target (D20), where OCR read every line for the masks. The tree shows a
-    // move only some time after it (review 5C M1), so the tree is read again no sooner than MOVE_SEEN_MILLIS after the
-    // capture; OCR usually takes longer than that.
+    // The masks come from [now], read before the capture. With a target, the picture holds only the target (D20), where
+    // OCR read every line for the masks.
     private suspend fun shot(capture: Capture.Captured, now: ScreenSnapshot, target: TableEntry?): Shot? {
         val capturedAt = run.ports.clock.elapsedMillis()
         val captured = IntRect(capture.originX, capture.originY, capture.originX + capture.image.width, capture.originY + capture.image.height)
         val area = target?.let { it.bounds.intersect(captured) ?: return null }
         val lines = read(capture, now, target).orEmpty()
         val masks = masks(now, lines)
-        val left = MOVE_SEEN_MILLIS - (run.ports.clock.elapsedMillis() - capturedAt)
-        if (left > 0) delay(left)
-        if (masks(run.fresh(), lines).toSet() != masks.toSet()) return Shot.Moved
+        if (!masksHold(capturedAt, masks, lines)) return Shot.Moved
         return Shot.Sent(run.ports.eyes.encode(capture, masks, badges(), area))
+    }
+
+    // Whether the parts that [masks] black out are still where they were, by the tree after the capture
+    // ([FrontCheck.afterCapture]): when they are elsewhere, such as a chat row that a new message pushed up, the picture
+    // may show a secret beside its black box (review 5C-A M2). A tree that cannot be read counts as moved.
+    private suspend fun masksHold(capturedAt: Long, masks: List<IntRect>, lines: List<OcrLine>): Boolean {
+        val after = run.frontCheck.afterCapture(capturedAt) ?: return false
+        return masks(after, lines).toSet() == masks.toSet()
     }
 
     // Step 3 (D20): the owner picks a number on the screen; at most four numbers are also the card's buttons (plan 7F).
@@ -194,7 +200,7 @@ internal class LookCloser(private val run: TaskRun) {
     }
 
     private suspend fun <T> withCapture(window: CaptureTarget, block: suspend (Capture.Captured) -> T?): T? =
-        when (val capture = run.ports.eyes.capture(window)) {
+        when (val capture = run.frontCheck.capture(window)) {
             is Capture.Captured -> capture.image.use { block(capture) }
             Capture.Secure -> throw NoCapture(secure = true, reason = SECURE)
             is Capture.NotNow -> throw NoCapture(secure = false, reason = capture.reason)
@@ -288,7 +294,6 @@ internal class LookCloser(private val run: TaskRun) {
         // Kestrel learns of a move about 150 ms after it: an app's content-change events come at most every 100 ms, and
         // Android delivers them 50 ms later (the service's notificationTimeout). Once the event is in, the snapshot cache
         // itself waits for a quiet screen before it builds the next tree.
-        private const val MOVE_SEEN_MILLIS = 250L
         private val YES = setOf("yes", "yes send it", "ok", "yes please", "sure")
         private val ALWAYS = setOf("always", "always for this app", "yes always")
         private val REFUSALS = setOf("no", "not", "never", "dont", "ne")

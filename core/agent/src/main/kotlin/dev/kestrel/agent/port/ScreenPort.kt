@@ -12,6 +12,13 @@ interface ScreenPort {
     /** A settled snapshot, or null when the accessibility service is not running. */
     suspend fun snapshot(): ScreenSnapshot?
 
+    /**
+     * The screen read now, past Kestrel's snapshot cache and Android's cached nodes, without a wait for quiet; null when
+     * the accessibility service is not running. A capture's check reads it (spec 11.6): [snapshot] may give the snapshot
+     * from before the capture while no event has reported a change yet.
+     */
+    suspend fun reread(): ScreenSnapshot?
+
     suspend fun act(action: ScreenAction): ActionOutcome
 
     /** The package of the activity that would handle [intent] (`PackageManager.resolveActivity`), or null when none would. */

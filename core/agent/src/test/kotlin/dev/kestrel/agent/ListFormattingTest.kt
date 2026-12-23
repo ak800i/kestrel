@@ -203,6 +203,17 @@ class ListFormattingTest {
         }
     }
 
+    // Review of plan 9B's list formatting: the screen changed during the capture, but no event had told Kestrel yet, so its
+    // snapshot cache still gave the screen from before; the check after the capture reads the tree past every cache.
+    @Test
+    fun noPixelOfAScreenThatChangedWithoutAnEventYetIsRead() = privacy(forbidden = null, boxes = 0) { harness ->
+        val changed = tasks(listOf(Item(0, listOf("Alpha")), Item(1, listOf("Changed")), Item(2, listOf("Gamma"))))
+        harness.eyes.front = {
+            harness.screen.unreported = changed
+            harness.screen.current
+        }
+    }
+
     @Test
     fun noPixelIsReadUnderAnotherProvidersApproval() = privacy(forbidden = null, boxes = 0, approval = "another-provider")
 
