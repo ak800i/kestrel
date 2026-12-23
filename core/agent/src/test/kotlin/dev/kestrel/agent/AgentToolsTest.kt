@@ -178,6 +178,40 @@ class AgentToolsTest {
         assertTrue(last, "of ${note.length}" in last && "the end of the text" in last && "word800" in last)
     }
 
+    // A78: a tap on a key that shows one digit names the readout's digits before and after it, and says when they are not
+    // the digits before followed by that key, so that a wrong key or a doubled press shows at once.
+    @Test
+    fun aDigitKeyNamesTheReadoutsDigitsAndAPressThatDoesNotFollow() = runTest {
+        var readout = "00h 00m 01s"
+        fun timer() = ScreenBuilder.screen("com.example.clock") {
+            text(readout, 300, viewId = "timer_time")
+            for (digit in 0..9) button(digit.toString(), 600 + digit * 130, left = 40 + digit * 100, right = 130 + digit * 100)
+        }
+        val harness = Harness(
+            timer(),
+            listOf(
+                call("tap", "2", null, null, "reason" to "enter the next digit", "category" to "reading"),
+                call("tap", "6", null, null, "reason" to "enter the next digit", "category" to "reading"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "2" }) {
+            readout = "00h 00m 12s"
+            timer()
+        }
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "6" }) {
+            readout = "00h 01m 22s"
+            timer()
+        }
+
+        harness.run("Set a timer for 16 seconds")
+
+        val first = harness.requestText(1)
+        assertTrue(first, "Readout: its digits went from \"1\" to \"12\" with the key \"2\"." in first)
+        val second = harness.requestText(2)
+        assertTrue(second, "Readout: its digits went from \"12\" to \"122\" with the key \"6\", which is not \"12\" followed by that key." in second)
+    }
+
     // Plan 7F: with more than 4 numbers on the screen, the card offers none; the owner gives the number on its keypad,
     // which keeps to the highest number.
     @Test

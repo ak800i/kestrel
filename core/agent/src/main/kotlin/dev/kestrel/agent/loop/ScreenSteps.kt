@@ -318,8 +318,17 @@ internal class ScreenSteps(private val run: TaskRun) {
             }
             else -> changed
         }
-        val extra = if (result == Outcome.Uncertain) Redacted.kestrel(UNCERTAIN) else null
+        val readout = if (call is AgentCall.Tap && outcome.done) DigitReadout.of(before, after, key)?.let(::readoutLine) else null
+        val extra = listOfNotNull(UNCERTAIN.takeIf { result == Outcome.Uncertain }, readout).joinToString("\n").ifEmpty { null }?.let(Redacted::kestrel)
         return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra, measured = outcome.measured)
+    }
+
+    // The readout's digits in Kestrel's words, each redacted on its own and quoted as screen text (plan 9B, A78).
+    private fun readoutLine(change: DigitReadout.Change): String {
+        fun shown(digits: String) = if (digits.isEmpty()) "no digits" else run.quoting.quote(run.redactor.redact(digits), StepResult.LABEL_CUT)
+        val key = change.digit?.let { " with the key ${run.quoting.quote(it.toString(), 1)}" }.orEmpty()
+        val wrong = if (change.follows) "" else ", which is not ${shown(change.was)} followed by that key"
+        return "Readout: its digits went from ${shown(change.was)} to ${shown(change.now)}$key$wrong."
     }
 
     // In test mode, a press carries test mode's check, which the port runs again on the snapshot that it presses on: the
