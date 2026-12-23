@@ -346,6 +346,10 @@ class ListLoopTest {
         }
         assertEquals(0 to 1, run(sideways, RowEffect.REMOVE, "Delete", "marked").let { it.rewound to it.handled.size })
 
+        // A loop that goes on from the rows that show leaves the rows above it alone.
+        val here = FakeList(marked(12, setOf(1, 10)), window = 4, onAct = remove).apply { offset = 8 }
+        val continued = ListLoop(LoopSpec(RowEffect.REMOVE, "Delete", "marked", null, null, LoopStart.HERE), here).run()
+        assertEquals(0 to 1, continued.rewound to continued.handled.size)
         val read = FakeList(marked(12, emptySet()), window = 4, onAct = remove).apply { offset = 8 }
         assertEquals(0, run(read, RowEffect.READ, null, null).rewound)
     }

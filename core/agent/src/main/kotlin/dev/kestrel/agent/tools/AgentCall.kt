@@ -2,6 +2,7 @@ package dev.kestrel.agent.tools
 
 import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.goal.ChecklistDraft
+import dev.kestrel.agent.loop.LoopStart
 import dev.kestrel.agent.loop.RowEffect
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.MediaAction
@@ -45,11 +46,12 @@ sealed interface AgentCall {
         val stopText: String?,
         override val reason: String,
         val category: Category,
+        val from: LoopStart = LoopStart.TOP,
     ) : AgentCall {
         override val tool: String get() = Tools.REPEAT
 
         override fun toString(): String =
-            "Repeat(list=$list, effect=$effect, control=${control != null}, match=${match != null}, count=$count, stop=${stopText != null}, category=$category)"
+            "Repeat(list=$list, effect=$effect, control=${control != null}, match=${match != null}, count=$count, stop=${stopText != null}, category=$category, from=$from)"
     }
 
     data class TypeText(val target: Int, val text: String, override val reason: String, val category: Category, val at: TextPlace = TextPlace.WHOLE) : AgentCall {

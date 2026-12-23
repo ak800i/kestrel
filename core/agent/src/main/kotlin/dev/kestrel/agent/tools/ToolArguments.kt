@@ -8,6 +8,7 @@ import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.guidance.MemoryChange
 import dev.kestrel.agent.loop.LoopSpec
+import dev.kestrel.agent.loop.LoopStart
 import dev.kestrel.agent.loop.RowEffect
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.ScreenText
@@ -128,6 +129,7 @@ object ToolArguments {
     private val BROWSERS = Browser.entries.associateBy { it.wire }
     private val PLACES = TextPlace.entries.associateBy { it.wire }
     private val EFFECTS = RowEffect.entries.associateBy { it.wire }
+    private val STARTS = LoopStart.entries.associateBy { it.wire }
     private val PAGES = SettingsPage.entries.associateBy { it.wire }
     private val KINDS = mapOf("photos" to MediaKinds.PHOTOS, "videos" to MediaKinds.VIDEOS, "both" to MediaKinds.BOTH)
     private val MEDIA = mapOf("play" to MediaAction.PLAY, "pause" to MediaAction.PAUSE, "next" to MediaAction.NEXT, "previous" to MediaAction.PREVIOUS)
@@ -207,6 +209,7 @@ object ToolArguments {
         Tools.REPEAT -> AgentCall.Repeat(
             r.target("list"), r.choice("effect", EFFECTS), r.optionalString("control"), r.optionalString("match"),
             r.optionalInt("count", 1..LoopSpec.MAX_ACTIONS), r.optionalString("stop_text"), reason(r), category(r),
+            r.optionalChoice("from", STARTS) ?: LoopStart.TOP,
         )
         Tools.MEDIA_CONTROL -> AgentCall.MediaControl(r.choice("action", MEDIA))
         Tools.NAVIGATE -> AgentCall.Navigate(r.choice("app", NAVIGATION), r.string("to"), r.optionalChoice("mode", MODES))

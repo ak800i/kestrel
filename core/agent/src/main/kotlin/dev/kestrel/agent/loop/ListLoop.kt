@@ -20,6 +20,15 @@ enum class RowEffect(val wire: String) {
     OPEN_AND_RETURN("open-and-return"),
 }
 
+/**
+ * Where a loop that acts on rows begins (plan 9B, A76): at the list's top ([TOP]), so that it covers the whole list, or at the
+ * rows that show ([HERE]), as to go on after a loop that stopped at its count or a bound. A read always begins where it shows.
+ */
+enum class LoopStart(val wire: String) {
+    TOP("top"),
+    HERE("here"),
+}
+
 /** Why a loop stopped, by its fixed word in the loop's record. */
 enum class LoopStop(val wire: String) {
     COUNT("count"),
@@ -109,10 +118,11 @@ data class LoopSpec(
     val match: String?,
     val count: Int?,
     val stopText: String?,
+    val start: LoopStart = LoopStart.TOP,
     val maxActions: Int = MAX_ACTIONS,
     val maxMillis: Long = MAX_MILLIS,
 ) {
-    override fun toString(): String = "LoopSpec(effect=$effect, control=${control != null}, match=${match != null}, count=$count, stop=${stopText != null})"
+    override fun toString(): String = "LoopSpec(effect=$effect, control=${control != null}, match=${match != null}, count=$count, stop=${stopText != null}, start=$start)"
 
     companion object {
         /** At most this many actions per call (I11). */
@@ -204,7 +214,7 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
     suspend fun run(): LoopRecord {
         val started = screen.elapsedMillis()
         var listEnd = false
-        if (spec.effect != RowEffect.READ) rewind(started)?.let { return it }
+        if (spec.effect != RowEffect.READ && spec.start == LoopStart.TOP) rewind(started)?.let { return it }
         while (true) {
             screen.interrupted()?.let { return record(it, listEnd) }
             if (spec.count != null && handled.size >= spec.count) return record(LoopStop.COUNT, listEnd)

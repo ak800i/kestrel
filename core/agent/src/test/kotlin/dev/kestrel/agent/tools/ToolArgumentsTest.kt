@@ -5,6 +5,7 @@ import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.goal.ChecklistDraft
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.loop.LoopStart
 import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
 import dev.kestrel.agent.observe.ObservationTable
@@ -141,6 +142,10 @@ class ToolArgumentsTest {
             AgentCall.TypeText(2, "Hi", "type", Category.TYPING_REQUEST, TextPlace.WHOLE),
             valid("type_text", """{"target": 2, "text": "Hi", "at": "whole", "reason": "type", "category": "typing_request"}"""),
         )
+        // Plan 9B, A76: an action on rows begins at the list's top unless from says here.
+        assertEquals(LoopStart.HERE, (valid("repeat", """{"list": 1, "effect": "remove", "from": "here", "reason": "r", "category": "deleting"}""") as AgentCall.Repeat).from)
+        assertEquals(LoopStart.TOP, (valid("repeat", """{"list": 1, "effect": "remove", "reason": "r", "category": "deleting"}""") as AgentCall.Repeat).from)
+        assertEquals(CallFault(CallRule.NOT_IN_LIST, "from"), fault("repeat", """{"list": 1, "effect": "remove", "from": "bottom", "reason": "r", "category": "deleting"}"""))
         assertEquals(AgentCall.OpenUrl("https://example.com", Browser.DEFAULT, "read"), valid("open_url", """{"url": "https://example.com", "reason": "read"}"""))
         assertEquals(
             AgentCall.OpenDeepLink("geo:0,0?q=Kalemegdan", "show it", "Google Maps"),
