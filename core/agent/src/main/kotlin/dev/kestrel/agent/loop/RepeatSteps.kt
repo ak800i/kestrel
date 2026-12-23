@@ -224,6 +224,9 @@ internal class RepeatSteps(private val run: TaskRun) {
             }
         }
 
+        // A read's last page, at a list that shows its end without another scroll.
+        override suspend fun ended(snapshot: ScreenSnapshot, list: Int) = page(snapshot, list, run.observe(snapshot, last = null, targetKey = null))
+
         // A read takes the rows and the formatting of each page that it leaves or ends on, once.
         private suspend fun page(snapshot: ScreenSnapshot, list: Int, observation: Observation) {
             if (call.effect != RowEffect.READ) return

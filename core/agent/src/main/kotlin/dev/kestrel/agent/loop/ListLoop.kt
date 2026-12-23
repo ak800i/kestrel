@@ -107,6 +107,17 @@ object ListRows {
     fun canScrollUp(list: ScreenElement): Boolean =
         ElementAction.SCROLL_UP in list.actions || (list.scrollAxis != ScrollAxis.HORIZONTAL && ElementAction.SCROLL_BACKWARD in list.actions)
 
+    /** Whether [list] can scroll on towards its end, by the same rule as [canScrollUp]. */
+    fun canScrollDown(list: ScreenElement): Boolean =
+        ElementAction.SCROLL_DOWN in list.actions || (list.scrollAxis != ScrollAxis.HORIZONTAL && ElementAction.SCROLL_FORWARD in list.actions)
+
+    /**
+     * Whether [list] shows its end by its own report, so that a scroll could only show nothing new: it offers no scroll on
+     * towards its end, while it offers one back or does not scroll at all, as Android's lists report their scroll actions.
+     * A list that scrolls but offers no scroll action says nothing.
+     */
+    fun showsEnd(list: ScreenElement): Boolean = !canScrollDown(list) && (canScrollUp(list) || !scrolls(list))
+
     /** Whether [list] shows all of its rows by its own report: it does not scroll and offers no scroll action. */
     fun showsAll(list: ScreenElement): Boolean = !scrolls(list)
 
@@ -162,6 +173,9 @@ interface LoopScreen {
     suspend fun act(snapshot: ScreenSnapshot, control: Int): Acted
 
     suspend fun scroll(snapshot: ScreenSnapshot, list: Int): LoopStop?
+
+    /** The loop ends on [snapshot], which shows the end of [list] by the list's own report, without another scroll. */
+    suspend fun ended(snapshot: ScreenSnapshot, list: Int) = Unit
 
     val moved: Boolean get() = false
 
@@ -267,6 +281,11 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen, priva
             val candidates = if (spec.effect == RowEffect.READ) emptyList() else rows.indices.filter { matches(rows[it]) && !done(rows[it], rows, places?.get(it)) }
             val at = candidates.firstOrNull()
             if (at == null) {
+                // A list that shows its end by its own report needs no scroll, which could only show nothing new.
+                if (ListRows.showsEnd(before.elements[list])) {
+                    screen.ended(before, list)
+                    return record(LoopStop.LIST_END, listEnd = true)
+                }
                 actions++
                 memory.page = null
                 screen.scroll(before, list)?.let { return record(it, listEnd = it == LoopStop.LIST_END) }

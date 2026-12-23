@@ -451,4 +451,16 @@ class ListLoopTest {
         assertEquals(LoopStop.AMBIGUOUS to 1, record.stop to list.acted.size)
         assertFalse(record.listEnd)
     }
+
+    // A77, Part B: a list that shows its end by its own report, offering no scroll on, ends the loop without a scroll that
+    // could only show nothing new.
+    @Test
+    fun aListThatShowsItsEndNeedsNoFurtherScroll() = runTest {
+        val list = FakeList(MutableList(20) { Item("Item $it") }, onAct = remove)
+
+        val record = run(list, RowEffect.READ, null, null)
+
+        assertEquals(LoopStop.LIST_END to true, record.stop to record.listEnd)
+        assertEquals(2, list.scrolls)
+    }
 }
