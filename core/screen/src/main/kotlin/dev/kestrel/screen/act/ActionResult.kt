@@ -1,5 +1,7 @@
 package dev.kestrel.screen.act
 
+import dev.kestrel.screen.model.ScrollMotion
+
 /** How Kestrel performed an action (design spec, section 9.3). */
 enum class ActionMethod {
     /** The element's own accessibility action. */
@@ -20,7 +22,7 @@ enum class ActionMethod {
 }
 
 sealed interface ActionResult {
-    data class Done(val method: ActionMethod) : ActionResult
+    data class Done(val method: ActionMethod, val motion: ScrollMotion? = null) : ActionResult
 
     data class Failed(val reason: String) : ActionResult
 

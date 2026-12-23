@@ -3,6 +3,7 @@ package dev.kestrel.agent.port
 import dev.kestrel.safety.TextPlace
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScrollMotion
 
 /**
  * The screen as the agent sees and moves it (design D1 of sub-project 5). `:app`'s `AppScreenPort` (plan 5B) implements
@@ -188,7 +189,7 @@ sealed interface ScreenAction {
         override fun toString(): String = "SetText(key=${key.length} chars, text=${text.length} chars, place=$place)"
     }
 
-    data class Scroll(val key: String?, val direction: Direction, val expect: Expect?) : ScreenAction {
+    data class Scroll(val key: String?, val direction: Direction, val expect: Expect?, val measure: Boolean = false) : ScreenAction {
         override fun toString(): String = "Scroll(key=${key?.length ?: 0} chars, direction=$direction)"
     }
 
@@ -211,7 +212,7 @@ sealed interface ScreenAction {
  * What an action did: [done] when Android performed it, [uncertain] when a press may not have worked (design D32 item
  * 29), [method] the way that worked, and [reason] one of `:core:screen`'s fixed sentences when it failed.
  */
-data class ActionOutcome(val done: Boolean, val uncertain: Boolean = false, val method: String? = null, val reason: String? = null) {
+data class ActionOutcome(val done: Boolean, val uncertain: Boolean = false, val method: String? = null, val reason: String? = null, val motion: ScrollMotion? = null) {
     override fun toString(): String = "ActionOutcome(done=$done, uncertain=$uncertain, method=$method, reason=${reason?.length ?: 0} chars)"
 }
 

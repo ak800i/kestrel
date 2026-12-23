@@ -134,6 +134,8 @@ interface LoopScreen {
 
     suspend fun scroll(snapshot: ScreenSnapshot, list: Int): LoopStop?
 
+    val moved: Boolean get() = false
+
     suspend fun back()
 
     suspend fun interrupted(): LoopStop?
@@ -190,7 +192,7 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
                 if (spec.effect == RowEffect.READ && spec.count != null && actions >= spec.count) return record(LoopStop.COUNT, listEnd)
                 val after = screen.read() ?: return record(LoopStop.LIST_GONE, listEnd)
                 if (screen.list(after) == null) return record(LoopStop.LIST_GONE, listEnd)
-                if (keys(after) == keys(before)) return record(LoopStop.NO_PROGRESS, listEnd)
+                if (!screen.moved && keys(after) == keys(before)) return record(LoopStop.NO_PROGRESS, listEnd)
                 listEnd = false
                 continue
             }

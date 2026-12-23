@@ -12,6 +12,7 @@ import android.os.FileUriExposedException
 import android.util.Log
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.kestrel.screen.model.ElementAction
@@ -29,6 +30,8 @@ import dev.kestrel.screen.read.shownText
 import dev.kestrel.screen.read.toIntRect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -48,6 +51,14 @@ class ScreenActions internal constructor(
 ) {
     /** Apps that refused the set-text action or did not show the text afterwards (design spec, section 9.7). */
     private val inputMethodApps = ConcurrentHashMap.newKeySet<String>()
+    private val pageLock = Mutex()
+
+    @Volatile
+    private var reading: ((AccessibilityEvent) -> Unit)? = null
+
+    internal fun onScroll(event: AccessibilityEvent) {
+        reading?.invoke(event)
+    }
 
     /**
      * Taps the element with [key]. Kestrel looks the key up in the current snapshot, never in an older one, because a
@@ -149,7 +160,7 @@ class ScreenActions internal constructor(
      * the window when no list moves that way (design spec, section 9.3). [expected] checks the element with [key] as
      * [tap] does.
      */
-    suspend fun scroll(direction: ScrollDirection, key: String? = null, expected: ((ScreenElement) -> Boolean)? = null): ActionResult {
+    suspend fun scroll(direction: ScrollDirection, key: String? = null, expected: ((ScreenElement) -> Boolean)? = null, measure: Boolean = false): ActionResult {
         cardOpen()?.let { return it }
         val live = snapshots.current()
         val element = when (key) {
@@ -158,6 +169,9 @@ class ScreenActions internal constructor(
         }
         if (key != null && element != null && expected?.invoke(element) == false) return ActionResult.CHANGED
         val node = element?.let { live.node(it.key) ?: return NOT_ON_SCREEN }
+        if (measure && direction == ScrollDirection.DOWN && node != null && Build.VERSION.SDK_INT >= 28) {
+            return readPage(live.snapshot, element, node)
+        }
         val page = node?.firefoxPage(element.packageName)
         if (node != null && page != null) {
             // Inside a Firefox page, the root's action scrolls the whole page, and a region of the page needs a swipe (r57).
@@ -187,6 +201,28 @@ class ScreenActions internal constructor(
             ?: return ActionResult.Failed("Too little of the list is free for a swipe.")
         val (from, to) = SwipePaths.forScroll(clear, direction)
         return gesture(listOf(from, to)) { arrayOf(Gestures.swipe(from, to)) }
+    }
+
+    private suspend fun readPage(snapshot: ScreenSnapshot, list: ScreenElement, node: AccessibilityNodeInfo): ActionResult = pageLock.withLock {
+        val window = snapshot.windows.firstOrNull { it.id == list.windowId } ?: return ActionResult.GONE
+        val area = list.bounds.intersect(window.bounds) ?: return ActionResult.COVERED
+        val shortest = SwipePaths.shortestScrollArea(ViewConfiguration.get(service).scaledTouchSlop)
+        val clear = Uncovered.area(area, snapshot.coversAbove(window.id), true, shortest) ?: return ActionResult.COVERED
+        val from = ScreenPoint(clear.centerX, clear.bottom - clear.height / 5)
+        val to = ScreenPoint(clear.centerX, clear.top + clear.height / 5)
+        val trace = ScrollTrace(from.y - to.y)
+        val start = tracker.now()
+        reading = { event ->
+            if (event.eventTime >= start && event.windowId == window.id && event.source == node && Build.VERSION.SDK_INT >= 28) {
+                trace.record(event.scrollDeltaY, event.itemCount, event.fromIndex, event.toIndex)
+            }
+        }
+        try {
+            val result = gesture(listOf(from, to)) { Gestures.readPage(from, to) }
+            if (result is ActionResult.Done) result.copy(motion = trace.motion()) else result
+        } finally {
+            reading = null
+        }
     }
 
     suspend fun swipe(fromX: Int, fromY: Int, toX: Int, toY: Int): ActionResult {

@@ -106,7 +106,7 @@ internal class AppScreenPort private constructor(
                     screen.text.insert(action.key, action.place == TextPlace.START, action.text, AgentScreenChecks.expected(action.expect))
                 }
             }
-            is ScreenAction.Scroll -> actions.scroll(direction(action.direction), action.key, action.expect?.let(AgentScreenChecks::expected))
+            is ScreenAction.Scroll -> actions.scroll(direction(action.direction), action.key, action.expect?.let(AgentScreenChecks::expected), action.measure)
             is ScreenAction.Swipe -> swipe(screen, action)
             is ScreenAction.SetSlider -> actions.setSlider(action.key, action.percent, AgentScreenChecks.expected(action.expect))
             is ScreenAction.Global -> actions.global(if (action.kind == GlobalKind.BACK) GlobalAction.BACK else GlobalAction.HOME)
@@ -170,7 +170,7 @@ internal class AppScreenPort private constructor(
          * press by the screen, and the next press of a send needs a new yes (design D32 item 29 of sub-project 5).
          */
         fun outcome(result: ActionResult): ActionOutcome = when (result) {
-            is ActionResult.Done -> ActionOutcome(done = true, method = result.method.name.lowercase())
+            is ActionResult.Done -> ActionOutcome(done = true, method = result.method.name.lowercase(), motion = result.motion)
             ActionResult.UNCERTAIN -> ActionOutcome(done = true, uncertain = true)
             is ActionResult.Failed -> ActionOutcome(done = false, reason = result.reason)
         }

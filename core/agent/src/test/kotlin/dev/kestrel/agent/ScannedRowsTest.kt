@@ -1,18 +1,17 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScrollMotion
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Spec 11.4: `repeat`'s read joins its pages into one numbered list only by the list's own row positions, and says so when
- * it cannot.
- */
+/** Spec 11.4: identity comes from a list's positions or from a measured scroll. */
 class ScannedRowsTest {
     /** One row of a list: the position that the list gives it, its texts and its checkbox's state. */
     private data class Item(val position: Int?, val texts: List<String>, val checked: Boolean? = null) {
@@ -71,17 +70,82 @@ class ScannedRowsTest {
         assertTrue(single, "2 rows in reading order" in single)
     }
 
-    // The result of a read of [pages], one after another, which ends at the last one.
-    private suspend fun read(vararg pages: List<Item>): String {
+    @Test
+    fun measuredMovementKeepsIdenticalBlocksSeparateEvenWhenTheWholeScreenRepeats() = runTest {
+        val page = listOf("A", "B", "A", "B").map { Item(null, it) }
+        val result = read(page, page, page.drop(2) + Item(null, "C"), motions = listOf(ScrollMotion(600, 650), ScrollMotion(600, 650)))
+        assertTrue(result, "7 rows in reading order" in result)
+    }
+
+    @Test
+    fun lastMovementCanBeShorterThanTheDrag() = runTest {
+        val result = measured(ScrollMotion(300, 750))
+        assertTrue(result, "5 rows in reading order" in result)
+    }
+
+    @Test
+    fun noOverlapIsNotEvidenceEvenWhenTheTextsRepeat() = runTest {
+        val result = measured(ScrollMotion(1200, 1200))
+        assertTrue(result, "no overlap" in result)
+    }
+
+    @Test
+    fun aFlingPastTheEndOfTheDragIsNotOneMeasuredPage() = runTest {
+        val result = measured(ScrollMotion(300, 250))
+        assertTrue(result, "farther than the drag" in result)
+    }
+
+    @Test
+    fun anEventThatDisagreesWithEvenOneRowIsNotProof() = runTest {
+        val result = measured(ScrollMotion(300, 750), changed = true)
+        assertTrue(result, "bounds" in result)
+    }
+
+    @Test
+    fun clippedRowsAndAMovingToolbarUseTheSameDisplacement() = runTest {
+        val a = listOf(Item(null, "A"), Item(null, "B"), Item(null, "C"), Item(null, "D"))
+        val b = listOf(Item(null, "B"), Item(null, "C"), Item(null, "D", "Friday"), Item(null, "E"))
+        val result = read(a, b, motions = listOf(ScrollMotion(350, 500)), clipped = true)
+        assertTrue(result, "5 rows in reading order" in result && "Row 4: \"D\" [formatting not checked] · \"Friday\"" in result)
+    }
+
+    private suspend fun measured(motion: ScrollMotion, changed: Boolean = false): String {
+        val items = listOf("A", "B", "C", "D", "E").map { Item(null, it) }
+        return read(items.take(4), items.drop(1), motions = listOf(motion), changed = changed)
+    }
+
+    private suspend fun read(vararg pages: List<Item>, motions: List<ScrollMotion> = emptyList(), changed: Boolean = false, clipped: Boolean = false): String {
+        fun page(index: Int): ScreenSnapshot {
+            val snapshot = tasks(pages[index])
+            if (motions.isEmpty()) return snapshot
+            val top = if (clipped && index > 0) 100 else 200
+            val bottom = if (clipped && index == 0) 1250 else 1400
+            val shift = if (clipped && index > 0) 150 else 0
+            val elements = snapshot.elements.map {
+                val box = it.bounds
+                val moved = when {
+                    it.scrollable -> box.copy(top = top, bottom = bottom)
+                    else -> box.copy(
+                        top = maxOf(top, box.top - shift),
+                        bottom = minOf(bottom, box.bottom - shift) - if (changed && index == 1 && box.top == 500) 3 else 0,
+                    )
+                }
+                it.copy(bounds = moved)
+            }
+            return snapshot.copy(elements = elements)
+        }
         val harness = Harness(
-            tasks(pages.first()),
+            page(0),
             listOf(
                 call("repeat", null, null, null, "list" to mapOf("label" to "Tasks"), "effect" to "read", "reason" to "read all", "category" to "reading"),
                 call("fail", null, null, null, "reason" to "Read only."),
             ),
         )
-        val next = ArrayDeque(pages.drop(1))
-        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && next.isNotEmpty() }) { tasks(next.removeFirst()) }
+        val next = ArrayDeque(pages.indices.drop(1))
+        harness.screen.outcome = { action ->
+            ActionOutcome(done = true, motion = if (action is ScreenAction.Scroll && action.measure) next.firstOrNull()?.let { motions.getOrNull(it - 1) } else null)
+        }
+        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && next.isNotEmpty() }) { page(next.removeFirst()) }
         harness.run("How many tasks are there?")
         return harness.requestText(1).substringAfter("Result (step").substringBefore("\nEarlier screen")
     }

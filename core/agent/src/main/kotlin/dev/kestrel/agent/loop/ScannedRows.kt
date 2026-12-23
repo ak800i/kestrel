@@ -2,42 +2,31 @@ package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScrollMotion
 
-/**
- * The rows of a list that `repeat` read, joined across its pages into one numbered list (spec 11.4). Pages join only by
- * the list's own row positions ([dev.kestrel.screen.model.ScreenElement.listRow]), which name an item whatever it shows:
- * two equal rows at two positions are two rows, and the same position on two pages is one row. A page joins only when its
- * positions continue the rows before it without a gap, and a row that two pages show must show the same texts, or a part
- * of them at a page's edge, in the same state. Otherwise there is no joined list, and [summary] says why.
- */
+/** Row identity comes from adapter positions or measured movement, never from labels (spec 11.4). */
 internal class ScannedRows {
     /** One text of a row: its words, as the model reads them, and what Kestrel read of its formatting. */
     private data class Text(val raw: String, val shown: String, val checked: Boolean, val marks: Set<TextMark>)
 
     /** A row by its position: its texts in reading order, its checkbox's state, and its line when its texts are redacted. */
-    private data class Row(val texts: List<Text>, val state: Boolean?, val redacted: String?) {
-        fun sameItem(other: Row): Boolean = state == other.state && redacted == other.redacted &&
-            (inOrder(texts.map { it.raw }, other.texts.map { it.raw }) || inOrder(other.texts.map { it.raw }, texts.map { it.raw }))
+    private data class Row(val texts: List<Text>, val state: Boolean?, val redacted: String?, val edge: Boolean) {
 
         // The fuller of the two readings of one item, each text checked where either page checked it.
-        fun join(other: Row): Row {
+        fun join(other: Row, measured: Boolean): Row? {
+            if (redacted != other.redacted) return null
+            if (state != other.state && !(measured && ((state == null && edge) || (other.state == null && other.edge)))) return null
             val (whole, part) = if (texts.size >= other.texts.size) this to other else other to this
-            val left = part.texts.toMutableList()
-            return copy(
-                texts = whole.texts.map { text ->
-                    val same = left.indexOfFirst { it.raw == text.raw }.takeIf { it >= 0 }?.let(left::removeAt) ?: return@map text
-                    text.copy(checked = text.checked || same.checked, marks = text.marks + same.marks)
-                },
-            )
-        }
-
-        // Whether [part] is [whole]'s texts with some left out, in the same order, as a row at a page's edge shows them.
-        private fun inOrder(part: List<String>, whole: List<String>): Boolean {
+            if (measured && !part.edge && part.texts.size != whole.texts.size) return null
             var at = 0
-            for (text in part) {
-                at = whole.subList(at, whole.size).indexOf(text).takeIf { it >= 0 }?.let { it + at + 1 } ?: return false
+            val joined = whole.texts.map { text ->
+                val same = part.texts.getOrNull(at)?.takeIf { it.raw == text.raw } ?: return@map text
+                at++
+                if (text.checked && same.checked && text.marks != same.marks) return null
+                text.copy(checked = text.checked || same.checked, marks = text.marks + same.marks)
             }
-            return true
+            if (at != part.texts.size) return null
+            return whole.copy(texts = joined, state = state ?: other.state, edge = edge && other.edge)
         }
 
         val checked: Boolean get() = redacted == null && texts.all { it.checked }
@@ -45,21 +34,38 @@ internal class ScannedRows {
 
     private val rows = sortedMapOf<Int, Row>()
     private var broken: String? = null
-    private var unpositioned = false
+    private var previous: ListPage? = null
+    private var positioned: Boolean? = null
 
     /** Adds the page [snapshot] of [list], whose [formatting] Kestrel read, with each text quoted by [quote]. */
-    fun add(snapshot: ScreenSnapshot, list: Int, table: ObservationTable, formatting: ListFormatting, quote: (String) -> String) {
+    fun add(snapshot: ScreenSnapshot, list: Int, table: ObservationTable, formatting: ListFormatting, quote: (String) -> String, motion: ScrollMotion?) {
         if (broken != null) return
         val elements = snapshot.elements
         val texts = formatting.texts(table)
         val listed = ListRows.of(snapshot, list, RowEffect.READ, null)
-        // A list without positions can still be one page, whose rows its order tells apart; a second page cannot join it.
-        val positioned = listed.all { elements[it.index].listRow != null }
-        if ((!positioned && rows.isNotEmpty()) || unpositioned) return stop(NO_POSITIONS)
-        unpositioned = !positioned
+        if (listed.isEmpty()) return stop("a page showed no rows")
+        val indexed = listed.all { elements[it.index].listRow != null }
+        if (positioned != null && positioned != indexed) return stop(NO_POSITIONS)
+        positioned = indexed
+        val viewport = elements[list]
+        val current = ListPage(viewport, listed.map { elements[it.index].bounds }, motion)
+        val before = previous
+        val start = if (before == null || indexed) {
+            0
+        } else {
+            if (listed.any { elements[it.index].listRow != null }) return stop(NO_POSITIONS)
+            when (val overlap = current.after(before)) {
+                Overlap.Missing -> return stop(NO_POSITIONS)
+                is Overlap.Conflict -> return stop(overlap.why)
+                is Overlap.Shared -> rows.size - overlap.size
+            }
+        }
+        previous = current
         val page = sortedMapOf<Int, Row>()
         for ((order, row) in listed.withIndex()) {
-            val position = if (positioned) elements[row.index].listRow!! else order
+            val position = if (indexed) elements[row.index].listRow!! else start + order
+            val box = elements[row.index].bounds
+            val edge = box.top <= viewport.bounds.top || box.bottom >= viewport.bounds.bottom
             val inside = (listOf(row.index) + ListRows.descendants(snapshot, row.index)).toSet()
             val entries = texts.filterValues { indices -> indices.any { it in inside } }
             val redacted = entries.keys.filter { it.redacted }.takeIf { it.isNotEmpty() }?.joinToString(" | ") { it.shownLabel }
@@ -68,15 +74,14 @@ internal class ScannedRows {
                 val checked = formatting.looked && index in formatting.checked
                 Text(raw, if (redacted == null) quote(raw) else "", checked, formatting.marks[index].orEmpty())
             }
-            if (page.put(position, Row(shown, row.checked, redacted)) != null) return stop(NO_POSITIONS)
+            if (page.put(position, Row(shown, row.checked, redacted, edge)) != null) return stop(NO_POSITIONS)
         }
         if (page.isEmpty()) return
         if (page.lastKey() - page.firstKey() + 1 != page.size) return stop(GAP)
         if (rows.isNotEmpty() && (page.firstKey() > rows.lastKey() + 1 || page.firstKey() < rows.firstKey())) return stop(GAP)
         for ((position, row) in page) {
             val known = rows[position]
-            if (known != null && !known.sameItem(row)) return stop(CHANGED)
-            rows[position] = known?.join(row) ?: row
+            rows[position] = if (known == null) row else known.join(row, !indexed) ?: return stop(CHANGED)
         }
     }
 
@@ -92,7 +97,8 @@ internal class ScannedRows {
         fun numbers(rows: List<IndexedValue<Row>>) = rows.joinToString { (it.index + 1).toString() }
         val numbered = shown.withIndex().toList()
         return buildString {
-            append("${shown.size} rows in reading order, joined across pages by the list's own row positions; ")
+            append("${shown.size} rows in reading order, ")
+            append(if (positioned == true) "joined across pages by the list's own row positions; " else "by measured row bounds; ")
             append("a row that two pages showed is counted once. Row numbers are not targets.")
             for (mark in TextMark.entries) {
                 val with = numbered.filter { (_, row) -> row.texts.any { mark in it.marks } }

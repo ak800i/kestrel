@@ -365,6 +365,7 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
 
     /** Kestrel's accessibility service passes every event here. */
     fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) actions.onScroll(event)
         if (ScreenEvents.isNotification(event.eventType)) return
         val change = windowEvents.change(event.eventType, event.packageName, event.className, event.windowId, event.windowChanges, event.contentChangeTypes)
         val window = change != WindowChange.NONE

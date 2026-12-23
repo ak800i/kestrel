@@ -95,6 +95,7 @@ import dev.kestrel.safety.TypedSource
 import dev.kestrel.safety.Vault
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
+import dev.kestrel.screen.model.ScrollMotion
 import dev.kestrel.screen.model.Signature
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -160,6 +161,7 @@ internal class Done(
     val completes: Boolean = true,
     /** What Kestrel read of the formatting of a list on [after], which the observation of [after] shows (spec 11.3). */
     val formatting: ListFormatting? = null,
+    val motion: ScrollMotion? = null,
 ) {
     /** Whether the step failed: its action failed, was refused or failed its check, or its call was not valid. */
     val failed: Boolean get() = outcome is Outcome.Failed || outcome is Outcome.Refused || outcome is Outcome.CheckFailed || invalid || repair != null
@@ -242,6 +244,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // Transcript and evidence numbers stay unique. Only the bounded audit retries are outside the task's step budget.
     private val taskSteps: Int get() = replies - audits.rejections
     private val repeats = RepeatSteps(this)
+    val measuringScroll: Boolean get() = repeats.measuringScroll
 
     // How the run's vision parses went (plan 9B, Task 10), which its report names.
     private var visionCounts = VisionCounts()

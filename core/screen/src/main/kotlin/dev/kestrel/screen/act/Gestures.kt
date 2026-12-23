@@ -22,6 +22,14 @@ internal object Gestures {
     fun swipe(from: ScreenPoint, to: ScreenPoint, durationMillis: Long = SWIPE_MILLIS): GestureDescription =
         gesture(StrokeDescription(line(from, to), 0, durationMillis))
 
+    // Finish at 17 px/s instead of releasing at swipe speed. A stationary continuation can end immediately.
+    fun readPage(from: ScreenPoint, to: ScreenPoint): Array<GestureDescription> {
+        val slow = ScreenPoint(to.x, to.y + 4)
+        val move = StrokeDescription(line(from, slow), 0, SWIPE_MILLIS, true)
+        val end = move.continueStroke(line(slow, to), 0, 240, false)
+        return arrayOf(gesture(move), gesture(end))
+    }
+
     /**
      * A drag is a long press that continues into a move, so it is dispatched in two parts. Android ends a
      * continuing stroke at its last change of position, so the press drifts slowly by [driftPixels], less than a

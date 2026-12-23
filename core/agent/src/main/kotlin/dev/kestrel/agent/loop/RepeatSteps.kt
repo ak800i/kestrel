@@ -9,6 +9,7 @@ import dev.kestrel.agent.tools.Tools
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScrollMotion
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -22,6 +23,7 @@ import kotlinx.coroutines.ensureActive
  */
 internal class RepeatSteps(private val run: TaskRun) {
     private var active: AgentCall.Repeat? = null
+    val measuringScroll: Boolean get() = active?.effect == RowEffect.READ
     private var covered: Category? = null
 
     suspend fun step(call: AgentCall.Repeat): Done {
@@ -87,6 +89,8 @@ internal class RepeatSteps(private val run: TaskRun) {
     private inner class Screen(private val call: AgentCall.Repeat, private val listKey: String, private val className: String?) : LoopScreen {
         val pages = mutableListOf<Observation>()
         val rows = ScannedRows()
+        private var motion: ScrollMotion? = null
+        override val moved: Boolean get() = (motion?.delta ?: 0) > 0
         private val styles = ListTextStyles(run)
 
         // The newest screen whose rows the read took, how many it took, and at how many Kestrel could look for formatting.
@@ -124,10 +128,11 @@ internal class RepeatSteps(private val run: TaskRun) {
             }
             step()
             val done = run.screenStep(AgentCall.Scroll(Direction.DOWN, number, call.reason, Category.READING))
+            motion = done.motion
             return when {
                 done.held != null -> LoopStop.PAUSED
                 !done.executed || done.failed -> LoopStop.REFUSED
-                done.outcome == Outcome.NothingChanged -> LoopStop.LIST_END
+                done.outcome == Outcome.NothingChanged && !moved -> LoopStop.LIST_END
                 else -> null
             }
         }
@@ -139,14 +144,15 @@ internal class RepeatSteps(private val run: TaskRun) {
          */
         suspend fun last(end: ScreenSnapshot): ListFormatting? {
             val list = list(end) ?: return null
-            newest?.takeIf { it.list == list && it.of(end) }?.let { return it }
+            newest?.takeIf { !moved && it.list == list && it.of(end) }?.let { return it }
             return take(end, list, run.table(end, emptyList(), emptyList(), emptyList()))
         }
 
         // The rows of one screen of the list and their formatting, read once per screen.
         private suspend fun take(snapshot: ScreenSnapshot, list: Int, table: ObservationTable): ListFormatting {
             val formatting = styles.read(snapshot, list, table)
-            rows.add(snapshot, list, table, formatting, run::quoted)
+            rows.add(snapshot, list, table, formatting, run::quoted, motion)
+            motion = null
             newest = formatting
             screens++
             if (formatting.looked) looked++
