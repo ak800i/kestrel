@@ -99,6 +99,25 @@ internal object ScrollActions {
         ScrollAxis.HORIZONTAL -> ElementAxis.HORIZONTAL
         ScrollAxis.BOTH, ScrollAxis.UNKNOWN -> null
     }
+
+    /** One node on the way from a scroll's element up through its parents, as [resolve] reads it. */
+    data class Candidate(val enabled: Boolean, val scrollable: Boolean, val offered: Set<Int>, val axis: ScrollAxis)
+
+    /** The node that a scroll moves: its place in the chain, and the action that scrolls it, or null when only a gesture can. */
+    data class Resolved(val index: Int, val action: Int?)
+
+    /**
+     * Which node of [chain] (the element first, then its parents) a scroll in [direction] moves, by one rule for a scroll, a
+     * swipe across a list and a fling (plan 9B, A78): the nearest enabled node that offers an action for [direction], or
+     * else the nearest scrollable node that moves along that axis ([movesAlong]). Null when none does: nothing scrolls that
+     * way, and no gesture may cross a row of a list that moves the other way, which can archive a message or start a call.
+     */
+    fun resolve(chain: List<Candidate>, direction: ScrollDirection): Resolved? {
+        chain.forEachIndexed { index, node ->
+            if (node.enabled) forDirection(direction, node.axis).firstOrNull { it in node.offered }?.let { return Resolved(index, it) }
+        }
+        return chain.indexOfFirst { it.scrollable && movesAlong(it.axis, direction) }.takeIf { it >= 0 }?.let { Resolved(it, null) }
+    }
 }
 
 /**

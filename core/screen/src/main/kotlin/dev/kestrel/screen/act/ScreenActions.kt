@@ -190,7 +190,7 @@ class ScreenActions internal constructor(
         if (measure != null && direction == ScrollDirection.DOWN && node != null && Build.VERSION.SDK_INT >= 28) {
             return readPage(live.snapshot, element, node, measure.after)
         }
-        if (fling && element != null) return fling(live.snapshot, element, direction)
+        if (fling && element != null && node != null) return fling(live.snapshot, element, node, direction)
         val page = node?.firefoxPage(element.packageName)
         if (node != null && page != null) {
             // Inside a Firefox page, the root's action scrolls the whole page, and a region of the page needs a swipe (r57).
@@ -201,15 +201,15 @@ class ScreenActions internal constructor(
                 return settled(if (page == node) ActionMethod.ACTION else ActionMethod.PARENT_ACTION, sent)
             }
         }
-        val target = node?.selfOrParent { it.scrollAction(direction) != null }
-        val action = target?.node?.scrollAction(direction)
+        val target = node?.scrolling(direction)
+        val action = target?.action
         val sent = tracker.now()
         if (target != null && action != null && target.node.perform(action, kind = OwnActions.Kind.SCROLL)) {
             return settled(if (target.isSelf) ActionMethod.ACTION else ActionMethod.PARENT_ACTION, sent)
         }
         val window = live.snapshot.windows.firstOrNull { it.id == element?.windowId }
             ?: live.snapshot.windows.firstOrNull { it.kind == WindowKind.APPLICATION }
-        val list = (target ?: node?.selfOrParent { it.isScrollable && it.movesAlong(direction) })?.node?.screenBounds()
+        val list = target?.node?.screenBounds()
         val area = (if (list != null && window != null) list.intersect(window.bounds) else list)
             ?: window?.bounds?.takeIf { direction.isVertical }
             ?: return ActionResult.NOTHING_SCROLLS
@@ -257,12 +257,15 @@ class ScreenActions internal constructor(
     }
 
     /**
-     * A fling of [list] towards [direction] (plan 9B, A77): a fast swipe across the middle of the list's clear area that the
-     * list carries on after the finger lifts, so that one gesture moves it many pages, as a loop's way back to a list's top.
+     * A fling of [list] towards [direction] (plan 9B, A77): a fast swipe across the middle of the clear area of the node that a
+     * scroll of [node] that way moves ([scrolling]), which the list carries on after the finger lifts, so that one gesture
+     * moves it many pages, as a loop's way back to a list's top. When nothing scrolls that way, it sends no gesture (A78): a
+     * sideways fling across a list that moves up and down would swipe a row, which can archive it.
      */
-    private suspend fun fling(snapshot: ScreenSnapshot, list: ScreenElement, direction: ScrollDirection): ActionResult {
+    private suspend fun fling(snapshot: ScreenSnapshot, list: ScreenElement, node: AccessibilityNodeInfo, direction: ScrollDirection): ActionResult {
+        val target = node.scrolling(direction) ?: return ActionResult.NOTHING_SCROLLS
         val window = snapshot.windows.firstOrNull { it.id == list.windowId } ?: return ActionResult.GONE
-        val area = list.bounds.intersect(window.bounds) ?: return ActionResult.COVERED
+        val area = target.node.screenBounds().intersect(window.bounds) ?: return ActionResult.COVERED
         val shortest = SwipePaths.shortestScrollArea(ViewConfiguration.get(service).scaledTouchSlop)
         val clear = Uncovered.area(area, snapshot.coversAbove(window.id), direction.isVertical, shortest) ?: return ActionResult.COVERED
         val (from, to) = SwipePaths.forScroll(clear, direction)
@@ -829,7 +832,17 @@ class ScreenActions internal constructor(
         return tracker.awaitCondition(READ_BACK_MILLIS, POLL_MILLIS) { refresh() && shownText().orEmpty() == expected }
     }
 
-    private class Target(val node: AccessibilityNodeInfo, val isSelf: Boolean)
+    private class Target(val node: AccessibilityNodeInfo, val isSelf: Boolean, val action: Int? = null)
+
+    /**
+     * The node that a scroll of this node in [direction] moves, this node or one of its parents up to [MAX_PARENT_DEPTH] levels,
+     * with the action that scrolls it, by [ScrollActions.resolve]; null when nothing scrolls that way.
+     */
+    private fun AccessibilityNodeInfo.scrolling(direction: ScrollDirection): Target? {
+        val chain = generateSequence(this) { it.parent }.take(MAX_PARENT_DEPTH + 1).toList()
+        val resolved = ScrollActions.resolve(chain.map { it.scrollCandidate() }, direction) ?: return null
+        return Target(chain[resolved.index], isSelf = resolved.index == 0, resolved.action)
+    }
 
     /** This node or its nearest parent, up to [MAX_PARENT_DEPTH] levels up, that [matches]. */
     private fun AccessibilityNodeInfo.selfOrParent(matches: (AccessibilityNodeInfo) -> Boolean): Target? {
@@ -875,15 +888,17 @@ class ScreenActions internal constructor(
     private fun ScreenSnapshot.coversAbove(windowId: Int?): List<IntRect> = windowsAbove(windowId) + listOfNotNull(card())
 
     /** The first action that scrolls this node in [direction], if the node offers one and is enabled. */
-    private fun AccessibilityNodeInfo.scrollAction(direction: ScrollDirection): Int? {
-        if (!isEnabled) return null
-        val offered = offeredActions()
-        return ScrollActions.forDirection(direction, scrollAxis(offered)).firstOrNull { it in offered }
-    }
+    private fun AccessibilityNodeInfo.scrollAction(direction: ScrollDirection): Int? =
+        ScrollActions.resolve(listOf(scrollCandidate()), direction)?.action
 
     /** Whether a swipe in [direction] may cross this list (see [ScrollActions.movesAlong]). */
     private fun AccessibilityNodeInfo.movesAlong(direction: ScrollDirection): Boolean =
         ScrollActions.movesAlong(scrollAxis(offeredActions()), direction)
+
+    private fun AccessibilityNodeInfo.scrollCandidate(): ScrollActions.Candidate {
+        val offered = offeredActions()
+        return ScrollActions.Candidate(isEnabled, isScrollable, offered, scrollAxis(offered))
+    }
 
     private fun AccessibilityNodeInfo.offeredActions(): Set<Int> = actionList.mapTo(HashSet()) { it.id }
 
