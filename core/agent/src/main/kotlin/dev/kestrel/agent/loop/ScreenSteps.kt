@@ -279,7 +279,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         val press = ActionMapper.press(category, confirmed)
         val action = ActionMapper.screenAction(call, run.observation.table, revealed, press)
             ?: return Done(call.tool, Outcome.Failed(NOTHING_TO_ACT_ON), entry, after = before)
-        val requested = if (action is ScreenAction.Scroll) action.copy(measure = run.scrollMeasure) else action
+        val requested = if (action is ScreenAction.Scroll) action.copy(measure = run.scrollMeasure, fling = run.scrollFling) else action
         val outcome = run.ports.screen.act(guarded(requested, proposal))
         if (!confirmed && category in WATCHED) run.unconfirmed++
         if (outcome.done) pressed()

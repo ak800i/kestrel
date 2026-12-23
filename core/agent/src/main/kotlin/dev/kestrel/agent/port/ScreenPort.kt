@@ -190,8 +190,12 @@ sealed interface ScreenAction {
         override fun toString(): String = "SetText(key=${key.length} chars, text=${text.length} chars, place=$place)"
     }
 
-    data class Scroll(val key: String?, val direction: Direction, val expect: Expect?, val measure: ScrollMeasure? = null) : ScreenAction {
-        override fun toString(): String = "Scroll(key=${key?.length ?: 0} chars, direction=$direction)"
+    /**
+     * A scroll of the element with [key] towards [direction]; [measure] asks for a measured drag (spec 11.4), and [fling] for a
+     * fast swipe that the list carries on after the finger lifts, which moves a list many pages in one action (plan 9B, A77).
+     */
+    data class Scroll(val key: String?, val direction: Direction, val expect: Expect?, val measure: ScrollMeasure? = null, val fling: Boolean = false) : ScreenAction {
+        override fun toString(): String = "Scroll(key=${key?.length ?: 0} chars, direction=$direction, fling=$fling)"
     }
 
     data class Swipe(val key: String?, val direction: Direction, val expect: Expect?) : ScreenAction {

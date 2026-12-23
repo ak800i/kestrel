@@ -247,6 +247,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val taskSteps: Int get() = replies - audits.rejections
     private val repeats = RepeatSteps(this)
     val scrollMeasure: ScrollMeasure? get() = repeats.scrollMeasure
+    val scrollFling: Boolean get() = repeats.scrollFling
 
     // How the run's vision parses went (plan 9B, Task 10), which its report names.
     private var visionCounts = VisionCounts()

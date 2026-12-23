@@ -172,7 +172,13 @@ class ScreenActions internal constructor(
      * the window when no list moves that way (design spec, section 9.3). [expected] checks the element with [key] as
      * [tap] does.
      */
-    suspend fun scroll(direction: ScrollDirection, key: String? = null, expected: ((ScreenElement) -> Boolean)? = null, measure: ScrollMeasure? = null): ActionResult {
+    suspend fun scroll(
+        direction: ScrollDirection,
+        key: String? = null,
+        expected: ((ScreenElement) -> Boolean)? = null,
+        measure: ScrollMeasure? = null,
+        fling: Boolean = false,
+    ): ActionResult {
         cardOpen()?.let { return it }
         val live = snapshots.current()
         val element = when (key) {
@@ -184,6 +190,7 @@ class ScreenActions internal constructor(
         if (measure != null && direction == ScrollDirection.DOWN && node != null && Build.VERSION.SDK_INT >= 28) {
             return readPage(live.snapshot, element, node, measure.after)
         }
+        if (fling && element != null) return fling(live.snapshot, element, direction)
         val page = node?.firefoxPage(element.packageName)
         if (node != null && page != null) {
             // Inside a Firefox page, the root's action scrolls the whole page, and a region of the page needs a swipe (r57).
@@ -247,6 +254,19 @@ class ScreenActions internal constructor(
             else -> null
         }
         result.copy(measured = MeasuredScroll(trace.id, between?.let(ScrollEvidence::Invalid) ?: evidence, snapshot, page))
+    }
+
+    /**
+     * A fling of [list] towards [direction] (plan 9B, A77): a fast swipe across the middle of the list's clear area that the
+     * list carries on after the finger lifts, so that one gesture moves it many pages, as a loop's way back to a list's top.
+     */
+    private suspend fun fling(snapshot: ScreenSnapshot, list: ScreenElement, direction: ScrollDirection): ActionResult {
+        val window = snapshot.windows.firstOrNull { it.id == list.windowId } ?: return ActionResult.GONE
+        val area = list.bounds.intersect(window.bounds) ?: return ActionResult.COVERED
+        val shortest = SwipePaths.shortestScrollArea(ViewConfiguration.get(service).scaledTouchSlop)
+        val clear = Uncovered.area(area, snapshot.coversAbove(window.id), direction.isVertical, shortest) ?: return ActionResult.COVERED
+        val (from, to) = SwipePaths.forScroll(clear, direction)
+        return gesture(listOf(from, to)) { arrayOf(Gestures.fling(from, to)) }
     }
 
     suspend fun swipe(fromX: Int, fromY: Int, toX: Int, toY: Int): ActionResult {

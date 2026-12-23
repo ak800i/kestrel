@@ -31,6 +31,10 @@ internal class RepeatSteps(private val run: TaskRun) {
     /** How the scroll that a read sends now should be measured: only for a list whose pages join by a measured drag (spec 11.4). */
     var scrollMeasure: ScrollMeasure? = null
         private set
+
+    /** Whether the scroll that a loop sends now is a fling: a loop's way back to the list's top, which reads no page (plan 9B, A77). */
+    var scrollFling: Boolean = false
+        private set
     private var covered: Category? = null
 
     // Where the newest loop that acted on rows ended, so that a call right after it can go on from there.
@@ -274,11 +278,17 @@ internal class RepeatSteps(private val run: TaskRun) {
                 "that shows those rows can check them; scrolling or looking at the screen cannot."
         }
 
-        // A loop that acts on rows begins at the list's top; these scrolls read no page and measure nothing.
+        // A loop that acts on rows begins at the list's top; these scrolls read no page and measure nothing, so each is a fling,
+        // which carries the list many pages up in one action where a page-long scroll would take an action per page.
         override suspend fun scrollUp(snapshot: ScreenSnapshot, list: Int): LoopStop? {
             val number = run.observe(snapshot, last = null, targetKey = null).table.byKey(snapshot.elements[list].key)?.number ?: return LoopStop.LIST_GONE
             step()
-            val done = run.screenStep(AgentCall.Scroll(Direction.UP, number, call.reason, Category.READING))
+            scrollFling = true
+            val done = try {
+                run.screenStep(AgentCall.Scroll(Direction.UP, number, call.reason, Category.READING))
+            } finally {
+                scrollFling = false
+            }
             return when {
                 done.held != null -> LoopStop.PAUSED
                 !done.executed || done.failed -> LoopStop.REFUSED

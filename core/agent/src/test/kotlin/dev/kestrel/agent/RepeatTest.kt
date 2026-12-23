@@ -322,6 +322,10 @@ class RepeatTest {
         val result = harness.requestText(1)
         assertTrue(result, "repeat did 2 rows" in result && "it first scrolled up 1 time to the list's top" in result)
         assertEquals(listOf("keep 2", "keep 3"), shown)
+        // A77: the way back to the top reads no page, so it is a fling, which moves a list many pages in one action.
+        val scrolls = harness.screen.actions.filterIsInstance<ScreenAction.Scroll>()
+        assertEquals(listOf(true), scrolls.filter { it.direction == Direction.UP }.map { it.fling })
+        assertTrue(scrolls.filter { it.direction == Direction.DOWN }.none { it.fling })
     }
 
     // A notes app's list of [titles], each row with its title and a "Delete" button.
