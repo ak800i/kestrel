@@ -87,7 +87,9 @@ object CompletionAudits {
         For a question, derive the answer independently from the observed screens and data, then compare the exact
         answer to check. Never use the agent's summary, earlier verdicts or assertions as proof. Check
         filters, dates, units and arithmetic, counting overlapping rows only once. ${SystemPrompt.ROW_CUES} Distinguish an item's type from
-        its state (a checkbox can identify a task even when unchecked). Reject answers that lack evidence, omit or
+        its state (a checkbox can identify a task even when unchecked). When the answer gives an attribute of items, such as their
+        types or categories, find for each item the field, label or heading that shows that attribute; reject when the evidence
+        shows only their names or titles. Reject answers that lack evidence, omit or
         add items, or violate an explicit format, including extra prose. State the specific discrepancy and step.
         For actions, compare earlier source values with the final result; a later screen supersedes an older state.
         Do not invent extra requirements: a task that names an item asks about that item, not about every item of that name,

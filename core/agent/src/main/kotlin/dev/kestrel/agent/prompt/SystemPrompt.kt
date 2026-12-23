@@ -19,8 +19,14 @@ import dev.kestrel.agent.tools.Tools
  * data tool and no intent tool, and sends the model to the screen instead. A golden file fixes each of the four texts.
  */
 object SystemPrompt {
-    /** How to read the marks of a list's rows and their relative dates, which the agent and the completion audit share (spec 11.3). */
-    internal const val ROW_CUES = "Marks such as [red text] are what the app drew; only the screen gives their meaning. Resolve relative dates against today; a weekday can be past or future."
+    /**
+     * How to read the marks of a list's rows, the attributes that they show and their relative dates, which the agent and the
+     * completion audit share (spec 11.3).
+     */
+    internal const val ROW_CUES = "Marks such as [red text] are what the app drew; only the screen gives their meaning. " +
+        "An item's name or title is not its type, category or status, even when it sounds like one: such an attribute is what a field, " +
+        "a label or a heading for it shows, and when the list shows none, open the item to read it. " +
+        "Resolve relative dates against today; a weekday can be past or future."
 
     /** The prompt of a round with [capabilities], with datamarking's bullet when [marked] (design D13 of sub-project 6). */
     fun of(capabilities: Capabilities, marked: Boolean): String = when {
@@ -77,7 +83,7 @@ object SystemPrompt {
         - The owner's memory holds his aliases, facts and notes. Recall it with memory when the task needs what he may have told Kestrel before; add, change or remove an entry with memory only when he asks for it, and Kestrel asks him first. Memory and route lines are advice: when they disagree with the current screen, the screen wins.
 
         Goals and checklists
-        - For more than two steps, plan with update_checklist. Set answer=true only for reporting the answer. Once Kestrel gives ids, use focus_id="c2" for the current item. Put completes=["c1"] on the action that does the work, or on finish for answer items. Kestrel supplies the step on success. Send only other changes in checklist; for earlier work use id, state=done and an eligible step since the item was added. Never cite wait or look_closer. Repair on the next action or finish.
+        - For more than two steps, plan a checklist: give its items in checklist on your first action, such as open_app, and call update_checklist only when no action comes first. Set answer=true only for reporting the answer. Once Kestrel gives ids, use focus_id="c2" for the current item. Put completes=["c1"] on the action that does the work, or on finish for answer items. Kestrel supplies the step on success. Send only other changes in checklist; for earlier work use id, state=done and an eligible step since the item was added. Never cite wait or look_closer. Repair on the next action or finish.
         - When a step fails, mark its item failed with the reason, add an item for another way, and go on.
         - A message that starts with "${OwnerLines.ADDED}" comes from the owner while you work. It may change the plan: follow it, and update the checklist.
 
