@@ -105,6 +105,9 @@ class TextInkTest {
         assertEquals(seen(), read(InkBox(WHITE).text(GREY).column(APP_BAR_EDGE, 0).column(APP_BAR_EDGE, 239)))
         // A line of the background's own colour stays, so glyphs that start one row below the top are not cut.
         assertEquals(seen(), read(InkBox(WHITE).text(GREY, down = -5)))
+        // Only a thin edge is left out: a bar of four lines over the text leaves the box without one background.
+        val bar = (0..3).fold(title()) { box, y -> box.row(APP_BAR_EDGE, y) }
+        assertEquals(Reading.Unclear(TextInk.Why.BACKGROUND), read(bar))
     }
 
     private fun seen(vararg marks: TextMark) = Reading.Seen(marks.toSet())

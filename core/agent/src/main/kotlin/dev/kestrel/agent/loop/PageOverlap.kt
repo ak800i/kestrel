@@ -48,8 +48,8 @@ internal class ListPage(val list: ScreenElement, val rows: List<IntRect>, val st
         val at = start + shared.first().index - visible.first().index
         if (previous != null && previous.count >= 0 && move.count >= 0 && previous.count != move.count) return Follow.Conflict(COUNT_CHANGED)
         // A list reports only the items inside its padding as visible, so its range lies within the rows that Kestrel maps on
-        // the page, at one offset between its positions and the merged list's on every page.
-        val reported = if (move.first >= 0 && move.last >= 0) (move.last - (at + rows.size - 1))..(move.first - at) else null
+        // the page, at one offset between its positions and the merged list's on every page; no row lies before its first item.
+        val reported = if (move.first >= 0 && move.last >= 0) maxOf(0, move.last - (at + rows.size - 1))..(move.first - at) else null
         val allowed = if (offsets != null && reported != null) maxOf(offsets.first, reported.first)..minOf(offsets.last, reported.last) else offsets ?: reported
         if (allowed != null && allowed.isEmpty()) return Follow.Conflict(RANGE)
         return Follow.At(at, allowed)

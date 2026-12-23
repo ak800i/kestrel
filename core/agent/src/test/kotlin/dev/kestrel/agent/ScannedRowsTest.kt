@@ -1,12 +1,18 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.loop.Follow
 import dev.kestrel.agent.loop.InkBox
+import dev.kestrel.agent.loop.ListPage
+import dev.kestrel.agent.loop.ListRows
+import dev.kestrel.agent.loop.RowEffect
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.MeasuredScroll
+import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScrollEvidence
 import dev.kestrel.screen.model.ScrollMeasure
@@ -153,6 +159,28 @@ class ScannedRowsTest {
         assertEquals(result, "6 rows in reading order", merged(result).substringBefore(","))
     }
 
+    // Each page's range allows one offset here, 0 on the second page and 1 on the third, but no offset holds on both.
+    @Test
+    fun theReportedRangesMustHoldAtOneOffsetOnEveryPage() = runTest {
+        val result = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, 8, 1, 4), ScrollMotion(300, 900, 8, 3, 6)))
+        assertEquals(result, "No merged list of rows: $RANGE.", merged(result))
+    }
+
+    // The second page's first row is the merged list's second, so a list that reports item 0 visible there would place the
+    // merged list's first row before its own first item.
+    @Test
+    fun noRowLiesBeforeTheListsFirstItem() = runTest {
+        val result = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), motions = listOf(ScrollMotion(300, 900, 8, 0, 3)))
+        assertEquals(result, "No merged list of rows: $RANGE.", merged(result))
+    }
+
+    // The ranges place the merged list's first row at item 3 of 8, so its six rows would end past the list's last item.
+    @Test
+    fun theMergedRowsMustFitAfterTheirFirstItem() = runTest {
+        val result = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, 8, 4, 7), ScrollMotion(300, 900, 8, 5, 7)))
+        assertEquals(result, "No merged list of rows: the pages hold more rows than the list reports.", merged(result))
+    }
+
     @Test
     fun theItemCountMustStayTheSame() = runTest {
         val result = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300), scrolled(EIGHT, 600), motions = listOf(ScrollMotion(300, 900, 8, 1, 4), ScrollMotion(300, 900, 9, 2, 5)))
@@ -181,6 +209,45 @@ class ScannedRowsTest {
         assertEquals(still, "No merged list of rows: the list did not report a forward scroll.", merged(still))
         val inPlace = readScreens(scrolled(EIGHT, 0), scrolled(EIGHT, 300, top = 500), motions = listOf(ScrollMotion(300, 900)))
         assertEquals(inPlace, "No merged list of rows: the list did not report a forward scroll.", merged(inPlace))
+    }
+
+    // The screen changed after the drag, but the list sent no scroll event, so by its own report its rows did not move.
+    @Test
+    fun aDragWithoutScrollEventsMovesNoPage() = runTest {
+        val result = run(harness(scrolled(EIGHT, 0), Drag(ScrollEvidence.Absent, scrolled(EIGHT, 300))))
+        assertEquals(result, "No merged list of rows: the list did not report a forward scroll.", merged(result))
+    }
+
+    // The first page's rows fill only the list's top, and the drag moved them out of the strip that both pages show.
+    @Test
+    fun aStripWithoutRowsOfBothPagesIsNoOverlap() = runTest {
+        val result = readScreens(scrolled(EIGHT.take(2), 0), scrolled(EIGHT.drop(2).take(2), -600), motions = listOf(ScrollMotion(700, 900)))
+        assertEquals(result, "No merged list of rows: the rows have no overlap.", merged(result))
+    }
+
+    // Row B reaches 50 pixels into row C on both pages, so equal bounds no longer tell which row is which.
+    @Test
+    fun rowsThatOverlapEachOtherAreNoProof() = runTest {
+        fun overlapping(offset: Int): ScreenSnapshot = scrolled(EIGHT, offset).let { screen ->
+            screen.copy(elements = screen.elements.map { if (it.text == null && it.bounds.top == 500 - offset && it.bounds.bottom == 800 - offset) it.copy(bounds = it.bounds.copy(bottom = 850 - offset)) else it })
+        }
+        val result = readScreens(overlapping(0), overlapping(300), motions = listOf(ScrollMotion(300, 900)))
+        assertEquals(result, "No merged list of rows: the row bounds disagree with the measured scroll.", merged(result))
+    }
+
+    // The run voids the rows as soon as a drag's evidence is invalid, so the page compares itself only directly.
+    @Test
+    fun invalidEvidenceJoinsNoPage() {
+        val first = scrolled(EIGHT, 0)
+        val next = scrolled(EIGHT, 300)
+        fun page(screen: ScreenSnapshot): Pair<ScreenElement, List<IntRect>> {
+            val list = screen.elements.indexOfFirst { it.scrollable }
+            return screen.elements[list] to ListRows.of(screen, list, RowEffect.READ, null).map { screen.elements[it.index].bounds }
+        }
+        val (list, rows) = page(first)
+        val (nextList, nextRows) = page(next)
+        val follow = ListPage(list, rows, 0, null).next(nextList, nextRows, MeasuredScroll(1, ScrollEvidence.Invalid(BACKWARDS), first, next))
+        assertEquals(BACKWARDS, (follow as Follow.Conflict).why)
     }
 
     // Review of A74: a cut row at the page's edge may show fewer texts and no checkbox, but a row that both pages show whole

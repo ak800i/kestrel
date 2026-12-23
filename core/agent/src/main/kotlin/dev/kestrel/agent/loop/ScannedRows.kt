@@ -90,7 +90,8 @@ internal class ScannedRows {
             val known = rows[position]
             rows[position] = if (known == null) row else known.join(row, !indexed) ?: return stop(CHANGED)
         }
-        if (motion != null && motion.count >= 0 && rows.size > motion.count) return stop(TOO_MANY)
+        // Every merged row is one of the list's items, the first of them at the lowest offset that the reported ranges allow.
+        if (motion != null && motion.count >= 0 && (follow.offsets?.first ?: 0) + rows.size > motion.count) return stop(TOO_MANY)
     }
 
     /** Leaves no merged list, because a drag's evidence was invalid ([why]): its pages stay, but no row count holds. */

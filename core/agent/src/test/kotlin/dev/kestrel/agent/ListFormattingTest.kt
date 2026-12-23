@@ -67,6 +67,12 @@ class ListFormattingTest {
         // Plan 9B's A75: the screen was read, but not every text on it, so the result may not say that every screen was.
         val line = partly.lines().single { it.startsWith("Formatting (red text, strikethrough)") }
         assertEquals(PARTLY_READ, line)
+        // Without a merged list, the line counts the texts that stayed unchecked on the read's screens.
+        val apart = harness(items, next = listOf(listOf(Item(5, listOf("Gamma")), Item(6, listOf("Delta"))))) { button("Add", 470, left = 900, right = 1040) }
+        apart.run(QUESTION)
+        val gap = apart.requestText(1)
+        assertTrue(gap, "No merged list of rows: a page did not continue the rows before it without a gap." in gap)
+        assertEquals(PARTLY_READ.replace("1 of 1 screens", "2 of 2 screens").replace("1 row stayed", "1 text stayed"), gap.lines().single { it.startsWith("Formatting (red text, strikethrough)") })
     }
 
     @Test
