@@ -216,10 +216,11 @@ class ObservationBuilder(
                 lineOf[index] = line
             }
         }
-        // A line inside a list's row names that row's line, so that a row's own date or checkbox is never read as another row's.
+        // A line inside a list's row names that row's line, so that a row's own date or checkbox is never read as another row's;
+        // a list inside a scrolling container is no row of it.
         for ((index, line) in lineOf) {
             val row = ScreenTree.ancestors(snapshot, index).firstOrNull { ancestor ->
-                lineOf[ancestor] != null && elements[ancestor].parent?.let { ListRows.isList(elements[it]) } == true
+                lineOf[ancestor] != null && !ListRows.isList(elements[ancestor]) && elements[ancestor].parent?.let { ListRows.isList(elements[it]) } == true
             }
             line.row = row?.let(lineOf::get)
         }

@@ -475,7 +475,9 @@ class ObservationBuilderTest {
     @Test
     fun aControlInsideAListsRowNamesItsRow() {
         val tree = TestTree()
-        val list = tree.add(200, className = "androidx.recyclerview.widget.RecyclerView", scrollable = true, height = 2000, actions = setOf(ElementAction.SCROLL_FORWARD))
+        // The list sits in a scrolling coordinator, which is no row of a list itself, so its list is no row either.
+        val coordinator = tree.add(100, className = "android.widget.ScrollView", scrollable = true, height = 2200, actions = setOf(ElementAction.SCROLL_FORWARD))
+        val list = tree.add(200, className = "androidx.recyclerview.widget.RecyclerView", scrollable = true, height = 2000, actions = setOf(ElementAction.SCROLL_FORWARD), parent = coordinator)
         for ((index, title) in listOf("Grocery Shopping", "Reply to Emails").withIndex()) {
             val top = 200 + index * 200
             val row = tree.add(top, clickable = true, className = "android.widget.RelativeLayout", height = 150, parent = list)
@@ -488,13 +490,14 @@ class ObservationBuilderTest {
 
         assertEquals(
             listOf(
-                "[1] List scroll @middle",
-                "[2] RelativeLayout \"Grocery Shopping\" @top",
-                "[3] Image id \"complete box\" in row [2] @top-left",
-                "[4] Text \"Yest\" in row [2] @top-right",
-                "[5] RelativeLayout \"Reply to Emails\" @top",
-                "[6] Image id \"complete box\" in row [5] @top-left",
-                "[7] Text \"Thu\" in row [5] @top-right",
+                "[1] ScrollView scroll @middle",
+                "[2] List scroll @middle",
+                "[3] RelativeLayout \"Grocery Shopping\" @top",
+                "[4] Image id \"complete box\" in row [3] @top-left",
+                "[5] Text \"Yest\" in row [3] @top-right",
+                "[6] RelativeLayout \"Reply to Emails\" @top",
+                "[7] Image id \"complete box\" in row [6] @top-left",
+                "[8] Text \"Thu\" in row [6] @top-right",
             ),
             lines,
         )
