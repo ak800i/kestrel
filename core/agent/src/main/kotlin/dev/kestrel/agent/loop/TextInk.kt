@@ -1,5 +1,7 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.port.InkTrace
+import dev.kestrel.agent.port.LineTrace
 import kotlin.math.abs
 
 /** A mark that an app drew on a text, which its tree does not hold. */
@@ -31,24 +33,49 @@ internal object TextInk {
 
     enum class Why { BACKGROUND, NO_INK, BOXED, NO_GLYPHS, SOLID, PART_STRUCK }
 
-    fun read(pixels: IntArray, width: Int): Reading {
+    /** A [reading] with the measurements behind it ([trace]), which only a debug build's record keeps. */
+    class Measured(val reading: Reading, val trace: InkTrace)
+
+    fun read(pixels: IntArray, width: Int): Reading = measure(pixels, width).reading
+
+    fun measure(pixels: IntArray, width: Int): Measured {
         val height = pixels.size / width
-        if (width < MIN_SIDE || height < MIN_SIDE) return Reading.Unclear(Why.NO_GLYPHS)
-        val background = background(pixels, width, height) ?: return Reading.Unclear(Why.BACKGROUND)
-        val ink = BooleanArray(pixels.size) { contrast(pixels[it], background) >= INK }
-        val count = ink.count { it }
-        if (count == 0 || count * 2 > pixels.size) return Reading.Unclear(Why.NO_INK)
-        val box = Area(width, height, ink)
-        if (box.boxed()) return Reading.Unclear(Why.BOXED)
-        val text = box.textColumns() ?: return Reading.Unclear(Why.NO_GLYPHS)
-        if (box.solid(text)) return Reading.Unclear(Why.SOLID)
-        val struck = box.struck(text) ?: return Reading.Unclear(Why.PART_STRUCK)
-        val red = red(pixels, width, background, text, box)
-        return Reading.Seen(setOfNotNull(TextMark.STRUCK.takeIf { struck }, TextMark.RED.takeIf { red }))
+        var trace = InkTrace(width, height)
+        fun answer(reading: Reading): Measured {
+            val decision = when (reading) {
+                is Reading.Seen -> if (reading.marks.isEmpty()) "seen" else "seen ${TextMark.said(reading.marks)}"
+                is Reading.Unclear -> "unclear ${reading.why.name.lowercase()}"
+            }
+            return Measured(reading, trace.copy(decision = decision))
+        }
+        if (width < MIN_SIDE || height < MIN_SIDE) return answer(Reading.Unclear(Why.NO_GLYPHS))
+        val (background, flat) = background(pixels, width, height)
+        trace = trace.copy(flatBorder = flat)
+        if (flat < FLAT_BORDER) return answer(Reading.Unclear(Why.BACKGROUND))
+        val contrasts = IntArray(pixels.size) { contrast(pixels[it], background) }
+        val box = Area(width, height, contrasts)
+        val count = box.inkCount
+        trace = trace.copy(ink = count)
+        if (count == 0 || count * 2 > pixels.size) return answer(Reading.Unclear(Why.NO_INK))
+        if (box.boxed()) return answer(Reading.Unclear(Why.BOXED))
+        val text = box.textColumns() ?: return answer(Reading.Unclear(Why.NO_GLYPHS))
+        trace = trace.copy(text = listOf(text.first, text.last))
+        if (box.solid(text)) return answer(Reading.Unclear(Why.SOLID))
+        val lines = box.lineTraces(text)
+        val (strong, red) = red(pixels, width, background, text, box)
+        trace = trace.copy(lines = lines, strong = strong, red = red)
+        val crossed = lines.mapNotNull { it.crossed }
+        val struck = when {
+            crossed.none { it } -> false
+            crossed.all { it } -> true
+            else -> return answer(Reading.Unclear(Why.PART_STRUCK))
+        }
+        return answer(Reading.Seen(setOfNotNull(TextMark.STRUCK.takeIf { struck }, TextMark.RED.takeIf { red * 10 >= strong * 6 })))
     }
 
-    // The colour of nearly the whole border, or null when the border is uneven, as a partly highlighted box's is.
-    private fun background(pixels: IntArray, width: Int, height: Int): Int? {
+    // The colour of most of the border, and the share of the border near it in per mille; an uneven border, as a partly
+    // highlighted box's is, has too small a share.
+    private fun background(pixels: IntArray, width: Int, height: Int): Pair<Int, Int> {
         val border = buildList {
             for (x in 0 until width) {
                 add(pixels[x])
@@ -60,12 +87,17 @@ internal object TextInk {
             }
         }
         val mode = border.groupingBy { it }.eachCount().maxBy { it.value }.key
-        return mode.takeIf { border.count { contrast(it, mode) < FLAT } * 10 >= border.size * 9 }
+        return mode to border.count { contrast(it, mode) < FLAT } * 1000 / border.size
     }
 
-    // The ink of a text box: its columns, its rows and the column ranges of the glyphs.
-    private class Area(val width: Int, val height: Int, val ink: BooleanArray) {
-        fun at(x: Int, y: Int) = ink[y * width + x]
+    // The ink of a text box, by each pixel's contrast with the background: its columns, its rows and the column ranges of
+    // the glyphs.
+    private class Area(val width: Int, val height: Int, private val contrasts: IntArray) {
+        fun at(x: Int, y: Int) = contrasts[y * width + x] >= INK
+
+        private fun faint(x: Int, y: Int) = contrasts[y * width + x].let { it >= INK / 2 && it < INK }
+
+        val inkCount = contrasts.count { it >= INK }
 
         private val rows = (0 until height).filter { y -> (0 until width).any { at(it, y) } }
         private val columns = (0 until width).filter { x -> (0 until height).any { at(x, it) } }
@@ -107,7 +139,7 @@ internal object TextInk {
         }
 
         // The rows of each line of text within [text], parted by empty rows.
-        fun lines(text: IntRange): List<IntRange> {
+        private fun lines(text: IntRange): List<IntRange> {
             val inked = (0 until height).filter { y -> text.any { at(it, y) } }
             val lines = mutableListOf<IntRange>()
             for (y in inked) {
@@ -117,45 +149,58 @@ internal object TextInk {
             return lines
         }
 
-        // Whether a thin line crosses the middle of every line of text, from its first glyph to its last; null when only
-        // some lines are crossed.
-        fun struck(text: IntRange): Boolean? {
-            val crossed = lines(text).filter { it.count() >= MIN_LINE }.map { line ->
-                val span = text.filter { x -> line.any { at(x, it) } }.let { it.first()..it.last() }
-                if (span.count() <= line.count()) return@map false
-                fun covered(y: Int) = y in line && span.count { at(it, y) } * 10 >= span.count() * 9
-                fun thin(y: Int) = y !in line || span.count { at(it, y) } * 10 < span.count() * 7
-                val margin = line.count() / 4
-                val middle = (line.first + margin)..(line.last - margin)
-                val thickest = maxOf(3, line.count() / 5)
-                var y = middle.first
-                var found = false
-                while (y <= middle.last) {
-                    if (!covered(y)) {
-                        y++
-                        continue
-                    }
-                    var end = y
-                    while (covered(end + 1)) end++
-                    if (end - y + 1 <= thickest && thin(y - 2) && thin(end + 2)) found = true
-                    y = end + 1
+        // Each line of text within [text] and whether a thin line crosses its middle from its first glyph to its last.
+        fun lineTraces(text: IntRange): List<LineTrace> = lines(text).map { line ->
+            val span = text.filter { x -> line.any { at(x, it) } }.let { it.first()..it.last() }
+            val margin = line.count() / 4
+            val middle = (line.first + margin)..(line.last - margin)
+            val thickest = maxOf(3, line.count() / 5)
+            val runs = line.map { y -> y to longestRun(span, y) }
+            val longest = runs.maxBy { it.second }
+            LineTrace(
+                line.first, line.last, span.first, span.last, listOf(middle.first, middle.last), thickest, longest.second, longest.first,
+                line.map { y -> span.count { at(it, y) } }, line.map { y -> span.count { faint(it, y) } },
+                crossed(line, span, middle, thickest).takeIf { line.count() >= MIN_LINE },
+            )
+        }
+
+        private fun longestRun(span: IntRange, y: Int): Int {
+            var longest = 0
+            var run = 0
+            for (x in span) {
+                run = if (at(x, y)) run + 1 else 0
+                longest = maxOf(longest, run)
+            }
+            return longest
+        }
+
+        // Whether a run of rows of at most [thickest] within [middle], each inked across 90% of [span], has a thin row two
+        // rows above and below it.
+        private fun crossed(line: IntRange, span: IntRange, middle: IntRange, thickest: Int): Boolean {
+            if (span.count() <= line.count()) return false
+            fun covered(y: Int) = y in line && span.count { at(it, y) } * 10 >= span.count() * 9
+            fun thin(y: Int) = y !in line || span.count { at(it, y) } * 10 < span.count() * 7
+            var y = middle.first
+            while (y <= middle.last) {
+                if (!covered(y)) {
+                    y++
+                    continue
                 }
-                found
+                var end = y
+                while (covered(end + 1)) end++
+                if (end - y + 1 <= thickest && thin(y - 2) && thin(end + 2)) return true
+                y = end + 1
             }
-            return when {
-                crossed.isEmpty() || crossed.none { it } -> false
-                crossed.all { it } -> true
-                else -> null
-            }
+            return false
         }
     }
 
-    // Whether most of the glyphs' strong ink is red by hue and saturation, which orange, amber and pink are not.
-    private fun red(pixels: IntArray, width: Int, background: Int, text: IntRange, box: Area): Boolean {
+    // The glyphs' strong ink and how much of it is red by hue and saturation, which orange, amber and pink are not.
+    private fun red(pixels: IntArray, width: Int, background: Int, text: IntRange, box: Area): Pair<Int, Int> {
         val glyphs = (0 until box.height).flatMap { y -> text.filter { box.at(it, y) }.map { pixels[y * width + it] } }
         val strongest = glyphs.maxOf { contrast(it, background) }
         val strong = glyphs.filter { contrast(it, background) * 10 >= strongest * 6 }
-        return strong.count(::isRed) * 10 >= strong.size * 6
+        return strong.size to strong.count(::isRed)
     }
 
     private fun isRed(pixel: Int): Boolean {
@@ -176,6 +221,7 @@ internal object TextInk {
     private const val MIN_LINE = 6
     private const val INK = 40
     private const val FLAT = 24
+    private const val FLAT_BORDER = 900
     private const val SOLID_TENTHS = 6
     private const val MIN_VALUE = 77
     private const val MIN_SATURATION = 33

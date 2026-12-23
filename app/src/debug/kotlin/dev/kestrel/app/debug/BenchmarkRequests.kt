@@ -5,6 +5,7 @@ import dev.kestrel.agent.loop.AuditEvidence
 import dev.kestrel.agent.loop.ResultScreen
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.TableEntry
+import dev.kestrel.agent.port.FormattingTrace
 import dev.kestrel.agent.port.RequestRecorder
 import dev.kestrel.agent.replay.JudgeInputs
 import dev.kestrel.agent.replay.RequestRecord
@@ -53,7 +54,8 @@ import java.util.Locale
 /**
  * The record of a benchmark command's requests (plan 9B's fast loop): one JSON line for each request that its run sent to
  * a model, with the model's reply, which `:tools:eval` pulls into the trial's `requests/<attempt>.jsonl` and which
- * `benchmark-replay` reads back ([decode]) to send it again with this build's code ([dev.kestrel.agent.replay.RequestReplay]).
+ * `benchmark-replay` reads back ([decode]) to send it again with this build's code ([dev.kestrel.agent.replay.RequestReplay]);
+ * and one line of the kind `formatting` for each reading of a list's formatting, its measurements only ([FormattingTrace]).
  * Every value on kestrel-aw is AndroidWorld's fixture data (decision 19). A screenshot is never written (spec 11.6, D35):
  * an image part is its type and size only, and a decoded request leaves it out and counts it. A step's system prompt and
  * tools are written as their SHA-256 only, because a replay builds them again; the vault's values never reach the record
@@ -117,14 +119,23 @@ internal object BenchmarkRequests {
     fun fixedPart(request: ChatRequest): Pair<String, String> =
         sha256(request.system) to sha256(request.tools.joinToString("\n") { "${it.name}\n${it.description}\n${it.parameters}" })
 
-    /** A recorder that appends each request of a command to [file]. */
+    /** The line of a reading's formatting [trace]: counts and coordinates only, which no replay reads. */
+    fun encode(trace: FormattingTrace): String = buildJsonObject {
+        put("v", VERSION)
+        put("kind", FORMATTING)
+        put("step", trace.step)
+        put("trace", JSON.encodeToJsonElement(FormattingTrace.serializer(), trace))
+    }.toString()
+
+    /** A recorder that appends each request of a command, and each formatting trace, to [file]. */
     class FileRecorder(private val file: File) : RequestRecorder {
-        override suspend fun recorded(record: RequestRecord, response: ChatResponse?) {
-            val line = encode(record, response)
-            withContext(Dispatchers.IO) {
-                file.parentFile?.mkdirs()
-                file.appendText(line + "\n")
-            }
+        override suspend fun recorded(record: RequestRecord, response: ChatResponse?) = append(encode(record, response))
+
+        override suspend fun traced(trace: FormattingTrace) = append(encode(trace))
+
+        private suspend fun append(line: String) = withContext(Dispatchers.IO) {
+            file.parentFile?.mkdirs()
+            file.appendText(line + "\n")
         }
 
         override fun toString(): String = "FileRecorder"
@@ -133,6 +144,7 @@ internal object BenchmarkRequests {
     const val STEP = "step"
     const val AUDIT = "audit"
     const val PARSE = "parse"
+    const val FORMATTING = "formatting"
     private const val VERSION = 1
     private val JSON = Json {
         encodeDefaults = true

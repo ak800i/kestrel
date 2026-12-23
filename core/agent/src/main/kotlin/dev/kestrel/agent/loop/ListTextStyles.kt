@@ -2,7 +2,10 @@ package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.TableEntry
+import dev.kestrel.agent.port.BoxTrace
 import dev.kestrel.agent.port.Capture
+import dev.kestrel.agent.port.FormattingTrace
+import dev.kestrel.agent.port.InkTrace
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -84,8 +87,10 @@ internal class ListFormatting(
 internal class ListTextStyles(private val run: TaskRun) {
     suspend fun read(snapshot: ScreenSnapshot, list: Int, table: ObservationTable): ListFormatting {
         val started = run.ports.clock.elapsedMillis()
-        val boxes = eligible(snapshot, list, table)
-        val reading = look(snapshot, list, boxes)
+        val chosen = choose(snapshot, list, table)
+        val boxes = chosen.filterValues { it == null }.keys.associateWith { snapshot.elements[it].bounds }
+        val look = look(snapshot, list, boxes)
+        val reading = look.formatting
         val millis = run.ports.clock.elapsedMillis() - started
         run.formatting = run.formatting.let {
             it.copy(
@@ -101,28 +106,39 @@ internal class ListTextStyles(private val run: TaskRun) {
                     "${reading.marks.size} marked" + (if (unclear.isEmpty()) "" else ", unclear: $unclear") + " ($millis ms)",
             )
         }
+        run.ports.requests.traced(trace(snapshot, list, table, chosen, look, started))
         return reading
     }
 
-    private suspend fun look(snapshot: ScreenSnapshot, list: Int, boxes: Map<Int, IntRect>): ListFormatting {
+    // What one look at the screen gave: the reading, how its capture went, when it ended, and what each box gave.
+    private class Look(
+        val formatting: ListFormatting,
+        val capture: String,
+        val capturedAt: Long? = null,
+        val boxes: Map<Int, Pair<String, InkTrace?>> = emptyMap(),
+    )
+
+    private suspend fun look(snapshot: ScreenSnapshot, list: Int, boxes: Map<Int, IntRect>): Look {
         val unread = ListFormatting(snapshot, list, looked = false)
-        if (boxes.isEmpty()) return unread
-        val target = run.frontCheck.approvedTarget(snapshot)?.takeIf { it.windowId == snapshot.elements[list].windowId } ?: return unread
-        return run.advisory("list formatting", unread) {
+        val notTaken = Look(unread, FormattingTrace.NOT_TAKEN)
+        if (boxes.isEmpty()) return notTaken
+        val target = run.frontCheck.approvedTarget(snapshot)?.takeIf { it.windowId == snapshot.elements[list].windowId } ?: return notTaken
+        return run.advisory("list formatting", notTaken) {
             when (val capture = run.frontCheck.capture(target)) {
                 is Capture.Captured -> capture.image.use {
-                    val now = run.frontCheck.afterCapture(run.ports.clock.elapsedMillis())
-                    if (now == null || !unread.of(now)) unread else styles(snapshot, list, boxes, capture)
+                    val capturedAt = run.ports.clock.elapsedMillis()
+                    val now = run.frontCheck.afterCapture(capturedAt)
+                    if (now == null || !unread.of(now)) Look(unread, FormattingTrace.CHANGED, capturedAt) else styles(snapshot, list, boxes, capture, capturedAt)
                 }
-                else -> unread
+                else -> Look(unread, FormattingTrace.REFUSED)
             }
         }
     }
 
-    // The boxes of the texts that may be read, chosen from the tree before any capture: a text in a row of the list, which
-    // its entry shows, whose box lies within the list, and which no password field, data-sensitive element, redacted text
-    // or control outside the list's rows covers.
-    private fun eligible(snapshot: ScreenSnapshot, list: Int, table: ObservationTable): Map<Int, IntRect> {
+    // Each text of the list and why it may not be read, null for one that may: chosen from the tree before any capture, a
+    // text in a row of the list, which its entry shows, whose box lies within the list, and which no password field,
+    // data-sensitive element, redacted text or control outside the list's rows covers.
+    private fun choose(snapshot: ScreenSnapshot, list: Int, table: ObservationTable): Map<Int, String?> {
         val elements = snapshot.elements
         val parents = ScreenTree.ancestors(snapshot, list)
         val covers = table.redactedBounds + elements.filterIndexed { index, element ->
@@ -130,25 +146,41 @@ internal class ListTextStyles(private val run: TaskRun) {
             element.password || element.dataSensitive ||
                 (element.clickable && index != list && index !in parents && list !in ScreenTree.ancestors(snapshot, index))
         }.map { it.bounds }
-        return ListFormatting.texts(snapshot, list).filter { index ->
+        return ListFormatting.texts(snapshot, list).associateWith { index ->
             val box = elements[index].bounds
-            ListFormatting.entry(snapshot, list, table, index) != null && !box.isEmpty && elements[list].bounds.contains(box) &&
-                covers.none { it.intersect(box) != null }
-        }.associateWith { elements[it].bounds }
+            when {
+                ListFormatting.entry(snapshot, list, table, index) == null -> BoxTrace.NO_ENTRY
+                box.isEmpty -> BoxTrace.EMPTY
+                !elements[list].bounds.contains(box) -> BoxTrace.OUTSIDE_LIST
+                covers.any { it.intersect(box) != null } -> BoxTrace.COVERED
+                else -> null
+            }
+        }
     }
 
     // The boxes that the capture shows whole, uncovered and unmasked, read one by one.
-    private fun styles(snapshot: ScreenSnapshot, list: Int, boxes: Map<Int, IntRect>, capture: Capture.Captured): ListFormatting {
+    private fun styles(snapshot: ScreenSnapshot, list: Int, boxes: Map<Int, IntRect>, capture: Capture.Captured, capturedAt: Long): Look {
         val image = IntRect(0, 0, capture.image.width, capture.image.height)
         val checked = mutableSetOf<Int>()
         val marks = mutableMapOf<Int, Set<TextMark>>()
         val unclear = sortedMapOf<TextInk.Why, Int>()
+        val traces = mutableMapOf<Int, Pair<String, InkTrace?>>()
         for ((index, box) in boxes) {
-            if (capture.blocked.any { it.intersect(box) != null } || capture.appPixels.none { it.contains(box) }) continue
             val local = IntRect(box.left - capture.originX, box.top - capture.originY, box.right - capture.originX, box.bottom - capture.originY)
-            if (!image.contains(local)) continue
-            val pixels = capture.image.pixels(local) ?: continue
-            when (val reading = TextInk.read(pixels, local.width)) {
+            val left = when {
+                capture.blocked.any { it.intersect(box) != null } -> BoxTrace.BLOCKED
+                capture.appPixels.none { it.contains(box) } -> BoxTrace.OUTSIDE_APP
+                !image.contains(local) -> BoxTrace.OUTSIDE_IMAGE
+                else -> null
+            }
+            val pixels = if (left == null) capture.image.pixels(local) else null
+            if (pixels == null) {
+                traces[index] = (left ?: BoxTrace.OUTSIDE_IMAGE) to null
+                continue
+            }
+            val measured = TextInk.measure(pixels, local.width)
+            traces[index] = BoxTrace.READ to measured.trace
+            when (val reading = measured.reading) {
                 is TextInk.Reading.Seen -> {
                     checked += index
                     if (reading.marks.isNotEmpty()) marks[index] = reading.marks
@@ -156,6 +188,18 @@ internal class ListTextStyles(private val run: TaskRun) {
                 is TextInk.Reading.Unclear -> unclear.merge(reading.why, 1, Int::plus)
             }
         }
-        return ListFormatting(snapshot, list, looked = true, checked, marks, unclear)
+        return Look(ListFormatting(snapshot, list, looked = true, checked, marks, unclear), FormattingTrace.READ, capturedAt, traces)
+    }
+
+    // The measurements of one reading for a debug build's record: counts and coordinates, never a pixel or a text.
+    private fun trace(snapshot: ScreenSnapshot, list: Int, table: ObservationTable, chosen: Map<Int, String?>, look: Look, started: Long): FormattingTrace {
+        fun IntRect.wire() = listOf(left, top, right, bottom)
+        return FormattingTrace(
+            run.replies, snapshot.elements[list].bounds.wire(), look.capture, look.capturedAt?.let { it - started } ?: -1,
+            chosen.map { (index, left) ->
+                val (outcome, ink) = left?.let { it to null } ?: look.boxes[index] ?: (look.capture to null)
+                BoxTrace(index, ListFormatting.entry(snapshot, list, table, index)?.number, snapshot.elements[index].bounds.wire(), left ?: outcome, ink)
+            },
+        )
     }
 }
