@@ -9,6 +9,7 @@ import dev.kestrel.agent.tools.Tools
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.screen.model.MeasuredScroll
+import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScrollEvidence
 import dev.kestrel.screen.model.ScrollMeasure
@@ -37,10 +38,9 @@ internal class RepeatSteps(private val run: TaskRun) {
         val first = run.fresh()
         val listIndex = first.elements.indexOfFirst { it.key == listKey }.takeIf { it >= 0 && ListRows.isList(first.elements[it]) }
             ?: return Done(call.tool, Outcome.Failed(NOT_A_LIST), entry)
-        val className = first.elements[listIndex].className
         val spec = LoopSpec(call.effect, call.control, call.match, call.count, call.stopText)
         active = call
-        val screen = Screen(call, listKey, className)
+        val screen = Screen(call, first.elements[listIndex])
         val record = try {
             ListLoop(spec, screen).run()
         } finally {
@@ -91,9 +91,12 @@ internal class RepeatSteps(private val run: TaskRun) {
             "the list's end ${if (record.listEnd) "was reached" else "was not reached"}; ${record.actions} actions."
     }
 
-    private inner class Screen(private val call: AgentCall.Repeat, private val listKey: String, private val className: String?) : LoopScreen {
+    private inner class Screen(private val call: AgentCall.Repeat, private val origin: ScreenElement) : LoopScreen {
         val pages = mutableListOf<Observation>()
         val rows = ScannedRows()
+
+        // Where the rows of an opening loop lie in the list, which no read's merge needs.
+        private val places = RowPlaces()
 
         // The newest measured drag, until its page is taken, and the drag whose page the rows took last.
         private var pending: MeasuredScroll? = null
@@ -114,11 +117,31 @@ internal class RepeatSteps(private val run: TaskRun) {
         // After a measured drag, the screen that the drag measured, so that its rows join by that measurement alone.
         override suspend fun read(): ScreenSnapshot = pending?.after ?: run.fresh()
 
-        // The list by its key, or after a change of keys the front window's one list of the same class.
+        // The list in the loop's window by its key, or after a change of keys the window's one list of the same class, view ID
+        // and axis; a list on another screen, such as an opened row's, is not the loop's list, also with the same key.
         override fun list(snapshot: ScreenSnapshot): Int? {
             val elements = snapshot.elements
-            elements.indexOfFirst { it.key == listKey }.takeIf { it >= 0 }?.let { return it }
-            return elements.indices.filter { elements[it].className == className && ListRows.isList(elements[it]) }.singleOrNull()
+            elements.indexOfFirst { it.key == origin.key && it.windowId == origin.windowId }.takeIf { it >= 0 }?.let { return it }
+            return elements.indices.filter { index ->
+                val element = elements[index]
+                element.windowId == origin.windowId && element.className == origin.className && element.viewId == origin.viewId &&
+                    element.scrollAxis == origin.scrollAxis && ListRows.isList(element)
+            }.singleOrNull()
+        }
+
+        // An opening loop's rows by their places: a page that a measured drag reached joins by the drag, and the page read
+        // again after a row was opened and left keeps its places only when its rows are where they were.
+        override fun places(snapshot: ScreenSnapshot, list: Int): List<Int>? {
+            if (call.effect != RowEffect.OPEN_AND_RETURN) return null
+            val drag = pending
+            val placed = if (drag == null) {
+                if (places.needsMeasure) places.again(snapshot, list) else places.add(snapshot, list, null)
+            } else {
+                pending = null
+                lastDrag = drag.id
+                places.add(snapshot, list, drag)
+            }
+            return placed?.places
         }
 
         override suspend fun act(snapshot: ScreenSnapshot, control: Int): LoopScreen.Acted {
@@ -138,7 +161,11 @@ internal class RepeatSteps(private val run: TaskRun) {
                 pages += observation.withNotes(formatting.notes(observation.table, run::quoted))
             }
             step()
-            scrollMeasure = if (call.effect == RowEffect.READ && rows.needsMeasure) ScrollMeasure(lastDrag) else null
+            scrollMeasure = when {
+                call.effect == RowEffect.READ && rows.needsMeasure -> ScrollMeasure(lastDrag)
+                call.effect == RowEffect.OPEN_AND_RETURN && places.needsMeasure -> ScrollMeasure(lastDrag)
+                else -> null
+            }
             val done = try {
                 run.screenStep(AgentCall.Scroll(Direction.DOWN, number, call.reason, Category.READING))
             } finally {

@@ -136,6 +136,12 @@ interface LoopScreen {
 
     val moved: Boolean get() = false
 
+    /**
+     * Where each row of [list] on [snapshot] lies in the list, in the order of [ListRows.of], so that equal rows that an
+     * operation leaves unchanged stay apart ([RowPlaces]); null when Kestrel cannot place them.
+     */
+    fun places(snapshot: ScreenSnapshot, list: Int): List<Int>? = null
+
     suspend fun back()
 
     suspend fun interrupted(): LoopStop?
@@ -159,14 +165,18 @@ data class LoopRecord(val handled: List<String>, val stop: LoopStop, val listEnd
  * positions ([reconcile]); it scrolls when no unhandled match is visible, and stops at the count, the stop text, the
  * list's end, after [LoopSpec.WITHOUT_PROGRESS] actions without a handled item, when the change cannot be attributed to
  * one item ([LoopStop.AMBIGUOUS]), at its bounds or the task's step budget, and at once on a cancel or a pause. Two
- * visible rows with the same key are never told apart by position: a [RowEffect.REMOVE] treats them as one key with a
- * count, and a [RowEffect.STATE] or [RowEffect.EDIT] tells them apart by what the operation did to them.
+ * visible rows with the same key are never told apart by their order on the screen: a [RowEffect.REMOVE] treats them as
+ * one key with a count, a [RowEffect.STATE] or [RowEffect.EDIT] tells them apart by what the operation did to them, and an
+ * [RowEffect.OPEN_AND_RETURN], which changes no row, by their places in the list ([LoopScreen.places]).
  */
 class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
     private val handled = mutableListOf<String>()
 
     // The keys that an operation made, which are done: an edited row's new key, or a key whose rows now show the new state.
     private val doneKeys = mutableMapOf<String, Int>()
+
+    // The places in the list of the rows that were opened ([LoopScreen.places]).
+    private val opened = mutableSetOf<Int>()
     private var target: Boolean? = null
     private var actions = 0
     private var withoutProgress = 0
@@ -183,10 +193,12 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
             val list = screen.list(before) ?: return record(LoopStop.LIST_GONE, listEnd)
             val rows = ListRows.of(before, list, spec.effect, spec.control)
             if (spec.stopText != null && rows.any { row -> row.texts.any { holds(it, spec.stopText) } }) return record(LoopStop.STOP_TEXT, listEnd)
+            // An opened row comes back unchanged, so its place in the list tells it from an equal row.
+            val places = if (spec.effect == RowEffect.OPEN_AND_RETURN) screen.places(before, list)?.takeIf { it.size == rows.size } else null
             // A read acts on no row, so no row is a candidate and none needs an identity, not even one that shows no text.
-            val candidates = if (spec.effect == RowEffect.READ) emptyList() else rows.filter { matches(it) && !done(it, rows) }
-            val next = candidates.firstOrNull()
-            if (next == null) {
+            val candidates = if (spec.effect == RowEffect.READ) emptyList() else rows.indices.filter { matches(rows[it]) && !done(rows[it], rows, places?.get(it)) }
+            val at = candidates.firstOrNull()
+            if (at == null) {
                 actions++
                 screen.scroll(before, list)?.let { return record(it, listEnd = it == LoopStop.LIST_END) }
                 if (spec.effect == RowEffect.READ && spec.count != null && actions >= spec.count) return record(LoopStop.COUNT, listEnd)
@@ -196,13 +208,15 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
                 listEnd = false
                 continue
             }
+            val next = rows[at]
+            val place = places?.get(at)
             val key = next.key
             // Without an identity only an effect that a count proves may go on (R2-6); an edit or an opened row may not.
             if (key == null && spec.effect != RowEffect.REMOVE && spec.effect != RowEffect.STATE) {
                 return record(LoopStop.AMBIGUOUS, listEnd, "a matching row has no text that identifies it")
             }
-            // Equal rows that an opening operation leaves unchanged cannot be told apart once one of them was handled.
-            if (key != null && spec.effect == RowEffect.OPEN_AND_RETURN && (doneKeys[key] ?: 0) > 0) {
+            // Without their places, equal rows that an opening operation leaves unchanged cannot be told apart once one of them was handled.
+            if (key != null && spec.effect == RowEffect.OPEN_AND_RETURN && place == null && (doneKeys[key] ?: 0) > 0) {
                 return record(LoopStop.AMBIGUOUS, listEnd, "equal rows cannot be told apart after one of them was opened")
             }
             val control = next.control ?: return record(LoopStop.AMBIGUOUS, listEnd, "a matching row has no control to act on")
@@ -218,6 +232,7 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
             when (reconciled) {
                 Reconciled.HANDLED -> {
                     handled += key ?: LoopSpec.UNKEYED
+                    place?.let(opened::add)
                     withoutProgress = 0
                 }
                 Reconciled.NONE -> if (++withoutProgress >= LoopSpec.WITHOUT_PROGRESS) return record(LoopStop.NO_PROGRESS, listEnd)
@@ -317,15 +332,16 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen) {
         was.firstOrNull()?.key == key || was.lastOrNull()?.key == key || now.isEmpty()
 
     // Whether a row with [row]'s key is done: a state row that shows the new state, an occurrence that an edit made, or an
-    // opened row, counted per key so that equal rows are told apart by what was done to them.
-    private fun done(row: LoopRow, rows: List<LoopRow>): Boolean {
+    // opened row, by its [place] when Kestrel knows it and else counted per key, so that equal rows are told apart by what
+    // was done to them.
+    private fun done(row: LoopRow, rows: List<LoopRow>, place: Int?): Boolean {
         val key = row.key ?: return false
         return when (spec.effect) {
             RowEffect.READ -> error("A read has no candidates")
             RowEffect.REMOVE -> false
             RowEffect.STATE -> target != null && row.checked == target
             RowEffect.EDIT -> (doneKeys[key] ?: 0) > 0 && rows.count { it.key == key } <= (doneKeys[key] ?: 0)
-            RowEffect.OPEN_AND_RETURN -> (doneKeys[key] ?: 0) >= rows.count { it.key == key }
+            RowEffect.OPEN_AND_RETURN -> if (place != null) place in opened else (doneKeys[key] ?: 0) >= rows.count { it.key == key }
         }
     }
 

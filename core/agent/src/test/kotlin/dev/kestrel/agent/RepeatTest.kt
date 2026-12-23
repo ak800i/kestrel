@@ -189,6 +189,63 @@ class RepeatTest {
         assertEquals(EndReason.FINISHED, report.end)
     }
 
+    // A76: an opened row's screen whose own list has the class of the loop's list, in another window with the same key or in
+    // the same window with another view ID, is not the loop's list: the loop goes back and opens the next row. Before, it took
+    // that list for its own and stopped, because the change could not be attributed to one item.
+    @Test
+    fun aListOnTheOpenedRowsScreenIsNotTheLoopsList() = runTest {
+        for (sameWindow in listOf(false, true)) {
+            val result = openAndReturn(listOf("Road Riding", "City Stroll")) { title ->
+                ScreenBuilder("com.example.tracks", title, windowId = if (sameWindow) 1 else 2).apply {
+                    text("Distance of $title", 300)
+                    list("Tracks", 200, 2200, viewId = if (sameWindow) "intervals" else "tracks")
+                }.build()
+            }
+            assertTrue(result, "repeat did 2 rows" in result && "Distance of Road Riding" in result && "Distance of City Stroll" in result)
+        }
+    }
+
+    // A76: two equal rows that an opening leaves unchanged are told apart by their places in the list, so both are opened;
+    // when the list comes back with its rows moved, the places no longer hold, and the loop stops at the second equal row.
+    @Test
+    fun equalRowsAreOpenedByTheirPlacesWhileTheListComesBackAsItWas() = runTest {
+        val detail: (String) -> ScreenSnapshot = { title -> ScreenBuilder("com.example.tracks", title, windowId = 2).apply { text("Directions of $title", 300) }.build() }
+        val same = openAndReturn(listOf("Avocado Toast", "Avocado Toast", "Bread"), detail = detail)
+        assertTrue(same, "repeat did 3 rows" in same && "the list's end was reached" in same)
+
+        val moved = openAndReturn(listOf("Avocado Toast", "Avocado Toast", "Bread"), shift = 10, detail = detail)
+        assertTrue(moved, "repeat did 1 rows" in moved && "equal rows cannot be told apart after one of them was opened" in moved)
+    }
+
+    // The result of one open-and-return over a list of [titles], whose rows open [detail]; Back shows the list again, its rows
+    // [shift] pixels lower each time.
+    private suspend fun openAndReturn(titles: List<String>, shift: Int = 0, detail: (String) -> ScreenSnapshot): String {
+        var lowered = 0
+        fun tracks() = ScreenBuilder.screen("com.example.tracks", "Tracks") {
+            val list = list("Tracks", 200, 2200, viewId = "tracks")
+            titles.forEachIndexed { index, title -> namedRow(listOf(title), 200 + lowered + index * 200, parent = list) }
+        }
+        val harness = Harness(
+            tracks(),
+            listOf(
+                call(
+                    "repeat", null, null, null, "list" to mapOf("label" to "Tracks"), "effect" to "open-and-return",
+                    "reason" to "read each track", "category" to "reading",
+                ),
+                call("fail", null, null, null, "reason" to "Only inspected."),
+            ),
+        )
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label in titles }) { snapshot ->
+            detail(snapshot.element((harness.screen.actions.last() as ScreenAction.Tap).key)!!.label!!)
+        }
+        harness.screen.on({ action, _ -> action is ScreenAction.Global }) {
+            lowered += shift
+            tracks()
+        }
+        harness.run("Which track is the longest?")
+        return harness.requestText(1)
+    }
+
     // A notes app's list of [titles], each row with its title and a "Delete" button.
     private fun notes(titles: List<String>): ScreenSnapshot = ScreenBuilder.screen("com.example.notes", "Notes") {
         val list = list("Notes", 200, 2200, viewId = "notes")

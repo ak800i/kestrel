@@ -33,9 +33,14 @@ class ListLoopTest {
         var actions = 0
         val acted = mutableListOf<Item>()
 
+        // Whether the screen can place its rows, as a list with positions or with measured drags can.
+        var placed = false
+
         override suspend fun read(): ScreenSnapshot = snapshot()
 
         override fun list(snapshot: ScreenSnapshot): Int? = 0.takeIf { snapshot.elements.isNotEmpty() }
+
+        override fun places(snapshot: ScreenSnapshot, list: Int): List<Int>? = if (placed) rowOrder(snapshot).indices.map { offset + it } else null
 
         override suspend fun act(snapshot: ScreenSnapshot, control: Int): LoopScreen.Acted {
             val row = snapshot.elements[control].parent.takeIf { it != 0 } ?: control
@@ -279,5 +284,24 @@ class ListLoopTest {
         val budget = FakeList(marked(10, (0..9).toSet()), onAct = remove).apply { steps = 5 }
         val bounded = run(budget, RowEffect.REMOVE, "Delete", "marked")
         assertEquals(LoopStop.BOUND to 5, bounded.stop to budget.actions)
+    }
+
+    // A76: an opened row comes back unchanged, so equal rows are told apart by their places in the list, also a row that two
+    // pages show; without places, the loop stops at the second equal row rather than open the first one again.
+    @Test
+    fun equalRowsThatAnOpeningLeavesUnchangedAreEachOpenedOnceByTheirPlaces() = runTest {
+        fun recipes() = listOf("Soup", "Pie", "Salad", "Milk", "Milk", "Stew", "Milk", "Bread").map { Item(it, "card") }.toMutableList()
+        val placed = FakeList(recipes(), window = 4, onAct = {}).apply { this.placed = true }
+
+        val record = run(placed, RowEffect.OPEN_AND_RETURN, null, "Milk")
+
+        assertEquals(LoopStop.LIST_END to 3, record.stop to record.handled.size)
+        assertEquals(3, placed.acted.map(System::identityHashCode).toSet().size)
+        assertEquals(3, placed.acted.size)
+
+        val unplaced = FakeList(recipes(), window = 4, onAct = {})
+        val stopped = run(unplaced, RowEffect.OPEN_AND_RETURN, null, "Milk")
+        assertEquals(LoopStop.AMBIGUOUS to "equal rows cannot be told apart after one of them was opened", stopped.stop to stopped.detail)
+        assertEquals(1, unplaced.acted.size)
     }
 }
