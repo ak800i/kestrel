@@ -70,7 +70,7 @@ object RuleStatements {
     internal const val EVIDENCE_CHECKED = "Kestrel checks the evidence; a claim without it fails."
     internal const val OPEN_ITEMS = "Finishing fails while an item of the checklist is todo or doing."
     internal const val TARGET_OR_STEP = "Each item gives a target or a step, not both, and a command only with its step."
-    internal const val STILL_SHOWN = "Kestrel reads the screen again, and a cited element must still be on it."
+    internal const val STILL_SHOWN = "Kestrel reads the screen again, and a cited element must still be on it, unless it is a message of the last action's own result that went away."
     internal const val SENT_SHOWN = "When the task sent a message, cite the element that shows it; when it shared items, the chat that shows them."
     internal const val EVIDENCE_STEP = "The step of a data tool's result, of a list that repeat read or of a step that the owner did, which its result line names: Result (step 5) is step 5."
 

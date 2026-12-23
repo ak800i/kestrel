@@ -314,6 +314,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val actedSteps = mutableSetOf<Int>()
     private val workSteps = mutableSetOf<Int>()
 
+    // The newest step that acted, with the observation of its result, which Kestrel itself recorded (spec 11.8).
+    private class ActedResult(val step: Int, val observation: Observation)
+
+    private var actedResult: ActedResult? = null
     val lastChecked = mutableMapOf<String, Boolean>()
 
     /**
@@ -604,6 +608,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val next = done.after?.let {
             observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr.ifEmpty { vision(it) }, done.maskedOcr, done.ocrCopies, done.formatting)
         }
+        if (next != null && replies in actedSteps) actedResult = ActedResult(replies, next)
         // `Changes` leaves another screen's title to the loop, which takes it from the new observation, redacted there.
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val result = first.copy(outcome = outcome ?: Outcome.Answered)
@@ -1215,9 +1220,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (fresh == null || settings.agentFree.isAgentFree(front) || PlayServices.handsOver(fresh)) {
             throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary), claim = Claim.COMPLETE)
         }
+        // The newest observation may still be the result of the step that acted last, whose messages can go away on their own.
+        val resultOf = actedResult?.takeIf { it.observation === observation }?.step
         val verdict = CompletionCheck.check(
             call, observation.table, fresh, label(front), resultSteps + ownerSteps, actedSteps, sends.confirmed, lastChecked, lastSlider, safety::hide,
-            recorded = task.recordedSteps, command = task.command,
+            recorded = task.recordedSteps, command = task.command, resultOf = resultOf,
         )
         when (verdict) {
             Verdict.Passed -> Unit

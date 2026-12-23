@@ -69,6 +69,41 @@ class CompletionCheckTest {
         assertEquals(CallRule.FINISH_GONE, rule(check(finish(Evidence(number(chat, "See you"), null, null)), chat, fresh = Screens.chats())))
     }
 
+    // A message that an action's result showed and that went away on its own, such as a snackbar, was seen by Kestrel at that
+    // step's result observation; an element whose state or text must still hold is checked on the fresh screen.
+    @Test
+    fun aGoneElementCountsOnlyAsSeenAtTheResultOfTheStepThatActed() {
+        val shown = Screens.chat("Ana Petrović", "Hi", "Item archived")
+        val after = Screens.chat("Ana Petrović", "Hi")
+        val message = finish(Evidence(number(shown, "Item archived"), null, null))
+        fun atResult(finish: AgentCall.Finish, shown: ScreenSnapshot, fresh: ScreenSnapshot, sends: List<ConfirmedSend> = emptyList()) =
+            CompletionCheck.check(finish, table(shown), fresh, "Kestrel fixtures", emptySet(), setOf(3), sends, emptyMap(), resultOf = 3)
+
+        assertEquals(Verdict.Passed, atResult(message, shown, after))
+        assertEquals(CallRule.FINISH_GONE, rule(check(message, shown, fresh = after, actedSteps = setOf(3))))
+        val on = Screens.settingsPage("Hotspot", "Wi-Fi hotspot", checked = true)
+        val switch = finish(Evidence(number(on, "Wi-Fi hotspot"), null, checked = true))
+        assertEquals(CallRule.FINISH_GONE, rule(atResult(switch, on, Screens.chats())))
+        val send = ConfirmedSend(listOf("Ana Petrović"), "Item archived", share = false)
+        assertEquals(CallRule.FINISH_NOT_SENT, rule(atResult(message, shown, after, listOf(send))))
+    }
+
+    @Test
+    fun aTransientMessageOfTheLastActionsResultIsEvidenceAfterItWentAway() = runTest {
+        val shown = Screens.chat("Ana Petrović", "Hi", "Item archived")
+        val finish = call("finish", null, null, null, "summary" to "Archived.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Item archived"))))
+        val acted = Harness(Screens.chat("Ana Petrović", "Hi"), listOf(call("tap", "Hi", null, null, "reason" to "archive", "category" to "reading"), call("say", null, null, null, "text" to "Done."), finish))
+        acted.screen.onTap("Hi", shown)
+        acted.screen.onSnapshot = { if (acted.model.requests.size >= 3) acted.screen.current = Screens.chat("Ana Petrović", "Hi") }
+        assertEquals(EndReason.FINISHED, acted.run("Archive it").end)
+
+        // The first observation is no result of an action of this task.
+        val first = Harness(shown, listOf(finish, call("fail", null, null, null, "reason" to "Stopped")))
+        first.screen.onSnapshot = { if (first.model.requests.isNotEmpty()) first.screen.current = Screens.chat("Ana Petrović", "Hi") }
+        assertEquals(EndReason.FAILED_BY_MODEL, first.run("Archive it").end)
+        assertTrue(first.lastRequestText(), first.lastRequestText().contains("is no longer on the screen"))
+    }
+
     @Test
     fun aSwitchMustShowTheStateThatItsEvidenceOrTheTasksLastActionNames() {
         val off = Screens.settingsPage("Hotspot", "Wi-Fi hotspot", checked = false)

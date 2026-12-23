@@ -31,7 +31,9 @@ sealed interface Verdict {
 /**
  * Spec 11.8's completion check (design D21; r61): `finish` must cite evidence, and Kestrel checks it on a fresh snapshot
  * taken after the settle wait. A cited element of the newest observation ([table]) must still exist with the same key and
- * label, or an element with the same label and class in the same app; a cited checkable element must show the state that
+ * label, or an element with the same label and class in the same app, unless [table] is the result observation of the step
+ * [resultOf], the step that acted last, whose result Kestrel recorded: an element of it that shows no state, value or typed
+ * text, such as a snackbar that went away on its own, counts as seen there; a cited checkable element must show the state that
  * its evidence names, or else the state that the task's own last action on it produced ([lastChecked]), and one of the two
  * must exist; a cited step must be one of [steps]: the task's data steps whose result was `ok`, its list reads (plan 9B's
  * fix round 4: the pages that `repeat` read are what Kestrel read, as a data tool's result is) and the steps that the
@@ -60,6 +62,7 @@ internal object CompletionCheck {
         hide: (String) -> String = { it },
         recorded: Set<RecordedStep> = emptySet(),
         command: Int? = null,
+        resultOf: Int? = null,
     ): Verdict {
         if (finish.evidence.isEmpty()) return Verdict.Missing("no evidence was cited", CallRule.FINISH_NO_EVIDENCE)
         val cited = mutableListOf<String>()
@@ -95,7 +98,12 @@ internal object CompletionCheck {
             checkable = true
             val element = fresh.element(key)?.takeIf { it.label == entry.label && it.className == entry.className }
                 ?: fresh.elements.firstOrNull { it.label == entry.label && it.className == entry.className && it.packageName == entry.packageName }
-                ?: return Verdict.Missing("($target) is no longer on the screen", CallRule.FINISH_GONE)
+            if (element == null) {
+                // What the acting step's own result showed, such as a snackbar, may go away on its own; Kestrel saw it there.
+                // An element whose state, value or text must still hold is checked on the fresh screen alone.
+                if (resultOf == null || entry.checkable || entry.slider || entry.editable) return Verdict.Missing("($target) is no longer on the screen", CallRule.FINISH_GONE)
+                continue
+            }
             if (element.checkable) {
                 val wanted = evidence.checked ?: lastChecked[key] ?: return Verdict.Missing("say which state ($target) should show", CallRule.FINISH_STATE_UNSAID)
                 if (element.checked != wanted) return Verdict.Missing("($target) is ${if (element.checked) "checked" else "not checked"}", CallRule.FINISH_STATE)
