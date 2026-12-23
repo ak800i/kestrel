@@ -81,6 +81,24 @@ class ListFormattingTest {
         assertEquals(2, harness.eyes.captures)
     }
 
+    // Plan 9B, TasksDueNextWeek: the pages of a read were named by the steps at which their screens were read, and the model
+    // cited those steps for its checklist and its finish, which take only the read's own step. Each page names that step.
+    @Test
+    fun eachPageOfAReadNamesTheStepThatItsEvidenceIs() = runTest {
+        val harness = harness(
+            listOf(Item(0, listOf("One")), Item(1, listOf("Two"))),
+            next = listOf(listOf(Item(1, listOf("Two")), Item(2, listOf("Three"))), listOf(Item(2, listOf("Three")), Item(3, listOf("Four")))),
+        )
+
+        harness.run(QUESTION)
+
+        val result = harness.requestText(1)
+        val step = Regex("Result \\(step (\\d+)\\): repeat read").find(result)!!.groupValues[1]
+        val named = Regex("Page \\d+ of 3 of the read at step (\\d+);").findAll(pages(result)).map { it.groupValues[1] }.toList()
+        assertEquals(listOf(step, step, step), named)
+        assertFalse(result, "Earlier screen" in pages(result))
+    }
+
     @Test
     fun aReadThatStopsAtItsCountReadsTheScreenThatItEndedOnAsTheNewestObservation() = runTest {
         val harness = harness(
@@ -276,7 +294,7 @@ class ListFormattingTest {
     )
 
     // The pages of a read's result, and the newest observation after it.
-    private fun pages(result: String): String = result.substringAfter("Result (step").substringAfter("\nEarlier screen", "").substringBefore("\nObservation ")
+    private fun pages(result: String): String = result.substringAfter("Result (step").let { it.substring(it.indexOf("\nPage 1 of ").takeIf { at -> at >= 0 } ?: it.length) }.substringBefore("\nObservation ")
 
     private fun current(result: String): String = result.substringAfterLast("\nObservation ")
 

@@ -1,5 +1,6 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.observe.Observation
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Direction
@@ -41,17 +42,20 @@ internal class RepeatSteps(private val run: TaskRun) {
         }
         val brief = if (call.effect == RowEffect.READ) "repeat read ${screen.pages.size} pages" else "repeat did ${record.handled.size} rows"
         val result = line(record, brief)
+        // Each page is named by the loop's own step, the one that the checklist and finish take as the read's evidence, not
+        // by the step at which its screen was read: the loop's later actions count as steps that prove nothing.
+        val pages = screen.pages.mapIndexed { index, page -> page.earlier("Page ${index + 1} of ${screen.pages.size} of the read at step ${run.replies}") }
         val end = run.fresh()
         // The screen that the loop ended on is the newest observation; a read reads its rows too, unless it read that screen
         // as its last page already.
         val formatting = if (call.effect == RowEffect.READ) screen.last(end) else null
-        val rows = if (call.effect == RowEffect.READ) screen.rows.summary().let { if (it.length + screen.pages.sumOf(String::length) <= PAGE_CHARS) it else TOO_LONG } else null
-        val line = listOfNotNull(result, screen.formattingLine(), rows).plus(screen.pages).joinToString("\n")
+        val rows = if (call.effect == RowEffect.READ) screen.rows.summary().let { if (it.length + pages.sumOf(String::length) <= PAGE_CHARS) it else TOO_LONG } else null
+        val line = listOfNotNull(result, screen.formattingLine(), rows).plus(pages).joinToString("\n")
         // The audit reads the loop's record with the pages that it read: what Kestrel read is evidence (fix round 4). Only
         // a read and an opened row's return read pages, and neither changes anything.
         run.auditNote(Tools.REPEAT, line)
         return Done(
-            call.tool, result = line, summary = "Step ${run.replies}: $brief.", last = brief, after = end, read = screen.pages.isNotEmpty(), formatting = formatting,
+            call.tool, result = line, summary = "Step ${run.replies}: $brief.", last = brief, after = end, read = pages.isNotEmpty(), formatting = formatting,
         )
     }
 
@@ -80,7 +84,7 @@ internal class RepeatSteps(private val run: TaskRun) {
     }
 
     private inner class Screen(private val call: AgentCall.Repeat, private val listKey: String, private val className: String?) : LoopScreen {
-        val pages = mutableListOf<String>()
+        val pages = mutableListOf<Observation>()
         val rows = ScannedRows()
         private val styles = ListTextStyles(run)
 
@@ -115,7 +119,7 @@ internal class RepeatSteps(private val run: TaskRun) {
             val number = observation.table.byKey(snapshot.elements[list].key)?.number ?: return LoopStop.LIST_GONE
             if (call.effect == RowEffect.READ) {
                 val formatting = take(snapshot, list, observation.table)
-                pages += observation.withNotes(formatting.notes(observation.table, run::quoted)).earlier()
+                pages += observation.withNotes(formatting.notes(observation.table, run::quoted))
             }
             step()
             val done = run.screenStep(AgentCall.Scroll(Direction.DOWN, number, call.reason, Category.READING))
@@ -158,7 +162,7 @@ internal class RepeatSteps(private val run: TaskRun) {
 
         override suspend fun back() {
             // An opened row is read before the loop goes back, so that the loop returns what each row showed (fix round 4).
-            if (call.effect == RowEffect.OPEN_AND_RETURN) run.fresh().let { pages += run.observe(it, last = null, targetKey = null).earlier() }
+            if (call.effect == RowEffect.OPEN_AND_RETURN) run.fresh().let { pages += run.observe(it, last = null, targetKey = null) }
             step()
             run.screenStep(AgentCall.Back(call.reason))
         }
@@ -169,7 +173,7 @@ internal class RepeatSteps(private val run: TaskRun) {
         }
 
         // The call's own step pays for the first action; each later action needs a step that the round's limits still allow.
-        override fun stepsLeft(): Int = if ((actions > 0 && run.nextStepReachesLimit()) || pages.sumOf { it.length } >= PAGE_CHARS) 0 else 1
+        override fun stepsLeft(): Int = if ((actions > 0 && run.nextStepReachesLimit()) || pages.sumOf { it.text.length } >= PAGE_CHARS) 0 else 1
 
         override fun elapsedMillis(): Long = run.ports.clock.elapsedMillis()
 

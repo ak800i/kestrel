@@ -140,15 +140,15 @@ class Observation(
     }
 
     /**
-     * The text once a newer observation exists (design D3): the first line starts "Earlier screen (step N); its numbers
-     * are no longer valid.", and the numbers at the start of each line, in "Focus:" and in the "Last:" line become `(n)`,
-     * while a `[n]` inside quoted screen text stays.
+     * The text once a newer observation exists (design D3): the first line starts with [heading], "Earlier screen (step N)"
+     * unless a caller names the screen otherwise, and "; its numbers are no longer valid.", and the numbers at the start of
+     * each line, in "Focus:" and in the "Last:" line become `(n)`, while a `[n]` inside quoted screen text stays.
      */
-    fun earlier(): String {
+    fun earlier(heading: String = "Earlier screen (step $step)"): String {
         val lines = Normalizer.lines(text)
         return lines.mapIndexed { index, line ->
             when {
-                index == 0 -> relabel(line.replaceFirst(HEADER_NUMBER, "Earlier screen (step $step); its numbers are no longer valid."))
+                index == 0 -> relabel(line.replaceFirst(HEADER_NUMBER, "$heading; its numbers are no longer valid."))
                 line.startsWith(LAST) -> relabel(line)
                 else -> LINE_NUMBER.replace(line) { "(${it.groupValues[1]})${it.groupValues[2]}" }
             }
