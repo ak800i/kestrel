@@ -318,7 +318,8 @@ internal class ScreenSteps(private val run: TaskRun) {
             }
             else -> changed
         }
-        val readout = if (call is AgentCall.Tap && outcome.done) DigitReadout.of(before, after, key)?.let(::readoutLine) else null
+        // A readout changes on its own screen; a tap that opened another one changed none.
+        val readout = if (call is AgentCall.Tap && outcome.done && result !is Outcome.AnotherScreen) DigitReadout.of(before, after, key)?.let(::readoutLine) else null
         val extra = listOfNotNull(UNCERTAIN.takeIf { result == Outcome.Uncertain }, readout).joinToString("\n").ifEmpty { null }?.let(Redacted::kestrel)
         return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra, measured = outcome.measured)
     }

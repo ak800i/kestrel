@@ -9,8 +9,8 @@ import dev.kestrel.screen.model.ScreenSnapshot
  * shows one digit, or any tap that changes such a readout, the result names the readout's digits before and after, and says
  * when they are not the digits before followed by the key pressed, so that a wrong key or a press that the app took twice
  * shows at once, and a repair keeps the digits that were right. The readout is every text of the tapped element's window
- * that holds a digit, has no action of its own and changed with the tap, read in reading order; its digits are compared
- * without the leading zeros that a fixed-width display shows.
+ * that holds a digit, has no action of its own, was there before the tap and changed with it, on the same screen, read in
+ * reading order; its digits are compared without the leading zeros that a fixed-width display shows.
  */
 internal object DigitReadout {
     /** The readout's digits before and after a tap of [key] on [before], and the digit that the key shows, if any. */
@@ -26,7 +26,8 @@ internal object DigitReadout {
         val digit = pressed.label?.trim()?.singleOrNull()?.takeIf { it in '0'..'9' }
         val window = pressed.windowId
         val old = before.elements.filter { readout(it, window) }.associateBy(::slot)
-        val changed = after.elements.filter { readout(it, window) && old[slot(it)]?.text != it.text }
+        // Only a text that was there before the tap can be a readout that it changed; a text that came with it is new content.
+        val changed = after.elements.filter { readout(it, window) && old[slot(it)].let { was -> was != null && was.text != it.text } }
         if (changed.isEmpty()) return null
         val now = ReadingOrder.of(changed) { it.bounds }.joinToString("") { digits(it.text) }
         val was = ReadingOrder.of(changed.mapNotNull { old[slot(it)] }) { it.bounds }.joinToString("") { digits(it.text) }

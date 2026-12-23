@@ -185,15 +185,21 @@ class AgentToolsTest {
     @Test
     fun aDigitKeyNamesTheReadoutsDigitsAndAPressThatDoesNotFollow() = runTest {
         var readout = "00h 00m 01s"
+        var lap: String? = null
         fun timer() = ScreenBuilder.screen("com.example.clock") {
             text(readout, 300, viewId = "timer_time")
+            lap?.let { text(it, 450) }
             for (digit in 0..9) button(digit.toString(), 600 + digit * 130, left = 40 + digit * 100, right = 130 + digit * 100)
+            button("Details", 2000)
+            button("Lap", 2150)
         }
         val harness = Harness(
             timer(),
             listOf(
                 call("tap", "2", null, null, "reason" to "enter the next digit", "category" to "reading"),
                 call("tap", "6", null, null, "reason" to "enter the next digit", "category" to "reading"),
+                call("tap", "Lap", null, null, "reason" to "mark a lap", "category" to "reading"),
+                call("tap", "Details", null, null, "reason" to "open the details", "category" to "reading"),
                 call("fail", null, null, null, "reason" to "Stop."),
             ),
         )
@@ -205,6 +211,16 @@ class AgentToolsTest {
             readout = "00h 01m 22s"
             timer()
         }
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "Lap" }) {
+            lap = "Lap 1 00:12"
+            timer()
+        }
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "Details" }) {
+            ScreenBuilder.screen("com.example.clock", "Details") {
+                text("Started at 09:49", 300, viewId = "timer_time")
+                text("Sunday, October 8", 500)
+            }
+        }
 
         harness.run("Set a timer for 16 seconds")
 
@@ -212,6 +228,11 @@ class AgentToolsTest {
         assertTrue(first, "Readout: its digits went from \"1\" to \"12\" with the key \"2\"." in first)
         val second = harness.requestText(2)
         assertTrue(second, "Readout: its digits went from \"12\" to \"122\" with the key \"6\", which is not \"12\" followed by that key." in second)
+        // A text with digits that a tap added is no readout that it changed, and neither is another screen with digits on it.
+        val third = harness.requestText(3).substringAfter("Result (step 3)")
+        assertFalse(third, "Readout:" in third)
+        val fourth = harness.requestText(4).substringAfter("Result (step 4)")
+        assertFalse(fourth, "Readout:" in fourth)
     }
 
     // Plan 7F: with more than 4 numbers on the screen, the card offers none; the owner gives the number on its keypad,
