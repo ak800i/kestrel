@@ -459,14 +459,82 @@ class ObservationBuilderTest {
 
         val lines = builder.build(ObservationInput(1, tree.snapshot(), "Chat")).text.lines().drop(1)
 
+        // A row shows every text inside it, not only its first three, so that a row's time, count or distance stays with it (A78).
         assertEquals(
             listOf(
-                "[1] ViewGroup \"Ana Petrović · See you tomorrow! · 10:20\" @top",
+                "[1] ViewGroup \"Ana Petrović · See you tomorrow! · 10:20 · 4\" @top",
                 "[2] EditText \"Message\" value \"I'm late\" @bottom",
                 "[3] EditText hint \"Password\" password @bottom",
             ),
             lines,
         )
+    }
+
+    // A78: a control inside a list's row names its row, so that a row's own date or checkbox is never read as the next row's,
+    // also where the reading order puts it apart from its row.
+    @Test
+    fun aControlInsideAListsRowNamesItsRow() {
+        val tree = TestTree()
+        val list = tree.add(200, className = "androidx.recyclerview.widget.RecyclerView", scrollable = true, height = 2000, actions = setOf(ElementAction.SCROLL_FORWARD))
+        for ((index, title) in listOf("Grocery Shopping", "Reply to Emails").withIndex()) {
+            val top = 200 + index * 200
+            val row = tree.add(top, clickable = true, className = "android.widget.RelativeLayout", height = 150, parent = list)
+            tree.add(top, id = "complete_box", suggested = "complete box", parent = row, clickable = true, className = "android.widget.ImageView", right = 140)
+            tree.add(top, title, parent = row, left = 150, right = 900)
+            tree.add(top, if (index == 0) "Yest" else "Thu", parent = row, clickable = true, left = 920)
+        }
+
+        val lines = builder.build(ObservationInput(1, tree.snapshot(), "Tasks")).text.lines().drop(1)
+
+        assertEquals(
+            listOf(
+                "[1] List scroll @middle",
+                "[2] RelativeLayout \"Grocery Shopping\" @top",
+                "[3] Image id \"complete box\" in row [2] @top-left",
+                "[4] Text \"Yest\" in row [2] @top-right",
+                "[5] RelativeLayout \"Reply to Emails\" @top",
+                "[6] Image id \"complete box\" in row [5] @top-left",
+                "[7] Text \"Thu\" in row [5] @top-right",
+            ),
+            lines,
+        )
+    }
+
+    // A78: a value or a label that the line cuts says so, with its whole length, and the table keeps the whole text, so that
+    // look_closer can read the rest.
+    @Test
+    fun aCutValueSaysThatItWasCutAndTheTableKeepsItsWholeText() {
+        val tree = TestTree()
+        val note = (1..60).joinToString(" ") { "word$it" }
+        tree.add(300, note, editable = true, className = "android.widget.EditText", height = 1500)
+        tree.add(1900, "Short", clickable = true, className = "android.widget.Button")
+
+        val observation = builder.build(ObservationInput(1, tree.snapshot(), "Notes"))
+
+        val field = observation.text.lines().single { "EditText" in it }
+        assertTrue(field, field.endsWith("…\" (cut from ${note.length} characters) @middle"))
+        assertEquals(note, observation.table.entries.single { it.editable }.fullText)
+        assertEquals(null, observation.table.entries.single { it.label == "Short" }.fullText)
+    }
+
+    // A78: a smaller app window above the app's own is a popup in front of it, and a clickable element without a label that
+    // covers its whole window is a scrim; the observation says both, so that a tap on the app behind the popup or on the scrim
+    // is not taken for the way to dismiss it.
+    @Test
+    fun aPopupInFrontOfTheAppAndAScrimAreNamed() {
+        val tree = TestTree("com.example.contacts")
+        tree.add(0, id = "tooltip_scrim", suggested = "tooltip scrim", clickable = true, className = "android.view.View", height = 2400)
+        tree.add(150, "Search contacts", clickable = true, className = "android.widget.EditText", editable = true)
+        tree.window(2, "com.example.contacts", IntRect(160, 250, 1050, 540))
+        val tip = tree.add(300, clickable = true, className = "android.view.ViewGroup", left = 220, right = 1030, height = 200, window = 2)
+        tree.add(340, "Now you can find Settings here", parent = tip, left = 260, right = 990, window = 2)
+
+        val text = builder.build(ObservationInput(1, tree.snapshot(), "Contacts")).text
+
+        val lines = text.lines()
+        assertTrue(text, "Popup" in lines.first())
+        assertTrue(text, lines.any { "ViewGroup \"Now you can find Settings here\" popup" in it })
+        assertTrue(text, lines.any { "View id \"tooltip scrim\" covers the window" in it })
     }
 
     @Test

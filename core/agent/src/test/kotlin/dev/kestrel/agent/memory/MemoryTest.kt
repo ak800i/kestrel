@@ -168,7 +168,7 @@ class MemoryTest {
         val shown = "Saved Messages · Bread and milk · Pinned"
         val chats = ScreenBuilder.screen(fixtures, "Kestrel fixtures") {
             text("Chats", 100, viewId = "chat_title")
-            namedRow(listOf("Saved Messages", "Bread and milk", "Pinned", "3"), 320, list("Chats", 300, 2200, viewId = "chat_list"), viewId = "chat_row")
+            namedRow(listOf("Saved Messages", "Bread and milk", "Pinned"), 320, list("Chats", 300, 2200, viewId = "chat_list"), viewId = "chat_row")
         }
         val harness = Harness(
             chats,
@@ -179,7 +179,7 @@ class MemoryTest {
                     "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"$shown\"")),
                 ),
             ),
-        ).apply { screen.onTap("Saved Messages Bread and milk Pinned 3", Screens.chat("Saved Messages", "Hi")) }
+        ).apply { screen.onTap("Saved Messages Bread and milk Pinned", Screens.chat("Saved Messages", "Hi")) }
 
         assertEquals(EndReason.FINISHED, harness.run("Open Saved Messages in Kestrel fixtures").end)
 

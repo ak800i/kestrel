@@ -1,5 +1,6 @@
 package dev.kestrel.agent.observe
 
+import dev.kestrel.agent.loop.ListRows
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.LabelWords
@@ -73,6 +74,12 @@ class ObservationBuilder(
         var content = false
         var redacted = false
 
+        /** The row of a list that holds this line's element, when that row has a line of its own (plan 9B, A78). */
+        var row: Line? = null
+
+        /** The line's whole text, redacted, when the line cut it ([TableEntry.fullText]). */
+        var fullText: String? = null
+
         // The one choice between the line's full and short form, which its text, its shown label and its unredacted label
         // all read, so that the label that a route's admission matches is the one that the model saw (plan 8E).
         private val shortened: Boolean get() = short && shortShown != null
@@ -93,6 +100,12 @@ class ObservationBuilder(
         val largest = ScreenTree.appWindows(snapshot).maxOfOrNull { area(it.bounds) } ?: 0L
         val split = snapshot.windows.any { it.kind == WindowKind.SPLIT_SCREEN_DIVIDER }
         val dialogs = windows.filter { it.kind != WindowKind.SPLIT_SCREEN_DIVIDER && !isSystemUi(it) && !split && area(it.bounds) < largest * 0.9 }
+            .map { it.id }.toSet()
+        // A smaller app window that floats in front of the app's own and has no focus, such as a tip, takes the taps where it
+        // shows while the app behind it may not (plan 9B, A78); an active one is the header's dialog.
+        val activeId = snapshot.windows.firstOrNull { it.active }?.id
+        val mainLayer = ScreenTree.appWindows(snapshot).maxByOrNull { area(it.bounds) }?.layer
+        val popups = windows.filter { it.id in dialogs && it.id != activeId && it.kind == WindowKind.APPLICATION && mainLayer != null && it.layer > mainLayer }
             .map { it.id }.toSet()
 
         val visible = BooleanArray(elements.size)
@@ -132,6 +145,8 @@ class ObservationBuilder(
             pieces.getOrPut(owner[index]) { mutableListOf() } += ownLabel(elements[index])!!
         }
 
+        // Whether each element holds another, so that only a leaf that covers its window counts as a scrim, not a screen's root.
+        val parents = BooleanArray(elements.size).also { holds -> elements.forEach { element -> element.parent?.let { holds[it] = true } } }
         val signature = ScreenSignature.of(snapshot)
         val previous = input.previous
         // Within one step a new window is another screen, so the stars compare the window too (review 1-2 N1).
@@ -192,7 +207,7 @@ class ObservationBuilder(
                 )
                 val position = pass.elementLine(index)
                 line.redacted = redaction.changed(position)
-                describe(line, element, texts.with(redaction.lines[position]), texts)
+                describe(line, element, texts.with(redaction.lines[position]), texts, covers = !parents[index] && screenSized(snapshot, element), popup = window.id in popups)
                 line.isProtected = element.focused || element.editable || window.id in dialogs || element.key == input.lastTargetKey ||
                     LabelWords.categoryOf(raw) != null
                 line.decoration = !line.actionable && (ScreenText.shortClass(element.className) == "Image" || (raw?.trim()?.length ?: 0) <= 1)
@@ -200,6 +215,13 @@ class ObservationBuilder(
                 lines += line
                 lineOf[index] = line
             }
+        }
+        // A line inside a list's row names that row's line, so that a row's own date or checkbox is never read as another row's.
+        for ((index, line) in lineOf) {
+            val row = ScreenTree.ancestors(snapshot, index).firstOrNull { ancestor ->
+                lineOf[ancestor] != null && elements[ancestor].parent?.let { ListRows.isList(elements[it]) } == true
+            }
+            line.row = row?.let(lineOf::get)
         }
         val ocrArea = front?.let { ScreenTree.visibleArea(snapshot, it) } ?: snapshot.windows.firstOrNull()?.bounds ?: IntRect(0, 0, 1, 1)
         // The bounds of the OCR lines that the observation leaves out but whose text the pass changed, for the masks (D20).
@@ -240,6 +262,7 @@ class ObservationBuilder(
                 "Keyboard: " + if (snapshot.windows.any { it.kind == WindowKind.INPUT_METHOD }) "shown" else "hidden",
                 focus?.let { numbers[it] }?.let { "Focus: [$it]" },
                 "Dialog".takeIf { snapshot.windows.firstOrNull { it.active }?.id in dialogs },
+                "Popup".takeIf { popups.isNotEmpty() },
             ).joinToString(" · ")
         }
         var dropped = 0
@@ -248,7 +271,7 @@ class ObservationBuilder(
             val out = mutableListOf(header(numbers))
             input.last?.let { out += Observation.LAST + it }
             for (line in lines) {
-                out += "[${numbers[line]}]" + (if (line.star) "*" else "") + " " + line.text() + " @" + line.region.label
+                out += "[${numbers[line]}]" + (if (line.star) "*" else "") + " " + line.text() + line.row?.let(numbers::get)?.let { " in row [$it]" }.orEmpty() + " @" + line.region.label
                 if (line.leftOutAfter > 0) out += "(${line.leftOutAfter} lines left out)"
             }
             if (notifications > 0) out += "Notifications: hidden ($notifications showing; use list_notifications)"
@@ -324,6 +347,7 @@ class ObservationBuilder(
                 redacted = line.redacted,
                 slider = element?.slider ?: false,
                 sliderPercent = element?.sliderPercent,
+                fullText = line.fullText,
             )
         }
         return Observation(
@@ -421,8 +445,8 @@ class ObservationBuilder(
             return LineTexts(editable, take(name), hint, take(value), take(own), control, pieces.map { next.next() }, take(suggested), take(state))
         }
 
-        /** The row's labels as the observation shows them: the first three, joined by " · ". */
-        fun shownLabels(): String? = labels.take(3).joinToString(" · ").ifEmpty { null }
+        /** The row's labels as the observation shows them: all of them, joined by " · ", so that a row's every text stays with it (plan 9B, A78). */
+        fun shownLabels(): String? = labels.joinToString(" · ").ifEmpty { null }
 
         /**
          * What names the line in the observation, the one rule that [describe] renders and that a route's admission matches
@@ -431,7 +455,7 @@ class ObservationBuilder(
          */
         fun viewLabel(): String? = if (editable) name else shownLabels() ?: suggested
 
-        /** The line's raw text: a field's name and value, or the first three of its labels. */
+        /** The line's raw text: a field's name and value, or its labels. */
         fun raw(): String? = if (editable) listOfNotNull(name, value).joinToString(" ") else shownLabels()
     }
 
@@ -451,9 +475,16 @@ class ObservationBuilder(
      * Fills the line's text after its number and before its region, and the label that the table keeps, from its redacted
      * [texts]; [unredacted] gives the short form's label as the model sees it, unredacted, beside its shown form.
      */
-    private fun describe(line: Line, element: ScreenElement, texts: LineTexts, unredacted: LineTexts) {
+    private fun describe(line: Line, element: ScreenElement, texts: LineTexts, unredacted: LineTexts, covers: Boolean, popup: Boolean) {
         val kind = ScreenText.shortClass(element.className)
         val words = mutableListOf(kind)
+
+        // A text that the line cuts says so with its whole length, and the table keeps it for look_closer (plan 9B, A78).
+        fun cut(whole: String?, limit: Int) {
+            if (whole == null || whole.length <= limit) return
+            line.fullText = whole
+            words += "(cut from ${whole.length} characters)"
+        }
         if (element.editable) {
             if (texts.name != null) {
                 val quoted = quoting.quote(texts.name, ScreenText.LABEL_LIMIT)
@@ -464,6 +495,7 @@ class ObservationBuilder(
                 words += "password"
             } else {
                 words += "value " + quoting.quote(texts.value.orEmpty(), ScreenText.VALUE_LIMIT)
+                cut(texts.value, ScreenText.VALUE_LIMIT)
             }
         } else {
             when {
@@ -475,6 +507,7 @@ class ObservationBuilder(
                     }
                     line.shown = quoting.quote(texts.shownLabels()!!, limit)
                     words += line.shown
+                    cut(texts.shownLabels(), limit)
                     if (texts.labels.size > 1) {
                         line.shortShown = quoting.quote(texts.labels.first(), ScreenText.LABEL_LIMIT)
                         line.shortView = unredacted.labels.first()
@@ -486,7 +519,7 @@ class ObservationBuilder(
                 }
             }
         }
-        val states = states(element, texts.state)
+        val states = states(element, texts.state) + listOfNotNull(SCRIM.takeIf { covers && texts.labels.isEmpty() && (element.clickable || element.longClickable) }, POPUP.takeIf { popup })
         line.body = (words + states).joinToString(" ")
         line.shortShown?.let { line.shortBody = (listOf(kind, it) + states).joinToString(" ") }
     }
@@ -572,6 +605,11 @@ class ObservationBuilder(
         /** An observation's cap in tokens (spec 11.3), which the history budget's floor counts twice (D54). */
         const val TOKEN_CAP = 2500
         private const val NO_LABEL = "(no label)"
+
+        // The states of plan 9B, A78: a clickable element without a label that covers its window, as a scrim behind a popup
+        // does, and an element of a popup in front of the app.
+        const val SCRIM = "covers the window"
+        const val POPUP = "popup"
         private val MORE = mapOf("up" to "above", "down" to "below", "left" to "left", "right" to "right")
 
         private fun actionable(element: ScreenElement): Boolean =

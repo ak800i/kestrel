@@ -67,6 +67,11 @@ data class TableEntry(
     /** Whether the element is a slider, which set_slider may move, and its value in percent (design D19 of sub-project 6). */
     val slider: Boolean = false,
     val sliderPercent: Int? = null,
+    /**
+     * The element's whole text, redacted, when its line cut it (plan 9B, A78): a field's value, or a label or a row's texts
+     * joined by " · ". `look_closer` on the element reads it in pages. Null when the line shows the whole text.
+     */
+    val fullText: String? = null,
 ) {
     /** What the element must still look like when the agent acts on it (design D32 item 27). */
     val expect: Expect get() = Expect(label, className, packageName, editable, password, checkable)
