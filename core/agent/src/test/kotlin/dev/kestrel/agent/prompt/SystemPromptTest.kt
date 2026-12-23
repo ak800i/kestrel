@@ -28,8 +28,9 @@ class SystemPromptTest {
         // Plan 8C's section on the owner's instructions took the prompt past 7,500 characters, plan 8F's skills past 8,500, plan 9A's
         // alarm rule, which names the clock app that the owner names, past 9,000, and plan 9B's checklist that rides along with
         // an action past 9,100, plan 9B's fix round 2's lines of the vision parse and of repeat past 9,500, and fix round 4's rule of
-        // a list's overlapping pages, its marks and its relative dates past 9,700.
-        assertTrue(full.length.toString(), full.length in 3_500..9_800)
+        // a list's overlapping pages, its marks and its relative dates past 9,700, and A78's marks of a row, a cut text and a
+        // popup past 10,000.
+        assertTrue(full.length.toString(), full.length in 3_500..10_200)
     }
 
     // Plan 7A: the prompt names the agent's own markers exactly as the run writes them.
