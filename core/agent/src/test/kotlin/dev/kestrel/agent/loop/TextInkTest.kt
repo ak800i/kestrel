@@ -1,5 +1,6 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.loop.InkBox.Companion.BLUE
 import dev.kestrel.agent.loop.InkBox.Companion.DARK
 import dev.kestrel.agent.loop.InkBox.Companion.GREY
 import dev.kestrel.agent.loop.InkBox.Companion.LIGHT
@@ -60,6 +61,36 @@ class TextInkTest {
         assertEquals(Reading.Unclear(TextInk.Why.BACKGROUND), read(InkBox(WHITE).fill(HIGHLIGHT, 0, 120).text(GREY)))
     }
 
+    // Plan 9B's A71: on kestrel-aw, Android's pointer location drew the last scroll's trail, a line one pixel wide, through a
+    // struck title of 811 × 99 pixels whose glyphs took rows 56 to 95 and whose strike rows 74 and 75. Where the trail ended
+    // inside the box, the text's line ran from row 0 to row 95, its middle from 24 to 71, and the strike was not found; where
+    // it ran through the box, the strike lay on the middle's last row and was found. Ink that runs past the box's top or
+    // bottom edge is not the text's alone, so such a line is never read.
+    @Test
+    fun aLineDrawnAcrossTheTextPastItsBoxGivesNoAnswer() {
+        fun struckTitle() = InkBox(WHITE, TITLE_WIDTH, TITLE_HEIGHT).text(GREY, letters = 28, down = TITLE_DOWN).strike(GREY, letters = 28, down = TITLE_DOWN)
+        assertEquals(seen(TextMark.STRUCK), read(struckTitle()))
+        assertEquals(Reading.Unclear(TextInk.Why.CUT), read(struckTitle().trail(BLUE, TRAIL_X, 0, TITLE_DOWN + 36)))
+        assertEquals(Reading.Unclear(TextInk.Why.CUT), read(struckTitle().trail(BLUE, TRAIL_X, 0, TITLE_HEIGHT - 1)))
+        assertEquals(Reading.Unclear(TextInk.Why.CUT), read(struckTitle().trail(BLUE, TRAIL_X, TITLE_DOWN + 20, TITLE_HEIGHT - 1)))
+    }
+
+    // A struck text that the box's edge cuts below its strike, as a list's edge cuts a row, shows no line, which is not the
+    // same as having none. A cut through dense glyphs already leaves the border uneven; these cut through a few stems.
+    @Test
+    fun aTextCutByTheBoxsEdgeGivesNoAnswer() {
+        assertEquals(Reading.Unclear(TextInk.Why.CUT), read(InkBox(WHITE, height = 30).text(GREY, letters = 3).strike(GREY, letters = 3)))
+        assertEquals(Reading.Unclear(TextInk.Why.CUT), read(InkBox(WHITE).text(GREY, letters = 3, down = 20).strike(GREY, letters = 3, down = 20)))
+    }
+
+    // A neighbour's glyphs that the box's edge cuts, such as a description below a date, are left out, and the text is read.
+    @Test
+    fun aNeighboursGlyphsCutByTheBoxsEdgeAreLeftOut() {
+        assertEquals(seen(TextMark.RED), read(InkBox(WHITE, height = 72).text(RED, letters = 3).text(GREY, letters = 3, down = 50)))
+        assertEquals(seen(TextMark.STRUCK), read(InkBox(WHITE, height = 72).text(GREY, letters = 6).strike(GREY, letters = 6).text(GREY, letters = 3, down = 50)))
+        assertEquals(seen(), read(InkBox(WHITE, height = 72).trail(BLUE, TRAIL_X, 0, 8).text(GREY, down = 10)))
+    }
+
     private fun seen(vararg marks: TextMark) = Reading.Seen(marks.toSet())
 
     private fun read(box: InkBox): Reading = TextInk.read(box.pixels, box.width)
@@ -73,5 +104,11 @@ class TextInkTest {
         const val LIGHT_PINK = 0xFFF48FB1.toInt()
         const val HIGHLIGHT = 0xFFBBDEFB.toInt()
         const val PEACH = 0xFFFFE0B2.toInt()
+
+        // The measured title: its box, the rows above its glyphs, and a column of its text.
+        const val TITLE_WIDTH = 811
+        const val TITLE_HEIGHT = 99
+        const val TITLE_DOWN = 50
+        const val TRAIL_X = 101
     }
 }

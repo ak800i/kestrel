@@ -19,9 +19,12 @@ internal enum class TextMark(val wire: String) {
 /**
  * Reads the marks that an app drew on one text from the pixels of the text's box (spec 11.6): red glyphs and a line
  * through them. It reads glyph-like ink on a flat background only. The background is the colour of nearly the whole
- * border. A component apart from the glyphs at either end, such as a compound icon, is left out. It gives no answer
- * ([Reading.Unclear]) when it cannot isolate the glyphs: an uneven background, a rectangle around the text, or a solid fill
- * where the glyphs should be.
+ * border. A component apart from the glyphs at either end, such as a compound icon, is left out. A text's glyphs lie inside
+ * its box, so a line of ink that runs into the box's top or bottom edge is not this text's alone: a neighbour's glyphs that
+ * the box cuts, which are left out, or this text cut by the list's edge or joined by a line drawn across the screen, such
+ * as Android's pointer location draws, whose rows would move the middle that a strike must cross. It gives no answer
+ * ([Reading.Unclear]) when it cannot isolate the glyphs: an uneven background, a rectangle around the text, a solid fill
+ * where the glyphs should be, or no line of text that lies wholly inside the box.
  */
 internal object TextInk {
     sealed interface Reading {
@@ -31,7 +34,7 @@ internal object TextInk {
         data class Unclear(val why: Why) : Reading
     }
 
-    enum class Why { BACKGROUND, NO_INK, BOXED, NO_GLYPHS, SOLID, PART_STRUCK }
+    enum class Why { BACKGROUND, NO_INK, BOXED, NO_GLYPHS, SOLID, PART_STRUCK, CUT }
 
     /** A [reading] with the measurements behind it ([trace]), which only a debug build's record keeps. */
     class Measured(val reading: Reading, val trace: InkTrace)
@@ -62,9 +65,12 @@ internal object TextInk {
         trace = trace.copy(text = listOf(text.first, text.last))
         if (box.solid(text)) return answer(Reading.Unclear(Why.SOLID))
         val lines = box.lineTraces(text)
-        val (strong, red) = red(pixels, width, background, text, box)
-        trace = trace.copy(lines = lines, strong = strong, red = red)
-        val crossed = lines.mapNotNull { it.crossed }
+        trace = trace.copy(lines = lines)
+        val whole = lines.filterNot { it.cut }
+        if (whole.isEmpty()) return answer(Reading.Unclear(Why.CUT))
+        val (strong, red) = red(pixels, width, background, text, box, whole)
+        trace = trace.copy(strong = strong, red = red)
+        val crossed = whole.mapNotNull { it.crossed }
         val struck = when {
             crossed.none { it } -> false
             crossed.all { it } -> true
@@ -160,7 +166,7 @@ internal object TextInk {
             LineTrace(
                 line.first, line.last, span.first, span.last, listOf(middle.first, middle.last), thickest, longest.second, longest.first,
                 line.map { y -> span.count { at(it, y) } }, line.map { y -> span.count { faint(it, y) } },
-                crossed(line, span, middle, thickest).takeIf { line.count() >= MIN_LINE },
+                crossed(line, span, middle, thickest).takeIf { line.count() >= MIN_LINE }, cut = line.first == 0 || line.last == height - 1,
             )
         }
 
@@ -195,9 +201,10 @@ internal object TextInk {
         }
     }
 
-    // The glyphs' strong ink and how much of it is red by hue and saturation, which orange, amber and pink are not.
-    private fun red(pixels: IntArray, width: Int, background: Int, text: IntRange, box: Area): Pair<Int, Int> {
-        val glyphs = (0 until box.height).flatMap { y -> text.filter { box.at(it, y) }.map { pixels[y * width + it] } }
+    // The strong ink of the glyphs of [lines] and how much of it is red by hue and saturation, which orange, amber and pink
+    // are not.
+    private fun red(pixels: IntArray, width: Int, background: Int, text: IntRange, box: Area, lines: List<LineTrace>): Pair<Int, Int> {
+        val glyphs = lines.flatMap { it.top..it.bottom }.flatMap { y -> text.filter { box.at(it, y) }.map { pixels[y * width + it] } }
         val strongest = glyphs.maxOf { contrast(it, background) }
         val strong = glyphs.filter { contrast(it, background) * 10 >= strongest * 6 }
         return strong.size to strong.count(::isRed)

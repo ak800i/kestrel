@@ -8,32 +8,39 @@ internal class InkBox(background: Int, val width: Int = 240, val height: Int = 4
     val pixels = IntArray(width * height) { background }
     private val ground = background
 
-    fun text(colour: Int, from: Int = 16, letters: Int = 12): InkBox = apply {
+    // Letters whose rows are [down] + 6 to [down] + 36; rows outside the box are cut off, as a box at a list's edge cuts them.
+    fun text(colour: Int, from: Int = 16, letters: Int = 12, down: Int = 0): InkBox = apply {
         repeat(letters) { index ->
             val x = from + index * 14
             when (index % 3) {
                 0 -> {
-                    stem(x, 12, colour)
-                    stem(x + 8, 12, colour)
-                    bar(x, x + 10, 12, colour)
+                    stem(x, down + 12, down + 36, colour)
+                    stem(x + 8, down + 12, down + 36, colour)
+                    bar(x, x + 10, down + 12, colour)
                 }
                 1 -> {
-                    stem(x, 12, colour)
-                    stem(x + 8, 12, colour)
-                    bar(x, x + 10, 12, colour)
-                    bar(x, x + 10, 34, colour)
+                    stem(x, down + 12, down + 36, colour)
+                    stem(x + 8, down + 12, down + 36, colour)
+                    bar(x, x + 10, down + 12, colour)
+                    bar(x, x + 10, down + 34, colour)
                 }
-                else -> stem(x + 4, 6, colour)
+                else -> stem(x + 4, down + 6, down + 36, colour)
             }
         }
     }
 
     // A strike of two rows across the letters, the lower one half covered, as a line between two pixel rows is drawn.
-    fun strike(colour: Int, from: Int = 16, letters: Int = 12): InkBox = apply {
+    fun strike(colour: Int, from: Int = 16, letters: Int = 12, down: Int = 0): InkBox = apply {
         for (x in from until from + letters * 14 - 3) {
-            put(x, 24, colour)
-            put(x, 25, mix(colour, pixels[25 * width + x], 0.5))
+            put(x, down + 24, colour)
+            put(x, down + 25, mix(colour, pixels.getOrElse((down + 25) * width + x) { ground }, 0.5))
         }
+    }
+
+    // A line one pixel wide from row [top] to row [bottom] at column [x], such as the trail that Android's pointer location
+    // draws over every app along the last gesture.
+    fun trail(colour: Int, x: Int, top: Int, bottom: Int): InkBox = apply {
+        for (y in top..bottom) put(x, y, colour)
     }
 
     fun icon(colour: Int): InkBox = apply {
@@ -49,8 +56,8 @@ internal class InkBox(background: Int, val width: Int = 240, val height: Int = 4
         for (y in 0 until height) for (x in left until right) put(x, y, colour)
     }
 
-    private fun stem(x: Int, top: Int, colour: Int) {
-        for (y in top..36) {
+    private fun stem(x: Int, top: Int, bottom: Int, colour: Int) {
+        for (y in top..bottom) {
             for (dx in 0..2) put(x + dx, y, colour)
             put(x + 3, y, mix(colour, ground, 0.4))
         }
@@ -61,7 +68,7 @@ internal class InkBox(background: Int, val width: Int = 240, val height: Int = 4
     }
 
     private fun put(x: Int, y: Int, colour: Int) {
-        pixels[y * width + x] = colour
+        if (x in 0 until width && y in 0 until height) pixels[y * width + x] = colour
     }
 
     private fun mix(a: Int, b: Int, share: Double): Int {
@@ -75,5 +82,6 @@ internal class InkBox(background: Int, val width: Int = 240, val height: Int = 4
         const val GREY = 0xFF666666.toInt()
         const val LIGHT = 0xFFE0E0E0.toInt()
         const val RED = 0xFFE53935.toInt()
+        const val BLUE = 0xFF2196F3.toInt()
     }
 }

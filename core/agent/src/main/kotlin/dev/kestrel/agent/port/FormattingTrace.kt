@@ -65,8 +65,8 @@ data class InkTrace(
  * One line of text in a box: its rows ([top] to [bottom]) and its ink's columns ([left] to [right]); the rows that a strike
  * must cross ([middle], first and last, the margin test) and its thickest run of rows ([thickest]); the longest horizontal
  * run of ink within the span and its row; per row of the line, the ink pixels within the span ([rowInk]) and the pixels of
- * weaker contrast, between half the ink's threshold and it ([rowFaint]); and whether a strike crossed it, null when the line
- * is too short to say.
+ * weaker contrast, between half the ink's threshold and it ([rowFaint]); whether a strike crossed it, null when the line is
+ * too short to say; and whether it runs into the box's top or bottom edge ([cut]), which leaves it unread.
  */
 @Serializable
 data class LineTrace(
@@ -81,4 +81,5 @@ data class LineTrace(
     val rowInk: List<Int>,
     val rowFaint: List<Int>,
     val crossed: Boolean?,
+    val cut: Boolean,
 )
