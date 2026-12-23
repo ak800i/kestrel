@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
@@ -42,10 +43,14 @@ class PhoneMeetingsTest {
 
     private inner class Phone(var now: LocalDateTime, val cards: MutableList<PhoneAlarm>) : PhoneAlarmUi {
         private var selection = emptyList<PhoneAlarm>()
+
+        /** How long each alarm takes to set, as the A71's full reads of the list make it take. */
+        var perAlarm: java.time.Duration = java.time.Duration.ZERO
         override fun now() = now.atZone(zone)
         override fun read() = cards.toList()
         override fun inFront() = true
         override fun create(alarm: PhoneAlarm, skipUi: Boolean) {
+            now += perAlarm
             cards += alarm
         }
         override fun disable(alarm: PhoneAlarm) = error("No switch-off in meetings-alarms.")
@@ -180,6 +185,33 @@ class PhoneMeetingsTest {
             hasCalendar = true
             EvaluationClockRun.start(scope)
         }
+    }
+
+    // The second review of plan 9C (the A71's rehearsal of 2026-12-23 at 17:28): the lead of each alarm that the setup or
+    // the run sets must hold at the latest time at which it can be set, not only when the setup starts. At 17:30 the
+    // 20:45 alarm is 3 h 15 min away, but not after the setup's and the run's bounds, so the setup refuses before any change.
+    @Test
+    fun theLeadMustHoldAtTheLatestTimeThatTheSetupOrTheRunSetsAnAlarm() {
+        phone.now = today.atTime(17, 30)
+        val result = setUp().last()
+        assertTrue("$result", result is SetupResult.Untestable)
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(owner), phone.cards)
+        assertTrue(grants.isEmpty() && calendar.marked().isEmpty())
+        assertTrue(Files.notExists(root.resolve("eval/local/recovery/${scope.runId}.json")))
+    }
+
+    // A setup that outlives the bound for which the lead was reserved sets no further alarm and grants none; its restore
+    // removes what it set.
+    @Test
+    fun noAlarmIsSetOrGrantedAfterTheSetupsBound() {
+        phone.perAlarm = java.time.Duration.ofMinutes(5)
+        assertThrows(SetupFailed::class.java) { setUp() }
+        val set = (phone.cards - owner).size
+        assertTrue("$set", set in 1 until 14)
+        assertTrue(grants.isEmpty())
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(owner), phone.cards)
     }
 
     // The twelve alarms that only lengthen the list take free times, so an owner's alarm at one of the emulator's times for

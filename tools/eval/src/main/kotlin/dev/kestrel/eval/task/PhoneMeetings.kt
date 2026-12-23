@@ -2,8 +2,12 @@ package dev.kestrel.eval.task
 
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.run.EvaluationClockRun
+import dev.kestrel.eval.run.Runner
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.toJavaDuration
 
 /**
  * meetings-alarms' times on the A71 (plan 9C, Task 16; decisions 8 to 10): the complete inventory of Samsung Clock is
@@ -11,8 +15,12 @@ import java.time.LocalTime
  * is written, before any change. The [weekly] alarms ring every week on tomorrow's day, the [oneTime] ones are the
  * model's, which its intent sets for their next time. The fillers are the weekly alarms that only make the list longer
  * than one screen, so their times are free ones, never the owner's, and [TestAlarms] reads them from [FILLERS]. An owner's
- * alarm at one of the fixed times, or a first ring less than three hours away, makes the task untestable at this hour,
- * before any change.
+ * alarm at one of the fixed times makes the task untestable before any change, and so does an alarm whose lead would not
+ * hold at the latest time at which it can be set: [SETUP] after the setup's start for the setup's own alarms, and the
+ * run's command's limit after that ([Runner.LIMIT]) for the model's and the rehearsal's; [inBound] refuses to set or grant
+ * any alarm after that time, so the lead that the reservation checked holds for every one of them. A
+ * one-time alarm must also keep its first ring over that whole time (the second review of plan 9C: the rehearsal of
+ * 2026-12-23 at 17:28 passed this check at its start, but its grants came 20 minutes later, under three hours).
  */
 internal data class ReservedAlarmTimes(val weekly: List<LocalTime>, val fillers: Int, val oneTime: List<LocalTime>) : Setup {
     override fun apply(scope: RunScope): SetupResult {
@@ -23,16 +31,20 @@ internal data class ReservedAlarmTimes(val weekly: List<LocalTime>, val fillers:
         EvaluationClockRun.check(scope)
         val inventory = checkNotNull(clock.read()) { "Incomplete initial alarm inventory." }
         val now = clock.now()
+        val latest = now.plus(SETUP.plus(Runner.LIMIT).toJavaDuration())
         val fixed = weekly + oneTime
         if (inventory.any { it.time in fixed }) return SetupResult.Untestable("an alarm of the owner's is at one of the meetings' reminder times")
+        val near = SetupResult.Untestable("a test alarm would ring less than three hours after the latest time at which it can be set")
         val rings = weekly.associateWith { tomorrow.atTime(it) } + oneTime.associateWith { time ->
-            runCatching { PhoneAlarms.firstRing(time, now).atTime(time) }.getOrNull()
-                ?: return SetupResult.Untestable("a test alarm would ring less than three hours from now")
+            val first = runCatching { PhoneAlarms.firstRing(time, now) }.getOrNull() ?: return near
+            if (runCatching { PhoneAlarms.firstRing(time, latest) }.getOrNull() != first) return near
+            first.atTime(time)
         }
-        if (rings.values.any { runCatching { PhoneAlarms.requireLead(it, now) }.isFailure }) return SetupResult.Untestable("a test alarm would ring less than three hours from now")
+        if (rings.values.any { runCatching { PhoneAlarms.requireLead(it, latest) }.isFailure }) return near
         val record = PhoneAlarms.reserve(scope.runId, inventory, fixed.size + fillers, now, fixed, ring = rings::getValue)
         scope.values.marker = record.marker
         scope.notes[FILLERS] = record.times.drop(fixed.size).joinToString(",")
+        scope.notes[UNTIL] = latest.toInstant().toString()
         val run = PhoneAlarmRun(store, clock)
         EvaluationClockRun.armAlarmRecovery(scope) {
             run.recover()
@@ -45,6 +57,18 @@ internal data class ReservedAlarmTimes(val weekly: List<LocalTime>, val fillers:
     companion object {
         /** The key of [RunScope.notes] that holds the fillers' reserved times, `HH:mm` joined by commas. */
         const val FILLERS = "alarm-fillers"
+
+        /** The key of [RunScope.notes] that holds the instant after which no step sets an alarm or grants one. */
+        private const val UNTIL = "alarm-setup-until"
+
+        /** How long the setup may take to set its alarms and grant the model's: fourteen weekly alarms took 19 minutes. */
+        val SETUP = 30.minutes
+
+        /** Throws, before the change, when the time is past the bound for which the alarms' lead was reserved. */
+        fun inBound(scope: RunScope, clock: PhoneAlarmUi) {
+            val until = scope.notes[UNTIL]?.let(Instant::parse) ?: throw SetupFailed("The alarms' times were not reserved: ReservedAlarmTimes did not run first.")
+            if (clock.now().toInstant() > until) throw SetupFailed("The setup took longer than the bound for which its alarms' lead was reserved, so it set no more of them.")
+        }
     }
 }
 
@@ -60,11 +84,11 @@ internal data class AlarmGrants(val times: List<LocalTime>) : Setup {
         val store = checkNotNull(scope.recovery)
         val tomorrow = scope.values.date?.let(LocalDate::parse) ?: throw SetupFailed("The run has no {date}: Tomorrow did not run first.")
         EvaluationClockRun.check(scope)
-        val now = clock.now()
         for ((index, time) in times.withIndex()) {
+            ReservedAlarmTimes.inBound(scope, clock)
             val record = store.read()
             require(time in record.times)
-            val first = PhoneAlarms.firstRing(time, now)
+            val first = PhoneAlarms.firstRing(time, clock.now())
             val alarm = PhoneAlarm(time, record.marker, rings = first, on = true)
             val id = "${scope.runId}-${index + 1}"
             val operation = PhoneOperation(alarm, AlarmState.CREATING, alarm.copy(rings = tomorrow).takeIf { tomorrow > first }, grant = id)

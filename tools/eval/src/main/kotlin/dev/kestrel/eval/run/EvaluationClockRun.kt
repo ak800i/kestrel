@@ -45,6 +45,22 @@ internal object EvaluationClockRun {
         store.write(record.copy(operations = record.operations.map { operation -> states[operation.grant]?.takeIf { it != "none" }?.let { operation.copy(modelState = it) } ?: operation }))
     }
 
+    /** A SET_TIMER that Kestrel's policy recorded for the run instead of sending it (decision 19). */
+    data class RecordedTimer(val seconds: Long, val skipUi: Boolean)
+
+    /**
+     * The SET_TIMER intents that the active run of [scope] asked for, which Kestrel's policy recorded instead of sending
+     * them, in their order, or null when the policy's state does not give them.
+     */
+    fun recordedTimers(scope: RunScope): List<RecordedTimer>? {
+        if (!OwnerPhoneGuard.required(scope.device) || !scope.policyActive) return null
+        val answer = scope.hooks.clockPolicy("state", scope.runId)
+        if (answer["clockPolicy"] != "installed" || answer["active"] != scope.runId) return null
+        val timers = answer["timers"]?.takeIf(TIMERS::matches) ?: return null
+        if (timers == "none") return emptyList()
+        return timers.split(',').map { it.split(':') }.map { (seconds, skip) -> RecordedTimer(seconds.toLong(), skip == "skip") }
+    }
+
     // The policy's `operations=<id>:<state>,…` (or `none`): each authorization of the run with its state.
     private fun operations(value: String?): Map<String, String> =
         value?.takeIf { it != "none" }?.split(',')?.associate { it.substringBefore(':') to it.substringAfter(':', "unknown") }.orEmpty()
@@ -66,15 +82,15 @@ internal object EvaluationClockRun {
     /**
      * Confirms that no grant of [scope]'s run can be used any more, revoking them when that is not confirmed yet; else
      * throws. The revocation's answer is the run's final evidence, read under the policy's lock after any send in flight
-     * (the review of plan 9C): its operations go into the recovery record, and its timer (`ready`, `pending` or `sent`) to
-     * the console.
+     * (the review of plan 9C): its operations go into the recovery record, and the timers that it recorded instead of
+     * sending them (decision 19) to the console.
      */
     fun requireRevoked(scope: RunScope) {
         if (!OwnerPhoneGuard.required(scope.device) || !scope.policyActive) return
         val ended = revoke(scope.hooks, scope.runId)
         scope.policyActive = false
         if (scope.notes.containsKey("clockGrant")) mirror(scope, operations(ended["operations"]))
-        if (scope.notes.containsKey(TimerCleanup.GRANT)) scope.console.line("clock-timer=${ended["timer"]?.takeIf { it in TIMER_STATES } ?: "unknown"}")
+        if (scope.notes.containsKey(TimerCleanup.GRANT)) scope.console.line("clock-timer=${ended["timers"]?.takeIf(TIMERS::matches) ?: "unknown"}")
     }
 
     /**
@@ -140,8 +156,8 @@ internal object EvaluationClockRun {
     private const val NO_POLICY = "No owner-phone evaluation clock policy"
 
     private val MODEL_STATES = setOf("launching", "launched", "moving", "saved", "done")
-    private val TIMER_STATES = setOf("none", "ready", "pending", "sent")
-    private val STATE_FIELDS = listOf("clockPolicy", "active", "ended", "operations", "timer", "clockPath", "clockTraces")
+    private val TIMERS = Regex("""none|\d{1,6}:(skip|ui):(labelled|unlabelled)(,\d{1,6}:(skip|ui):(labelled|unlabelled)){0,4}""")
+    private val STATE_FIELDS = listOf("clockPolicy", "active", "ended", "operations", "timer", "timers", "clockPath", "clockTraces")
     private val SESSION = Regex("[A-Za-z0-9]{1,64}")
     private val TRACES = Regex("[a-z0-9;,:^?|!~-]{1,40000}")
 

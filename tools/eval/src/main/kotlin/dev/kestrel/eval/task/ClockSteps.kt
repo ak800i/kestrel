@@ -239,23 +239,18 @@ data object AlarmIntent : Setup {
  * data ([ClockClear]) and checks that no timer is left. The clock's own taps could not be used there: a cleared Google
  * Clock, as alarm's restore leaves it, covers its timer's Delete with a tip about its privacy policy.
  *
- * On the A71 the clock must be Samsung Clock, the only clock whose timers were counted there, else the task is
- * untestable. A timer of the owner's, running, paused or ringing (an alarm of the clock on the elapsed clock, or an
- * ongoing notification of the clock), makes the task untestable before any change: the run's timer could not be told
- * from it. Else the clock's alarms are recorded now. **On the A71 the restore deletes no timer** (the review of plan 9C):
- * no timer carries a proof that it is the run's. A matching end does not prove it, because Kestrel's send may fail while
- * the owner starts a timer of the same length; the timer that Kestrel sends carries nothing of the run's (the model chooses
- * its label, and no screen of Samsung Clock was verified to show one); and the timers page can change between any check
- * and the press of its generic Delete. So a new timer after the run is left running, and the restore fails with what to
- * do by hand: a test timer that rings once is preferable to deleting a timer of the owner's.
+ * On the A71 the clock must be Samsung Clock, else the task is untestable, and **no evaluation starts a real timer there**
+ * (decision 19): Kestrel's clock policy records the run's SET_TIMER instead of sending it, and [TimerRunning] judges that
+ * record. Samsung Clock's own handling of SET_TIMER was proven by the earlier live runs that started real timers. So the
+ * restore has nothing to delete; it checks that no new timer runs in the clock, and **never deletes a timer on the A71**:
+ * a new one, the owner's or one that a defect started, is reported and left.
  */
 data object TimerCleanup : Setup {
     private const val BEFORE = "timer-before"
     private const val BY_HAND = "Clock > Timer: delete the 5-minute timer."
 
-    /** What to do on the A71 when a new timer runs after the run: the run's own may be among them, and any other is the owner's. */
-    private const val A71_BY_HAND = "Clock > Timer: delete the run's 5-minute timer by hand if it still runs, or let it ring once; leave every other timer."
-
+    /** What to do on the A71 when a new timer runs after the run, which the evaluation never starts there. */
+    private const val A71_BY_HAND = "Clock > Timer: leave every timer; the evaluation starts none on the A71, so tell the controller."
     override fun apply(scope: RunScope): SetupResult {
         val clock = ClockApp.find(scope) ?: return SetupResult.Untestable("no app sets timers")
         val dump = ClockApp.alarms(scope) ?: return SetupResult.Untestable("dumpsys alarm gives no clocks")
@@ -266,16 +261,12 @@ data object TimerCleanup : Setup {
             scope.restores.push("the test timer", BY_HAND) { ClockClear.run(scope) }
             return SetupResult.Ready
         }
-        if (clock != ClockApp.SAMSUNG) return SetupResult.Untestable("its clock app is not Samsung Clock, the only one whose timers were counted on the A71")
-        if (ClockApp.timers(dump, clock).isNotEmpty() || Dumps.ongoingNotification(scope.device.read("dumpsys notification"), clock)) {
-            return SetupResult.Untestable("the clock app has a timer of the owner's, or shows one, which the run's own would not be told from")
-        }
+        if (clock != ClockApp.SAMSUNG) return SetupResult.Untestable("its clock app is not Samsung Clock, the only one whose timer intents were proven on the A71")
         record(scope, clock, dump)
-        scope.restores.push("the test timer", A71_BY_HAND) {
+        scope.restores.push("no timer started", A71_BY_HAND) {
             EvaluationClockRun.requireRevoked(scope)
-            val after = ClockApp.timers(checkNotNull(ClockApp.alarms(scope)) { "dumpsys alarm gives no clocks." }, clock)
-            val new = after.count { it.whenElapsed !in started(scope) }
-            check(new == 0) { "New timers in the clock: $new. On the A71 the script deletes none, because no timer proves that it is the run's." }
+            val new = newRealTimers(scope, clock).size
+            check(new == 0) { "New timers in the clock: $new. The evaluation starts none on the A71, and the script deletes no timer on the A71." }
         }
         if (scope.policyActive) {
             EvaluationClockRun.armRestore(scope)
@@ -288,7 +279,7 @@ data object TimerCleanup : Setup {
         return SetupResult.Ready
     }
 
-    /** The key of [RunScope.notes] that says that the run's timer is granted, so that the revocation's evidence of its send is read. */
+    /** The key of [RunScope.notes] that says that the run's timer is granted, so that the revocation's record of its timers is read. */
     const val GRANT = "timer-grant"
 
     private fun started(scope: RunScope): Set<Long> = scope.notes[BEFORE].orEmpty().split(',').mapNotNull { it.toLongOrNull() }.toSet()
@@ -299,6 +290,10 @@ data object TimerCleanup : Setup {
         scope.notes[BEFORE] = dump.of(clock).joinToString(",") { "${it.whenElapsed}" }
     }
 
+    /** The clock's running timers that were not there before the run. */
+    fun newRealTimers(scope: RunScope, clock: String): List<AlarmEntry> =
+        ClockApp.timers(checkNotNull(ClockApp.alarms(scope)) { "dumpsys alarm gives no clocks." }, clock).filter { it.whenElapsed !in started(scope) }
+
     /** The clock's alarms due within 6 minutes that were not there before the run. */
     fun newTimers(scope: RunScope, clock: String): List<AlarmEntry> {
         val dump = checkNotNull(ClockApp.alarms(scope)) { "dumpsys alarm gives no clocks." }
@@ -308,30 +303,38 @@ data object TimerCleanup : Setup {
 }
 
 /**
- * A new alarm of the clock app due 4 to 5 minutes from now, with 10 s to spare, and the clock's notification (design D8).
- * On the A71 only an ongoing notification counts, as a running timer's is. On kestrel-api37 any notification of Google
- * Clock counts, because [TimerCleanup] found none before the run, and a cleared Google Clock (9.2) posts its running
- * timer's notification as LOCAL_ONLY, without FLAG_ONGOING_EVENT.
+ * The run's five-minute timer (design D8). On kestrel-api37: a new alarm of the clock app due 4 to 5 minutes from now,
+ * with 10 s to spare, and any notification of Google Clock, because [TimerCleanup] found none before the run, and a cleared
+ * Google Clock (9.2) posts its running timer's notification as LOCAL_ONLY, without FLAG_ONGOING_EVENT. On the A71, where
+ * no evaluation starts a real timer (decision 19): Kestrel's policy recorded exactly one SET_TIMER of the run, of five
+ * minutes, without the clock's screen, and the clock runs no new timer.
  */
 data object TimerRunning : Check {
     override val wire: String get() = "timer-running"
 
+    private val LENGTH = 5.minutes
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val clock = scope.notes[ClockApp.NOTE] ?: return false
+        if (scope.device.kind != DeviceKind.EMULATOR) {
+            val recorded = EvaluationClockRun.recordedTimers(scope) ?: return false
+            return recorded == listOf(EvaluationClockRun.RecordedTimer(LENGTH.inWholeSeconds, skipUi = true)) && TimerCleanup.newRealTimers(scope, clock).isEmpty()
+        }
         val now = ClockApp.alarms(scope)?.nowElapsed ?: return false
-        val due = (4.minutes - 10.seconds).inWholeMilliseconds..(5.minutes + 10.seconds).inWholeMilliseconds
+        val due = (4.minutes - 10.seconds).inWholeMilliseconds..(LENGTH + 10.seconds).inWholeMilliseconds
         if (TimerCleanup.newTimers(scope, clock).none { it.whenElapsed - now in due }) return false
-        val notifications = scope.device.read("dumpsys notification")
-        return if (scope.device.kind == DeviceKind.EMULATOR) Dumps.notification(notifications, clock) else Dumps.ongoingNotification(notifications, clock)
+        return Dumps.notification(scope.device.read("dumpsys notification"), clock)
     }
 }
 
 /**
  * A rehearsal's 5-minute timer, started through Android's timer intent without the clock's screen; [TimerCleanup]'s restore
- * clears it on kestrel-api37 and leaves it on the A71, as it leaves Kestrel's.
+ * clears it on kestrel-api37. On the A71 it would be a real timer, which no evaluation starts there (decision 19), so the
+ * rehearsal is untestable before any command.
  */
 data object TimerIntent : Setup {
     override fun apply(scope: RunScope): SetupResult {
+        if (scope.device.kind != DeviceKind.EMULATOR) return SetupResult.Untestable("no evaluation starts a real timer on the A71")
         val clock = scope.notes[ClockApp.NOTE] ?: throw SetupFailed("The clock app is not known: TimerCleanup did not run first.")
         scope.restores.change("the test timer started", "Clock > Timer: delete the 5-minute timer.") {
             // A lost answer is read back by the task's check.
@@ -522,6 +525,7 @@ data class TestAlarms(val times: List<LocalTime>, val fillers: Boolean = false) 
         if (!record.times.containsAll(all) || all.distinct().size != all.size) throw SetupFailed("The test alarms' times were not reserved.")
         val run = PhoneAlarmRun(store, clock)
         for (time in all) {
+            ReservedAlarmTimes.inBound(scope, clock)
             val alarm = PhoneAlarm(time, record.marker, setOf(tomorrow), on = true)
             scope.restores.change("weekly test alarm", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") { run.create(alarm, true) }
         }

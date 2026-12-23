@@ -182,11 +182,11 @@ class EvaluationClockRunTest {
                 phone.console.lines.filter { it.startsWith("clock-operation=") },
             )
             // Review of plan 9C (A3): the revocation's answer is the run's final evidence, which the record and the console take.
-            phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(null, scope.runId, "g0:done,g1:done", timer = "pending") }
+            phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(null, scope.runId, "g0:done,g1:done", timers = "300:skip:unlabelled") }
             scope.notes[dev.kestrel.eval.task.TimerCleanup.GRANT] = scope.runId
             EvaluationClockRun.requireRevoked(scope)
             assertEquals(listOf("done", "done"), store.read().operations.map { it.modelState })
-            assertEquals(listOf("clock-timer=pending"), phone.console.lines.filter { it.startsWith("clock-timer=") })
+            assertEquals(listOf("clock-timer=300:skip:unlabelled"), phone.console.lines.filter { it.startsWith("clock-timer=") })
         } finally {
             java.nio.file.Files.deleteIfExists(root.resolve("eval/local/recovery/${scope.runId}.json"))
         }
