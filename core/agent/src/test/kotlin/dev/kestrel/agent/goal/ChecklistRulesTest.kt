@@ -24,7 +24,7 @@ class ChecklistRulesTest {
 
     private fun saved(check: ChecklistCheck) = check as ChecklistCheck.Saved
 
-    private fun refusal(check: ChecklistCheck) = (check as ChecklistCheck.Refused).reason
+    private fun refusal(check: ChecklistCheck) = (check as? ChecklistCheck.Refused)?.reason ?: "accepted"
 
     private fun rule(check: ChecklistCheck) = (check as ChecklistCheck.Refused).rule
 
@@ -37,12 +37,11 @@ class ChecklistRulesTest {
 
         assertEquals(CallRule.CHECKLIST_SIZE, rule(check(emptyList())))
         assertEquals(CallRule.CHECKLIST_SIZE, rule(check(List(21) { draft("Step $it", TODO) })))
-        assertEquals(CallRule.CHECKLIST_NAMED_TWICE, rule(check(listOf(draft("Reply", TODO, "c2"), draft("Reply", TODO, "c2")), current)))
+        assertEquals(CallRule.CHECKLIST_NAMED_TWICE, rule(check(listOf(draft("Reply", TODO, "c2"), draft("Other", TODO, "c2")), current)))
         assertEquals(CallRule.CHECKLIST_UNKNOWN_ID, rule(check(listOf(draft("Reply", TODO, "c9")), current)))
-        assertEquals(CallRule.CHECKLIST_LEFT_OUT, rule(check(listOf(draft("Open Viber", DONE, "c1")), current)))
         assertEquals(CallRule.CHECKLIST_DOING, rule(check(listOf(draft("A", DOING), draft("B", DOING)))))
         assertEquals(CallRule.CHECKLIST_NO_IDS, rule(ChecklistRules.check(listOf(draft("Reply to Mila", TODO)), last, emptySet(), step = 2)))
-        assertEquals(CallRule.CHECKLIST_DONE_TEXT, rule(check(listOf(draft("Open Telegram", DONE, "c1"), draft("Reply", TODO, "c2")), current)))
+        assertEquals(CallRule.CHECKLIST_DONE_TEXT, rule(check(listOf(draft("Open Telegram", DONE, "c1")), current)))
         // A refusal of a named step names it too, so that the record shows which step the call named.
         val doneStep = check(listOf(draft("Reply", DONE, "c2", step = 4)), current, setOf(2), step = 6) as ChecklistCheck.Refused
         assertEquals(CallRule.CHECKLIST_DONE_STEP to 4, doneStep.rule to doneStep.step)
@@ -96,7 +95,7 @@ class ChecklistRulesTest {
     fun aCallHoldsOneToTwentyItemsAndAtMostOneDoing() {
         assertEquals("A call holds 1 to 20 items.", refusal(check(emptyList())))
         assertEquals(
-            "A call holds 1 to 20 items; leave out items that are done, skipped or failed.",
+            "A call holds at most 20 edits.",
             refusal(check(List(21) { draft("Step $it", TODO) })),
         )
         assertEquals("At most one item may be doing.", refusal(check(listOf(draft("A", DOING), draft("B", DOING)))))
@@ -116,15 +115,34 @@ class ChecklistRulesTest {
     }
 
     @Test
-    fun anIdMustBeTheChecklistsOnceAndEveryOpenItemMustBeSent() {
+    fun omittedAndIdenticalEditsLeaveOpenItemsAlone() {
         val current = Checklist(listOf(ChecklistItem("c1", "Open Viber", TODO), ChecklistItem("c2", "Reply", DOING), ChecklistItem("c3", "Archive", TODO)))
 
         assertEquals("c9 is not in the checklist; leave id out for a new item.", refusal(check(listOf(draft("Open Viber", TODO, "c9")), current)))
         assertEquals("The call names c1 twice.", refusal(check(listOf(draft("Open Viber", TODO, "c1"), draft("Open it", TODO, "c1")), current)))
-        assertEquals(
-            "The call leaves out c2 and c3, which are still open; send every open item, and mark one that is no longer needed skipped with why.",
-            refusal(check(listOf(draft("Open Viber", TODO, "c1")), current)),
+        assertEquals(current, saved(check(List(2) { draft("Open Viber", TODO, "c1") }, current)).state.checklist)
+    }
+
+    @Test
+    fun conflictsAndUnprovedClaimsCannotDiscardAnIndependentEdit() {
+        val current = Checklist((1..4).map { ChecklistItem("c$it", "Step $it", TODO) })
+        val drafts = listOf(
+            draft("Change", TODO, "c1"), draft("Other", TODO, "c1"), draft("Step 2", DONE, "c2", 4),
+            draft("Step 3", SKIPPED, "c3"), draft("Step 4", DONE, "c4", 3),
         )
+        val result = saved(check(drafts, current, setOf(3), 5))
+        assertEquals(current.items.take(3), result.state.checklist.open)
+        assertEquals(3, result.state.checklist.items.last().step)
+    }
+
+    @Test
+    fun theOpenLimitCountsOmittedItemsAndFreesSpaceBeforeAdding() {
+        val current = Checklist((1..20).map { ChecklistItem("c$it", "Step $it", TODO) })
+        val edits = listOf(draft("First", TODO), draft("Second", TODO), draft("Step 1", DONE, "c1", 3))
+        val result = saved(check(edits, current, setOf(3), 5))
+        assertEquals(20, result.state.checklist.open.size)
+        assertEquals("First", result.state.checklist.items.last().text)
+        assertEquals(22, result.state.nextId)
     }
 
     // A long goal is never capped: closed items may be left out and stay, so at most 20 items are open, never 20 in all.
@@ -153,8 +171,10 @@ class ChecklistRulesTest {
 
     @Test
     fun aSkippedOrFailedItemNeedsWhyAndOnlyItKeepsOne() {
-        assertEquals("c1 is skipped, so it needs why.", refusal(check(listOf(draft("Archive it", SKIPPED)))))
-        assertEquals("c1 is failed, so it needs why.", refusal(check(listOf(draft("Archive it", FAILED)))))
+        assertEquals(
+            listOf("c1 is skipped, so it needs why.", "c1 is failed, so it needs why."),
+            listOf(SKIPPED, FAILED).map { refusal(check(listOf(draft("Archive it", it)))) },
+        )
 
         val items = saved(check(listOf(draft("Archive it", FAILED, why = "No archive button"), draft("Reply", TODO, step = 3, why = "Not needed")))).state.checklist.items
 

@@ -267,7 +267,7 @@ sealed interface AgentCall {
     }
 
     /** The checklist's [items] as they were read, before `ChecklistRules` checks the list (design 7.2 of sub-project 7). */
-    data class UpdateChecklist(val items: List<ChecklistDraft>) : AgentCall {
+    data class UpdateChecklist(val items: List<ChecklistDraft>, val focus: String? = null, val errors: List<ParsedCall.Invalid> = emptyList()) : AgentCall {
         override val tool: String get() = Tools.UPDATE_CHECKLIST
 
         override fun toString(): String = "UpdateChecklist(items=${items.size})"

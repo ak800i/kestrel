@@ -55,6 +55,8 @@ class ToolArgumentsTest {
 
     private fun valid(name: String, json: String): AgentCall = (parse(name, json) as ParsedCall.Valid).call
 
+    private fun checklistError(json: String) = (valid("update_checklist", json) as AgentCall.UpdateChecklist).errors.single()
+
     private fun invalid(name: String, json: String): String = (parse(name, json) as ParsedCall.Invalid).reason
 
     private fun fault(name: String, json: String): CallFault = (parse(name, json) as ParsedCall.Invalid).fault
@@ -76,7 +78,7 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.NOT_OBJECT, "notes"), fault("finish", """{"summary": "Done.", "evidence": [{"target": 1}], "notes": ["Viber"]}"""))
         assertEquals(CallFault(CallRule.BAD_FORMAT, "day"), fault("find_media", """{"day": "last week"}"""))
         assertEquals(CallFault(CallRule.BAD_FORMAT, "number"), fault("add_contact", """{"name": "Ana", "number": "call me"}"""))
-        assertEquals(CallFault(CallRule.BAD_FORMAT, "items.id"), fault("update_checklist", """{"items": [{"id": "x1", "text": "Open", "state": "todo"}]}"""))
+        assertEquals(CallFault(CallRule.BAD_FORMAT, "items.id"), checklistError("""{"items": [{"id": "x1", "text": "Open", "state": "todo"}]}""").fault)
         assertEquals(CallFault(CallRule.NOT_IN_LIST, "days"), fault("set_alarm", """{"hour": 7, "minute": 0, "days": ["someday"]}"""))
         assertEquals(CallFault(CallRule.NO_SUCH_TARGET, "target"), fault("tap", """{"target": 9, "reason": "r", "category": "reading"}"""))
         assertEquals(CallFault(CallRule.NO_SUCH_TARGET, "evidence.target"), fault("finish", """{"summary": "Done.", "evidence": [{"target": 9}]}"""))
@@ -288,15 +290,15 @@ class ToolArgumentsTest {
             AgentCall.UpdateChecklist(listOf(ChecklistDraft("c1", "Open Viber", ItemState.DONE, 3), ChecklistDraft(null, "Reply", ItemState.SKIPPED, why = "No reply needed"))),
             valid("update_checklist", """{"items": [{"id": "c1", "text": "Open Viber", "state": "done", "step": 3}, {"text": "Reply", "state": "skipped", "why": "No reply needed"}]}"""),
         )
-        assertEquals("An item's id must be an id from the last checklist result, such as c3.", invalid("update_checklist", """{"items": [{"id": "x1", "text": "A", "state": "todo"}]}"""))
-        assertEquals("An item's id must be an id from the last checklist result, such as c3.", invalid("update_checklist", """{"items": [{"id": "c07", "text": "A", "state": "todo"}]}"""))
+        assertEquals("An item's id must be an id from the last checklist result, such as c3.", checklistError("""{"items": [{"id": "x1", "text": "A", "state": "todo"}]}""").reason)
+        assertEquals("An item's id must be an id from the last checklist result, such as c3.", checklistError("""{"items": [{"id": "c07", "text": "A", "state": "todo"}]}""").reason)
         // A long goal's ids have no upper limit.
         assertEquals(
             AgentCall.UpdateChecklist(listOf(ChecklistDraft("c1234567", "Reply to Mila", ItemState.DOING))),
             valid("update_checklist", """{"items": [{"id": "c1234567", "text": "Reply to Mila", "state": "doing"}]}"""),
         )
-        assertEquals("The argument state is missing; give one of: todo, doing, done, skipped, failed.", invalid("update_checklist", """{"items": [{"text": "A"}]}"""))
-        assertEquals("The argument text is longer than 120 characters.", invalid("update_checklist", """{"items": [{"text": "${"a".repeat(121)}", "state": "todo"}]}"""))
+        assertEquals("The argument state is missing; give one of: todo, done, skipped, failed.", checklistError("""{"items": [{"text": "A"}]}""").reason)
+        assertEquals("The argument text is longer than 120 characters.", checklistError("""{"items": [{"text": "${"a".repeat(121)}", "state": "todo"}]}""").reason)
     }
 
     // Spec 11.4 (plan 9A, C4): an action on an element without its category stays an invalid call, which names the categories.
@@ -327,11 +329,12 @@ class ToolArgumentsTest {
             "media_control" to "action" to parse("media_control", "{}"),
             "memory" to "action" to parse("memory", "{}"),
             "navigate" to "app" to parse("navigate", """{"to": "home"}"""),
-            "update_checklist" to "items.state" to parse("update_checklist", """{"items": [{"text": "A"}]}"""),
+            "update_checklist" to "items.state" to checklistError("""{"items": [{"text": "A"}]}"""),
             "repeat" to "effect" to parse("repeat", """{"list": 1, "reason": "r", "category": "deleting"}"""),
             "repeat" to "category" to parse("repeat", """{"list": 1, "effect": "remove", "reason": "r"}"""),
         ) + RIDING.map { (tool, arguments) ->
-            tool to "checklist.state" to parse(tool, """{$arguments, "checklist": [{"text": "A"}]}""", if (tool == "set_slider") sliders else table)
+            val parsed = parse(tool, """{$arguments, "checklist": [{"text": "A"}]}""", if (tool == "set_slider") sliders else table)
+            tool to "checklist.state" to (parsed as ParsedCall.Valid).ride!!.errors.single()
         }
         val required = Tools.ALL.flatMap { tool -> requiredLists(tool.parameters).map { (path, values) -> (tool.name to path) to values } }.toMap()
         assertEquals(required.keys, withoutIt.keys)
@@ -413,6 +416,24 @@ class ToolArgumentsTest {
             "set_slider" to """"target": 2, "percent": 30, "reason": "r", "category": "ordinary_settings"""",
             "finish" to """"summary": "Done.", "evidence": [{"target": 1}]""",
             "repeat" to """"list": 1, "effect": "remove", "reason": "r", "category": "deleting"""",
+            "find_contact" to """"name": "Ana"""",
+            "find_media" to """"day": "2026-12-22"""",
+            "share_media" to """"items": ["m1"], "app": "Chat"""",
+            "list_events" to """"from": "2026-12-22", "to": "2026-12-23"""",
+            "create_event" to """"title": "Lunch", "start": "2026-12-22T13:00", "end": "2026-12-22T14:00"""",
+            "set_alarm" to """"hour": 7, "minute": 10""",
+            "set_timer" to """"seconds": 30""",
+            "list_notifications" to """"limit": 1""",
+            "list_sms" to """"limit": 1""",
+            "compose_sms" to """"number": "1234", "text": "Hi"""",
+            "list_calls" to """"limit": 1""",
+            "get_location" to """"unused": 1""",
+            "media_control" to """"action": "play"""",
+            "navigate" to """"app": "waze", "to": "home"""",
+            "add_contact" to """"name": "Ana", "number": "1234"""",
+            "delete_contact" to """"contact": 1""",
+            "search_conversations" to """"query": "Ana"""",
+            "list_alarms" to """"unused": 1""",
         )
     }
 }

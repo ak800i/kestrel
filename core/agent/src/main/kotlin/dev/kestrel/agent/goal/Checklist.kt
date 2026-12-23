@@ -17,7 +17,7 @@ data class Checklist(val items: List<ChecklistItem>) {
     val done: Int get() = items.count { it.state == ItemState.DONE }
 
     /** The items that are still to do or being done, which `finish` may not leave behind. */
-    val open: List<ChecklistItem> get() = items.filter { it.state == ItemState.TODO || it.state == ItemState.DOING }
+    val open: List<ChecklistItem> get() = items.filter { it.state.open }
 
     override fun toString(): String = "Checklist(items=${items.size}, done=$done)"
 }
@@ -28,7 +28,7 @@ data class Checklist(val items: List<ChecklistItem>) {
  * also when a stored checklist is read, so that no run starts with one. toString prints the id and lengths only.
  */
 @Serializable
-data class ChecklistItem(val id: String, val text: String, val state: ItemState, val step: Int? = null, val why: String? = null) {
+data class ChecklistItem(val id: String, val text: String, val state: ItemState, val step: Int? = null, val why: String? = null, val answer: Boolean = false) {
     init {
         require(isId(id)) { "A checklist item's id is c and a positive number" }
     }
@@ -58,4 +58,13 @@ data class ChecklistItem(val id: String, val text: String, val state: ItemState,
 
 /** An item's state; [wire] is its name in `update_checklist`. */
 @Serializable
-enum class ItemState(val wire: String) { TODO("todo"), DOING("doing"), DONE("done"), SKIPPED("skipped"), FAILED("failed") }
+enum class ItemState(val wire: String) {
+    TODO("todo"),
+    DOING("doing"),
+    DONE("done"),
+    SKIPPED("skipped"),
+    FAILED("failed"),
+    ;
+
+    val open: Boolean get() = this == TODO || this == DOING
+}

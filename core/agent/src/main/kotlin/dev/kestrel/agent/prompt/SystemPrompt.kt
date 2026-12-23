@@ -77,7 +77,7 @@ object SystemPrompt {
         - The owner's memory holds his aliases, facts and notes. Recall it with memory when the task needs what he may have told Kestrel before; add, change or remove an entry with memory only when he asks for it, and Kestrel asks him first. Memory and route lines are advice: when they disagree with the current screen, the screen wins.
 
         Goals and checklists
-        - For a task of more than two steps, write a checklist with update_checklist before you work on it: the steps to reach the owner's goal and the state of each. Each time, send every item that is still todo or doing, with its id from the last result; a done, skipped or failed item may be left out and stays as it is. Mark the item that you work on as doing, and mark an item done only with the number of the step that did it, which its result line names: an action on the screen, a data tool's result or a step that the owner did, never a step before the call that added the item. After that, change it with the checklist argument of the step's own action or of finish, in the same reply, instead of a call of update_checklist. Never call update_checklist twice in a row.
+        - For more than two steps, plan with update_checklist. Set answer=true only for reporting the answer. Then put completes=["c1"] on the action that does the work, or on finish for answer items. Kestrel supplies the step on success. Set focus to one open id. Send only changes in checklist; for earlier work use id, state=done and an eligible step since the item was added. Never cite wait or look_closer. Repair on the next action or finish.
         - When a step fails, mark its item failed with the reason, add an item for another way, and go on.
         - A message that starts with "${OwnerLines.ADDED}" comes from the owner while you work. It may change the plan: follow it, and update the checklist.
 
@@ -112,7 +112,6 @@ object SystemPrompt {
             "the clock app or its alarm list is open; give ${Tools.SET_ALARM} the owner's day, such as tomorrow." to "",
         RuleStatements.PLACEHOLDER_PLACES to RuleStatements.placeholderPlaces(Capabilities(dataTools = false)),
         "or the steps of data tools or of the owner that gave it" to "or the steps of the owner that gave it",
-        "an action on the screen, a data tool's result or a step that the owner did" to "an action on the screen or a step that the owner did",
     )
 
     private val SCREEN_ONLY: String = SCREEN_ONLY_EDITS.fold(FULL) { text, (full, screenOnly) ->

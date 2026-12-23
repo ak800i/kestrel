@@ -286,7 +286,7 @@ private fun randomRunId(): String = ByteArray(16).also(SecureRandom()::nextBytes
 internal fun Done.status(): CallStatus = when {
     invalid -> CallStatus.INVALID
     !executed -> CallStatus.NOT_RUN
-    outcome is Outcome.Refused || outcome is Outcome.CheckFailed -> CallStatus.REFUSED
+    repair != null || outcome is Outcome.Refused || outcome is Outcome.CheckFailed -> CallStatus.REFUSED
     outcome is Outcome.Failed || outcome == Outcome.PermissionRefused -> CallStatus.FAILED
     else -> CallStatus.DONE
 }

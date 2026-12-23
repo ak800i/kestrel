@@ -80,11 +80,7 @@ object Tools {
     /** The argument of a checklist's update that rides along with another call of the same reply. */
     const val RIDE = "checklist"
 
-    /**
-     * The tools whose call may carry the checklist's update in [RIDE] (spec 11.4; plan 9B's fix round 1): the actions and
-     * `finish`, so that keeping the checklist costs no reply of its own.
-     */
-    val RIDES: Set<String> = ACTING + FINISH
+    internal val CHECKLIST_FIELDS = setOf(RIDE, "completes", "focus")
 
     internal const val REASON_LIMIT = 120
     internal const val QUESTION_LIMIT = 200
@@ -139,20 +135,33 @@ object Tools {
     )
     private val direction = "direction" to string("Which way to move the content's view: up, down, left or right.", DIRECTIONS)
 
-    // update_checklist's item, as [RIDE] carries it: its fields without their descriptions, which update_checklist's own give.
+    internal val itemStates = ItemState.entries.filterNot { it == ItemState.DOING }.associateBy { it.wire }
+    private val states = itemStates.keys.toList()
+    private val focus = "focus" to string("The one open id to work on now; replaces the previous focus.")
     private val ridingItem = objectOf(
         listOf(
             "id" to JsonObject(mapOf("type" to JsonPrimitive("string"))),
             "text" to JsonObject(mapOf("type" to JsonPrimitive("string"))),
-            "state" to JsonObject(mapOf("type" to JsonPrimitive("string"), "enum" to JsonArray(ItemState.entries.map { JsonPrimitive(it.wire) }))),
+            "state" to JsonObject(mapOf("type" to JsonPrimitive("string"), "enum" to JsonArray(states.map(::JsonPrimitive)))),
+            "answer" to JsonObject(mapOf("type" to JsonPrimitive("boolean"))),
             "step" to JsonObject(mapOf("type" to JsonPrimitive("integer"))),
             "why" to JsonObject(mapOf("type" to JsonPrimitive("string"))),
         ),
-        listOf("text", "state"),
+        listOf("state"),
     )
 
-    private fun tool(name: String, description: String, properties: List<Pair<String, JsonObject>>, required: List<String>) =
-        ToolSpec(name, description, objectOf(if (name in RIDES) properties + (RIDE to array(RuleStatements.RIDE, ridingItem)) else properties, required))
+    private fun tool(name: String, description: String, properties: List<Pair<String, JsonObject>>, required: List<String>): ToolSpec {
+        val fields = if (name !in RIDES) {
+            properties
+        } else {
+            properties + listOf(
+                RIDE to array(RuleStatements.RIDE, ridingItem),
+                focus,
+                "completes" to array(if (name == FINISH) RuleStatements.ANSWER else "Ids this call completes on success. Kestrel supplies the step.", string("Item id.")),
+            )
+        }
+        return ToolSpec(name, description, objectOf(fields, required))
+    }
 
     /**
      * The data tools and the intent tools, which a round without data tools neither describes nor accepts (plan 9B,
@@ -163,6 +172,8 @@ object Tools {
         LIST_CALLS, GET_LOCATION, MEDIA_CONTROL, NAVIGATE, ADD_CONTACT, DELETE_CONTACT, SEARCH_CONVERSATIONS, OPEN_URL, OPEN_DEEP_LINK, OPEN_SETTINGS,
         LIST_ALARMS,
     )
+
+    val RIDES: Set<String> = ACTING + DATA_AND_INTENT + FINISH
 
     // Every tool in its order, each description rendered from [capabilities], without the tools that they do not offer.
     private fun specs(capabilities: Capabilities): List<ToolSpec> = listOf(
@@ -424,20 +435,21 @@ object Tools {
         // Design 7.2 of sub-project 7: ChecklistRules checks the list, Kestrel gives the ids.
         tool(
             UPDATE_CHECKLIST,
-            "Write the goal's checklist before you work on it: the steps to reach the owner's goal and the state of each. ${RuleStatements.LEFT_OUT} " +
-                "${RuleStatements.DONE_BY_STEP} ${RuleStatements.ONE_DOING} ${RuleStatements.NOT_TWICE}",
+            "Plan the goal. Send only changes. ${RuleStatements.DONE_BY_STEP} ${RuleStatements.ONE_DOING}",
             listOf(
+                focus,
                 "items" to array(
                     "${RuleStatements.ITEMS} New steps go at the end, in the order given.",
                     objectOf(
                         listOf(
                             "id" to string(RuleStatements.ITEM_ID),
-                            "text" to string("One step, in a few words; at most ${ChecklistRules.TEXT_LIMIT} characters. ${RuleStatements.DONE_TEXT}"),
-                            "state" to string("The step's state: todo, doing, done, skipped or failed.", ItemState.entries.map { it.wire }),
+                            "text" to string("Required for a new item; at most ${ChecklistRules.TEXT_LIMIT} characters. ${RuleStatements.DONE_TEXT}"),
+                            "state" to string("Use todo for new work.", states),
+                            "answer" to boolean("Set only on creation for an item that just reports the answer."),
                             "step" to integer("For done: the number of the step that did it, which its result line names: Result (step 4) is step 4. ${RuleStatements.DONE_STEPS}"),
                             "why" to string(RuleStatements.WHY),
                         ),
-                        listOf("text", "state"),
+                        listOf("state"),
                     ),
                 ),
             ),

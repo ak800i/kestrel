@@ -413,6 +413,92 @@ class AgentGoalTest {
     private fun checklist(vararg items: Map<String, Any?>) = call("update_checklist", null, null, null, "items" to items.toList())
 
     @Test
+    fun anInvalidEditDoesNotStopAScrollOrDiscardItsOtherEdits() = runTest {
+        val scroll = call(
+            "scroll", null, null, null, "direction" to "down", "reason" to "read", "category" to "reading",
+            "checklist" to listOf(mapOf("text" to "Bad"), item("Read", "todo"), mapOf("text" to "[OTP_99]", "state" to "todo")),
+        )
+        val harness = Harness(Screens.chats(), listOf(scroll, fail()))
+        val report = harness.run("Read the list")
+        assertEquals(1, harness.screen.actions.filterIsInstance<ScreenAction.Scroll>().size)
+        assertEquals("Read", report.checklist?.items?.single()?.text)
+        assertTrue(harness.requestText(1).contains("state is missing"))
+    }
+
+    @Test
+    fun partialEditsMoveFocusAndOnlySuccessfulResultsCompleteItems() = runTest {
+        val plan = checklist(item("Read", "todo"), item("Count", "todo"), item("Report", "todo"))
+        val read = call("list_sms", null, null, null, "completes" to listOf("c1"), "focus" to "c2")
+        val repair = call(
+            "update_checklist", null, null, null, "focus" to "c3",
+            "items" to listOf(mapOf("id" to "c2", "state" to "done", "step" to 8), mapOf("id" to "c1", "state" to "done")),
+        )
+        val harness = Harness(Screens.chats(), listOf(plan, read, repair, fail()))
+        harness.data.answer(Tools.LIST_SMS, sms("Hi"))
+        val report = harness.run("Count")
+        assertEquals(2, report.checklist?.items?.first()?.step)
+        assertEquals(listOf(ItemState.TODO, ItemState.DOING), report.checklist?.open?.map { it.state })
+        assertEquals(ItemState.DOING, harness.goal.checklists[1].items[1].state)
+        assertTrue(harness.requestText(3).contains("Eligible steps: 2"))
+        assertTrue(harness.requestText(3).contains("Open: c2, c3"))
+        assertTrue(harness.requestText(3).contains("Step 8 cannot mark c2 done"))
+    }
+
+    @Test
+    fun aFailedActionDoesNotSupplyAStepAndAnEditCannotTurnItIntoAnAnswer() = runTest {
+        val plan = checklist(item("Open", "todo"))
+        val tap = call("tap", "Ana Petrović", null, null, "reason" to "open", "category" to "reading", "completes" to listOf("c1"))
+        val edit = checklist(item("Open", "todo", "id" to "c1", "answer" to true))
+        val harness = Harness(Screens.chats(), listOf(plan, tap, edit, fail()))
+        harness.screen.outcome = { ActionOutcome(done = false, method = "fake") }
+        val report = harness.run("Open")
+        assertEquals("c1", report.checklist?.open?.single()?.id)
+        assertTrue(harness.requestText(2).contains("Step 2 cannot mark c1 done"))
+        assertTrue(harness.requestText(3).contains("cannot change whether it is an answer"))
+    }
+
+    @Test
+    fun theAuditMayRejectAnAnswerAndLeaveItsItemOpen() = runTest {
+        val plan = checklist(item("Report", "todo", "answer" to true))
+        val finish = call(
+            "finish", null, null, null, "summary" to "Done.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Ana Petrović"))),
+            "completes" to listOf("c1"),
+        )
+        val rejected = kotlinx.serialization.json.Json.parseToJsonElement("""{"audit":"rejected","reason":"Missing count.","missing":["count"]}""") as kotlinx.serialization.json.JsonObject
+        val harness = Harness(Screens.chats(), listOf(plan, finish, rejected, fail()))
+        val report = harness.run("Count")
+        assertEquals(1, harness.model.audits.size)
+        assertEquals(EndReason.FAILED_BY_MODEL, report.end)
+        assertEquals("c1", report.checklist?.open?.single()?.id)
+        assertEquals(1, harness.goal.checklists.size)
+    }
+
+    @Test
+    fun aFinishCannotSupplyItsOwnEvidenceForAnAction() = runTest {
+        val finish = call(
+            "finish", null, null, null, "summary" to "Done.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Ana Petrović"))),
+            "completes" to listOf("c1"),
+        )
+        val harness = Harness(Screens.chats(), listOf(checklist(item("Open chat", "todo")), finish, finish, fail()))
+        val report = harness.run("Open the chat")
+        assertEquals(EndReason.FAILED_BY_MODEL, report.end)
+        assertEquals("c1", report.checklist?.open?.single()?.id)
+        assertEquals(List(4) { ModelRole.LIGHTWEIGHT }, harness.model.roles)
+        assertTrue(harness.model.audits.isEmpty())
+        assertTrue(harness.requestText(2).contains("finish can complete only answer items"))
+    }
+
+    @Test
+    fun repeatedNoOpEditsDoNotWriteOrEvadeTheStuckLimit() = runTest {
+        val edit = checklist(item("Read", "todo", "id" to "c1"))
+        val harness = Harness(Screens.chats(), listOf(checklist(item("Read", "todo")), edit, edit, edit, fail()))
+        harness.run("Read")
+        assertEquals(List(4) { ModelRole.LIGHTWEIGHT } + ModelRole.VERSATILE, harness.model.roles)
+        assertEquals(1, harness.goal.checklists.size)
+        assertTrue(harness.requestText(3).contains("unchanged"))
+    }
+
+    @Test
     fun aChecklistThatKeepsTheRulesIsSavedReportedAndNamedInItsResult() = runTest {
         val harness = Harness(
             Screens.chats(),
@@ -507,11 +593,11 @@ class AgentGoalTest {
     fun finishsRideClosesAnItemByTheFinishItselfOnlyWhenTheFinishIsAccepted() = runTest {
         val open = call(
             "tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading",
-            "checklist" to listOf(item("Open Ana's chat", "doing"), item("Tell the owner what she wrote", "todo")),
+            "checklist" to listOf(item("Open Ana's chat", "todo"), item("Tell the owner what she wrote", "todo", "answer" to true)),
         )
         fun finish(evidence: Map<String, Any?>) = call(
             "finish", null, null, null, "summary" to "Ana wrote Hi.", "evidence" to listOf(evidence),
-            "checklist" to listOf(item("Open Ana's chat", "done", "id" to "c1", "step" to 1), item("Tell the owner what she wrote", "done", "id" to "c2", "step" to 2)),
+            "checklist" to listOf(mapOf("id" to "c1", "state" to "done", "step" to 1)), "completes" to listOf("c2"),
         )
         val accepted = Harness(Screens.chats(), listOf(open, finish(mapOf("target" to mapOf("label" to "Hi")))))
         accepted.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
@@ -519,7 +605,7 @@ class AgentGoalTest {
         val report = accepted.run("Read Ana's newest message")
 
         assertEquals(EndReason.FINISHED, report.end)
-        val closed = Checklist(listOf(ChecklistItem("c1", "Open Ana's chat", ItemState.DONE, step = 1), ChecklistItem("c2", "Tell the owner what she wrote", ItemState.DONE, step = 2)))
+        val closed = Checklist(listOf(ChecklistItem("c1", "Open Ana's chat", ItemState.DONE, step = 1), ChecklistItem("c2", "Tell the owner what she wrote", ItemState.DONE, step = 2, answer = true)))
         assertEquals(closed, report.checklist)
 
         // Step 1 acted on the screen, which is no evidence, so the completion check refuses this finish.
@@ -587,32 +673,41 @@ class AgentGoalTest {
 
     // A step that only talked did nothing that an item could be done by (design 7.2 of sub-project 7).
     @Test
-    fun aChecklistThatBreaksARuleOrComesRightAfterAnotherIsAnInvalidCall() = runTest {
+    fun checklistRepairsDoNotCountAsInvalidActions() = runTest {
         val harness = Harness(
             Screens.chats(),
             listOf(
-                call("say", null, null, null, "text" to "Opening it."),
+                call("ask_user", null, null, null, "question" to "Which chat?"),
                 checklist(item("Open the chat", "done", "step" to 1)),
-                checklist(item("Open the chat", "todo")),
-                checklist(item("Open the chat", "doing", "id" to "c1")),
+                checklist(item("Open the chat", "failed")),
                 fail(),
             ),
         )
 
+        harness.owner.answers += Answer.Text("Ana")
         harness.run("Open Ana's chat")
 
-        assertEquals(List(4) { ModelRole.LIGHTWEIGHT } + ModelRole.VERSATILE, harness.model.roles)
+        assertEquals(List(4) { ModelRole.LIGHTWEIGHT }, harness.model.roles)
         assertTrue(
             harness.requestText(2).contains(
                 "Result (step 2): update_checklist failed: Step 1 cannot mark c1 done: name a step that acted on the screen without failing, a data step with a result or a step that the owner did.",
             ),
         )
-        assertTrue(
-            harness.requestText(4).contains(
-                "Result (step 4): update_checklist failed: it came right after the last update; act on the screen or with another tool before you update the checklist again.",
-            ),
-        )
-        assertEquals(1, harness.goal.checklists.size)
+        assertTrue(harness.requestText(3).contains("c1 is failed, so it needs why."))
+        assertTrue(harness.goal.checklists.isEmpty())
+    }
+
+    @Test
+    fun neitherWaitingNorLookingCloserSupportsCompletion() = runTest {
+        val plan = checklist(item("Read", "todo"), item("Count", "todo"))
+        val wait = call("wait", null, null, null, "seconds" to 1, "reason" to "wait")
+        val look = call("look_closer", null, null, null, "reason" to "check")
+        val edit = checklist(item("Read", "done", "id" to "c1", "step" to 2), item("Count", "done", "id" to "c2", "step" to 3))
+        val harness = Harness(Screens.chats(), listOf(plan, wait, look, edit, fail()))
+        val report = harness.run("Count")
+        assertEquals(2, report.checklist?.open?.size)
+        assertTrue(harness.requestText(4).contains("Step 2 cannot mark c1 done"))
+        assertTrue(harness.requestText(4).contains("Step 3 cannot mark c2 done"))
     }
 
     @Test

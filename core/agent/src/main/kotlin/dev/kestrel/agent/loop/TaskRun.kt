@@ -125,8 +125,8 @@ internal class Ended(
  * whether it made progress when the step decides that itself ([progress]); the rule that its call broke when the run
  * refused the call after all ([fault], which makes it an invalid tool call); whether it ran at all ([executed] is
  * false when a pause withdrew it); whether a data tool that worked changed nothing ([unchanged]), so that the ledger names
- * nothing; whether the step counts for progress at all ([counted]: `update_checklist` neither makes progress nor counts
- * as a step without progress, design 7.2 of sub-project 7); the gate that [held] the call before its kind's first
+ * nothing; whether the step counts for progress ([counted]); a checklist [repair] counts against progress, not as an
+ * invalid action (spec 11.7); the gate that [held] the call before its kind's first
  * run (spec 22.5.3; plan 8C), when the call did not run for that; and whether its result is pages of a list that it read
  * without changing anything ([read], plan 9B's fix round 4), which is evidence as a data tool's result is.
  */
@@ -147,16 +147,18 @@ internal class Done(
     val ocrCopies: List<OcrLine> = emptyList(),
     val progress: Boolean? = null,
     val fault: CallFault? = null,
+    val repair: CallFault? = null,
     val executed: Boolean = true,
     val unchanged: Boolean = false,
     val counted: Boolean = true,
     val held: Held? = null,
     val read: Boolean = false,
+    val acted: Boolean = tool in Tools.ACTING && tool != Tools.REPEAT,
     /** What Kestrel read of the formatting of a list on [after], which the observation of [after] shows (spec 11.3). */
     val formatting: ListFormatting? = null,
 ) {
     /** Whether the step failed: its action failed, was refused or failed its check, or its call was not valid. */
-    val failed: Boolean get() = outcome is Outcome.Failed || outcome is Outcome.Refused || outcome is Outcome.CheckFailed || invalid
+    val failed: Boolean get() = outcome is Outcome.Failed || outcome is Outcome.Refused || outcome is Outcome.CheckFailed || invalid || repair != null
 
     /** Whether its call was not valid after all, which counts as an invalid tool call. */
     val invalid: Boolean get() = fault != null
@@ -572,10 +574,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             trace.secretTyped()
         }
         val gated = TaskScope.ofTool(reply.name)?.let(::held)
-        // A finish's ride is checked before the finish's own checks, with the finish's own step, and kept only when the
-        // finish is accepted; any other ride is checked after its call ran (plan 9B's fix round 4).
         val finishing = gated == null && call is AgentCall.Finish
-        val riding = if (finishing) reply.ride?.let { checklists.checkRide(it, doneSteps() + replies) } else null
+        val riding = if (finishing) reply.ride?.let { checklists.checkRide(it, doneSteps(), finishing = true) } else null
         val done = gated?.let { Done(reply.name, held = it, executed = false) } ?: execute(call, riding)
         done.held?.let { held ->
             path.ended()
@@ -585,10 +585,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val failed = done.failed
         if (done.outcome is Outcome.DataOk || done.read) resultSteps += replies
         if (done.result == OWNER_DID_IT_RESULT) ownerSteps += replies
-        if (done.executed && !failed && done.tool in Tools.ACTING && !done.read) actedSteps += replies
-        val rode = if (finishing) riding?.let(checklists::notKept) else reply.ride?.let { checklists.ride(it, doneSteps()) }
+        if (done.executed && !failed && done.acted && !done.read) actedSteps += replies
+        val rode = if (finishing) riding?.let(checklists::notKept) else reply.ride?.let { checklists.keep(checklists.checkRide(it, doneSteps())) }
         path.acted(done.outcome)
-        done.fault?.let(path::broke)
+        (done.fault ?: done.repair)?.let(path::broke)
         path.ended()
         val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
         // Plan 9B, Task 10: a screen that the tree cannot show gets the vision parse's lines, unless look_closer read it.
@@ -604,6 +604,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (next != null) done.data?.let { line += "\n" + it.text }
         done.extra?.let { line += "\n" + it.text }
         rode?.let { line += "\n" + it }
+        if (rode != null || done.repair != null || call is AgentCall.UpdateChecklist || !checklists.checklist?.open.isNullOrEmpty()) {
+            line += "\n" + checklists.references(doneSteps())
+        }
         if (frontCheck.takeAppStopped()) line += "\n" + APP_STOPPED
         // Spec 22.5.3: an app first in front after this step, or a contact that this data step first names, gets its
         // guidance below the result line, where it never shrinks.
@@ -638,7 +641,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // Spec 22.8.2 (plan 8H, "Changes to the design" 8): the app in whose window a step acted on the screen; opening an
         // app acts in none, nor does a data step.
         if (done.executed && !failed && done.tool in Tools.ON_SCREEN) (target?.packageName ?: front)?.let(memory::actedIn)
-        checklists.stepped(done.tool)
         // A step that counts neither way still showed the run its screen, which is no news later (spec 11.7).
         if (done.invalid || !done.counted) next?.let { progress.saw(it.fingerprint) }
         if (done.invalid) {
@@ -646,7 +648,6 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             return
         }
         if (done.executed) record(reply, target, screen, failed)
-        // update_checklist neither makes progress nor counts as a step without progress (design 7.2 of sub-project 7).
         if (!done.counted) return
         progress.record(done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true)
         ledger(done, outcome)
@@ -1192,11 +1193,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // --- Finishing ---
 
     private suspend fun finish(call: AgentCall.Finish, ride: ChecklistSteps.RideCheck?): Done {
-        // An open item of the checklist refuses the finish before anything else, so that a pause cannot end the run as
-        // unverified while an item is open (design 7.2 of sub-project 7); the finish's own ride may close items, the
-        // finish's own step among them, and is kept only when the finish is accepted (plan 9B's fix round 4).
-        val closing = (ride as? ChecklistSteps.RideCheck.Accepted)?.saved?.state?.checklist
-        checklists.finishRefusal(closing)?.let { return finishFailed(call, it, CallFault(CallRule.FINISH_OPEN_ITEMS), after = null) }
+        checklists.finishRefusal(ride)?.let {
+            val line = "finish failed: $it."
+            return Done(call.tool, result = line, summary = "Step $replies: $line", last = line, repair = CallFault(CallRule.FINISH_OPEN_ITEMS))
+        }
         // A lock or a call while the model answered: the check cannot run on the screen that the model saw (D21).
         if (gate()) throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary), claim = Claim.COMPLETE)
         // Kestrel's own screen in front is waited for as before every observation; when it stays, the task ends as
@@ -1217,7 +1217,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         // Plan 9B, Task 11: the host's check passed; the audit judges whether the evidence shows what the owner asked for.
         audits.check(call, spoken(call.summary))?.let { return it }
-        (ride as? ChecklistSteps.RideCheck.Accepted)?.let { checklists.keep(it) }
+        ride?.let { checklists.keep(it) }
         // Spec 22.5.7 and 22.8.1: the verified task's memory entries of the owner's own words and its routes go to the
         // context's learning, which returns the suggestions that they made, memory entries first (plan 8H, "Changes to the
         // design" 16); a command that typed a vault value, in this round or an earlier one of its goal, learns nothing

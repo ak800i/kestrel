@@ -136,17 +136,20 @@ class RepeatTest {
     fun aReadsStepIsEvidenceForFinishAndTheAuditReadsItsPages() = runTest {
         val harness = harness(
             listOf("First", "Second"),
+            call("update_checklist", null, null, null, "items" to listOf(mapOf("text" to "Read", "state" to "todo"))),
             call(
                 "repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read",
-                "reason" to "count the notes", "category" to "reading",
+                "reason" to "count the notes", "category" to "reading", "completes" to listOf("c1"),
             ),
-            call("finish", null, null, null, "summary" to "4", "evidence" to listOf(mapOf("step" to 3))),
+            call("finish", null, null, null, "summary" to "4", "evidence" to listOf(mapOf("step" to 4))),
+            call("fail", null, null, null, "reason" to "Stopped"),
         )
         val pages = ArrayDeque(listOf(listOf("Second", "Middle"), listOf("Middle", "Last")))
         harness.screen.on({ action, _ -> action is ScreenAction.Scroll && pages.isNotEmpty() }) { notes(pages.removeFirst()) }
 
         val report = harness.run("How many notes do I have?")
 
+        assertEquals(4, report.checklist?.items?.single()?.step)
         assertEquals(harness.model.requests.drop(2).joinToString { it.messages.last().toString() }, EndReason.FINISHED, report.end)
         val text = harness.model.audits.single().messages.filterIsInstance<dev.kestrel.providers.chat.ChatMessage.User>()
             .flatMap { it.parts }.filterIsInstance<dev.kestrel.providers.chat.Part.Text>().joinToString { it.text }
@@ -221,6 +224,21 @@ class RepeatTest {
 
     // Behaviour 4: each delete of the loop passes the safety check, and Standard mode asks once, with a question that says
     // that it repeats; the yes covers the loop's other deletes. Each action is a step of the task.
+    @Test
+    fun aLoopThatCannotActCannotProveCompletion() = runTest {
+        val harness = harness(
+            listOf("old"),
+            call("update_checklist", null, null, null, "items" to listOf(mapOf("text" to "Remove", "state" to "todo"))),
+            call(
+                "repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "remove", "control" to "Absent",
+                "reason" to "remove", "category" to "deleting", "completes" to listOf("c1"),
+            ),
+            call("fail", null, null, null, "reason" to "Stopped"),
+        )
+        assertEquals(1, harness.run("Remove").checklist?.open?.size)
+        assertTrue(harness.requestText(2).contains("cannot mark c1 done"))
+    }
+
     @Test
     fun aLoopsDeletesAreConfirmedOnceInStandardModeAndEachIsAStep() = runTest {
         val harness = harness(

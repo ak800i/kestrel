@@ -90,17 +90,14 @@ object RuleStatements {
         "such as the name he chose when you asked which contact he meant."
 
     // update_checklist.
-    internal const val LEFT_OUT = "Send every step that is still todo or doing each time; a step that is done, skipped or failed may be left out and stays as it is."
     internal const val DONE_BY_STEP = "Mark a step done only with the number of the step that did it, which cannot come before the call that added the step."
     internal const val ONE_DOING = "At most one step is doing at a time."
-    internal const val NOT_TWICE = "Never call ${Tools.UPDATE_CHECKLIST} twice in a row: act on the screen or use another tool in between."
-    internal const val ITEMS = "The steps: 1 to ${ChecklistRules.MAX_ITEMS} in a call, each at most once."
+    internal const val ITEMS = "At most ${ChecklistRules.MAX_ITEMS} edits per call and ${ChecklistRules.MAX_ITEMS} open items. Conflicting edits to one id are rejected."
     internal const val ITEM_ID = "The item's id from the last checklist result, such as c3; leave it out for a new item."
     internal const val DONE_TEXT = "A done step's text cannot change."
-    internal const val DONE_STEPS = "It is a step that acted on the screen without failing, a data step with a result or a step that the owner did."
-    internal const val RIDE = "Optional: the checklist's update that this step makes, as the items of ${Tools.UPDATE_CHECKLIST} and by its rules, so " +
-        "that it costs no reply of its own. Kestrel checks it after this call ran, so a done step may name this call's own step when it acted " +
-        "without failing; with finish, it may name finish's own step and is saved only when the finish is accepted. The result says whether it was saved."
+    internal const val DONE_STEPS = "A successful screen action, a data or list result or a step the owner did; never wait or look_closer."
+    internal const val RIDE = "Other changes as in ${Tools.UPDATE_CHECKLIST}. Omitted items stay. Use completes for this call."
+    internal const val ANSWER = "Only ids marked answer at creation. Saved only if finish passes independent verification."
     internal const val WHY = "Required for skipped or failed: why; at most ${ChecklistRules.TEXT_LIMIT} characters."
 
     private fun stated(tool: String?, argument: String?, sentence: String) = Statement.Stated(tool, argument, sentence)
@@ -141,7 +138,7 @@ object RuleStatements {
         CallRule.CHECKLIST_SIZE to stated(Tools.UPDATE_CHECKLIST, "items", ITEMS),
         CallRule.CHECKLIST_NAMED_TWICE to stated(Tools.UPDATE_CHECKLIST, "items", ITEMS),
         CallRule.CHECKLIST_UNKNOWN_ID to stated(Tools.UPDATE_CHECKLIST, "items.id", ITEM_ID),
-        CallRule.CHECKLIST_LEFT_OUT to stated(Tools.UPDATE_CHECKLIST, null, LEFT_OUT),
+        CallRule.CHECKLIST_OPEN_LIMIT to stated(Tools.UPDATE_CHECKLIST, "items", ITEMS),
         CallRule.CHECKLIST_DOING to stated(Tools.UPDATE_CHECKLIST, null, ONE_DOING),
         // The range of Kestrel's own ids, an Int (ChecklistItem.MAX_NUMBER), which no run can reach: a limit of a type.
         CallRule.CHECKLIST_NO_IDS to Statement.FormOrType,
@@ -150,7 +147,7 @@ object RuleStatements {
         CallRule.CHECKLIST_DONE_EARLY to stated(Tools.UPDATE_CHECKLIST, null, DONE_BY_STEP),
         CallRule.CHECKLIST_DONE_NO_STEP to stated(Tools.UPDATE_CHECKLIST, null, DONE_BY_STEP),
         CallRule.CHECKLIST_NO_WHY to stated(Tools.UPDATE_CHECKLIST, "items.why", WHY),
-        CallRule.CHECKLIST_RIGHT_AFTER to stated(Tools.UPDATE_CHECKLIST, null, NOT_TWICE),
+        CallRule.CHECKLIST_ANSWER to stated(Tools.FINISH, "completes", ANSWER),
         CallRule.FINISH_OPEN_ITEMS to stated(Tools.FINISH, null, OPEN_ITEMS),
         CallRule.FINISH_NO_EVIDENCE to stated(Tools.FINISH, null, EVIDENCE_CHECKED),
         CallRule.FINISH_STEP to stated(Tools.FINISH, "evidence.step", EVIDENCE_STEP),

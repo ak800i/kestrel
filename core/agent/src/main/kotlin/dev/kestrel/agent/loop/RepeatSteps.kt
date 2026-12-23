@@ -56,6 +56,7 @@ internal class RepeatSteps(private val run: TaskRun) {
         run.auditNote(Tools.REPEAT, line)
         return Done(
             call.tool, result = line, summary = "Step ${run.replies}: $brief.", last = brief, after = end, read = pages.isNotEmpty(), formatting = formatting,
+            acted = record.handled.isNotEmpty() && record.stop in setOf(LoopStop.COUNT, LoopStop.STOP_TEXT, LoopStop.LIST_END),
         )
     }
 

@@ -63,7 +63,7 @@ class StepPathTest {
                 StepNote(Tools.TYPE_TEXT, TypedSource.OWNER, FieldKind.MESSAGE),
                 StepNote(Tools.TAP, fault = CallFault(CallRule.NO_SUCH_TARGET, "target")),
                 StepNote(Tools.UPDATE_CHECKLIST),
-                StepNote(Tools.UPDATE_CHECKLIST, fault = CallFault(CallRule.CHECKLIST_RIGHT_AFTER)),
+                StepNote(Tools.UPDATE_CHECKLIST),
                 StepNote(Tools.FINISH, fault = CallFault(CallRule.FINISH_OPEN_ITEMS)),
                 StepNote(Tools.TYPE_TEXT, TypedSource.SCREEN, FieldKind.MESSAGE, StepVerdict.CONFIRM),
                 StepNote(Tools.TYPE_TEXT, TypedSource.NEITHER, FieldKind.MESSAGE, StepVerdict.CONFIRM),
@@ -71,7 +71,7 @@ class StepPathTest {
             report.path,
         )
         assertEquals(
-            "none!no-call,type_text:owner>message,tap!no-such-target/target,update_checklist,update_checklist!checklist-right-after," +
+            "none!no-call,type_text:owner>message,tap!no-such-target/target,update_checklist,update_checklist," +
                 "finish!finish-open-items,type_text:screen>message+confirm,type_text:neither>message+confirm",
             StepNote.wire(report.path),
         )
