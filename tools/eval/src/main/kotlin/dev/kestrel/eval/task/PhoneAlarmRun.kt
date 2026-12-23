@@ -1,10 +1,13 @@
 package dev.kestrel.eval.task
 
 import java.time.LocalDateTime
+import java.time.ZonedDateTime
 
 internal interface PhoneAlarmUi {
     fun recordRecovery(record: PhoneAlarmRecord) = Unit
-    fun now(): LocalDateTime
+
+    /** The device's time, in its zone. */
+    fun now(): ZonedDateTime
     fun read(): List<PhoneAlarm>?
     fun inFront(): Boolean
     fun create(alarm: PhoneAlarm, skipUi: Boolean)
@@ -19,7 +22,7 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
         val record = store.read()
         val before = owned(record, inventory())
         val original = before.keys.single { it.label == alarm.label && it.time == alarm.time }
-        check(before.getValue(original).on.not() && alarm.on && !alarm.specificDate)
+        check(before.getValue(original).on.not() && alarm.on)
         val intended = if (original == alarm) record else record.copy(operations = record.operations + PhoneOperation(alarm, AlarmState.PLANNED))
         val sending = intended.transition(alarm, AlarmState.CREATING)
         val day = PhoneAlarms.firstRing(alarm.time, clock.now())
@@ -58,7 +61,7 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
     }
     fun create(alarm: PhoneAlarm, skipUi: Boolean, interrupt: Boolean = false) {
         val record = store.read()
-        require(alarm.on && !alarm.specificDate && record.ownsLabel(alarm.label) && alarm.label.matches(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}")))
+        require(alarm.on && record.ownsLabel(alarm.label) && alarm.label.matches(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}")))
         require(record.operations.none { it.alarm == alarm })
         val before = inventory()
         check(present(record, owned(record, before)))
@@ -67,7 +70,7 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
         require(clock.inFront())
         val creating = planned.transition(alarm, AlarmState.CREATING)
         val now = clock.now()
-        if (alarm.days.isEmpty()) require(alarm.rings == PhoneAlarms.firstRing(alarm.time, now)) else PhoneAlarms.requireLead(PhoneAlarms.nextRing(alarm, now), now)
+        if (alarm.days.isEmpty()) require(alarm.rings == PhoneAlarms.firstRing(alarm.time, now)) else PhoneAlarms.requireLead(PhoneAlarms.nextRing(alarm, now.toLocalDateTime()), now)
         clock.create(alarm, skipUi)
         if (interrupt) return
         val after = inventory()
@@ -124,14 +127,14 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
             check(operation.alarm !in remaining && remaining == found - operation.alarm) { "Alarm deletion not verified." }
             record = record.transition(operation.alarm, AlarmState.DELETED)
         }
-        store.finish(current, clock.now())
+        store.finish(current, clock.now().toLocalDateTime())
     }
 
     private fun inventory() = checkNotNull(clock.read()) { "Incomplete alarm list." }
 
     private fun owned(record: PhoneAlarmRecord, current: List<PhoneAlarm>): Map<PhoneAlarm, PhoneAlarm> {
         val (test, other) = current.partition { record.ownsLabel(it.label) }
-        check(PhoneAlarms.compare(record.inventory, other, LocalDateTime.parse(record.started), clock.now()) != null) {
+        check(PhoneAlarms.compare(record.inventory, other, LocalDateTime.parse(record.started), clock.now().toLocalDateTime()) != null) {
             "Alarm inventory mismatch. No automatic removal."
         }
         val verified = mutableMapOf<PhoneAlarm, PhoneAlarm>()

@@ -19,11 +19,12 @@ import java.util.UUID
 class PhoneAlarmRunTest {
     private val now = LocalDateTime.of(2031, 2, 3, 9, 0)
     private val run = "unit-${UUID.randomUUID()}"
-    private val root = Path.of("").toAbsolutePath().parent.parent
+    private val checkout = Path.of("").toAbsolutePath().parent.parent
+    private val root = RecoveryRoot.fresh()
     private val path = root.resolve("eval/local/recovery/$run.json")
     private val store = PhoneAlarmStore(root, run)
     private val owner = PhoneAlarm(LocalTime.NOON, "synthetic-private", rings = now.toLocalDate(), on = false)
-    private val record = PhoneAlarms.reserve(run, listOf(owner), 1, now)
+    private val record = PhoneAlarms.reserve(run, listOf(owner), 1, now.atZone(BELGRADE))
     private val alarm = owner.copy(time = record.times.single(), label = record.marker, on = true)
     private val cards = mutableListOf(owner)
     private val states = mutableListOf<AlarmState>()
@@ -33,7 +34,7 @@ class PhoneAlarmRunTest {
     private var front = true
     private var takesExisting = false
     private val clock = object : PhoneAlarmUi {
-        override fun now() = current
+        override fun now() = current.atZone(BELGRADE)
         override fun read() = if (complete) cards.toList() else null
         override fun inFront() = front
         override fun create(alarm: PhoneAlarm, skipUi: Boolean) {
@@ -88,7 +89,7 @@ class PhoneAlarmRunTest {
 
     @Test fun standaloneRecoveryOfTwoWeeklyAlarmsAndADecoyNeverRecordsFixtures() {
         val fixture = FakeRun(DeviceKind.A71)
-        val environment = Environment(root, { fixture.adb }, Processes { _, _ -> error("Unexpected process") }, fixture.clock, System.out, {})
+        val environment = Environment(checkout, { fixture.adb }, Processes { _, _ -> error("Unexpected process") }, fixture.clock, System.out, {})
         val command = Command.ClockAlarms(fixture.adb.serial, AlarmAction.Recover(run))
         val reader = ClockAlarmsCommand(environment, command).clock
         val decoy = if (record.marker == "K0000000") "K1111111" else "K0000000"
@@ -149,7 +150,7 @@ class PhoneAlarmRunTest {
 
     @Test fun anInterruptedDateMoveAcceptsOnlyTheOriginalOrAuthorizedFinalDate() = withRecord {
         session.create(alarm, true)
-        val dated = alarm.copy(rings = now.toLocalDate().plusDays(7), specificDate = true)
+        val dated = alarm.copy(rings = now.toLocalDate().plusDays(7))
         assertThrows(IllegalStateException::class.java) {
             session.move(alarm, dated) {
                 cards[1] = dated.copy(rings = dated.rings!!.plusDays(1))
@@ -239,7 +240,7 @@ class PhoneAlarmRunTest {
     @Test fun aWeeklyAlarmOnTomorrowsDayIsCreatedBesideAnUnusedAuthorization() {
         val tomorrow = now.toLocalDate().plusDays(1)
         val near = now.toLocalTime().plusHours(1)
-        val reserved = PhoneAlarms.reserve(run, listOf(owner), 2, now, fixed = listOf(near), ring = { tomorrow.atTime(it) })
+        val reserved = PhoneAlarms.reserve(run, listOf(owner), 2, now.atZone(BELGRADE), fixed = listOf(near), ring = { tomorrow.atTime(it) })
         val granted = PhoneAlarm(reserved.times[1], reserved.marker, rings = now.toLocalDate(), on = true)
         val weekly = PhoneAlarm(near, reserved.marker, setOf(tomorrow.dayOfWeek), on = true)
         try {
@@ -250,6 +251,34 @@ class PhoneAlarmRunTest {
             selected = listOf(weekly)
             session.recover()
             assertEquals(listOf(owner), cards)
+            assertTrue(Files.notExists(path))
+        } finally {
+            Files.deleteIfExists(path)
+        }
+    }
+
+    // Review of plan 9C: the owner's card on a later date is read again after the clock passed two midnights; it is still
+    // his unchanged card, so the recovery removes the run's alarm and deletes the record.
+    @Test fun recoveryTwoDaysLaterKeepsTheOwnersDatedCard() {
+        fun ownerCard(day: java.time.LocalDate): PhoneAlarm {
+            val spoken = if (day == now.toLocalDate()) "Thursday, 6 February" else "Tomorrow, 6 February"
+            val xml = SamsungListXml.dated(spoken, "Thu, 6 Feb", name = "synthetic-private", time = "12:00")
+            return PhoneAlarmPage.read(dev.kestrel.eval.device.UiDump.parse(xml), day)!!.cards.single()
+        }
+        val dated = ownerCard(now.toLocalDate())
+        val reserved = PhoneAlarms.reserve(run, listOf(dated), 1, now.atZone(BELGRADE))
+        val test = PhoneAlarm(reserved.times.single(), reserved.marker, rings = PhoneAlarms.firstRing(reserved.times.single(), now.atZone(BELGRADE)), on = true)
+        val reading = object : PhoneAlarmUi by clock {
+            override fun read() = listOf(ownerCard(current.toLocalDate())) + cards.drop(1)
+        }
+        try {
+            store.create(reserved)
+            cards[0] = dated
+            PhoneAlarmRun(store, reading).create(test, true)
+            current = now.plusDays(2)
+            selected = listOf(test)
+            PhoneAlarmRun(store, reading).recover()
+            assertEquals(listOf(dated), cards)
             assertTrue(Files.notExists(path))
         } finally {
             Files.deleteIfExists(path)

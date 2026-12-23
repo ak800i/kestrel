@@ -295,7 +295,7 @@ internal class PhoneAlarmPage private constructor(
                 val spoken = date.description?.trimEnd(' ', ',') ?: return reject("missing date summary")
                 if (spoken != schedule) return reject("date summary")
                 val day = ringDate(date, today) ?: return reject("date cross-check")
-                return PhoneAlarm(at, label, rings = day, specificDate = day > today.plusDays(1), on = on)
+                return PhoneAlarm(at, label, rings = day, on = on)
             }
             val rings = when (schedule) {
                 "Today", "Once, Today" -> today

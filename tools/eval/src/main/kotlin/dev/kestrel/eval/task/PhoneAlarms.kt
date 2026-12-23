@@ -1,8 +1,10 @@
 package dev.kestrel.eval.task
 
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.util.UUID
 
 internal object PhoneAlarms {
@@ -11,10 +13,11 @@ internal object PhoneAlarms {
 
     private const val LIMIT = 50
 
-    fun firstRing(time: LocalTime, now: LocalDateTime): LocalDate {
+    fun firstRing(time: LocalTime, now: ZonedDateTime): LocalDate {
         require(time.second == 0 && time.nano == 0)
-        val today = now.toLocalDate().atTime(time)
-        val next = if (today < now) today.plusDays(1) else today
+        val local = now.toLocalDateTime()
+        val today = local.toLocalDate().atTime(time)
+        val next = if (today < local) today.plusDays(1) else today
         requireLead(next, now)
         return next.toLocalDate()
     }
@@ -23,8 +26,17 @@ internal object PhoneAlarms {
     fun nextRing(alarm: PhoneAlarm, now: LocalDateTime): LocalDateTime =
         alarm.rings?.atTime(alarm.time) ?: (0L..7L).map { now.toLocalDate().plusDays(it).atTime(alarm.time) }.first { it.dayOfWeek in alarm.days && it > now }
 
-    /** A test alarm rings at least three hours after [now] (decision 8). */
-    fun requireLead(ring: LocalDateTime, now: LocalDateTime) = require(ring >= now.plusHours(3)) { "The next ring is less than three hours away." }
+    /**
+     * A test alarm rings at least three hours of elapsed time after [now], in the device's zone (decision 8); a ring at a
+     * local time that the zone's change of time skips or repeats has no single instant and is refused.
+     */
+    fun requireLead(ring: LocalDateTime, now: ZonedDateTime) {
+        val offset = now.zone.rules.getValidOffsets(ring).singleOrNull()
+        require(offset != null) { "The ring's local time does not exist or happens twice." }
+        require(!Duration.between(now.toInstant(), ring.toInstant(offset)).minus(LEAD).isNegative) { "The next ring is less than three hours away." }
+    }
+
+    private val LEAD: Duration = Duration.ofHours(3)
 
     /**
      * Reserves a marker and [count] times against [inventory]: [fixed] first, each of which must be free and ring by [ring]
@@ -34,7 +46,7 @@ internal object PhoneAlarms {
         run: String,
         inventory: List<PhoneAlarm>,
         count: Int,
-        now: LocalDateTime,
+        now: ZonedDateTime,
         fixed: List<LocalTime> = emptyList(),
         marker: () -> String = ::marker,
         ring: (LocalTime) -> LocalDateTime = { firstRing(it, now).atTime(it) },
@@ -48,13 +60,12 @@ internal object PhoneAlarms {
         }
         val prefix = generateSequence(marker).take(100).firstOrNull { candidate -> inventory.none { candidate in it.label } }
             ?: error("No unique alarm marker.")
-        val start = now.plusHours(4).toLocalTime().withSecond(0).withNano(0)
+        val start = now.toLocalDateTime().plusHours(4).toLocalTime().withSecond(0).withNano(0)
         val free = (0L until 24 * 60).asSequence().map { start.plusMinutes(it) }
-            .filter { it !in occupied && it !in fixed }.take(count - fixed.size).toList()
-        free.forEach { firstRing(it, now) }
+            .filter { it !in occupied && it !in fixed && runCatching { firstRing(it, now) }.isSuccess }.take(count - fixed.size).toList()
         val times = fixed + free
         check(times.size == count)
-        return PhoneAlarmRecord(run, inventory, prefix, times, emptyList(), now.toString())
+        return PhoneAlarmRecord(run, inventory, prefix, times, emptyList(), now.toLocalDateTime().toString())
     }
 
     fun compare(before: List<PhoneAlarm>, after: List<PhoneAlarm>, start: LocalDateTime, end: LocalDateTime): Int? {

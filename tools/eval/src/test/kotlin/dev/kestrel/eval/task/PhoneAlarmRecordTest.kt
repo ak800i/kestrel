@@ -8,7 +8,6 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
-import java.nio.file.Path
 import java.nio.file.attribute.AclEntryType
 import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
@@ -17,7 +16,7 @@ import java.time.LocalTime
 import java.util.UUID
 
 class PhoneAlarmRecordTest {
-    private val root = Path.of("").toAbsolutePath().parent.parent
+    private val root = RecoveryRoot.fresh()
     private val run = "unit-${UUID.randomUUID()}"
     private val path = root.resolve("eval/local/recovery/$run.json")
     private val owner = PhoneAlarm(LocalTime.of(14, 17), "synthetic-private", rings = LocalDate.of(2031, 2, 3), on = true)
@@ -105,6 +104,22 @@ class PhoneAlarmRecordTest {
 
     @Test fun aRunIdCannotLeaveTheRecoveryDirectory() {
         assertThrows(IllegalArgumentException::class.java) { PhoneAlarmStore(root, "../other") }
+    }
+
+    // Review of plan 9C: after a crash the next run has a new id; the old run's alarms must not become its owner baseline.
+    @Test fun anotherRunsOutstandingRecordOrPendingFileBlocksANewRecord() = withRecord {
+        val next = "unit-${UUID.randomUUID()}"
+        val other = record.copy(run = next)
+        assertThrows(IllegalStateException::class.java) { PhoneAlarmStore(root, next).create(other) }
+        assertTrue(Files.notExists(path.resolveSibling("$next.json")))
+        val pending = path.resolveSibling("$run-1.pending")
+        Files.move(path, pending)
+        try {
+            assertThrows(IllegalStateException::class.java) { PhoneAlarmStore(root, next).create(other) }
+            assertTrue(Files.notExists(path.resolveSibling("$next.json")))
+        } finally {
+            Files.move(pending, path)
+        }
     }
 
     private fun withRecord(test: () -> Unit) {

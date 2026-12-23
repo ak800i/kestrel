@@ -6,6 +6,7 @@ import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.device.UiBounds
 import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.device.waitUntil
+import dev.kestrel.eval.run.EvaluationClockRun
 import dev.kestrel.eval.run.HostScripts
 import dev.kestrel.eval.run.OwnerPhoneGuard
 import dev.kestrel.eval.run.ScreenBinding
@@ -19,8 +20,11 @@ import dev.kestrel.eval.task.PhoneAlarmStore
 import dev.kestrel.eval.task.PhoneAlarmUi
 import dev.kestrel.eval.task.PhoneAlarms
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -39,6 +43,7 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
             is AlarmAction.Recover -> {
                 val store = PhoneAlarmStore(environment.root, action.run)
                 val record = store.read()
+                EvaluationClockRun.revokeEverywhere(session.hooks, action.run)
                 start = LocalDateTime.parse(record.started)
                 PhoneAlarmRun(store, clock).recover()
                 record.inventory
@@ -46,7 +51,7 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
             is AlarmAction.Probe -> {
                 val inventory = clock.read()
                 val now = clock.now()
-                start = now
+                start = now.toLocalDateTime()
                 val record = PhoneAlarms.reserve(action.run, inventory, 1, now, listOf(action.time))
                 val store = PhoneAlarmStore(environment.root, action.run)
                 val run = PhoneAlarmRun(store, clock)
@@ -85,7 +90,7 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
                         }
                         "dated" -> {
                             val target = now.toLocalDate().plusMonths(1).withDayOfMonth(5)
-                            val dated = alarm.copy(rings = target, specificDate = true)
+                            val dated = alarm.copy(rings = target)
                             run.move(alarm, dated) { clock.editor(alarm, target, "dated") }
                             run.disable(dated)
                             run.probe(alarm, action.skipUi)
@@ -107,7 +112,7 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
             }
         }
         val after = clock.read()
-        val end = clock.now()
+        val end = clock.now().toLocalDateTime()
         OwnerPhoneGuard.compareAlarms(before, after, start ?: end, end, session.console)
         0
     }
@@ -328,9 +333,11 @@ internal class SamsungPhoneClock(private val session: Session, private val envir
         session.console.line("Recovery: checking removal against the full inventory.")
     }
 
-    override fun now(): LocalDateTime {
-        val stamp = device.read("date +%Y-%m-%dT%H:%M:%S").singleOrNull() ?: incomplete("clock")
-        return runCatching { LocalDateTime.parse(stamp) }.getOrNull() ?: incomplete("clock")
+    // The device's instant in its own zone: the zone that Samsung Clock rings in, read each time, never assumed.
+    override fun now(): ZonedDateTime {
+        val seconds = device.read("date +%s").singleOrNull()?.trim()?.toLongOrNull() ?: incomplete("clock")
+        val zone = runCatching { ZoneId.of(device.read("getprop persist.sys.timezone").joinToString("").trim()) }.getOrNull() ?: incomplete("zone")
+        return Instant.ofEpochSecond(seconds).atZone(zone)
     }
 
     private fun incomplete(step: String = "scroll"): Nothing = throw Refusal("The A71 alarm inventory is incomplete ($step).")

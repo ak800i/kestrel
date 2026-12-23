@@ -32,6 +32,7 @@ class OwnerPhoneGuardTest {
         phone.on("^dumpsys account$") { accounts }
         phone.hook("PROVIDER_STANDIN") { provider }
         phone.hook("CUSTOMIZATION_EVAL") { order += "read"; owner }
+        phone.props["persist.sys.timezone"] = "Europe/Belgrade"
     }
 
     private val session = Session(fake.environment, phone.serial)
@@ -51,7 +52,7 @@ class OwnerPhoneGuardTest {
             val app = if (reads++ == 0) "android.launcher" else ClockApp.SAMSUNG
             "mCurrentFocus=Window{123 u0 $app/.Main}"
         }
-        phone.on("^date .*") { "2031-02-03T09:00:00" }
+        phone.on("^date \\+%s$") { "1927872000" }
         phone.hook("STATE") { "screen=on" }
         fake.cli("clock-alarms", "count", "--device", phone.serial)
         assertTrue(reads >= 2)
@@ -123,7 +124,7 @@ class OwnerPhoneGuardTest {
         phone.on("^dumpsys activity activities$") { "mKeyguardShowing=false" }
         phone.on("^am start .*SHOW_ALARMS.*") { "Status: ok" }
         phone.on("^dumpsys window displays$") { "mCurrentFocus=Window{123 u0 $app/.Main}" }
-        phone.on("^date .*") { "2031-02-03T09:00:00" }
+        phone.on("^date \\+%s$") { "1927872000" }
         phone.on("^am start .*SET_ALARM.*MESSAGE (K[0-9a-f]{7}A) .*") {
             check(Files.exists(record))
             label = it.groupValues[1]

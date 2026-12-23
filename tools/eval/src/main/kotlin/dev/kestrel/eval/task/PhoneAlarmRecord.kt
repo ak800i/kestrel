@@ -14,6 +14,7 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.AclEntry
 import java.nio.file.attribute.AclEntryPermission
@@ -42,14 +43,13 @@ internal data class PhoneAlarm(
     @Serializable(with = TimeFormat::class) val time: LocalTime,
     val label: String,
     val days: Set<DayOfWeek> = emptySet(),
+    /** The day on which a one-time alarm rings, whether the clock set it for its next time or for a date chosen in its editor. */
     @Serializable(with = DateFormat::class) val rings: LocalDate? = null,
-    val specificDate: Boolean = false,
     val on: Boolean,
 ) {
     init {
         require(time.second == 0 && time.nano == 0)
         require(days.isEmpty() == (rings != null))
-        require(!specificDate || rings != null)
     }
 
     override fun toString() = "PhoneAlarm(1)"
@@ -70,7 +70,7 @@ internal data class PhoneOperation(
     init {
         if (destination != null) {
             require(destination.rings != null && alarm.rings != null && destination.rings > alarm.rings)
-            require(destination == alarm.copy(rings = destination.rings, specificDate = destination.specificDate))
+            require(destination == alarm.copy(rings = destination.rings))
         }
     }
 }
@@ -108,15 +108,28 @@ internal class PhoneAlarmStore(root: Path, private val run: String) {
     private val path = folder.resolve("$run.json")
     private val pendingName = Regex("""${Regex.escape(run)}-\d+\.pending""")
 
-    private fun pending(): List<Path> {
+    private fun pending(): List<Path> = files(pendingName)
+
+    // The recovery folder's files whose names match [name], read only from a real local folder.
+    private fun files(name: Regex): List<Path> {
         if (Files.notExists(folder, NOFOLLOW_LINKS)) return emptyList()
         check(folder.toRealPath() == folder.toAbsolutePath().normalize()) { "Recovery requires a local directory." }
-        return Files.newDirectoryStream(folder) { pendingName.matches(it.fileName.toString()) }.use { it.toList() }
+        return Files.newDirectoryStream(folder) { name.matches(it.fileName.toString()) }.use { it.toList() }
     }
 
+    /**
+     * Writes the run's first record, only while the recovery folder holds no record and no pending file of any run: after a
+     * crash, a new run (a new id) would otherwise take an earlier run's alarms for the owner's. A lock on the folder makes
+     * the check and the write one step for every process of this checkout.
+     */
     fun create(record: PhoneAlarmRecord) {
-        check(Files.notExists(path, NOFOLLOW_LINKS) && pending().isEmpty()) { "A recovery record already exists." }
-        persist(record)
+        Files.createDirectories(folder)
+        FileChannel.open(folder.resolve(LOCK), CREATE, WRITE, NOFOLLOW_LINKS).use { channel ->
+            channel.lock().use {
+                check(files(OUTSTANDING).isEmpty()) { "An alarm recovery record is outstanding. Recover it first." }
+                persist(record)
+            }
+        }
     }
 
     fun write(record: PhoneAlarmRecord) {
@@ -196,5 +209,10 @@ internal class PhoneAlarmStore(root: Path, private val run: String) {
             if (initialize) Files.setPosixFilePermissions(file, mode)
             check(Files.getPosixFilePermissions(file, NOFOLLOW_LINKS) == mode) { "Recovery requires a private file." }
         }
+    }
+
+    private companion object {
+        const val LOCK = "create.lock"
+        val OUTSTANDING = Regex(""".+\.(json|pending)""")
     }
 }

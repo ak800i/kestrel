@@ -29,16 +29,15 @@ internal data class ReservedAlarmTimes(val weekly: List<LocalTime>, val fillers:
             runCatching { PhoneAlarms.firstRing(time, now).atTime(time) }.getOrNull()
                 ?: return SetupResult.Untestable("a test alarm would ring less than three hours from now")
         }
-        if (rings.values.any { it < now.plusHours(3) }) return SetupResult.Untestable("a test alarm would ring less than three hours from now")
+        if (rings.values.any { runCatching { PhoneAlarms.requireLead(it, now) }.isFailure }) return SetupResult.Untestable("a test alarm would ring less than three hours from now")
         val record = PhoneAlarms.reserve(scope.runId, inventory, fixed.size + fillers, now, fixed, ring = rings::getValue)
         scope.values.marker = record.marker
         scope.notes[FILLERS] = record.times.drop(fixed.size).joinToString(",")
         val run = PhoneAlarmRun(store, clock)
-        scope.restores.push("the reserved alarms removed", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") {
+        EvaluationClockRun.armAlarmRecovery(scope) {
             run.recover()
             scope.device.idempotent("input keyevent KEYCODE_HOME")
         }
-        EvaluationClockRun.armRestore(scope)
         scope.restores.change("private alarm record", "Check the recovery directory.") { store.create(record) }
         return SetupResult.Ready
     }

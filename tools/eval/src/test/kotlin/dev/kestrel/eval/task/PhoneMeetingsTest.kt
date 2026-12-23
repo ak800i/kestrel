@@ -14,7 +14,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
-import java.nio.file.Path
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -28,7 +27,7 @@ class PhoneMeetingsTest {
     private val zone = ZoneId.of("Europe/Belgrade")
     private val today = LocalDate.of(2026, 11, 23)
     private val tomorrow = today.plusDays(1)
-    private val root = Path.of("").toAbsolutePath().parent.parent
+    private val root = RecoveryRoot.fresh()
 
     private val owner = PhoneAlarm(LocalTime.of(6, 15), "synthetic-private", setOf(DayOfWeek.MONDAY), on = true)
     private val run = FakeRun(DeviceKind.A71, config = LocalConfig.of(mapOf("gmailAddress" to address)))
@@ -41,7 +40,7 @@ class PhoneMeetingsTest {
 
     private inner class Phone(var now: LocalDateTime, val cards: MutableList<PhoneAlarm>) : PhoneAlarmUi {
         private var selection = emptyList<PhoneAlarm>()
-        override fun now() = now
+        override fun now() = now.atZone(zone)
         override fun read() = cards.toList()
         override fun inFront() = true
         override fun create(alarm: PhoneAlarm, skipUi: Boolean) {

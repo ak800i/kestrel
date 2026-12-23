@@ -11,7 +11,8 @@ import java.time.LocalTime
 
 class PhoneAlarmsTest {
     private val today = LocalDate.of(2031, 2, 3)
-    private val now = today.atTime(9, 0)
+    private val now = today.atTime(9, 0).atZone(BELGRADE)
+    private val local = now.toLocalDateTime()
     private val first = PhoneAlarm(LocalTime.of(10, 0), "K123abcd-mine", rings = today, on = true)
     private val second = PhoneAlarm(LocalTime.NOON, "weekly", days = setOf(DayOfWeek.THURSDAY), on = false)
     private val inventory = listOf(first, second)
@@ -29,30 +30,44 @@ class PhoneAlarmsTest {
         assertEquals(today.plusDays(1), PhoneAlarms.firstRing(LocalTime.of(8, 0), now))
     }
 
+    // Review of plan 9C: the lead is three hours of elapsed time in the device's zone. Belgrade's spring change of 2031
+    // makes 00:30 to 03:30 two hours, its autumn change makes 00:30 to 03:00 three and a half, and a time that a change
+    // skips or repeats has no single instant, so no test alarm is set for it.
+    @Test fun theLeadCountsElapsedTimeAcrossTheChangesOfTime() {
+        val spring = LocalDate.of(2031, 3, 30).atTime(0, 30).atZone(BELGRADE)
+        val autumn = LocalDate.of(2031, 10, 26).atTime(0, 30).atZone(BELGRADE)
+        assertThrows(IllegalArgumentException::class.java) { PhoneAlarms.firstRing(LocalTime.of(3, 30), spring) }
+        assertEquals(autumn.toLocalDate(), PhoneAlarms.firstRing(LocalTime.of(3, 0), autumn))
+        assertThrows(IllegalArgumentException::class.java) { PhoneAlarms.firstRing(LocalTime.of(2, 30), spring.minusHours(6)) }
+        assertThrows(IllegalArgumentException::class.java) { PhoneAlarms.firstRing(LocalTime.of(2, 30), autumn.minusHours(6)) }
+        val free = PhoneAlarms.reserve("run", emptyList(), 10, LocalDate.of(2031, 10, 25).atTime(22, 0).atZone(BELGRADE)).times
+        assertFalse(free.toString(), free.any { it.hour == 2 })
+    }
+
     @Test fun aNearTimeIsNotMovedToTomorrow() {
         assertThrows(IllegalArgumentException::class.java) { PhoneAlarms.firstRing(LocalTime.NOON, now.plusSeconds(1)) }
     }
 
     @Test fun ownerComparisonIgnoresOrderButNotMultiplicityOrLeftovers() {
-        assertEquals(0, PhoneAlarms.compare(inventory, inventory.reversed(), now, now))
-        assertEquals(null, PhoneAlarms.compare(inventory, inventory + first, now, now))
-        assertEquals(null, PhoneAlarms.compare(inventory, listOf(first, first), now, now))
+        assertEquals(0, PhoneAlarms.compare(inventory, inventory.reversed(), local, local))
+        assertEquals(null, PhoneAlarms.compare(inventory, inventory + first, local, local))
+        assertEquals(null, PhoneAlarms.compare(inventory, listOf(first, first), local, local))
     }
 
     @Test fun comparisonIncludesEveryField() {
         val changes = listOf(
             first.copy(on = false), first.copy(label = "different"), first.copy(time = LocalTime.MIDNIGHT),
-            first.copy(rings = today.plusDays(1)), first.copy(specificDate = true),
+            first.copy(rings = today.plusDays(1)),
             first.copy(days = setOf(DayOfWeek.FRIDAY), rings = null),
         )
-        for (changed in changes) assertEquals(null, PhoneAlarms.compare(inventory, listOf(changed, second), now, now))
+        for (changed in changes) assertEquals(null, PhoneAlarms.compare(inventory, listOf(changed, second), local, local))
     }
 
     @Test fun onlyAOneTimeAlarmThatRangBetweenReadsMayTurnOff() {
         val after = listOf(first.copy(on = false), second)
-        assertEquals(1, PhoneAlarms.compare(inventory, after, now, now.plusHours(1)))
-        assertEquals(null, PhoneAlarms.compare(inventory, after, now.plusHours(2), now.plusHours(3)))
-        assertEquals(null, PhoneAlarms.compare(listOf(second.copy(on = true)), listOf(second), now, now.plusDays(7)))
+        assertEquals(1, PhoneAlarms.compare(inventory, after, local, local.plusHours(1)))
+        assertEquals(null, PhoneAlarms.compare(inventory, after, local.plusHours(2), local.plusHours(3)))
+        assertEquals(null, PhoneAlarms.compare(listOf(second.copy(on = true)), listOf(second), local, local.plusDays(7)))
     }
 
     @Test fun ambiguousOrInterruptedWindowsDoNotProveAnInventory() {
@@ -78,13 +93,13 @@ class PhoneAlarmsTest {
     @Test fun aWeeklyAlarmRingsOnItsNextDayAndOnlyThatRingCountsForTheLeadTime() {
         val soon = LocalTime.of(10, 0)
         val tomorrow = setOf(today.plusDays(1).dayOfWeek)
-        assertEquals(today.plusDays(1).atTime(soon), PhoneAlarms.nextRing(PhoneAlarm(soon, "K123abcd", tomorrow, on = true), now))
-        assertEquals(today.plusDays(7).atTime(8, 0), PhoneAlarms.nextRing(PhoneAlarm(LocalTime.of(8, 0), "K123abcd", setOf(today.dayOfWeek), on = true), now))
-        assertEquals(today.plusDays(2).atTime(soon), PhoneAlarms.nextRing(first.copy(rings = today.plusDays(2)), now))
+        assertEquals(today.plusDays(1).atTime(soon), PhoneAlarms.nextRing(PhoneAlarm(soon, "K123abcd", tomorrow, on = true), local))
+        assertEquals(today.plusDays(7).atTime(8, 0), PhoneAlarms.nextRing(PhoneAlarm(LocalTime.of(8, 0), "K123abcd", setOf(today.dayOfWeek), on = true), local))
+        assertEquals(today.plusDays(2).atTime(soon), PhoneAlarms.nextRing(first.copy(rings = today.plusDays(2)), local))
         val ring = { time: LocalTime -> today.plusDays(1).atTime(time) }
         assertEquals(listOf(soon), PhoneAlarms.reserve("run", listOf(second), 1, now, fixed = listOf(soon), ring = ring).times)
         assertThrows(IllegalArgumentException::class.java) {
-            PhoneAlarms.reserve("run", listOf(second), 1, today.atTime(22, 0), fixed = listOf(LocalTime.of(0, 30)), ring = ring)
+            PhoneAlarms.reserve("run", listOf(second), 1, today.atTime(22, 0).atZone(BELGRADE), fixed = listOf(LocalTime.of(0, 30)), ring = ring)
         }
     }
 

@@ -17,7 +17,7 @@ class AlarmOraclesTest {
     private val now = LocalDateTime.of(2031, 2, 2, 10, 0)
     private val owner = PhoneAlarm(LocalTime.NOON, "synthetic", rings = now.toLocalDate(), on = false)
     private val inventory = listOf(owner)
-    private val alarm = PhoneAlarm(LocalTime.of(17, 0), "K123abcd", rings = now.toLocalDate().plusDays(3), specificDate = true, on = true)
+    private val alarm = PhoneAlarm(LocalTime.of(17, 0), "K123abcd", rings = now.toLocalDate().plusDays(3), on = true)
 
     @Test fun onlyA71ClockTasksHaveDryScripts() {
         assertEquals(listOf("alarm"), Catalogue.suite(DeviceKind.A71, false).map { it.name })
@@ -34,13 +34,13 @@ class AlarmOraclesTest {
     }
 
     @Test fun tomorrowRegressionReservesOnlyAnUnoccupiedTimeStillAheadToday() {
-        val time = AlarmOracles.ahead(inventory, now)
+        val time = AlarmOracles.ahead(inventory, now.atZone(BELGRADE))
         assertNotNull(time)
         assertTrue(time != owner.time && time!! >= now.toLocalTime().plusHours(3))
     }
 
     @Test fun lateEveningIsUntestableWithoutMovingToTomorrow() {
-        assertNull(AlarmOracles.ahead(inventory, now.withHour(22)))
+        assertNull(AlarmOracles.ahead(inventory, now.withHour(22).atZone(BELGRADE)))
     }
 
     @Test fun aNewAlarmHasToMatchTheWholeIdentity() {

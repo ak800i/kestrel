@@ -1,7 +1,11 @@
 package dev.kestrel.eval.run
 
 import dev.kestrel.eval.device.Refusal
+import dev.kestrel.eval.hook.HookError
+import dev.kestrel.eval.hook.HookLost
+import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.task.RunScope
+import dev.kestrel.eval.task.TimerCleanup
 
 internal object EvaluationClockRun {
     fun start(scope: RunScope) {
@@ -21,6 +25,10 @@ internal object EvaluationClockRun {
         val answer = scope.hooks.clockPolicy("state", scope.runId)
         if (answer["clockPolicy"] != "installed" || answer["active"] != scope.runId) throw Refusal("Evaluation clock policy lost.")
         val states = operations(answer["operations"])
+        if (scope.notes.containsKey(TimerCleanup.GRANT)) {
+            // When Kestrel sent the run's timer, on the elapsed clock, which proves which timer is the run's (review of plan 9C).
+            answer["timer"]?.removePrefix("sent:")?.takeIf { TimerCleanup.WINDOW.matches(it) }?.let { scope.notes[TimerCleanup.SENT] = it }
+        }
         if (states.values.any { it != "none" } && scope.notes.containsKey("clockGrant")) {
             val path = answer["clockPath"]?.takeIf { it.matches(Regex("[A-Z_,]{1,600}")) } ?: "none"
             for (state in states.values.filter { it != "none" }) {
@@ -38,6 +46,69 @@ internal object EvaluationClockRun {
     private fun operations(value: String?): Map<String, String> =
         value?.takeIf { it != "none" }?.split(',')?.associate { it.substringBefore(':') to it.substringAfter(':', "unknown") }.orEmpty()
 
+    /**
+     * Pushes the restore that removes the run's test alarms by its recovery record ([recover]), and above it the revocation
+     * of the run's clock grants, which runs first. The removal runs only once the revocation is confirmed ([requireRevoked]):
+     * a grant that is still usable could add an alarm after the reconciliation, which would then delete the record that
+     * names it. So a failed revocation keeps the record, and the failure says to end the session first.
+     */
+    fun armAlarmRecovery(scope: RunScope, recover: () -> Unit) {
+        scope.restores.push("the reserved alarms removed", "Close the run's evaluation session, then recover the A71 alarm run ${scope.runId} with clock-alarms recover.") {
+            requireRevoked(scope)
+            recover()
+        }
+        armRestore(scope)
+    }
+
+    /** Confirms that no grant of [scope]'s run can be used any more, revoking them when that is not confirmed yet; else throws. */
+    fun requireRevoked(scope: RunScope) {
+        if (!OwnerPhoneGuard.required(scope.device) || !scope.policyActive) return
+        revoke(scope.hooks, scope.runId)
+        scope.policyActive = false
+    }
+
+    /**
+     * After an interrupted evaluation (the standalone recovery): ends the grants of [run] in every open evaluation session,
+     * before any reconciliation. A session without an owner phone's policy holds none; a policy that is missing authorizes
+     * nothing; any answer that does not establish either stops the recovery, which then keeps the record.
+     */
+    fun revokeEverywhere(hooks: Hooks, run: String) {
+        val list = hooks.customizationList()
+        val ids = list["ids"]?.takeIf { it != "none" }?.split(',') ?: emptyList()
+        if (list["sessions"]?.toIntOrNull() != ids.size) throw Refusal(NOT_REVOKED)
+        for (id in ids) {
+            val session = hooks.inSession(id)
+            val state = try {
+                session.clockPolicy("state", run)
+            } catch (e: HookError) {
+                if (e.message?.contains(NO_POLICY) == true) continue
+                throw Refusal(NOT_REVOKED)
+            }
+            when (state["clockPolicy"]) {
+                "missing" -> continue
+                "installed" -> if (state["active"] == run) revoke(session, run)
+                else -> throw Refusal(NOT_REVOKED)
+            }
+        }
+    }
+
+    // Revokes [run]'s grants in [hooks]' session, confirmed by the state read back, also after a lost answer.
+    private fun revoke(hooks: Hooks, run: String) {
+        val answer = try {
+            hooks.clockPolicy("revoke", run)
+        } catch (_: HookLost) {
+            hooks.clockPolicy("state", run)
+        } catch (_: HookError) {
+            throw Refusal(NOT_REVOKED)
+        }
+        if (answer["clockPolicy"] != "installed" || answer["active"] == run || answer["active"] == null) throw Refusal(NOT_REVOKED)
+    }
+
+    private const val NOT_REVOKED = "The run's clock grants could not be revoked, so its test alarms were not reconciled and its recovery record is kept."
+
+    // The debug hook's refusal for a session that has no owner phone's clock policy (CustomizationHooks.clock).
+    private const val NO_POLICY = "No owner-phone evaluation clock policy"
+
     private val MODEL_STATES = setOf("launching", "launched", "moving", "saved", "done")
     private val TRACES = Regex("[a-z0-9;,:^?|!~-]{1,40000}")
 
@@ -46,11 +117,9 @@ internal object EvaluationClockRun {
         scope.restores.push("evaluation clock grants revoked", "Close the evaluation session.") {
             if (scope.policyActive) {
                 try {
-                    if (scope.notes.containsKey("clockGrant")) check(scope)
+                    if (scope.notes.containsKey("clockGrant") || scope.notes.containsKey(TimerCleanup.GRANT)) check(scope)
                 } finally {
-                    val answer = scope.hooks.clockPolicy("revoke", scope.runId)
-                    if (answer["clockPolicy"] != "installed" || answer["active"] != "none") throw Refusal("Could not revoke clock grants.")
-                    scope.policyActive = false
+                    requireRevoked(scope)
                 }
             }
         }

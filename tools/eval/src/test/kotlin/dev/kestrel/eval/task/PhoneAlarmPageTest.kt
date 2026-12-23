@@ -13,23 +13,19 @@ import java.time.LocalTime
 
 class PhoneAlarmPageTest {
     private val today = LocalDate.of(2031, 2, 3)
-    private val app = ClockApp.SAMSUNG
+    private val app = SamsungListXml.APP
     private val fixtures = Path.of("../../core/agent/src/test/resources/dev/kestrel/agent/clock/samsung")
-    private val list = Files.readString(fixtures.resolve("show-alarms-top.xml"))
-    private val placeholder = """<node resource-id="$app:id/alarm_list_cardView" />"""
+    private val list = SamsungListXml.list
+    private val placeholder = SamsungListXml.placeholder
     private fun node(id: String, extra: String = "", children: String = "", bounds: String = "[50,1100][850,1300]") =
-        """<node package="$app" resource-id="$app:id/$id" bounds="$bounds" $extra>$children</node>"""
+        SamsungListXml.node(id, extra, children, bounds)
 
-    private fun card(repeat: String, name: String = "K123abcd", time: String = "14:25", bounds: String = "[50,1100][850,1300]"): String {
-        val text = node("alarm_item_time", """text="$time"""", bounds = bounds) +
-            node("alarm_name", """text="$name"""", bounds = bounds) + node("alarm_onoff_switch", """checkable="true" checked="true"""", bounds = bounds)
-        val item = node("alarm_list_item", """content-desc="$time, $repeat, $name, On, Double tap to edit." """, text, bounds)
-        return node("alarm_list_cardView", children = item, bounds = bounds)
-    }
+    private fun card(repeat: String, name: String = "K123abcd", time: String = "14:25", bounds: String = "[50,1100][850,1300]") =
+        SamsungListXml.card(repeat, name, time, bounds)
 
     // [after] are rows of the list after the card's own row.
     private fun screen(repeat: String, name: String = "K123abcd", time: String = "14:25", after: String = ""): String =
-        list.replace("$placeholder</node>", card(repeat, name, time) + "</node>" + after)
+        SamsungListXml.screen(repeat, name, time, after)
 
     private fun row(card: String) = """<node package="$app" class="android.widget.LinearLayout">$card</node>"""
 
@@ -150,7 +146,15 @@ class PhoneAlarmPageTest {
         val date = node("alarm_list_alert_date", """text="Fri, 14 Feb" content-desc="Friday, 14 February, """")
         val xml = screen("Friday, 14 February").replace("""<node package="$app" resource-id="$app:id/alarm_onoff_switch"""", date + """<node package="$app" resource-id="$app:id/alarm_onoff_switch"""")
         assertEquals(today.plusDays(11), read(xml)?.rings)
-        assertEquals(true, read(xml)?.specificDate)
+    }
+
+    // Review of plan 9C: an owner's card on a later date reads as the same alarm after midnight, when it says "Tomorrow".
+    @Test fun aDatedCardIsTheSameAlarmWhenTheReadMovesToTheNextDay() {
+        val onTheDay = PhoneAlarmPage.read(UiDump.parse(SamsungListXml.dated("Wednesday, 5 February", "Wed, 5 Feb")), today)!!.cards.single()
+        val nextDay = PhoneAlarmPage.read(UiDump.parse(SamsungListXml.dated("Tomorrow, 5 February", "Wed, 5 Feb")), today.plusDays(1))!!.cards.single()
+        assertEquals(today.plusDays(2), onTheDay.rings)
+        assertEquals(true, onTheDay == nextDay)
+        assertEquals(0, PhoneAlarms.compare(listOf(onTheDay), listOf(nextDay), today.atTime(9, 0), today.plusDays(1).atTime(9, 0)))
     }
 
     @Test fun recoveryCancelsOnlyThePickerOrTheRecordedEditorNotAnotherAlarm() {

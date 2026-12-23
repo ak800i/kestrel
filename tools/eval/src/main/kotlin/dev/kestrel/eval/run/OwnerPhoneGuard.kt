@@ -57,13 +57,13 @@ internal class OwnerPhoneGuard(private val device: Device, private val hooks: Ho
 
     fun watchAlarms(clock: PhoneAlarmUi, console: Console) {
         requireUnlocked(device)
-        val start = clock.now()
+        val start = clock.now().toLocalDateTime()
         val before = clock.read() ?: throw Refusal("Initial alarm inventory incomplete.")
         device.idempotent("input keyevent KEYCODE_HOME")
         verifyAlarms = {
             val after = clock.read() ?: throw AccountsChanged("Final alarm inventory incomplete.")
             device.idempotent("input keyevent KEYCODE_HOME")
-            compareAlarms(before, after, start, clock.now(), console)
+            compareAlarms(before, after, start, clock.now().toLocalDateTime(), console)
         }
     }
 

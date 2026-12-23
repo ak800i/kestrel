@@ -557,23 +557,24 @@ class ClockStepsTest {
         dev.kestrel.eval.run.EvaluationClockRun.start(scope)
         assertEquals(SetupResult.Ready, TimerCleanup.apply(scope))
         assertTrue(run.restores.runAll().isEmpty())
-        assertEquals(listOf("start", "grant-timer", "revoke"), events)
+        assertEquals(listOf("start", "grant-timer", "state", "revoke"), events)
     }
 
     @Test
     fun onTheA71ANewTimerDueInFourToFiveMinutesWithItsOngoingNotificationPassesAndIsDeletedWithTheClocksTaps() {
         val run = FakeRun(DeviceKind.A71)
         val phone = ClockPhone(run, ClockApp.SAMSUNG)
+        val scope = timerSession(run, sent = "990000-991000")
 
-        assertEquals(SetupResult.Ready, TimerCleanup.apply(run.scope))
-        assertFalse(TimerRunning.passes(run.scope, none))
+        assertEquals(SetupResult.Ready, TimerCleanup.apply(scope))
+        assertFalse(TimerRunning.passes(scope, none))
         phone.timerIn(290)
-        assertFalse(TimerRunning.passes(run.scope, none))
+        assertFalse(TimerRunning.passes(scope, none))
         // Only an ongoing notification counts on the A71, where the owner's other notifications of the clock may be.
         phone.localOnly = true
-        assertFalse(TimerRunning.passes(run.scope, none))
+        assertFalse(TimerRunning.passes(scope, none))
         phone.ongoing = true
-        assertTrue(TimerRunning.passes(run.scope, none))
+        assertTrue(TimerRunning.passes(scope, none))
         // One UI's tip about the full screen may cover the timers page; it is dismissed with its own OK.
         phone.tip = true
 
@@ -583,6 +584,36 @@ class ClockStepsTest {
         assertEquals(listOf("OK", "Delete"), run.adb.hookCalls("SCREEN_TAP").map { it["label"] })
         assertTrue(run.adb.commands.contains("am start -W -a android.intent.action.SHOW_TIMERS -p ${ClockApp.SAMSUNG}"))
         assertTrue(run.adb.commands.none { it.startsWith("am force-stop") || it.startsWith("pm ") })
+    }
+
+    // Review of plan 9C: a short timer that the owner starts during the run is new and due within minutes, but Kestrel did
+    // not start it: without a recorded dispatch whose deadline it has, the restore leaves it and reports.
+    @Test
+    fun onTheA71ATimerThatKestrelDidNotProvablyStartIsLeftAndReported() {
+        for (sent in listOf("none", "990000-991000")) {
+            val run = FakeRun(DeviceKind.A71)
+            val phone = ClockPhone(run, ClockApp.SAMSUNG)
+            val scope = timerSession(run, sent)
+            assertEquals(SetupResult.Ready, TimerCleanup.apply(scope))
+            phone.timerIn(120)
+            phone.ongoing = true
+            val failure = run.restores.runAll().single()
+            assertTrue(failure.reason, failure.reason.contains("not provably the run's"))
+            assertEquals(1, phone.alarms.size)
+            assertTrue(run.adb.hookCalls("SCREEN_TAP").isEmpty())
+        }
+    }
+
+    // An evaluation session on the A71 whose clock policy says when Kestrel sent the timer: [sent] is `from-to` in the
+    // elapsed clock's ms, or `none`.
+    private fun timerSession(run: FakeRun, sent: String): RunScope {
+        val scope = run.sessionScope()
+        run.adb.hook("CUSTOMIZATION_EVAL") {
+            val active = if (it["action"] == "revoke") "none" else scope.runId
+            "clockPolicy=installed active=$active operations=none timer=${if (sent == "none") "ready" else "sent:$sent"}"
+        }
+        dev.kestrel.eval.run.EvaluationClockRun.start(scope)
+        return scope
     }
 
     @Test
@@ -662,7 +693,8 @@ class ClockStepsTest {
         // A timer that the owner started during the run, whether it ends before the test timer or long after it.
         for (other in listOf(120L, 3_600L)) {
             val (run, clock) = phone()
-            assertEquals(SetupResult.Ready, TimerCleanup.apply(run.scope))
+            val scope = timerSession(run, "990000-991000")
+            assertEquals(SetupResult.Ready, TimerCleanup.apply(scope))
             clock.timerIn(290)
             clock.timerIn(other)
             clock.ongoing = true

@@ -29,13 +29,12 @@ internal class AlarmSetup(private val daysAhead: Int) : Setup {
         }
         val record = reservation.copy(decoy = decoy)
         scope.values.marker = record.marker
-        values(scope.values, now, times)
+        values(scope.values, now.toLocalDateTime(), times)
         val run = PhoneAlarmRun(store, clock)
-        scope.restores.push("the reserved alarms removed", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") {
+        EvaluationClockRun.armAlarmRecovery(scope) {
             run.recover()
             scope.device.idempotent("input keyevent KEYCODE_HOME")
         }
-        EvaluationClockRun.armRestore(scope)
         scope.restores.change("private alarm record", "Check the recovery directory.") { store.create(record) }
         if (decoy != null) {
             val alarms = weekly(times, record.marker, decoy)
@@ -46,7 +45,7 @@ internal class AlarmSetup(private val daysAhead: Int) : Setup {
         } else {
             val first = PhoneAlarms.firstRing(times.first(), now)
             val alarm = PhoneAlarm(times.first(), record.marker, rings = first, on = true)
-            val dated = alarm.copy(rings = now.toLocalDate().plusDays(daysAhead.toLong()), specificDate = daysAhead > 1)
+            val dated = alarm.copy(rings = now.toLocalDate().plusDays(daysAhead.toLong()))
             check(dated.rings!! > first)
             scope.expectedAlarms = listOf(dated)
             val op = PhoneOperation(alarm, AlarmState.CREATING, dated, grant = scope.runId)
@@ -69,7 +68,7 @@ internal class AlarmSetup(private val daysAhead: Int) : Setup {
             scope.values.date = now.toLocalDate().plusDays(daysAhead.toLong()).toString()
             if (daysAhead > 1) {
                 scope.expectedAlarms = listOf(
-                    PhoneAlarm(LocalTime.parse(scope.values.time), scope.values.marker, rings = LocalDate.parse(scope.values.date), on = true, specificDate = true),
+                    PhoneAlarm(LocalTime.parse(scope.values.time), scope.values.marker, rings = LocalDate.parse(scope.values.date), on = true),
                 )
             }
             return SetupResult.Ready
