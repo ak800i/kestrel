@@ -87,17 +87,18 @@ class Harness(
     fun lastRequestText(): String = requestText(model.requests.lastIndex)
 
     /** Every text that went to the model in request number [index] (0 for the first). */
-    fun requestText(index: Int): String = model.requests[index].let { request ->
-        (
-            listOf(request.context.orEmpty()) + request.messages.mapNotNull { message ->
-                when (message) {
-                    is ChatMessage.ToolResult -> message.text
-                    is ChatMessage.User -> message.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
-                    is ChatMessage.Assistant -> null
-                }
+    fun requestText(index: Int): String = text(model.requests[index])
+
+    /** Every text of [request]: the context and the messages' texts. */
+    fun text(request: ChatRequest): String = (
+        listOf(request.context.orEmpty()) + request.messages.mapNotNull { message ->
+            when (message) {
+                is ChatMessage.ToolResult -> message.text
+                is ChatMessage.User -> message.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
+                is ChatMessage.Assistant -> null
             }
-            ).joinToString("\n")
-    }
+        }
+        ).joinToString("\n")
 
     override fun toString(): String = "Harness"
 

@@ -169,6 +169,29 @@ class ListFormattingTest {
     @Test
     fun noPixelOfARedactedRowIsRead() = privacy(rows = listOf("Alpha", "Code 482193", "Gamma"))
 
+    // Review of plan 9B's list formatting: a secret that a row splits across its texts, as a card number in four groups or a
+    // code with one digit per text, is redacted as the row's whole text; no note may quote its parts beside the
+    // placeholder, on a page of the read, in the newest observation or in the completion audit's evidence.
+    @Test
+    fun noNoteQuotesTheTextsOfARedactedEntry() = runTest {
+        val rows = listOf(Item(0, listOf("Alpha")), Item(1, listOf("4111", "1111", "1111", "1111")), Item(2, listOf("Code", "4", "8", "2", "1", "9", "3")))
+        val harness = Harness(
+            tasks(rows),
+            listOf(read(), call("finish", null, null, null, "summary" to "Read the list.", "evidence" to listOf(mapOf("step" to 1))), call("fail", null, null, null, "reason" to "Read only.")),
+        )
+        harness.screenshots.approvals += APP to ScriptedModel.INFO.providerId
+        harness.ink("Alpha" to red)
+
+        harness.run(QUESTION)
+
+        val texts = (harness.model.requests + harness.model.audits).map(harness::text)
+        assertEquals(1, harness.model.audits.size)
+        assertTrue(texts.any { "Alpha" in it })
+        for (part in listOf("\"4111\"", "\"1111\"", "\"4\"", "\"8\"", "\"9\"", "\"3\"", "4111 1111", "4 8 2 1 9 3")) {
+            assertTrue("a part of a redacted row was quoted", texts.none { part in it })
+        }
+    }
+
     // The first capture's screen changes before Kestrel reads it, so only the second capture, of the changed screen that
     // the read ends on, is read: three boxes, not six.
     @Test

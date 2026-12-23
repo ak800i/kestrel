@@ -34,11 +34,14 @@ internal class ListFormatting(
     /**
      * The note of each entry of [table] whose texts this reading looked at, by its number: the marks of each text, and the
      * texts that it could not check. An entry whose texts were all checked and showed no mark has none. [quote] quotes a
-     * text for the model; an entry with one text needs no quote.
+     * text for the model; an entry with one text needs no quote. A redacted entry's texts are never quoted, because the
+     * redactor read a secret across them that no single text shows, and none of them is read: its note says only that its
+     * formatting was not checked.
      */
     fun notes(table: ObservationTable, quote: (String) -> String): Map<Int, String> {
         if (!looked) return emptyMap()
         return texts(table).mapNotNull { (entry, indices) ->
+            if (entry.redacted) return@mapNotNull entry.number to "[$NOT_CHECKED]"
             val parts = indices.mapNotNull { index ->
                 val said = when {
                     index !in checked -> NOT_CHECKED
