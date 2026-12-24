@@ -120,7 +120,8 @@ def _restore_asset(env: interface.AsyncEnv, directory: str, name: str, digest: s
   path = file_utils.convert_to_posix_path(directory, name)
 
   def matches() -> bool:
-    return _answer(env, 'sha256sum', path).partition(' ')[0] == digest
+    # A missing file is no failure of the request: a failed adb request makes android_env retry it, and its retry ends.
+    return _answer(env, 'sha256sum', path, '2>/dev/null', '||', 'true').partition(' ')[0] == digest
 
   if matches():
     return

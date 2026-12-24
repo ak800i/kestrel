@@ -12,6 +12,8 @@ import sys
 import types
 
 import pytest
+from android_env.components import adb_controller
+from android_env.components import config_classes
 from android_world import registry
 from android_world import suite_utils
 from android_world.env import android_world_controller
@@ -227,3 +229,26 @@ def test_quiescence_ends_only_a_bridge_process_that_still_runs_and_is_the_eval_t
   quiesces = [call for call in bridge.calls if call[1] == 'quiesce']
   assert ['--bridge-job' in call for call in quiesces] == [False, True, False]
   assert quiesces[1][quiesces[1].index('--bridge-job') + 1] == str(ours.pid)
+
+
+def test_a_runner_never_restarts_the_adb_server_that_every_device_of_this_computer_shares(monkeypatch):
+  calls = []
+
+  def check_output(command, **kwargs):
+    calls.append(command[3:])
+    if command[3:4] == ['-s']:
+      raise subprocess.CalledProcessError(1, command, output=b'error: device offline')
+    return b''
+
+  monkeypatch.setattr(adb_controller.subprocess, 'check_output', check_output)
+  monkeypatch.setattr(adb_controller.time, 'sleep', lambda seconds: None)
+  controller = adb_controller.AdbController(config_classes.AdbControllerConfig(adb_path='adb', device_name='emulator-5572'))
+
+  with pytest.raises(adb_controller.errors.AdbControllerError):
+    controller.execute_command(['shell', 'true'])
+
+  assert not [c for c in calls if 'kill-server' in c or 'start-server' in c]
+  assert len([c for c in calls if c[:1] == ['-s']]) == 2
+  # The pinned AdbController retries a failed device command once and restarts its server in between, which the runner
+  # replaces; a new pin is checked again.
+  assert hashlib.sha256(inspect.getsource(adb_controller.AdbController.execute_command).encode()).hexdigest() == run_kestrel.EXECUTE_COMMAND_SHA256
