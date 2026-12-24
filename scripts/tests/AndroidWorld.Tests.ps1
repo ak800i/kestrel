@@ -574,7 +574,8 @@ Describe 'Runs side by side on the benchmark AVDs' {
 
         Complete-BenchmarkRun -Run $run -Seconds 61
 
-        $merged = @(Get-Content -LiteralPath (Join-Path $run 'results.json') -Raw | ConvertFrom-Json)
+        # Windows PowerShell 5.1's ConvertFrom-Json passes an array on as one object, which the assignment unrolls.
+        $merged = Get-Content -LiteralPath (Join-Path $run 'results.json') -Raw | ConvertFrom-Json
         @($merged | ForEach-Object { "$($_.Trial) $($_.Task) $($_.Pass)" }) |
             Should -Be @('trial-1-kestrel-aw2 a True', 'trial-1-kestrel-aw2 d False', 'trial-1-kestrel-aw3 b True', 'trial-1-kestrel-aw3 e True')
         Should -Invoke Write-Host -ParameterFilter { "$Object" -like '3 of 4 passed; the run took 61 s; its results are in*' }
@@ -601,7 +602,8 @@ Describe 'Runs side by side on the benchmark AVDs' {
         @(Get-ChildItem -LiteralPath $folder -Name) | Should -Be @('emulator-kestrel-aw.lock')
         $run = @(Get-ChildItem -LiteralPath (Join-Path $root 'eval-results') -Directory)[0].FullName
         $run | Should -BeLike '*\androidworld-run-*'
-        @(Get-Content -LiteralPath (Join-Path $run 'results.json') -Raw | ConvertFrom-Json).Count | Should -Be 6
+        $merged = Get-Content -LiteralPath (Join-Path $run 'results.json') -Raw | ConvertFrom-Json
+        @($merged).Count | Should -Be 6
     }
 
     It 'starts every free AVD and names the build''s JDK before any shard runs, and leaves out an AVD that this computer has no room for' {
