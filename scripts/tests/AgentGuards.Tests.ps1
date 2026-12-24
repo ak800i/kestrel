@@ -2,6 +2,30 @@
     Justification = 'Pester shares variables between its blocks.')]
 param()
 
+Describe 'The watched module folders' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\Host.ps1"
+        . "$PSScriptRoot\..\lib\Outside.ps1"
+    }
+    # CI of 2026-12-24 on Ubuntu: a folder of PSModulePath that this user may not read (/root/.local/share/powershell/Modules)
+    # made every guard throw, so the edit hook denied every edit. Such a folder cannot be written by this user either.
+    It 'leaves out a module folder that this user may not read and keeps the others' {
+        $readable = Join-Path $TestDrive 'readable'
+        New-Item -ItemType Directory -Path $readable | Out-Null
+        $denied = Join-Path $TestDrive 'denied'
+        $previous = $env:PSModulePath
+        $env:PSModulePath = $denied + [IO.Path]::PathSeparator + $readable
+        try {
+            Mock Test-Path { $true }
+            Mock Test-Path { throw [UnauthorizedAccessException]::new("Access to the path '$denied' is denied.", [IO.IOException]::new('Permission denied')) } -ParameterFilter { $LiteralPath -eq $denied }
+            $ErrorActionPreference = 'Stop'
+            $folders = @(Get-ModuleFolders)
+            $folders | Should -Contain $readable
+            $folders | Should -Not -Contain $denied
+        } finally { $env:PSModulePath = $previous }
+    }
+}
+
 Describe 'Agent guardrails' {
     BeforeAll {
         $scripts = (Resolve-Path "$PSScriptRoot\..").Path

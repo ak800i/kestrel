@@ -8,6 +8,20 @@ BeforeAll {
 }
 
 Describe 'Converting an A71 recording' {
+    # CI of 2026-12-24 on Ubuntu: .NET read the allowlist's path with Windows' separator as one file name. The paths go
+    # through PowerShell, which takes either separator and a path relative to the current location.
+    It 'takes its paths as PowerShell resolves them, relative to the current location and with either separator' {
+        $app = 'com.sec.android.app.clockpackage'
+        $tree = [xml]"<hierarchy><node package=`"$app`" class=`"android.widget.FrameLayout`" resource-id=`"$app`:id/alarm_list_cardView`"><node package=`"$app`" class=`"android.view.ViewGroup`" resource-id=`"$app`:id/alarm_list_item`"><node package=`"$app`" class=`"android.widget.TextView`" resource-id=`"$app`:id/alarm_list_alarm_name`" text=`"K123abcdA`"/></node></node></hierarchy>"
+        $folder = Join-Path $TestDrive 'relative paths'
+        New-Item -ItemType Directory -Path (Join-Path $folder 'lib/fixtures') -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../lib/fixtures/samsung-clock.json') -Destination (Join-Path $folder 'lib/fixtures')
+        Push-Location -LiteralPath $folder
+        try {
+            $null = ConvertTo-Fixture -Tree $tree -Marker K123abcdA -Allowlist 'lib\fixtures/samsung-clock.json' -Out 'fixture.xml'
+        } finally { Pop-Location }
+        [IO.File]::ReadAllText((Join-Path $folder 'fixture.xml')) | Should -Match 'K123abcdA'
+    }
     It 'keeps only exact additional labels that the same run has recorded' {
         $app = 'com.sec.android.app.clockpackage'
         $card = "<node package=`"$app`" class=`"android.widget.FrameLayout`" resource-id=`"$app`:id/alarm_list_cardView`"><node package=`"$app`" class=`"android.view.ViewGroup`" resource-id=`"$app`:id/alarm_list_item`"><node package=`"$app`" class=`"android.widget.TextView`" resource-id=`"$app`:id/alarm_list_alarm_name`" text=`"K123abcdA`"/></node></node>"

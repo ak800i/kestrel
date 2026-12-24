@@ -207,6 +207,8 @@ function Add-FixtureNode($Source, $Parent, $Rules, [string]$Marker, $Counts) {
 }
 
 function ConvertTo-Fixture([string]$Path, [string]$Marker, [string]$Allowlist, [string]$Out, [xml]$Tree, [string]$RingDay, [ref]$Review, [string[]]$OtherLabels = @()) {
+    # .NET takes neither the current location nor, on Linux, Windows' separator, so every path goes through PowerShell first.
+    $Allowlist, $Path, $Out = foreach ($name in $Allowlist, $Path, $Out) { if ($name) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($name) } else { $name } }
     $rules = [IO.File]::ReadAllText($Allowlist) | ConvertFrom-Json
     $rules | Add-Member -NotePropertyName ringDay -NotePropertyValue $RingDay
     foreach ($label in $OtherLabels) {

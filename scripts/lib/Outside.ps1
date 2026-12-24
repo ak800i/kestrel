@@ -9,7 +9,18 @@ function Get-ModuleFolders {
         $folders += Join-Path $env:ProgramFiles 'PowerShell\7\Modules'
         $folders += Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
     }
-    $folders | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Sort-Object -Unique
+    $folders | Where-Object { $_ -and (Test-ReadableFolder $_) } | Sort-Object -Unique
+}
+
+# A folder that this user may not read, such as another user's module folder in PSModulePath on Linux, is none that this
+# user's tools could write either.
+function Test-ReadableFolder([string]$Path) {
+    try {
+        Test-Path -LiteralPath $Path -PathType Container
+    } catch {
+        for ($e = $_.Exception; $e; $e = $e.InnerException) { if ($e -is [UnauthorizedAccessException]) { return $false } }
+        throw
+    }
 }
 
 function Get-WatchedState([switch]$ModulesOnly) {
