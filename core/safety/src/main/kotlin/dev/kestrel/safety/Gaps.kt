@@ -20,9 +20,10 @@ import dev.kestrel.commands.text.Normalizer
  *   several texts only where the screen's structure lets it ([Joined.joins]: plain texts inside one line, or on lines
  *   that stand right after one another and are not interactive; fields' values on lines that stand right after one
  *   another) and only when its groups have the sizes of the rule's groups ([DigitRule.joinedGroups]).
- * - **A code**, a short group found near a keyword, splits only at one space or dash ([CODE_GAP]), never a line break,
- *   and so does the rule that makes a code part of a longer number ([CODE_CHARS]), because the model reads a code alone
- *   on its line.
+ * - **A code**, a short group found near a keyword, splits only at one space or dash ([CODE_GAP]), and so does the rule
+ *   that makes a code part of a longer number ([CODE_CHARS]), because the model reads a code alone on its line. Inside one
+ *   text that holds a code keyword, one line break also splits a code ([CODE_LINE_GAP]) where its groups are no code alone,
+ *   as an element's text that keeps its line breaks shows "Verification code: 482", a line break and "913" (plan 9B, A80).
  */
 internal object Gaps {
     /** The gaps of a code in the plain form: one space or dash, never a line break. */
@@ -30,6 +31,9 @@ internal object Gaps {
 
     /** A gap between a code's groups. */
     val CODE_GAP: String = CODE_CHARS.joinToString("", prefix = "[", postfix = "]")
+
+    /** A gap between a code's groups inside one text that holds a code keyword: [CODE_GAP] or one line break. */
+    val CODE_LINE_GAP: String = "(?:$CODE_GAP|\\n)"
 
     /** The gaps of an exact value, an IBAN and a card in the plain form: spaces, dashes and line breaks. */
     val RUN_CHARS: Set<Char> = setOf('\n') + CODE_CHARS

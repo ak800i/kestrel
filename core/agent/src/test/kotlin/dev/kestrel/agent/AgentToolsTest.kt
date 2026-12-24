@@ -199,6 +199,26 @@ class AgentToolsTest {
         assertTrue(second, second.startsWith("${end + 1}–"))
     }
 
+    // A80: a one-time code whose groups a line break splits inside a note is redacted before the observation and before
+    // look_closer's pages, which page the redacted text, so neither shows its digits, also where a page would end between them.
+    @Test
+    fun aCodeSplitByALineBreakStaysRedactedInTheObservationAndLookClosersPages() = runTest {
+        // The code's first line ends just before a page's 4,000th character, so that a page of the unredacted text ended there.
+        val edge = 3975
+        val pad = "Plain words.\n"
+        val head = pad.repeat(edge / pad.length).let { it + "y".repeat(edge - it.length - 1) + "\n" }
+        val note = head + "Verification code: 731\n596\n" + pad.repeat(200)
+        val screen = ScreenBuilder.screen("com.example.notes") { field("Note", note, 300, viewId = "editor") }
+        val closer = call("look_closer", "Note", null, null, "reason" to "read the whole note")
+        val harness = Harness(screen, listOf(closer, closer, call("fail", null, null, null, "reason" to "Stop.")))
+
+        harness.run("Read my note")
+
+        val requests = (0..2).map(harness::requestText)
+        assertTrue(requests.none { "731" in it || "596" in it })
+        assertTrue(requests.last(), "[OTP_1]" in requests.last())
+    }
+
     // A78: a tap on a key that shows one digit names the readout's digits before and after it, and says when they are not
     // the digits before followed by that key, so that a wrong key or a doubled press shows at once.
     @Test
