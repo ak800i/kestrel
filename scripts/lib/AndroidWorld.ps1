@@ -823,7 +823,8 @@ function Wait-BenchmarkShards($Shards, [int]$Minutes) {
 }
 
 # A run of the named tasks $Names side by side on every benchmark AVD that is free (-Parallel; plan 9B's fast loop): this
-# worktree's committed build is checked first (Assert-BenchmarkBuildCommitted); it takes the lock of each free benchmark
+# worktree's committed build is checked first (Assert-BenchmarkBuildCommitted) and the build's JDK named for every shard
+# (Get-KestrelJdk); it takes the lock of each free benchmark
 # AVD (Enter-FreeBenchmarkLocks), gives back those that the tasks do not need, starts those AVDs one after the other and
 # leaves out one that cannot start (Start-BenchmarkAvds), splits the tasks across the rest (Split-BenchmarkTasks), starts
 # each shard on its AVD (Start-BenchmarkShard, a run of named tasks with its own watchdog, build check,
@@ -834,6 +835,9 @@ function Invoke-BenchmarkParallelRun([string]$Root, [string]$LockFolder, [string
     if ($Repeat -lt 1) { throw "-Repeat takes the number of trials, 1 or more, not $Repeat." }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Assert-BenchmarkBuildCommitted -Root $Root
+    # The build's JDK, named once here (Get-KestrelJdk keeps it in KESTREL_BUILD_JDK), which every shard inherits: a shard
+    # that asked Gradle itself ran Gradle outside gradle.lock, and another shard's stop of Gradle after its build ended it.
+    Get-KestrelJdk | Out-Null
     $held = @(Enter-FreeBenchmarkLocks -Folder $LockFolder)
     $shards = @()
     try {
