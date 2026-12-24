@@ -1464,3 +1464,60 @@ Two reviews of `19708aa7..9ce01cd7` found seven problems. The fixes are `82fd7a4
 **The scoreboard** at `42545284`: 19 tasks measured at HEAD and 97 stale. It projects 12.1 % from the tasks measured at HEAD and 69.8 % with the stale tasks at their last rate (69.0 % at `930c781b`), so no full run may start.
 
 The gate passed: `scripts\test-scripts.ps1` (1,439 tests in PowerShell 7), `testDebugUnitTest`, `lintDebug`, `ktlintCheck`, the agent's JVM tests and the 77 AndroidWorld host tests.
+
+### A78. A delete is never tapped twice, and the rows, texts and popups of Navigation, 23–24 December 2026
+
+The batch ran under the lock of job `9b-batch3`. The design spec records the rules: [`repeat`, `scroll` and a keypad's readout](../specs/2026-11-12-kestrel-design.md#114-tools), [the observation](../specs/2026-11-12-kestrel-design.md#113-observation-format) and [`look_closer`](../specs/2026-11-12-kestrel-design.md#116-looking-closer). No task or app name enters a decision. Each new or strengthened test failed first, on the code before the change or with its guard removed through `scripts\Break-OnPurpose.ps1`, and passed with the code restored.
+
+**Part A: the destructive loop has no retry** (`438e7e32`). Three review rounds in a row found that each fix of when the loop may tap a delete again opened another way to delete too much. The retry is gone, and section 11.4 holds the one rule:
+
+- Each matching row gets at most one tap of its delete control. The removal counts only when the list's own count dropped by one, or, while the list reports no count, the acted rows that show dropped by one and no other row left except at the list's edge. Anything else stops the loop as ambiguous with its reason. Rows that look as before prove nothing, also in a list that shows all of its rows; a count that stayed while the rows dropped contradicts them.
+- Whether an action deletes is the safety check's category of a tap on the control (`TaskRun.category`, the same assessment that asks for a delete's confirmation), never the declared effect. A deleting control under `edit`, `state` or `open-and-return` is refused before it runs.
+- A list shows its end, or all of its rows, only together with its scrolling container: no ancestor in its window that moves up and down offers a scroll on, or scrolls without saying which way, and a list that does not scroll itself shows its rows inside its window. An end that the list's count contradicts (more items than its rows' positions reach) is no end, also after a scroll that moved nothing; the loop then stops without progress.
+
+On the code before the change: a count that lagged behind, with an equal row sliding in, got 2 delete taps where 1 was asked for; a list that an app refilled with an equal row got 8; a delete declared as an edit tapped once, in `ListLoopTest` and in the run test through the real safety check; a plain list in a scrolling parent ended its read with 0 scrolls instead of 2; a list whose count said 9 with positions up to 6 ended with 0 scrolls instead of 1; a dead delete got 8 taps instead of 1. With the retry put back through `Break-OnPurpose`, five tests counted 2 or 8 taps; with the container rule, the refusal or the count rule removed, their tests failed in the same way.
+
+**Part B: the other review findings.**
+
+1. **A sideways fling** (high, `603278a3`). `far` flung the element's own bounds in any direction, so `scroll left far` on a vertical list swiped a row. A scroll, a swipe across a list and a fling now resolve their target by one rule (`ScrollActions.resolve`), and a fling that nothing scrolls sends no gesture (`NOTHING_SCROLLS`). With the axis rule removed, the test resolved a left fling on a vertical list to the list (`Resolved(index=0)`) instead of nothing.
+2. **The continuation cursor** (high, `438e7e32`). `from: here` now also needs the same context around the list in its window (the selected tab, texts and states, the window's title), the same row positions and the same states of every element of the rows. On the code before the change, a switch to another tab with the same list view and rows went on (`[Pasta, Soup]` instead of `[Pasta, Pasta]`); with the position or the state removed from the comparison, the changed positions and the changed checkbox went on too.
+3. **A parse that disagreed with OCR** (medium, `aa0d25f9`). Such a reply was asked for again also when it was cut at the output limit or filtered. Both kinds of failed parse now follow `VisionParses.worthAsking`; before, the test counted 2 requests instead of 1.
+
+**Part C: Navigation.**
+
+*The measurement.* `androidworld-run-20261223-223324` at `4fde4628` ran the 14 Navigation tasks: 5 of 14 passed in 1,782 s (the trial 1,737 s; both egress captures passed). ClockTimerEntry, SimpleDrawProCreateDrawing, SimpleSmsSendReceivedAddress, TasksCompletedTasksForDate and VlcCreateTwoPlaylists passed. Among the failures, the four causes of the analysis showed as follows:
+
+- Row attributes: a track list's row holds five texts, and the observation showed the first three, so the durations were never seen. A task list's due date and checkbox had lines of their own, and the reading order put one of them after the bottom bar's buttons, away from its row.
+- A cut text: Markor's editor showed 300 of 12,101 characters of the note, and the model asked for screenshots until the run was stuck.
+- An overlay: Contacts showed a tip in a smaller window in front of the app and a full-window scrim; the model tapped the scrim, which did nothing, then went Back to the home screen.
+- The keypad: ClockTimerEntry passed this time.
+
+*The fixes.*
+
+- Rows (`8f0eafc4`, `040e8803`): a row shows all of its texts, an element inside a list's row says `in row [n]`, and a list inside a scrolling container is no row of it. Before the change, the row test showed 3 of 4 texts and no line named its row; with the list rule removed, every row said `in row [2]`, the list. The first single runs found that bug: every Tasks row said `in row [4]`.
+- A cut text (`8f0eafc4`, `22bd07f8`, `73680a47`): a value or a label that its line cuts says `(cut from N characters)`, the table keeps the whole redacted text, and `look_closer` on it reads that text in pages of 4,000 characters with 100 characters of overlap, before any OCR or screenshot. Each page is progress. Before the change, `look_closer` ran OCR on the field; the single run then showed that three pages in a row switched models and stopped the run as stuck one page before the end, and with the progress removed, the test saw that switch.
+- Popups (`8f0eafc4`, `84c0ec61`): a smaller app window in front of the app without the focus is a popup (`Popup` in the header, `popup` on its lines), a label-less clickable leaf that covers its window says `covers the window`, and the system prompt says what both mean. Before the change, none of the marks showed; with the leaf rule removed, a screen's clickable root was called a backdrop.
+- The keypad's readout (`02bbcdf2`, `17631150`): after a tap that changes a readout of digits on the same screen, the result names its digits before and after, with the key, and says when they are not the digits before followed by that key. The single run showed a false readout when a tap opened another screen with dates on it; the readout now needs the same screen and texts that were there before the tap. With either guard removed, its test case failed.
+
+The prompt grew to about 10,100 characters, and `SystemPromptTest` now allows 10,200. A replay of OpenAppTaskEval's step 2 (47 s, 5 samples) changed nothing, because a replay rebuilds the system prompt and the tools but keeps the recorded observation, so it cannot judge the observation's marks.
+
+**Runs on kestrel-aw**, all under the lock of job `9b-batch3`, after a cold start through the scripts:
+
+- `androidworld-run-20261223-233049` (`84c0ec61`; 607 s, the trial 534 s): 3 of 5. ExpenseDeleteMultiple passed (11 steps), OpenAppTaskEval passed (7 steps, the tip tapped at once), and SportsTrackerActivityDuration passed (7 steps, the duration read from the list). RecipeAddMultipleRecipesFromMarkor2 stopped as stuck and TasksHighPriorityTasks reached its limit, which led to `040e8803`, `73680a47` and `17631150`.
+- **The one targeted run**, `androidworld-run-20261223-235924` (`17631150`; 3,868 s, the trial 3,696 s; four egress captures passed; 157.12 credits): the 14 Navigation tasks, the four recipe tasks, both SportsTracker tasks and the ten-task regression sample, 18 of 30. The whole sample passed, each with the audit's acceptance. Navigation passed 7 of 14 instead of 5: ClockTimerEntry, OpenAppTaskEval, SimpleDrawProCreateDrawing, SimpleSmsSendReceivedAddress, SportsTrackerActivityDuration, TasksCompletedTasksForDate and VlcCreateTwoPlaylists. SportsTrackerActivitiesOnDate passed; SportsTrackerLongestDistanceActivity and the four recipe tasks did not.
+
+The batch stopped after this one cycle, because the causes left are not the four of the analysis:
+
+- RecipeAddMultipleRecipesFromMarkor2 read the whole note in 4 pages and reached its 60 steps while it entered the recipes.
+- TasksHighPriorityTasks and TasksHighPriorityTasksDueOnDate: the list shows no priority, the editor shows four choices without names, and each return from the editor asks whether to discard changes; both used their 10 steps.
+- SportsTrackerTotalDurationForCategoryThisWeek and SportsTrackerLongestDistanceActivity: a track's type shows only on its edit form, and 10 steps do not reach it for every track.
+- OsmAndMarker, OsmAndTrack and RetroPlaylistDuration: search scope and route semantics, and a playlist's length, as the analysis found.
+- RecipeDeleteDuplicateRecipes3: a call from the rows that show stopped at once with "a row that was opened is no longer in its place", A77's open issue of the places that measured drags carry.
+
+**Sockets.** On 23 December, kestrel-aw had leaked 12,018 bound sockets (A77). This batch counted the TCP connections and UDP endpoints of the emulator's `qemu-system-x86_64-headless` process with `Get-NetTCPConnection` and `Get-NetUDPEndpoint`, read-only. At the start of the measurement: 29 TCP and 46 UDP. After it, on the process of the cold boot after its first ten tasks: 22 TCP (5 bound) and 2 UDP. After the single runs, on the same process: 22 TCP (5 bound) and 2 UDP. After the targeted run, on the process of its cold boot: 28 TCP (10 bound) and 8 UDP. The count did not grow from run to run, and each cold boot starts a new process, so there was no leak to trace. The leak of 23 December came from an emulator that had run without a cold boot across many runs.
+
+**The scoreboard** at `17631150`: 30 tasks measured at HEAD and 86 stale. It projects 15.5 % from the tasks measured at HEAD and 72.4 % with the stale tasks at their last rate (69.8 % at `42545284`), so no full run may start.
+
+**A slip.** A scratch command wrote the new fling test into the main worktree's `ScrollActionsTest.kt` through a relative path. It was restored with `git checkout` at once, and `git -C H:\Code\kestrel status --short` was empty again; the test went into this worktree.
+
+The gate passed: `scripts\test-scripts.ps1`, `testDebugUnitTest`, `lintDebug`, `ktlintCheck`, the agent's 862 JVM tests and the 77 AndroidWorld host tests.
