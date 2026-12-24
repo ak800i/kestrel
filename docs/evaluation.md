@@ -245,6 +245,12 @@ A fix of the agent is checked from the smallest step up, and a full run of the 1
 
 The loop's first use, on 22 December 2026, found why the audit was unavailable in TasksDueNextWeek: the audit allowed 1,024 output tokens, which GPT-6 Luna's reasoning counts against, and with six read pages of evidence it reasoned through all of them without a verdict (4 of 5 replayed samples). With the run's own limit of 4,096 tokens, 5 of 5 samples gave a verdict, after up to 3,651 output tokens. Its times on this computer: a replay of 5 samples about 40 to 60 s, about 1.5 minutes with the build's check and 2.5 with an install; a run of one task about 4 minutes; the targeted set of 11 tasks about 18 minutes, with the cold boot after its first ten.
 
+### Maps and model comparisons
+
+AndroidWorld's `OsmAndApp.setup` downloads `Liechtenstein_europe.obf` into the app cache and copies it to `/storage/emulated/0/Android/data/net.osmand/files/`. Its snapshots cover only `/data/data`, not this folder. `Invoke-BenchmarkTrial` checks the cache against `tools\androidworld\app-data.lock.json`. After AndroidWorld initializes a task, `restore_external_assets` checks the map on the device for tasks that use the app. If the map is missing or differs, the harness copies the locked file back and checks its SHA-256 on the device. A failed check stops the run before Kestrel gets the goal. No separate map download or change to the task is needed.
+
+For a model comparison, run the same named tasks at the same commit with `-Configuration b` and then with `-Configuration b -Model <id>`. The first run uses the profile's models. The second uses the named model for both roles for the benchmark commands only. It does not edit the profile. Label it `b:<id>` and use `-Command scoreboard -Model <id>` to read it separately from the default scoreboard.
+
 ### The scoreboard and the owner's rule
 
 The owner's rule of 23 December 2026: no full run of the 116 tasks starts until the evidence says that Kestrel beats Coati's 86.5 %. The controller reads that as follows: the scoreboard at the current HEAD projects the score, and a full run starts only when the projection is at least 88 % and no task is unknown.

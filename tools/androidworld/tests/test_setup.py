@@ -15,8 +15,10 @@ from android_world.env import tools
 from android_world.env.setup_device import apps
 from android_world.env.setup_device import setup
 from android_world.utils import app_snapshot
+from android_world.utils import file_utils
 
 import emulator_setup
+import lifecycle
 import run_kestrel
 
 
@@ -50,6 +52,45 @@ class Adb:
 class Env:
   def __init__(self, texts):
     self.controller = types.SimpleNamespace(get_ui_elements=lambda: [types.SimpleNamespace(text=t, content_description=None) for t in texts])
+
+
+@pytest.mark.parametrize('copy_succeeds', [True, False])
+def test_task_restore_reinstates_a_missing_external_map_or_stops_before_the_goal(monkeypatch, tmp_path, copy_succeeds):
+  app = apps.OsmAndApp
+  name, = app.MAP_NAMES
+  remote = app.DEVICE_MAPS_PATH + name
+  local = tmp_path / name
+  local.write_bytes(b'locked map')
+  digest = hashlib.sha256(local.read_bytes()).hexdigest()
+  monkeypatch.setattr(emulator_setup.forwarder, 'read_lock', lambda: {'apps': [{'file': name, 'sha256': digest}]})
+  monkeypatch.setenv('KESTREL_APP_CACHE', str(tmp_path))
+  monkeypatch.setattr(apps, 'download_app_data', lambda filename: pytest.fail('A trial must not download app data'))
+  files = {}
+  copies = []
+
+  def copy(source, target, controller):
+    copies.append((source, target))
+    files[target] = digest if copy_succeeds else 'wrong'
+
+  def answer(env, command, path):
+    assert command == 'sha256sum'
+    return f'{files[path]}  {path}' if path in files else ''
+
+  monkeypatch.setattr(file_utils, 'copy_file_to_device', copy)
+  monkeypatch.setattr(adb_utils, 'check_ok', lambda *args: None)
+  monkeypatch.setattr(emulator_setup, '_answer', answer)
+  monkeypatch.setattr(emulator_setup, '_shell', lambda *args: None)
+  task = types.SimpleNamespace(name='test', app_names=(app.app_name,), initialize_task=lambda env: None)
+  context = types.SimpleNamespace(begin=lambda *args: None)
+  instance = run_kestrel._Instance(task, 'test_0', context)
+  if copy_succeeds:
+    instance.initialize_task(Env([]))
+    instance.initialize_task(Env([]))
+    assert files.get(remote) == digest
+    assert copies == [(str(local), remote)]
+  else:
+    with pytest.raises(lifecycle.RunAbort, match=name):
+      instance.initialize_task(Env([]))
 
 
 def test_an_app_whose_setup_fails_twice_is_recorded_with_its_screen_and_the_setup_names_it(monkeypatch, tmp_path):

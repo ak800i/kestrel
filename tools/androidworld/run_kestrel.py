@@ -85,6 +85,7 @@ class _Instance:
   def initialize_task(self, env: interface.AsyncEnv) -> None:
     self._context.begin(self._task.name, self._name)
     self._task.initialize_task(env)
+    emulator_setup.restore_external_assets(env, self._task.app_names)
 
   def __getattr__(self, attribute: str) -> Any:
     return getattr(self._task, attribute)

@@ -30,8 +30,10 @@ from android_world.env import tools
 from android_world.env.setup_device import apps
 from android_world.env.setup_device import setup
 from android_world.utils import app_snapshot
+from android_world.utils import file_utils
 
 import forwarder
+import lifecycle
 
 # Where the app snapshots live: a folder that a boot keeps (amendment A40).
 SNAPSHOT_DATA = '/data/local/tmp/android_world/snapshots'
@@ -106,6 +108,44 @@ ON_THIS_IMAGE: dict[type, Callable[[interface.AsyncEnv], None]] = {
 
 def _answer(env: interface.AsyncEnv, *words: str) -> str:
   return adb_utils.issue_generic_request(['shell', *words], env.controller).generic.output.decode()
+
+
+# AndroidWorld snapshots only /data/data. These setup assets live on emulated external storage.
+EXTERNAL_ASSETS = {
+    apps.OsmAndApp.app_name: (apps.OsmAndApp.DEVICE_MAPS_PATH, apps.OsmAndApp.MAP_NAMES),
+}
+
+
+def _restore_asset(env: interface.AsyncEnv, directory: str, name: str, digest: str) -> None:
+  path = file_utils.convert_to_posix_path(directory, name)
+
+  def matches() -> bool:
+    return _answer(env, 'sha256sum', path).partition(' ')[0] == digest
+
+  if matches():
+    return
+  source = os.path.join(os.environ['KESTREL_APP_CACHE'], name)
+  if forwarder.sha256(source) != digest:
+    raise lifecycle.RunAbort(f'Unverified cached asset: {name}')
+  _shell(env, 'mkdir', '-p', directory)
+  adb_utils.check_ok(file_utils.copy_file_to_device(source, path, env.controller))
+  _shell(env, 'chcon', 'u:object_r:media_rw_data_file:s0', path)
+  if not matches():
+    raise lifecycle.RunAbort(f'Unverified device asset: {name}')
+
+
+def restore_external_assets(env: interface.AsyncEnv, app_names: tuple[str, ...]) -> None:
+  """Complete the task's snapshot restore from the app cache that Invoke-BenchmarkTrial checked."""
+  for app_name in app_names:
+    if app_name not in EXTERNAL_ASSETS:
+      continue
+    directory, names = EXTERNAL_ASSETS[app_name]
+    try:
+      locked = {item['file']: item['sha256'] for item in forwarder.read_lock()['apps']}
+      for name in names:
+        _restore_asset(env, directory, name, locked[name])
+    except Exception as error:
+      raise lifecycle.RunAbort(f'Failed to restore assets of {app_name}: {type(error).__name__}') from error
 
 
 def _manages_all_files(app: type) -> Callable[[interface.AsyncEnv], bool]:

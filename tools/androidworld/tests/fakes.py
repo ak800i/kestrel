@@ -54,6 +54,7 @@ def make_task(name: str, goal: str, events: list[str], *, success: float = 1.0, 
   cls = type(name, (), {'initialize_task': initialize_task, 'is_successful': is_successful, 'tear_down': tear_down})
   task = cls()
   task.name = name
+  task.app_names = ()
   task.goal = goal
   task.complexity = complexity
   task.start_on_home_screen = True

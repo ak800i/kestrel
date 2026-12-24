@@ -167,6 +167,7 @@ function Get-AndroidWorldEnvironment([string]$Root, $EvalTool) {
     $environment = [ordered]@{
         TEMP = $paths.Temp
         TMP = $paths.Temp
+        KESTREL_APP_CACHE = $paths.AppCache
         PIP_CACHE_DIR = Join-Path $paths.Cache 'pip'
         PIP_CONFIG_FILE = 'NUL'
         PIP_DISABLE_PIP_VERSION_CHECK = '1'
