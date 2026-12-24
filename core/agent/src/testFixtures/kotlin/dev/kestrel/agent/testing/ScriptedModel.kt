@@ -106,7 +106,8 @@ class ScriptedModel(
     val parses: List<ChatRequest> get() = recorded.filter { VisionParses.isParse(it.second) }.map { it.second }
     val parseRoles: List<ModelRole> get() = recorded.filter { VisionParses.isParse(it.second) }.map { it.first }
 
-    private fun aside(request: ChatRequest): Boolean = CompletionAudits.isAudit(request) || VisionParses.isParse(request)
+    /** Whether [request] goes beside the run's steps, a completion audit's or a vision parse's, which [requests] leaves out. */
+    fun aside(request: ChatRequest): Boolean = CompletionAudits.isAudit(request) || VisionParses.isParse(request)
 
     /** The completion audits' requests (plan 9B, Task 11), in order, and the roles that answered them. */
     val audits: List<ChatRequest> get() = recorded.filter { CompletionAudits.isAudit(it.second) }.map { it.second }

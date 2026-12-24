@@ -518,7 +518,7 @@ class GoalRunnerTest {
 
         val end = listener.ends.single()
         assertEquals(EndReason.FINISHED, end.report.end)
-        assertTrue(end.answer!!.endsWith(" I got 'Make it 7:30' too late to act on it; say it again as a new command."))
+        assertTrue(end.answer, end.answer!!.endsWith(" I got 'Make it 7:30' too late to act on it; say it again as a new command."))
         assertTrue(goal.inbox.pending().isEmpty())
     }
 

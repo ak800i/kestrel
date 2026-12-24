@@ -129,7 +129,10 @@ class FakeGoalEnvironment(
         override val model: ModelInfo
             get() = scripted.model.let { it.copy(choice = choice, lightweight = it.lightweight.copy(takesImages = it.lightweight.takesImages || images)) }
 
+        // The hooks number the requests as [ScriptedModel.requests] does: a step's or a draft's; an audit or a parse beside the
+        // run's steps calls neither hook, so that a test's numbers stay those of its script (plan 9B, A81).
         override suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse {
+            if (scripted.aside(request)) return scripted.call(role, request, step)
             before(scripted.requests.size + 1)
             return scripted.call(role, request, step).also { after(scripted.requests.size) }
         }
