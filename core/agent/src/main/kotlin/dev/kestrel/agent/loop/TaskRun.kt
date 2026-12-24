@@ -473,7 +473,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (started != null) trace.skillStarted()
         val begun = RunGuidance.Part.joined(listOfNotNull(scoped, started))
         val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, begun?.text)
-        val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null)
+        val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null, steps = task.limits.replies)
         // The records block's quoted texts and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
         shared?.let { sent(it.text.text) }

@@ -941,7 +941,8 @@ class AgentGoalTest {
                 "What Kestrel did so far, in its own notes: \"opened Viber\" · \"sent the message to Ana\"\n" +
                 "Look at the screen afresh; it may have changed.\n" +
                 "Today is Friday, 20 November 2026, 10:20.\n" +
-                "This task may send messages after the owner confirms.",
+                "This task may send messages after the owner confirms.\n" +
+                "This round may take up to 500 steps; each result names its step, and each action of a repeat is a step of its own.",
             firstMessage(harness),
         )
         assertTrue(harness.goal.traces.none { it is TraceEntry.Requested })
@@ -957,8 +958,8 @@ class AgentGoalTest {
         full.run("Delete the chat with Mila")
         standard.run("Delete the chat with Mila")
 
-        assertTrue(firstMessage(full).endsWith("\nThis task may send messages and delete things without asking the owner."))
-        assertTrue(firstMessage(standard).endsWith("\nThis task may delete things after the owner confirms."))
+        assertTrue(firstMessage(full).lines().contains("This task may send messages and delete things without asking the owner."))
+        assertTrue(firstMessage(standard).lines().contains("This task may delete things after the owner confirms."))
     }
 
     // Plan 6C: with datamarking a resumed goal's checklist and Kestrel's notes are marked as data, and the owner's goal is not.

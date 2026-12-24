@@ -95,6 +95,19 @@ class LimitsTest {
         assertTrue(question, question.endsWith(" Continue?"))
     }
 
+    // Plan 9B, A79: the model plans within the round's steps only when it knows them, so the task message names them, and
+    // that each of a repeat's actions is a step; with 10 steps, a model that verified every equal row by opening it ran out.
+    @Test
+    fun theTaskMessageNamesTheRoundsSteps() = runTest {
+        val harness = harness(goingOn(1))
+        harness.owner.answers += Answer.No
+
+        harness.run(keepGoing(GoalLimits(replies = 4)))
+
+        val message = harness.requestText(0)
+        assertTrue(message, "This round may take up to 4 steps; each result names its step, and each action of a repeat is a step of its own." in message)
+    }
+
     @Test
     fun aYesGivesTheSameAgainAndNoAnswerPausesTheGoal() = runTest {
         val harness = harness(goingOn(10))
