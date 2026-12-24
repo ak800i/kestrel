@@ -46,6 +46,19 @@ class SnapshotBuilderTest {
         assertEquals(listOf(null, 3, null, 4, null), elements.map { it.listRow })
     }
 
+    // Plan 9B, A79: a text keeps its line breaks, which separate a note's records, while its label and key stay on one line.
+    @Test
+    fun aTextKeepsItsLineBreaksAndItsLabelIsOneLine() {
+        val note = FakeNode(text = "title|servings\r\nSoup|2  servings\u2028\n\n Pie|4 servings ", className = "android.widget.EditText", editable = true)
+        val paragraph = FakeNode(text = "First line\nSecond line", className = "android.widget.TextView")
+
+        val elements = build(FakeWindow(FakeNode(className = "android.widget.FrameLayout", children = listOf(note, paragraph)))).snapshot.elements
+
+        assertEquals("title|servings\nSoup|2 servings\n\n\nPie|4 servings", elements.single { it.editable }.text)
+        val shown = elements.single { it.className == "android.widget.TextView" }
+        assertEquals("First line\nSecond line" to "First line Second line", shown.text to shown.label)
+    }
+
     @Test
     fun aSliderIsActionableWithoutANameAndAProgressBarIsNot() {
         val slider = FakeNode(className = "android.widget.SeekBar", slider = true)

@@ -120,10 +120,11 @@ class SnapshotBuilder(
         out: MutableList<Draft>,
     ): List<String> {
         if (!node.visible || depth > MAX_DEPTH || out.size >= MAX_ELEMENTS) return emptyList()
-        val text = if (node.password) null else Labels.clean(node.text)
+        // The text keeps its line breaks; a label, which names the element and builds its key, is one line.
+        val text = if (node.password) null else Labels.text(node.text)
         val name = Labels.clean(node.contentDescription) ?: Labels.clean(node.supplementalDescription) ?: Labels.clean(node.hint)
         // A text field is named by its description, supplemental description or hint, never by what was typed into it.
-        val ownLabel = if (node.editable) name else text ?: name
+        val ownLabel = if (node.editable) name else Labels.clean(text) ?: name
         val bounds = node.bounds.intersect(read.window.bounds)
         if (bounds != null) read.visible(node, depth, bounds)
         // A slider counts as actionable, so that it gets a number, also without a name of its own.
