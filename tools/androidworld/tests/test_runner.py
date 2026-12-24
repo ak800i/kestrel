@@ -9,8 +9,11 @@ import os
 import shutil
 import subprocess
 import sys
+import types
 
 import pytest
+from android_env.components import adb_controller
+from android_env.components import config_classes
 from android_world import registry
 from android_world import suite_utils
 from android_world.env import android_world_controller
@@ -25,9 +28,24 @@ from fakes import FakeBridge, FakeEnv, FakeKestrel, make_task
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def test_the_runner_refuses_every_console_port_but_kestrel_aws(capsys):
+def test_the_runner_refuses_every_console_port_but_the_benchmark_avds(capsys):
   assert run_kestrel.main(['--console_port', '5554', '--adb_path', 'adb', '--checkpoint_dir', 'c', '--trial', 't']) == run_kestrel.EXIT_REFUSED
-  assert 'kestrel-aw only' in capsys.readouterr().out
+  assert 'REFUSED: AndroidWorld runs on the benchmark AVDs only, whose console ports are 5570, 5572, 5574, not 5554.' in capsys.readouterr().out
+
+
+def test_the_runner_connects_to_the_grpc_port_that_the_registry_gives_the_benchmark_avd_of_its_console_port(monkeypatch, tmp_path):
+  assert run_kestrel.benchmark_grpc_ports() == {5570: 8554, 5572: 8556, 5574: 8558}
+  built = []
+  monkeypatch.setattr(run_kestrel.forwarder, 'install', lambda adb: None)
+  monkeypatch.setattr(run_kestrel, 'controller', lambda port, adb, grpc: built.append((port, grpc)) or 'controller')
+  monkeypatch.setattr(run_kestrel.interface, 'AsyncAndroidEnv', lambda controller: types.SimpleNamespace(close=lambda: None))
+  monkeypatch.setattr(run_kestrel.env_launcher, 'setup_env', lambda env, emulator_setup, freeze_datetime: None)
+  monkeypatch.setattr(run_kestrel.emulator_setup, 'setup_apps', lambda env, adb, folder: [])
+
+  code = run_kestrel.main(['--console_port', '5572', '--adb_path', 'adb', '--checkpoint_dir', str(tmp_path / 'c'), '--trial', str(tmp_path), '--perform_emulator_setup'])
+
+  assert code == run_kestrel.EXIT_DONE
+  assert built == [(5572, 8556)]
 
 
 def test_the_controller_is_get_controllers_at_the_pin_with_the_forwarders_own_install_off(monkeypatch):
@@ -211,3 +229,26 @@ def test_quiescence_ends_only_a_bridge_process_that_still_runs_and_is_the_eval_t
   quiesces = [call for call in bridge.calls if call[1] == 'quiesce']
   assert ['--bridge-job' in call for call in quiesces] == [False, True, False]
   assert quiesces[1][quiesces[1].index('--bridge-job') + 1] == str(ours.pid)
+
+
+def test_a_runner_never_restarts_the_adb_server_that_every_device_of_this_computer_shares(monkeypatch):
+  calls = []
+
+  def check_output(command, **kwargs):
+    calls.append(command[3:])
+    if command[3:4] == ['-s']:
+      raise subprocess.CalledProcessError(1, command, output=b'error: device offline')
+    return b''
+
+  monkeypatch.setattr(adb_controller.subprocess, 'check_output', check_output)
+  monkeypatch.setattr(adb_controller.time, 'sleep', lambda seconds: None)
+  controller = adb_controller.AdbController(config_classes.AdbControllerConfig(adb_path='adb', device_name='emulator-5572'))
+
+  with pytest.raises(adb_controller.errors.AdbControllerError):
+    controller.execute_command(['shell', 'true'])
+
+  assert not [c for c in calls if 'kill-server' in c or 'start-server' in c]
+  assert len([c for c in calls if c[:1] == ['-s']]) == 2
+  # The pinned AdbController retries a failed device command once and restarts its server in between, which the runner
+  # replaces; a new pin is checked again.
+  assert hashlib.sha256(inspect.getsource(adb_controller.AdbController.execute_command).encode()).hexdigest() == run_kestrel.EXECUTE_COMMAND_SHA256

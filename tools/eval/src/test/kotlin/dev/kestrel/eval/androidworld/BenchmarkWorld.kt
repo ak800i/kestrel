@@ -96,8 +96,8 @@ class BenchmarkWorld {
     }
 
     fun opening() = BenchmarkOpen(
-        trial, device, hooks, clock, BenchmarkAvdGuard(adb, hooks), accessibility, BenchmarkCapture(device, clock, keys, collectors),
-        { BenchmarkDeviceCheck(adb).check() }, { "20261215-210000" }, { from, to -> kestrelChanges(from, to) },
+        trial, device, hooks, clock, BenchmarkAvdGuard(BenchmarkDeviceCheck(adb, FakeBenchmarkDevice.AVD), hooks), accessibility, BenchmarkCapture(device, clock, keys, collectors),
+        { BenchmarkDeviceCheck(adb, FakeBenchmarkDevice.AVD).check() }, { "20261215-210000" }, { from, to -> kestrelChanges(from, to) },
     )
 
     /**

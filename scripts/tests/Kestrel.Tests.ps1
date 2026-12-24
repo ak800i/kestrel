@@ -190,7 +190,7 @@ Describe 'The settings helpers' {
             foreach ($avd in 'kestrel-api37', 'kestrel-api37b') {
                 Set-FakeDevice -Avd $avd
                 $thrown = { Assert-TestDevice -Serial emulator-5554 -Needs benchmark } | Should -Throw -PassThru
-                $thrown.Exception.Message | Should -BeExactly "Refusing to use emulator-5554 ($avd): this run needs the benchmark AVD kestrel-aw, which only AndroidWorld uses (docs\testing.md, the test AVDs)."
+                $thrown.Exception.Message | Should -BeExactly "Refusing to use emulator-5554 ($avd): this run needs a benchmark AVD (kestrel-aw, kestrel-aw2, kestrel-aw3), which only AndroidWorld uses (docs\testing.md, the test AVDs)."
             }
         }
 
@@ -1290,7 +1290,7 @@ Describe 'The emulator''s window and clipboard sharing' {
         foreach ($name in 'zoran', 'kestrel-api37-old', 'kestrel-release-test') {
             Mock Invoke-TimedProcess { [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "$name`r`nOK" } }
 
-            Restart-KestrelEmulator -Serial 'emulator-5554' -Window $true | Should -Be 'emulator-5554 is not a test emulator (kestrel-api37, kestrel-api37b, kestrel-aw), so it was not closed'
+            Restart-KestrelEmulator -Serial 'emulator-5554' -Window $true | Should -Be 'emulator-5554 is not a test emulator (kestrel-api37, kestrel-api37b, kestrel-aw, kestrel-aw2, kestrel-aw3), so it was not closed'
         }
 
         Should -Invoke Invoke-TimedProcess -Times 3 -Exactly
@@ -1434,7 +1434,7 @@ Describe 'Starting a test AVD' {
     }
 
     It 'refuses an AVD that is no shared test AVD, before it reads anything' {
-        { Start-KestrelEmulator -AvdName zoran -Window $false } | Should -Throw 'zoran is not a test AVD that the scripts start; use one of: kestrel-api37, kestrel-api37b, kestrel-aw.'
+        { Start-KestrelEmulator -AvdName zoran -Window $false } | Should -Throw 'zoran is not a test AVD that the scripts start; use one of: kestrel-api37, kestrel-api37b, kestrel-aw, kestrel-aw2, kestrel-aw3.'
 
         Should -Invoke Find-EmulatorSerial -Times 0 -Exactly
     }
@@ -1527,7 +1527,7 @@ Describe 'Stopping kestrel-api37 after Android wrote its disk' {
     It 'closes nothing, and does not sync, on an emulator whose console does not name kestrel-api37' {
         Mock Invoke-TimedProcess { $calls.Add("$($ArgumentList | Select-Object -Skip 2)"); [pscustomobject]@{ Completed = $true; ExitCode = 0; Output = "zoran`r`nOK" } }
 
-        Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly 'emulator-5554 is not a test emulator (kestrel-api37, kestrel-api37b, kestrel-aw), so it was not closed'
+        Stop-KestrelEmulator -Serial 'emulator-5554' | Should -BeExactly 'emulator-5554 is not a test emulator (kestrel-api37, kestrel-api37b, kestrel-aw, kestrel-aw2, kestrel-aw3), so it was not closed'
 
         @($calls) | Should -BeExactly @('emu avd name')
     }

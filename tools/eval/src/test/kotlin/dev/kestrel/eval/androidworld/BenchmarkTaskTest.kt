@@ -29,7 +29,7 @@ class BenchmarkTaskTest {
     }
 
     private fun task(hooks: dev.kestrel.eval.hook.Hooks = world.hooks.inSession("b1")) = BenchmarkTask(
-        world.device, hooks, world.clock, BenchmarkAvdGuard(world.adb, world.hooks), BenchmarkServices(world.device, world.hooks, world.clock),
+        world.device, hooks, world.clock, BenchmarkAvdGuard(BenchmarkDeviceCheck(world.adb, FakeBenchmarkDevice.AVD), world.hooks), BenchmarkServices(world.device, world.hooks, world.clock),
         { attested.add(it) }, lock, world.trial.resolve("transcripts"), world.trial.resolve("requests"), {}, { reports.add(it) }, { PC_TIME },
     )
 

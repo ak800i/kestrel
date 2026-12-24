@@ -4,8 +4,8 @@ import dev.kestrel.eval.device.FakeAdb
 
 /** kestrel-aw as the benchmark's device check reads it through adb: the emulator's AVD, RIL and SIM, and no Google account. */
 object FakeBenchmarkDevice {
-    fun adb(sim: String = "LOADED", iccid: String = EMULATOR_PARCEL, registry: String = REGISTRY, accounts: String = NO_ACCOUNTS) =
-        FakeAdb(serial = "emulator-5570", avd = "kestrel-aw", sdk = 33).apply {
+    fun adb(sim: String = "LOADED", iccid: String = EMULATOR_PARCEL, registry: String = REGISTRY, accounts: String = NO_ACCOUNTS, avd: String = AVD) =
+        FakeAdb(serial = "emulator-5570", avd = avd, sdk = 33).apply {
             props["ro.kernel.qemu"] = "1"
             props["gsm.version.ril-impl"] = "android reference-ril 1.0"
             props["gsm.sim.state"] = sim
@@ -17,6 +17,7 @@ object FakeBenchmarkDevice {
             on("""^cat /proc/uptime$""") { "1234.56 7890.12\n" }
         }
 
+    const val AVD = "kestrel-aw"
     const val EMULATOR_PARCEL = "Result: Parcel(\n  0x00000000: 00000000 00000014 00390038 00360038 '........8.9.8.6.'\n" +
         "  0x00000010: 00330030 00380031 00340036 00320030 '0.3.1.8.6.4.0.2.'\n  0x00000020: 00300032 00330031 00380033 00370039 '2.0.1.3.3.8.9.7.'\n" +
         "  0x00000030: 00000000                            '....            ')"

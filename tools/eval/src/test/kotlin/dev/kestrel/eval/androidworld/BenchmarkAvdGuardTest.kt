@@ -20,7 +20,7 @@ class BenchmarkAvdGuardTest {
         hook("PROVIDER_STANDIN") { standIn }
         hook("STATE") { "screen=on testMode=$testMode numbers=0" }
     }
-    private val guard = BenchmarkAvdGuard(adb, Hooks(HookClient(Device(adb, TestDevice(adb.serial, DeviceKind.EMULATOR, 33, TestAvdFixtures.BENCHMARK), FakeClock()))))
+    private val guard = BenchmarkAvdGuard(BenchmarkDeviceCheck(adb, FakeBenchmarkDevice.AVD), Hooks(HookClient(Device(adb, TestDevice(adb.serial, DeviceKind.EMULATOR, 33, TestAvdFixtures.BENCHMARK), FakeClock()))))
 
     private fun aborted(reason: String, body: () -> Unit) {
         val abort = assertThrows(BenchmarkAbort::class.java) { body() }

@@ -1,19 +1,22 @@
-# The PowerShell side of plan 9B, Kestrel on Google's AndroidWorld: the benchmark AVD kestrel-aw's serial, the owner's
-# one step there, his Copilot sign-in (scripts\androidworld.ps1 -Command profile), and the live probes (-Command probe). Dot-source it after
+# The PowerShell side of plan 9B, Kestrel on Google's AndroidWorld: the benchmark AVDs' serials (kestrel-aw and its clones
+# kestrel-aw2 and kestrel-aw3), the owner's one step there, his Copilot sign-in (scripts\androidworld.ps1 -Command profile),
+# the live probes (-Command probe), the runs and their shards side by side (-Parallel). Dot-source it after
 # scripts\lib\Kestrel.ps1, scripts\lib\Session.ps1 and scripts\lib\DeviceGuard.ps1.
 
-# kestrel-aw's serial, emulator-<its fixed console port> (scripts\lib\test-avds.json).
-function Get-BenchmarkSerial {
-    $avd = Get-BenchmarkAvd
-    if (-not $avd -or -not $avd.Port) { throw "$TestAvdsFile registers no benchmark AVD with a fixed port." }
+# The serial of the benchmark AVD $Name (kestrel-aw without a name), emulator-<its fixed console port> (scripts\lib\test-avds.json).
+function Get-BenchmarkSerial([string]$Name) {
+    $avd = Get-BenchmarkAvd -Name $Name
+    if (-not $avd) { throw "$Name is no benchmark AVD of $TestAvdsFile; use one of: $(@(Get-BenchmarkAvds | ForEach-Object Name) -join ', ')." }
     "emulator-$($avd.Port)"
 }
 
-# The device that the watchdog of scripts\androidworld.ps1 -Command $Command watches: kestrel-aw, or none for the
-# commands that use no device (install, test, results and scoreboard).
-function Get-BenchmarkWatchSerial([string]$Command) {
-    if ($Command -in 'install', 'test', 'results', 'scoreboard') { return '' }
-    Get-BenchmarkSerial
+
+# The device that the watchdog of scripts\androidworld.ps1 -Command $Command watches: the benchmark AVD $Avd (kestrel-aw
+# without a name), or none for the commands that use no device (install, test, results and scoreboard) and for a run
+# with -Parallel, whose shards are watched runs of their own, each watching its AVD (Invoke-BenchmarkParallelRun).
+function Get-BenchmarkWatchSerial([string]$Command, [string]$Avd, [switch]$Parallel) {
+    if ($Parallel -or $Command -in 'install', 'test', 'results', 'scoreboard') { return '' }
+    Get-BenchmarkSerial $Avd
 }
 # Whether Kestrel's profiles on the benchmark AVD (Get-KestrelProfiles) have a Copilot profile with its credential as
 # their default, which every live probe and trial needs.
@@ -61,11 +64,12 @@ function Install-BenchmarkKestrel([string]$Serial) {
     if ($LASTEXITCODE -ne 0) { throw "scripts\install.ps1 -Serial $Serial ended with exit code $LASTEXITCODE." }
 }
 
-# The lock of kestrel-aw for a command of scripts\androidworld.ps1: taken in $Folder for the command and given back after
-# it (Enter-AvdLock), or, with -LockHeld, checked to be held by the caller. Returns whether this call took it, so that
-# the caller gives back only what it took; throws when another task holds it, or -LockHeld names no lock.
-function Enter-BenchmarkLock([string]$Folder, [switch]$LockHeld) {
-    $name = (Get-BenchmarkAvd).Name
+# The lock of the benchmark AVD $Name (kestrel-aw without a name) for a command of scripts\androidworld.ps1: taken in
+# $Folder for the command and given back after it (Enter-AvdLock), or, with -LockHeld, checked to be held by the caller.
+# Returns whether this call took it, so that the caller gives back only what it took; throws when another task holds it,
+# or -LockHeld names no lock.
+function Enter-BenchmarkLock([string]$Folder, [switch]$LockHeld, [string]$Name) {
+    $name = (Get-BenchmarkAvd -Name $Name).Name
     if ($LockHeld) {
         if (-not (Test-AvdLockHeld -AvdName $name -Folder $Folder)) { throw "-LockHeld says that the caller holds the lock of $name, but $(Format-AvdLockNames $name) does not exist in $Folder." }
         return $false
@@ -157,16 +161,17 @@ function Get-PinnedDownload($Entry, [string]$Folder) {
     $file
 }
 
-# The environment of every Python process of the adapter: TEMP and TMP in the git-ignored cache (where AndroidWorld keeps
-# its app data), pip's cache there too, no user site and no user configuration, Python and ffmpeg on the PATH of that
-# process only, and the eval tool's command line for the bridge (KESTREL_EVAL_COMMAND).
-function Get-AndroidWorldEnvironment([string]$Root, $EvalTool) {
+# The environment of every Python process of the adapter: TEMP and TMP in the git-ignored cache, $Temp or by default
+# the folder where AndroidWorld's setup keeps its app data, pip's cache there too, no user site and no user configuration,
+# Python and ffmpeg on the PATH of that process only, and the eval tool's command line for the bridge (KESTREL_EVAL_COMMAND).
+function Get-AndroidWorldEnvironment([string]$Root, $EvalTool, [string]$Temp) {
     $paths = Get-AndroidWorldPaths $Root
-    New-Item -ItemType Directory -Path $paths.Temp -Force | Out-Null
+    if (-not $Temp) { $Temp = $paths.Temp }
+    New-Item -ItemType Directory -Path $Temp -Force | Out-Null
     $ffmpeg = Join-Path $paths.Runtime 'ffmpeg\bin'
     $environment = [ordered]@{
-        TEMP = $paths.Temp
-        TMP = $paths.Temp
+        TEMP = $Temp
+        TMP = $Temp
         KESTREL_APP_CACHE = $paths.AppCache
         PIP_CACHE_DIR = Join-Path $paths.Cache 'pip'
         PIP_CONFIG_FILE = 'NUL'
@@ -367,13 +372,21 @@ function Write-BenchmarkManifest([string]$Root, [string]$Folder, [string]$Kind, 
     [IO.File]::WriteAllText((Join-Path $Folder 'manifest.json'), ($manifest | ConvertTo-Json -Depth 5) + "`n")
 }
 
+# The temporary folder of AndroidWorld's runner on the benchmark AVD $Serial, one for each AVD in the cache's tmp folder:
+# AndroidWorld writes a task's files under fixed names there (a browser task's task.html, Markor's receipt.png) before it
+# pushes them, so runners side by side must not share one. Its setup keeps the shared folder, where it downloads the app
+# data, which the trials read from KESTREL_APP_CACHE.
+function Get-BenchmarkRunTemp([string]$Root, [string]$Serial) {
+    Join-Path (Get-AndroidWorldPaths $Root).Temp (Get-BenchmarkAvdOfSerial $Serial).Name
+}
+
 # The runner of tools\androidworld (run_kestrel.py, platform_gate.py or forwarder's record) with the arguments, started
-# as a child process in the adapter's environment; while it connects to kestrel-aw, which AndroidWorld's setup does with
+# as a child process in the adapter's environment, with $Temp as its temporary folder (Get-AndroidWorldEnvironment); while it connects to kestrel-aw, which AndroidWorld's setup does with
 # adb root and so restarts adbd, a watch notice lets the device not answer, until the runner writes $Connected or
 # $NoticeMinutes pass. Returns its exit code.
-function Invoke-BenchmarkRunner([string]$Root, [string]$Serial, [string[]]$Arguments, $EvalTool, [string]$Connected, [int]$NoticeMinutes = 10) {
+function Invoke-BenchmarkRunner([string]$Root, [string]$Serial, [string[]]$Arguments, $EvalTool, [string]$Connected, [int]$NoticeMinutes = 10, [string]$Temp) {
     $paths = Get-AndroidWorldPaths $Root
-    $environment = Get-AndroidWorldEnvironment -Root $Root -EvalTool $EvalTool
+    $environment = Get-AndroidWorldEnvironment -Root $Root -EvalTool $EvalTool -Temp $Temp
     $saved = @{}
     foreach ($name in $environment.Keys) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $environment[$name]) }
     $notice = Open-WatchNotice -Reason "AndroidWorld's runner connecting to $Serial (adb root)" -Minutes $NoticeMinutes -Offline $Serial
@@ -440,7 +453,7 @@ function Invoke-BenchmarkGate([string]$Root, [string]$Serial, [string]$Platform)
     Invoke-BenchmarkEval @('androidworld', 'open', '--device', $Serial, '--trial', $folder)
     try {
         $result = Join-Path $folder 'platform.json'
-        $code = Invoke-BenchmarkRunner -Root $Root -Serial $Serial -EvalTool $tool -Arguments @((Join-Path $paths.Folder 'platform_gate.py'), '--adb_path', (Get-Adb), '--path', $Platform, '--out', $result) -NoticeMinutes 11
+        $code = Invoke-BenchmarkRunner -Root $Root -Serial $Serial -EvalTool $tool -Arguments @((Join-Path $paths.Folder 'platform_gate.py'), '--console_port', "$((Get-BenchmarkAvdOfSerial $Serial).Port)", '--adb_path', (Get-Adb), '--path', $Platform, '--out', $result) -NoticeMinutes 11 -Temp (Get-BenchmarkRunTemp -Root $Root -Serial $Serial)
     } finally {
         Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $folder, '--end-trial')
     }
@@ -457,7 +470,7 @@ function Invoke-BenchmarkSetup([string]$Root, [string]$Serial, [switch]$RecordAp
     Invoke-BenchmarkEval @('androidworld', 'open', '--device', $Serial, '--trial', $folder)
     try {
         $code = Invoke-BenchmarkRunner -Root $Root -Serial $Serial -EvalTool $tool -Connected (Join-Path $folder 'connected.json') -NoticeMinutes 60 -Arguments @(
-            (Join-Path $paths.Folder 'run_kestrel.py'), '--console_port', "$((Get-BenchmarkAvd).Port)", '--adb_path', (Get-Adb),
+            (Join-Path $paths.Folder 'run_kestrel.py'), '--console_port', "$((Get-BenchmarkAvdOfSerial $Serial).Port)", '--adb_path', (Get-Adb),
             '--checkpoint_dir', (Join-Path $folder 'checkpoint'), '--trial', $folder, '--perform_emulator_setup')
     } finally {
         Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $folder, '--end-trial')
@@ -489,12 +502,13 @@ function Invoke-BenchmarkTrial([string]$Root, [string]$Serial, [string]$Folder, 
             if (-not ($first -and $Warm)) { Invoke-KestrelColdBoot -Serial $Serial }
             $first = $false
             Invoke-BenchmarkEval @('androidworld', 'open', '--device', $Serial, '--trial', $Folder)
-            $arguments = @((Join-Path $paths.Folder 'run_kestrel.py'), '--console_port', "$((Get-BenchmarkAvd).Port)", '--adb_path', (Get-Adb),
+            $arguments = @((Join-Path $paths.Folder 'run_kestrel.py'), '--console_port', "$((Get-BenchmarkAvdOfSerial $Serial).Port)", '--adb_path', (Get-Adb),
                 '--checkpoint_dir', (Join-Path $Folder 'checkpoint'), '--trial', $Folder, '--stop_after', "$BenchmarkBatch")
             if ($Tasks) { $arguments += @('--tasks', $Tasks) }
             if ($AfterAbort) { $arguments += @('--after_abort', $AfterAbort) }
             Remove-Item -LiteralPath (Join-Path $Folder 'connected.json') -ErrorAction SilentlyContinue
-            $code = Invoke-BenchmarkRunner -Root $Root -Serial $Serial -EvalTool $tool -Arguments $arguments -Connected (Join-Path $Folder 'connected.json') -NoticeMinutes 15
+            $code = Invoke-BenchmarkRunner -Root $Root -Serial $Serial -EvalTool $tool -Arguments $arguments -Connected (Join-Path $Folder 'connected.json') -NoticeMinutes 15 `
+                -Temp (Get-BenchmarkRunTemp -Root $Root -Serial $Serial)
             Invoke-BenchmarkEval @('androidworld', 'actions', '--device', $Serial, '--trial', $Folder)
             Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $Folder)
         }
@@ -672,41 +686,185 @@ function Format-BenchmarkRunLine($Line) {
     "{0,-40} {1,-4} steps={2} credits={3} end={4} audit={5} transcript={6}" -f $Line.Task, $pass, $Line.Steps, $Line.Credits, $Line.End, $Line.Audit, $Line.Transcript
 }
 
-# A run of the named tasks $Names on the running kestrel-aw that the caller verified (plan 9B's fast loop): this worktree's
-# committed build (Assert-BenchmarkBuildCommitted), installed only when its APK changed (Install-BenchmarkBuild), then
-# $Repeat trials of configuration $Configuration, each in a folder of its own under the run's folder
+# A run of the named tasks $Names on the running benchmark AVD $Serial that the caller verified (plan 9B's fast loop): this
+# worktree's committed build (Assert-BenchmarkBuildCommitted), installed only when its APK changed (Install-BenchmarkBuild),
+# then $Repeat trials of configuration $Configuration, each in a folder of its own under the run's folder
 # eval-results\androidworld-<Name>-<stamp>, which starts without a cold boot (Invoke-BenchmarkTrial -Warm) after the health
-# check (Confirm-BenchmarkHealthy). It writes the run's lines into the run's results.json, prints a line for each task and
-# the time of each part, and returns the first trial's code that is not 0, or 0.
-function Invoke-BenchmarkRun([string]$Root, [string]$Serial, [string[]]$Names, [int]$Repeat, [string]$Configuration, [string]$Model, [string]$Name) {
+# check (Confirm-BenchmarkHealthy). It writes the run's results.json (Complete-BenchmarkRun), prints a line for each task and
+# the time of each part, and returns the first trial's code that is not 0, or 0. A shard of a run side by side
+# (Invoke-BenchmarkParallelRun) runs -Into the parent's run folder, names its trials after its AVD (trial-<n>-<AVD>), and
+# leaves the results to the parent, which merges every shard's.
+function Invoke-BenchmarkRun([string]$Root, [string]$Serial, [string[]]$Names, [int]$Repeat, [string]$Configuration, [string]$Model, [string]$Name, [string]$Into) {
     if ($Names.Count -eq 0) { throw 'A run needs the tasks that it runs (-Tasks <a,b>).' }
     if ($Repeat -lt 1) { throw "-Repeat takes the number of trials, 1 or more, not $Repeat." }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Assert-BenchmarkBuildCommitted -Root $Root
     Install-BenchmarkBuild -Serial $Serial
     Write-Host ("The build took {0:N0} s." -f $clock.Elapsed.TotalSeconds)
-    $run = Join-Path $Root "eval-results\androidworld-$Name-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-    New-Item -ItemType Directory -Path $run -Force | Out-Null
-    Write-Host "The run's folder is $run; its tasks are $($Names -join ', ')."
-    $trials = @()
+    $run = if ($Into) { $Into } else { New-BenchmarkRunFolder -Root $Root -Name $Name }
+    $suffix = if ($Into) { "-$((Get-BenchmarkAvdOfSerial $Serial).Name)" } else { '' }
+    Write-Host "The run's folder is $run; the tasks on $Serial are $($Names -join ', ')."
     $code = 0
     for ($number = 1; $number -le $Repeat; $number++) {
         $started = $clock.Elapsed
         Confirm-BenchmarkHealthy -Serial $Serial
-        $trial = New-BenchmarkTrialFolder -Root $Root -Name "trial-$number" -Kind 'part' -Configuration $Configuration -Model $Model -Parent $run
-        $trials += $trial
+        $trial = New-BenchmarkTrialFolder -Root $Root -Name "trial-$number$suffix" -Kind 'part' -Configuration $Configuration -Model $Model -Parent $run
         $ended = Invoke-BenchmarkTrial -Root $Root -Serial $Serial -Folder $trial -Tasks ($Names -join ',') -Warm
-        Write-Host ("Trial {0} took {1:N0} s." -f $number, ($clock.Elapsed - $started).TotalSeconds)
+        Write-Host ("Trial {0} on {1} took {2:N0} s." -f $number, $Serial, ($clock.Elapsed - $started).TotalSeconds)
         if ($ended -ne 0) {
             $code = $ended
             break
         }
     }
-    $lines = @(Get-BenchmarkRunLines -Trials $trials)
-    [IO.File]::WriteAllText((Join-Path $run 'results.json'), (ConvertTo-Json -Depth 3 -InputObject @($lines)) + "`n")
-    foreach ($line in $lines) { Write-Host (Format-BenchmarkRunLine $line) }
-    Write-Host ("{0} of {1} passed; the run took {2:N0} s; its results are in {3}." -f @($lines | Where-Object Pass).Count, $lines.Count, $clock.Elapsed.TotalSeconds, (Join-Path $run 'results.json'))
+    if (-not $Into) { Complete-BenchmarkRun -Run $run -Seconds $clock.Elapsed.TotalSeconds }
     $code
+}
+
+# A new run's folder, eval-results\androidworld-<Name>-<stamp> of $Root.
+function New-BenchmarkRunFolder([string]$Root, [string]$Name) {
+    $run = Join-Path $Root "eval-results\androidworld-$Name-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+    New-Item -ItemType Directory -Path $run -Force | Out-Null
+    $run
+}
+
+# Writes the lines of every trial of the run $Run (its trial-* folders, those of every AVD of a run side by side) into the
+# run's one results.json, and prints a line for each task and the run's sum with its time, $Seconds. The trial folders stay
+# as the runner wrote them, the run's folder and its trial folders, which the scoreboard reads (scoreboard.py, trial_folders).
+function Complete-BenchmarkRun([string]$Run, [double]$Seconds) {
+    $trials = @(Get-ChildItem -LiteralPath $Run -Directory -Filter 'trial-*' | Sort-Object Name | ForEach-Object { $_.FullName })
+    $lines = @(Get-BenchmarkRunLines -Trials $trials)
+    $results = Join-Path $Run 'results.json'
+    [IO.File]::WriteAllText($results, (ConvertTo-Json -Depth 3 -InputObject @($lines)) + "`n")
+    foreach ($line in $lines) { Write-Host (Format-BenchmarkRunLine $line) }
+    Write-Host ("{0} of {1} passed; the run took {2:N0} s; its results are in {3}." -f @($lines | Where-Object Pass).Count, $lines.Count, $Seconds, $results)
+}
+
+# --- Runs side by side on the benchmark AVDs (-Parallel) ------------------------------------------------------------------
+
+# Takes, in $Folder, the lock of every benchmark AVD that nobody holds now, in the registry's order, and returns their names;
+# a held one is left as it is.
+function Enter-FreeBenchmarkLocks([string]$Folder) {
+    foreach ($avd in Get-BenchmarkAvds) {
+        if (Enter-AvdLock -AvdName $avd.Name -Folder $Folder -Owner 'androidworld.ps1 -Parallel') { $avd.Name }
+    }
+}
+
+# Starts the benchmark AVDs $Names that do not run, one after the other (Start-KestrelEmulator, under the lock of every
+# emulator start, which checks this computer's room first), before any shard builds or runs, so that no start reads a
+# room that a shard's work takes; returns the names of those that run. One that cannot start is left out of the run, with
+# the reason, and its lock in $LockFolder is given back.
+function Start-BenchmarkAvds([string[]]$Names, [string]$LockFolder) {
+    foreach ($name in $Names) {
+        try {
+            Start-KestrelEmulator -AvdName $name -Window $false | Out-Null
+            $name
+        } catch {
+            Write-Host "$name is left out of the run: $($_.Exception.Message)"
+            Exit-AvdLock -AvdName $name -Folder $LockFolder
+        }
+    }
+}
+
+# The tasks $Names split for $Count benchmark AVDs: round robin in their order, so that each shard gets a like share of
+# the list, and no more shards than tasks. Returns the shards, each an array.
+function Split-BenchmarkTasks([string[]]$Names, [int]$Count) {
+    if (@($Names).Count -eq 0) { throw 'A run needs the tasks that it runs (-Tasks <a,b>).' }
+    if ($Count -lt 1) { throw "No benchmark AVD is free: another task holds the lock of each of $(@(Get-BenchmarkAvds | ForEach-Object Name) -join ', ')." }
+    $shards = @(for ($shard = 0; $shard -lt [Math]::Min($Count, $Names.Count); $shard++) { , [Collections.Generic.List[string]]::new() })
+    for ($index = 0; $index -lt $Names.Count; $index++) { $shards[$index % $shards.Count].Add($Names[$index]) }
+    foreach ($shard in $shards) { , @($shard) }
+}
+
+# The parameters of scripts\androidworld.ps1 for the shard $Tasks on the benchmark AVD $Avd: a run of named tasks under
+# the lock that the parent holds in $LockFolder, into the parent's run folder $Run.
+function Get-BenchmarkShardArguments([string[]]$Tasks, [string]$Avd, [string]$LockFolder, [string]$Run, [int]$Repeat, [string]$Configuration, [string]$Model) {
+    @('-Command', 'run', '-Tasks', ($Tasks -join ','), '-Avd', $Avd, '-LockHeld', '-LockFolder', $LockFolder, '-Into', $Run,
+        '-Repeat', "$Repeat", '-Configuration', $Configuration) + $(if ($Model) { @('-Model', $Model) } else { @() })
+}
+
+# Starts the shard $Tasks on the benchmark AVD $Avd as a process of its own: scripts\androidworld.ps1 in this PowerShell,
+# without this run's watch log, so that it is a watched run of its own whose watchdog watches its AVD, and whose output
+# its watchdog shows on this run's output. Returns the shard: its AVD and its process.
+function Start-BenchmarkShard([string[]]$Tasks, [string]$Avd, [string]$LockFolder, [string]$Run, [int]$Repeat, [string]$Configuration, [string]$Model) {
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot '..\androidworld.ps1')) +
+        (Get-BenchmarkShardArguments -Tasks $Tasks -Avd $Avd -LockFolder $LockFolder -Run $Run -Repeat $Repeat -Configuration $Configuration -Model $Model)
+    $log = [Environment]::GetEnvironmentVariable($WatchdogLogVariable)
+    try {
+        [Environment]::SetEnvironmentVariable($WatchdogLogVariable, $null)
+        $process = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList ($arguments | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' }) -NoNewWindow -PassThru
+        # The process's handle, read once at its start, keeps its exit code readable after it ends.
+        $null = $process.Handle
+    } finally {
+        [Environment]::SetEnvironmentVariable($WatchdogLogVariable, $log)
+    }
+    [pscustomobject]@{ Avd = $Avd; Process = $process }
+}
+
+# The longest that a shard may run: the manifest's limit of a task's minutes for each of its tasks and trials, and an hour
+# for the build, the emulator's start and the session's open and close.
+function Get-BenchmarkShardMinutes([int]$Tasks, [int]$Repeat) { [Math]::Min(1440, 60 + 60 * $Tasks * $Repeat) }
+
+# Waits for the processes of the shards $Shards to end, at most $Minutes, and returns their exit codes in their order; a
+# shard that has not ended then is stopped (its watchdog's process ends, and its run stops as at Ctrl+C) and counts as
+# stalled ($WatchdogStallExitCode).
+function Wait-BenchmarkShards($Shards, [int]$Minutes) {
+    $deadline = [DateTime]::UtcNow.AddMinutes($Minutes)
+    foreach ($shard in $Shards) {
+        $left = [Math]::Max(0, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+        if ($shard.Process.WaitForExit($left)) {
+            $shard.Process.WaitForExit()
+            $shard.Process.ExitCode
+        } else {
+            Write-Host "The shard on $($shard.Avd) did not end within $Minutes minutes; it is stopped."
+            Stop-Process -Id $shard.Process.Id -ErrorAction SilentlyContinue
+            $WatchdogStallExitCode
+        }
+    }
+}
+
+# A run of the named tasks $Names side by side on every benchmark AVD that is free (-Parallel; plan 9B's fast loop): this
+# worktree's committed build is checked first (Assert-BenchmarkBuildCommitted) and the build's JDK named for every shard
+# (Get-KestrelJdk); it takes the lock of each free benchmark
+# AVD (Enter-FreeBenchmarkLocks), gives back those that the tasks do not need, starts those AVDs one after the other and
+# leaves out one that cannot start (Start-BenchmarkAvds), splits the tasks across the rest (Split-BenchmarkTasks), starts
+# each shard on its AVD (Start-BenchmarkShard, a run of named tasks with its own watchdog, build check,
+# start of its emulator, health check, session, capture and egress check), waits for them all, merges their trials into
+# the run's one results.json (Complete-BenchmarkRun) and gives the locks back. Returns the first shard's code that is not 0,
+# or 0.
+function Invoke-BenchmarkParallelRun([string]$Root, [string]$LockFolder, [string[]]$Names, [int]$Repeat, [string]$Configuration, [string]$Model, [string]$Name) {
+    if ($Repeat -lt 1) { throw "-Repeat takes the number of trials, 1 or more, not $Repeat." }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Assert-BenchmarkBuildCommitted -Root $Root
+    # The build's JDK, named once here (Get-KestrelJdk keeps it in KESTREL_BUILD_JDK), which every shard inherits: a shard
+    # that asked Gradle itself ran Gradle outside gradle.lock, and another shard's stop of Gradle after its build ended it.
+    Get-KestrelJdk | Out-Null
+    $held = @(Enter-FreeBenchmarkLocks -Folder $LockFolder)
+    $shards = @()
+    try {
+        foreach ($idle in @($held | Select-Object -Skip $Names.Count)) { Exit-AvdLock -AvdName $idle -Folder $LockFolder }
+        $held = @(Start-BenchmarkAvds -Names @($held | Select-Object -First $Names.Count) -LockFolder $LockFolder)
+        $split = @(Split-BenchmarkTasks -Names $Names -Count $held.Count)
+        $run = New-BenchmarkRunFolder -Root $Root -Name $Name
+        Write-Host "The run's folder is $run; its $($Names.Count) tasks run side by side on $($held -join ', ')."
+        for ($index = 0; $index -lt $held.Count; $index++) {
+            $shards += Start-BenchmarkShard -Tasks $split[$index] -Avd $held[$index] -LockFolder $LockFolder -Run $run -Repeat $Repeat -Configuration $Configuration -Model $Model
+        }
+        $minutes = Get-BenchmarkShardMinutes -Tasks (@($split | ForEach-Object { $_.Count }) | Measure-Object -Maximum).Maximum -Repeat $Repeat
+        $notice = Open-WatchNotice -Reason "the shards on $($held -join ', '), each a watched run of its own" -Minutes $minutes -Quiet
+        try {
+            $codes = @(Wait-BenchmarkShards -Shards $shards -Minutes $minutes)
+        } finally {
+            Close-WatchNotice $notice
+        }
+        for ($index = 0; $index -lt $shards.Count; $index++) { Write-Host "The shard on $($shards[$index].Avd) ended with exit code $($codes[$index])." }
+        Complete-BenchmarkRun -Run $run -Seconds $clock.Elapsed.TotalSeconds
+        @($codes | Where-Object { $_ -ne 0 }) + @(0) | Select-Object -First 1
+    } finally {
+        foreach ($shard in $shards) {
+            if ($shard.Process -and -not $shard.Process.HasExited) { Stop-Process -Id $shard.Process.Id -ErrorAction SilentlyContinue }
+        }
+        foreach ($avd in $held) { Exit-AvdLock -AvdName $avd -Folder $LockFolder }
+    }
 }
 
 # The replay of $Task's request at $Step ($Request: step or audit) in the trial $Trial, sent $Samples times by the installed

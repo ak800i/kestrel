@@ -120,10 +120,10 @@ def _restore_asset(env: interface.AsyncEnv, directory: str, name: str, digest: s
   path = file_utils.convert_to_posix_path(directory, name)
 
   def matches() -> bool:
-    return _answer(env, 'sha256sum', path).partition(' ')[0] == digest
+    # A missing file is no failure of the request: a failed adb request makes android_env retry it, and its retry ends.
+    return _answer(env, 'sha256sum', path, '2>/dev/null', '||', 'true').partition(' ')[0] == digest
 
-  # android_env restarts adb on a nonzero shell exit, breaking the trial's capture.
-  if file_utils.check_file_exists(path, env.controller) and matches():
+  if matches():
     return
   source = os.path.join(os.environ['KESTREL_APP_CACHE'], name)
   if forwarder.sha256(source) != digest:

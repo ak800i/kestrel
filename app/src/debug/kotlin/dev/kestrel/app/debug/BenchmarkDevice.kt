@@ -5,19 +5,19 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * Kestrel's own, independent refusal of every device but the benchmark AVD kestrel-aw (plan 9B, decision 6): the AVD's
- * name, which the emulator gives `ro.boot.qemu.avd_name`, is [AVD] (scripts\lib\test-avds.json's benchmark entry, which a
- * test ties to it), and the device is an emulator. It never reads telephony or accounts, which an ordinary app cannot
+ * Kestrel's own, independent refusal of every device but the benchmark AVDs, kestrel-aw and its clones (plan 9B, decision
+ * 6): the AVD's name, which the emulator gives `ro.boot.qemu.avd_name`, is one of [AVDS] (scripts\lib\test-avds.json's
+ * benchmark entries, which a test ties to it), and the device is an emulator. It never reads telephony or accounts, which an ordinary app cannot
  * read fully on API 33: `:tools:eval`'s host-side check attests those ([BenchmarkAttestation]). A read that fails refuses.
  */
 internal object BenchmarkDevice {
-    /** The benchmark AVD's name in the registry of the test AVDs. */
-    const val AVD = "kestrel-aw"
+    /** The benchmark AVDs' names in the registry of the test AVDs. */
+    val AVDS = setOf("kestrel-aw", "kestrel-aw2", "kestrel-aw3")
 
     /** Why a device named [avdName] with the hardware [hardware] (`Build.HARDWARE`) is not the benchmark AVD, or null when it is. */
     fun refusal(avdName: String?, hardware: String): String? = when {
         !VoiceHooks.emulator(hardware) -> "this device is no emulator"
-        avdName != AVD -> "this device is not the benchmark AVD $AVD"
+        avdName !in AVDS -> "this device is not a benchmark AVD (${AVDS.joinToString()})"
         else -> null
     }
 

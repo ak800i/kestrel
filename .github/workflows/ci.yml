@@ -1,7 +1,7 @@
 name: CI
 
-# A dispatch runs the same jobs on any branch, for a run that the cloud agent cannot get from a push: a pull request run
-# of its push waits for the owner's approval.
+# Every push of every branch runs the full gate (docs\testing.md, "The quick gate"). A dispatch runs the same jobs on any
+# branch, for a run that the cloud agent cannot get from a push: a pull request run of its push waits for the owner's approval.
 on:
   workflow_dispatch:
     inputs:
@@ -11,7 +11,6 @@ on:
         default: none
         options: [none, preflight, 9a-datatools, 9a-datatools-reviewed, 9a-clock-layout, 9a-isolation-before, 9a-isolation-after, 9a-agenda-rehearse, 9a-history-before, 9a-history-after, 9a-history-evidence, 9a-read-before, 9a-read-after, 9a-release-audit, 9a-frozen-agent, 9a-frozen-transcript, 9a-frozen-history, 9a-frozen-injection, 9a-switch-diagnosis, 9a-probe-brightness, 9a-probe-two-settings, 9a-probe-calendar-add, 9a-probe-maps-place, 9a-probe-photo-latest, 9a-probe-font-size]
   push:
-    branches: [main]
   pull_request:
 
 permissions:

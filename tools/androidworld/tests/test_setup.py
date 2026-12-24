@@ -72,13 +72,16 @@ def test_task_restore_reinstates_a_missing_external_map_or_stops_before_the_goal
     copies.append((source, target))
     files[target] = digest if copy_succeeds else 'wrong'
 
-  def answer(env, command, path):
+  def answer(env, *words):
+    # The device's shell: sha256sum of a missing file ends with exit code 1, which fails the adb request.
+    command, path, *rest = words
     assert command == 'sha256sum'
-    if path not in files:
-      pytest.fail('A failed shell command restarts adb and breaks the egress capture')
-    return f'{files[path]}  {path}'
+    if path in files:
+      return f'{files[path]}  {path}'
+    if rest[-2:] != ['||', 'true']:
+      raise adb_utils.errors.AdbControllerError(f'sha256sum: {path}: No such file or directory')
+    return ''
 
-  monkeypatch.setattr(file_utils, 'check_file_exists', lambda path, controller: path in files)
   monkeypatch.setattr(file_utils, 'copy_file_to_device', copy)
   monkeypatch.setattr(adb_utils, 'check_ok', lambda *args: None)
   monkeypatch.setattr(emulator_setup, '_answer', answer)
