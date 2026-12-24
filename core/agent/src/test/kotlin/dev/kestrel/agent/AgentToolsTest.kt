@@ -235,6 +235,80 @@ class AgentToolsTest {
         assertFalse(fourth, "Readout:" in fourth)
     }
 
+    // A79, finding 1: a readout comes from the screen's redaction pass, never from its digits alone. A verification code that a
+    // tap changes is a secret of the screen after the tap, so no readout names it, neither the code before nor the new one.
+    @Test
+    fun aCodeThatATapChangesNeverReachesTheModelAsAReadout() = runTest {
+        var code = "482913"
+        fun screen() = ScreenBuilder.screen("com.example.login") {
+            text("Your verification code is $code", 300, viewId = "message")
+            button("New code", 600)
+        }
+        val first = screen()
+        code = "731046"
+        val harness = Harness(
+            first,
+            listOf(call("tap", "New code", null, null, "reason" to "get another code", "category" to "reading"), call("fail", null, null, null, "reason" to "Stop.")),
+        )
+        harness.screen.onTap("New code", screen())
+
+        harness.run("Get a new code")
+
+        val sent = sent(harness)
+        assertFalse("the new code reached the model", "731046" in sent)
+        assertFalse("the old code reached the model", "482913" in sent)
+        assertFalse(harness.requestText(1), "Readout:" in harness.requestText(1))
+    }
+
+    // A79, finding 6: texts that share a view ID, as the rows of a list do, are no readout by their ID; a tap that changes
+    // none of them names no readout.
+    @Test
+    fun textsThatShareAViewIdMakeNoReadout() = runTest {
+        val screen = ScreenBuilder.screen("com.example.timers") {
+            text("10 min", 300, viewId = "time")
+            text("20 min", 450, viewId = "time")
+            button("Refresh", 600)
+        }
+        val harness = Harness(
+            screen,
+            listOf(call("tap", "Refresh", null, null, "reason" to "refresh", "category" to "reading"), call("fail", null, null, null, "reason" to "Stop.")),
+        )
+        harness.screen.onTap("Refresh", screen)
+
+        harness.run("Refresh the timers")
+
+        val result = harness.requestText(1).substringAfter("Result (step 1)")
+        assertFalse(result, "Readout:" in result)
+    }
+
+    // A79, finding 2: a data-sensitive text, or a row that one holds, is never read in pages: its whole text stays on the phone.
+    @Test
+    fun lookCloserNeverPagesADataSensitiveText() = runTest {
+        val secret = "a".repeat(400) + " ZQXSUFFIX"
+        for (inRow in listOf(false, true)) {
+            val built = ScreenBuilder.screen("com.example.vault") {
+                if (inRow) {
+                    val row = button(null, 300, viewId = "entry")
+                    text(secret, 310, parent = row)
+                } else {
+                    text(secret, 300, viewId = "entry")
+                }
+            }
+            val screen = built.copy(elements = built.elements.map { if (it.text == secret) it.copy(dataSensitive = true) else it })
+            val harness = Harness(
+                screen,
+                listOf(call("look_closer", null, null, null, "target" to mapOf("contains" to "aaaa"), "reason" to "read it all"), call("fail", null, null, null, "reason" to "Stop.")),
+            )
+
+            harness.run("Read the entry")
+
+            assertFalse("the text past the cut reached the model (row: $inRow)", "ZQXSUFFIX" in sent(harness))
+        }
+    }
+
+    // Every text that went to a model in the run: its requests, its audits and its vision parses.
+    private fun sent(harness: Harness): String = (harness.model.requests + harness.model.audits + harness.model.parses).joinToString("\n") { harness.text(it) }
+
     // Plan 7F: with more than 4 numbers on the screen, the card offers none; the owner gives the number on its keypad,
     // which keeps to the highest number.
     @Test

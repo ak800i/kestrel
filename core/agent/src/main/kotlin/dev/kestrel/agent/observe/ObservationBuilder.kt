@@ -141,8 +141,10 @@ class ObservationBuilder(
             }
         }
         val pieces = HashMap<Int, MutableList<String>>()
+        val held = HashMap<Int, MutableList<Int>>()
         for (index in ReadingOrder.of(elements.indices.filter { owner[it] >= 0 }) { elements[it].bounds }) {
             pieces.getOrPut(owner[index]) { mutableListOf() } += ownLabel(elements[index])!!
+            held.getOrPut(owner[index]) { mutableListOf() } += index
         }
 
         // Whether each element holds another, so that only a leaf that covers its window counts as a scrim, not a screen's root.
@@ -207,7 +209,11 @@ class ObservationBuilder(
                 )
                 val position = pass.elementLine(index)
                 line.redacted = redaction.changed(position)
-                describe(line, element, texts.with(redaction.lines[position]), texts, covers = !parents[index] && screenSized(snapshot, element), popup = window.id in popups)
+                val secret = (listOf(index) + held[index].orEmpty()).any { elements[it].password || elements[it].dataSensitive }
+                describe(
+                    line, element, texts.with(redaction.lines[position]), texts, covers = !parents[index] && screenSized(snapshot, element), popup = window.id in popups,
+                    secret = secret,
+                )
                 line.isProtected = element.focused || element.editable || window.id in dialogs || element.key == input.lastTargetKey ||
                     LabelWords.categoryOf(raw) != null
                 line.decoration = !line.actionable && (ScreenText.shortClass(element.className) == "Image" || (raw?.trim()?.length ?: 0) <= 1)
@@ -227,6 +233,8 @@ class ObservationBuilder(
         val ocrArea = front?.let { ScreenTree.visibleArea(snapshot, it) } ?: snapshot.windows.firstOrNull()?.bounds ?: IntRect(0, 0, 1, 1)
         // The bounds of the OCR lines that the observation leaves out but whose text the pass changed, for the masks (D20).
         val maskedBounds = mutableListOf<IntRect>()
+        // The texts that the pass read and left unchanged: each element's line and the texts that a row took from inside it.
+        val plain = lineOf.entries.filter { !it.value.redacted }.flatMap { (index, _) -> listOf(elements[index].key) + held[index].orEmpty().map { elements[it].key } }.toSet()
         for ((ocrIndex, ocrEntry) in ocr.withIndex()) {
             val (ocrLine, shown) = ocrEntry
             val position = pass.ocrLine(ocrIndex)
@@ -354,7 +362,7 @@ class ObservationBuilder(
         return Observation(
             step = input.step,
             text = text,
-            table = ObservationTable(entries, redactedBounds, front?.id),
+            table = ObservationTable(entries, redactedBounds, front?.id, plain),
             packageName = front?.packageName,
             appLabel = input.appLabel,
             title = title,
@@ -474,15 +482,16 @@ class ObservationBuilder(
 
     /**
      * Fills the line's text after its number and before its region, and the label that the table keeps, from its redacted
-     * [texts]; [unredacted] gives the short form's label as the model sees it, unredacted, beside its shown form.
+     * [texts]; [unredacted] gives the short form's label as the model sees it, unredacted, beside its shown form. A [secret]
+     * line, a password or data-sensitive element or a row that holds one, keeps no whole text past its cut (plan 9B, A79).
      */
-    private fun describe(line: Line, element: ScreenElement, texts: LineTexts, unredacted: LineTexts, covers: Boolean, popup: Boolean) {
+    private fun describe(line: Line, element: ScreenElement, texts: LineTexts, unredacted: LineTexts, covers: Boolean, popup: Boolean, secret: Boolean) {
         val kind = ScreenText.shortClass(element.className)
         val words = mutableListOf(kind)
 
         // A text that the line cuts says so with its whole length, and the table keeps it for look_closer (plan 9B, A78).
         fun cut(whole: String?, limit: Int) {
-            if (whole == null || whole.length <= limit) return
+            if (secret || whole == null || whole.length <= limit) return
             line.fullText = whole
             words += "(cut from ${whole.length} characters)"
         }

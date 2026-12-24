@@ -69,7 +69,8 @@ data class TableEntry(
     val sliderPercent: Int? = null,
     /**
      * The element's whole text, redacted, when its line cut it (plan 9B, A78): a field's value, or a label or a row's texts
-     * joined by " · ". `look_closer` on the element reads it in pages. Null when the line shows the whole text.
+     * joined by " · ". `look_closer` on the element reads it in pages. Null when the line shows the whole text, and for a
+     * password or data-sensitive element or a row that holds one, whose text past the cut never leaves the phone (A79).
      */
     val fullText: String? = null,
 ) {
@@ -90,6 +91,12 @@ class ObservationTable(
     val entries: List<TableEntry>,
     val redactedBounds: List<IntRect> = entries.filter { it.redacted }.map { it.bounds },
     val frontWindowId: Int? = null,
+    /**
+     * The keys of the elements whose texts the observation's redaction pass read and left unchanged: an element's own line,
+     * and the elements inside a row whose line it left unchanged (spec 12.6). Only these texts may reach the model outside
+     * their lines, as a tap's readout of digits does (plan 9B, A79).
+     */
+    val plainKeys: Set<String> = emptySet(),
 ) {
     private val byNumber = entries.associateBy { it.number }
     private val byKeys = entries.filter { it.key != null }.associateBy { it.key!! }

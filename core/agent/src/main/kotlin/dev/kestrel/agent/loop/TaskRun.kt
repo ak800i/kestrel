@@ -164,6 +164,8 @@ internal class Done(
     val formatting: ListFormatting? = null,
     /** The measured drag of a list that a read asked for (spec 11.4), whose settled screen is [after]. */
     val measured: MeasuredScroll? = null,
+    /** A tap whose change of a readout of digits the observation of [after] names (spec 11.4), when that pass allows it. */
+    val readout: DigitReadout.Tap? = null,
 ) {
     /** Whether the step failed: its action failed, was refused or failed its check, or its call was not valid. */
     val failed: Boolean get() = outcome is Outcome.Failed || outcome is Outcome.Refused || outcome is Outcome.CheckFailed || invalid || repair != null
@@ -622,6 +624,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val data = done.data?.takeIf { next == null }
         if (next != null) done.data?.let { line += "\n" + it.text }
         done.extra?.let { line += "\n" + it.text }
+        next?.let { observed -> done.readout?.let { readoutLine(it, observed) } }?.let { line += "\n" + it }
         rode?.let { line += "\n" + it }
         if (rode != null || done.repair != null || call is AgentCall.UpdateChecklist || !checklists.checklist?.open.isNullOrEmpty()) {
             line += "\n" + checklists.references(doneSteps())
@@ -1013,6 +1016,17 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         front?.let { audits.read(label(it) ?: it, replies, next.text, next.fingerprint) }
         resumePending = false
         return next
+    }
+
+    // A tap's readout of digits in Kestrel's words (plan 9B, A78), on the screen that [observed] shows, only from texts that
+    // the redaction passes of the screens before and after the tap read and left unchanged (A79), each quoted as screen text.
+    private suspend fun readoutLine(tap: DigitReadout.Tap, observed: Observation): String? {
+        val change = DigitReadout.of(tap.before, snapshot, tap.key) ?: return null
+        if (!change.shownIn(table(tap.before, emptyList(), emptyList(), emptyList()).plainKeys, observed.table.plainKeys)) return null
+        fun shown(digits: String) = if (digits.isEmpty()) "no digits" else quoting.quote(redactor.redact(digits), StepResult.LABEL_CUT)
+        val key = change.digit?.let { " with the key ${quoting.quote(it.toString(), 1)}" }.orEmpty()
+        val wrong = if (change.follows) "" else ", which is not ${shown(change.was)} followed by that key"
+        return "Readout: its digits went from ${shown(change.was)} to ${shown(change.now)}$key$wrong."
     }
 
     /**
