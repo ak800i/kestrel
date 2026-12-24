@@ -11,11 +11,13 @@
 # When another emulator already runs, a start goes on only when this computer has room for one more, and refuses
 # otherwise, because two emulators on a computer that cannot carry them slow each other down until the tests fail for
 # reasons that are not Kestrel's, or freeze. It reads, over $EmulatorCapacitySampleSeconds:
-#   - the available physical memory, which must hold the new emulator's RAM (hw.ramSize in its config.ini, 4096 MB for
-#     kestrel-api37 and kestrel-api37b) plus $EmulatorMemoryMarginMB;
-#   - the commit headroom (Windows' commit limit less the committed memory), which must hold the new emulator's RAM plus
-#     $EmulatorCommitMarginMB, because Windows refuses memory to every program once the commit limit is reached;
+#   - the commit headroom (Windows' commit limit less the committed memory), which must hold the new emulator's RAM
+#     (hw.ramSize in its config.ini, 4096 MB for kestrel-api37 and kestrel-api37b) plus $EmulatorCommitMarginMB,
+#     because Windows refuses memory to every program once the commit limit is reached, which crashes them;
 #   - the share of all of this computer's CPUs that was busy, which must be at most $EmulatorCpuBusyLimit %.
+# It reads the available physical memory too, and prints it, but no longer needs any: the owner decided on 24 December
+# 2026 that Windows handles the memory, by paging, and that there is room for one more emulator when it is needed. The
+# measurement of that decision (docs\testing.md, "The test AVDs") says whether the paging slows the emulators down.
 # The numbers come from the measurement of 7 December 2026 (docs\testing.md, "The test AVDs"): a cold-booted emulator of
 # 4096 MB with 6 CPUs and SwiftShader held about 5100 MB of memory (its qemu's working set) but committed only about
 # 1600 MB, because the emulator maps its RAM from a file; a connected test run's Gradle took about 2 to 3 GB more; and
@@ -25,10 +27,6 @@
 # reads them while the emulator that it replaces still runs, so it counts that emulator's memory (its qemu's working set)
 # as available and its commit (its private bytes) as headroom, which the close gives back.
 $EmulatorCapacitySampleSeconds = 10
-# The memory beyond the new emulator's RAM that a start needs available: the emulator's own work beyond its RAM (about
-# 1 GB: SwiftShader's frame buffers and qemu), a Gradle run beside it (about 3 GB: the daemon's 2 GB heap and the Kotlin
-# daemon), and 2 GB left for Windows and its file cache.
-$EmulatorMemoryMarginMB = 6144
 # The commit headroom beyond the new emulator's RAM that a start needs: the emulator commits less than its RAM, but a
 # Gradle run commits about 3 GB, and this computer's other programs change their commit by many GB (the Copilot runtime
 # held from 13 to 40 GB), and Windows refuses memory to every program once the commit limit is reached.
@@ -91,8 +89,8 @@ function Wait-EmulatorStartLock([System.Threading.Mutex]$Mutex, [string]$AvdName
 
 $LinuxCapacityProcRoot = '/proc'
 
-# Both admission decisions use available physical memory and the headroom below the commit limit. Linux can already
-# have committed more than its limit; keep that negative headroom. A missing counter is not zero committed memory.
+# Both admission decisions use the headroom below the commit limit, and print the available physical memory. Linux can
+# already have committed more than its limit; keep that negative headroom. A missing counter is not zero committed memory.
 function Read-HostMemory {
     if (Test-KestrelWindows) {
         $memory = Get-CimInstance Win32_PerfRawData_PerfOS_Memory
@@ -172,10 +170,6 @@ function Format-HostCapacity($Reading) {
 # Why this computer, as $Reading (Read-HostCapacity) shows it, has no room for one more emulator of $RamMB MB, one
 # message for each limit that it misses, or nothing.
 function Get-EmulatorCapacityProblems($Reading, [int]$RamMB) {
-    $memory = $RamMB + $EmulatorMemoryMarginMB
-    if ($Reading.AvailableMB -lt $memory) {
-        "$($Reading.AvailableMB) MB of memory is available, and it needs $memory MB ($RamMB MB for the emulator and $EmulatorMemoryMarginMB MB beside it)"
-    }
     $commit = $RamMB + $EmulatorCommitMarginMB
     if ($Reading.CommitHeadroomMB -lt $commit) {
         "the commit headroom is $($Reading.CommitHeadroomMB) MB, and it needs $commit MB ($RamMB MB for the emulator and $EmulatorCommitMarginMB MB beside it)"
@@ -241,16 +235,14 @@ function Assert-EmulatorCapacity([string]$AvdName, [switch]$Replacing) {
 }
 
 # The room that a Gradle run needs before it starts while two emulators run (Wait-GradleMemory; the controller's decision
-# after the gate of plan 8H). With both test AVDs and one connected run's Gradle, that gate measured about 4000 MB of
-# available memory for 40 minutes, 1659 MB at the lowest, and a commit headroom of 19347 MB at the lowest; avd-98 had
-# measured 4789 MB at the lowest. A second Gradle run then would take Windows below its floor. A Gradle run takes about
-# 3 GB (the daemon's 2 GB heap and the Kotlin daemon) and 2 GB stay for Windows and its file cache, as in
-# $EmulatorMemoryMarginMB, so it waits while less than 5120 MB is available: beside two emulators and another Gradle run,
-# until that run ends. The idle daemons of a run that ended stay resident (for 15 minutes, gradle.properties) and hold
-# much of those 3 GB, which the next run reuses, so their memory counts as available to it (Read-ReusableGradleRoom).
-$GradleMemoryNeedMB = 5120
-# The commit headroom that a Gradle run needs then: its own 3 GB and the swings of this computer's other programs, as in
-# $EmulatorCommitMarginMB, which holds both.
+# after the gate of plan 8H): the commit headroom of its own 3 GB (the daemon's 2 GB heap and the Kotlin daemon) and the
+# swings of this computer's other programs, as in $EmulatorCommitMarginMB, which holds both. With both test AVDs and one
+# connected run's Gradle, that gate measured a commit headroom of 19347 MB at the lowest. Its available memory, about
+# 4000 MB for 40 minutes and 1659 MB at the lowest, no longer holds a run back: the owner decided on 24 December 2026
+# that Windows handles the memory, by paging (as for the emulator starts above). So it waits beside two emulators and
+# another Gradle run only while the commit headroom is missing. The idle daemons of a run that ended stay resident (for
+# 15 minutes, gradle.properties) and hold much of those 3 GB, which the next run reuses, so their commit counts as
+# headroom to it (Read-ReusableGradleRoom).
 $GradleCommitNeedMB = $EmulatorCommitMarginMB
 # The longest that a Gradle run waits for that room, and how often it reads the room and says what it waits for.
 $GradleMemoryWaitMinutes = 30
@@ -259,9 +251,6 @@ $GradleMemorySliceSeconds = 30
 # Why this computer, as $Reading (Read-HostMemory) shows it, has no room for a Gradle run beside two emulators, one
 # message for each limit that it misses, or nothing.
 function Get-GradleMemoryProblems($Reading) {
-    if ($Reading.AvailableMB -lt $GradleMemoryNeedMB) {
-        "$($Reading.AvailableMB) MB of memory is available, and a Gradle run beside two emulators needs $GradleMemoryNeedMB MB"
-    }
     if ($Reading.CommitHeadroomMB -lt $GradleCommitNeedMB) {
         "the commit headroom is $($Reading.CommitHeadroomMB) MB, and a Gradle run beside two emulators needs $GradleCommitNeedMB MB"
     }
