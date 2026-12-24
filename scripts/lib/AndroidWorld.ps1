@@ -749,6 +749,22 @@ function Enter-FreeBenchmarkLocks([string]$Folder) {
     }
 }
 
+# Starts the benchmark AVDs $Names that do not run, one after the other (Start-KestrelEmulator, under the lock of every
+# emulator start, which checks this computer's room first), before any shard builds or runs, so that no start reads a
+# room that a shard's work takes; returns the names of those that run. One that cannot start is left out of the run, with
+# the reason, and its lock in $LockFolder is given back.
+function Start-BenchmarkAvds([string[]]$Names, [string]$LockFolder) {
+    foreach ($name in $Names) {
+        try {
+            Start-KestrelEmulator -AvdName $name -Window $false | Out-Null
+            $name
+        } catch {
+            Write-Host "$name is left out of the run: $($_.Exception.Message)"
+            Exit-AvdLock -AvdName $name -Folder $LockFolder
+        }
+    }
+}
+
 # The tasks $Names split for $Count benchmark AVDs: round robin in their order, so that each shard gets a like share of
 # the list, and no more shards than tasks. Returns the shards, each an array.
 function Split-BenchmarkTasks([string[]]$Names, [int]$Count) {
@@ -808,8 +824,9 @@ function Wait-BenchmarkShards($Shards, [int]$Minutes) {
 
 # A run of the named tasks $Names side by side on every benchmark AVD that is free (-Parallel; plan 9B's fast loop): this
 # worktree's committed build is checked first (Assert-BenchmarkBuildCommitted); it takes the lock of each free benchmark
-# AVD (Enter-FreeBenchmarkLocks), splits the tasks across them (Split-BenchmarkTasks) and gives back the locks that no
-# shard needs, starts each shard on its AVD (Start-BenchmarkShard, a run of named tasks with its own watchdog, build check,
+# AVD (Enter-FreeBenchmarkLocks), gives back those that the tasks do not need, starts those AVDs one after the other and
+# leaves out one that cannot start (Start-BenchmarkAvds), splits the tasks across the rest (Split-BenchmarkTasks), starts
+# each shard on its AVD (Start-BenchmarkShard, a run of named tasks with its own watchdog, build check,
 # start of its emulator, health check, session, capture and egress check), waits for them all, merges their trials into
 # the run's one results.json (Complete-BenchmarkRun) and gives the locks back. Returns the first shard's code that is not 0,
 # or 0.
@@ -820,9 +837,9 @@ function Invoke-BenchmarkParallelRun([string]$Root, [string]$LockFolder, [string
     $held = @(Enter-FreeBenchmarkLocks -Folder $LockFolder)
     $shards = @()
     try {
+        foreach ($idle in @($held | Select-Object -Skip $Names.Count)) { Exit-AvdLock -AvdName $idle -Folder $LockFolder }
+        $held = @(Start-BenchmarkAvds -Names @($held | Select-Object -First $Names.Count) -LockFolder $LockFolder)
         $split = @(Split-BenchmarkTasks -Names $Names -Count $held.Count)
-        foreach ($idle in @($held | Select-Object -Skip $split.Count)) { Exit-AvdLock -AvdName $idle -Folder $LockFolder }
-        $held = @($held | Select-Object -First $split.Count)
         $run = New-BenchmarkRunFolder -Root $Root -Name $Name
         Write-Host "The run's folder is $run; its $($Names.Count) tasks run side by side on $($held -join ', ')."
         for ($index = 0; $index -lt $held.Count; $index++) {

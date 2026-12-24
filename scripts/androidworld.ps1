@@ -38,7 +38,8 @@
 #              and prints for each task its pass, steps, credits, end, audit and transcript, and writes them into the
 #              run's results.json.
 #              With -Parallel (also for targeted), the tasks run side by side on every benchmark AVD whose lock is free:
-#              the script takes those locks, splits the tasks round robin across the AVDs and starts on each AVD a run of
+#              the script takes those locks, starts those AVDs first (one that cannot start is left out), splits the
+#              tasks round robin across the AVDs and starts on each AVD a run of
 #              its share (-Avd <AVD> -LockHeld -Into <the run's folder>) as a watched run of its own, with its own build
 #              check, session, capture and egress check, and its trials named trial-<n>-<AVD>; when all have ended it
 #              merges their trials into the run's one results.json and gives the locks back (Invoke-BenchmarkParallelRun).

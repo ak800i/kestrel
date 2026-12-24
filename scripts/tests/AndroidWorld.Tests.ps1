@@ -583,6 +583,7 @@ Describe 'Runs side by side on the benchmark AVDs' {
     It 'runs the shards on the free AVDs side by side, gives their locks back, merges their trials and ends with the first shard''s failure' {
         [IO.File]::WriteAllText((Join-Path $folder 'emulator-kestrel-aw.lock'), 'another task')
         Mock Assert-BenchmarkBuildCommitted {}
+        Mock Start-KestrelEmulator { "emulator-$((Get-BenchmarkAvd -Name $AvdName).Port)" }
         $script:started = [System.Collections.Generic.List[string]]::new()
         Mock Start-BenchmarkShard {
             Test-Path -LiteralPath (Join-Path $LockFolder "emulator-$Avd.lock") | Should -BeTrue
@@ -600,6 +601,24 @@ Describe 'Runs side by side on the benchmark AVDs' {
         $run = @(Get-ChildItem -LiteralPath (Join-Path $root 'eval-results') -Directory)[0].FullName
         $run | Should -BeLike '*\androidworld-run-*'
         @(Get-Content -LiteralPath (Join-Path $run 'results.json') -Raw | ConvertFrom-Json).Count | Should -Be 6
+    }
+
+    It 'starts every free AVD before any shard runs, one after the other, and leaves out one that this computer has no room for' {
+        Mock Assert-BenchmarkBuildCommitted {}
+        $script:steps = [System.Collections.Generic.List[string]]::new()
+        Mock Start-KestrelEmulator {
+            $script:steps.Add("start $AvdName")
+            if ($AvdName -eq 'kestrel-aw2') { throw 'Refusing to start kestrel-aw2 beside kestrel-aw: 61 % of the CPUs were busy' }
+            "emulator-$((Get-BenchmarkAvd -Name $AvdName).Port)"
+        }
+        Mock Start-BenchmarkShard { $script:steps.Add("shard $Avd $($Tasks -join ',')"); [pscustomobject]@{ Avd = $Avd; Code = 0 } }
+        Mock Wait-BenchmarkShards { @($Shards | ForEach-Object { $_.Code }) }
+
+        Invoke-BenchmarkParallelRun -Root $root -LockFolder $folder -Names @('a', 'b', 'c') -Repeat 1 -Configuration b -Name 'run' | Should -Be 0
+
+        @($script:steps) | Should -Be @('start kestrel-aw', 'start kestrel-aw2', 'start kestrel-aw3', 'shard kestrel-aw a,c', 'shard kestrel-aw3 b')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -like 'kestrel-aw2 is left out of the run: Refusing to start kestrel-aw2*' }
+        @(Get-ChildItem -LiteralPath $folder -Name).Count | Should -Be 0
     }
 }
 Describe 'The temporary files of AndroidWorld''s runners side by side' -Skip:($PSVersionTable.PSVersion -lt [version]'7.3') {
