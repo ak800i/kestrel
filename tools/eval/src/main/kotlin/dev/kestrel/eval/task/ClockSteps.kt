@@ -515,8 +515,9 @@ data class TestAlarms(val times: List<LocalTime>, val fillers: Boolean = false) 
         return SetupResult.Ready
     }
 
-    // On the A71 (plan 9C, Task 16): each alarm is a test alarm of the run's record ([ReservedAlarmTimes]), created and read
-    // back whole by PhoneAlarms, whose restore deletes it by the record; with [fillers], also one at each of its fillers' times.
+    // On the A71 (plan 9C, Task 16): each alarm is a test alarm of the run's record ([ReservedAlarmTimes]), set between two
+    // reads of the whole list and confirmed where the list shows it ([PhoneAlarmRun.Creations]), whose restore deletes it
+    // by the record; with [fillers], also one at each of its fillers' times.
     private fun phone(scope: RunScope): SetupResult {
         val clock = scope.phoneClock ?: return SetupResult.Untestable(NoOwnerAlarms.WHY)
         val store = checkNotNull(scope.recovery)
@@ -528,10 +529,12 @@ data class TestAlarms(val times: List<LocalTime>, val fillers: Boolean = false) 
         if (!record.times.containsAll(all) || all.distinct().size != all.size) throw SetupFailed("The test alarms' times were not reserved.")
         val run = PhoneAlarmRun(store, clock)
         val until = ReservedAlarmTimes.setupUntil(scope)
+        val creations = run.creations()
         for (time in all) {
             val alarm = PhoneAlarm(time, record.marker, setOf(tomorrow), on = true)
-            scope.restores.change("weekly test alarm", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") { run.create(alarm, true, until) }
+            scope.restores.change("weekly test alarm", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") { creations.add(alarm, true, until) }
         }
+        creations.finish()
         return SetupResult.Ready
     }
 }

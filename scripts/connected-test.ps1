@@ -24,6 +24,9 @@
 # AgentLocationTest, never makes them skip themselves (Get-ConnectedTestGroups, plan 9A). After each Gradle run, and at the
 # end also when the tests fail, the script puts those permissions back as they were before the run, and it keeps the first
 # run's results in :app's androidTest-results, under no-grant-first, beside those of the run after it.
+# A Gradle run whose test runner failed on the device fails the run, also when Gradle ends with exit code 0: the Android
+# Gradle plugin 9.5 says so only on its error stream, as when adb refuses to install an APK, such as an older Kestrel over
+# a newer one, and then runs no test (Invoke-ConnectedTestGradle in scripts\lib\DeviceGuard.ps1).
 # Before the tests it reads the device's state; afterwards, also when the tests fail or Ctrl+C interrupts them, it checks
 # that the serial still names the test device, and then:
 #   - on a clean AVD, it checks before the tests that the AVD holds no Google account and no Copilot profile of Kestrel's,
@@ -189,8 +192,12 @@ try {
         for ($index = 0; $index -lt $groups.Count; $index++) {
             $group = $groups[$index]
             Revoke-KestrelPermissions -Serial $Serial -Permissions $group.Off
-            Invoke-RepositoryGradle $group.Arguments
+            $runnerFailures = @(Invoke-ConnectedTestGradle $group.Arguments)
             if ($LASTEXITCODE -ne 0 -and $groupsCode -eq 0) { $groupsCode = $LASTEXITCODE }
+            if ($runnerFailures) {
+                Write-Error -Message "Gradle's test runner failed on ${Serial}, so the tests did not run as they should: $($runnerFailures -join ' ')" -ErrorAction Continue
+                if ($groupsCode -eq 0) { $groupsCode = 1 }
+            }
             if ($permissionsBefore -and -not (Restore-KestrelPermissions -Serial $Serial -Before $permissionsBefore)) {
                 Write-Error -Message "Kestrel's permissions $($groupPermissions -join ', ') on $Serial are not as before the run." -ErrorAction Continue
                 if ($groupsCode -eq 0) { $groupsCode = 1 }

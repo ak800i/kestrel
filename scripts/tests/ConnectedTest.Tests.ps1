@@ -56,6 +56,13 @@ Describe 'connected-test.ps1' {
             '    ''account'' { $state.accounts = 0 }'
             '    ''add-account'' { $state.accounts = 1 }'
             '    ''probe-dump'' { $state | Add-Member -NotePropertyName granted -NotePropertyValue @{ ''dev.kestrel.testapp'' = @(''android.permission.DUMP'') } -Force }'
+            # As the Android Gradle plugin 9.5 reported a refused install on 24 December 2026: on its error stream, and then BUILD SUCCESSFUL.
+            '    ''install-refused'' {'
+            '        [Console]::Error.WriteLine(''AndroidTestRunner failed on emulator-5554'')'
+            '        [Console]::Error.WriteLine(''java.lang.RuntimeException: Failed to install APK C:\repository\app\build\outputs\apk\debug\app-debug.apk: Performing Streamed Install'')'
+            '        [Console]::Error.WriteLine('' adb: failed to install C:\repository\app\build\outputs\apk\debug\app-debug.apk: Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: Update version code 121 is older than current 122]'')'
+            '        ''BUILD SUCCESSFUL in 1m 2s'''
+            '    }'
             '}'
             '[IO.File]::WriteAllText($env:KESTREL_FAKE_ADB, (ConvertTo-Json -Depth 3 -InputObject $state))'
             'exit 0'
@@ -277,6 +284,14 @@ Describe 'connected-test.ps1' {
         $run.Code | Should -Be 1
         $run.Errors | Should -HaveCount 1
         $run.Errors[0] | Should -BeLike $Message
+    }
+
+    It 'ends with exit code 1 and names the failure when the tests'' runner could not install an APK, although Gradle passed' {
+        $run = Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest', '-Pandroid.testInstrumentationRunnerArguments.class=dev.kestrel.app.AccessibilityNoticeTest') -Change 'install-refused'
+
+        $run.Code | Should -Be 1
+        $run.Errors | Should -HaveCount 1
+        $run.Errors[0] | Should -BeLike "Gradle's test runner failed on emulator-5554, so the tests did not run as they should:*INSTALL_FAILED_VERSION_DOWNGRADE*"
     }
 
     It 'ends with exit code 1 and names the change when a Google account of kestrel-api37 went' {

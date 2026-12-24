@@ -158,26 +158,32 @@ internal class SamsungPhoneClock(private val session: Session, private val envir
         return UiDump.parse(result.out)
     }
 
-    override fun read(): List<PhoneAlarm> {
+    // Samsung Clock's alarm list in front, by its own intent; the day by which its cards' dates are read.
+    private fun showList(): LocalDate {
         device.once("am start -W -a android.intent.action.SHOW_ALARMS -p ${ClockApp.SAMSUNG}") ?: incomplete("launch")
         if (!environment.clock.waitUntil(10.seconds, 500.milliseconds) { focused(device.until(it)) }) incomplete("focus")
-        val day = now().toLocalDate()
-        fun page(): PhoneAlarmPage {
-            var window = screen()
-            recovery?.let { window = leaveEditor(window, it) }
-            if (expected == null && recording.isNotEmpty() && PhoneAlarmPage.selecting(window)) {
-                if (!inFront() || device.once("input keyevent KEYCODE_BACK") == null) incomplete("exit selection")
-                window = screen()
-            }
-            return PhoneAlarmPage.read(window, day) { incomplete(it) } ?: incomplete("list structure")
+        return now().toLocalDate()
+    }
+
+    private fun page(day: LocalDate): PhoneAlarmPage {
+        var window = screen()
+        recovery?.let { window = leaveEditor(window, it) }
+        if (expected == null && recording.isNotEmpty() && PhoneAlarmPage.selecting(window)) {
+            if (!inFront() || device.once("input keyevent KEYCODE_BACK") == null) incomplete("exit selection")
+            window = screen()
         }
-        var current = page()
+        return PhoneAlarmPage.read(window, day) { incomplete(it) } ?: incomplete("list structure")
+    }
+
+    override fun read(): List<PhoneAlarm> {
+        val day = showList()
+        var current = page(day)
         if (!current.scrollable) return current.cards
         fun scan(down: Boolean, establishTop: Boolean = false): List<PhoneAlarm> {
             val windows = mutableListOf(current)
-            repeat(20) {
+            repeat(MAX_SCROLLS) {
                 swipe(current.bounds, down)
-                val next = page()
+                val next = page(day)
                 if (next.unchanged(current)) {
                     // At the list's end the window must show its last row whole, never only its empty sliver.
                     if (if (down) next.cutBottom else next.cutTop) incomplete("list end")
@@ -194,6 +200,22 @@ internal class SamsungPhoneClock(private val session: Session, private val envir
         val cards = scan(true)
         if (scan(false) != cards || day != now().toLocalDate()) incomplete()
         return cards
+    }
+
+    override fun find(alarm: PhoneAlarm): List<PhoneAlarm>? {
+        val day = showList()
+        var current = page(day)
+        for (down in listOf(true, false)) {
+            var swipes = 0
+            while (alarm !in current.cards && current.scrollable && swipes++ < MAX_SCROLLS) {
+                swipe(current.bounds, down)
+                val next = page(day)
+                if (next.unchanged(current)) break
+                if (next.rowsChanged(current)) scrolled = true
+                current = next
+            }
+        }
+        return current.cards.takeIf { alarm in it }
     }
 
     override fun create(alarm: PhoneAlarm, skipUi: Boolean) {
@@ -370,5 +392,8 @@ internal class SamsungPhoneClock(private val session: Session, private val envir
         // The presses that leave an interrupted editor: the picker's Cancel, the dialog's Cancel, the editor's Cancel and
         // Discard, with room for one more.
         const val MAX_EXITS = 6
+
+        // The swipes of one direction through the list, in a read of it or in a search of one card.
+        const val MAX_SCROLLS = 20
     }
 }

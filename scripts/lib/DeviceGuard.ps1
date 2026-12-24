@@ -322,6 +322,25 @@ function Get-ConnectedTestGroups([string[]]$Arguments) {
     [pscustomobject]@{ Arguments = $first; Off = $off }
     [pscustomobject]@{ Arguments = $second; Off = @() }
 }
+
+# A line of Gradle's output in which the device tests' runner says that it failed on the device, such as an APK that adb
+# could not install there.
+$ConnectedRunnerFailure = 'AndroidTestRunner failed on |failed to install|\bINSTALL_(PARSE_)?FAILED_'
+
+# Runs one Gradle run of scripts\connected-test.ps1 with Invoke-RepositoryGradle and prints its output, also its error
+# stream, and returns the lines that match $ConnectedRunnerFailure. $LASTEXITCODE is Gradle's. The Android Gradle plugin
+# 9.5 prints a failure of its test runner only on its error stream and still ends with BUILD SUCCESSFUL and exit code 0:
+# on 24 December 2026, adb refused to install an older Kestrel over a newer one (INSTALL_FAILED_VERSION_DOWNGRADE), and
+# no test ran.
+function Invoke-ConnectedTestGradle([string[]]$Arguments) {
+    $failures = [Collections.Generic.List[string]]::new()
+    & { $ErrorActionPreference = 'Continue'; Invoke-RepositoryGradle $Arguments 2>&1 } | ForEach-Object {
+        $line = "$_"
+        if ($line -match $ConnectedRunnerFailure) { $failures.Add($line.Trim()) }
+        Write-Host $line
+    }
+    $failures.ToArray()
+}
 # Kestrel's states of $Permissions on the device, as Get-PermissionStates reads them.
 function Read-KestrelPermissionStates([string]$Serial, [string[]]$Permissions) {
     Get-PermissionStates -Dump @(Invoke-SettingsCommand -Serial $Serial -Command 'dumpsys package dev.kestrel') -Permissions $Permissions

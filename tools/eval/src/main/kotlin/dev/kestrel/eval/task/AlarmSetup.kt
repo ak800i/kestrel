@@ -38,9 +38,11 @@ internal class AlarmSetup(private val daysAhead: Int) : Setup {
         scope.restores.change("private alarm record", "Check the recovery directory.") { store.create(record) }
         if (decoy != null) {
             val alarms = weekly(times, record.marker, decoy)
+            val creations = run.creations()
             for (alarm in alarms) {
-                scope.restores.change("weekly test alarm", "Recover the A71 alarm run ${scope.runId}.") { run.create(alarm, true, null) }
+                scope.restores.change("weekly test alarm", "Recover the A71 alarm run ${scope.runId}.") { creations.add(alarm, true, null) }
             }
+            creations.finish()
             scope.expectedAlarms = alarms
         } else {
             val first = PhoneAlarms.firstRing(times.first(), now)

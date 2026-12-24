@@ -15,6 +15,12 @@ internal interface PhoneAlarmUi {
      * readable list: the place where a deletion's card was.
      */
     fun shown(): List<PhoneAlarm>?
+
+    /**
+     * The cards of the window of the alarm list that shows [alarm], reached by scrolling from where the list stands, down
+     * to its end and then up to its top, without a read of the whole list; null when no window shows it.
+     */
+    fun find(alarm: PhoneAlarm): List<PhoneAlarm>?
     fun inFront(): Boolean
     fun create(alarm: PhoneAlarm, skipUi: Boolean)
     fun disable(alarm: PhoneAlarm)
@@ -66,30 +72,62 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
         )
     }
 
-    /**
-     * Sets [alarm] as a test alarm of the record. [until] is the bound of a setup that reserved the alarm's lead for the
-     * latest time at which it can be set (null for none): it is checked against the same fresh time as the lead, after the
-     * read of the whole list, right before the alarm is set, so that a slow read cannot carry an alarm past it.
-     */
+    /** Sets [alarm] as the one test alarm of its [Creations]; [interrupt] stops right after its intent, as a probe asks. */
     fun create(alarm: PhoneAlarm, skipUi: Boolean, until: Instant?, interrupt: Boolean = false) {
-        val record = store.read()
-        require(alarm.on && record.ownsLabel(alarm.label) && alarm.label.matches(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}")))
-        require(record.operations.none { it.alarm == alarm })
-        val before = inventory()
-        check(present(record, owned(record, before)))
-        val planned = record.copy(operations = record.operations + PhoneOperation(alarm, AlarmState.PLANNED))
-        store.write(planned)
-        require(clock.inFront())
-        val creating = planned.transition(alarm, AlarmState.CREATING)
-        val now = clock.now()
-        if (until != null && now.toInstant() > until) throw SetupFailed(PAST_BOUND)
-        if (alarm.days.isEmpty()) require(alarm.rings == PhoneAlarms.firstRing(alarm.time, now)) else PhoneAlarms.requireLead(PhoneAlarms.nextRing(alarm, now.toLocalDateTime()), now)
-        clock.create(alarm, skipUi)
-        if (interrupt) return
-        val after = inventory()
-        check(after.size == before.size + 1 && after.count { it == alarm } == 1)
-        check(present(creating, owned(creating, after)))
-        creating.transition(alarm, AlarmState.CREATED)
+        val creations = creations()
+        creations.add(alarm, skipUi, until, interrupt)
+        if (!interrupt) creations.finish()
+    }
+
+    /** Test alarms set one after the other, between two reads of the whole list ([Creations]). */
+    fun creations() = Creations()
+
+    /**
+     * Test alarms of the record, set one after the other with two reads of the whole list: one before the first, which
+     * [add] sets nothing without, and one in [finish], which must hold the list as it was plus exactly the alarms that
+     * [add] set, each once. Each alarm is confirmed where the list shows it, by its recorded identity, before the next one
+     * is set (release 1.2.3; a read of the whole list before and after each alarm made meetings-alarms' setup take about 27
+     * minutes on the A71). A confirmation or a final read that does not hold stops before any further change.
+     */
+    inner class Creations internal constructor() {
+        private val before = inventory()
+        private val added = mutableListOf<PhoneAlarm>()
+
+        init {
+            val record = store.read()
+            check(present(record, owned(record, before)))
+        }
+
+        /**
+         * Sets [alarm] as a test alarm of the record. [until] is the bound of a setup that reserved the alarm's lead for the
+         * latest time at which it can be set (null for none): it is checked against the same fresh time as the lead, right
+         * before the alarm is set, so that slow reads cannot carry an alarm past it.
+         */
+        fun add(alarm: PhoneAlarm, skipUi: Boolean, until: Instant?, interrupt: Boolean = false) {
+            val record = store.read()
+            require(alarm.on && record.ownsLabel(alarm.label) && alarm.label.matches(Regex("K[0-9a-f]{7}[A-Za-z0-9_-]{0,17}")))
+            require(record.operations.none { it.alarm == alarm })
+            val planned = record.copy(operations = record.operations + PhoneOperation(alarm, AlarmState.PLANNED))
+            store.write(planned)
+            require(clock.inFront())
+            val creating = planned.transition(alarm, AlarmState.CREATING)
+            val now = clock.now()
+            if (until != null && now.toInstant() > until) throw SetupFailed(PAST_BOUND)
+            if (alarm.days.isEmpty()) require(alarm.rings == PhoneAlarms.firstRing(alarm.time, now)) else PhoneAlarms.requireLead(PhoneAlarms.nextRing(alarm, now.toLocalDateTime()), now)
+            clock.create(alarm, skipUi)
+            if (interrupt) return
+            val shown = checkNotNull(clock.find(alarm)) { "Alarm creation not verified." }
+            check(shown.count { it == alarm } == 1) { "Alarm creation not verified." }
+            creating.transition(alarm, AlarmState.CREATED)
+            added += alarm
+        }
+
+        fun finish() {
+            val record = store.read()
+            val after = inventory()
+            check(after.size == before.size + added.size && added.all { alarm -> after.count { it == alarm } == 1 }) { "Alarm creation not verified." }
+            check(present(record, owned(record, after))) { "Alarm creation not verified." }
+        }
     }
 
     // Every operation whose card must be there is there; an authorization that the model has not used may have none yet.
