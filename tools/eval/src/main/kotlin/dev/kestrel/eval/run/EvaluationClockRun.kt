@@ -43,31 +43,45 @@ internal object EvaluationClockRun {
             }
             // Kestrel's traces of its failed reads of the clock's list (plan 9C, Task 16): geometry and numbers only.
             answer["clockTraces"]?.takeIf { it != "none" && TRACES.matches(it) }?.split('~')?.forEach { scope.console.line("clock-trace=$it") }
-            mirror(scope, states)
+            mirror(scope, states, revoked = false)
         }
     }
 
     // Each recorded operation of the run takes the state of its own grant, as the policy last gave it.
-    private fun mirror(scope: RunScope, states: Map<String, String>) = mirror(checkNotNull(scope.recovery), states)
+    private fun mirror(scope: RunScope, states: Map<String, String>, revoked: Boolean) = mirror(checkNotNull(scope.recovery), states, revoked)
 
-    private fun mirror(store: PhoneAlarmStore, states: Map<String, String>) {
+    // A grant that the policy names reached Kestrel, so it is no longer pending. Once the revocation is confirmed, a grant
+    // still pending that the policy does not name never reached Kestrel and can no longer reach it while that run is active:
+    // it authorized nothing, so its operation leaves the record (1.2.3).
+    private fun mirror(store: PhoneAlarmStore, states: Map<String, String>, revoked: Boolean) {
         val record = store.read()
-        store.write(record.copy(operations = record.operations.map { operation -> states[operation.grant]?.takeIf { it != "none" }?.let { operation.copy(modelState = it) } ?: operation }))
+        val operations = record.operations.mapNotNull { operation ->
+            val state = operation.grant?.let(states::get)
+            when {
+                state != null -> operation.copy(modelState = state.takeIf { it != "none" } ?: operation.modelState, grantPending = false)
+                revoked && operation.grantPending -> null
+                else -> operation
+            }
+        }
+        store.write(record.copy(operations = operations))
     }
 
-    // The policy's operations of the run, which must name exactly the grants that the recovery record holds (the review of
-    // plan 9C): a grant that the policy does not name, or one that the record does not, is no evidence of either. A run
-    // whose setup granted no alarm, such as the timer task's or any other task's, has no record of grants, so its policy
-    // must answer exactly `none` (the review of 23cca8b1..3f03015e).
+    // The policy's operations of the run, which must name the grants that the recovery record holds (the review of plan
+    // 9C): a grant that the policy does not name, or one that the record does not, is no evidence of either; only a grant
+    // whose receipt the record does not know yet may be missing (1.2.3). A run whose setup granted no alarm, such as the
+    // timer task's or any other task's, has no record of grants, so its policy must answer exactly `none` (the review of
+    // 23cca8b1..3f03015e).
     private fun granted(scope: RunScope, answer: HookAnswer): Map<String, String> {
         val states = operations(answer["operations"])
-        val recorded = if (scope.notes.containsKey("clockGrant")) checkNotNull(scope.recovery).read().operations.mapNotNull { it.grant } else emptyList()
-        requireNamed(states, recorded)
+        val recorded = if (scope.notes.containsKey("clockGrant")) checkNotNull(scope.recovery).read().operations else emptyList()
+        requireNamed(states, recorded, scope.runId, listOfNotNull(scope.hooks.session))
         return states
     }
 
-    private fun requireNamed(states: Map<String, String>, recorded: List<String>) {
-        if (states.keys != recorded.toSet() || recorded.toSet().size != recorded.size) throw Refusal(UNMATCHED)
+    private fun requireNamed(states: Map<String, String>, recorded: List<PhoneOperation>, run: String, sessions: List<String>) {
+        val grants = recorded.mapNotNull { it.grant }
+        val received = recorded.filter { it.grant != null && !it.grantPending }.mapNotNull { it.grant }
+        if (grants.toSet().size != grants.size || !grants.containsAll(states.keys) || !states.keys.containsAll(received)) throw Refusal(unmatched(run, sessions))
     }
 
     /** A SET_TIMER that Kestrel's policy recorded for the run instead of sending it (decision 19). */
@@ -122,13 +136,15 @@ internal object EvaluationClockRun {
 
     /**
      * Grants the alarm of [operation] in Kestrel's policy with [fields], after it is recorded in [record], the run's
-     * recovery record in [store] (decision 9). The grant's cutoff ([cutoff]) is read right before the hook call, after the
-     * record's write. Kestrel's refusal, such as of a grant that reached it after its cutoff, changes nothing in its
-     * policy, so the operation leaves the record again and the setup fails; a lost answer keeps it, and the revocation's
-     * evidence settles it.
+     * recovery record in [store] (decision 9), with its grant pending until the hook's answer says that Kestrel received
+     * it (1.2.3). The grant's cutoff ([cutoff]) is read right before the hook call, after the record's write. Kestrel's
+     * refusal, such as of a grant that reached it after its cutoff, changes nothing in its policy, so the operation leaves
+     * the record again and the setup fails; a lost answer, or an evaluation that ends during the call, keeps it pending,
+     * and the revocation's evidence settles it.
      */
     fun grantAlarm(scope: RunScope, store: PhoneAlarmStore, record: PhoneAlarmRecord, operation: PhoneOperation, fields: Map<String, String>, cutoff: () -> Instant) {
-        store.write(record.copy(operations = record.operations + operation))
+        require(operation.grant != null)
+        store.write(record.copy(operations = record.operations + operation.copy(grantPending = true)))
         scope.notes["clockGrant"] = scope.runId
         val granted = try {
             scope.hooks.clockPolicy("grant", scope.runId, fields + ("cutoff" to "${cutoff()}"))
@@ -137,6 +153,7 @@ internal object EvaluationClockRun {
             throw SetupFailed("Kestrel's clock policy refused the run's alarm grant: ${e.message}")
         }
         check(granted["clockPolicy"] == "installed" && granted["active"] == scope.runId)
+        store.write(record.copy(operations = record.operations + operation.copy(grantPending = false)))
     }
 
     /**
@@ -164,7 +181,7 @@ internal object EvaluationClockRun {
         val ended = revoke(scope.hooks, scope.runId)
         scope.policyActive = false
         val states = granted(scope, ended)
-        if (scope.notes.containsKey("clockGrant")) mirror(scope, states)
+        if (scope.notes.containsKey("clockGrant")) mirror(scope, states, revoked = true)
         if (scope.notes.containsKey(TimerCleanup.GRANT)) scope.console.line("clock-timer=${ended["timers"]?.takeIf(TIMERS::matches) ?: "unknown"}")
     }
 
@@ -172,15 +189,19 @@ internal object EvaluationClockRun {
      * The standalone recovery of [run]'s alarms, whose record [store] holds: [recover] runs only once [revokeEverywhere] has
      * confirmed that no session can use a grant of the run any more; otherwise the recovery record stays for the
      * controller. The operations that the revocation names, the run's final evidence, go into the record first, so that the
-     * recovery knows which of them an interruption may have left in the clock's editor (the review of plan 9C's round 5).
+     * recovery knows which of them an interruption may have left in the clock's editor (the review of plan 9C's round 5),
+     * and a grant that never reached Kestrel leaves it (1.2.3).
      */
     fun recoverEverywhere(hooks: Hooks, store: PhoneAlarmStore, run: String, recover: () -> Unit) {
-        revokeEverywhere(hooks, run)?.let { states ->
-            requireNamed(states, store.read().operations.mapNotNull { it.grant })
-            mirror(store, states)
+        revokeEverywhere(hooks, run)?.let { revoked ->
+            requireNamed(revoked.operations, store.read().operations, run, revoked.sessions)
+            mirror(store, revoked.operations, revoked = true)
         }
         recover()
     }
+
+    /** The operations of a revoked run, as the open [sessions] that ran it name them. */
+    data class Revoked(val operations: Map<String, String>, val sessions: List<String>)
 
     /**
      * After an interrupted evaluation (the standalone recovery): ends the grants of [run] in every open evaluation session,
@@ -188,12 +209,13 @@ internal object EvaluationClockRun {
      * nothing; any answer that does not establish either stops the recovery, which then keeps the record. The operations
      * of the run, as the session that ran it names them after its revocation, or null when no open session names the run.
      */
-    fun revokeEverywhere(hooks: Hooks, run: String): Map<String, String>? {
+    fun revokeEverywhere(hooks: Hooks, run: String): Revoked? {
         val list = hooks.customizationList()
         val ids = list["ids"]?.takeIf { it != "none" }?.split(',') ?: emptyList()
         // Every open session once, by a well-formed id, as many as the list counts: a cut or repeated list proves nothing.
         if (list["sessions"]?.toIntOrNull() != ids.size || ids.toSet().size != ids.size || !ids.all(SESSION::matches)) throw Refusal(NOT_REVOKED)
         val evidence = mutableListOf<Map<String, String>>()
+        val named = mutableListOf<String>()
         for (id in ids) {
             val session = hooks.inSession(id)
             val state = try {
@@ -209,15 +231,17 @@ internal object EvaluationClockRun {
                     // A session's operations are its active run's, or without one its ended run's.
                     if (whole["active"] == run) {
                         evidence += operations(revoke(session, run)["operations"])
+                        named += id
                     } else if (whole["active"] == "none" && whole["ended"] == run) {
                         evidence += operations(whole["operations"])
+                        named += id
                     }
                 }
                 else -> throw Refusal(NOT_REVOKED)
             }
         }
-        if (evidence.distinct().size > 1) throw Refusal(UNMATCHED)
-        return evidence.firstOrNull()
+        if (evidence.distinct().size > 1) throw Refusal(unmatched(run, named))
+        return evidence.firstOrNull()?.let { Revoked(it, named) }
     }
 
     // The policy's state when it is whole: every field of its answer, the active run either a run's id or `none`, and the
@@ -244,7 +268,16 @@ internal object EvaluationClockRun {
     }
 
     private const val MALFORMED = "Kestrel's clock policy answered operations that are not well formed, so they are no evidence of the run."
-    private const val UNMATCHED = "Kestrel's clock policy did not name exactly the run's recorded grants, so its operations are no evidence of the run."
+
+    // The refusal of operations that do not name the run's recorded grants, with the way to end it: once the sessions that
+    // name the run are closed, no session holds its grants, and the recovery reconciles by the record alone.
+    private fun unmatched(run: String, sessions: List<String>): String {
+        val close = sessions.ifEmpty { listOf("<the session's id from customization-eval -Do list>") }
+            .joinToString(" and ") { "scripts\\hook.ps1 -Serial <the A71's serial> -Command customization-eval -Do close -Session $it" }
+        return "Kestrel's clock policy did not name exactly the run's recorded grants, so its operations are no evidence of the run, " +
+            "and its recovery record is kept. Close the evaluation session that holds the run with $close, " +
+            "then run scripts\\eval.ps1 clock-alarms recover --device <the A71's serial> --run $run again."
+    }
 
     /** The recording-only timer capability that the evaluation requires of Kestrel's policy on the A71 (SessionClockPolicy.TIMER_POLICY). */
     const val TIMER_POLICY = "record-1"

@@ -123,8 +123,19 @@ class PhoneMeetingsTest {
         }
     }
 
+    /** The grant, counted from 1, that never reaches Kestrel's policy, and how: the evaluation dies, or adb loses the call. */
+    private var unreceived: Pair<Int, String>? = null
+    private var grantCalls = 0
+
+    private class Died : Error("The evaluation's process ended.")
+
     init {
         run.adb.hookWith("CUSTOMIZATION_EVAL") { extras ->
+            if (extras["do"] == "list") return@hookWith 0 to "sessions=1 ids=s1"
+            if (extras["action"] == "grant" && unreceived?.first == ++grantCalls) {
+                if (unreceived?.second == "dies") throw Died()
+                return@hookWith 2 to "java.lang.IllegalStateException: lost on its way"
+            }
             when (extras["action"]) {
                 "start" -> {
                     active = extras["run"]
@@ -288,6 +299,42 @@ class PhoneMeetingsTest {
         val failures = run.restores.runAll()
         assertTrue(failures.map { "${it.what}: ${it.reason}" }.toString(), failures.isEmpty())
         assertEquals(listOf(owner), phone.cards)
+    }
+
+    // 1.2.3's fix: the setup sets its fourteen enabled weekly test alarms before it grants the model's, and records each
+    // grant before it sends it. When the evaluation dies after that record but before Kestrel received the grant, the
+    // standalone recovery's revocation names no operation of the run; the grant authorized nothing, so the recovery
+    // removes every test alarm that the setup set and leaves no record.
+    @Test
+    fun aGrantThatDiedBeforeKestrelReceivedItLeavesNothingThatTheStandaloneRecoveryCannotRemove() = dieAtGrant(1)
+
+    // The same death at the second grant: Kestrel's policy names the first, which the recovery keeps as the run's evidence.
+    @Test
+    fun aSecondGrantThatDiedBeforeKestrelReceivedItIsReconciledBesideTheFirst() = dieAtGrant(2)
+
+    private fun dieAtGrant(dying: Int) {
+        unreceived = dying to "dies"
+        assertThrows(Died::class.java) { setUp() }
+        assertEquals(14, (phone.cards - owner).size)
+        assertEquals(dying - 1, grants.size)
+        val store = PhoneAlarmStore(root, scope.runId)
+        assertEquals((1..dying).map { it == dying }, store.read().operations.filter { it.grant != null }.map { it.grantPending })
+        EvaluationClockRun.recoverEverywhere(scope.hooks, store, scope.runId) { PhoneAlarmRun(store, phone).recover() }
+        assertEquals(listOf(owner), phone.cards)
+        assertTrue(Files.notExists(root.resolve("eval/local/recovery/${scope.runId}.json")))
+    }
+
+    // The same grant lost on its way within the run (adb lost the call before Kestrel had it): the run's own restore
+    // confirms the revocation, reconciles the grant that Kestrel never received, and removes every test alarm.
+    @Test
+    fun aGrantLostBeforeKestrelReceivedItIsReconciledByTheRunsOwnRestore() {
+        unreceived = 1 to "lost"
+        assertThrows(dev.kestrel.eval.hook.HookLost::class.java) { setUp() }
+        assertEquals(14, (phone.cards - owner).size)
+        val failures = run.restores.runAll()
+        assertTrue(failures.map { "${it.what}: ${it.reason}" }.toString(), failures.isEmpty())
+        assertEquals(listOf(owner), phone.cards)
+        assertTrue(calendar.marked().isEmpty())
     }
 
     // The twelve alarms that only lengthen the list take free times, so an owner's alarm at one of the emulator's times for

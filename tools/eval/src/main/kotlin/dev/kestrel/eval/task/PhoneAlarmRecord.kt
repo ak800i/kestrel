@@ -73,8 +73,15 @@ internal data class PhoneOperation(
     val modelState: String? = null,
     /** The id of the clock policy's authorization that lets the model make this alarm, or null for the script's own. */
     val grant: String? = null,
+    /**
+     * Whether [grant] was recorded to be sent to Kestrel's policy and its receipt is not yet known: the setup writes it
+     * before the hook call and clears it once the hook answers, or once the policy names the grant. A grant still pending
+     * that the confirmed revocation does not name never reached Kestrel, so it authorized nothing (1.2.3).
+     */
+    val grantPending: Boolean = false,
 ) {
     init {
+        require(!grantPending || grant != null)
         if (destination != null) {
             require(destination.rings != null && alarm.rings != null && destination.rings > alarm.rings)
             require(destination == alarm.copy(rings = destination.rings))

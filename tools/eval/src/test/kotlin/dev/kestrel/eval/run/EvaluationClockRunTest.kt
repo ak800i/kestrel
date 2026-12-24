@@ -182,8 +182,10 @@ class EvaluationClockRunTest {
             }
             phone.adb.hookWith("CUSTOMIZATION_EVAL", answers(true, "g0:done"))
             var recovered = false
-            assertThrows(Refusal::class.java) { EvaluationClockRun.recoverEverywhere(scope.hooks, store, "r1") { recovered = true } }
+            val refusal = assertThrows(Refusal::class.java) { EvaluationClockRun.recoverEverywhere(scope.hooks, store, "r1") { recovered = true } }
             assertTrue(!recovered)
+            // 1.2.3's fix: a mismatch that remains after the revocation says how to end it.
+            assertTrue(refusal.message, "customization-eval -Do close -Session s1" in refusal.message!! && "clock-alarms recover --device <the A71's serial> --run r1" in refusal.message!!)
         } finally {
             java.nio.file.Files.deleteIfExists(root.resolve("eval/local/recovery/r1.json"))
         }
@@ -255,6 +257,39 @@ class EvaluationClockRunTest {
             scope.policyActive = true
             EvaluationClockRun.requireRevoked(scope)
             assertEquals(listOf("saved", "done"), store.read().operations.map { it.modelState })
+            phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(null, scope.runId, "g1:done") }
+            scope.policyActive = true
+            val refusal = assertThrows(Refusal::class.java) { EvaluationClockRun.requireRevoked(scope) }
+            assertTrue(refusal.message, "-Do close -Session s1" in refusal.message!! && "--run ${scope.runId}" in refusal.message!!)
+        } finally {
+            java.nio.file.Files.deleteIfExists(root.resolve("eval/local/recovery/${scope.runId}.json"))
+        }
+    }
+
+    // 1.2.3's fix: a grant recorded as pending that the policy does not name never reached Kestrel. Before the revocation
+    // it stays in the record; once the revocation is confirmed it authorized nothing and leaves the record, while a pending
+    // grant that the policy names is received.
+    @Test
+    fun aPendingGrantThatThePolicyNeverNamedLeavesTheRecordOnlyAfterTheRevocation() {
+        val root = dev.kestrel.eval.task.RecoveryRoot.fresh()
+        val now = java.time.LocalDateTime.of(2031, 2, 3, 9, 0)
+        val store = dev.kestrel.eval.task.PhoneAlarmStore(root, scope.runId)
+        val reserved = dev.kestrel.eval.task.PhoneAlarms.reserve(scope.runId, emptyList(), 3, now.atZone(dev.kestrel.eval.task.BELGRADE))
+        fun operation(index: Int, pending: Boolean) = dev.kestrel.eval.task.PhoneOperation(
+            dev.kestrel.eval.task.PhoneAlarm(reserved.times[index], reserved.marker, rings = now.toLocalDate(), on = true),
+            dev.kestrel.eval.task.AlarmState.CREATING, grant = "g$index", grantPending = pending,
+        )
+        scope.recovery = store
+        scope.notes["clockGrant"] = scope.runId
+        try {
+            store.create(reserved.copy(operations = listOf(operation(0, false), operation(1, true), operation(2, true))))
+            phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(scope.runId, operations = "g0:launched,g1:none") }
+            scope.policyActive = true
+            EvaluationClockRun.check(scope)
+            assertEquals(listOf("g0" to false, "g1" to false, "g2" to true), store.read().operations.map { it.grant to it.grantPending })
+            phone.adb.hook("CUSTOMIZATION_EVAL") { FakeAdb.clockState(null, scope.runId, "g0:done,g1:none") }
+            EvaluationClockRun.requireRevoked(scope)
+            assertEquals(listOf("g0" to "done", "g1" to null), store.read().operations.map { it.grant to it.modelState })
         } finally {
             java.nio.file.Files.deleteIfExists(root.resolve("eval/local/recovery/${scope.runId}.json"))
         }
