@@ -96,7 +96,6 @@ object RuleStatements {
     internal const val ITEM_ID = "The item's id from the last checklist result, such as c3; leave it out for a new item."
     internal const val DONE_TEXT = "A done step's text cannot change."
     internal const val DONE_STEPS = "A successful screen action, a data or list result or a step the owner did; never wait or look_closer."
-    internal const val RIDE = "Other changes as in ${Tools.UPDATE_CHECKLIST}. Omitted items stay. Use completes for this call."
     internal const val ANSWER = "Only ids marked answer at creation. Saved only if finish passes independent verification."
     internal const val WHY = "Required for skipped or failed: why; at most ${ChecklistRules.TEXT_LIMIT} characters."
 

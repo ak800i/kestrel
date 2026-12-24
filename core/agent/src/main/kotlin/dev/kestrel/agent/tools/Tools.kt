@@ -115,8 +115,13 @@ object Tools {
 
     private fun boolean(description: String): JsonObject = JsonObject(mapOf("type" to JsonPrimitive("boolean"), "description" to JsonPrimitive(description)))
 
-    private fun array(description: String, items: JsonObject): JsonObject =
-        JsonObject(mapOf("type" to JsonPrimitive("array"), "description" to JsonPrimitive(description), "items" to items))
+    private fun array(description: String?, items: JsonObject): JsonObject = JsonObject(
+        buildMap {
+            put("type", JsonPrimitive("array"))
+            if (description != null) put("description", JsonPrimitive(description))
+            put("items", items)
+        },
+    )
 
     private fun objectOf(properties: List<Pair<String, JsonObject>>, required: List<String>, description: String? = null): JsonObject = JsonObject(
         buildMap {
@@ -130,11 +135,9 @@ object Tools {
     private val target = "target" to integer("${RuleStatements.TARGET} ${RuleStatements.OCR_LINE}")
     private val optionalTarget = "target" to integer("${RuleStatements.TARGET} ${RuleStatements.OCR_LINE} Leave it out for the whole screen.")
     private val reason = "reason" to string("Why this action, in a few words; at most $REASON_LIMIT characters. Logged, never spoken.")
-    private val category = "category" to string(
-        "${RuleStatements.CATEGORY} The kind of this action: reading, typing the owner's request, ordinary settings, typing text from the screen, sending, " +
-            "calls, deleting, payments, credentials or protected settings. Kestrel's code checks it.",
-        Category.ACTIONS.map { it.wire },
-    )
+
+    // The system prompt says what each category covers, once for every tool that declares one.
+    private val category = "category" to string("${RuleStatements.CATEGORY} Kestrel's code checks it.", Category.ACTIONS.map { it.wire })
     private val direction = "direction" to string("Which way to move the content's view: up, down, left or right.", DIRECTIONS)
 
     internal val itemStates = ItemState.entries.filterNot { it == ItemState.DOING }.associateBy { it.wire }
@@ -152,18 +155,19 @@ object Tools {
         listOf("state"),
     )
 
-    private fun tool(name: String, description: String, properties: List<Pair<String, JsonObject>>, required: List<String>): ToolSpec {
-        val fields = if (name !in RIDES) {
-            properties
-        } else {
-            properties + listOf(
-                RIDE to array(RuleStatements.RIDE, ridingItem),
-                focus,
-                "completes" to array(if (name == FINISH) RuleStatements.ANSWER else "Ids this call completes on success. Kestrel supplies the step.", string("Item id.")),
-            )
-        }
-        return ToolSpec(name, description, objectOf(fields, required))
-    }
+    /**
+     * The checklist's fields that ride along with [name]'s call (plan 9B, A72). The system prompt defines them once, and
+     * [UPDATE_CHECKLIST] describes their items, so each tool carries only their types (A83: their descriptions in every
+     * tool took a local Ollama model's room for a task); finish's `completes` keeps the rule that only it has.
+     */
+    private fun ride(name: String): List<Pair<String, JsonObject>> = listOf(
+        RIDE to array(null, ridingItem),
+        FOCUS to JsonObject(mapOf("type" to JsonPrimitive("string"))),
+        "completes" to array(if (name == FINISH) RuleStatements.ANSWER else null, JsonObject(mapOf("type" to JsonPrimitive("string")))),
+    )
+
+    private fun tool(name: String, description: String, properties: List<Pair<String, JsonObject>>, required: List<String>): ToolSpec =
+        ToolSpec(name, description, objectOf(if (name in RIDES) properties + ride(name) else properties, required))
 
     /**
      * The data tools and the intent tools, which a round without data tools neither describes nor accepts (plan 9B,
