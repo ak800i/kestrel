@@ -80,4 +80,22 @@ class GestureRunnerTest {
         assertSame(failure, thrown)
         assertEquals(listOf("dispatching", "not dispatched"), told)
     }
+
+    // The review of plan 9C's round 5: a press may stop at its last moment, as an evaluation's clock policy does once its
+    // grant has ended; Android then gets nothing, and the press throws on to its caller.
+    @Test
+    fun aPressThatStopsAtItsHandOverHandsNothingToAndroid() {
+        val stop = IllegalStateException("the grant has ended")
+        val press = object : PressDispatch {
+            override fun dispatching() = throw stop
+
+            override fun notDispatched() = Unit
+        }
+        var handed = false
+
+        val thrown = runCatching { GestureRunner.handedOver(press) { handed = true; true } }.exceptionOrNull()
+
+        assertSame(stop, thrown)
+        assertFalse(handed)
+    }
 }

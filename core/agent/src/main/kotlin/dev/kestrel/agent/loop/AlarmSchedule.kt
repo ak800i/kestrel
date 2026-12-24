@@ -412,7 +412,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         val proposed = if (kind == ActionKind.SCROLL) Tools.SCROLL else Tools.TAP
         val proposal = Proposal(proposed, kind, Category.ORDINARY_SETTINGS, targetKey = element.key, frontAppLabel = run.label(target))
         if (run.assess(proposal, screen, operation).decision != Decision.Run) return "the safety check did not let Kestrel press $what"
-        val outcome = run.ports.screen.act(action(element))
+        val outcome = run.act(proposal, screen, operation, action(element))
         run.log(TaskLog.Kind.ACTION, "$tool: ${if (kind == ActionKind.SCROLL) "scrolled" else "pressed"} $what in the clock app (${if (outcome.done) "done" else "failed"})")
         if (!outcome.done) return "Kestrel could not press $what"
         run.safety = SafetyCheck.afterAction(proposal, screen, run.fresh(), run.safety)

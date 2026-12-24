@@ -15,7 +15,8 @@ import java.io.File
  * 7F), and the hooks' claims of their presses of the goal notification's buttons ([ButtonClaims.start]), so that the
  * press of `goal-control send-later`, whose alarm may start a new process, is the hooks' there too (plan 7G), in this
  * boot of the phone only (`Settings.Global.BOOT_COUNT`, which Android counts up at every boot). A phone without a boot
- * count starts as usual: its claims then stay in one process, and send-later refuses ([ButtonClaims.bootCount]). It also
+ * count, or one that refuses Kestrel its read, starts as usual: its claims then stay in one process, and send-later
+ * refuses ([DeviceBoot]). It also
  * installs the evaluation's sessions ([EvaluationSessions]) and the owner's scan ([OwnerScan]), and removes the owner's
  * canaries that an earlier series left, and later those whose lease ran out (plan 8C); before the owner's conversion at
  * every start, it takes plan 8C's canaries out of the old memory keys ([beforeConversion], plan 8E). It also releases the grants that a
@@ -32,7 +33,7 @@ class DebugKestrelApplication : KestrelApplication() {
         // Plan 8D: the grants of a device test whose process died go back now (review round 4, C1).
         TestLease.recover(graph, filesDir, contentResolver)
         HookConversations.watch(noBackupFilesDir, VoiceHooks.tags) { steps -> graph.conversationSteps = steps }
-        ButtonClaims.start(noBackupFilesDir, VoiceHooks.tags, SystemClock::elapsedRealtime, ButtonClaims.bootCount(contentResolver)) { acts ->
+        ButtonClaims.start(noBackupFilesDir, VoiceHooks.tags, SystemClock::elapsedRealtime, DeviceBoot.count(contentResolver)) { acts ->
             graph.buttonActs = acts
         }
         // Plan 8C: the evaluation's sessions, before the restore resumes a held goal whose pin names one; a close that

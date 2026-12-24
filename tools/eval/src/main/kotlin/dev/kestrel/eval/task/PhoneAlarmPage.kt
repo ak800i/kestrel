@@ -51,23 +51,36 @@ internal class PhoneAlarmPage private constructor(
             if (screen.nodes.singleOrNull { it.checked == true }?.bounds != day) return null
             return screen.nodes.singleOrNull { it.resourceId == "android:id/button1" && it.text == "Done" && it.enabled && it.clickable }?.bounds
         }
-        fun cancel(screen: UiDump, label: String, editorVerified: Boolean = false): UiBounds? {
+
+        /**
+         * The step by which recovery leaves [screen] toward the list without saving, when it is Samsung Clock's alarm editor,
+         * its date picker or its dialog of unsaved changes; null for any other screen. The picker's Cancel changes nothing.
+         * The editor's Cancel is pressed only on the editor of one of [interrupted], the alarms whose recorded state says
+         * that their editor may be open, by its label and its time ([showsEditorOf]); another alarm's editor is
+         * [EditorExit.Foreign]. The dialog's Discard needs [editorVerified], the editor checked first; otherwise its Cancel
+         * goes back to the editor to check it (the review of plan 9C's round 5).
+         */
+        fun exit(screen: UiDump, interrupted: List<PhoneAlarm>, editorVerified: Boolean): EditorExit? {
             if (!screen.complete || screen.nodes.any { it.packageName != ClockApp.SAMSUNG }) return null
             fun button(number: Int, text: String) = screen.nodes.singleOrNull {
                 it.resourceId == "android:id/button$number" && it.text == text && it.enabled && it.clickable
             }?.bounds
             if (button(1, "Save") != null && button(2, "Discard") != null && button(3, "Cancel") != null) {
-                return if (editorVerified) button(2, "Discard") else button(3, "Cancel")
+                return if (editorVerified) EditorExit.Press(button(2, "Discard")!!, true) else EditorExit.Press(button(3, "Cancel")!!, false)
             }
-            val picker = screen.nodes.any { it.hasId("sesl_datePicker") }
-            if (!picker && screen.nodes.singleOrNull { it.hasId("alarm_name") }?.text != label) return null
-            return screen.nodes.singleOrNull {
-                it.enabled && it.clickable && if (picker) {
-                    it.resourceId == "android:id/button2" && it.text == "Cancel"
-                } else {
-                    it.hasId("menu_cancel") && it.description == "Cancel"
-                }
-            }?.bounds
+            if (screen.nodes.any { it.hasId("sesl_datePicker") }) return button(2, "Cancel")?.let { EditorExit.Press(it, editorVerified) } ?: EditorExit.Foreign
+            if (screen.nodes.none { it.hasId("numberpicker_input") } || screen.nodes.none { it.hasId("alarm_name") }) return null
+            val cancel = screen.nodes.singleOrNull { it.hasId("menu_cancel") && it.description == "Cancel" && it.enabled && it.clickable }?.bounds
+            if (cancel == null || interrupted.count { showsEditorOf(screen, it) } != 1) return EditorExit.Foreign
+            return EditorExit.Press(cancel, true)
+        }
+
+        // Whether [screen] is the editor of [alarm]: its label and its time.
+        private fun showsEditorOf(screen: UiDump, alarm: PhoneAlarm): Boolean {
+            val nodes = screen.nodes
+            if (nodes.singleOrNull { it.hasId("alarm_name") }?.text != alarm.label) return false
+            val values = nodes.filter { it.hasId("numberpicker_input") }.map { it.text?.substringBefore(',')?.trim()?.toIntOrNull() }
+            return values == listOf(alarm.time.hour, alarm.time.minute)
         }
         fun pick(screen: UiDump, target: LocalDate): UiBounds? {
             val nodes = screen.nodes
@@ -94,11 +107,8 @@ internal class PhoneAlarmPage private constructor(
         }
         fun dateButton(screen: UiDump, alarm: PhoneAlarm): UiBounds? {
             if (!screen.complete || screen.nodes.any { it.packageName != ClockApp.SAMSUNG }) return null
-            val nodes = screen.nodes
-            if (nodes.singleOrNull { it.hasId("alarm_name") }?.text != alarm.label) return null
-            val values = nodes.filter { it.hasId("numberpicker_input") }.map { it.text?.substringBefore(',')?.trim()?.toIntOrNull() }
-            if (values != listOf(alarm.time.hour, alarm.time.minute)) return null
-            return nodes.singleOrNull { it.hasId("alarm_datepicker") && it.enabled && it.clickable }?.bounds
+            if (!showsEditorOf(screen, alarm)) return null
+            return screen.nodes.singleOrNull { it.hasId("alarm_datepicker") && it.enabled && it.clickable }?.bounds
         }
         fun complete(pages: List<PhoneAlarmPage>): List<PhoneAlarm>? {
             val windows = mutableListOf<List<String>>()
@@ -312,4 +322,13 @@ internal class PhoneAlarmPage private constructor(
             return PhoneAlarm(at, label, days, on = on)
         }
     }
+}
+
+/** How recovery leaves Samsung Clock's editor, its date picker or its dialog of unsaved changes ([PhoneAlarmPage.exit]). */
+internal sealed interface EditorExit {
+    /** Press [button]; [verified] says that the interrupted operation's own editor was checked. */
+    data class Press(val button: UiBounds, val verified: Boolean) : EditorExit
+
+    /** The editor of an alarm that no interrupted operation names, or one that recovery cannot close: only a person may. */
+    data object Foreign : EditorExit
 }

@@ -144,12 +144,48 @@ class EvaluationClockRunTest {
             for (answer in listOf(truncated, partial)) {
                 phone.adb.hookWith("CUSTOMIZATION_EVAL", answer)
                 var recovered = false
-                assertThrows(Refusal::class.java) { EvaluationClockRun.recoverEverywhere(scope.hooks, "r1") { recovered = true } }
+                assertThrows(Refusal::class.java) { EvaluationClockRun.recoverEverywhere(scope.hooks, store, "r1") { recovered = true } }
                 assertTrue(!recovered && java.nio.file.Files.exists(path))
             }
             assertEquals(listOf("s1"), revoked)
         } finally {
             java.nio.file.Files.deleteIfExists(path)
+        }
+    }
+
+    // The review of plan 9C's round 5: after an interrupted evaluation, the record holds the states of the last check
+    // before a turn, not the move that the turn began. The standalone recovery takes the run's operations from the session
+    // that its revocation ends, or that ended it, before it reconciles, so that it knows which editor it may close; a set of
+    // grants that is not exactly the record's is no evidence and keeps the record.
+    @Test fun theStandaloneRecoveryTakesTheRevokedRunsOperationsBeforeItReconciles() {
+        val root = dev.kestrel.eval.task.RecoveryRoot.fresh()
+        val now = java.time.LocalDateTime.of(2031, 2, 3, 9, 0)
+        val store = dev.kestrel.eval.task.PhoneAlarmStore(root, "r1")
+        val reserved = dev.kestrel.eval.task.PhoneAlarms.reserve("r1", emptyList(), 2, now.atZone(dev.kestrel.eval.task.BELGRADE))
+        fun alarm(index: Int) = dev.kestrel.eval.task.PhoneAlarm(reserved.times[index], reserved.marker, rings = now.toLocalDate(), on = true)
+        val operations = listOf(0, 1).map { dev.kestrel.eval.task.PhoneOperation(alarm(it), dev.kestrel.eval.task.AlarmState.CREATING, grant = "g$it") }
+        fun answers(active: Boolean, named: String): (Map<String, String>) -> Pair<Int, String> = { extras ->
+            when {
+                extras["do"] == "list" -> 0 to "sessions=1 ids=s1"
+                extras["action"] == "revoke" || !active -> 0 to FakeAdb.clockState(null, "r1", named)
+                else -> 0 to FakeAdb.clockState("r1", operations = named)
+            }
+        }
+        try {
+            store.create(reserved.copy(operations = operations))
+            for (active in listOf(true, false)) {
+                store.write(reserved.copy(operations = operations))
+                phone.adb.hookWith("CUSTOMIZATION_EVAL", answers(active, "g0:done,g1:moving"))
+                var seen: List<String?> = emptyList()
+                EvaluationClockRun.recoverEverywhere(scope.hooks, store, "r1") { seen = store.read().operations.map { it.modelState } }
+                assertEquals("active=$active", listOf("done", "moving"), seen)
+            }
+            phone.adb.hookWith("CUSTOMIZATION_EVAL", answers(true, "g0:done"))
+            var recovered = false
+            assertThrows(Refusal::class.java) { EvaluationClockRun.recoverEverywhere(scope.hooks, store, "r1") { recovered = true } }
+            assertTrue(!recovered)
+        } finally {
+            java.nio.file.Files.deleteIfExists(root.resolve("eval/local/recovery/r1.json"))
         }
     }
 

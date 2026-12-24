@@ -12,6 +12,7 @@ import dev.kestrel.eval.run.OwnerPhoneGuard
 import dev.kestrel.eval.run.ScreenBinding
 import dev.kestrel.eval.task.AlarmState
 import dev.kestrel.eval.task.ClockApp
+import dev.kestrel.eval.task.EditorExit
 import dev.kestrel.eval.task.PhoneAlarm
 import dev.kestrel.eval.task.PhoneAlarmPage
 import dev.kestrel.eval.task.PhoneAlarmRecord
@@ -46,7 +47,7 @@ internal class ClockAlarmsCommand(private val environment: Environment, command:
                 val store = PhoneAlarmStore(environment.root, action.run)
                 val record = store.read()
                 start = record.start
-                EvaluationClockRun.recoverEverywhere(session.hooks, action.run) { PhoneAlarmRun(store, clock).recover() }
+                EvaluationClockRun.recoverEverywhere(session.hooks, store, action.run) { PhoneAlarmRun(store, clock).recover() }
                 record.inventory
             }
             is AlarmAction.Probe -> {
@@ -126,13 +127,13 @@ internal class SamsungPhoneClock(private val session: Session, private val envir
     private var button: UiBounds? = null
     private var recording = emptyList<String>()
     private var ringDay = "tomorrow"
-    private var editing: PhoneAlarm? = null
+    private var recovery: PhoneAlarmRecord? = null
     private val sentLabels = mutableSetOf<String>()
     var scrolled = false
         private set
 
     override fun recordRecovery(record: PhoneAlarmRecord) {
-        editing = record.operations.singleOrNull { it.state == AlarmState.EDITING || it.destination != null }?.alarm
+        recovery = record
         sentLabels += record.operations.map { it.alarm.label }
         val pending = record.operations.lastOrNull { it.state != AlarmState.DELETED } ?: return
         recording = listOf("-Marker", pending.alarm.label, "-Name", "on")
@@ -163,18 +164,7 @@ internal class SamsungPhoneClock(private val session: Session, private val envir
         val day = now().toLocalDate()
         fun page(): PhoneAlarmPage {
             var window = screen()
-            editing?.let { alarm ->
-                var verified = false
-                for (attempt in 1..4) {
-                    val cancel = PhoneAlarmPage.cancel(window, alarm.label, verified) ?: break
-                    val editor = window.nodes.any { it.resourceId == "${ClockApp.SAMSUNG}:id/alarm_name" && it.text == alarm.label }
-                    if (editor) verified = true
-                    session.console.line("Recovery: closing ${if (editor) "the marked editor" else "a clock dialog"} without saving.")
-                    if (!inFront() || device.once("input tap ${cancel.centre.first} ${cancel.centre.second}") == null) incomplete("cancel editor")
-                    window = screen()
-                }
-                editing = null
-            }
+            recovery?.let { window = leaveEditor(window, it) }
             if (expected == null && recording.isNotEmpty() && PhoneAlarmPage.selecting(window)) {
                 if (!inFront() || device.once("input keyevent KEYCODE_BACK") == null) incomplete("exit selection")
                 window = screen()
@@ -227,7 +217,6 @@ internal class SamsungPhoneClock(private val session: Session, private val envir
 
     fun editor(alarm: PhoneAlarm, target: LocalDate, scenario: String) {
         val (x, y) = target(alarm, switch = false)
-        editing = alarm
         recording = listOf("-Marker", alarm.label, "-Name", "editor")
         device.once("input tap $x $y")
         val editor = screen()
@@ -277,6 +266,38 @@ internal class SamsungPhoneClock(private val session: Session, private val envir
         }
         recording = emptyList()
     }
+
+    /**
+     * Recovery's way from Samsung Clock's editor, its date picker or its dialog of unsaved changes, which [first] shows, to
+     * the list, without saving ([PhoneAlarmPage.exit]): only the editor of an operation of [record] whose recorded state
+     * says that its editor may be open is closed, after its label and time are checked (the review of plan 9C's round 5).
+     * Any other editor, or one that does not close within [MAX_EXITS] presses, stops the recovery with what to do by hand.
+     */
+    private fun leaveEditor(first: UiDump, record: PhoneAlarmRecord): UiDump {
+        val interrupted = record.operations.filter { it.mayShowEditor }.map { it.alarm }
+        var window = first
+        var verified = false
+        repeat(MAX_EXITS) {
+            when (val exit = PhoneAlarmPage.exit(window, interrupted, verified)) {
+                null -> return window
+                EditorExit.Foreign -> byHand(record.run)
+                is EditorExit.Press -> {
+                    verified = exit.verified
+                    session.console.line("Recovery: closing ${if (exit.verified) "the interrupted test alarm's editor" else "a clock dialog"} without saving.")
+                    if (!inFront() || device.once("input tap ${exit.button.centre.first} ${exit.button.centre.second}") == null) incomplete("cancel editor")
+                    window = screen()
+                }
+            }
+        }
+        if (PhoneAlarmPage.exit(window, interrupted, verified) != null) byHand(record.run)
+        return window
+    }
+
+    private fun byHand(run: String): Nothing = throw Refusal(
+        "Samsung Clock shows an alarm editor, its date picker or its dialog that this recovery may not close, so it must be closed by hand: " +
+            "in Samsung Clock press Cancel, then Discard, never Save, until the list of alarms shows; then run clock-alarms recover $run again. " +
+            "The recovery record is kept.",
+    )
 
     private fun swipe(box: UiBounds, down: Boolean) {
         val (x, y) = box.centre
@@ -342,4 +363,10 @@ internal class SamsungPhoneClock(private val session: Session, private val envir
     }
 
     private fun incomplete(step: String = "scroll"): Nothing = throw Refusal("The A71 alarm inventory is incomplete ($step).")
+
+    private companion object {
+        // The presses that leave an interrupted editor: the picker's Cancel, the dialog's Cancel, the editor's Cancel and
+        // Discard, with room for one more.
+        const val MAX_EXITS = 6
+    }
 }

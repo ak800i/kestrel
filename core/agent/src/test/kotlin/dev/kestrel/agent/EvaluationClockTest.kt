@@ -53,6 +53,7 @@ class EvaluationClockTest {
         }
         override suspend fun advance(id: String, state: OperationState): Boolean = states.add(state)
         override suspend fun moving(id: String) = false
+        override suspend fun press(id: String, act: suspend (allows: () -> Boolean) -> ActionOutcome): ActionOutcome? = null
 
         override fun unread(trace: String) {
             traces += trace

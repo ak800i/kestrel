@@ -50,12 +50,13 @@ internal class AlarmSetup(private val daysAhead: Int) : Setup {
             scope.expectedAlarms = listOf(dated)
             val op = PhoneOperation(alarm, AlarmState.CREATING, dated, grant = scope.runId)
             scope.restores.change("alarm authorization", "Recover the A71 alarm run ${scope.runId}.") {
+                val since = scope.clock.elapsed()
                 val checked = clock.now().toInstant()
                 val fields = mapOf(
                     "id" to scope.runId, "label" to alarm.label, "time" to alarm.time.toString(), "first" to first.toString(), "date" to dated.rings.toString(),
-                    "until" to "${EvaluationClockRun.grantUntil(checked)}", "cutoff" to "${EvaluationClockRun.grantCutoff(checked)}",
+                    "until" to "${EvaluationClockRun.grantUntil(checked)}",
                 )
-                EvaluationClockRun.grantAlarm(scope, store, record, op, fields)
+                EvaluationClockRun.grantAlarm(scope, store, record, op, fields) { EvaluationClockRun.grantCutoff(checked, scope.clock.elapsed() - since) }
             }
         }
         return SetupResult.Ready

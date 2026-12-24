@@ -1,7 +1,6 @@
 package dev.kestrel.app.debug
 
 import android.content.Context
-import android.provider.Settings
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.app.agent.AndroidAgentClock
 import kotlinx.serialization.Serializable
@@ -26,10 +25,8 @@ internal fun interface PolicyClock {
         /** [clock]'s time and elapsed time, with the boot that [boot] names. */
         fun of(clock: AgentClock, boot: () -> String?) = PolicyClock { PolicyTime(clock.now(), boot(), clock.elapsedMillis()) }
 
-        /** The device's clock: its boot is Android's count of boots, which every boot raises. */
-        fun ofDevice(context: Context): PolicyClock = of(AndroidAgentClock) {
-            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1).takeIf { it >= 0 }?.toString()
-        }
+        /** The device's clock: its boot is Android's count of boots, which every boot raises ([DeviceBoot]). */
+        fun ofDevice(context: Context): PolicyClock = of(AndroidAgentClock) { DeviceBoot.count(context.contentResolver)?.toString() }
     }
 }
 

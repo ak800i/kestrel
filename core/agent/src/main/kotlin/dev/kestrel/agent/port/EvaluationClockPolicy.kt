@@ -73,6 +73,14 @@ interface EvaluationClockPolicy {
     suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, send: suspend () -> ActionOutcome): ActionOutcome?
     suspend fun advance(id: String, state: OperationState): Boolean
     suspend fun moving(id: String): Boolean
+
+    /**
+     * Runs [act], one press of the move's editor for operation [id], only while the operation is moving and its grant has
+     * not ended, by the policy's own time (the review of plan 9C's round 5): the policy decides after every wait before the
+     * press and holds its lock until [act] returns, so that a revocation waits for a press in flight. [act]'s check, which
+     * the press asks right before Android gets it, says whether the grant still holds. Null, without pressing, otherwise.
+     */
+    suspend fun press(id: String, act: suspend (allows: () -> Boolean) -> ActionOutcome): ActionOutcome?
     fun observed(control: ClockControl) = Unit
 
     /**

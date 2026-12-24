@@ -38,14 +38,17 @@ import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.QuotedTexts
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.observe.TableEntry
+import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.ConfirmEnd
+import dev.kestrel.agent.port.EvaluationClockPolicy
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.RoleModel
+import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.tools.AgentCall
@@ -945,12 +948,26 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     suspend fun assessment(proposal: Proposal, screen: ScreenSnapshot, operation: String? = null): Assessment {
         val normal = SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment)
         val policy = ports.clockPolicy ?: return normal
-        val clocks = ClockApps.packages + listOfNotNull(ports.screen.resolve(IntentSpec("android.intent.action.SET_ALARM")))
-        if (policy.allowsScreenAction(proposal, screen, clocks)) return normal
+        if (policy.allowsScreenAction(proposal, screen, clocks())) return normal
         if (operation != null && policy.moving(operation)) return normal
         val denied = Decision.Block("This evaluation cannot change the clock through a screen action.")
         return normal.copy(beforeTestMode = denied, decision = denied, rule = SafetyRule.ALLOWANCE, beforeTestModeRule = null)
     }
+
+    /**
+     * Runs [action], which the safety check cleared as [proposal] on [screen]. An action that reaches the clock only because
+     * an evaluation's operation [operation] is moving ([assessment]) runs through the clock policy's own decision at the
+     * press ([EvaluationClockPolicy.press]), so that a revocation or the grant's end while the action waits cannot let it
+     * change the clock (the review of plan 9C's round 5).
+     */
+    suspend fun act(proposal: Proposal, screen: ScreenSnapshot, operation: String?, action: ScreenAction): ActionOutcome {
+        val policy = ports.clockPolicy
+        if (policy == null || operation == null || policy.allowsScreenAction(proposal, screen, clocks())) return ports.screen.act(action)
+        return ports.screen.act(action) { act -> policy.press(operation, act) }
+    }
+
+    // The clock apps: every registered one and the one that the alarm intent resolves to.
+    private suspend fun clocks(): Set<String> = ClockApps.packages + listOfNotNull(ports.screen.resolve(IntentSpec("android.intent.action.SET_ALARM")))
 
     // The safety check's [assessment] of [proposal] in the activity log and the count of test mode (D25, D27).
     private suspend fun noted(proposal: Proposal, assessment: Assessment) {

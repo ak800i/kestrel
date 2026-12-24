@@ -10,7 +10,8 @@ interface PressDispatch {
      * Runs right before Kestrel hands a press to Android: the node's action, or the first part of the fallback gesture,
      * inside [GestureRunner]'s turn. From then on the press may reach the app, whatever the press answers later, also when
      * it is cancelled or throws. A press that stops before, as one that a check refuses or one that is cancelled while it
-     * waits for its turn, never runs it.
+     * waits for its turn, never runs it. It may throw to stop the press at this last moment, as an evaluation's clock
+     * policy does once its grant has ended: Android then gets nothing, and the press throws the same to its caller.
      */
     fun dispatching()
 

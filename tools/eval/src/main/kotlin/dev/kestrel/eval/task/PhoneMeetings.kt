@@ -113,9 +113,9 @@ internal data class AlarmGrants(val times: List<LocalTime>) : Setup {
             scope.restores.change("alarm authorization", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") {
                 val fields = mapOf(
                     "id" to id, "label" to alarm.label, "time" to "$time", "first" to "$first", "date" to "$tomorrow",
-                    "until" to "${ReservedAlarmTimes.runUntil(scope)}", "cutoff" to "${ReservedAlarmTimes.setupUntil(scope)}",
+                    "until" to "${ReservedAlarmTimes.runUntil(scope)}",
                 )
-                EvaluationClockRun.grantAlarm(scope, store, record, operation, fields)
+                EvaluationClockRun.grantAlarm(scope, store, record, operation, fields) { ReservedAlarmTimes.setupUntil(scope) }
             }
         }
         return SetupResult.Ready

@@ -16,6 +16,7 @@ import java.nio.file.Path
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 
 class PhoneAlarmRunTest {
     private val now = LocalDateTime.of(2031, 2, 3, 9, 0)
@@ -91,6 +92,47 @@ class PhoneAlarmRunTest {
             assertTrue(fixture.restores.runAll().isEmpty())
         } finally {
             Files.deleteIfExists(root.resolve("eval/local/recovery/${scope.runId}.json"))
+        }
+    }
+
+    // The review of round 5: an alarm or alarm-date grant must reach Kestrel within one hook call of the moment that the
+    // setup issues it, after its recovery record is written, so its cutoff counts the time that the A71 took since the
+    // setup read its time. On an A71 whose every read takes 20 s, a grant that takes 45 s to reach Kestrel is accepted;
+    // one that takes longer than the hook's own time limit is still refused, and the setup fails with nothing left.
+    @Test fun aGrantsCutoffCountsFromItsIssueToTheHook() {
+        for ((transit, accepted) in listOf(45L to true, 62L to false)) {
+            val fixture = FakeRun(DeviceKind.A71)
+            val scope = fixture.sessionScope()
+            fun pass(seconds: Long) {
+                current = current.plusSeconds(seconds)
+                fixture.clock.time += seconds.seconds
+            }
+            scope.phoneClock = object : PhoneAlarmUi by clock {
+                override fun now() = clock.now().also { pass(20) }
+            }
+            scope.recovery = PhoneAlarmStore(root, scope.runId)
+            var granted = "none"
+            fixture.adb.hookWith("CUSTOMIZATION_EVAL") { extras ->
+                if (extras["action"] == "grant") {
+                    pass(transit)
+                    if (current.atZone(BELGRADE).toInstant() > java.time.Instant.parse(extras["cutoff"])) return@hookWith 1 to "error: Clock-policy change refused."
+                    granted = "${extras["id"]}:none"
+                }
+                0 to if (extras["action"] == "revoke") FakeAdb.clockState(null, scope.runId, granted) else FakeAdb.clockState(scope.runId, operations = granted)
+            }
+            fixture.adb.on("^input keyevent KEYCODE_HOME$") { "" }
+            try {
+                dev.kestrel.eval.run.EvaluationClockRun.start(scope)
+                val result = runCatching { AlarmSetup(1).apply(scope) }
+                assertEquals("$transit s: $result", accepted, result.getOrNull() == SetupResult.Ready)
+                if (!accepted) assertTrue("$result", result.exceptionOrNull() is SetupFailed)
+                assertEquals("$transit s", accepted, granted != "none")
+                assertTrue(fixture.restores.runAll().isEmpty())
+                assertEquals(listOf(owner), cards)
+            } finally {
+                Files.deleteIfExists(root.resolve("eval/local/recovery/${scope.runId}.json"))
+                current = now
+            }
         }
     }
 

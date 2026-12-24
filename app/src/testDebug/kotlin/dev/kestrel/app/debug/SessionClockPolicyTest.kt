@@ -366,6 +366,63 @@ class SessionClockPolicyTest {
         assertTrue(policy.status(), " operations=first:moving " in policy.status())
     }
 
+    // The review of plan 9C's round 5: the policy decides each press of the editor at the press, after the screen's waits,
+    // and holds its lock until the press returns. A revocation while a press is suspended inside it waits for it; the end of
+    // the grant while it is suspended there stops it at its hand-over; and either one while the press waits before the
+    // policy's decision, as for the confirmation card to close, refuses it without pressing.
+    private suspend fun moving(): String {
+        policy.install()
+        policy.start("one")
+        grant("one", "first", alarm)
+        assertEquals("first", authorize(alarm))
+        assertTrue(dispatch("one", "first", alarmIntent) { ActionOutcome(true) }?.done == true)
+        assertTrue(policy.advance("first", OperationState.MOVING))
+        return "first"
+    }
+
+    @Test fun revocationWaitsUntilAPressInFlightReturns() = runTest {
+        val id = moving()
+        val release = CompletableDeferred<Unit>()
+        val entered = CompletableDeferred<Unit>()
+        val press = async {
+            policy.press(id) { allows ->
+                entered.complete(Unit)
+                release.await()
+                ActionOutcome(allows())
+            }
+        }
+        entered.await()
+        val revoke = async(start = CoroutineStart.UNDISPATCHED) { policy.revoke("one") }
+        try {
+            assertFalse(revoke.isCompleted)
+        } finally {
+            release.complete(Unit)
+        }
+        assertTrue(press.await()!!.done)
+        assertTrue(revoke.await(), " ended=one operations=first:moving " in revoke.await())
+        assertNull(policy.press(id) { error("a press after the revocation") })
+    }
+
+    @Test fun aGrantThatEndsWhileAPressIsSuspendedStopsItAtItsHandOver() = runTest {
+        val id = moving()
+        val outcome = policy.press(id) { allows ->
+            clock.set(zoned.plusSeconds(1801))
+            ActionOutcome(allows())
+        }
+        assertFalse(outcome!!.done)
+    }
+
+    @Test fun anEndOrARevocationWhileThePressWaitsBeforeTheDecisionRefusesIt() = runTest {
+        val id = moving()
+        assertTrue(policy.moving(id))
+        clock.set(zoned.plusSeconds(1801))
+        assertNull(policy.press(id) { error("a press after the grant's end") })
+        clock.set(zoned.plusSeconds(1800))
+        assertTrue(policy.press(id) { allows -> ActionOutcome(allows()) }!!.done)
+        policy.revoke("one")
+        assertNull(policy.press(id) { error("a press after the revocation") })
+    }
+
     // The review of 23cca8b1..3f03015e: a grant that reaches Kestrel after the cutoff that its setup gave it is refused, so
     // that a delay between the setup's check of its bound and Kestrel cannot carry a grant past that bound.
     @Test fun aGrantThatArrivesAfterItsCutoffIsRefused() = runTest {

@@ -33,6 +33,36 @@ interface ScreenPort {
      * null [packageName], until any app other than [before] is in front. False when the time ran out.
      */
     suspend fun waitForFront(packageName: String?, millis: Long, before: String? = null): Boolean
+
+    /**
+     * Runs [action] only as [gate] lets it (the review of plan 9C's round 5): after every wait of the port's own before the
+     * action, such as for the confirmation card to close, [gate] decides and holds its decision while the action runs. A
+     * press of the action asks [ActionGate.through]'s last check again right before Android gets it. [ActionGate.REFUSED]
+     * when the gate refused it.
+     */
+    suspend fun act(action: ScreenAction, gate: ActionGate): ActionOutcome = gate.run { act(action) }
+}
+
+/**
+ * Who decides an action at its last moment, such as an evaluation's clock policy for an editor's press
+ * ([EvaluationClockPolicy.press]).
+ */
+fun interface ActionGate {
+    /**
+     * Runs [act] when the gate lets it, and holds the decision until [act] returns; null, without running it, when it
+     * refuses. [act] gets the gate's last check, which a press asks right before it hands anything to Android.
+     */
+    suspend fun through(act: suspend (allows: () -> Boolean) -> ActionOutcome): ActionOutcome?
+
+    /** [act] through this gate, its last check asked right before [act] starts; [REFUSED] when the gate refuses. */
+    suspend fun run(act: suspend () -> ActionOutcome): ActionOutcome =
+        through { allows -> if (allows()) act() else refused() } ?: refused()
+
+    companion object {
+        const val REFUSED = "Kestrel did not press: its authorization for this change has ended."
+
+        fun refused() = ActionOutcome(false, reason = REFUSED)
+    }
 }
 
 enum class Direction { UP, DOWN, LEFT, RIGHT }

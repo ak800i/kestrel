@@ -1,6 +1,7 @@
 package dev.kestrel.app.agent
 
 import android.content.pm.PackageManager
+import dev.kestrel.agent.port.ActionGate
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.CheckedLaunch
@@ -15,6 +16,7 @@ import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.act.GesturePaths
 import dev.kestrel.screen.act.GlobalAction
+import dev.kestrel.screen.act.PressDispatch
 import dev.kestrel.screen.act.PressPolicy
 import dev.kestrel.screen.act.ScrollDirection
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -49,12 +51,44 @@ internal class AppScreenPort private constructor(
     override suspend fun act(action: ScreenAction): ActionOutcome {
         val screen = session() ?: return ActionOutcome(done = false, reason = AgentTexts.NO_SERVICE)
         afterCard(screen)
+        return run(screen, action, null)
+    }
+
+    /**
+     * [action] through [gate], which decides after the wait for the confirmation card, and whose last check a tap or long
+     * press asks again right before Android gets it ([LastCheck]): a press that the check refuses there hands nothing over.
+     */
+    override suspend fun act(action: ScreenAction, gate: ActionGate): ActionOutcome {
+        val screen = session() ?: return ActionOutcome(done = false, reason = AgentTexts.NO_SERVICE)
+        afterCard(screen)
+        return gate.through { allows ->
+            if (!allows()) return@through ActionGate.refused()
+            try {
+                run(screen, action, LastCheck(allows))
+            } catch (_: LastCheck.Refused) {
+                ActionGate.refused()
+            }
+        } ?: ActionGate.refused()
+    }
+
+    private suspend fun run(screen: ScreenSession, action: ScreenAction, dispatch: PressDispatch?): ActionOutcome {
         val result = try {
-            perform(screen, action)
+            perform(screen, action, dispatch)
         } finally {
             acted()
         }
         return outcome(result)
+    }
+
+    /** A press's hand-over to Android that [allows] may still stop, by throwing [Refused] before anything is handed over. */
+    private class LastCheck(private val allows: () -> Boolean) : PressDispatch {
+        class Refused : RuntimeException("The gate refused the press at its hand-over.")
+
+        override fun dispatching() {
+            if (!allows()) throw Refused()
+        }
+
+        override fun notDispatched() = Unit
     }
 
     override suspend fun resolve(intent: IntentSpec): String? = withContext(Dispatchers.IO) { IntentSpecs.resolve(packageManager, intent) }
@@ -77,11 +111,11 @@ internal class AppScreenPort private constructor(
         } ?: false
     }
 
-    private suspend fun perform(screen: ScreenSession, action: ScreenAction): ActionResult {
+    private suspend fun perform(screen: ScreenSession, action: ScreenAction, dispatch: PressDispatch?): ActionResult {
         val actions = screen.actions
         return when (action) {
-            is ScreenAction.Tap -> actions.tap(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard)
-            is ScreenAction.LongPress -> actions.longPress(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard)
+            is ScreenAction.Tap -> actions.tap(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard, dispatch)
+            is ScreenAction.LongPress -> actions.longPress(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard, dispatch)
             is ScreenAction.TapAt -> actions.tapAt(action.x, action.y)
             is ScreenAction.SetText -> actions.setText(action.key, action.text, AgentScreenChecks.expected(action.expect))
             is ScreenAction.Scroll -> actions.scroll(direction(action.direction), action.key, action.expect?.let(AgentScreenChecks::expected))

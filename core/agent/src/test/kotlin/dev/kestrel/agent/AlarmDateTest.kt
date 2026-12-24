@@ -6,12 +6,15 @@ import dev.kestrel.agent.loop.clock.ClockWords
 import dev.kestrel.agent.loop.clock.GoogleClock
 import dev.kestrel.agent.loop.samsung
 import dev.kestrel.agent.port.ActionOutcome
+import dev.kestrel.agent.port.AlarmIdentity
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Direction
+import dev.kestrel.agent.port.EvaluationClockPolicy
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.OperationState
 import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
@@ -768,6 +771,45 @@ class AlarmDateTest {
         h.run("set an alarm for January 5")
         assertEquals(5, h.screen.actions.filterIsInstance<ScreenAction.Tap>().size)
         assertTrue(h.lastRequestText().contains("did not change"))
+    }
+
+    // An evaluation's clock policy that lets the move run until [ended] says that its run was revoked or its grant ended.
+    private class MovePolicy : EvaluationClockPolicy {
+        var ended = false
+
+        override suspend fun authorize(plan: AlarmIdentity): String? = "id".takeUnless { ended }
+        override suspend fun activeRun() = "test"
+        override suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, send: suspend () -> ActionOutcome): ActionOutcome? =
+            if (ended) null else send()
+        override suspend fun advance(id: String, state: OperationState) = !ended
+        override suspend fun moving(id: String) = !ended
+        override suspend fun press(id: String, act: suspend (allows: () -> Boolean) -> ActionOutcome): ActionOutcome? =
+            if (ended) null else act { !ended }
+    }
+
+    private fun isSave(action: ScreenAction, shown: ScreenSnapshot?): Boolean {
+        val element = (action as? ScreenAction.Tap)?.key?.let { shown?.element(it) } ?: return false
+        return ScreenTree.idName(element.viewId) == "menu_done"
+    }
+
+    // The review of round 5: the policy decides an editor's press at the press itself, after the screen's waits, such as
+    // the wait for the confirmation card to close. A revocation or the end of the grant while Save waits there leaves
+    // Save unpressed, so that the restore that follows the revocation reads the clock as no later press changes it.
+    @Test fun aGrantThatEndsWhileSaveWaitsLeavesSaveUnpressed() = runTest {
+        val h = samsungMove()
+        val policy = MovePolicy()
+        h.clockPolicy = policy
+        val saves = mutableListOf<ScreenAction>()
+        h.screen.beforeAct = { action ->
+            if (isSave(action, h.screen.current)) {
+                policy.ended = true
+                saves += action
+            }
+        }
+        h.run("set an alarm for January 5")
+        assertEquals(1, saves.size)
+        assertTrue(h.screen.actions.toString(), saves.none { it in h.screen.actions })
+        assertTrue(h.lastRequestText(), "the clock's alarm list shows it there" !in h.lastRequestText())
     }
 
     private companion object {

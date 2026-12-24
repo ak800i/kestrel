@@ -33,10 +33,11 @@ class PhoneAlarmPageTest {
 
     @Test fun aRecordedMoveCanDiscardTheVerifiedThreeButtonDialogButCannotSaveIt() {
         val dialog = Files.readString(fixtures.resolve("discard.xml")).replace("""<node resource-id="android:id/contentPanel" />""", "")
-        val discard = UiDump.parse(dialog).nodes.single { it.text == "Discard" }
-        assertEquals(discard.bounds, PhoneAlarmPage.cancel(UiDump.parse(dialog), "K123abcd", editorVerified = true))
-        assertEquals(UiDump.parse(dialog).nodes.single { it.text == "Cancel" }.bounds, PhoneAlarmPage.cancel(UiDump.parse(dialog), "K123abcd"))
-        assertNull(PhoneAlarmPage.cancel(UiDump.parse(dialog.replace("Discard", "Save")), "K123abcd", editorVerified = true))
+        val nodes = UiDump.parse(dialog).nodes
+        val moved = listOf(PhoneAlarm(LocalTime.of(8, 0), "K123abcd", rings = today, on = true))
+        assertEquals(EditorExit.Press(nodes.single { it.text == "Discard" }.bounds!!, true), PhoneAlarmPage.exit(UiDump.parse(dialog), moved, editorVerified = true))
+        assertEquals(EditorExit.Press(nodes.single { it.text == "Cancel" }.bounds!!, false), PhoneAlarmPage.exit(UiDump.parse(dialog), moved, editorVerified = false))
+        assertNull(PhoneAlarmPage.exit(UiDump.parse(dialog.replace("Discard", "Save")), moved, editorVerified = true))
     }
 
     @Test fun zeroBoundsRequireASwipeEvenWhenTheRecyclerViewReportsNoScroll() {
@@ -157,15 +158,26 @@ class PhoneAlarmPageTest {
         assertEquals(0, PhoneAlarms.compare(listOf(onTheDay), listOf(nextDay), today.atTime(9, 0).atZone(BELGRADE), today.plusDays(1).atTime(9, 0).atZone(BELGRADE)))
     }
 
-    @Test fun recoveryCancelsOnlyThePickerOrTheRecordedEditorNotAnotherAlarm() {
+    // The review of plan 9C's round 5: the editor is closed only when it is the editor of an interrupted operation, by its
+    // label and its time, so that one of two marked alarms is never taken for the other; any other editor, or a picker
+    // without its Cancel, is left for a person.
+    @Test fun recoveryCancelsOnlyThePickerOrTheInterruptedEditorNotAnotherAlarm() {
+        val alarm = PhoneAlarm(LocalTime.of(13, 35), "K123abcdA", rings = today, on = true)
         val picker = node("sesl_datePicker") +
             """<node package="$app" resource-id="android:id/button2" enabled="true" clickable="true" text="Cancel" bounds="[10,10][110,110]"/>"""
-        val editor = node("alarm_name", """text="K123abcdA"""") + node("menu_cancel", """enabled="true" clickable="true" content-desc="Cancel"""")
-        fun cancel(content: String) = PhoneAlarmPage.cancel(UiDump.parse("<hierarchy>$content</hierarchy>"), "K123abcdA")
-        assertEquals(60 to 60, cancel(picker)?.centre)
-        assertEquals(450 to 1200, cancel(editor)?.centre)
-        assertNull(cancel(editor.replace("K123abcdA", "another")))
-        assertNull(cancel(picker.replace("Cancel", "Done")))
+        val editor = node("alarm_name", """text="K123abcdA"""") + node("numberpicker_input", """text="13, hour"""") +
+            node("numberpicker_input", """text="35, minute"""") + node("menu_cancel", """enabled="true" clickable="true" content-desc="Cancel"""")
+        fun exit(content: String, interrupted: List<PhoneAlarm> = listOf(alarm)) =
+            PhoneAlarmPage.exit(UiDump.parse("<hierarchy>$content</hierarchy>"), interrupted, editorVerified = false)
+        assertEquals(60 to 60, (exit(picker) as EditorExit.Press).button.centre)
+        assertEquals(EditorExit.Press(dev.kestrel.eval.device.UiBounds(50, 1100, 850, 1300), true), exit(editor))
+        assertEquals(EditorExit.Foreign, exit(editor.replace("K123abcdA", "another")))
+        assertEquals(EditorExit.Foreign, exit(editor.replace("13, hour", "14, hour")))
+        assertEquals(EditorExit.Foreign, exit(editor, interrupted = listOf(alarm.copy(time = LocalTime.of(14, 35)))))
+        assertEquals(EditorExit.Foreign, exit(editor, interrupted = emptyList()))
+        assertEquals(EditorExit.Foreign, exit(picker.replace("Cancel", "Done")))
+        val list = screen("Tomorrow", name = "K123abcdA").replace(Regex("""<node resource-id="[^"]*" />"""), "")
+        assertNull(PhoneAlarmPage.exit(UiDump.parse(list), listOf(alarm), editorVerified = false))
     }
 
     @Test fun virtualDaysAreNotClickableButHaveUniqueVisibleBoundsInsideTheCalendar() {

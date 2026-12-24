@@ -80,6 +80,18 @@ internal data class PhoneOperation(
             require(destination == alarm.copy(rings = destination.rings))
         }
     }
+
+    /**
+     * Whether its recorded state says that Samsung Clock may still show its alarm's editor: the script's own edit
+     * ([AlarmState.EDITING]), or the model's move that Kestrel's policy last named moving or saved (decision 14), which a
+     * revocation or the grant's end may have cut short before Save or before the editor closed (the review of plan 9C's
+     * round 5).
+     */
+    val mayShowEditor: Boolean get() = state == AlarmState.EDITING || modelState in EDITOR_STATES
+
+    private companion object {
+        val EDITOR_STATES = setOf("moving", "saved")
+    }
 }
 
 @Serializable

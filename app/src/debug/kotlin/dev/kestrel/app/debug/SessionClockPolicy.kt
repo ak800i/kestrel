@@ -223,10 +223,22 @@ internal class SessionClockPolicy(private val store: SettingsStore, private val 
     }
 
     /** Whether the editor's next press, Save among them, may run for operation [id]: it is moving, and its grant has not ended. */
-    override suspend fun moving(id: String): Boolean = lock.withLock {
-        val state = read() ?: return false
-        val grant = state.grants.singleOrNull { it.run == state.active && it.id == id && it.state == OperationState.MOVING.name } ?: return false
-        grant.usable(clock.now())
+    override suspend fun moving(id: String): Boolean = lock.withLock { movingGrant(id)?.takeIf { it.usable(clock.now()) } != null }
+
+    /**
+     * One press of operation [id]'s editor (the review of plan 9C's round 5). The lock is held from the check to the press's
+     * end, so that a revocation waits for a press in flight; the check, by the policy's own time read after the stored state,
+     * runs when the screen calls it, after its waits, and the press asks it again right before Android gets it.
+     */
+    override suspend fun press(id: String, act: suspend (allows: () -> Boolean) -> ActionOutcome): ActionOutcome? = lock.withLock {
+        val grant = movingGrant(id) ?: return null
+        if (!grant.usable(clock.now())) return null
+        act { grant.usable(clock.now()) }
+    }
+
+    private suspend fun movingGrant(id: String): Grant? {
+        val state = read() ?: return null
+        return state.grants.singleOrNull { it.run == state.active && it.id == id && it.state == OperationState.MOVING.name }
     }
 
     companion object {
