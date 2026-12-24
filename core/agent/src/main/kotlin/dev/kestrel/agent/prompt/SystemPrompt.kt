@@ -25,7 +25,7 @@ object SystemPrompt {
      */
     internal const val ROW_CUES = "Marks such as [red text] are what the app drew; only the screen gives their meaning. " +
         "An item's name or title is not its type, category or status, even when it sounds like one: such an attribute is what a field, " +
-        "a label or a heading for it shows, and when the list shows none, open the item to read it. " +
+        "a label or a heading for it shows, and when the list shows none, use the app's sort, group or filter by it if it has one, before opening each item. " +
         "Resolve relative dates against today; a weekday can be past or future."
 
     /** The prompt of a round with [capabilities], with datamarking's bullet when [marked] (design D13 of sub-project 6). */
