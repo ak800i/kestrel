@@ -47,13 +47,25 @@ class PhoneMeetingsTest {
 
         /** How long each alarm takes to set, as the A71's full reads of the list make it take. */
         var perAlarm: java.time.Duration = java.time.Duration.ZERO
+
+        /** The reads of the whole list, each of which takes the A71 about a minute. */
+        var reads = 0
         override fun now() = now.atZone(zone)
-        override fun read() = cards.toList()
+        override fun read() = cards.toList().also { reads++ }
         override fun shown() = cards.toList()
+
+        /** The window that shows a card that the clock has just set; with [hides], no window shows it. */
+        var hides = false
+        override fun find(alarm: PhoneAlarm) = cards.toList().takeIf { !hides && alarm in it }
         override fun inFront() = true
+
+        /** What happens on the phone right after its [created]th alarm is set. */
+        var afterCreate: (Int) -> Unit = {}
+        private var created = 0
         override fun create(alarm: PhoneAlarm, skipUi: Boolean) {
             now += perAlarm
             cards += alarm
+            afterCreate(++created)
         }
         override fun disable(alarm: PhoneAlarm) = error("No switch-off in meetings-alarms.")
         override fun select(alarm: PhoneAlarm) {
@@ -336,6 +348,44 @@ class PhoneMeetingsTest {
         assertTrue(failures.map { "${it.what}: ${it.reason}" }.toString(), failures.isEmpty())
         assertEquals(listOf(owner), phone.cards)
         assertTrue(calendar.marked().isEmpty())
+    }
+
+    // Release 1.2.3: the setup read Samsung Clock's whole list before and after each of its fourteen alarms, about 27 of a
+    // run's minutes on the A71. It reads it once before the alarms and once after them.
+    @Test
+    fun theWeeklyAlarmsReadTheWholeListOnceBeforeAndOnceAfterThem() {
+        for (step in phoneSteps()) {
+            if (step is TestAlarms) phone.reads = 0
+            assertEquals("$step", SetupResult.Ready, step.apply(scope))
+            if (step is TestAlarms) assertEquals("reads of the whole list", 2, phone.reads)
+        }
+        assertEquals(14, (phone.cards - owner).size)
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(owner), phone.cards)
+    }
+
+    // An alarm that no window of the list shows after its intent stops the setup before the next alarm and any grant; the
+    // restore removes the one that it set.
+    @Test
+    fun anAlarmThatNoWindowShowsStopsTheSetupBeforeTheNextOne() {
+        phone.hides = true
+        assertThrows(IllegalStateException::class.java) { setUp() }
+        assertEquals(1, (phone.cards - owner).size)
+        assertTrue(grants.isEmpty())
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(owner), phone.cards)
+    }
+
+    // A change that only the final read of the whole list sees, here a test alarm that a later one took away, stops the
+    // setup before any grant; the restore removes what is left.
+    @Test
+    fun aChangeThatOnlyTheFinalReadSeesStopsTheSetupBeforeAnyGrant() {
+        phone.afterCreate = { if (it == 3) phone.cards.removeAt(1) }
+        assertThrows(IllegalStateException::class.java) { setUp() }
+        assertEquals(13, (phone.cards - owner).size)
+        assertTrue(grants.isEmpty())
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf(owner), phone.cards)
     }
 
     // The twelve alarms that only lengthen the list take free times, so an owner's alarm at one of the emulator's times for
