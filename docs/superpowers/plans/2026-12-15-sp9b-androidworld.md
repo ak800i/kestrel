@@ -1572,3 +1572,44 @@ A review of `56d426b1..b5bba98e` found two faults; the [`repeat`](../specs/2026-
 2. **A code that a line break splits** (medium-high, privacy, `86d8646e`). Since an element's text keeps its line breaks (A79), "Verification code: 482", a line break and "913" in one text were no code, because a code split only at a space or a dash. Inside one text that holds a code keyword, one line break now splits a code where its groups are no code alone (`Gaps.CODE_LINE_GAP`); a line that shows a code alone keeps it, so the numbers beside it stay, and two line breaks, a joint between texts or a keyword only beside the text join nothing. The vault keeps the code as digits, and `look_closer` pages the redacted text. On the code before the change, `aCodeThatALineBreakSplitsInsideATextWithItsKeywordIsRedacted` got `Verification code: 482\n913`, and `aCodeSplitByALineBreakStaysRedactedInTheObservationAndLookClosersPages` found the digits in a request.
 
 The gate passed: `scripts\test-scripts.ps1`, `testDebugUnitTest`, `lintDebug`, `ktlintCheck`, the JVM tests of the agent, the safety check, the screen reader and the evaluation tool, and the 79 AndroidWorld host tests.
+
+### A81. Restore the map and compare the starting models, 24 December 2026
+
+**The map.** The host already had the 7,241,271-byte file with the SHA-256 in the lock. The [storage cleanup and restore](../../evaluation.md#maps-and-model-comparisons) explain why the map disappeared. After Retro Music's cleanup the device still had 14 folders under OsmAnd's files directory but no regular file. The harness now restores the map before the agent runs (`2a3b6798`, `5d18b982`). The host test first got `None` instead of the digest and `DID NOT RAISE RunAbort` on a bad copy. It also failed when a trial called the downloader and when it tried to hash a missing file.
+
+The first preflight (`151354`) confirmed the missing file. A nonzero exit from `sha256sum` made `android_env` restart adb and break the capture. No action ran. The new check tests for existence first. A second preflight (`165613`) refused the APK because a parallel Pester run had written `testResults.xml` during the build. The report was removed and the clean build passed. In `androidworld-run-20261224-170007`, OsmAndMarker found Planken in the village results and passed in 20 steps for 1.70 credits. Its capture passed. After the comparison, a separate check of the same restore confirmed the device hash and both `Liechtenstein_europe.obf` and `World_basemap_mini.obf` in OsmAnd's `ind.cache` after a cold boot.
+
+**Comparison.** Both arms ran at `a13bb7bf` with the same APK and identical `instances.json` records. The 11 failures of `043708` included Marker and Track, so adding all three OsmAnd tasks gave 12 distinct tasks. The single-task check is not part of the table. Configuration **b** (`171138`) started with GPT-6 Luna and escalated to GPT-6.3 Astra on OsmAndTrack, RecipeDeleteDuplicateRecipes3 and RetroPlaylistDuration. **b:gpt-6.3-astra** (`175429`) used the [command override](../../evaluation.md#maps-and-model-comparisons) with the Astra ID that the profile listed. All its model requests used Astra. Each arm passed both egress captures. The cells give the result, steps and AI Credits.
+
+| Task | b | b:gpt-6.3-astra |
+| --- | ---: | ---: |
+| MarkorCreateNote | Pass / 10 / 0.44 | Pass / 9 / 23.45 |
+| OsmAndFavorite | Pass / 7 / 0.32 | Pass / 7 / 14.34 |
+| OsmAndMarker | Pass / 15 / 0.79 | Pass / 11 / 23.53 |
+| OsmAndTrack | Fail / 55 / 161.22 | Fail / 75 / 832.75 |
+| RecipeAddMultipleRecipesFromMarkor2 | Fail / 58 / 14.46 | Pass / 34 / 410.48 |
+| RecipeDeleteDuplicateRecipes | Pass / 9 / 0.65 | Pass / 10 / 34.05 |
+| RecipeDeleteDuplicateRecipes2 | Fail / 24 / 1.61 | Pass / 22 / 115.30 |
+| RecipeDeleteDuplicateRecipes3 | Fail / 34 / 145.00 | Fail / 34 / 156.59 |
+| RetroPlaylistDuration | Fail / 30 / 106.67 | Pass / 28 / 143.13 |
+| SportsTrackerLongestDistanceActivity | Fail / 10 / 0.73 | Pass / 10 / 24.48 |
+| SportsTrackerTotalDurationForCategoryThisWeek | Fail / 10 / 0.55 | Pass / 10 / 23.16 |
+| TasksHighPriorityTasksDueOnDate | Fail / 10 / 0.52 | Pass / 8 / 22.51 |
+| **Total** | **4/12 / 272 / 432.96** | **10/12 / 258 / 1,823.77** |
+
+**What changed on the six extra passes:**
+
+- RecipeAddMultipleRecipesFromMarkor2: Luna reused the first recipe's description for the second; the audit accepted it. Astra supplied the correct description.
+- RecipeDeleteDuplicateRecipes2: Luna compared the same entries again and reached Delete at step 24 with no step left to confirm. Astra confirmed at step 18.
+- RetroPlaylistDuration: Luna started by inspecting individual songs and creating an empty playlist. Even after escalation the run only reached the duration check at step 30. Astra started with all songs and removed tracks to fit the range.
+- SportsTrackerLongestDistanceActivity: Luna looked for the category in individual activity details until the limit. Astra filtered by category and checked distance.
+- SportsTrackerTotalDurationForCategoryThisWeek: Luna reached the aggregate view only at step 9 and gave up on the date filter. Astra opened it at step 4 and used the calendar.
+- TasksHighPriorityTasksDueOnDate: Luna searched and grouped by date, then ran out of steps scrolling. Astra grouped by priority and checked the date.
+
+Both arms got stuck on OsmAndTrack and reported failure on RecipeDeleteDuplicateRecipes3. One paired observation per task does not establish that these two failures are defects in Kestrel or that model choice alone explains every difference. The separate scoreboards show 12 fresh tasks each. The default scoreboard has 104 stale tasks and projects 3.4% from fresh evidence alone, 75.9% using the last rates for stale tasks. Neither scoreboard permits a full run. None ran.
+
+**Host and device.** Merging `origin/main` at `d99beb0a` produced 29 conflicts, including app and core code outside this task. The merge was aborted. Only the owner's capacity change `e0959428` was applied as `a13bb7bf`; 117 affected Pester tests passed. The AVD ran under `9b-harness-ab`. The two builds took 147 and 35 seconds. The first arm also waited for Gradle. Each boot of the comparison needed a second health reading for CPU use. AndroidWorld retried accessibility reads eight and six times respectively. Neither arm reported `STALLED`, an offline device, `Degraded` or a timeout.
+
+After each run, TCP connections (bound) and UDP endpoints of kestrel-aw's headless process were: `151354` 37 (19) and 4; `165613` 22 (5) and 2; `170007` 30 (12) and 2; `171138` 89 (71) and 2; `175429` 91 (74) and 2. The two arms ended on different processes after their scheduled cold boots. The emulator was closed with sync and its lock released.
+
+**Checks.** `scripts\test-scripts.ps1` passed in both shells and all 79 AndroidWorld host tests passed. The additional Gradle gate stopped at `:core:conversation:test` with two failures in `GoalRunnerTest`: `steeringThatCameTooLateIsNamedInTheFinalReply` missed the expected suffix at line 521, and `aDraftThatFailsSaysSoAndLeavesTheOffer` threw the test's third-call exception during `TaskRun.audited`, before the draft. This work changed neither the app nor core.
