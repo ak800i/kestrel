@@ -29,4 +29,4 @@ Each line is a hard limit or a pointer to the one place that holds its details.
 - Worktrees: `scripts\new-worktree.ps1`. Locks: `scripts\lock.ps1`. Proofs: `scripts\Break-OnPurpose.ps1`.
 - Gradle: `scripts\gradle.ps1`, then `scripts\gradle.ps1 --stop`. Install: `scripts\install.ps1`.
 - Device runs, hooks (`scripts\hook.ps1`) and screen reads (`scripts\screen.ps1`) only through their scripts ([testing](docs/testing.md)); evaluation through `scripts\eval.ps1` ([evaluation](docs/evaluation.md)). On `STALLED` (exit code 20), find the root cause before any rerun ([the watchdog](docs/testing.md#the-watchdog-of-long-runs)).
-- After a script change and before each commit: `scripts\test-scripts.ps1`.
+- After a change and before each commit: `scripts\quick-gate.ps1`; the full gate runs in CI on every push and locally before a merge to main or a release ([the quick gate](docs/testing.md#the-quick-gate)).

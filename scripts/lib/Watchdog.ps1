@@ -120,6 +120,7 @@ function Get-NonDeviceScripts {
         'after-agent-check.ps1' = 'checks the main worktree and local configuration'
         'install-hooks.ps1' = 'sets the shared git hook path'
         'pre-commit.ps1' = 'checks staged files'
+        'quick-gate.ps1' = 'runs the checks that a diff needs'
         'copilot-edit.ps1' = 'checks edit destinations'
         'draw-ocr-fixtures.ps1' = 'draws image files'
         'gradle.ps1' = 'runs Gradle, which reaches no device'
