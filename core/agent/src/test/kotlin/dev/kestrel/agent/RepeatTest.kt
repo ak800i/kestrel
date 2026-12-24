@@ -2,6 +2,7 @@ package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.ListLoop
 import dev.kestrel.agent.loop.Redacted
+import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.Direction
@@ -414,6 +415,34 @@ class RepeatTest {
         assertEquals(1, covered.owner.confirmations.size)
     }
 
+    // A79, review 2: rows that become checked after the yes and before the press make the row's Delete a bulk delete. The
+    // press checks the delete's scope again on the screen that it presses on, so it never runs.
+    @Test
+    fun rowsCheckedBetweenTheYesAndThePressStopThePress() = runTest {
+        val shown = mutableListOf("old 1", "keep", "old 2")
+        val harness = Harness(notes(shown, boxes = true), listOf(repeatDelete, call("fail", null, null, null, "reason" to "Stopped")))
+        harness.owner.confirms += ConfirmEnd.YES
+        val deleted = deletions(harness, shown) { notes(it, boxes = true) }
+        var presses = 0
+        harness.screen.outcome = { action ->
+            val guard = (action as? ScreenAction.Tap)?.guard
+            if (guard == null) {
+                ActionOutcome(done = true, method = "fake")
+            } else {
+                // The app checks two rows while the press is on its way; the port presses only on a screen that the guard accepts.
+                val pressed = notes(shown, checked = setOf("keep", "old 2"), boxes = true)
+                harness.screen.current = pressed
+                if (guard(pressed)) ActionOutcome(done = true, method = "fake").also { presses++ } else ActionOutcome(done = false, reason = "changed")
+            }
+        }
+
+        harness.run("Delete my old notes")
+
+        assertEquals(1, harness.owner.confirmations.size)
+        assertEquals(0, presses)
+        assertEquals(emptyList<String>(), deleted)
+    }
+
     // A tap on a row's Delete removes that row from [shown] and shows [screen] of the rest; the titles that it removed, in order.
     private fun deletions(harness: Harness, shown: MutableList<String>, screen: (List<String>) -> ScreenSnapshot): List<String> {
         val deleted = mutableListOf<String>()
@@ -437,16 +466,18 @@ class RepeatTest {
         }
     }
 
-    // A notes app's list of [titles], each row with its title and a "Delete" button, and a checked box in each row of [checked].
-    private fun notes(titles: List<String>, atTop: Boolean = true, checked: Set<String> = emptySet()): ScreenSnapshot = ScreenBuilder.screen("com.example.notes", "Notes") {
-        val list = list("Notes", 200, 2200, viewId = "notes", atTop = atTop)
-        titles.forEachIndexed { index, title ->
-            val row = group("note_$index", 200 + index * 200, 400 + index * 200, parent = list)
-            text(title, 210 + index * 200, parent = row)
-            if (checked.isNotEmpty()) checkbox(title in checked, 260 + index * 200, parent = row)
-            icon("Delete", 210 + index * 200, parent = row, left = 900, right = 1040)
+    // A notes app's list of [titles], each row with its title and a "Delete" button, and with [boxes] a box in each row, checked
+    // in the rows of [checked].
+    private fun notes(titles: List<String>, atTop: Boolean = true, checked: Set<String> = emptySet(), boxes: Boolean = checked.isNotEmpty()): ScreenSnapshot =
+        ScreenBuilder.screen("com.example.notes", "Notes") {
+            val list = list("Notes", 200, 2200, viewId = "notes", atTop = atTop)
+            titles.forEachIndexed { index, title ->
+                val row = group("note_$index", 200 + index * 200, 400 + index * 200, parent = list)
+                text(title, 210 + index * 200, parent = row)
+                if (boxes) checkbox(title in checked, 260 + index * 200, parent = row)
+                icon("Delete", 210 + index * 200, parent = row, left = 900, right = 1040)
+            }
         }
-    }
 
     private fun harness(titles: List<String>, vararg replies: kotlinx.serialization.json.JsonObject): Harness {
         val shown = titles.toMutableList()

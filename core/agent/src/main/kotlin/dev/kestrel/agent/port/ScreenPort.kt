@@ -169,7 +169,8 @@ sealed interface IntentExtra {
 /**
  * One action of the agent on the screen (design D1, D10). A press's [Tap.guard] holds the checks that `:app` runs again on
  * every snapshot that the press acts on, and the press does nothing when it says no: test mode's check
- * (fix-5c-selfchats-review M1), and a loop's check that a row's control still belongs to its row (plan 9B, A79).
+ * (fix-5c-selfchats-review M1), and a loop's check that a row's control still belongs to its row and that the safety check
+ * still rates the press as a delete of that row alone, or as no delete (plan 9B, A79).
  */
 sealed interface ScreenAction {
     data class Tap(val key: String, val expect: Expect, val press: Press, val guard: ((ScreenSnapshot) -> Boolean)? = null) : ScreenAction {

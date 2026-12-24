@@ -240,14 +240,20 @@ internal class RepeatSteps(private val run: TaskRun) {
             return placed?.places
         }
 
-        // The tap passes every check of a tap on the fresh screen, and also needs its control to belong to the chosen row there.
+        // The tap passes every check of a tap on the fresh screen. On that screen, again after the owner's yes and on the screen
+        // that the press lands on, its control must also belong to the chosen row, and the safety check must rate the tap as
+        // it did when the loop chose the row: a delete of the row that holds the control now, or no delete (A79).
         override suspend fun act(snapshot: ScreenSnapshot, target: RowTarget): LoopScreen.Acted {
             val control = target.row.control ?: return LoopScreen.Acted(ran = false, LoopStop.REFUSED)
             val controlKey = snapshot.elements[control].key
             val table = run.observe(snapshot, last = null, targetKey = null).table
             val number = table.entries.firstOrNull { it.key == controlKey }?.number ?: return LoopScreen.Acted(ran = false, LoopStop.REFUSED)
             step()
-            val still = { screen: ScreenSnapshot -> list(screen)?.let { target.heldBy(screen, it, controlKey) } == true }
+            val still = { screen: ScreenSnapshot ->
+                val now = list(screen)?.let { target.heldBy(screen, it, controlKey) }
+                val pressed = now?.control
+                pressed != null && deletion(screen, pressed, now.index) == target.deletion
+            }
             val done = run.screenStep(AgentCall.Tap(number, call.reason, call.category), still)
             if (done.held != null || !done.executed) return LoopScreen.Acted(ran = false, LoopStop.PAUSED)
             return LoopScreen.Acted(ran = !done.failed, if (done.failed) LoopStop.REFUSED else null)

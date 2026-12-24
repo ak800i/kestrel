@@ -46,7 +46,7 @@ internal class ScreenSteps(private val run: TaskRun) {
     /**
      * One action on an element. [still], when a caller gives it, is a check that the screen must pass on the fresh snapshot
      * before the action, again after the owner's yes, and at the press itself, as `repeat` checks that a row's control still
-     * belongs to the row that the loop chose (plan 9B, A79).
+     * belongs to the row that the loop chose and that a delete's scope is still that row (plan 9B, A79).
      */
     suspend fun element(call: AgentCall, still: ((ScreenSnapshot) -> Boolean)? = null): Done {
         val table = run.observation.table

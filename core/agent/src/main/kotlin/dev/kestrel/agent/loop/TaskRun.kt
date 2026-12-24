@@ -909,7 +909,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /**
      * One step of `repeat`'s loop on the screen (plan 9B, Task 15), as the model's own call of [call] runs, which acts only on a
-     * screen that [still] accepts (A79: the control still belongs to the loop's chosen row).
+     * screen that [still] accepts (A79: the control still belongs to the loop's chosen row, and its delete's scope is that row).
      */
     suspend fun screenStep(call: AgentCall, still: ((ScreenSnapshot) -> Boolean)? = null): Done = screenSteps.element(call, still)
 

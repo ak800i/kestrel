@@ -207,21 +207,23 @@ data class LoopSpec(
 
 /**
  * The row that one action of a loop is for (plan 9B, A79): the [row] that the loop chose on its screen, by its key and texts,
- * under the loop's [spec]. A list's rows share the view IDs and labels of their controls, so a control found again by its key
- * can belong to another row once the list changed; the action needs its control to belong to that row still.
+ * under the loop's [spec], and what the safety check rated its action to delete there ([deletion]). A list's rows share the
+ * view IDs and labels of their controls, so a control found again by its key can belong to another row once the list
+ * changed, and a selection that the app made since can turn a row's delete into a delete of the selection; the action needs
+ * its control to belong to that row still, and the same rating for the row that holds it now.
  */
-class RowTarget(private val spec: LoopSpec, val row: LoopRow) {
+class RowTarget(private val spec: LoopSpec, val row: LoopRow, val deletion: Deletion) {
     /**
-     * Whether the element with [controlKey] on [snapshot] is still the control of a row of [list] that has the chosen row's key
-     * and texts and matches the loop's match.
+     * The row of [list] on [snapshot] whose control is the element with [controlKey], while it has the chosen row's key and
+     * texts and matches the loop's match; else null.
      */
-    fun heldBy(snapshot: ScreenSnapshot, list: Int, controlKey: String): Boolean {
-        val control = snapshot.elements.indexOfFirst { it.key == controlKey }.takeIf { it >= 0 } ?: return false
-        val now = ListRows.of(snapshot, list, spec.effect, spec.control).firstOrNull { it.control == control } ?: return false
-        return now.key == row.key && now.texts == row.texts && spec.matches(now)
+    fun heldBy(snapshot: ScreenSnapshot, list: Int, controlKey: String): LoopRow? {
+        val control = snapshot.elements.indexOfFirst { it.key == controlKey }.takeIf { it >= 0 } ?: return null
+        val now = ListRows.of(snapshot, list, spec.effect, spec.control).firstOrNull { it.control == control } ?: return null
+        return now.takeIf { it.key == row.key && it.texts == row.texts && spec.matches(it) }
     }
 
-    override fun toString(): String = "RowTarget(row=$row)"
+    override fun toString(): String = "RowTarget(row=$row, deletion=$deletion)"
 }
 
 /** What a delete of a loop's action would remove, by the safety check's scope of the delete (plan 9B, A79). */
@@ -399,13 +401,14 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen, priva
             val control = next.control ?: return record(LoopStop.AMBIGUOUS, listEnd, "a matching row has no control to act on")
             // Only a removal may delete, so a deleting control under another effect is refused before it runs (A78), and a delete
             // acts on its own row only, never on a selection of rows or on what Kestrel cannot tell (A79).
-            when (screen.deletion(before, control, next.index)) {
+            val deletion = screen.deletion(before, control, next.index)
+            when (deletion) {
                 Deletion.NONE -> Unit
                 Deletion.ROW -> if (spec.effect != RowEffect.REMOVE) return record(LoopStop.REFUSED, listEnd, DELETES_UNDECLARED)
                 Deletion.OTHER -> return record(LoopStop.REFUSED, listEnd, if (spec.effect != RowEffect.REMOVE) DELETES_UNDECLARED else NOT_ONE_ROW)
             }
             actions++
-            val acted = screen.act(before, RowTarget(spec, next))
+            val acted = screen.act(before, RowTarget(spec, next, deletion))
             if (!acted.ran) return record(acted.stop ?: LoopStop.REFUSED, listEnd)
             var after = screen.read() ?: return record(LoopStop.LIST_GONE, listEnd)
             if (spec.effect == RowEffect.OPEN_AND_RETURN && screen.list(after) == null) {
