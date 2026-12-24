@@ -307,17 +307,12 @@ Describe 'Agent guardrails' {
     It 'reads a request that starts with a byte order mark' {
         $tree = Split-Path $scripts
         $json = @{ cwd = $tree; toolName = 'edit'; toolArgs = @{ path = (Join-Path $tree 'valid.txt') } } | ConvertTo-Json -Compress
-        $start = [Diagnostics.ProcessStartInfo]::new('pwsh', "-NoProfile -File `"$(Join-Path $scripts 'copilot-edit.ps1')`"")
-        $start.UseShellExecute = $false
-        $start.RedirectStandardInput = $true
-        $start.RedirectStandardOutput = $true
-        $hook = [Diagnostics.Process]::Start($start)
-        $bytes = [byte[]](0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes($json)
-        $hook.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
-        $hook.StandardInput.Close()
-        $decision = $hook.StandardOutput.ReadToEnd() | ConvertFrom-Json
-        $hook.WaitForExit()
-        $hook.Dispose()
+        $request = Join-Path $TestDrive 'request.json'
+        [IO.File]::WriteAllBytes($request, [byte[]](0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes($json))
+        # The bytes go to the hook as they are, through the system shell's redirection, never through a shell's encoding.
+        $hook = Join-Path $scripts 'copilot-edit.ps1'
+        $answer = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { cmd /c "pwsh -NoProfile -File `"$hook`" < `"$request`"" } else { sh -c "pwsh -NoProfile -File '$hook' < '$request'" }
+        $decision = $answer | ConvertFrom-Json
         $decision.permissionDecision | Should -Not -Be 'deny' -Because $decision.permissionDecisionReason
     }
     It 'denies edits outside the repository and checks every patch path' {
