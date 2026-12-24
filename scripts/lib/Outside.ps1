@@ -13,10 +13,13 @@ function Get-ModuleFolders {
 }
 
 # A folder that this user may not read, such as another user's module folder in PSModulePath on Linux, is none that this
-# user's tools could write either.
+# user's tools could write either. Depending on PowerShell's version, Linux denies it already at Test-Path or only at its
+# listing, so a folder counts as readable only once its listing has begun.
 function Test-ReadableFolder([string]$Path) {
     try {
-        Test-Path -LiteralPath $Path -PathType Container
+        if (!(Test-Path -LiteralPath $Path -PathType Container)) { return $false }
+        $null = [IO.Directory]::EnumerateFileSystemEntries($Path) | Select-Object -First 1
+        $true
     } catch {
         for ($e = $_.Exception; $e; $e = $e.InnerException) { if ($e -is [UnauthorizedAccessException]) { return $false } }
         throw
@@ -46,7 +49,7 @@ function Get-WatchedState([switch]$ModulesOnly) {
     $skip = '[/\\]\.android[/\\](avd[/\\]|cache[/\\]|breakpad[/\\]|[^/\\]*\.lock$|emu-|analytics|adb\.\d+$|adb_usb|modem-nv-ram-)|[/\\]\.config[/\\](gh[/\\]hosts\.yml$|.*[/\\]logs?[/\\])|[/\\]\.agents[/\\].*[/\\]\.cache[/\\]'
     $files = @(
         foreach ($tree in $trees) {
-            if (Test-Path -LiteralPath $tree) { Get-ChildItem -LiteralPath $tree -Recurse -Force -File }
+            if (Test-ReadableFolder $tree) { Get-ChildItem -LiteralPath $tree -Recurse -Force -File }
         }
         foreach ($path in $singles) {
             if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { Get-Item -LiteralPath $path -Force }

@@ -16,7 +16,8 @@ Describe 'The watched module folders' {
         $previous = $env:PSModulePath
         $env:PSModulePath = $denied + [IO.Path]::PathSeparator + $readable
         try {
-            Mock Test-Path { $true }
+            $script:testPath = Get-Command Test-Path -CommandType Cmdlet
+            Mock Test-Path { & $script:testPath @PesterBoundParameters }
             Mock Test-Path { throw [UnauthorizedAccessException]::new("Access to the path '$denied' is denied.", [IO.IOException]::new('Permission denied')) } -ParameterFilter { $LiteralPath -eq $denied }
             $ErrorActionPreference = 'Stop'
             $folders = @(Get-ModuleFolders)
