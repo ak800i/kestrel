@@ -303,6 +303,23 @@ Describe 'Agent guardrails' {
             ($decision.permissionDecision -eq 'deny') | Should -Be $case.Deny -Because "$($case.Path): $($decision.permissionDecisionReason)"
         }
     }
+    # CI of 2026-12-24: Windows PowerShell 5.1 on the runner sent the request with a byte order mark, which is no JSON.
+    It 'reads a request that starts with a byte order mark' {
+        $tree = Split-Path $scripts
+        $json = @{ cwd = $tree; toolName = 'edit'; toolArgs = @{ path = (Join-Path $tree 'valid.txt') } } | ConvertTo-Json -Compress
+        $start = [Diagnostics.ProcessStartInfo]::new('pwsh', "-NoProfile -File `"$(Join-Path $scripts 'copilot-edit.ps1')`"")
+        $start.UseShellExecute = $false
+        $start.RedirectStandardInput = $true
+        $start.RedirectStandardOutput = $true
+        $hook = [Diagnostics.Process]::Start($start)
+        $bytes = [byte[]](0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes($json)
+        $hook.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+        $hook.StandardInput.Close()
+        $decision = $hook.StandardOutput.ReadToEnd() | ConvertFrom-Json
+        $hook.WaitForExit()
+        $hook.Dispose()
+        $decision.permissionDecision | Should -Not -Be 'deny' -Because $decision.permissionDecisionReason
+    }
     It 'denies edits outside the repository and checks every patch path' {
         $guard = Join-Path $scripts 'copilot-edit.ps1'
         $tree = Split-Path $scripts
