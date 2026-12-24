@@ -244,12 +244,15 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         var scrolled: Direction? = null
         var current = first
         var changed = true
+        // The list's window read last: a scroll that leaves it as it was reached the list's end, whatever else changed.
+        var last: ClockWindow? = null
         repeat(app.maxSteps) {
             if (run.gate()) return Read.Paused
             val screen = current ?: run.fresh()
             if (changed) {
                 val window = app.window(screen, today) ?: return unread(reading, ClockUnread.NO_LIST)
                 if (!reading.add(window, scrolled)) return unread(reading, checkNotNull(reading.problem))
+                last = window
             }
             val list = app.alarmList(screen)
             if (list == null || (top && bottom)) {
@@ -260,12 +263,13 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             }
             val direction = if (!top) Direction.UP else Direction.DOWN
             act(screen, list, ActionKind.SCROLL, "the alarm list") { moveList(it, direction) }?.let { return unread(reading, ClockUnread.SCROLL, it) }
-            // A scroll that left the list as it was reached its end, and shows no window to read.
+            // A scroll that left the list's window as it was reached its end, and shows no window to read.
             val next = settled(fingerprint(screen), settles = 1)
+            val moved = next != null && last.let { read -> read == null || app.window(next, today)?.sameAs(read) != true }
             current = next ?: screen
-            changed = next != null
+            changed = moved
             when {
-                next != null -> scrolled = direction
+                moved -> scrolled = direction
                 direction == Direction.UP -> top = true
                 else -> bottom = true
             }
@@ -392,7 +396,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
 
     private suspend fun press(screen: ScreenSnapshot, step: ClockStep.Press): String? =
         act(screen, step.element, ActionKind.TAP, step.what) {
-            ScreenAction.Tap(it.key, expect(it), if (step.exactCell) Press.EXACT_CELL else Press.VERIFIED)
+            if (step.exactCell) ScreenAction.TapCell(it.key, expect(it)) else ScreenAction.Tap(it.key, expect(it), Press.VERIFIED)
         }
 
     // A fresh screen once it differs from [before], waiting up to [settles] times for the clock's animation; null when it

@@ -32,23 +32,55 @@ import java.util.Locale
  * or a count.
  */
 internal object AgentHookAnswers {
+    /**
+     * Whether the reply [texts] names exactly the two weekly alarms of [wanted] (two times, `HH:MM,HH:MM`), the first on
+     * Monday and Friday and the second on Wednesday and Saturday, and no other time. Each mention of a time takes the days
+     * that the reply names on its side of it, after it or, when the reply names days before its first time, before it, so
+     * that "08:00 every Monday and Friday" and "on Mondays and Fridays at 08:00" are both read. A day may be named in the
+     * plural and a time on the 12-hour clock. A mention without days only repeats a time that another mention gives
+     * with its days; a mention with other days, another time, or days after the last time of a reply that names them
+     * before its times is not a match.
+     */
     fun alarmReply(texts: List<String>, wanted: String): Boolean {
         val times = wanted.split(',')
         if (times.size != 2 || times.distinct().size != 2) return false
         val schedule = mapOf(times[0] to setOf("monday", "friday"), times[1] to setOf("wednesday", "saturday"))
         val reply = texts.joinToString(" ").lowercase(Locale.ENGLISH)
-        val found = Regex("""(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)""").findAll(reply).toList()
-        val seen = mutableSetOf<String>()
-        for ((index, match) in found.withIndex()) {
-            val time = match.value.padStart(5, '0')
-            val days = schedule[time] ?: return false
-            val part = reply.substring(match.range.last + 1, found.getOrNull(index + 1)?.range?.first ?: reply.length)
-            val names = Regex("""\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b""").findAll(part).map { it.value }.toSet()
-            if (names != days) return false
-            seen += time
+        val found = CLOCK_TIME.findAll(reply).toList()
+        if (found.isEmpty()) return false
+        // The days named in each stretch of the reply between two times: before the first, between them, after the last.
+        val stretches = (0..found.size).map { at ->
+            val from = if (at == 0) 0 else found[at - 1].range.last + 1
+            val to = if (at == found.size) reply.length else found[at].range.first
+            DAY.findAll(reply.substring(from, to)).map { it.groupValues[1] + "day" }.toSet()
         }
-        return seen == schedule.keys
+        val before = stretches.first().isNotEmpty()
+        if (before && stretches.last().isNotEmpty()) return false
+        val stated = mutableSetOf<String>()
+        for ((index, match) in found.withIndex()) {
+            val time = clock(match) ?: return false
+            val days = if (before) stretches[index] else stretches[index + 1]
+            val expected = schedule[time] ?: return false
+            if (days.isEmpty()) continue
+            if (days != expected) return false
+            stated += time
+        }
+        return stated == schedule.keys
     }
+
+    // "08:00", "8:00", "8:00 am" or "3:30 p.m." as a time of the 24-hour clock; null for an hour that the 12-hour clock lacks.
+    private fun clock(match: MatchResult): String? {
+        var hour = match.groupValues[1].toInt()
+        val half = match.groupValues[3].replace(".", "")
+        if (half.isNotEmpty()) {
+            if (hour !in 1..12) return null
+            hour = hour % 12 + if (half == "pm") 12 else 0
+        }
+        return "%02d:%s".format(Locale.ROOT, hour, match.groupValues[2])
+    }
+
+    private val CLOCK_TIME = Regex("""(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)(?:\s*(a\.?m\.?|p\.?m\.?)(?![a-z]))?""")
+    private val DAY = Regex("""\b(mon|tues|wednes|thurs|fri|satur|sun)days?\b""")
 
     /**
      * How the conversation's command ended, for agent-task -Result (design 14.4 of sub-project 7): its report, Kestrel's

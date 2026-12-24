@@ -9,6 +9,12 @@ internal interface PhoneAlarmUi {
     /** The device's time, in its zone. */
     fun now(): ZonedDateTime
     fun read(): List<PhoneAlarm>?
+
+    /**
+     * The cards that the alarm list shows where it stands, without a scroll, or null when the clock does not show its
+     * readable list: the place where a deletion's card was.
+     */
+    fun shown(): List<PhoneAlarm>?
     fun inFront(): Boolean
     fun create(alarm: PhoneAlarm, skipUi: Boolean)
     fun disable(alarm: PhoneAlarm)
@@ -112,12 +118,20 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
         disabling.transition(alarm, AlarmState.DISABLED)
     }
 
+    /**
+     * Removes the record's test alarms and proves the owner's list unchanged, with two reads of the whole list: one before
+     * the removals, which names each card that a recorded operation owns, and one after them, which must equal the
+     * inventory exactly ([PhoneAlarmStore.finish]). Each removal selects exactly its card, proves the selection, deletes it,
+     * and is confirmed where the list shows it: the window that the list shows afterwards holds no card of its identity
+     * (release 1.2.3; a read of the whole list after each removal made the recovery quadratic). A card that the final read
+     * still finds, or any other difference, stops the recovery with the record kept.
+     */
     fun recover() {
         var record = store.read()
         clock.recordRecovery(record)
-        var current = inventory()
+        val before = inventory()
+        val found = owned(record, before)
         for (operation in record.operations.asReversed()) {
-            val found = owned(record, current)
             val card = found[operation.alarm] ?: continue
             if (operation.state == AlarmState.CREATING) {
                 record = record.transition(operation.alarm, AlarmState.CREATED)
@@ -129,12 +143,13 @@ internal class PhoneAlarmRun(private val store: PhoneAlarmStore, private val clo
             record = record.transition(operation.alarm, AlarmState.DELETING)
             check(clock.selected()?.singleOrNull() == card && clock.inFront()) { "Cannot prove the selected alarm." }
             clock.delete()
-            current = inventory()
-            val remaining = owned(record, current)
-            check(operation.alarm !in remaining && remaining == found - operation.alarm) { "Alarm deletion not verified." }
+            val shown = checkNotNull(clock.shown()) { "Alarm deletion not verified." }
+            check(card !in shown) { "Alarm deletion not verified." }
             record = record.transition(operation.alarm, AlarmState.DELETED)
         }
-        store.finish(current, clock.now())
+        val after = if (found.isEmpty()) before else inventory()
+        check(owned(record, after).isEmpty()) { "Alarm deletion not verified." }
+        store.finish(after, clock.now())
     }
 
     private fun inventory() = checkNotNull(clock.read()) { "Incomplete alarm list." }

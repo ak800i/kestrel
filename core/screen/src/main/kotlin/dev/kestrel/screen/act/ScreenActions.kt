@@ -89,6 +89,28 @@ class ScreenActions internal constructor(
         dispatch: PressDispatch? = null,
     ): ActionResult = press(key, AccessibilityNodeInfo.ACTION_LONG_CLICK, Gestures::longPress, expected, policy, guard, dispatch)
 
+    /**
+     * Taps the virtual cell with [key], such as a day of a date picker whose grid alone takes clicks, once, with a gesture
+     * on the cell's own visible bounds: the cell's node has no click of its own, and the grid's click would press whatever
+     * the grid takes for its focus. It presses only while the cell's node is still visible and enabled where the snapshot
+     * showed it, with the same description, and [expected] accepts the element; otherwise it gives [ActionResult.CHANGED].
+     * A gesture whose end Android did not report gives [ActionResult.UNCERTAIN], and nothing presses again. [dispatch]
+     * learns the press's hand-over to Android as [tap]'s does.
+     */
+    suspend fun tapCell(key: String, expected: ((ScreenElement) -> Boolean)? = null, dispatch: PressDispatch? = null): ActionResult {
+        cardOpen()?.let { return it }
+        val live = snapshots.current()
+        refused(live.snapshot, key, expected)?.let { return it }
+        val cell = live.snapshot.element(key) ?: return NOT_ON_SCREEN
+        val node = live.node(key) ?: return NOT_ON_SCREEN
+        if (!cell.enabled || cell.bounds.isEmpty || !node.refresh() || !node.isVisibleToUser || !node.isEnabled ||
+            node.screenBounds() != cell.bounds || node.contentDescription?.toString() != cell.contentDescription
+        ) {
+            return ActionResult.CHANGED
+        }
+        return pressed(fallbackAt(cell.bounds, live.snapshot.coversAbove(cell.windowId), Gestures::tap, dispatch))
+    }
+
     suspend fun tapAt(x: Int, y: Int): ActionResult = pressed(gestureAt(ScreenPoint(x, y), Gestures::tap))
 
     suspend fun longPressAt(x: Int, y: Int): ActionResult = pressed(gestureAt(ScreenPoint(x, y), Gestures::longPress))
@@ -253,9 +275,10 @@ class ScreenActions internal constructor(
 
     /**
      * Puts the slider with [key] at [percent] of its range (design D19 of sub-project 6): first as a finger does, with a
-     * press on its track at the place of `min + percent ÷ 100 × (max − min)`, rounded for a range of whole numbers, and a
-     * second press corrected for the ends of the track that the first one revealed ([pressSlider]), because some apps take
-     * a slider's value only at the end of a touch, as One UI's Font size does (plan 9C, Task 22); when the presses do not
+     * press on its track at the place of `min + percent ÷ 100 × (max − min)`, rounded for a range of whole numbers, and,
+     * when that missed, a drag from where the finger lifted by the rest of the way ([pressSlider]), because some apps take
+     * a slider's value only at the end of a touch, as One UI's Font size does (plan 9C, Task 22), and Android 14 and later
+     * keep a SeekBar's thumb still under a second press beside it (release 1.2.3); when the strokes do not
      * set it, with its set-progress action at that value, or else with its scroll-forward and scroll-backward steps toward
      * it, reading the range again after each step, at most [MAX_SLIDER_STEPS] steps, stopping at the step that comes
      * closest. It then reads the value back, also after Android refused the action, and
@@ -291,12 +314,13 @@ class ScreenActions internal constructor(
     }
 
     /**
-     * Presses the slider [node], the element [slider], on its track where [covers] leave it uncovered, at the place of
-     * [target], and, when it did not reach [target] exactly, once more at the place corrected for the ends of the track that
-     * the first press revealed ([SliderMath.inset]). It is set when the value read back counts as set to [percent]
+     * Sets the slider [node], the element [slider], as a finger does, with [SliderMath.Strokes] on its track where [covers]
+     * leave it uncovered: a press at the place of [target], and when that missed, a drag from where the finger lifted by the
+     * rest of the way, which moves the thumb also where Android keeps it under a finger that lands on it (release 1.2.3).
+     * A slider already at [target] gets no stroke. It is set when the value read back counts as set to [percent]
      * ([SliderMath.readBack]). An app that rebuilds its screen at the change, as Settings does for a new font scale, has a
-     * new node for the slider ([rebuilt]). Otherwise the answer holds
-     * the slider's node as it is now for set-progress, or none when the slider has left the screen.
+     * new node for the slider ([rebuilt]). Otherwise the answer holds the slider's node as it is now for set-progress, or
+     * none when the slider has left the screen.
      */
     private suspend fun pressSlider(
         node: AccessibilityNodeInfo,
@@ -310,22 +334,25 @@ class ScreenActions internal constructor(
     ): SliderPress {
         val bounds = slider.bounds
         if (bounds.isEmpty || !(max > min)) return SliderPress(false, node)
-        val fraction = (target - min) / (max - min)
         var live = node
-        var x = SliderMath.pressX(bounds.left, bounds.width, fraction)
-        repeat(SLIDER_PRESSES) { press ->
-            val y = Uncovered.line(bounds, covers, x, x) ?: return SliderPress(false, live)
-            if (gesture(listOf(ScreenPoint(x, y))) { arrayOf(Gestures.tap(x, y)) } !is ActionResult.Done) return SliderPress(false, live)
+        val before = live.rangeInfo?.current ?: return SliderPress(false, live)
+        if (abs(before - target) <= (max - min) * EXACT) return SliderPress(true, live)
+        val strokes = SliderMath.Strokes(bounds.left, bounds.width, min, max, target)
+        var stroke: SliderMath.Stroke? = strokes.first()
+        var now = before
+        while (stroke != null) {
+            val y = Uncovered.line(bounds, covers, stroke.fromX, stroke.toX) ?: return SliderPress(false, live)
+            val from = ScreenPoint(stroke.fromX, y)
+            val to = ScreenPoint(stroke.toX, y)
+            val made = gesture(listOf(from, to)) { arrayOf(if (from == to) Gestures.tap(from.x, from.y) else Gestures.swipe(from, to)) }
+            if (made !is ActionResult.Done) return SliderPress(false, live)
             live = if (live.refresh()) live else rebuilt(slider) ?: return SliderPress(false, null)
-            val now = live.rangeInfo?.current ?: return SliderPress(false, live)
+            val last = now
+            now = live.rangeInfo?.current ?: return SliderPress(false, live)
             if (abs(now - target) <= (max - min) * EXACT) return SliderPress(true, live)
-            val inset = if (press < SLIDER_PRESSES - 1) SliderMath.inset(bounds.left, bounds.width, x, (now - min) / (max - min)) else null
-            if (inset == null) {
-                return SliderPress(SliderMath.readBack(false, SliderMath.Range(min, max, now, integer), percent, moved = true) is ActionResult.Done, live)
-            }
-            x = SliderMath.pressX(bounds.left, bounds.width, fraction, inset)
+            stroke = if (stroke.fromX == stroke.toX) strokes.drag(stroke, last, now) else null
         }
-        return SliderPress(false, live)
+        return SliderPress(SliderMath.readBack(false, SliderMath.Range(min, max, now, integer), percent, moved = true) is ActionResult.Done, live)
     }
 
     /**
@@ -613,15 +640,6 @@ class ScreenActions internal constructor(
         if (guard != null && !guard(live.snapshot)) return ActionResult.CHANGED
         val node = live.node(key) ?: return NOT_ON_SCREEN
         val windowId = live.snapshot.element(key)?.windowId
-        if (policy == PressPolicy.EXACT_CELL) {
-            val cell = live.snapshot.element(key) ?: return NOT_ON_SCREEN
-            if (!cell.enabled || cell.bounds.isEmpty || !node.refresh() || !node.isVisibleToUser || !node.isEnabled ||
-                node.screenBounds() != cell.bounds || node.contentDescription?.toString() != cell.contentDescription
-            ) {
-                return ActionResult.CHANGED
-            }
-            return pressed(fallbackAt(cell.bounds, live.snapshot.coversAbove(windowId), fallback, dispatch))
-        }
         // Gecko's long click does nothing and answers true (r57), so a long press on a Firefox page is always a gesture,
         // where the node is now, as below; a node that has gone or is hidden is looked for again.
         val gecko = action == AccessibilityNodeInfo.ACTION_LONG_CLICK && node.firefoxPage(live.snapshot.element(key)?.packageName) != null
@@ -898,9 +916,6 @@ class ScreenActions internal constructor(
         const val SLIDER_STEPS = 20f
         const val MAX_SLIDER_STEPS = 100
         const val SLIDER_STEP_MILLIS = 50L
-
-        // A press, and one corrected for the ends of the track.
-        const val SLIDER_PRESSES = 2
 
         // A press that put the slider at the value itself, as a fraction of its range.
         const val EXACT = 0.001f

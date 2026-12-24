@@ -117,6 +117,7 @@ internal class AppScreenPort private constructor(
             is ScreenAction.Tap -> actions.tap(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard, dispatch)
             is ScreenAction.LongPress -> actions.longPress(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard, dispatch)
             is ScreenAction.TapAt -> actions.tapAt(action.x, action.y)
+            is ScreenAction.TapCell -> actions.tapCell(action.key, AgentScreenChecks.expected(action.expect), dispatch)
             is ScreenAction.SetText -> actions.setText(action.key, action.text, AgentScreenChecks.expected(action.expect))
             is ScreenAction.Scroll -> actions.scroll(direction(action.direction), action.key, action.expect?.let(AgentScreenChecks::expected))
             is ScreenAction.Swipe -> swipe(screen, action)
@@ -176,7 +177,6 @@ internal class AppScreenPort private constructor(
         fun policy(press: Press): PressPolicy = when (press) {
             Press.ONCE -> PressPolicy.ONCE
             Press.VERIFIED -> PressPolicy.VERIFIED
-            Press.EXACT_CELL -> PressPolicy.EXACT_CELL
         }
 
         fun direction(direction: Direction): ScrollDirection = when (direction) {
