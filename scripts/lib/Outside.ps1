@@ -7,7 +7,7 @@ function Get-ModuleFolders {
             $folders += Join-Path $env:ProgramFiles "$edition\Modules"
         }
         $folders += Join-Path $env:ProgramFiles 'PowerShell\7\Modules'
-        $folders += Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
+        $folders += Get-ServicedModuleFolders
     }
     $folders | Where-Object { $_ -and (Test-ReadableFolder $_) } | Sort-Object -Unique
 }
@@ -26,8 +26,15 @@ function Test-ReadableFolder([string]$Path) {
     }
 }
 
+# The module folder that Windows itself services, as Defender's updates of its own module do: no edit may go there, but the
+# watch leaves it out, because it changes without any tool of this computer's user.
+function Get-ServicedModuleFolders {
+    if (Test-KestrelWindows) { Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules' }
+}
+
 function Get-WatchedState([switch]$ModulesOnly) {
-    $trees = @(Get-ModuleFolders)
+    $serviced = @(Get-ServicedModuleFolders)
+    $trees = @(Get-ModuleFolders | Where-Object { $folder = $_; !($serviced | Where-Object { [string]::Equals([IO.Path]::GetFullPath($folder).TrimEnd('\', '/'), [IO.Path]::GetFullPath($_).TrimEnd('\', '/'), [StringComparison]::OrdinalIgnoreCase) }) })
     $singles = @()
     if (!$ModulesOnly) {
         foreach ($name in '.config','.ssh','.aws','.azure','.kube','.secrets','.agents','.android','.gradle/init.d','.copilot/hooks') {

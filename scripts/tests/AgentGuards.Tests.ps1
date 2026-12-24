@@ -25,6 +25,15 @@ Describe 'The watched module folders' {
             $folders | Should -Not -Contain $denied
         } finally { $env:PSModulePath = $previous }
     }
+    # CI of 2026-12-24 on Windows: Defender updated its own module in System32 during a proof, which then failed. Windows
+    # services that folder itself, so the watch leaves it out; the edit hook still denies edits there.
+    It 'watches no file of the module folder that Windows services itself' {
+        foreach ($serviced in @(Get-ServicedModuleFolders)) {
+            Get-ModuleFolders | Should -Contain $serviced
+            @((Get-WatchedState -ModulesOnly).Keys | Where-Object { $_.StartsWith("$serviced$([IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase) }) | Should -BeNullOrEmpty
+        }
+        @(Get-ServicedModuleFolders).Count | Should -Be ([int](Test-KestrelWindows))
+    }
 }
 
 Describe 'Agent guardrails' {
@@ -291,7 +300,7 @@ Describe 'Agent guardrails' {
         )) {
             $json = @{ cwd = $root; toolName = 'edit'; toolArgs = @{ path = $case.Path } } | ConvertTo-Json -Compress
             $decision = $json | & pwsh -NoProfile -File "$bin\copilot-edit.ps1" | ConvertFrom-Json
-            ($decision.permissionDecision -eq 'deny') | Should -Be $case.Deny -Because $case.Path
+            ($decision.permissionDecision -eq 'deny') | Should -Be $case.Deny -Because "$($case.Path): $($decision.permissionDecisionReason)"
         }
     }
     It 'denies edits outside the repository and checks every patch path' {
@@ -305,7 +314,7 @@ Describe 'Agent guardrails' {
         )) {
             $json = @{ cwd = $tree; toolName = $case.Tool; toolArgs = ($case.Data | ConvertTo-Json -Compress) } | ConvertTo-Json -Compress
             $decision = $json | & pwsh -NoProfile -File $guard | ConvertFrom-Json
-            ($decision.permissionDecision -eq 'deny') | Should -Be $case.Deny
+            ($decision.permissionDecision -eq 'deny') | Should -Be $case.Deny -Because "$($case.Tool): $($decision.permissionDecisionReason)"
         }
     }
 }
