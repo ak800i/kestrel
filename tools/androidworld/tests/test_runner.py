@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import types
 
 import pytest
 from android_world import registry
@@ -25,9 +26,24 @@ from fakes import FakeBridge, FakeEnv, FakeKestrel, make_task
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def test_the_runner_refuses_every_console_port_but_kestrel_aws(capsys):
+def test_the_runner_refuses_every_console_port_but_the_benchmark_avds(capsys):
   assert run_kestrel.main(['--console_port', '5554', '--adb_path', 'adb', '--checkpoint_dir', 'c', '--trial', 't']) == run_kestrel.EXIT_REFUSED
-  assert 'kestrel-aw only' in capsys.readouterr().out
+  assert 'REFUSED: AndroidWorld runs on the benchmark AVDs only, whose console ports are 5570, 5572, 5574, not 5554.' in capsys.readouterr().out
+
+
+def test_the_runner_connects_to_the_grpc_port_that_the_registry_gives_the_benchmark_avd_of_its_console_port(monkeypatch, tmp_path):
+  assert run_kestrel.benchmark_grpc_ports() == {5570: 8554, 5572: 8556, 5574: 8558}
+  built = []
+  monkeypatch.setattr(run_kestrel.forwarder, 'install', lambda adb: None)
+  monkeypatch.setattr(run_kestrel, 'controller', lambda port, adb, grpc: built.append((port, grpc)) or 'controller')
+  monkeypatch.setattr(run_kestrel.interface, 'AsyncAndroidEnv', lambda controller: types.SimpleNamespace(close=lambda: None))
+  monkeypatch.setattr(run_kestrel.env_launcher, 'setup_env', lambda env, emulator_setup, freeze_datetime: None)
+  monkeypatch.setattr(run_kestrel.emulator_setup, 'setup_apps', lambda env, adb, folder: [])
+
+  code = run_kestrel.main(['--console_port', '5572', '--adb_path', 'adb', '--checkpoint_dir', str(tmp_path / 'c'), '--trial', str(tmp_path), '--perform_emulator_setup'])
+
+  assert code == run_kestrel.EXIT_DONE
+  assert built == [(5572, 8556)]
 
 
 def test_the_controller_is_get_controllers_at_the_pin_with_the_forwarders_own_install_off(monkeypatch):

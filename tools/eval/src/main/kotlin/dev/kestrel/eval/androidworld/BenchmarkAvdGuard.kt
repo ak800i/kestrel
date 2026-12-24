@@ -1,6 +1,5 @@
 package dev.kestrel.eval.androidworld
 
-import dev.kestrel.eval.device.Adb
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.hook.HookError
 import dev.kestrel.eval.hook.HookSilent
@@ -20,7 +19,7 @@ class BenchmarkAbort(message: String) : Exception(message)
  * stops on a profile that changed since [before], so that a profile that changes in the middle of a trial of 8 hours
  * stops it at once.
  */
-class BenchmarkAvdGuard(private val adb: Adb, private val hooks: Hooks) {
+class BenchmarkAvdGuard(private val check: BenchmarkDeviceCheck, private val hooks: Hooks) {
     /** What [before] read: the default profile's ID, which [after] compares. */
     data class Snapshot(val profileId: String)
 
@@ -40,7 +39,7 @@ class BenchmarkAvdGuard(private val adb: Adb, private val hooks: Hooks) {
 
     private fun read(): Reading {
         val device = try {
-            BenchmarkDeviceCheck(adb).check()
+            check.check()
             null
         } catch (e: Refusal) {
             e.message

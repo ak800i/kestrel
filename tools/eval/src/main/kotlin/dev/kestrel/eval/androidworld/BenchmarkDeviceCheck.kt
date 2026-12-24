@@ -8,16 +8,17 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The host side's check of the benchmark AVD (plan 9B, decision 6 and R2-4), which no ordinary app can make on API 33:
+ * The host side's check of the benchmark AVD [avd] (plan 9B, decision 6 and R2-4), which no ordinary app can make on API 33:
  * through adb, with the shell's own rights, it reads the AVD's name twice (the console's `emu avd name` and
- * `ro.boot.qemu.avd_name`), that the device is an emulator, that its SIM reaches no carrier (the emulator's RIL, a SIM
+ * `ro.boot.qemu.avd_name`), which must both be [avd], the benchmark AVD of the registry that the session's guard accepted
+ * (kestrel-aw or a clone of it), that the device is an emulator, that its SIM reaches no carrier (the emulator's RIL, a SIM
  * that is absent, or loaded with the emulator's operator, the emulator's one subscription and the emulator's simulated
  * ICCID, read with `service call iphonesubinfo` [ICCID_CODE], the transaction code of `getIccSerialNumber` on API 33,
  * which Task 2's gate proved on kestrel-aw), and that it holds no Google account, and in the same check the boot id and
  * the uptime that Kestrel's attestation binds to. It fails closed: a read that fails, times out or answers in a form that
  * it does not know refuses with the fact that it could not establish.
  */
-class BenchmarkDeviceCheck(private val adb: Adb, private val timeout: Duration = READ) {
+class BenchmarkDeviceCheck(private val adb: Adb, private val avd: String, private val timeout: Duration = READ) {
     /** What the check read: each fact by its value or kind, never a value of the owner's (kestrel-aw holds none). */
     data class Facts(
         val avd: String,
@@ -37,8 +38,8 @@ class BenchmarkDeviceCheck(private val adb: Adb, private val timeout: Duration =
 
     fun check(): Facts {
         val console = DeviceGuard.consoleName(adb, timeout)
-        val avd = prop("ro.boot.qemu.avd_name")
-        if (console != BENCHMARK_AVD || avd != BENCHMARK_AVD) refuse("the device is not $BENCHMARK_AVD (console '$console', ro.boot.qemu.avd_name '$avd')")
+        val named = prop("ro.boot.qemu.avd_name")
+        if (console != avd || named != avd) refuse("the device is not $avd (console '$console', ro.boot.qemu.avd_name '$named')")
         if (prop("ro.kernel.qemu") != "1" && prop("ro.boot.qemu") != "1") refuse("the device does not say that it is an emulator")
         val ril = prop("gsm.version.ril-impl")
         if (!ril.startsWith(EMULATOR_RIL)) refuse("the radio is not the emulator's ('$ril')")
@@ -52,7 +53,7 @@ class BenchmarkDeviceCheck(private val adb: Adb, private val timeout: Duration =
         if (accounts != 0) refuse("the device holds $accounts Google accounts")
         val bootId = shell("cat /proc/sys/kernel/random/boot_id").trim().takeIf { BOOT_ID.matches(it) } ?: refuse("the boot id could not be read")
         val uptime = uptimeMillis(shell("cat /proc/uptime")) ?: refuse("the uptime could not be read")
-        return Facts(BENCHMARK_AVD, ril, sim, operator, iccid, accounts, bootId, uptime)
+        return Facts(avd, ril, sim, operator, iccid, accounts, bootId, uptime)
     }
 
     // A loaded SIM must be the emulator's simulated one, and the device's only subscription.
@@ -79,7 +80,6 @@ class BenchmarkDeviceCheck(private val adb: Adb, private val timeout: Duration =
     private fun refuse(reason: String): Nothing = throw Refusal("The benchmark device check refused ${adb.serial}: $reason (plan 9B, decision 6).")
 
     companion object {
-        const val BENCHMARK_AVD = "kestrel-aw"
         const val EMULATOR_RIL = "android reference-ril"
         const val EMULATOR_OPERATOR = "310260"
 

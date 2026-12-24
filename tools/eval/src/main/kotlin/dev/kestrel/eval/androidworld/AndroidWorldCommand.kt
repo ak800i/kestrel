@@ -28,7 +28,7 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
         val session = Session(environment, command.device, AvdRole.BENCHMARK)
         return when (command.action) {
             Command.AndroidWorld.DEVICE_CHECK -> {
-                val facts = BenchmarkDeviceCheck(session.adb).check()
+                val facts = deviceCheck(session).check()
                 session.console.line("device-check=pass ${facts.line()}")
                 command.attest?.let { bound ->
                     val attested = session.hooks.benchmarkAttest(command.session ?: NEW, bound, facts.bootId, facts.uptimeMillis)
@@ -109,10 +109,13 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
         }
     }
 
+    // The device check of decision 6 for the benchmark AVD that the session's guard accepted.
+    private fun deviceCheck(session: Session): BenchmarkDeviceCheck = BenchmarkDeviceCheck(session.adb, requireNotNull(session.device.test.avd).name)
+
     // The trial's open and close, with the device's guard, its accessibility settings, its capture and its device check.
     private fun opening(session: Session): BenchmarkOpen = BenchmarkOpen(
-        environment.root.resolve(requireNotNull(command.trial)), session.device, session.hooks, environment.clock, BenchmarkAvdGuard(session.adb, session.hooks),
-        session.accessibility, capture(session), { BenchmarkDeviceCheck(session.adb).check() }, environment::stamp,
+        environment.root.resolve(requireNotNull(command.trial)), session.device, session.hooks, environment.clock, BenchmarkAvdGuard(deviceCheck(session), session.hooks),
+        session.accessibility, capture(session), { deviceCheck(session).check() }, environment::stamp,
         { from, to -> Resume.kestrelChanges(environment, from, to) },
     )
 
@@ -125,7 +128,7 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
         val manifest = BenchmarkManifest.read(folder).kestrel
         val id = trialSession()
         return BenchmarkTask(
-            session.device, session.hooks.inSession(id), environment.clock, BenchmarkAvdGuard(session.adb, session.hooks),
+            session.device, session.hooks.inSession(id), environment.clock, BenchmarkAvdGuard(deviceCheck(session), session.hooks),
             BenchmarkServices(session.device, session.hooks, environment.clock), { bound -> attest(session, id, bound) },
             environment.root.resolve(BenchmarkServices.LOCK), folder.resolve(TRANSCRIPTS), folder.resolve(REQUESTS), session.console::line, session.console::line,
         ).run(goal, attempt, manifest.limits.forReplies(budget), manifest.limits.minutes, manifest.model)
@@ -137,7 +140,7 @@ class AndroidWorldCommand(private val environment: Environment, private val comm
 
     // The device check of decision 6, and its attestation of [bound] for [id], as one check.
     private fun attest(session: Session, id: String, bound: String) {
-        val facts = BenchmarkDeviceCheck(session.adb).check()
+        val facts = deviceCheck(session).check()
         val attested = session.hooks.benchmarkAttest(id, bound, facts.bootId, facts.uptimeMillis)
         if (!attested.text.startsWith("attested ")) throw Refusal("Kestrel did not take the attestation of $bound for $id: $attested.")
     }

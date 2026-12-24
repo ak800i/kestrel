@@ -985,7 +985,7 @@ function Assert-CleanAvd([string]$Serial) {
 
 # The benchmark AVD ---------------------------------------------------------------------------------------------------
 
-# Reads, and changes nothing, what the guard of the benchmark AVD kestrel-aw compares around a step: the number of Google
+# Reads, and changes nothing, what the guard of a benchmark AVD compares around a step: the number of Google
 # accounts, Kestrel's profiles or why they could not be read (Get-OwnerDataState), and whether Kestrel is installed, which
 # a profile needs. Throws when it cannot read the accounts or Kestrel answers in another form.
 function Get-BenchmarkAvdState([string]$Serial) {
@@ -1009,7 +1009,7 @@ function Get-BenchmarkAvdProblems($State, $Before, [string]$Serial, [string]$Dur
     }
 }
 
-# The guard of the benchmark AVD kestrel-aw, which never holds the owner's Google account and holds one Copilot profile
+# The guard of a benchmark AVD (kestrel-aw or a clone of it), which never holds the owner's Google account and holds one Copilot profile
 # that no script, test or agent changes: reads its state (Get-BenchmarkAvdState) and throws, naming when ('before $During'
 # without $Before, 'after $During' with it), when it holds a Google account, when Kestrel is installed but its profiles
 # cannot be read, and, with $Before, the state before the step, when the default profile's kind, ID or credential changed
@@ -1019,7 +1019,7 @@ function Assert-BenchmarkAvd([string]$Serial, $Before, [string]$During = 'the st
     $problems = @(Get-BenchmarkAvdProblems -State $state -Before $Before -Serial $Serial -During $During)
     if ($problems.Count -gt 0) {
         $when = if ($Before) { "after $During" } else { "before $During" }
-        throw ("$((Get-BenchmarkAvd).Name) on $Serial is the benchmark AVD, which never holds the owner's Google account, but ${when}: " +
+        throw ("$((Get-BenchmarkAvdOfSerial $Serial).Name) on $Serial is a benchmark AVD, which never holds the owner's Google account, but ${when}: " +
             "$($problems -join '; '). No script signs anything in there and none removes it: the operator checks how it got there (docs\testing.md, the test AVDs).")
     }
     $state

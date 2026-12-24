@@ -10,7 +10,9 @@
 # (Get-KestrelAvdSettings in scripts\lib\Kestrel.ps1, such as its 6 CPUs) into its config.ini also when the AVD exists
 # already; a running AVD takes them at its next start. It signs nothing in: a new AVD has no Google account, and only the
 # owner adds his to kestrel-api37. For kestrel-aw it sets up nothing else: no apps, no account and no profile, which only
-# the owner signs in there (plan 9B, Task 3).
+# the owner signs in there (plan 9B, Task 3). A clone of the registry (cloneOf: kestrel-aw2 and kestrel-aw3, more benchmark
+# AVDs for runs side by side) is not made from its image: while neither AVD runs, it copies its source's disk with
+# AndroidWorld's setup, Kestrel and its profile (Copy-TestAvd in scripts\lib\TestAvds.ps1), holding both AVDs' locks.
 # For a clean AVD it then sets up its apps as on kestrel-api37 apart from the owner's account, and checks them
 # (Initialize-CleanAvdApps in scripts\lib\CleanAvdApps.ps1): it reports whether Chrome's first run is finished and, when
 # it is not, finishes it signed out. The same setup verifies and selects the pinned F-Droid calendar, leaving the
@@ -54,7 +56,21 @@ $avdHome = Get-AvdHome
 $avdDir = Join-Path $avdHome "$name.avd"
 $config = Join-Path $avdDir 'config.ini'
 $new = -not (Test-Path $avdDir)
-if ($new) {
+if ($new -and $avd.CloneOf) {
+    # A clone copies its source's disk while nobody uses either AVD: it holds both locks for the copy.
+    $lockFolder = Get-LockFolder
+    $held = @()
+    try {
+        foreach ($locked in $avd.CloneOf, $name) {
+            if (-not (Enter-AvdLock -AvdName $locked -Folder $lockFolder -Owner 'create-avd.ps1')) { throw "Another task holds the lock of $locked ($(Format-AvdLockNames $locked)); wait for it to end." }
+            $held += $locked
+        }
+        Copy-TestAvd -Avd $avd -AvdHome $avdHome
+    } finally {
+        foreach ($locked in $held) { Exit-AvdLock -AvdName $locked -Folder $lockFolder }
+    }
+    $new = $false
+} elseif ($new) {
     New-KestrelImageAvd -Avd $avd -Extra '--sdcard', $avd.Hardware['sdCard']
 } else {
     Write-Host "$name already exists in $avdHome"

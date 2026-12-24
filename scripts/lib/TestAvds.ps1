@@ -196,10 +196,11 @@ function ConvertFrom-TestAvdEntries($Entries) {
                 if ($grpcPort -lt $EmulatorGrpcPortRange[0] -or $grpcPort -gt $EmulatorGrpcPortRange[1]) {
                     throw "The test AVD $name has the gRPC port $grpcPort, which is not a port from $($EmulatorGrpcPortRange[0]) to $($EmulatorGrpcPortRange[1])."
                 }
-                if ($role -cne 'benchmark') { throw "The test AVD $name has a gRPC port, which only the benchmark AVD has." }
+                if ($role -cne 'benchmark') { throw "The test AVD $name has a gRPC port, which only a benchmark AVD has." }
             } elseif ($role -ceq 'benchmark') {
                 throw "The benchmark AVD $name has no gRPC port, which AndroidWorld needs."
             }
+            if ($role -ceq 'benchmark' -and $null -eq $port) { throw "The benchmark AVD $name has no fixed port, which AndroidWorld's runner connects to." }
             $locks = @($entry.locks | Where-Object { $null -ne $_ } | ForEach-Object { "$_" })
             foreach ($lock in $locks) {
                 if ($lock -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*\.lock$') { throw "The test AVD $name has the lock '$lock', which is not a file name that ends with .lock." }
@@ -208,14 +209,28 @@ function ConvertFrom-TestAvdEntries($Entries) {
             $image = $entry.PSObject.Properties['image']
             $deviceProfile = $entry.PSObject.Properties['profile']
             $hardware = $entry.PSObject.Properties['hardware']
+            $cloneOf = $entry.PSObject.Properties['cloneOf']
             [pscustomobject]@{
                 Name = $name; Role = $role; Port = $port; Disposable = $entry.disposable; Locks = $locks
                 Image = $(if ($image -and $image.Value) { "$($image.Value)" } else { "$($TestAvdRegistry.image)" })
                 Profile = $(if ($deviceProfile -and $deviceProfile.Value) { "$($deviceProfile.Value)" } else { "$($TestAvdRegistry.profile)" })
                 GrpcPort = $grpcPort
                 Hardware = Merge-TestAvdHardware -Name $name -Changes $(if ($hardware) { $hardware.Value })
+                CloneOf = $(if ($cloneOf -and $cloneOf.Value) { "$($cloneOf.Value)" } else { $null })
+                OwnSetup = [bool](($image -and $image.Value) -or ($deviceProfile -and $deviceProfile.Value) -or ($hardware -and $hardware.Value))
             }
         })
+    # A clone (cloneOf) is a copy of another AVD's disk (Copy-TestAvd), so it takes that AVD's image, profile and hardware.
+    foreach ($clone in @($avds | Where-Object { $_.CloneOf })) {
+        $source = $avds | Where-Object { $_.Name -ceq $clone.CloneOf -and -not $_.CloneOf } | Select-Object -First 1
+        if (-not $source) { throw "The test AVD $($clone.Name) is a clone of $($clone.CloneOf), which is no test AVD of the registry with its own system image." }
+        if ($source.Role -cne $clone.Role) { throw "The test AVD $($clone.Name) is a clone of $($source.Name), whose role $($source.Role) is not its role $($clone.Role)." }
+        if ($clone.OwnSetup) { throw "The test AVD $($clone.Name) is a clone of $($source.Name), so it takes $($source.Name)'s image, profile and hardware and names none of its own." }
+        $clone.Image = $source.Image
+        $clone.Profile = $source.Profile
+        $clone.Hardware = $source.Hardware
+    }
+    foreach ($avd in $avds) { $avd.PSObject.Properties.Remove('OwnSetup') }
     foreach ($field in 'Name', 'Port') {
         $twice = @($avds | Where-Object { $null -ne $_.$field } | Group-Object -Property $field -CaseSensitive | Where-Object { $_.Count -gt 1 })
         if ($twice) { throw "The test AVDs in $TestAvdsFile share the $($field.ToLowerInvariant()) $($twice[0].Name)." }
@@ -227,10 +242,7 @@ function ConvertFrom-TestAvdEntries($Entries) {
     $owners = @($avds | Where-Object { $_.Role -ceq 'owner' })
     if ($owners.Count -ne 1) { throw "The test AVDs in $TestAvdsFile have $($owners.Count) owner's AVDs, not 1." }
     if ($owners[0].Disposable) { throw "The owner's AVD $($owners[0].Name) holds his data, so it cannot be disposable." }
-    # AndroidWorld's controller connects to one gRPC port of this computer, so two benchmark AVDs could not run at once.
-    $benchmarks = @($avds | Where-Object { $_.Role -ceq 'benchmark' })
-    if ($benchmarks.Count -gt 1) { throw "The test AVDs in $TestAvdsFile have $($benchmarks.Count) benchmark AVDs, not more than 1." }
-    foreach ($benchmark in $benchmarks) {
+    foreach ($benchmark in @($avds | Where-Object { $_.Role -ceq 'benchmark' })) {
         if ($benchmark.Disposable) { throw "The benchmark AVD $($benchmark.Name) holds the owner's Copilot profile and AndroidWorld's apps, so it cannot be disposable." }
     }
     $avds
@@ -260,8 +272,56 @@ function Get-SharedTestAvd([string]$Name) {
 # The owner's AVD, kestrel-api37: the one AVD that holds his Google account and Kestrel's Copilot profile.
 function Get-OwnerAvd { Get-TestAvds | Where-Object { $_.Role -ceq 'owner' } }
 
-# The benchmark AVD, kestrel-aw, on which alone AndroidWorld runs, or $null when the registry has none.
-function Get-BenchmarkAvd { Get-TestAvds | Where-Object { $_.Role -ceq 'benchmark' } | Select-Object -First 1 }
+# The benchmark AVDs, on which alone AndroidWorld runs, in the registry's order: kestrel-aw and its clones.
+function Get-BenchmarkAvds { Get-TestAvds | Where-Object { $_.Role -ceq 'benchmark' } }
+
+# The benchmark AVD called exactly $Name, or without a name the registry's first one, kestrel-aw; $null when there is none.
+function Get-BenchmarkAvd([string]$Name) {
+    Get-BenchmarkAvds | Where-Object { -not $Name -or $_.Name -ceq $Name } | Select-Object -First 1
+}
+
+# The benchmark AVD whose fixed console port the serial $Serial (emulator-<port>) names; throws for any other serial.
+function Get-BenchmarkAvdOfSerial([string]$Serial) {
+    $avd = Get-BenchmarkAvds | Where-Object { "emulator-$($_.Port)" -ceq $Serial } | Select-Object -First 1
+    if (-not $avd) { throw "$Serial is the serial of no benchmark AVD ($(@(Get-BenchmarkAvds | ForEach-Object Name) -join ', '))." }
+    $avd
+}
+# The names in an AVD's folder that a clone leaves out (Copy-TestAvd): the state of the source's last run, which the
+# emulator writes again at each start (its launch parameters, its window, its Bluetooth address, its locks), and its
+# Quick Boot snapshot, which no test AVD loads (cold starts only).
+$AvdCloneLeftOut = @('snapshots', 'tmpAdbCmds', 'hardware-qemu.ini', 'emu-launch-params.txt', 'emulator-user.ini', 'netsim.ini',
+    'read-snapshot.txt', 'bootcompleted.ini', 'version_num.cache', 'qemu-version.txt', '*.lock')
+
+# Makes the clone $Avd (a test AVD with CloneOf) in the AVD folder $AvdHome from its source's disk: every file of the
+# source's folder but $AvdCloneLeftOut, so its data partition with the apps, the profile and their keys, its SIM and its
+# settings, copied into a folder beside it that is renamed to the clone's only when the copy is whole; then the clone's
+# .ini with its own path. The qcow2 overlays name their base images by their file names, so they need no change. Refuses
+# an AVD that is no clone, a clone that exists, a missing source, and a source that runs, whose disk would not be whole.
+function Copy-TestAvd($Avd, [string]$AvdHome) {
+    if (-not $Avd.CloneOf) { throw "$($Avd.Name) is no clone of another test AVD (cloneOf in $TestAvdsFile)." }
+    $source = Join-Path $AvdHome "$($Avd.CloneOf).avd"
+    $target = Join-Path $AvdHome "$($Avd.Name).avd"
+    if (Test-Path -LiteralPath $target) { throw "$($Avd.Name) exists already in $AvdHome; it is cloned only when it does not exist." }
+    if (Get-EmulatorProcess $Avd.CloneOf) { throw "$($Avd.CloneOf) runs; close it with scripts\stop-emulator.ps1 first, so that its disk is whole." }
+    if (-not (Test-Path -LiteralPath $source)) { throw "$($Avd.CloneOf) does not exist in $AvdHome; make it with scripts\create-avd.ps1 -Name $($Avd.CloneOf) first." }
+    $partial = "$target.partial"
+    if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Recurse -Force }
+    try {
+        New-Item -ItemType Directory -Path $partial | Out-Null
+        foreach ($item in Get-ChildItem -LiteralPath $source -Force) {
+            if (@($AvdCloneLeftOut | Where-Object { $item.Name -like $_ }).Count -gt 0) { continue }
+            Write-Host "Copying $($item.Name) of $($Avd.CloneOf)."
+            Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $partial $item.Name) -Recurse -Force
+        }
+        $ini = @(Get-Content -LiteralPath (Join-Path $AvdHome "$($Avd.CloneOf).ini") | ForEach-Object {
+                if ($_ -like 'path=*') { "path=$target" } elseif ($_ -like 'path.rel=*') { "path.rel=avd\$($Avd.Name).avd" } else { $_ }
+            })
+        [IO.Directory]::Move($partial, $target)
+    } finally {
+        if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Recurse -Force }
+    }
+    [IO.File]::WriteAllText((Join-Path $AvdHome "$($Avd.Name).ini"), ($ini -join "`n") + "`n")
+}
 
 # Checks the registry's 'connectedTests' ($Value, as ConvertFrom-Json reads it): for each role that it names, the only
 # device test classes that scripts\connected-test.ps1 runs on an AVD of that role, by their full names. A role that it does

@@ -1,7 +1,8 @@
-# Kestrel on Google's AndroidWorld (plan 9B), on the benchmark AVD kestrel-aw only (scripts\lib\test-avds.json), whose
-# serial the registry gives. A long device script: every command runs as a watched run (scripts\lib\Watchdog.ps1), which
-# watches kestrel-aw for the commands that use it; install, test and results use no device. A device command holds
-# kestrel-aw's lock (emulator-kestrel-aw.lock in -LockFolder, the main worktree's .superpowers\sdd) for the whole command,
+# Kestrel on Google's AndroidWorld (plan 9B), on the benchmark AVDs only (scripts\lib\test-avds.json): kestrel-aw, or with
+# -Avd <name> one of its clones, kestrel-aw2 and kestrel-aw3, whose serial the registry gives. Wherever this text names
+# kestrel-aw, it means the AVD of -Avd. A long device script: every command runs as a watched run (scripts\lib\Watchdog.ps1),
+# which watches that AVD for the commands that use it; install, test and results use no device. A device command holds
+# its lock (emulator-<AVD>.lock in -LockFolder, the main worktree's .superpowers\sdd) for the whole command,
 # or with -LockHeld checks that its caller holds it; starts kestrel-aw when it does not run; checks its name, its setup
 # and its health (Assert-TestDevice -Needs benchmark, Assert-EmulatorHealthy); and checks before and after the command
 # that it holds no Google account and that Kestrel's profile there stays as it was (Start-DeviceDataGuard). Every command
@@ -36,6 +37,11 @@
 #              eval-results\androidworld-run-<stamp>, on the running kestrel-aw without a cold boot unless it degraded,
 #              and prints for each task its pass, steps, credits, end, audit and transcript, and writes them into the
 #              run's results.json.
+#              With -Parallel (also for targeted), the tasks run side by side on every benchmark AVD whose lock is free:
+#              the script takes those locks, splits the tasks round robin across the AVDs and starts on each AVD a run of
+#              its share (-Avd <AVD> -LockHeld -Into <the run's folder>) as a watched run of its own, with its own build
+#              check, session, capture and egress check, and its trials named trial-<n>-<AVD>; when all have ended it
+#              merges their trials into the run's one results.json and gives the locks back (Invoke-BenchmarkParallelRun).
 #   targeted   the fast loop's targeted set: -Cause <id> [-Sample <n>, 10 by default] [-Trials <folders>] [-Repeat <n>]
 #              runs, as run does without -Trial, the tasks whose cause in causes.jsonl is <id> in the newest three full
 #              trials of the configuration (or in -Trials), and the first n tasks of the stored regression sample
@@ -53,6 +59,7 @@
 # Example: scripts\androidworld.ps1 -Command run -Tasks TasksDueNextWeek
 # Example: scripts\androidworld.ps1 -Command targeted -Cause 'Unavailable check'
 # Example: scripts\androidworld.ps1 -Command targeted -Stale -First 10
+# Example: scripts\androidworld.ps1 -Command run -Tasks TasksDueNextWeek,ExpenseDeleteSingle,SimpleCalendarAddOneEvent -Parallel
 # Example: scripts\androidworld.ps1 -Command replay -Trials eval-results\androidworld-run-<stamp>\trial-1 -Tasks TasksDueNextWeek -Step 9 -Request audit -Samples 5
 #Requires -Version 7.3
 param(
@@ -79,6 +86,9 @@ param(
     [Nullable[int]]$Step,
     [ValidateSet('step', 'audit')][string]$Request = 'step',
     [int]$Samples = 1,
+    [string]$Avd,
+    [switch]$Parallel,
+    [string]$Into,
     [string]$LockFolder,
     [switch]$LockHeld,
     [Nullable[int]]$WatchIntervalMinutes,
@@ -94,7 +104,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\AndroidWorld.ps1"
 # The watchdog of long device runs (scripts\lib\Watchdog.ps1) runs this script's work in a child process and watches it,
 # with kestrel-aw for the commands that use it and no device for install, test and results.
-if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial (Get-BenchmarkWatchSerial -Command $Command) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
+if (-not (Test-WatchedRun)) { exit (Invoke-WatchedRun -Script $PSCommandPath -Parameters $PSBoundParameters -Serial (Get-BenchmarkWatchSerial -Command $Command -Avd $Avd -Parallel:$Parallel) -WatchIntervalMinutes $WatchIntervalMinutes -ProofInterval:$ProofInterval) }
 if ($FrozenDate -and $Command -ne 'probe') { throw '-FrozenDate is a probe''s.' }
 $root = Get-RepositoryRoot
 switch ($Command) {
@@ -128,6 +138,11 @@ if ($Command -eq 'replay' -and (@($Trials).Count -ne 1 -or -not $Tasks -or $null
 if ($Command -eq 'targeted' -and [bool]$Cause -eq [bool]$Stale) { throw 'targeted needs either -Cause <id>, a cause of causes.jsonl, such as ''Unavailable check'', or -Stale [-First <n>].' }
 if (($Stale -or $null -ne $First) -and $Command -ne 'targeted') { throw '-Stale and -First choose the targeted set (-Command targeted).' }
 if ($null -ne $First -and -not $Stale) { throw '-First takes the first tasks of the scoreboard''s tasks to measure again (-Stale).' }
+if ($Avd -and -not (Get-BenchmarkAvd -Name $Avd)) { throw "-Avd takes a benchmark AVD: $(@(Get-BenchmarkAvds | ForEach-Object Name) -join ', '), not $Avd." }
+if ($Parallel -and (-not $fast -or $Command -eq 'replay' -or $Avd -or $LockHeld -or $Into)) {
+    throw '-Parallel runs a run of named tasks or the targeted set side by side on every free benchmark AVD; it takes no -Avd, -LockHeld or -Into.'
+}
+if ($Into -and -not ($Command -eq 'run' -and $fast -and $Avd -and $LockHeld)) { throw '-Into is a shard''s of a run with -Parallel: -Command run -Tasks <a,b> -Avd <AVD> -LockHeld -Into <the run''s folder>.' }
 $configuration = Get-BenchmarkRunConfiguration $Configuration
 if ($phase) {
     $problem = Get-AndroidWorldPhaseProblem -Root $root -Phase $phase -Record:($Record -or $RecordAppData)
@@ -135,9 +150,28 @@ if ($phase) {
 }
 if (-not $LockFolder) { $LockFolder = Get-LockFolder }
 Use-KestrelToolchain
-$took = Enter-BenchmarkLock -Folder $LockFolder -LockHeld:$LockHeld
+# The tasks of a run of named tasks and of the targeted set, which need no device.
+$names = @()
+$slug = $null
+if ($Command -eq 'run' -and $fast) {
+    $names = @($Tasks -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+} elseif ($Command -eq 'targeted') {
+    if ($Stale) {
+        $names = Get-BenchmarkStaleTasks -Root $root -Configuration $configuration -Model $Model -First $First
+        $slug = 'stale'
+    } else {
+        $names = Get-BenchmarkTargetedTasks -Root $root -Cause $Cause -Sample $Sample -Trials $Trials -Configuration $configuration
+        $slug = ($Cause.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
+    }
+}
+$runName = if ($slug) { "targeted-$slug" } else { 'run' }
+if ($Parallel) {
+    exit (Invoke-BenchmarkParallelRun -Root $root -LockFolder $LockFolder -Names $names -Repeat $Repeat -Configuration $configuration -Model $Model -Name $runName)
+}
+$avdName = (Get-BenchmarkAvd -Name $Avd).Name
+$took = Enter-BenchmarkLock -Name $avdName -Folder $LockFolder -LockHeld:$LockHeld
 try {
-    $serial = Start-KestrelEmulator -AvdName (Get-BenchmarkAvd).Name -Window $false
+    $serial = Start-KestrelEmulator -AvdName $avdName -Window $false
     Assert-TestDevice -Serial $serial -Needs benchmark
     if (-not $fast) { Assert-EmulatorHealthy -Serial $serial }
     $guard = Start-DeviceDataGuard -Serial $serial
@@ -152,9 +186,8 @@ try {
             'setup' { $code = Invoke-BenchmarkSetup -Root $root -Serial $serial -RecordAppData:$RecordAppData }
             'run' {
                 if ($fast) {
-                    $names = @($Tasks -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
                     $code = Invoke-BenchmarkRun -Root $root -Serial $serial -Names $names -Repeat $Repeat -Configuration $configuration -Model $Model `
-                        -Name 'run'
+                        -Name $runName -Into $Into
                 } else {
                     $folder = if ($Resume) {
                         (Resolve-Path -LiteralPath $Resume).Path
@@ -171,15 +204,7 @@ try {
                 $code = Invoke-BenchmarkReplay -Serial $serial -Trial $Trials[0] -Task $Tasks -Step $Step -Request $Request -Samples $Samples
             }
             'targeted' {
-                if ($Stale) {
-                    $names = Get-BenchmarkStaleTasks -Root $root -Configuration $configuration -Model $Model -First $First
-                    $slug = 'stale'
-                } else {
-                    $names = Get-BenchmarkTargetedTasks -Root $root -Cause $Cause -Sample $Sample -Trials $Trials -Configuration $configuration
-                    $slug = ($Cause.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
-                }
-                $code = Invoke-BenchmarkRun -Root $root -Serial $serial -Names $names -Repeat $Repeat -Configuration $configuration -Model $Model `
-                    -Name "targeted-$slug"
+                $code = Invoke-BenchmarkRun -Root $root -Serial $serial -Names $names -Repeat $Repeat -Configuration $configuration -Model $Model -Name $runName
             }
         }
     } catch {
@@ -191,5 +216,5 @@ try {
     if ($changes.Count -gt 0) { exit 1 }
     exit $code
 } finally {
-    if ($took) { Exit-AvdLock -AvdName (Get-BenchmarkAvd).Name -Folder $LockFolder }
+    if ($took) { Exit-AvdLock -AvdName $avdName -Folder $LockFolder }
 }

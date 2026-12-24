@@ -548,7 +548,7 @@ function Test-AvdServesNeeds([string]$Role, [string[]]$Needs) {
 }
 
 # Why the test AVD $Avd on $Serial serves none of the needs $Needs: the benchmark AVD runs only AndroidWorld; a run that
-# needs the owner's data needs his AVD; and a benchmark run needs the benchmark AVD.
+# needs the owner's data needs his AVD; and a benchmark run needs a benchmark AVD.
 function Format-TestAvdNeedRefusal([string]$Serial, $Avd, [string[]]$Needs) {
     if ($Avd.Role -ceq 'benchmark') {
         return "Refusing to use $Serial ($($Avd.Name)): $($Avd.Name) runs only AndroidWorld (docs\testing.md, the test AVDs)."
@@ -557,7 +557,7 @@ function Format-TestAvdNeedRefusal([string]$Serial, $Avd, [string[]]$Needs) {
         return ("Refusing to use $Serial ($($Avd.Name)): this run needs the owner's AVD $((Get-OwnerAvd).Name), which holds his Google " +
             "account and Kestrel's Copilot profile, and $($Avd.Name) is a clean AVD, which never holds them (docs\testing.md, the test AVDs).")
     }
-    "Refusing to use $Serial ($($Avd.Name)): this run needs the benchmark AVD $((Get-BenchmarkAvd).Name), which only AndroidWorld uses (docs\testing.md, the test AVDs)."
+    "Refusing to use $Serial ($($Avd.Name)): this run needs a benchmark AVD ($(@(Get-BenchmarkAvds | ForEach-Object Name) -join ', ')), which only AndroidWorld uses (docs\testing.md, the test AVDs)."
 }
 
 # The longest that each adb call of Assert-TestDevice may take; the test AVDs and the A71 answer within a second.

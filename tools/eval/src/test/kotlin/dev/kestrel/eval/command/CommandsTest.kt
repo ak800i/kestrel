@@ -324,7 +324,7 @@ class CommandsTest {
         assertEquals(onlyAndroidWorld, refusal("poison", "--device", "emulator-5570"))
         for (serial in listOf("emulator-5554", "emulator-5560")) {
             val line = refusal("androidworld", "open", "--device", serial, "--trial", "t")
-            assertTrue(line, line.startsWith("REFUSED: Refusing $serial (") && line.contains("this command needs the benchmark AVD kestrel-aw"))
+            assertTrue(line, line.startsWith("REFUSED: Refusing $serial (") && line.contains("this command needs a benchmark AVD (kestrel-aw, kestrel-aw2, kestrel-aw3)"))
         }
         assertTrue(fake.devices.getValue("emulator-5570").hookCalls("CUSTOMIZATION_EVAL").isEmpty())
     }

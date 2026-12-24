@@ -9,7 +9,7 @@ import java.nio.file.Path
 /** The registry of the test AVDs (scripts\lib\test-avds.json), which the scripts read too. */
 class TestAvdsTest {
     @Test
-    fun theRepositorysRegistryNamesTheOwnersAvdItsCleanTwinAndTheBenchmarkAvdWithItsGrpcPortAndLeavesOutTheDisposableOne() {
+    fun theRepositorysRegistryNamesTheOwnersAvdItsCleanTwinAndTheBenchmarkAvdsWithTheirGrpcPortsAndLeavesOutTheDisposableOne() {
         assertEquals(TestAvdFixtures.ALL, TestAvds.read(Path.of("../..")))
     }
 

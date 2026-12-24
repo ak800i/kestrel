@@ -84,13 +84,17 @@ Describe 'The registry of the test AVDs' {
         }
     }
 
-    It 'has the owner''s AVD kestrel-api37 without a fixed port, its clean twin kestrel-api37b on a fixed one, the benchmark AVD kestrel-aw, and the disposable kestrel-release-test' {
+    It 'has the owner''s AVD kestrel-api37 without a fixed port, its clean twin kestrel-api37b on a fixed one, the benchmark AVDs kestrel-aw, kestrel-aw2 and kestrel-aw3, and the disposable kestrel-release-test' {
         $avds = @(Get-TestAvds)
         @($avds | ForEach-Object { "$($_.Name) $($_.Role) $($_.Port) $($_.Disposable)" }) |
-            Should -Be @('kestrel-api37 owner  False', 'kestrel-api37b clean 5560 False', 'kestrel-aw benchmark 5570 False', 'kestrel-release-test clean 5580 True')
+            Should -Be @('kestrel-api37 owner  False', 'kestrel-api37b clean 5560 False', 'kestrel-aw benchmark 5570 False', 'kestrel-aw2 benchmark 5572 False',
+                'kestrel-aw3 benchmark 5574 False', 'kestrel-release-test clean 5580 True')
         (Get-OwnerAvd).Name | Should -BeExactly 'kestrel-api37'
         (Get-BenchmarkAvd).Name | Should -BeExactly 'kestrel-aw'
-        @(Get-SharedTestAvds | ForEach-Object Name) | Should -Be @('kestrel-api37', 'kestrel-api37b', 'kestrel-aw')
+        (Get-BenchmarkAvd -Name kestrel-aw3).Port | Should -Be 5574
+        Get-BenchmarkAvd -Name kestrel-api37b | Should -BeNullOrEmpty
+        @(Get-BenchmarkAvds | ForEach-Object Name) | Should -Be @('kestrel-aw', 'kestrel-aw2', 'kestrel-aw3')
+        @(Get-SharedTestAvds | ForEach-Object Name) | Should -Be @('kestrel-api37', 'kestrel-api37b', 'kestrel-aw', 'kestrel-aw2', 'kestrel-aw3')
         Get-SharedTestAvd -Name 'kestrel-release-test' | Should -BeNullOrEmpty
         Get-TestAvd -Name 'KESTREL-API37' | Should -BeNullOrEmpty
     }
@@ -114,6 +118,40 @@ Describe 'The registry of the test AVDs' {
         }
     }
 
+    It 'makes kestrel-aw2 and kestrel-aw3 clones of kestrel-aw, with its image, profile and hardware, and their own ports and locks' {
+        $aw = Get-TestAvd -Name kestrel-aw
+        $aw.CloneOf | Should -BeNullOrEmpty
+        foreach ($clone in @(@{ Name = 'kestrel-aw2'; Grpc = 8556 }, @{ Name = 'kestrel-aw3'; Grpc = 8558 })) {
+            $avd = Get-TestAvd -Name $clone.Name
+            $avd.CloneOf | Should -BeExactly 'kestrel-aw'
+            $avd.Image | Should -BeExactly $aw.Image
+            $avd.Profile | Should -BeExactly $aw.Profile
+            $avd.GrpcPort | Should -Be $clone.Grpc
+            $avd.Locks | Should -Be @("emulator-$($clone.Name).lock")
+            ($avd.Hardware | ConvertTo-Json -Compress) | Should -BeExactly ($aw.Hardware | ConvertTo-Json -Compress)
+        }
+    }
+
+    It 'refuses a clone of an AVD that the registry does not name, of another role, of a clone, or with its own image, profile or hardware' {
+        $owner = New-Entry 'o' owner
+        $aw = New-Entry 'b' benchmark -Port 5570 -GrpcPort 8554
+        function New-Clone([string]$Of, [string]$Role = 'benchmark', [hashtable]$Own = @{}) {
+            $clone = New-Entry 'b2' $Role -Port 5572 -GrpcPort $(if ($Role -ceq 'benchmark') { 8556 })
+            $clone | Add-Member NoteProperty cloneOf $Of
+            foreach ($key in $Own.Keys) { $clone | Add-Member NoteProperty $key $Own[$key] }
+            $clone
+        }
+        { ConvertFrom-TestAvdEntries @($owner, $aw, (New-Clone 'zoran')) } | Should -Throw 'The test AVD b2 is a clone of zoran, which is no test AVD of the registry with its own system image.'
+        { ConvertFrom-TestAvdEntries @($owner, $aw, (New-Clone 'o' clean)) } | Should -Throw 'The test AVD b2 is a clone of o, whose role owner is not its role clean.'
+        $third = New-Entry 'b3' benchmark -Port 5574 -GrpcPort 8558
+        $third | Add-Member NoteProperty cloneOf 'b2'
+        { ConvertFrom-TestAvdEntries @($owner, $aw, (New-Clone 'b'), $third) } | Should -Throw 'The test AVD b3 is a clone of b2, which is no test AVD of the registry with its own system image.'
+        foreach ($own in @(@{ image = 'x' }, @{ profile = 'pixel_9' }, @{ hardware = [pscustomobject]@{ cpus = 2 } })) {
+            { ConvertFrom-TestAvdEntries @($owner, $aw, (New-Clone 'b' -Own $own)) } | Should -Throw "The test AVD b2 is a clone of b, so it takes b's image, profile and hardware and names none of its own."
+        }
+        @(ConvertFrom-TestAvdEntries @($owner, $aw, (New-Clone 'b'))).Count | Should -Be 3
+    }
+
     It 'lets an owner''s run use only the owner''s AVD, a clean run every AVD but the benchmark AVD, and a benchmark run only the benchmark AVD' -ForEach @(
         @{ Role = 'owner'; Needs = 'owner'; Serves = $true }
         @{ Role = 'owner'; Needs = 'clean'; Serves = $true }
@@ -128,17 +166,17 @@ Describe 'The registry of the test AVDs' {
         Test-AvdServesNeed -Role $Role -Needs $Needs | Should -Be $Serves
     }
 
-    It 'refuses a gRPC port out of range, twice, on a role but benchmark, missing on a benchmark AVD, and more than one or a disposable benchmark AVD' {
+    It 'refuses a gRPC port out of range, twice, on a role but benchmark, missing on a benchmark AVD, a benchmark AVD without a fixed port, and a disposable one' {
         $owner = New-Entry 'o' owner
         foreach ($port in 1023, 65536) {
-            { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -GrpcPort $port)) } | Should -Throw "The test AVD b has the gRPC port $port, which is not a port from 1024 to 65535."
+            { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -Port 5570 -GrpcPort $port)) } | Should -Throw "The test AVD b has the gRPC port $port, which is not a port from 1024 to 65535."
         }
-        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'c' clean -GrpcPort 8554)) } | Should -Throw 'The test AVD c has a gRPC port, which only the benchmark AVD has.'
-        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark)) } | Should -Throw 'The benchmark AVD b has no gRPC port, which AndroidWorld needs.'
-        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -GrpcPort 8554), (New-Entry 'b2' benchmark -GrpcPort 8554)) } | Should -Throw '*share the gRPC port 8554.'
-        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -GrpcPort 8554), (New-Entry 'b2' benchmark -GrpcPort 8556)) } | Should -Throw "*have 2 benchmark AVDs, not more than 1."
-        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -GrpcPort 8554 -Disposable $true)) } | Should -Throw 'The benchmark AVD b holds the owner''s Copilot profile and AndroidWorld''s apps, so it cannot be disposable.'
-        @(ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -GrpcPort 8554))).Count | Should -Be 2
+        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'c' clean -GrpcPort 8554)) } | Should -Throw 'The test AVD c has a gRPC port, which only a benchmark AVD has.'
+        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -Port 5570)) } | Should -Throw 'The benchmark AVD b has no gRPC port, which AndroidWorld needs.'
+        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -GrpcPort 8554)) } | Should -Throw 'The benchmark AVD b has no fixed port, which AndroidWorld''s runner connects to.'
+        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -Port 5570 -GrpcPort 8554), (New-Entry 'b2' benchmark -Port 5572 -GrpcPort 8554)) } | Should -Throw '*share the gRPC port 8554.'
+        { ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -Port 5570 -GrpcPort 8554 -Disposable $true)) } | Should -Throw 'The benchmark AVD b holds the owner''s Copilot profile and AndroidWorld''s apps, so it cannot be disposable.'
+        @(ConvertFrom-TestAvdEntries @($owner, (New-Entry 'b' benchmark -Port 5570 -GrpcPort 8554), (New-Entry 'b2' benchmark -Port 5572 -GrpcPort 8556))).Count | Should -Be 3
     }
 
     It 'refuses an unknown hardware key in an entry, and merges the known ones over the shared block' {
@@ -214,6 +252,49 @@ Describe 'The scripts'' needs' {
         $guarded = ($commands -contains 'Assert-CleanAvd') -or ($commands -contains 'Invoke-KestrelColdBoot') -or
             (($commands -contains 'Start-DeviceDataGuard') -and ($commands -contains 'Complete-DeviceDataGuard'))
         $guarded | Should -BeTrue -Because "$Name accepts a clean AVD, so it calls Assert-CleanAvd, or Start-DeviceDataGuard and Complete-DeviceDataGuard around its run, or is exempt with a reason"
+    }
+}
+
+Describe 'The clone of a benchmark AVD' {
+    BeforeEach {
+        $avdHome = Join-Path $TestDrive "avd-$([guid]::NewGuid().ToString('N'))"
+        $source = Join-Path $avdHome 'kestrel-aw.avd'
+        # The disk, the SIM and the settings that a clone takes, and the state of the source's last run that it leaves.
+        $kept = @('AVD.conf', 'cache.img', 'cache.img.qcow2', 'config.ini', 'encryptionkey.img', 'encryptionkey.img.qcow2', 'quickbootChoice.ini',
+            'sdcard.img', 'sdcard.img.qcow2', 'userdata-qemu.img', 'userdata-qemu.img.qcow2', 'userdata.img', 'initrd',
+            'modem_simulator/iccprofile_for_sim0.xml', 'data/misc/pstore/pstore.bin')
+        $left = @('snapshots/default_boot/ram.img', 'multiinstance.lock', 'hardware-qemu.ini.lock/x', 'hardware-qemu.ini', 'emu-launch-params.txt',
+            'emulator-user.ini', 'netsim.ini', 'tmpAdbCmds/x', 'read-snapshot.txt', 'bootcompleted.ini', 'version_num.cache', 'qemu-version.txt')
+        foreach ($file in $kept + $left) {
+            $path = Join-Path $source $file
+            New-Item -ItemType Directory -Path (Split-Path $path) -Force | Out-Null
+            [IO.File]::WriteAllText($path, "content of $file")
+        }
+        [IO.File]::WriteAllText((Join-Path $avdHome 'kestrel-aw.ini'), "avd.ini.encoding=UTF-8`npath=$source`npath.rel=avd\kestrel-aw.avd`ntarget=android-33`n")
+        Mock Get-EmulatorProcess { }
+    }
+
+    It 'copies the source''s disk, SIM and settings, none of its last run''s state, and registers the clone with the emulator' {
+        Copy-TestAvd -Avd (Get-TestAvd kestrel-aw2) -AvdHome $avdHome
+
+        $clone = Join-Path $avdHome 'kestrel-aw2.avd'
+        $files = @(Get-ChildItem -LiteralPath $clone -Recurse -File | ForEach-Object { $_.FullName.Substring($clone.Length + 1).Replace('\', '/') } | Sort-Object)
+        $files | Should -Be @($kept | Sort-Object)
+        foreach ($file in $kept) { Get-Content -Raw -LiteralPath (Join-Path $clone $file) | Should -BeExactly "content of $file" }
+        Get-Content -LiteralPath (Join-Path $avdHome 'kestrel-aw2.ini') |
+            Should -Be @('avd.ini.encoding=UTF-8', "path=$clone", 'path.rel=avd\kestrel-aw2.avd', 'target=android-33')
+        @(Get-ChildItem -LiteralPath $avdHome -Name | Sort-Object) | Should -Be @('kestrel-aw.avd', 'kestrel-aw.ini', 'kestrel-aw2.avd', 'kestrel-aw2.ini')
+    }
+
+    It 'refuses an AVD that is no clone, a clone that exists, a missing source and a source that runs, and changes nothing' {
+        { Copy-TestAvd -Avd (Get-TestAvd kestrel-aw) -AvdHome $avdHome } | Should -Throw 'kestrel-aw is no clone of another test AVD (cloneOf in *test-avds.json).'
+        New-Item -ItemType Directory -Path (Join-Path $avdHome 'kestrel-aw3.avd') | Out-Null
+        { Copy-TestAvd -Avd (Get-TestAvd kestrel-aw3) -AvdHome $avdHome } | Should -Throw "kestrel-aw3 exists already in $avdHome; it is cloned only when it does not exist."
+        Remove-Item -LiteralPath $source -Recurse
+        { Copy-TestAvd -Avd (Get-TestAvd kestrel-aw2) -AvdHome $avdHome } | Should -Throw "kestrel-aw does not exist in $avdHome*"
+        Mock Get-EmulatorProcess { [pscustomobject]@{ ProcessId = 1 } } -ParameterFilter { $AvdName -ceq 'kestrel-aw' }
+        { Copy-TestAvd -Avd (Get-TestAvd kestrel-aw2) -AvdHome $avdHome } | Should -Throw 'kestrel-aw runs; close it with scripts\stop-emulator.ps1 first, so that its disk is whole.'
+        @(Get-ChildItem -LiteralPath $avdHome -Name | Sort-Object) | Should -Be @('kestrel-aw.ini', 'kestrel-aw3.avd')
     }
 }
 

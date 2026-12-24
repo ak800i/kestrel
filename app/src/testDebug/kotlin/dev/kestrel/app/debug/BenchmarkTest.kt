@@ -33,15 +33,16 @@ class BenchmarkTest {
     }
 
     @Test
-    fun theBenchmarkDeviceIsTheRegistrysBenchmarkAvdAndAnEmulator() {
+    fun theBenchmarkDevicesAreTheRegistrysBenchmarkAvdsAndEmulators() {
         val registry = Json.parseToJsonElement(File("../scripts/lib/test-avds.json").readText()).jsonObject
-        val benchmark = registry["avds"]!!.jsonArray.map { it.jsonObject }.single { it["role"]!!.jsonPrimitive.content == "benchmark" }
-        assertEquals(benchmark["name"]!!.jsonPrimitive.content, BenchmarkDevice.AVD)
+        val benchmarks = registry["avds"]!!.jsonArray.map { it.jsonObject }.filter { it["role"]!!.jsonPrimitive.content == "benchmark" }
+        assertEquals(benchmarks.map { it["name"]!!.jsonPrimitive.content }.toSet(), BenchmarkDevice.AVDS)
 
         assertNull(BenchmarkDevice.refusal("kestrel-aw", "ranchu"))
-        assertEquals("this device is not the benchmark AVD kestrel-aw", BenchmarkDevice.refusal("kestrel-api37", "ranchu"))
-        assertEquals("this device is not the benchmark AVD kestrel-aw", BenchmarkDevice.refusal(null, "ranchu"))
-        assertEquals("this device is no emulator", BenchmarkDevice.refusal("kestrel-aw", "qcom"))
+        assertNull(BenchmarkDevice.refusal("kestrel-aw3", "ranchu"))
+        assertEquals("this device is not a benchmark AVD (kestrel-aw, kestrel-aw2, kestrel-aw3)", BenchmarkDevice.refusal("kestrel-api37", "ranchu"))
+        assertEquals("this device is not a benchmark AVD (kestrel-aw, kestrel-aw2, kestrel-aw3)", BenchmarkDevice.refusal(null, "ranchu"))
+        assertEquals("this device is no emulator", BenchmarkDevice.refusal("kestrel-aw2", "qcom"))
     }
 
     // Plan 9B, Task 4: the benchmark clock is kestrel-aw's only, set from the PC's time and carried by the elapsed real time.

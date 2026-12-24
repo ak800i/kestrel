@@ -49,10 +49,15 @@ class DeviceGuardTest {
 
         for (avd in listOf("kestrel-api37", "kestrel-api37b")) {
             val refusal = assertThrows(Refusal::class.java) { guard.accept(FakeAdb(avd = avd), AvdRole.BENCHMARK) }
-            assertEquals("Refusing emulator-5554 ($avd): this command needs the benchmark AVD kestrel-aw, which only AndroidWorld uses (docs/testing.md, the test AVDs).", refusal.message)
+            assertEquals(
+                "Refusing emulator-5554 ($avd): this command needs a benchmark AVD (kestrel-aw, kestrel-aw2, kestrel-aw3), which only AndroidWorld uses (docs/testing.md, the test AVDs).",
+                refusal.message,
+            )
         }
         val a71 = assertThrows(Refusal::class.java) { guard.accept(FakeAdb(serial = "R58N66RVD7Z", model = "SM-A715F", avd = "", sdk = 33), AvdRole.BENCHMARK) }
-        assertEquals("Refusing R58N66RVD7Z (model 'SM-A715F', AVD ''). This command of :tools:eval runs only on the test AVD kestrel-aw.", a71.message)
+        assertEquals("Refusing R58N66RVD7Z (model 'SM-A715F', AVD ''). This command of :tools:eval runs only on the benchmark AVDs kestrel-aw, kestrel-aw2, kestrel-aw3.", a71.message)
+        val clone = FakeAdb(serial = "emulator-5574", avd = "kestrel-aw3", sdk = 33)
+        assertEquals(TestDevice("emulator-5574", DeviceKind.EMULATOR, 33, TestAvdFixtures.BENCHMARK_3), guard.accept(clone, AvdRole.BENCHMARK))
     }
 
     // Plan 9B, decision 6: egress-setup installs PCAPdroid on the owner's AVD, the A71 and the benchmark AVD.

@@ -11,7 +11,7 @@ import org.junit.Test
 class BenchmarkDeviceCheckTest {
     @Test
     fun passesTheEmulatorsRilOperatorIccidAndNoAccountAndReadsTheBootIdAndUptime() {
-        val facts = BenchmarkDeviceCheck(FakeBenchmarkDevice.adb()).check()
+        val facts = BenchmarkDeviceCheck(FakeBenchmarkDevice.adb(), FakeBenchmarkDevice.AVD).check()
 
         assertEquals("kestrel-aw", facts.avd)
         assertEquals(true, facts.emulatorIccid)
@@ -20,13 +20,21 @@ class BenchmarkDeviceCheckTest {
         assertEquals("0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", facts.bootId)
         assertEquals(1_234_560L, facts.uptimeMillis)
         assertTrue(facts.line(), facts.line().startsWith("avd=kestrel-aw ril=android_reference-ril_1.0 sim=LOADED operator=310260 iccid=emulator googleAccounts=0"))
-        assertEquals(null, BenchmarkDeviceCheck(FakeBenchmarkDevice.adb(sim = "ABSENT")).check().emulatorIccid)
+        assertEquals(null, BenchmarkDeviceCheck(FakeBenchmarkDevice.adb(sim = "ABSENT"), FakeBenchmarkDevice.AVD).check().emulatorIccid)
+    }
+
+    @Test
+    fun checksTheBenchmarkAvdThatItIsGivenSoThatACloneOfKestrelAwPasses() {
+        val clone = FakeBenchmarkDevice.adb(avd = "kestrel-aw2")
+        assertEquals("kestrel-aw2", BenchmarkDeviceCheck(clone, "kestrel-aw2").check().avd)
+        val refusal = assertThrows(Refusal::class.java) { BenchmarkDeviceCheck(clone, FakeBenchmarkDevice.AVD).check() }
+        assertTrue(refusal.message, refusal.message!!.contains("the device is not kestrel-aw (console 'kestrel-aw2'"))
     }
 
     @Test
     fun failsClosedOnEveryFactThatItCannotEstablish() {
         fun refused(adb: FakeAdb, reason: String) {
-            val refusal = assertThrows(Refusal::class.java) { BenchmarkDeviceCheck(adb).check() }
+            val refusal = assertThrows(Refusal::class.java) { BenchmarkDeviceCheck(adb, FakeBenchmarkDevice.AVD).check() }
             assertTrue(refusal.message, refusal.message!!.contains(reason))
         }
         refused(FakeBenchmarkDevice.adb().apply { props["gsm.sim.operator.numeric"] = "22001" }, "operator '22001'")

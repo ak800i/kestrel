@@ -1,4 +1,4 @@
-"""Decision 22's platform gate (plan 9B, Task 6): within 10 minutes, the runner's environment connects to kestrel-aw
+"""Decision 22's platform gate (plan 9B, Task 6): within 10 minutes, the runner's environment connects to a benchmark AVD
 without AndroidWorld's setup, :tools:eval sets both accessibility services, and a real tree round trip passes:
 `env.reset(go_home=True)` followed by `env.get_state()` gives a forest that holds the launcher's visible labels as
 `uiautomator dump` shows them, twice, the second time after a home press, with both services bound by the one rule of
@@ -77,7 +77,10 @@ def observe(env: interface.AsyncEnv, adb: forwarder.Adb) -> dict[str, Any]:
 def gate(args: argparse.Namespace) -> dict[str, Any]:
   adb = forwarder.Adb(args.adb_path, f'emulator-{args.console_port}')
   result: dict[str, Any] = {'passed': False, 'path': args.path}
-  env = interface.AsyncAndroidEnv(run_kestrel.controller(args.console_port, args.adb_path, args.grpc_port))
+  grpc_ports = run_kestrel.benchmark_grpc_ports()
+  if args.console_port not in grpc_ports:
+    raise RuntimeError(f'the console port {args.console_port} is not one of the benchmark AVDs, {sorted(grpc_ports)}')
+  env = interface.AsyncAndroidEnv(run_kestrel.controller(args.console_port, args.adb_path, grpc_ports[args.console_port]))
   try:
     # AndroidWorld's controller set the forwarder alone when it connected; :tools:eval sets both services again (decision 9).
     lines: list[str] = []
@@ -95,9 +98,8 @@ def gate(args: argparse.Namespace) -> dict[str, Any]:
 
 def main(argv: list[str]) -> int:
   parser = argparse.ArgumentParser(description="Plan 9B's platform gate.")
-  parser.add_argument('--console_port', type=int, default=run_kestrel.BENCHMARK_CONSOLE_PORT)
+  parser.add_argument('--console_port', type=int, required=True)
   parser.add_argument('--adb_path', required=True)
-  parser.add_argument('--grpc_port', type=int, default=8554)
   parser.add_argument('--path', default='native')
   parser.add_argument('--out')
   args = parser.parse_args(argv)

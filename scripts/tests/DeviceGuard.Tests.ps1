@@ -745,7 +745,7 @@ Describe 'The guard of the benchmark AVD kestrel-aw' {
 
     It 'refuses a Google account, before a step and after it' {
         Mock Get-BenchmarkAvdState { New-BenchmarkState -Accounts 1 }
-        { Assert-BenchmarkAvd -Serial emulator-5570 } | Should -Throw -ExpectedMessage ("kestrel-aw on emulator-5570 is the benchmark AVD, which never holds the owner's Google account, " +
+        { Assert-BenchmarkAvd -Serial emulator-5570 } | Should -Throw -ExpectedMessage ("kestrel-aw on emulator-5570 is a benchmark AVD, which never holds the owner's Google account, " +
             'but before the step: emulator-5570 has 1 Google accounts. No script signs anything in there and none removes it: the operator checks how it got there (docs\testing.md, the test AVDs).')
         { Assert-BenchmarkAvd -Serial emulator-5570 -Before $before -During 'the step' } | Should -Throw -ExpectedMessage '*but after the step: emulator-5570 has 1 Google accounts.*'
     }

@@ -505,3 +505,134 @@ Describe 'The scoreboard of plan 9B' {
         { Get-BenchmarkStaleTasks -Root $root -Configuration b } | Should -Throw '*every task is measured at HEAD*'
     }
 }
+
+Describe 'Runs side by side on the benchmark AVDs' {
+    BeforeEach {
+        Mock Write-Host {}
+        $folder = Join-Path $TestDrive "sdd-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        $root = Join-Path $TestDrive "repo-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path (Join-Path $root 'eval-results') -Force | Out-Null
+        # A trial folder of a run with its manifest and the lines of its tasks, as the runner writes them.
+        function New-RunTrial([string]$Run, [string]$Name, [string[]]$Passed, [string[]]$Failed = @()) {
+            $trial = Join-Path $Run $Name
+            New-Item -ItemType Directory -Path $trial -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $trial 'manifest.json'), '{"kind": "part", "kestrel": {"configuration": "b"}}')
+            $lines = @(foreach ($task in $Passed) { @{ task = $task; attempt = "$task-1"; score = 1.0; line = @{ steps = 3 } } | ConvertTo-Json -Compress }) +
+                @(foreach ($task in $Failed) { @{ task = $task; attempt = "$task-1"; score = 0.0; line = @{ steps = 9 } } | ConvertTo-Json -Compress })
+            [IO.File]::WriteAllText((Join-Path $trial 'tasks.jsonl'), ($lines -join "`n") + "`n")
+        }
+    }
+
+    It 'gives each benchmark AVD its serial and its lock, and knows it by its serial' {
+        Get-BenchmarkSerial -Name kestrel-aw2 | Should -BeExactly 'emulator-5572'
+        (Get-BenchmarkAvdOfSerial -Serial emulator-5574).Name | Should -BeExactly 'kestrel-aw3'
+        { Get-BenchmarkAvdOfSerial -Serial emulator-5560 } | Should -Throw 'emulator-5560 is the serial of no benchmark AVD (kestrel-aw, kestrel-aw2, kestrel-aw3).'
+        { Get-BenchmarkSerial -Name kestrel-api37b } | Should -Throw '*kestrel-api37b is no benchmark AVD*'
+        Get-BenchmarkWatchSerial -Command run -Avd kestrel-aw3 | Should -BeExactly 'emulator-5574'
+        Get-BenchmarkWatchSerial -Command run -Parallel | Should -BeExactly ''
+
+        Enter-BenchmarkLock -Name kestrel-aw2 -Folder $folder | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $folder 'emulator-kestrel-aw2.lock') | Should -BeTrue
+        Enter-BenchmarkLock -Name kestrel-aw3 -Folder $folder | Should -BeTrue
+    }
+
+    It 'takes the lock of every benchmark AVD that nobody holds, and leaves the held ones' {
+        [IO.File]::WriteAllText((Join-Path $folder 'emulator-kestrel-aw.lock'), 'another task')
+
+        Enter-FreeBenchmarkLocks -Folder $folder | Should -Be @('kestrel-aw2', 'kestrel-aw3')
+
+        [IO.File]::ReadAllText((Join-Path $folder 'emulator-kestrel-aw.lock')) | Should -BeExactly 'another task'
+        @(Enter-FreeBenchmarkLocks -Folder $folder).Count | Should -Be 0
+    }
+
+    It 'splits the tasks round robin in their order, into no more shards than tasks' {
+        $shards = @(Split-BenchmarkTasks -Names @('a', 'b', 'c', 'd', 'e', 'f', 'g') -Count 3)
+        $shards.Count | Should -Be 3
+        $shards[0] | Should -Be @('a', 'd', 'g')
+        $shards[1] | Should -Be @('b', 'e')
+        $shards[2] | Should -Be @('c', 'f')
+        $two = @(Split-BenchmarkTasks -Names @('a', 'b') -Count 3)
+        $two.Count | Should -Be 2
+        @($two[1]) | Should -Be @('b')
+        { Split-BenchmarkTasks -Names @() -Count 3 } | Should -Throw 'A run needs the tasks that it runs (-Tasks <a,b>).'
+        { Split-BenchmarkTasks -Names @('a') -Count 0 } | Should -Throw 'No benchmark AVD is free: another task holds the lock of each of kestrel-aw, kestrel-aw2, kestrel-aw3.'
+    }
+
+    It 'starts each shard as a watched run of its own on its AVD under the lock that the parent holds, into the run''s folder' {
+        $arguments = Get-BenchmarkShardArguments -Tasks @('a', 'd') -Avd kestrel-aw2 -LockFolder $folder -Run 'R' -Repeat 2 -Configuration b -Model 'm1'
+
+        ($arguments -join ' ') | Should -BeExactly "-Command run -Tasks a,d -Avd kestrel-aw2 -LockHeld -LockFolder $folder -Into R -Repeat 2 -Configuration b -Model m1"
+        (Get-BenchmarkShardArguments -Tasks @('a') -Avd kestrel-aw -LockFolder $folder -Run 'R' -Repeat 1 -Configuration a) -join ' ' |
+            Should -BeExactly "-Command run -Tasks a -Avd kestrel-aw -LockHeld -LockFolder $folder -Into R -Repeat 1 -Configuration a"
+    }
+
+    It 'merges the trials of every AVD into the run''s one results.json, in the layout that the scoreboard reads' {
+        $run = Join-Path $root 'eval-results\androidworld-run-20261224-160000'
+        New-RunTrial $run 'trial-1-kestrel-aw2' @('a') @('d')
+        New-RunTrial $run 'trial-1-kestrel-aw3' @('b', 'e')
+
+        Complete-BenchmarkRun -Run $run -Seconds 61
+
+        $merged = @(Get-Content -LiteralPath (Join-Path $run 'results.json') -Raw | ConvertFrom-Json)
+        @($merged | ForEach-Object { "$($_.Trial) $($_.Task) $($_.Pass)" }) |
+            Should -Be @('trial-1-kestrel-aw2 a True', 'trial-1-kestrel-aw2 d False', 'trial-1-kestrel-aw3 b True', 'trial-1-kestrel-aw3 e True')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -like '3 of 4 passed; the run took 61 s; its results are in*' }
+    }
+
+    It 'runs the shards on the free AVDs side by side, gives their locks back, merges their trials and ends with the first shard''s failure' {
+        [IO.File]::WriteAllText((Join-Path $folder 'emulator-kestrel-aw.lock'), 'another task')
+        Mock Assert-BenchmarkBuildCommitted {}
+        $script:started = [System.Collections.Generic.List[string]]::new()
+        Mock Start-BenchmarkShard {
+            Test-Path -LiteralPath (Join-Path $LockFolder "emulator-$Avd.lock") | Should -BeTrue
+            $script:started.Add("$Avd $($Tasks -join ',')")
+            New-RunTrial $Run "trial-1-$Avd" $Tasks
+            [pscustomobject]@{ Avd = $Avd; Code = $(if ($Avd -eq 'kestrel-aw3') { 21 } else { 0 }) }
+        }
+        Mock Wait-BenchmarkShards { @($Shards | ForEach-Object { $_.Code }) }
+
+        $code = Invoke-BenchmarkParallelRun -Root $root -LockFolder $folder -Names @('a', 'b', 'c', 'd', 'e', 'f') -Repeat 1 -Configuration b -Name 'run'
+
+        $code | Should -Be 21
+        @($script:started) | Should -Be @('kestrel-aw2 a,c,e', 'kestrel-aw3 b,d,f')
+        @(Get-ChildItem -LiteralPath $folder -Name) | Should -Be @('emulator-kestrel-aw.lock')
+        $run = @(Get-ChildItem -LiteralPath (Join-Path $root 'eval-results') -Directory)[0].FullName
+        $run | Should -BeLike '*\androidworld-run-*'
+        @(Get-Content -LiteralPath (Join-Path $run 'results.json') -Raw | ConvertFrom-Json).Count | Should -Be 6
+    }
+}
+Describe 'The temporary files of AndroidWorld''s runners side by side' -Skip:($PSVersionTable.PSVersion -lt [version]'7.3') {
+    BeforeEach {
+        Mock Write-Host {}
+        $root = Join-Path $TestDrive "repo-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path (Join-Path $root 'tools\androidworld'), (Join-Path $root 'eval-results') -Force | Out-Null
+    }
+
+    It 'gives each benchmark AVD''s runner a temporary folder of its own, beside the one app cache' {
+        $paths = Get-AndroidWorldPaths $root
+        $environment = Get-AndroidWorldEnvironment -Root $root -Temp (Get-BenchmarkRunTemp -Root $root -Serial emulator-5572)
+
+        $environment.TEMP | Should -BeExactly (Join-Path $paths.Temp 'kestrel-aw2')
+        $environment.TMP | Should -BeExactly $environment.TEMP
+        Test-Path -LiteralPath $environment.TEMP | Should -BeTrue
+        $environment.KESTREL_APP_CACHE | Should -BeExactly $paths.AppCache
+        (Get-AndroidWorldEnvironment -Root $root).TEMP | Should -BeExactly $paths.Temp
+    }
+
+    It 'runs a trial''s runner in its AVD''s temporary folder' {
+        Mock Test-AndroidWorldAppData { @() }
+        Mock Get-EvalToolCommand { 'tool' }
+        Mock Get-Adb { 'adb' }
+        Mock Invoke-BenchmarkEval {}
+        Mock Invoke-BenchmarkEgressCheck { 0 }
+        Mock Invoke-AndroidWorldPython { 0 }
+        Mock Invoke-SettingsCommand {}
+        Mock Invoke-BenchmarkRunner { $script:temp = $Temp; $script:port = $Arguments[2]; 0 }
+
+        Invoke-BenchmarkTrial -Root $root -Serial emulator-5574 -Folder (Join-Path $root 'eval-results\t1') -Tasks 'TasksDueNextWeek' -Warm | Should -Be 0
+
+        $script:temp | Should -BeExactly (Join-Path (Get-AndroidWorldPaths $root).Temp 'kestrel-aw3')
+        $script:port | Should -BeExactly '5574'
+    }
+}

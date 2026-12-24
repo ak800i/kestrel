@@ -16,7 +16,7 @@ Each line is a hard limit or a pointer to the one place that holds its details.
 
 ## Devices and the owner's data
 
-- Use only `kestrel-api37`, `kestrel-api37b` (the clean twin), `kestrel-aw` (AndroidWorld only) and the Galaxy A71 within its limits; never `zoran` or the Galaxy S23+ ([which devices](docs/testing.md#the-devices-and-the-owners-data)).
+- Use only `kestrel-api37`, `kestrel-api37b` (the clean twin), `kestrel-aw`, `kestrel-aw2` and `kestrel-aw3` (AndroidWorld only) and the Galaxy A71 within its limits; never `zoran` or the Galaxy S23+ ([which devices](docs/testing.md#the-devices-and-the-owners-data)).
 - On kestrel-api37 the owner's Google account, Copilot profile, store and unchosen folder stay as he left them, and only builds that [may go there](docs/testing.md#builds-for-kestrel-api37-and-the-a71) are installed; kestrel-api37b never holds an account or a profile ([the owner's data](docs/testing.md#the-owners-data-on-kestrel-api37)).
 - The owner's values (prompts, replies, screen text, heard words) stay on the console, out of every file, log and report.
 
