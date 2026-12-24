@@ -1613,3 +1613,45 @@ Both arms got stuck on OsmAndTrack and reported failure on RecipeDeleteDuplicate
 After each run, TCP connections (bound) and UDP endpoints of kestrel-aw's headless process were: `151354` 37 (19) and 4; `165613` 22 (5) and 2; `170007` 30 (12) and 2; `171138` 89 (71) and 2; `175429` 91 (74) and 2. The two arms ended on different processes after their scheduled cold boots. The emulator was closed with sync and its lock released.
 
 **Checks.** `scripts\test-scripts.ps1` passed in both shells and all 79 AndroidWorld host tests passed. The additional Gradle gate stopped at `:core:conversation:test` with two failures in `GoalRunnerTest`: `steeringThatCameTooLateIsNamedInTheFinalReply` missed the expected suffix at line 521, and `aDraftThatFailsSaysSoAndLeavesTheOffer` threw the test's third-call exception during `TaskRun.audited`, before the draft. This work changed neither the app nor core.
+
+### A82. Merge 9b-parallel and main, and compare GPT-6.1 Terra with GPT-6.3 Astra, 24 December 2026
+
+**The merges.** `85825ce3` merges `origin/9b-parallel` (the three benchmark AVDs, `-Parallel` runs and the quick gate). Two files conflicted. The asset check had two fixes of the same missing map: this branch's existence check before `sha256sum` and 9b-parallel's `sha256sum ... || true`. The merge keeps the second, which reads the map once and reads a missing file as no match. `docs\testing.md` keeps the owner's capacity rule and adds the quick gate's section.
+
+`355090a2` merges `origin/main` at `500f204b` (plan 9C and release 1.2.3). Thirty files conflicted. Each resolution keeps both sides' behaviour and both sides' tests:
+
+- **Tiles.** `SystemUiIds.tiles` is now the one rule. It covers an element with a tile's view ID or class, the element that holds one (Android 13, this plan) and the outermost clickable element of a tile group (One UI, plan 9C). `SystemUiParts.isTile(snapshot, index)` is gone, so each caller reads the set once. `quickSettingsArea` takes SystemUI's first tile group, else the tiles in the focused SystemUI window. The swipe without a target reads it, and both swipe tests stay.
+- **The screen port.** Plan 9C's `ActionGate` makes the clock policy's last check at the press. This plan's benchmark gate is renamed `BenchmarkActionGate`. Both act paths share one run, which the benchmark gate checks. `ScreenPort` keeps `waitForOpened` and `act(action, gate)`. `ScreenAction` keeps `TapCell` and `SetText`'s place, and `AgentPorts` keeps `requests` and `clockPolicy`.
+- **Alarms.** `AlarmSchedule` keeps plan 9C's registered clocks and capabilities and this plan's wait for the screen that a launch opened. `read` and `open` no longer take the app in front.
+- **The observation.** It keeps this plan's popups, scrim and secret texts and plan 9C's typing focus. The snapshot keeps the line breaks and the clipped nodes. `look_closer` reads a cut text first and counts its calls by area. `set_slider` presses the track and times its settle.
+- **Scripts.** `hook.ps1` accepts the benchmark AVDs and formats the call. `provider-delete` is refused on kestrel-api37, the A71 and the benchmark AVDs. The A71 is recognised by its serial and model, for owner and clean needs only.
+- **The evaluation tool.** Both command sets stay. `clock-alarms` takes its action through the one `ACTIONS` map, and `guarded` leaves a benchmark AVD to its own guard. The benchmark AVDs are registered test AVDs, so their sessions keep the clock unprotected.
+- **Documents.** The design spec and `docs\testing.md` keep both sides' text.
+
+**GoalRunnerTest** (`3496a117`). `FakeGoalEnvironment` numbered its hooks by `ScriptedModel.requests`, which leaves out audits and parses. The audit at every finish therefore fired the hooks again with the finish's number. The late steering message was added twice ("'Make it 7:30' and 'Make it 7:30' too late"), and the third call's failure hit the audit instead of the draft ("The test's model failed" from `TaskRun.audited`). A request beside the run's steps now fires neither hook, by `ScriptedModel.aside`. Both tests failed in this way before the change and pass after it.
+
+**A decision for the controller: local Ollama models.** `LimitsTest.afterASwitchALocalOllamaTaskUsesTheVersatileModelsBudget` fails after the merge. The merged tools and system prompt hold 16,318 fixed tokens. The floor (the fixed part, two observations and the reply) is 25,414 tokens, and a local Ollama model's ceiling is at most 25,395 (90 % of 32,768, less the reply). So every task on a local Ollama model now ends as context-too-small. Plan 9C's longer alarm descriptions added about 26 tokens. By that estimate, this branch alone passed by about 7 tokens (unverified). Most of the fixed part is this plan's checklist fields, which every tool repeats. Shrinking them changes what the model reads in every task. Raising the ceiling or lowering the floor changes section 11.2. Neither was done here.
+
+**Evaluation keys.** The first Terra run refused kestrel-aw2 and kestrel-aw3 because this worktree's `eval\local\pcapdroid-keys.json` held only kestrel-aw's key. 9b-parallel's worktree held the clones' keys. Their entries were copied from there, the copy that `scripts\new-worktree.ps1` makes at a worktree's start. The keys are stored by serial and per worktree, so a new port or worktree needs the same copy.
+
+**Comparison.** Both arms ran at `3496a117` with `-Parallel` on kestrel-aw, kestrel-aw2 and kestrel-aw3, with the same APK. **b:gpt-6.1-terra** ran as `androidworld-run-20261224-210843` (4 tasks on kestrel-aw; the clones refused, as above) and `androidworld-run-20261224-212301` (the other 8). **b:gpt-6.3-astra** ran as `androidworld-run-20261224-213721`. Every model request of each arm went to its model. Neither arm escalated. All seven egress checks passed. The cells give the result, steps and AI Credits; A81's arm b:gpt-6.3-astra at `a13bb7bf` is in its own table.
+
+| Task | b:gpt-6.1-terra | b:gpt-6.3-astra |
+| --- | ---: | ---: |
+| MarkorCreateNote | Pass / 8 / 3.96 | Pass / 7 / 18.61 |
+| OsmAndFavorite | Pass / 7 / 2.39 | Pass / 7 / 13.37 |
+| OsmAndMarker | Pass / 12 / 4.74 | Pass / 10 / 20.80 |
+| OsmAndTrack | Pass / 32 / 30.61 | Fail / 46 / 279.19 |
+| RecipeAddMultipleRecipesFromMarkor2 | Pass / 34 / 81.97 | Pass / 34 / 428.80 |
+| RecipeDeleteDuplicateRecipes | Pass / 10 / 4.61 | Pass / 10 / 34.93 |
+| RecipeDeleteDuplicateRecipes2 | Fail / 24 / 6.25 | Pass / 22 / 55.38 |
+| RecipeDeleteDuplicateRecipes3 | Fail / 32 / 14.39 | Pass / 34 / 136.03 |
+| RetroPlaylistDuration | Fail / 30 / 38.01 | Fail / 29 / 137.07 |
+| SportsTrackerLongestDistanceActivity | Fail / 10 / 3.67 | Pass / 10 / 23.11 |
+| SportsTrackerTotalDurationForCategoryThisWeek | Fail / 10 / 3.25 | Pass / 7 / 13.72 |
+| TasksHighPriorityTasksDueOnDate | Fail / 10 / 7.68 | Pass / 8 / 29.01 |
+| **Total** | **6/12 / 219 / 201.53** | **10/12 / 224 / 1,190.02** |
+
+Terra cost about a sixth of Astra's credits and passed 6 of 12; Astra passed 10 of 12, as in A81. Of Terra's six failures, RecipeDeleteDuplicateRecipes2, RetroPlaylistDuration and TasksHighPriorityTasksDueOnDate stopped at their step budgets, the last after one audit rejection. RecipeDeleteDuplicateRecipes3 and both SportsTracker tasks ended with Kestrel's claim that the task could not be done. Terra passed OsmAndTrack in 32 steps, which Astra failed here and in A81. Astra's RecipeDeleteDuplicateRecipes3 counted as a pass by AndroidWorld's check of the app's state, although Kestrel ended it as failed by the model. One observation per task and arm does not separate the model from chance. No full run ran.
+
+**Checks.** `scripts\test-scripts.ps1` passed (1,628 tests), and so did the 81 AndroidWorld host tests, `lintDebug` and `ktlintCheck`. `testDebugUnitTest` and `test` passed except for the Ollama test above. The three emulators were closed with sync, and no lock is held.
