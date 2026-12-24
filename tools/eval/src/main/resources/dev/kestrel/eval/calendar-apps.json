@@ -1,6 +1,7 @@
 {
   "apps": [
-    {"package": "com.google.android.calendar", "saveLabel": "Save"},
-    {"package": "ws.xsoh.etar", "saveLabel": "DONE"}
+    {"package": "com.google.android.calendar", "saveLabel": "Save", "reminderWords": "minutes before"},
+    {"package": "ws.xsoh.etar", "saveLabel": "DONE", "reminderWords": "minutes before"},
+    {"package": "com.samsung.android.calendar", "reminderWords": "mins before"}
   ]
 }

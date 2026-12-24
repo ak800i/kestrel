@@ -65,9 +65,10 @@ class TaskBench(kind: DeviceKind = DeviceKind.EMULATOR, config: LocalConfig = Lo
 
     /** One run of [task] with the scripted model of its dry run for [fixture]'s customizations, or live, with its checks for [fixture]. */
     fun run(task: Task, fixture: String = "none"): RunLine {
+        val hooks = if (run.device.kind == DeviceKind.A71) run.hooks.inSession("s1") else run.hooks
         val runner = Runner(
-            run.device, run.hooks, run.restores, run.clock, run.console, run.scope.config, run.scope.work, LineWriter(run.console, null),
-            RunOptions(live), {}, ConversationGuard(run.hooks, run.clock), {}, run.accessibility, ErrorEvidence(run.device, run.scope.work, run.clock), Markers(),
+            run.device, hooks, run.restores, run.clock, run.console, run.scope.config, run.scope.work, LineWriter(run.console, null),
+            RunOptions(live), {}, ConversationGuard(hooks, run.clock), {}, run.accessibility, ErrorEvidence(run.device, run.scope.work, run.clock), Markers(),
             fixture = fixture,
         )
         return runner.run(task, if (live) null else DryScripts.of(task.dryRun!!.scriptsFor(fixture)), 1, "maple heron").also { reachedRounds = runner.reachedRounds }

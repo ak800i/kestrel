@@ -551,6 +551,23 @@ class RunnerTest {
         assertTrue(run.console.lines.toString(), run.console.lines.any { it.startsWith("detail task=stand-in-hotspot run=1 asked=limit:yes,limit:none ") })
     }
 
+    // Plan 9C, Task 16: a task's check that names the part of it that did not hold puts that cause into the line.
+    @Test
+    fun aFailedChecksCauseWordIsTheLinesFailedWord() {
+        FakeConversation(run.adb)
+        val caused = object : Check {
+            override val wire: String get() = "caused"
+
+            override fun passes(scope: RunScope, answer: HookAnswer) = false
+
+            override fun failure(scope: RunScope, answer: HookAnswer) = "$wire#part"
+        }
+
+        val line = runner().run(task().copy(check = listOf(caused)), DryScripts("[]"), 1, "maple heron")
+        assertEquals("caused#part", line.failed)
+        assertEquals("caused#part", RunLine.parse(line.text())!!.failed)
+    }
+
     @Test
     fun aCheckBetweenTurnsThatDoesNotHoldFailsTheRunWithCheckAndAStepThatFailsWithSetup() {
         FakeConversation(run.adb)

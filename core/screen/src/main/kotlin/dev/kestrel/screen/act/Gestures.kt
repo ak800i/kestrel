@@ -14,6 +14,8 @@ internal object Gestures {
     private const val FLING_MILLIS = 50L
     private const val DRAG_MOVE_MILLIS = 600L
     private const val PINCH_MILLIS = 600L
+    private const val SLIDE_MILLIS = 1_000L
+    private const val SLIDE_REST_MILLIS = 400L
 
     /** How much longer than Android's touch-and-hold delay a long press lasts. */
     private const val LONG_PRESS_MARGIN_MILLIS = 400L
@@ -46,6 +48,18 @@ internal object Gestures {
         val hold = StrokeDescription(line(from, pressed), 0, longPressMillis(), true)
         val move = hold.continueStroke(line(pressed, to), 0, DRAG_MOVE_MILLIS, false)
         return arrayOf(gesture(hold), gesture(move))
+    }
+
+    /**
+     * A slide: a move from [from] to [to], then a rest that drifts by [driftPixels], less than a touch slop, before the
+     * finger lifts, so that a list follows the finger and does not fling. Android ends a continuing stroke at its last
+     * change of position, so the rest drifts to last its whole time.
+     */
+    fun slide(from: ScreenPoint, to: ScreenPoint, driftPixels: Int): Array<GestureDescription> {
+        val rested = ScreenPoint(to.x + driftPixels, to.y)
+        val move = StrokeDescription(line(from, to), 0, SLIDE_MILLIS, true)
+        val rest = move.continueStroke(line(to, rested), 0, SLIDE_REST_MILLIS, false)
+        return arrayOf(gesture(move), gesture(rest))
     }
 
     /** Two fingers that move apart ([endSpan] larger than [startSpan]) or together, side by side around [center]. */

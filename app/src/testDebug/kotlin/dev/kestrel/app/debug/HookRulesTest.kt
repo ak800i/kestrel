@@ -1,9 +1,12 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.app.customization.RoundCustomizations
+import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.app.listen.ProblemNotifications
 import dev.kestrel.app.listen.StopReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,5 +51,22 @@ class HookRulesTest {
         assertEquals(emptyMap<String, String>(), VoiceHooks.taskOptions(model = null, live = null))
         assertEquals(mapOf("model" to "test-model", "live" to "false"), VoiceHooks.taskOptions(model = "test-model", live = false))
         assertEquals(mapOf(DebugTaskWitness.MARKER to "maple heron"), VoiceHooks.taskOptions(model = null, live = null, marker = "maple heron"))
+    }
+
+    @Test
+    fun aHooksTaskGetsAModelOnlyInAnEvaluationSession() {
+        for (raw in listOf(null, "", "Not-A-Session")) {
+            assertEquals(VoiceHooks.MODEL_NEEDS_SESSION, assertThrows(HookError::class.java) { VoiceHooks.modelSession(raw) }.message)
+        }
+        assertEquals(SESSION, VoiceHooks.modelSession(SESSION))
+        assertEquals(VoiceHooks.MODEL_NEEDS_SESSION, assertThrows(HookError::class.java) { VoiceHooks.taskOptions(model = null, live = true) }.message)
+        assertEquals(
+            mapOf("live" to "true", RoundCustomizations.OPTION to SESSION),
+            VoiceHooks.taskOptions(model = null, live = true, session = SESSION),
+        )
+    }
+
+    private companion object {
+        const val SESSION = "abcdefgh12345678"
     }
 }

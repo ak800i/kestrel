@@ -3,6 +3,7 @@ package dev.kestrel.eval.command
 import dev.kestrel.eval.device.DeviceUnusable
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.EvaluationClockRun
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.Markers
 import dev.kestrel.eval.run.Stopping
@@ -51,6 +52,7 @@ class RehearseCommand(private val environment: Environment, private val command:
             session.device, evaluation.hooks, session.restores, environment.clock, session.console, session.config, session.work,
             RunValues(Markers().next(emptyList())), session.conversations, session.accessibility,
         )
+        session.configure(scope)
         val mark = session.restores.mark()
         val before = mutableMapOf<String, String>()
         val probed = mutableListOf<Setup>()
@@ -60,7 +62,9 @@ class RehearseCommand(private val environment: Environment, private val command:
         }
         var outcome = "pass" to "ok"
         try {
-            for (step in task.setup + (task.rehearsal as? Rehearsal.Steps)?.steps.orEmpty()) {
+            // On the A71 the rehearsal's clock steps run under the session's clock policy, as a run's do (plan 9C).
+            EvaluationClockRun.start(scope)
+            for (step in task.setupFor(session.device.kind) + (task.rehearsal as? Rehearsal.Steps)?.steps.orEmpty()) {
                 // A later step that reads the same value sees the earlier steps' change, so the first read counts.
                 step.probe(scope).forEach { (key, value) -> before.putIfAbsent(key, value) }
                 probed.add(step)

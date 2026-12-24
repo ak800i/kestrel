@@ -35,13 +35,15 @@ internal data class InputWindow(
         private const val TRUSTED_OVERLAY = "TRUSTED_OVERLAY"
 
         // A window's line, such as "9: name=be8cdaa Splash Screen dev.kestrel, id=18112, displayId=0, inputConfig=NOT_FOCUSABLE |
-        // NOT_TOUCHABLE, alpha=0.666504, frame=[0,0][1080,2400], ..., ownerUid=10199, ...". Android 13 writes the name in
-        // quotes (name='be8cdaa Splash Screen dev.kestrel'), which are no part of it. The lists of monitors name no frame.
+        // NOT_TOUCHABLE, alpha=0.666504, frame=[0,0][1080,2400], ..., ownerUid=10199, ...". Android 13 and One UI write the
+        // name in quotes (name='be8cdaa Splash Screen dev.kestrel'), which are no part of it. The lists of monitors name no frame.
         private val LINE = Regex("""^\s*(\d+): name='?(.*?)'?, id=\d+, displayId=(-?\d+), inputConfig=([^,]*), alpha=([\d.]+), frame=\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)].*\bownerUid=(\d+)""")
 
         // A live input channel's line among the dispatcher's connections, such as "662: channelName='9a9f4c Kestrel touch
-        // watcher', status=NORMAL, isFocusMonitor=false, responsive=true". Android 13 names the channel's window end
-        // ("channelName='9a9f4c Kestrel touch watcher (server)', windowName=..."), which is no part of the window's name.
+        // watcher', status=NORMAL, isFocusMonitor=false, responsive=true". Android 13 and One UI name the channel after its
+        // window with " (server)" and add the window's name ("687: channelName='9a9f4c Kestrel touch watcher (server)',
+        // windowName='9a9f4c Kestrel touch watcher (server)', filter=0xffff, status=NORMAL, ..."), which are no part of
+        // the window's name.
         private val CONNECTION = Regex("""^\s*\d+: channelName='([^']*?)(?: \(server\))?'""")
 
         /**

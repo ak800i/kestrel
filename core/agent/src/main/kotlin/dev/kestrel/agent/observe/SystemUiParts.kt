@@ -11,8 +11,6 @@ import dev.kestrel.screen.model.SystemUiIds
  * SystemUI, the status bar's notification icons included, is dropped. The lists are data, [SystemUiIds] from the resource `systemui-parts.json`.
  */
 class SystemUiParts(private val ids: SystemUiIds) {
-    fun isTile(element: ScreenElement): Boolean = ids.isTilePart(element)
-
     fun isNotification(element: ScreenElement): Boolean = ids.isNotification(element)
 
     /** The indices of [snapshot]'s tiles, as [SystemUiIds.tiles] finds them. */

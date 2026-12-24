@@ -16,11 +16,21 @@ data class WindowSummary(
     val layer: Int = 0,
     val active: Boolean = false,
     val focused: Boolean = false,
+    /** Structural evidence only: no labels or action targets from nodes outside the visible window. */
+    val clipped: List<ClippedNode> = emptyList(),
 ) {
     /** Counts and lengths only: a window's title can name a chat (spec 13.5). */
     override fun toString(): String =
         "WindowSummary(id=$id, kind=$kind, packageLength=${packageName?.length ?: 0}, titleLength=${title?.length ?: 0}, layer=$layer, active=$active)"
 }
+
+/**
+ * A node with a view ID that a snapshot left out because it was hidden or lay outside its window: its [viewId] and its
+ * [position], the number of the snapshot's elements read before it, which places it before, between or after them. Never
+ * its label or bounds (structural evidence only).
+ */
+@Serializable
+data class ClippedNode(val viewId: String, val position: Int)
 
 /** The standard accessibility actions that an element offers (design spec, sections 9.2 and 9.3). */
 @Serializable

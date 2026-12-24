@@ -2,6 +2,8 @@
 
 These sessions run on the Galaxy A71 and on `kestrel-api37`, with `$serial` as [Testing on a device](testing.md) sets it. [The A71 run: what you do](a71-owner-guide.md) says on one page what the owner does in the automatic A71 run.
 
+Since the owner's decision of 2026-12-23, the A71 checks only behaviour that is specific to Samsung, and no suite runs on it again. [What the A71 checks](testing.md#what-the-a71-checks) lists those checks: of the sessions below, only `a71-commands.ps1`'s steps `swipes` and `radios` and `a71-agent.ps1`'s `look-closer` with `-PhoneOnly` run on the A71 again. The rest of this page is the record of the earlier sessions. No session starts a timer or an alarm on the A71 that it cannot remove by itself, or leaves one running ([the A71's limits](testing.md#the-galaxy-a71-without-the-owner)).
+
 ## The A71 session
 
 `scripts\a71-session.ps1 -Serial $serial` runs the second session on the Galaxy A71, about 4 hours, without you except for one item of about 2 minutes right after its install: you lay your Galaxy Buds next to this computer's speaker for the step `earbuds`, and put them back into their case when the script asks on screen.

@@ -117,6 +117,27 @@ class AgentScenariosTest {
         assertTrue(report.ledger.contains("turned on \"Wi-Fi hotspot\""))
     }
 
+    // Plan 9C, Task 22: One UI opens its power saving page for BATTERY_SAVER_SETTINGS, which shows no battery level, and
+    // GPT-6 Luna, sent there for "what's my battery level?", went home and escalated. The battery page is the page that
+    // shows the level: Samsung's battery page where it resolves, else Android's, and both are named "battery".
+    @Test
+    fun theBatteryPageIsThePageThatShowsTheLevel() = runTest {
+        val samsung = "com.samsung.android.sm.ACTION_BATTERY"
+        for ((onSamsung, expected) in listOf(true to samsung, false to "android.intent.action.POWER_USAGE_SUMMARY")) {
+            val harness = Harness(
+                screen("scenario-home"),
+                listOf(call("open_settings", null, null, null, "page" to "battery", "reason" to "read the battery level"), finish("Checked.")),
+            )
+            harness.screen.resolver = { spec -> if (spec.action == samsung && !onSamsung) null else "com.android.settings" }
+            harness.screen.onOpen(screen("scenario-hotspot-off"))
+
+            val report = harness.run("what's my battery level?")
+
+            assertEquals(expected, harness.screen.sent.first().action)
+            assertTrue(report.ledger.toString(), report.ledger.any { "settings page battery" in it })
+        }
+    }
+
     @Test
     fun startWazeNavigationToHome() = runTest {
         val harness = Harness(

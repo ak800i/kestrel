@@ -34,6 +34,7 @@ import dev.kestrel.agent.memory.MemoryDraft
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.SkillDraft
+import dev.kestrel.agent.port.ActionGate
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.Answer
@@ -107,6 +108,12 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
     /** Runs before each snapshot is read: a test may change the screen here, as an app that draws its next window late. */
     var onSnapshot: () -> Unit = {}
 
+    /**
+     * Runs at the start of each action, as the app's screen first waits for the confirmation card to close: a test may
+     * change the world here, while the action waits.
+     */
+    var beforeAct: suspend (ScreenAction) -> Unit = {}
+
     /** After an action that [matches] on the current screen, the screen becomes what [next] makes of it. */
     fun on(matches: (ScreenAction, ScreenSnapshot) -> Boolean, next: (ScreenSnapshot) -> ScreenSnapshot?) {
         rules += Rule(matches, next)
@@ -138,6 +145,16 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
     }
 
     override suspend fun act(action: ScreenAction): ActionOutcome {
+        beforeAct(action)
+        return perform(action)
+    }
+
+    override suspend fun act(action: ScreenAction, gate: ActionGate): ActionOutcome {
+        beforeAct(action)
+        return gate.run { perform(action) }
+    }
+
+    private fun perform(action: ScreenAction): ActionOutcome {
         actions += action
         val result = outcome(action)
         if (!result.done) return result

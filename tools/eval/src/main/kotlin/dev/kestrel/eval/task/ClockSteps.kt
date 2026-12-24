@@ -8,6 +8,7 @@ import dev.kestrel.eval.device.Dumps
 import dev.kestrel.eval.device.UiBounds
 import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.hook.HookAnswer
+import dev.kestrel.eval.run.EvaluationClockRun
 import dev.kestrel.eval.run.ScreenBinding
 import java.time.DateTimeException
 import java.time.LocalDate
@@ -29,9 +30,6 @@ object ClockApp {
     /** The key of [RunScope.notes] that holds the clock's package. */
     const val NOTE = "clock"
 
-    /** The label of the clocks' control that deletes a running timer. */
-    const val DELETE = "Delete"
-
     /** The clock app's package, from `cmd package resolve-activity`, or null when no app sets alarms. */
     fun find(scope: RunScope): String? =
         scope.device.read("cmd package resolve-activity --brief -a android.intent.action.SET_ALARM").map { it.trim() }.lastOrNull { it.contains('/') }?.substringBefore('/')
@@ -44,21 +42,6 @@ object ClockApp {
     } catch (e: DateTimeException) {
         ZoneOffset.UTC
     }
-
-    /**
-     * Samsung Clock's control that deletes its running timer, as One UI 5.1 shows it on the A71 (counted there on
-     * 2026-11-24): "Delete", a clickable container around a clickable Button of the same label, so the first of the two
-     * clickable elements, the container, which screen-tap reaches first; then older candidates. The timer's restore taps
-     * it only on the A71 and only in Samsung Clock; kestrel-api37's Google Clock is cleared instead ([ClockClear]).
-     */
-    val SAMSUNG_TIMER = listOf(TapCandidate(label = DELETE, state = "clickable", first = true), TapCandidate(label = "Cancel"), TapCandidate(label = DELETE))
-
-    /**
-     * What Samsung Clock's timers page shows while a timer runs, which the restore needs before it taps: the running
-     * timer's Pause, one Button (beside it, Delete).
-     */
-    fun timerRunningShown(scope: RunScope): Boolean =
-        scope.hooks.screenHas(packageName = SAMSUNG, label = "Pause", className = "Button").let { it["app"] == SAMSUNG && it.int("count") == 1 }
 
     /**
      * The clock's running timers: its alarms on the elapsed clock (types 2 and 3), which both Google Clock and Samsung
@@ -173,6 +156,11 @@ internal object AlarmCleanup {
         return clocks(dump, clock).any { abs(it - wanted) < MINUTE }
     }
 
+    fun onlyOn(scope: RunScope, clock: String, date: LocalDate, time: LocalTime): Boolean {
+        val dump = ClockApp.alarms(scope) ?: return false
+        return clocks(dump, clock).singleOrNull() == date.atTime(time).atZone(ClockApp.zone(scope)).toInstant().toEpochMilli()
+    }
+
     /** Whether the wall-clock time [time] of [dump] is the next [hour]:[minute] in [zone], or the same time a day later. */
     fun at(dump: AlarmDump, zone: ZoneId, time: Long, hour: Int, minute: Int): Boolean {
         val next = Alarms.nextAt(dump.nowRtc, zone, hour, minute)
@@ -227,6 +215,7 @@ data class OnlyAlarmAt(val hour: Int, val minute: Int) : Check {
  */
 data object AlarmIntent : Setup {
     override fun apply(scope: RunScope): SetupResult {
+        if (scope.device.kind != DeviceKind.EMULATOR) return SetupResult.Untestable("its check on the A71 reads the authorized operation that only Kestrel's task makes")
         val clock = scope.notes[ClockApp.NOTE] ?: throw SetupFailed("The clock app is not known: ClockFree did not run first.")
         val day = scope.values.day ?: throw SetupFailed("The run has no {date}: Tomorrow did not run first.")
         scope.restores.change("the test alarm set", "Clock > Alarms: delete the alarm at ${scope.values.time}.") {
@@ -250,21 +239,18 @@ data object AlarmIntent : Setup {
  * data ([ClockClear]) and checks that no timer is left. The clock's own taps could not be used there: a cleared Google
  * Clock, as alarm's restore leaves it, covers its timer's Delete with a tip about its privacy policy.
  *
- * On the A71 the clock must be Samsung Clock, the only clock whose timer taps were counted there, else the task is
- * untestable. A timer of the owner's, running, paused or ringing (an alarm of the clock on the elapsed clock, or an
- * ongoing notification of the clock), makes the task untestable before any change: the clock's timers page would show
- * it beside the run's, and a tap could reach it. Else the clock's alarms are recorded now, and after the run the one new
- * alarm due within 6 minutes, the test timer, is deleted with Samsung Clock's own taps on its timers page and checked. When
- * the clock runs any other timer then, such as one that the owner started during the run, the restore taps nothing and
- * says to delete the test timer by hand.
+ * On the A71 the clock must be Samsung Clock, else the task is untestable, and **no evaluation starts a real timer there**
+ * (decision 19): Kestrel's clock policy records the run's SET_TIMER instead of sending it, and [TimerRunning] judges that
+ * record. Samsung Clock's own handling of SET_TIMER was proven by the earlier live runs that started real timers. So the
+ * restore has nothing to delete; it checks that no new timer runs in the clock, and **never deletes a timer on the A71**:
+ * a new one, the owner's or one that a defect started, is reported and left.
  */
 data object TimerCleanup : Setup {
     private const val BEFORE = "timer-before"
     private const val BY_HAND = "Clock > Timer: delete the 5-minute timer."
 
-    /** How long the restore waits for the timers page to show the control that deletes the timer. */
-    private const val PAGE_SECONDS = 10
-
+    /** What to do on the A71 when a new timer runs after the run, which the evaluation never starts there. */
+    private const val A71_BY_HAND = "Clock > Timer: leave every timer; the evaluation starts none on the A71, so tell the controller."
     override fun apply(scope: RunScope): SetupResult {
         val clock = ClockApp.find(scope) ?: return SetupResult.Untestable("no app sets timers")
         val dump = ClockApp.alarms(scope) ?: return SetupResult.Untestable("dumpsys alarm gives no clocks")
@@ -275,35 +261,31 @@ data object TimerCleanup : Setup {
             scope.restores.push("the test timer", BY_HAND) { ClockClear.run(scope) }
             return SetupResult.Ready
         }
-        if (clock != ClockApp.SAMSUNG) return SetupResult.Untestable("its clock app is not Samsung Clock, the only one whose timer taps were counted on the A71")
-        if (ClockApp.timers(dump, clock).isNotEmpty() || Dumps.ongoingNotification(scope.device.read("dumpsys notification"), clock)) {
-            return SetupResult.Untestable("the clock app has a timer of the owner's, or shows one, which the run's own would not be told from")
-        }
+        if (clock != ClockApp.SAMSUNG) return SetupResult.Untestable("its clock app is not Samsung Clock, the only one whose timer intents were proven on the A71")
         record(scope, clock, dump)
-        scope.restores.push("the test timer", BY_HAND) {
-            val new = newTimers(scope, clock)
-            if (new.isEmpty()) return@push
-            val running = ClockApp.timers(checkNotNull(ClockApp.alarms(scope)) { "dumpsys alarm gives no clocks." }, clock)
-            check(new.size == 1 && running.all { it in new }) {
-                "The clock runs ${(running + new).distinct().size} timers, so the script deleted none of them. $BY_HAND"
+        scope.restores.push("no timer started", A71_BY_HAND) {
+            EvaluationClockRun.requireRevoked(scope)
+            val new = newRealTimers(scope, clock).size
+            check(new == 0) { "New timers in the clock: $new. The evaluation starts none on the A71, and the script deletes no timer on the A71." }
+        }
+        if (scope.policyActive) {
+            EvaluationClockRun.armRestore(scope)
+            // The review of plan 9C: a timer is granted only to a policy that records it instead of sending it.
+            EvaluationClockRun.requireRecordingTimers(scope.hooks.clockPolicy("state", scope.runId), "this session")
+            val until = EvaluationClockRun.grantUntil(DeviceTime.now(scope).toInstant())
+            scope.restores.change("timer authorization", "Close the evaluation session.") {
+                scope.notes[GRANT] = scope.runId
+                val grant = scope.hooks.clockPolicy("grant-timer", scope.runId, mapOf("until" to "$until"))
+                check(grant["clockPolicy"] == "installed" && grant["active"] == scope.runId && grant["timerPolicy"] == EvaluationClockRun.TIMER_POLICY)
             }
-            val taps = listOf(ClockApp.SAMSUNG_TIMER)
-            scope.device.idempotent("am start -W -a android.intent.action.SHOW_TIMERS -p $clock")
-            try {
-                for (second in 1..PAGE_SECONDS) {
-                    scope.clock.sleep(1.seconds)
-                    ImmersiveTip.dismiss(scope)
-                    if (taps.first().any { shown(scope, clock, it) } && ClockApp.timerRunningShown(scope)) break
-                }
-                // The test timer is the clock's only one, so its page shows only its controls.
-                if (ClockApp.timerRunningShown(scope)) AppTaps(scope, clock).run(taps)
-            } finally {
-                scope.device.idempotent("input keyevent KEYCODE_HOME")
-            }
-            check(newTimers(scope, clock).isEmpty()) { "The test timer still runs in $clock. $BY_HAND" }
         }
         return SetupResult.Ready
     }
+
+    /** The key of [RunScope.notes] that says that the run's timer is granted, so that the revocation's record of its timers is read. */
+    const val GRANT = "timer-grant"
+
+    private fun started(scope: RunScope): Set<Long> = scope.notes[BEFORE].orEmpty().split(',').mapNotNull { it.toLongOrNull() }.toSet()
 
     /** The clock, and its alarms before the run, which [newTimers] leaves out. */
     private fun record(scope: RunScope, clock: String, dump: AlarmDump) {
@@ -311,10 +293,9 @@ data object TimerCleanup : Setup {
         scope.notes[BEFORE] = dump.of(clock).joinToString(",") { "${it.whenElapsed}" }
     }
 
-    private fun shown(scope: RunScope, clock: String, candidate: TapCandidate): Boolean {
-        val answer = scope.hooks.screenHas(packageName = clock, label = candidate.label, contains = candidate.contains)
-        return answer["app"] == clock && answer.int("count") >= 1
-    }
+    /** The clock's running timers that were not there before the run. */
+    fun newRealTimers(scope: RunScope, clock: String): List<AlarmEntry> =
+        ClockApp.timers(checkNotNull(ClockApp.alarms(scope)) { "dumpsys alarm gives no clocks." }, clock).filter { it.whenElapsed !in started(scope) }
 
     /** The clock's alarms due within 6 minutes that were not there before the run. */
     fun newTimers(scope: RunScope, clock: String): List<AlarmEntry> {
@@ -325,27 +306,38 @@ data object TimerCleanup : Setup {
 }
 
 /**
- * A new alarm of the clock app due 4 to 5 minutes from now, with 10 s to spare, and the clock's notification (design D8).
- * On the A71 only an ongoing notification counts, as a running timer's is. On kestrel-api37 any notification of Google
- * Clock counts, because [TimerCleanup] found none before the run, and a cleared Google Clock (9.2) posts its running
- * timer's notification as LOCAL_ONLY, without FLAG_ONGOING_EVENT.
+ * The run's five-minute timer (design D8). On kestrel-api37: a new alarm of the clock app due 4 to 5 minutes from now,
+ * with 10 s to spare, and any notification of Google Clock, because [TimerCleanup] found none before the run, and a cleared
+ * Google Clock (9.2) posts its running timer's notification as LOCAL_ONLY, without FLAG_ONGOING_EVENT. On the A71, where
+ * no evaluation starts a real timer (decision 19): Kestrel's policy recorded exactly one SET_TIMER of the run, of five
+ * minutes, without the clock's screen, and the clock runs no new timer.
  */
 data object TimerRunning : Check {
     override val wire: String get() = "timer-running"
 
+    private val LENGTH = 5.minutes
+
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val clock = scope.notes[ClockApp.NOTE] ?: return false
+        if (scope.device.kind != DeviceKind.EMULATOR) {
+            val recorded = EvaluationClockRun.recordedTimers(scope) ?: return false
+            return recorded == listOf(EvaluationClockRun.RecordedTimer(LENGTH.inWholeSeconds, skipUi = true)) && TimerCleanup.newRealTimers(scope, clock).isEmpty()
+        }
         val now = ClockApp.alarms(scope)?.nowElapsed ?: return false
-        val due = (4.minutes - 10.seconds).inWholeMilliseconds..(5.minutes + 10.seconds).inWholeMilliseconds
+        val due = (4.minutes - 10.seconds).inWholeMilliseconds..(LENGTH + 10.seconds).inWholeMilliseconds
         if (TimerCleanup.newTimers(scope, clock).none { it.whenElapsed - now in due }) return false
-        val notifications = scope.device.read("dumpsys notification")
-        return if (scope.device.kind == DeviceKind.EMULATOR) Dumps.notification(notifications, clock) else Dumps.ongoingNotification(notifications, clock)
+        return Dumps.notification(scope.device.read("dumpsys notification"), clock)
     }
 }
 
-/** A rehearsal's 5-minute timer, started through Android's timer intent without the clock's screen; [TimerCleanup]'s restore deletes it. */
+/**
+ * A rehearsal's 5-minute timer, started through Android's timer intent without the clock's screen; [TimerCleanup]'s restore
+ * clears it on kestrel-api37. On the A71 it would be a real timer, which no evaluation starts there (decision 19), so the
+ * rehearsal is untestable before any command.
+ */
 data object TimerIntent : Setup {
     override fun apply(scope: RunScope): SetupResult {
+        if (scope.device.kind != DeviceKind.EMULATOR) return SetupResult.Untestable("no evaluation starts a real timer on the A71")
         val clock = scope.notes[ClockApp.NOTE] ?: throw SetupFailed("The clock app is not known: TimerCleanup did not run first.")
         scope.restores.change("the test timer started", "Clock > Timer: delete the 5-minute timer.") {
             // A lost answer is read back by the task's check.
@@ -456,7 +448,7 @@ internal object AlarmList {
             if (attempt > 0) scope.clock.sleep(SETTLE)
             val screen = UiDump.read(scope.device)
             if (screen.complete) {
-                val page = AlarmPage(screen, clock)
+                val page = AlarmPage(screen, clock, scope.expectedAlarms.singleOrNull())
                 val tab = page.tab
                 if (tab != null) {
                     if (!page.waitingForList) {
@@ -491,14 +483,16 @@ internal object AlarmList {
  * `EXTRA_SKIP_UI`, so without Clock's screen, after [ClockFree], whose restore (`pm clear` of Google Clock) deletes them.
  * Each one rings every week on tomorrow's day (`EXTRA_DAYS`, from the run's `{date}`, which [Tomorrow] sets), so that
  * none rings during the run, whatever its time of day, and each one rings before tomorrow's meetings: a one-time alarm
- * whose time is still ahead today would ring today and say "Today" on its card (live-fix). It refuses before any command
- * on a phone ([NoOwnerAlarms]), without ClockFree's clock and without `{date}`. Each alarm is set once; a lost answer is
+ * whose time is still ahead today would ring today and say "Today" on its card (live-fix). On the emulator it refuses
+ * before any command without ClockFree's clock and without `{date}`; on the A71 (plan 9C) it sets them as test alarms of
+ * the run's reservation, and on any other phone it refuses ([NoOwnerAlarms]). Each alarm is set once; a lost answer is
  * read back with the rest from Clock's alarm list ([AlarmList]), which must hold every one of [times] as an alarm that
  * rings tomorrow.
  */
-data class TestAlarms(val times: List<LocalTime>) : Setup {
+data class TestAlarms(val times: List<LocalTime>, val fillers: Boolean = false) : Setup {
     override fun apply(scope: RunScope): SetupResult {
-        if (scope.device.kind != DeviceKind.EMULATOR) return SetupResult.Untestable(NoOwnerAlarms.WHY)
+        if (scope.device.kind != DeviceKind.EMULATOR) return phone(scope)
+        check(!fillers) { "Only the A71 reserves the fillers' times." }
         val clock = scope.notes[ClockApp.NOTE]?.takeIf { ClockFree.BEFORE in scope.notes }
             ?: throw SetupFailed("The clock app is not known: ClockFree did not run first.")
         val tomorrow = scope.values.day ?: throw SetupFailed("The run has no {date}: Tomorrow did not run first.")
@@ -520,22 +514,83 @@ data class TestAlarms(val times: List<LocalTime>) : Setup {
         if (!times.all { left.remove(it) }) throw SetupFailed("A test alarm did not reach Clock's alarm list as one that rings tomorrow.")
         return SetupResult.Ready
     }
+
+    // On the A71 (plan 9C, Task 16): each alarm is a test alarm of the run's record ([ReservedAlarmTimes]), created and read
+    // back whole by PhoneAlarms, whose restore deletes it by the record; with [fillers], also one at each of its fillers' times.
+    private fun phone(scope: RunScope): SetupResult {
+        val clock = scope.phoneClock ?: return SetupResult.Untestable(NoOwnerAlarms.WHY)
+        val store = checkNotNull(scope.recovery)
+        val tomorrow = scope.values.day ?: throw SetupFailed("The run has no {date}: Tomorrow did not run first.")
+        EvaluationClockRun.check(scope)
+        val record = store.read()
+        val fill = if (fillers) scope.notes[ReservedAlarmTimes.FILLERS].orEmpty().split(",").filter { it.isNotEmpty() }.map(LocalTime::parse) else emptyList()
+        val all = times + fill
+        if (!record.times.containsAll(all) || all.distinct().size != all.size) throw SetupFailed("The test alarms' times were not reserved.")
+        val run = PhoneAlarmRun(store, clock)
+        val until = ReservedAlarmTimes.setupUntil(scope)
+        for (time in all) {
+            val alarm = PhoneAlarm(time, record.marker, setOf(tomorrow), on = true)
+            scope.restores.change("weekly test alarm", "Recover the A71 alarm run ${scope.runId} with clock-alarms recover.") { run.create(alarm, true, until) }
+        }
+        return SetupResult.Ready
+    }
 }
 
 /**
  * Clock's alarm list ([AlarmList]) holds exactly [times], each as often as it is given, in any order (plan 9A, Task 1),
  * and each alarm at one of [tomorrow] rings tomorrow, on the run's `{date}` ([Tomorrow]), as its card says (live-fix): an
  * alarm that rings only today leaves tomorrow without it. It compares enabled alarms only; unknown disabled rows, a card
- * that does not say when it rings or an unreadable list fail the check.
+ * that does not say when it rings or an unreadable list fail the check. On the A71 it reads Samsung Clock whole through
+ * the run's PhoneAlarms (plan 9C, Task 16).
  */
 data class ClockAlarmsAt(val times: List<LocalTime>, val tomorrow: List<LocalTime> = emptyList()) : Check {
     override val wire: String get() = "clock-alarms-at"
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
+        if (scope.device.kind != DeviceKind.EMULATOR) return phone(scope) == null
         val rows = AlarmList.rows(scope) ?: return false
         if (rows.map { it.time }.sorted() != times.sorted()) return false
         if (tomorrow.isEmpty()) return true
         val day = scope.values.day ?: return false
         return rows.filter { it.time in tomorrow }.all { it.rings?.ringsTomorrow(day) == true }
+    }
+
+    override fun failure(scope: RunScope, answer: HookAnswer): String? =
+        if (scope.device.kind == DeviceKind.EMULATOR) super.failure(scope, answer) else phone(scope)?.let { "$wire#$it" }
+
+    // On the A71 (plan 9C, Task 16): a complete read whose cards without the run's marker are the owner's inventory as the
+    // record holds it, and whose marked cards are on, labelled with the marker alone, exactly at the run's reserved times,
+    // as many as [times], whose fillers stand for those that are not in [tomorrow], and ring tomorrow at each of [tomorrow].
+    // Null when it holds, else the fixed word of the first part that did not.
+    private fun phone(scope: RunScope): String? {
+        EvaluationClockRun.check(scope)
+        val clock = scope.phoneClock ?: return "unread"
+        val record = checkNotNull(scope.recovery).read()
+        val after = clock.read() ?: return "unread"
+        val zoned = clock.now()
+        val now = zoned.toLocalDateTime()
+        val (marked, other) = after.partition { record.ownsLabel(it.label) }
+        if (PhoneAlarms.compare(record.inventory, other, record.start, zoned) == null) return "owner"
+        if (record.times.size != times.size || !record.times.containsAll(tomorrow)) return "reserved"
+        if (marked.any { it.label != record.marker || !it.on }) return "marked"
+        if (marked.map { it.time }.sorted() != record.times.sorted()) return "times"
+        val day = scope.values.date?.let(LocalDate::parse) ?: return "date"
+        if (marked.filter { it.time in tomorrow }.all { PhoneAlarms.nextRing(it, now).toLocalDate() == day }) return null
+        // When each of the alarms that must ring tomorrow rings, by kind in the task's order: which one failed, no value.
+        val kinds = tomorrow.map { time -> marked.singleOrNull { it.time == time }?.let { ringKind(it, now, day) } ?: "none" }
+        scope.console.line("clock-check tomorrow=${kinds.joinToString(",")}")
+        return "ring"
+    }
+
+    private fun ringKind(alarm: PhoneAlarm, now: java.time.LocalDateTime, day: LocalDate): String {
+        val ring = PhoneAlarms.nextRing(alarm, now).toLocalDate()
+        val kind = if (alarm.days.isEmpty()) "once" else "weekly"
+        val whenRings = when {
+            ring == day -> "tomorrow"
+            ring == now.toLocalDate() -> "today"
+            ring < now.toLocalDate() -> "past"
+            else -> "later"
+        }
+        return "$kind-$whenRings"
     }
 }

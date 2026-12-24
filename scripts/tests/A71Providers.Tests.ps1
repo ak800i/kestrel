@@ -13,7 +13,7 @@ BeforeAll {
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../a71-providers.ps1'), [ref]$tokens, [ref]$errors)
     $helpers = @('Get-SessionSteps', 'Get-RetryOverride', 'Get-BoundsCentre', 'Get-LiveSkipReason', 'Test-KestrelInFront',
-        'Get-DeviceName', 'Wait-ServiceBound')
+        'Get-DeviceName', 'Wait-ServiceBound', 'Invoke-A71SignInStep', 'Get-StandIn', 'Request-OwnerItem', 'Add-Result')
     $functions = $tree.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $helpers
@@ -30,6 +30,15 @@ BeforeAll {
 }
 
 Describe 'The helpers of the owner''s session of sub-project 4' {
+    It 'never opens sign-in or asks the owner when the default Copilot credential is present' {
+        $Serial = 'R58N66RVD7Z'
+        $DryRun = $false
+        Mock Get-StandIn { @{profile='copilot'; credential='present'} }
+        Mock Request-OwnerItem { 'skip' }
+        Mock Add-Result {}
+        Invoke-A71SignInStep
+        Should -Invoke Request-OwnerItem -Exactly -Times 0
+    }
     It 'parses the script, and finds every helper' {
         $errors | Should -BeNullOrEmpty
         @($functions).Count | Should -Be $helpers.Count

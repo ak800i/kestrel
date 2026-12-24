@@ -299,7 +299,7 @@ object Tools {
         ),
         tool(
             SET_ALARM,
-            "Set an alarm; its result says when it rings.",
+            "Set an alarm; its result says when it rings. Kestrel checks Google Clock and Samsung Clock before setting it.",
             listOf(
                 "hour" to integer("0 to 23."),
                 "minute" to integer("0 to 59."),
@@ -492,7 +492,7 @@ object Tools {
         // clock's alarm list, with its "Add alarm", in front to read them.
         tool(
             LIST_ALARMS,
-            "List the clock app's alarms: each one's time, whether it is on, when it rings and its label. Kestrel reads them on the clock's " +
+            "List alarms in Google Clock or Samsung Clock: each one's time, whether it is on, when it rings and its label. Kestrel reads them on the clock's " +
                 "alarm list and then shows again the screen that was in front.",
             emptyList(),
             emptyList(),

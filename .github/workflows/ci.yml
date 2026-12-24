@@ -82,7 +82,9 @@ jobs:
     # are skipped on Linux. Each job's summary lists them by name, and the gate fails when their number grows unreviewed.
     name: scripts (${{ matrix.os }}, ${{ matrix.shell }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The Windows runners' tests took 18 to 19 minutes on 2026-12-24 (the guard tests hash the runner's large PowerShell
+    # module folders for 7.5 of them), so 20 minutes cut both Windows jobs off; 40 leaves room for their growth.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

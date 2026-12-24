@@ -40,6 +40,8 @@ interface DataPort {
      */
     fun showAlarms(): IntentSpec
 
+    fun alarmsRead(result: DataResult.Ok) = Unit
+
     suspend fun setTimer(seconds: Int, label: String?): DataResult
 
     suspend fun listNotifications(): DataResult

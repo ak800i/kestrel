@@ -131,6 +131,7 @@ internal class CustomizationSpace(
      */
     private val learningSwitch: suspend () -> Boolean,
     private val routes: LearnedRoutes? = null,
+    val clockPolicy: dev.kestrel.agent.port.EvaluationClockPolicy? = null,
     val overrides: suspend () -> RoundOverrides,
 ) {
     suspend fun automaticRoutes(): LearnedRoutes? {

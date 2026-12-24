@@ -5,6 +5,7 @@ import dev.kestrel.eval.androidworld.BenchmarkAbort
 import dev.kestrel.eval.androidworld.BenchmarkEgress
 import dev.kestrel.eval.androidworld.EgressFailed
 import dev.kestrel.eval.command.Arguments
+import dev.kestrel.eval.command.ClockAlarmsCommand
 import dev.kestrel.eval.command.Command
 import dev.kestrel.eval.command.CompareCommand
 import dev.kestrel.eval.command.EgressSetupCommand
@@ -78,6 +79,7 @@ class Cli(private val environment: Environment) {
                 is Command.Poison -> PoisonCommand(environment, command).execute(keep)
                 is Command.Learning -> LearningCommand(environment, command).execute(keep)
                 is Command.EgressSetup -> EgressSetupCommand(environment, command).execute()
+                is Command.ClockAlarms -> ClockAlarmsCommand(environment, command).execute()
                 is Command.Offers -> OffersCommand(environment, command).execute()
                 is Command.Results -> ResultsCommand(environment, command).execute()
                 is Command.ListTasks -> ListCommand(environment, command).execute(out)
@@ -211,6 +213,9 @@ class Cli(private val environment: Environment) {
             |  poison --device <serial> [--live] [--tasks a,b] [--resume <results folder>] [--credit-budget n]
             |  learning --device <serial>
             |  egress-setup --device <serial>
+            |  clock-alarms count --device <serial>
+            |  clock-alarms recover --device <serial> --run <id>
+            |  clock-alarms probe --device <serial> --run <id> --time HH:mm --label distinct|same|long25 [--skip-ui]
             |  offers --device <serial> [--since <ISO-8601 instant>]
             |  results --series <suite-none|multi-turn-none|suite-assist|multi-turn-assist|poison|injection>=<results folder>[+...]... --offers <offers folder> [--accept-builds <ledger id>[=<kept series>,...]] [--into <file>]...
             |  results --from <results.json> --into <file> [--into <file>]...

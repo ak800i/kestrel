@@ -116,14 +116,15 @@ Describe 'The settings helpers' {
             @{ Name = 'the Galaxy S23+ with -AllowDailyPhone'; Avd = ''; Model = 'SM-S916B'; Daily = $true; OtherAvd = ''; OtherModel = 'SM-A715F' }
         ) {
             Set-FakeDevice -Settings @{ x = 'old' } -Avd $Avd -Model $Model
-            Assert-TestDevice -Serial emulator-5554 -AllowDailyPhone:$Daily
-            Get-SecureSetting -Serial emulator-5554 -Name x | Should -BeExactly 'old'
+            $serial = if ($Model -eq 'SM-A715F') { 'R58N66RVD7Z' } else { 'emulator-5554' }
+            Assert-TestDevice -Serial $serial -AllowDailyPhone:$Daily
+            Get-SecureSetting -Serial $serial -Name x | Should -BeExactly 'old'
 
             # Another device took the serial after the check.
             Set-FakeDevice -Settings @{ x = 'old' } -Avd $OtherAvd -Model $OtherModel
-            $thrown = { Invoke-SettingsCommand -Serial emulator-5554 -Command 'settings delete secure x || true' } | Should -Throw -PassThru
+            $thrown = { Invoke-SettingsCommand -Serial $serial -Command 'settings delete secure x || true' } | Should -Throw -PassThru
 
-            $thrown.Exception.Message | Should -BeExactly ("Refusing to run 'settings delete secure x || true' on emulator-5554: it is no " +
+            $thrown.Exception.Message | Should -BeExactly ("Refusing to run 'settings delete secure x || true' on ${serial}: it is no " +
                 'longer the test device that Assert-TestDevice accepted.')
             $device = Get-FakeDevice
             $device.settings.x | Should -BeExactly 'old'

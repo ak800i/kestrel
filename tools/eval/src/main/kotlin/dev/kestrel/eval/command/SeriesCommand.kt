@@ -123,7 +123,7 @@ class SeriesCommand(
             environment, egress,
             prepare = { todo ->
                 val prepared = todo.map { byName.getValue(it.first) }
-                session.prepare(prepared, live, if (live) emptyList() else prepared.flatMap { it.dryRun!!.scriptsFor(fixture) })
+                session.prepare(prepared, live, if (live) emptyList() else prepared.flatMap { it.dryRun!!.scriptsFor(fixture, device) })
             },
             recordBaseline = recordBaseline,
             checkBuild = { build -> if (recordBaseline) checkBaselineBuild(build, head) },
@@ -142,7 +142,7 @@ class SeriesCommand(
             var failures = 0
             for ((task, first) in context.todo.map { byName.getValue(it.first) to it.second }) {
                 failures += context.task(task.name, first) {
-                    runner.runAll(task, if (live) null else DryScripts.of(task.dryRun!!.scriptsFor(fixture)), context.runs(task.name), first)
+                    runner.runAll(task, if (live) null else DryScripts.of(task.dryRun!!.scriptsFor(fixture, device)), context.runs(task.name), first)
                 }
             }
             context.end(evaluation, rounds = runner.reachedRounds)

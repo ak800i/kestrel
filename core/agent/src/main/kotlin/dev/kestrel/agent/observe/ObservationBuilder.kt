@@ -107,6 +107,11 @@ class ObservationBuilder(
         val mainLayer = ScreenTree.appWindows(snapshot).maxByOrNull { area(it.bounds) }?.layer
         val popups = windows.filter { it.id in dialogs && it.id != activeId && it.kind == WindowKind.APPLICATION && mainLayer != null && it.layer > mainLayer }
             .map { it.id }.toSet()
+        val keyboard = snapshot.windows.any { it.kind == WindowKind.INPUT_METHOD }
+        // The focus counts where typing goes: a text field's, or any element's while the keyboard shows. Outside touch mode
+        // Android focuses an app's first focusable view, which only keys move, and a model reads that as the one to press
+        // (plan 9C, B20).
+        val typingFocus = { element: ScreenElement -> element.focused && (element.editable || keyboard) }
 
         val visible = BooleanArray(elements.size)
         // A tile whose own view has no ID is known by a part inside it, such as Android 13's tile_label (plan 9B); a SystemUI
@@ -212,9 +217,9 @@ class ObservationBuilder(
                 val secret = (listOf(index) + held[index].orEmpty()).any { elements[it].password || elements[it].dataSensitive }
                 describe(
                     line, element, texts.with(redaction.lines[position]), texts, covers = !parents[index] && screenSized(snapshot, element), popup = window.id in popups,
-                    secret = secret,
+                    secret = secret, focused = typingFocus(element),
                 )
-                line.isProtected = element.focused || element.editable || window.id in dialogs || element.key == input.lastTargetKey ||
+                line.isProtected = typingFocus(element) || element.editable || window.id in dialogs || element.key == input.lastTargetKey ||
                     LabelWords.categoryOf(raw) != null
                 line.decoration = !line.actionable && (ScreenText.shortClass(element.className) == "Image" || (raw?.trim()?.length ?: 0) <= 1)
                 line.list = ScreenTree.ancestors(snapshot, index).firstOrNull { elements[it].scrollable }
@@ -263,12 +268,12 @@ class ObservationBuilder(
         // The launcher label comes from the app, so it is redacted like screen text (review 3 nit 3).
         val shownApp = input.appLabel?.let { redactor.redact(quoting.clean(it)) }
         val header = { numbers: Map<Line, Int> ->
-            val focus = lines.firstOrNull { it.element?.focused == true && it.element.editable } ?: lines.firstOrNull { it.element?.focused == true }
+            val focus = lines.firstOrNull { it.element?.editable == true && typingFocus(it.element) } ?: lines.firstOrNull { it.element?.let(typingFocus) == true }
             listOfNotNull(
                 "Observation ${input.step}",
                 "App: " + appText(shownApp, front?.packageName),
                 title?.let { "Screen: " + quoting.quote(it, ScreenText.LABEL_LIMIT) },
-                "Keyboard: " + if (snapshot.windows.any { it.kind == WindowKind.INPUT_METHOD }) "shown" else "hidden",
+                "Keyboard: " + if (keyboard) "shown" else "hidden",
                 focus?.let { numbers[it] }?.let { "Focus: [$it]" },
                 "Dialog".takeIf { snapshot.windows.firstOrNull { it.active }?.id in dialogs },
                 "Popup".takeIf { popups.isNotEmpty() },
@@ -310,7 +315,7 @@ class ObservationBuilder(
             rendered = render()
         }
         if (!fits()) {
-            val anchors = lines.filter { it.element?.focused == true || (input.lastTargetKey != null && it.element?.key == input.lastTargetKey) }.map { it.bounds }
+            val anchors = lines.filter { it.element?.let(typingFocus) == true || (input.lastTargetKey != null && it.element?.key == input.lastTargetKey) }.map { it.bounds }
             val order = lines.filter { !it.isProtected && it.leftOutAfter == 0 }.sortedByDescending { line ->
                 if (anchors.isEmpty()) line.order.toLong() else anchors.minOf { distance(it, line.bounds) }
             }
@@ -377,15 +382,21 @@ class ObservationBuilder(
     }
 
     /**
-     * Only content owned by a shown application window counts (spec 11.7). A window's kind decides it, not its package:
-     * an activity of SystemUI's, such as its brightness dialog, is a screen like any app's, while its status bar and shade
-     * are system windows and never count. Work before [build]'s prompt cap: an
+     * Only content owned by a shown application window counts (spec 11.7), and the Quick Settings tiles that the
+     * observation keeps of SystemUI's shade (D9; plan 9C, Task 22). A window's kind decides it, not its package: an activity
+     * of SystemUI's, such as its brightness dialog, is a screen like any app's, while its status bar and the rest of its
+     * shade are system windows and never count. Work before [build]'s prompt cap: an
      * overlay can displace an app row from the prompt without changing that row. OCR comes from pixels, not nodes:
      * its box must lie wholly in one window, with no higher window covering even part of it.
      */
     private fun appFingerprint(snapshot: ScreenSnapshot, windows: List<WindowSummary>, lines: List<Line>): String? {
         val apps = windows.filter { it.kind == WindowKind.APPLICATION }
-        if (apps.isEmpty()) return null
+        // The Quick Settings tiles that the observation keeps of SystemUI's shade (D9) are what the run sees there, so that
+        // opening them all from the shade's quick row is something new (plan 9C, Task 22).
+        val at = snapshot.elements.withIndex().associate { it.value.key to it.index }
+        val kept = parts.tiles(snapshot)
+        val tiles = lines.filter { line -> line.element?.let { at[it.key] }?.let { it in kept } == true }
+        if (apps.isEmpty() && tiles.isEmpty()) return null
         val rows = lines.groupBy { line ->
             line.element?.windowId ?: snapshot.windows.firstOrNull { it.bounds.intersect(line.bounds) != null }
                 ?.takeIf { it.bounds.contains(line.bounds) }?.id
@@ -406,6 +417,11 @@ class ObservationBuilder(
                     field(line.body)
                     field(Region.of(line.bounds, window.bounds).label)
                 }
+            }
+            if (tiles.isNotEmpty()) {
+                field(SystemUiIds.PACKAGE)
+                field(tiles.size.toString())
+                for (line in tiles) field(line.body)
             }
         }
         if (content.isEmpty()) return null
@@ -485,7 +501,16 @@ class ObservationBuilder(
      * [texts]; [unredacted] gives the short form's label as the model sees it, unredacted, beside its shown form. A [secret]
      * line, a password or data-sensitive element or a row that holds one, keeps no whole text past its cut (plan 9B, A79).
      */
-    private fun describe(line: Line, element: ScreenElement, texts: LineTexts, unredacted: LineTexts, covers: Boolean, popup: Boolean, secret: Boolean) {
+    private fun describe(
+        line: Line,
+        element: ScreenElement,
+        texts: LineTexts,
+        unredacted: LineTexts,
+        covers: Boolean,
+        popup: Boolean,
+        secret: Boolean,
+        focused: Boolean,
+    ) {
         val kind = ScreenText.shortClass(element.className)
         val words = mutableListOf(kind)
 
@@ -529,17 +554,18 @@ class ObservationBuilder(
                 }
             }
         }
-        val states = states(element, texts.state) + listOfNotNull(SCRIM.takeIf { covers && texts.labels.isEmpty() && (element.clickable || element.longClickable) }, POPUP.takeIf { popup })
+        val states = states(element, texts.state, focused) +
+            listOfNotNull(SCRIM.takeIf { covers && texts.labels.isEmpty() && (element.clickable || element.longClickable) }, POPUP.takeIf { popup })
         line.body = (words + states).joinToString(" ")
         line.shortShown?.let { line.shortBody = (listOf(kind, it) + states).joinToString(" ") }
     }
 
-    private fun states(element: ScreenElement, state: String?): List<String> = buildList {
+    private fun states(element: ScreenElement, state: String?, focused: Boolean): List<String> = buildList {
         if (element.slider) element.sliderPercent?.let { add("value $it%") }
         if (element.checkable) add(if (element.checked) "checked" else "unchecked")
         if (element.selected) add("selected")
         if (!element.enabled) add("disabled")
-        if (element.focused) add("focused")
+        if (focused) add("focused")
         if (ElementAction.COLLAPSE in element.actions) {
             add("expanded")
         } else if (ElementAction.EXPAND in element.actions) {

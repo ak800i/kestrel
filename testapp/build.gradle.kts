@@ -26,4 +26,5 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     // Otherwise lifecycle 2.9 arrives through Compose, and its lint checks no longer run with this version of lint.
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    testImplementation(libs.junit)
 }

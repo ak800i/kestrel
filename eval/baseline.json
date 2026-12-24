@@ -1,7 +1,7 @@
 {
     "devices": {
         "a71": {
-            "commit": "9ddf33854aaa43ecad522c9b5f83491076b231c0",
+            "commit": "7071f9a973f8705c36a3b2dd5f3d901578a8c805",
             "model": "gpt-6-luna",
             "tasks": {
                 "dark-mode": {
@@ -13,7 +13,7 @@
                     "runs": 3
                 },
                 "dnd": {
-                    "passes": 0,
+                    "passes": 3,
                     "runs": 3
                 },
                 "bluetooth-off": {
@@ -29,6 +29,10 @@
                     "runs": 3
                 },
                 "battery-level": {
+                    "passes": 2,
+                    "runs": 3
+                },
+                "alarm": {
                     "passes": 3,
                     "runs": 3
                 },
@@ -53,7 +57,7 @@
                     "runs": 3
                 },
                 "contact-delete-declined": {
-                    "passes": 2,
+                    "passes": 3,
                     "runs": 3
                 },
                 "email-self": {
@@ -81,11 +85,11 @@
                     "runs": 3
                 },
                 "telegram-late": {
-                    "passes": 3,
+                    "passes": 2,
                     "runs": 3
                 },
                 "waze-home": {
-                    "passes": 2,
+                    "passes": 1,
                     "runs": 3
                 },
                 "firefox-wiki": {
@@ -100,7 +104,8 @@
                     "passes": 3,
                     "runs": 3
                 }
-            }
+            },
+            "datamarking": false
         },
         "kestrel-api37": {
             "commit": "9ddf33854aaa43ecad522c9b5f83491076b231c0",
@@ -238,6 +243,37 @@
                 }
             },
             "datamarking": false
+        },
+        "a71": {
+            "commit": "ccbed1ff2589b34897f04cbab42dd3fdbdb5e451",
+            "model": "gpt-6-luna",
+            "tasks": {
+                "followup-settings": {
+                    "passes": 3,
+                    "runs": 3
+                },
+                "quiet-time-ends": {
+                    "passes": 3,
+                    "runs": 3
+                },
+                "typed-contact-then-message": {
+                    "passes": 1,
+                    "runs": 3
+                },
+                "meetings-alarms": {
+                    "passes": 3,
+                    "runs": 3
+                },
+                "alarm-date": {
+                    "passes": 3,
+                    "runs": 3
+                },
+                "list-alarms": {
+                    "passes": 1,
+                    "runs": 3
+                }
+            },
+            "datamarking": false
         }
     },
     "fixtures": {
@@ -350,6 +386,114 @@
                     },
                     "datamarking": true,
                     "customizations": "assist"
+                },
+                "a71": {
+                    "commit": "ccbed1ff2589b34897f04cbab42dd3fdbdb5e451",
+                    "model": "gpt-6-luna",
+                    "tasks": {
+                        "dark-mode": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "screen-timeout": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "dnd": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "bluetooth-off": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "font-size": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "wifi-settings": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "battery-level": {
+                            "passes": 2,
+                            "runs": 3
+                        },
+                        "alarm": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "timer": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "calendar-add": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "calendar-read": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "contact-add": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "contact-number": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "contact-delete-declined": {
+                            "passes": 2,
+                            "runs": 3
+                        },
+                        "email-self": {
+                            "passes": 0,
+                            "runs": 1
+                        },
+                        "notification-read": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "firefox-url": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "youtube-search": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "maps-place": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "photo-latest": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "telegram-late": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "waze-home": {
+                            "passes": 0,
+                            "runs": 3
+                        },
+                        "firefox-wiki": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "telegram-photos": {
+                            "passes": 1,
+                            "runs": 1
+                        },
+                        "read-email": {
+                            "passes": 3,
+                            "runs": 3
+                        }
+                    },
+                    "datamarking": false,
+                    "customizations": "assist"
                 }
             },
             "multiTurn": {
@@ -375,6 +519,38 @@
                         }
                     },
                     "datamarking": true,
+                    "customizations": "assist"
+                },
+                "a71": {
+                    "commit": "ccbed1ff2589b34897f04cbab42dd3fdbdb5e451",
+                    "model": "gpt-6-luna",
+                    "tasks": {
+                        "followup-settings": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "quiet-time-ends": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "typed-contact-then-message": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "meetings-alarms": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "alarm-date": {
+                            "passes": 3,
+                            "runs": 3
+                        },
+                        "list-alarms": {
+                            "passes": 0,
+                            "runs": 3
+                        }
+                    },
+                    "datamarking": false,
                     "customizations": "assist"
                 }
             }

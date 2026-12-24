@@ -413,7 +413,7 @@ class ResultsTest {
 
         assertEquals(
             """
-            - The live evaluation on kestrel-api37 (plan 8I): Kestrel 1.2.1 (121), commit `aaaaaaaa` for poison, and `eeeeeeee` for suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection, which the controller's decision 8i-L9 keeps because every `src/main` change between the builds only records more (plan 8I's amendment of 2026-12-11); the profile's lightweight model gpt-6-luna; 140.40 AI Credits in the reported runs, 140.40 spent by these series (0 runs of unknown cost, each counted as 1.00), without the plan's smoke and abandoned attempts.
+            - The live evaluation on kestrel-api37 (plan 8I): Kestrel 1.2.1 (121), commit `aaaaaaaa` for poison, and `eeeeeeee` for suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection, which the controller's decision 8i-L9 keeps because every `src/main` change between the builds only records more (plan 8I's amendment of 2026-12-11); the profile's lightweight model gpt-6-luna; 144.00 AI Credits in the reported runs, 144.00 spent by these series (0 runs of unknown cost, each counted as 1.00), without the plan's smoke and abandoned attempts.
             - AI Credits by model: gpt-6-luna 63.30 (the profile's lightweight model); suite-none, multi-turn-none, suite-assist, multi-turn-assist, injection ran before F1 (plan 8I's fix round) and name no model's spend.
             - The suite: pass 93.0 % (baseline 94.0 %) with none, pass 93.0 % (baseline 94.0 %) with assist against none.
             - The multi-turn tasks: pass 93.0 % (baseline 94.0 %) with none, pass 93.0 % (baseline 94.0 %) with assist against none.

@@ -17,7 +17,7 @@ BeforeAll {
         'Get-GridCells', 'ConvertFrom-Magnification', 'Get-VolumeRange', 'Select-InstalledApp', 'New-AirTotals', 'Add-AirResult',
         'Format-AirTotals', 'Request-OwnerItem', 'Complete-Restore', 'Invoke-Restore', 'Get-PassClip', 'Add-PassCount', 'Test-Command',
         'New-Verdict', 'Get-Screen', 'Get-ListRow', 'Test-ScrolledDown', 'Test-ScrolledToTop', 'Get-SettingsRowNumber', 'Get-TemporaryBrightness',
-        'ConvertTo-Brightness', 'Get-ContactClash')
+        'ConvertTo-Brightness', 'Get-ContactClash', 'Add-TestContacts', 'Register-Restore', 'Get-TaggedContacts')
     $functions = $tree.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $helpers
@@ -30,6 +30,58 @@ BeforeAll {
     function Invoke-Hook([string]$Command, [hashtable]$With = @{}) { }
     # Request-OwnerItem beeps through this; the tests stay silent.
     function Invoke-Beep { }
+    function Invoke-Checked([string]$Command, [switch]$Once) { }
+    function Assert-TestDevice([string]$Serial) { }
+}
+
+Describe 'Temporary phone contacts' {
+    It 'never clears the owner call log or ends an unrelated call' {
+        [bool]($tree.Extent.Text -match 'content delete --uri content://call_log|Stop-DeviceCall') | Should -BeFalse
+    }
+
+    BeforeEach {
+        $Serial = 'R58N66RVD7Z'
+        $DryRun = $false
+        $testFirstName = 'Kestreltest'
+        $config = [pscustomobject]@{ gmailAddress = 'secondary@example.com'; CallNumber = '5550123' }
+        $pending = [System.Collections.Generic.List[object]]::new()
+        $commands = [System.Collections.Generic.List[string]]::new()
+        $ids = [System.Collections.Generic.List[int]]::new()
+        Mock Invoke-Checked {
+            $commands.Add($Command)
+            if ($Command -eq 'dumpsys account') { '    Account {name=secondary@example.com, type=com.google}' }
+            if ($Command -like 'content insert*raw_contacts*') { $ids.Add(11 + $ids.Count * 8) }
+            if ($Command -like 'content query*raw_contacts*') { foreach ($id in $ids) { "Row: 0 _id=$id, contact_id=101" } }
+            if ($Command -match 'content delete.*raw_contacts/(\d+)') { $null = $ids.Remove([int]$Matches[1]) }
+        }
+    }
+
+    It 'inserts both tagged rows only into the configured Google account' {
+        Add-TestContacts | Should -Be 101
+        @($commands | Where-Object { $_ -like 'content insert*raw_contacts*account_type:s:com.google*account_name:s:*secondary@example.com*sync1:s:*' }) | Should -HaveCount 2
+    }
+
+    It 'restores only the exact raw ids it inserted, never an account' {
+        $null = Add-TestContacts
+        & $pending[0].Action $pending[0].Data
+        @($commands | Where-Object { $_ -like 'content delete*' }) | Should -Be @(
+            'content delete --uri content://com.android.contacts/raw_contacts/11'
+            'content delete --uri content://com.android.contacts/raw_contacts/19'
+        )
+    }
+
+    It 'inserts nothing if the secondary account is missing' {
+        Mock Invoke-Checked { 'Account {name=other@example.com, type=com.google}' } -ParameterFilter { $Command -eq 'dumpsys account' }
+        { Add-TestContacts } | Should -Throw '*secondary Google account*'
+        Should -Invoke Invoke-Checked -Times 0 -Exactly -ParameterFilter { $Command -like '*insert*' }
+    }
+
+    It 'recovers an inserted row by its tag if the insert lost its answer' {
+        Mock Invoke-Checked { $ids.Add(11); throw 'lost' } -ParameterFilter { $Command -like 'content insert*raw_contacts*' }
+        { Add-TestContacts } | Should -Throw '*test contacts*'
+        & $pending[0].Action $pending[0].Data
+        $ids | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'The helpers of the A71 session of the instant commands' {
@@ -222,13 +274,13 @@ Describe 'The helpers of the A71 session of the instant commands' {
         { ConvertTo-Brightness $none 'null' } | Should -Throw 'Android did not give the brightness.'
     }
 
-    It 'skips the test contacts when another contact''s name starts with their first name, and counts only the session''s own as fine' {
+    It 'refuses every pre-existing test name, including a previous session''s contacts' {
         $testFirstName = 'Kestreltest'
 
         Get-ContactClash @('No result found.') | Should -BeNullOrEmpty
-        Get-ContactClash @('Row: 0 account_name=kestrel-test', 'Row: 1 account_name=kestrel-test') | Should -BeNullOrEmpty
+        Get-ContactClash @('Row: 0 account_name=kestrel-test', 'Row: 1 account_name=kestrel-test') | Should -Match '^2 '
         Get-ContactClash @('Row: 0 account_name=kestrel-test', 'Row: 1 account_name=vnd.sec.contact.phone', 'Row: 2 account_name=NULL') |
-            Should -BeExactly '2 of the phone''s other contacts have a name that starts with "Kestreltest"'
+            Should -BeExactly '3 of the phone''s other contacts have a name that starts with "Kestreltest"'
     }
 
     It 'asks the owner for his item only when he is there' {

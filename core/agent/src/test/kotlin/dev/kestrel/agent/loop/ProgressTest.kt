@@ -46,6 +46,19 @@ class ProgressTest {
         assertEquals(4, progress.withoutProgress)
     }
 
+    // Plan 9C, Task 22: a swipe across the screen moves no element; on the A71 the swipe that opened every Quick Settings
+    // tile from the shade's quick row was the step's whole purpose, and the runs switched to the versatile model. Its
+    // change elsewhere with new content is progress; an element's scroll or swipe still never is.
+    @Test
+    fun aSwipeAcrossTheScreenWithNewContentIsProgress() {
+        val progress = Progress(first = DAY)
+
+        assertTrue(progress.record(Tools.SWIPE, Outcome.ChangedElsewhere, "every tile", targeted = false))
+        assertFalse(progress.record(Tools.SWIPE, Outcome.ChangedElsewhere, "every tile", targeted = false))
+        assertFalse(progress.record(Tools.SWIPE, Outcome.ChangedElsewhere, "a list's next rows", targeted = true))
+        assertFalse(progress.record(Tools.SCROLL, Outcome.ChangedElsewhere, "a list's last rows", targeted = false))
+    }
+
     // Kestrel confirmed in a fresh snapshot that the action did what it aimed at, so repeated real work is progress: a
     // switch turned back, a list scrolled back over rows that the run has seen.
     @Test

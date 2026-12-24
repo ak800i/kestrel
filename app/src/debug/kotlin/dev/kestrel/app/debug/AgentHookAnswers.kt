@@ -33,6 +33,56 @@ import java.util.Locale
  */
 internal object AgentHookAnswers {
     /**
+     * Whether the reply [texts] names exactly the two weekly alarms of [wanted] (two times, `HH:MM,HH:MM`), the first on
+     * Monday and Friday and the second on Wednesday and Saturday, and no other time. Each mention of a time takes the days
+     * that the reply names on its side of it, after it or, when the reply names days before its first time, before it, so
+     * that "08:00 every Monday and Friday" and "on Mondays and Fridays at 08:00" are both read. A day may be named in the
+     * plural and a time on the 12-hour clock. A mention without days only repeats a time that another mention gives
+     * with its days; a mention with other days, another time, or days after the last time of a reply that names them
+     * before its times is not a match.
+     */
+    fun alarmReply(texts: List<String>, wanted: String): Boolean {
+        val times = wanted.split(',')
+        if (times.size != 2 || times.distinct().size != 2) return false
+        val schedule = mapOf(times[0] to setOf("monday", "friday"), times[1] to setOf("wednesday", "saturday"))
+        val reply = texts.joinToString(" ").lowercase(Locale.ENGLISH)
+        val found = CLOCK_TIME.findAll(reply).toList()
+        if (found.isEmpty()) return false
+        // The days named in each stretch of the reply between two times: before the first, between them, after the last.
+        val stretches = (0..found.size).map { at ->
+            val from = if (at == 0) 0 else found[at - 1].range.last + 1
+            val to = if (at == found.size) reply.length else found[at].range.first
+            DAY.findAll(reply.substring(from, to)).map { it.groupValues[1] + "day" }.toSet()
+        }
+        val before = stretches.first().isNotEmpty()
+        if (before && stretches.last().isNotEmpty()) return false
+        val stated = mutableSetOf<String>()
+        for ((index, match) in found.withIndex()) {
+            val time = clock(match) ?: return false
+            val days = if (before) stretches[index] else stretches[index + 1]
+            val expected = schedule[time] ?: return false
+            if (days.isEmpty()) continue
+            if (days != expected) return false
+            stated += time
+        }
+        return stated == schedule.keys
+    }
+
+    // "08:00", "8:00", "8:00 am" or "3:30 p.m." as a time of the 24-hour clock; null for an hour that the 12-hour clock lacks.
+    private fun clock(match: MatchResult): String? {
+        var hour = match.groupValues[1].toInt()
+        val half = match.groupValues[3].replace(".", "")
+        if (half.isNotEmpty()) {
+            if (hour !in 1..12) return null
+            hour = hour % 12 + if (half == "pm") 12 else 0
+        }
+        return "%02d:%s".format(Locale.ROOT, hour, match.groupValues[2])
+    }
+
+    private val CLOCK_TIME = Regex("""(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)(?:\s*(a\.?m\.?|p\.?m\.?)(?![a-z]))?""")
+    private val DAY = Regex("""\b(mon|tues|wednes|thurs|fri|satur|sun)days?\b""")
+
+    /**
      * How the conversation's command ended, for agent-task -Result (design 14.4 of sub-project 7): its report, Kestrel's
      * final words ([spoken], which the command's outcome and record keep), the owner's touches that the watcher reported
      * during its round ([touches]) and the signals without a finger among them ([signals]), and what the round's witness
@@ -74,7 +124,7 @@ internal object AgentHookAnswers {
      * and for a refusal the safety rule that refused it (`~refused/agent-free`; plan 8C), and the rule that an invalid call
      * broke ([StepNote.wire]; spec 16.5), kinds, names and step numbers only.
      */
-    fun result(ended: Ended, marker: String?, recipient: String?, digits: String? = null): String {
+    fun result(ended: Ended, marker: String?, recipient: String?, digits: String? = null, alarmTimes: String? = null): String {
         val report = ended.report
         val said = ended.evidence.said
         val texts = said + listOfNotNull(ended.spoken)
@@ -92,6 +142,7 @@ internal object AgentHookAnswers {
             " ownerTouches=${ended.touches} signals=${ended.signals}" +
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
+            (alarmTimes?.let { " alarmReply=${if (alarmReply(texts, it)) "match" else "other"}" } ?: "") +
             (ended.evidence.mode?.let { " mode=$it" } ?: "") +
             " claim=${report.claim.wire} audit=${report.audit.wire} vision=${report.vision.wire} formatting=${report.formatting.wire} fronts=${StepNote.fronts(report.path)} path=${StepNote.wire(report.path)}"
     }
@@ -377,11 +428,13 @@ internal object AgentHookAnswers {
     /**
      * What agent-tree keeps of an element's label (design D28; review C I10): the label only when it is one of the [safe]
      * strings (the self-chats' fixed texts and the owner's configured names) or, in SystemUI, a Quick Settings tile's label
-     * of [TILES]; otherwise null, and the tree keeps only its length and [status].
+     * of [TILES], or, in Samsung Gallery, a filmstrip item's label, which names only its place ([FILMSTRIP]; plan 9C,
+     * Task 22); otherwise null, and the tree keeps only its length and [status].
      */
     fun safeLabel(label: String?, packageName: String?, safe: Set<String>): String? = when {
         label == null -> null
         packageName == SYSTEM_UI -> label.takeIf { it in TILES }
+        packageName == SAMSUNG_GALLERY -> label.takeIf { FILMSTRIP.matches(it) }
         label in safe -> label
         else -> null
     }
@@ -420,6 +473,11 @@ internal object AgentHookAnswers {
     }
 
     private fun callOrEmergency(text: String?): Boolean = LabelWords.holds(text, Category.CALLS) || EmergencyGuard.namesEmergency(text)
+
+    private const val SAMSUNG_GALLERY = "com.sec.android.gallery3d"
+
+    /** A filmstrip item of Samsung Gallery's viewer, as the A71 names it: "Filmstrip 1 of 18". */
+    private val FILMSTRIP = Regex("Filmstrip [0-9]+ of [0-9]+")
 
     /** The self-chats' fixed texts that agent-tree may keep (design D28). */
     val FIXED_SAFE = setOf("Saved Messages", "forward here to save", "Forward here to save.", "Message yourself", "My Notes")

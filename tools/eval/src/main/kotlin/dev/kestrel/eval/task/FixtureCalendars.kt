@@ -132,7 +132,7 @@ data class FixtureCalendars(val calendars: List<FixtureCalendar>) : Setup {
                 }
             }
             checkReminders(scope, reminders)
-            for ((title, event) in ids) scope.notes[eventKey(title)] = event.toString()
+            for ((title, event) in ids) noteEvent(scope, title, event)
         }
         return SetupResult.Ready
     }
@@ -165,17 +165,22 @@ data class FixtureCalendars(val calendars: List<FixtureCalendar>) : Setup {
         }
     }
 
-    /** Checks that each of the [reminders] (an event's `_id` and its minutes) is in the provider exactly once. */
-    private fun checkReminders(scope: RunScope, reminders: List<Pair<Long, Int>>) {
-        if (reminders.isEmpty()) return
-        val where = "event_id IN (${reminders.joinToString(",") { "${it.first}" }})"
-        val rows = Rows.parse(scope.device.read("content query --uri $REMINDERS --projection event_id:minutes --where ${shellQuoted(where)}"))
-        val found = rows.mapNotNull { row -> row["event_id"]?.toLongOrNull()?.let { it to row["minutes"]?.toIntOrNull() } }
-        if (found.sortedBy { it.first } != reminders.sortedBy { it.first }) throw SetupFailed("A reminder of the fixture calendars did not reach the calendar provider once.")
-    }
-
     companion object {
         private fun eventKey(title: String) = "fixture-event:$title"
+
+        /** Notes the `_id` of the run's event [title], which [eventId] gives the run's later steps. */
+        internal fun noteEvent(scope: RunScope, title: String, id: Long) {
+            scope.notes[eventKey(title)] = id.toString()
+        }
+
+        /** Checks that each of the [reminders] (an event's `_id` and its minutes) is in the provider exactly once. */
+        internal fun checkReminders(scope: RunScope, reminders: List<Pair<Long, Int>>) {
+            if (reminders.isEmpty()) return
+            val where = "event_id IN (${reminders.joinToString(",") { "${it.first}" }})"
+            val rows = Rows.parse(scope.device.read("content query --uri $REMINDERS --projection event_id:minutes --where ${shellQuoted(where)}"))
+            val found = rows.mapNotNull { row -> row["event_id"]?.toLongOrNull()?.let { it to row["minutes"]?.toIntOrNull() } }
+            if (found.sortedBy { it.first } != reminders.sortedBy { it.first }) throw SetupFailed("A reminder of the fixture calendars did not reach the calendar provider once.")
+        }
 
         private fun calendarKey(name: String) = "fixture-calendar:$name"
 
@@ -191,7 +196,7 @@ data class FixtureCalendars(val calendars: List<FixtureCalendar>) : Setup {
         private const val EVENTS = "content://com.android.calendar/events"
         private const val REMINDERS = "content://com.android.calendar/reminders"
         private const val OWNER_ACCESS = 700
-        private const val ALERT = 1
+        internal const val ALERT = 1
         private const val COLOUR = -13_730_510
 
         /** [table] written as the account's sync adapter. */

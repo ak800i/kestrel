@@ -25,7 +25,7 @@ internal interface BenchmarkRounds {
     suspend fun refused(options: Map<String, String>, context: CustomizationContext): Boolean
 
     /** The gate of each screen action of the command, by its [options], right before it is dispatched (R3-2); null lets every action through. */
-    fun actions(options: Map<String, String>, context: CustomizationContext): ActionGate?
+    fun actions(options: Map<String, String>, context: CustomizationContext): BenchmarkActionGate?
 
     /** Where the command, by its [options], records each request that its run sends to a model; null records none. */
     fun requests(options: Map<String, String>, context: CustomizationContext): RequestRecorder?
@@ -35,7 +35,7 @@ internal interface BenchmarkRounds {
  * A check right before a screen action is dispatched (plan 9B, R3-2): [allows] false drops it unperformed; an action that
  * it allowed ends with [ended], on every path, so that the gate knows which actions still run.
  */
-internal interface ActionGate {
+internal interface BenchmarkActionGate {
     suspend fun allows(action: ScreenAction): Boolean
 
     fun ended(action: ScreenAction)

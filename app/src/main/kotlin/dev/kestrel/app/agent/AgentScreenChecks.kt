@@ -80,9 +80,9 @@ internal object AgentScreenChecks {
     }
 
     /**
-     * Where a swipe goes: across the element that [key] names; with the shade open, across its tiles, where a downward
-     * stroke opens all of Quick Settings (plan 9B's fix round 2, [SystemUiIds.quickSettingsArea]); or across the app window
-     * in front, or the whole [screen].
+     * Where a swipe goes: across the element that [key] names; with the shade open, across its Quick Settings, where a
+     * downward stroke opens them all on every device ([SystemUiIds.quickSettingsArea]: plan 9B's fix round 2 and plan 9C,
+     * Task 22); or across the app window in front, or the whole [screen].
      */
     fun swipeArea(snapshot: ScreenSnapshot, key: String?, screen: IntRect): IntRect? =
         if (key != null) snapshot.element(key)?.bounds else SystemUiIds.DEFAULT.quickSettingsArea(snapshot) ?: front(snapshot)?.bounds ?: screen

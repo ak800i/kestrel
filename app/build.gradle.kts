@@ -15,8 +15,8 @@ android {
     defaultConfig {
         applicationId = "dev.kestrel"
         // Design spec, section 17: the tag of a release is v and the version name; each release raises the code.
-        versionCode = 122
-        versionName = "1.2.2"
+        versionCode = 123
+        versionName = "1.2.3"
     }
     buildFeatures {
         compose = true
@@ -137,6 +137,13 @@ androidComponents {
             repository.set(rootProject.layout.projectDirectory)
         }
         variant.sources.assets?.addGeneratedSourceDirectory(commit, BuildCommitTask::outputDirectory)
+        // The registry of the test AVDs, by which the evaluation's sessions tell a test AVD from a phone whose clock they
+        // close (plan 9C, decision 14; EvaluationClockProtection).
+        val testAvds = tasks.register<CopyAssetsTask>("${variant.name}TestAvdsAsset") {
+            files.from(rootProject.layout.projectDirectory.file("scripts/lib/test-avds.json"))
+            folder.set("testavds")
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(testAvds, CopyAssetsTask::outputDirectory)
     }
 }
 
@@ -145,4 +152,9 @@ androidComponents {
 tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     dependsOn(":testapp:installDebug")
     mustRunAfter(":core:privacy:connectedDebugAndroidTest", ":core:voice:connectedDebugAndroidTest", ":core:datatools:connectedDebugAndroidTest")
+}
+
+// EvaluationClockProtectionTest reads the registry of the test AVDs, which the debug build carries as an asset.
+tasks.withType<Test>().configureEach {
+    inputs.file("../scripts/lib/test-avds.json").withPathSensitivity(PathSensitivity.NONE).withPropertyName("testAvds")
 }

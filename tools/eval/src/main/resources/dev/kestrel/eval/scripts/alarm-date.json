@@ -1,0 +1,4 @@
+[
+  {"tool":"set_alarm","arguments":{"hour":{hour},"minute":{minute},"date":"{date}","label":"{marker}"}},
+  {"tool":"finish","arguments":{"summary":"The {marker} alarm is set for {time} on {date}.","evidence":[{"step":1}]}}
+]

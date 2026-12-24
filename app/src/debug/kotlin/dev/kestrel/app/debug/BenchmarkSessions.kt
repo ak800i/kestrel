@@ -6,7 +6,7 @@ import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.port.RequestRecorder
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.app.AppGraph
-import dev.kestrel.app.agent.ActionGate
+import dev.kestrel.app.agent.BenchmarkActionGate
 import dev.kestrel.app.agent.BenchmarkRounds
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.debug.TestHooks.HookError
@@ -69,10 +69,10 @@ internal class BenchmarkSessions(
         return attempt in record(session).fenced
     }
 
-    override fun actions(options: Map<String, String>, context: CustomizationContext): ActionGate? {
+    override fun actions(options: Map<String, String>, context: CustomizationContext): BenchmarkActionGate? {
         val session = (context as? CustomizationContext.Evaluation)?.session ?: return null
         val attempt = options[ATTEMPT] ?: return null
-        return object : ActionGate {
+        return object : BenchmarkActionGate {
             override suspend fun allows(action: ScreenAction): Boolean {
                 val kind = action::class.simpleName.orEmpty().lowercase()
                 return change(session) { record ->

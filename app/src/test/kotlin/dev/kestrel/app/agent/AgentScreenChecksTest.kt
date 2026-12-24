@@ -137,6 +137,24 @@ class AgentScreenChecksTest {
         assertEquals(IntRect(42, 525, 1037, 735), AgentScreenChecks.swipeArea(shade, null, screen))
     }
 
+    // Plan 9C, Task 22: with SystemUI's shade over the app, a swipe without an element goes across the shade's Quick
+    // Settings, from which a swipe down opens them all; on One UI a swipe from the screen's centre, over the
+    // notifications, left the A71's Quick Settings closed (the dnd runs that escalated).
+    @Test
+    fun aSwipeOverTheShadeGoesAcrossItsQuickSettings() {
+        val screen = IntRect(0, 0, 1080, 2400)
+        val panel = IntRect(0, 150, 1080, 520)
+        val shade = WindowSummary(id = 99, kind = WindowKind.SYSTEM, packageName = SystemUiIds.PACKAGE, bounds = screen, layer = 10)
+        val tiles = field.copy(
+            key = "systemui|0", windowId = 99, packageName = SystemUiIds.PACKAGE, className = "android.widget.LinearLayout",
+            viewId = "${SystemUiIds.PACKAGE}:id/quick_qs_panel", label = null, text = null, bounds = panel, editable = false,
+        )
+        val open = chat.copy(windows = chat.windows + shade, elements = chat.elements + tiles)
+
+        assertEquals(panel, AgentScreenChecks.swipeArea(open, null, screen))
+        assertEquals(field.bounds, AgentScreenChecks.swipeArea(open, field.key, screen))
+    }
+
     @Test
     fun anUncertainPressReachesTheAgentAsDoneAndUncertain() {
         // Plan 5A's ScreenSteps reads `uncertain` only on an outcome that is done (design D32 item 29 of sub-project 5).

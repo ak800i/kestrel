@@ -6,6 +6,44 @@ import org.junit.Test
 
 /** A slider's percent and the value of a percent (design D19 of sub-project 6). */
 class SliderMathTest {
+    // A View SeekBar of [width] pixels whose track leaves [inset] pixels at each end, from 0 to [max], at [value]. On
+    // Android 14 and later ([holds]) a finger that lands within the thumb's reach keeps the thumb where it is and moves it
+    // by as far as it goes; otherwise, and on older Android, the thumb jumps to where the finger lifts.
+    private class SeekBar(val width: Int, val inset: Int, val max: Int, var value: Int, val holds: Boolean) {
+        fun stroke(stroke: SliderMath.Stroke) {
+            val track = (width - 2 * inset).toFloat()
+            var offset = if (holds) value.toFloat() / max - (stroke.fromX - inset) / track else 0f
+            if (kotlin.math.abs(offset * track) > inset) offset = 0f
+            value = Math.round(((stroke.toX - inset) / track + offset).coerceIn(0f, 1f) * max)
+        }
+    }
+
+    private fun set(bar: SeekBar, target: Int): Int {
+        val strokes = SliderMath.Strokes(0, bar.width, 0f, bar.max.toFloat(), target.toFloat())
+        val before = bar.value
+        val press = strokes.first()
+        bar.stroke(press)
+        if (bar.value == target) return target
+        strokes.drag(press, before.toFloat(), bar.value.toFloat())?.let(bar::stroke)
+        return bar.value
+    }
+
+    // Release 1.2.3: on kestrel-api37 (Android 17) the fixture's SeekBar, 996 pixels wide with 42 at each end, went from 50
+    // to 28 for 30 %, and a second press beside the thumb did not move it; a drag from where the first press lifted does,
+    // on old and new Android alike, for a range of 100 and for one of 8 levels such as One UI's Font size.
+    @Test
+    fun theStrokesSetTheSliderExactlyWhetherItsThumbHoldsUnderTheFingerOrJumps() {
+        for (holds in listOf(true, false)) {
+            for ((width, inset) in listOf(996 to 42, 1036 to 26, 940 to 56)) {
+                for ((max, steps) in listOf(100 to listOf(50 to 30, 30 to 0, 0 to 100, 50 to 52), 7 to listOf(2 to 7, 7 to 0, 0 to 3, 3 to 5))) {
+                    for ((from, to) in steps) {
+                        assertEquals("holds=$holds $width/$inset $max: $from to $to", to, set(SeekBar(width, inset, max, from, holds), to))
+                    }
+                }
+            }
+        }
+    }
+
     @Test
     fun aPercentIsAWholeShareOfTheRangeAndAValueIsRoundedOnlyForWholeNumbers() {
         assertEquals(30, SliderMath.percent(0f, 100f, 30f))

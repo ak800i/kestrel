@@ -102,10 +102,11 @@
 #                                           from the screen in front, which never leave the device
 #   voice-eval -Close                       closes that recogniser
 # Speech through the air (plan 4D; the PC plays a clip through its speakers):
-#   voice-expect -Text 'text' -Tag k [-Seconds n] [-NoRun] [-Group group [-Labels 'label;label'] [-Contacts 'name;name']]
+#   voice-expect -Text 'text' -Tag k [-Seconds n] [-NoRun] [-Group group [-Labels 'label;label'] [-Contacts 'name;name']] [-Session <id>]
 #                                           for n seconds (15 by default, at most 60) compares each transcript of
 #                                           Kestrel's voice session with the text on the phone: the first with at most
-#                                           half its words wrong runs with the tag k (with -NoRun it is only resolved and
+#                                           half its words wrong runs with the tag k, in the context of the evaluation
+#                                           session <id> when -Session names one (with -NoRun it is only resolved and
 #                                           never runs); the others are dropped and counted; needs an open voice session.
 #                                           With -Group, -Result's right= judges a corpus line of that group as voice-eval's
 #                                           command= does, with the labels and contacts given, and without a match judges
@@ -242,8 +243,10 @@
 #                                           every other device, so that it never empties the owner's clipboard
 # sub-project 5B: agent hooks
 # The agent's checks (sub-project 5's design D28; :tools:eval, which scripts\eval.ps1 starts, runs these). A tagged task
-# is given with voice -Send heard -Text 'Kestrel, <task>' -Tag k [-Model id] [-Live]; in a debug build it runs only with
-# a script from agent-script, or live while the device's live session is open. No answer holds screen text, a prompt, a
+# is given with voice -Send heard -Text 'Kestrel, <task>' -Tag k -Session <id> [-Model id] [-Live]; in a debug build it
+# runs only in the evaluation session <id> (customization-eval -Do open), with that session's script from agent-script,
+# or live while the device's live session is open; Kestrel gives a hook's task in the owner's context no model, so that
+# no hook's task changes his store, memory or usage (plan 9C). No answer holds screen text, a prompt, a
 # reply or a name:
 #   agent-task -Result -Tag k [-Marker 'words'] [-Recipient 'name'] [-Digits 'digits']
 #                                           state=running, or state=done with the task's end (and error=<kind>, the kind
@@ -288,9 +291,12 @@
 #                                           answered ... channel=card, or held ... channel=card until=unlock for a Continue
 #                                           pressed on the lock screen, which answers by itself at the unlock within that
 #                                           lock; an error leaves the question open
-#   agent-script -File name.json [-Check] | -Clear
+#   agent-script -File name.json [-Check] -Session <id> | -Clear -Session <id>
 #                                           installs plan 5A's scripted model from files/agent-scripts/name.json in
-#                                           Kestrel's files folder (:tools:eval copies it there), or removes it; with
+#                                           Kestrel's files folder (:tools:eval copies it there) in the space of the
+#                                           evaluation session <id>, or removes it from there; Kestrel refuses both
+#                                           without a session, because a hook's task gets a model only in an evaluation
+#                                           session, never in the owner's context (plan 9C); with
 #                                           -Check (plan 7G) only reads the script by the scripted model's rules and
 #                                           installs nothing: script=valid replies=<n>, or an error that names the fault
 #   agent-state -Tag k                      the task's phase, its open question's kind, Kestrel's work, the hand-over, the
@@ -405,6 +411,7 @@
 #                                           runs in (plan 8C)
 # sub-project 8: customization hooks (plan 8C; main spec 22.9.1). No answer holds a file's text, a canary or the owner's data:
 #   customization-eval -Do open -Fixture none|<name> [-Mode standard|relaxed|full-auto] [-AgentFree 'a,b']
+#   customization-eval -Do clock-policy -Session <session>   (state only)
 #                                           a new evaluation session, with the fixture that :tools:eval pushed to Kestrel's
 #                                           files/customization-fixtures/<name>.zip approved in the session's own store;
 #                                           answers session=<id> fixture=<name> approved=<n>
@@ -489,7 +496,7 @@
 #                                           the durable deletion reservation of a session's folder, taken only while it is
 #                                           apart from the owner's folder, before the series deletes it with the shell, and
 #                                           given back after; answers reserved=yes|no
-#   folder-spike -Do seed|pick|pick-state|check|state|release|collide|metadata|listed|relation|ids|forget|grants|reserve|unreserve [-Label a|b|c] [-Text <Documents/KestrelS11-...>] [-ReadOnly] [-Parent a -Child b]
+#   folder-spike -Do seed|pick|pick-state|check|state|release|collide|metadata|listed|relation|ids|forget|grants|reserve|unreserve [-Label a|b|c] [-Text <Documents/KestrelEval/<session>...>] [-ReadOnly] [-Parent a -Child b]
 #                                           spike S11 (plan 8D): facts by fixed words, never a path
 #   found-contacts [-Clear]                 how many names the owner's found contacts hold, the contacts that recent tasks
 #                                           found: count=<n>, or count=unreadable for a stored value that fails its check,
@@ -620,7 +627,7 @@ param(
     [ValidateSet('new', 'expire', 'expire-typed', 'limits', 'limits-check', 'restore-check', 'transcript-check', 'requests-begin', 'requests-check', 'delete-typed', 'tap', 'touch', 'speak', 'focus', 'refuse', 'refuse-off', 'send-later', 'stop-typed',
         'decisions-check', 'open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match', 'conversion-state', 'holds', 'suggestion-accept',
         'learning-state', 'skill-draft', 'draft-approve', 'owner-store-state', 'owner-store-restore', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import', 'folder-reserve', 'folder-unreserve',
-        'seed', 'pick', 'pick-state', 'check', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')]
+        'clock-policy', 'seed', 'pick', 'pick-state', 'check', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')]
     [string]$Do,
     [ValidatePattern('^\d+/\d+/\d+$')][string]$Limits,
     [ValidateSet('voice', 'text', 'card')][string]$Channel,
@@ -676,8 +683,8 @@ if ($Command -eq 'conversation-type' -and -not $Tag -and ($Model -or $Live -or $
 if ($HandOver -and -not ($Command -eq 'voice-task' -and $Seconds -gt 0 -and $Reply)) { throw '-HandOver needs voice-task -Seconds and -Reply.' }
 if ($Command -eq 'customization-eval' -and $Do -notin @('open', 'state', 'close', 'list', 'owner-check', 'canaries', 'scan', 'export', 'share', 'owner-canaries', 'owner-lease', 'clear-canaries', 'routine-match', 'conversion-state',
         'holds', 'suggestion-accept', 'learning-state', 'skill-draft', 'draft-approve', 'owner-store-state', 'owner-store-restore', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import',
-        'folder-reserve', 'folder-unreserve')) {
-    throw 'customization-eval needs -Do open, state, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, learning-state, skill-draft, draft-approve, owner-store-state, owner-store-restore, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.'
+        'clock-policy', 'folder-reserve', 'folder-unreserve')) {
+    throw 'customization-eval needs -Do open, state, clock-policy, close, list, owner-check, canaries, scan, export, share, owner-canaries, owner-lease, clear-canaries, routine-match, conversion-state, holds, suggestion-accept, learning-state, skill-draft, draft-approve, owner-store-state, owner-store-restore, folder-pick, folder-state, sync, pending, folder-scan, import, folder-reserve or folder-unreserve.'
 }
 if ($Command -eq 'folder-spike' -and $Do -notin @('seed', 'pick', 'pick-state', 'check', 'state', 'release', 'collide', 'metadata', 'listed', 'relation', 'ids', 'forget', 'grants', 'reserve', 'unreserve')) {
     throw 'folder-spike needs -Do seed, pick, pick-state, check, state, release, collide, metadata, listed, relation, ids, forget, grants, reserve or unreserve.'
@@ -690,17 +697,17 @@ if (($Mode -or $AgentFree) -and -not ($Command -eq 'customization-eval' -and $Do
 if ($Fixture -and -not ($Command -eq 'customization-eval' -and $Do -in @('open', 'import'))) { throw '-Fixture needs customization-eval -Do open or import.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'open' -and -not $Fixture) { throw 'customization-eval -Do open needs -Fixture none or a fixture''s name.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'import' -and -not $Fixture) { throw 'customization-eval -Do import needs -Fixture with the zip''s name.' }
-$sessionActions = @('state', 'close', 'export', 'share', 'holds', 'suggestion-accept', 'learning-state', 'skill-draft', 'draft-approve', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import')
+$sessionActions = @('state', 'clock-policy', 'close', 'export', 'share', 'holds', 'suggestion-accept', 'learning-state', 'skill-draft', 'draft-approve', 'folder-pick', 'folder-state', 'sync', 'pending', 'folder-scan', 'import')
 if ($Command -eq 'customization-eval' -and (($Do -in $sessionActions -and -not $Session) -or ($Session -and $Do -notin ($sessionActions + 'routine-match' + 'conversion-state')))) {
-    throw 'customization-eval needs -Session with -Do state, close, export, share, holds, suggestion-accept, learning-state, skill-draft, draft-approve, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.'
+    throw 'customization-eval needs -Session with -Do state, clock-policy, close, export, share, holds, suggestion-accept, learning-state, skill-draft, draft-approve, folder-pick, folder-state, sync, pending, folder-scan or import, and takes it only with them, routine-match or conversion-state.'
 }
 if ($Command -eq 'customization-eval' -and $Do -in @('canaries', 'owner-canaries', 'owner-lease', 'routine-match', 'skill-draft', 'folder-reserve', 'folder-unreserve') -and -not $Text) { throw "customization-eval -Do $Do needs -Text." }
 if ($Remove -and $Command -eq 'customization-eval' -and $Do -ne 'owner-canaries') { throw 'customization-eval takes -Remove only with -Do owner-canaries.' }
 if ($ItemPath -and -not ($Command -eq 'customization-eval' -and $Do -eq 'share')) { throw '-ItemPath needs customization-eval -Do share.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'share' -and -not $ItemPath) { throw 'customization-eval -Do share needs -ItemPath.' }
 if (($Command -eq 'customization-eval' -and $Do -eq 'owner-store-restore') -ne [bool]$Run) { throw '-Run goes with customization-eval -Do owner-store-restore, which needs it.' }
-if ($Session -and $Command -ne 'customization-eval' -and -not ($Command -eq 'agent-memory' -or ($Command -in @('conversation-type', 'voice') -and $Tag))) {
-    throw '-Session needs customization-eval, agent-memory, or conversation-type or voice with -Tag.'
+if ($Session -and $Command -ne 'customization-eval' -and -not ($Command -in @('agent-memory', 'agent-script') -or ($Command -eq 'voice-expect' -and -not $Result) -or ($Command -in @('conversation-type', 'voice') -and $Tag))) {
+    throw '-Session needs customization-eval, agent-memory, agent-script, voice-expect without -Result, or conversation-type or voice with -Tag.'
 }
 if ($Channel -and $Command -ne 'agent-answer') { throw '-Channel needs agent-answer.' }
 if ($Datamarking -and $Command -ne 'agent-settings') { throw '-Datamarking needs agent-settings.' }
@@ -731,7 +738,8 @@ if ($Long) { $extras += Format-HookExtra long b true }
 $textExtra = if ($Command -eq 'customization-eval' -and $Do -eq 'skill-draft') { 'script' } else { 'text' }
 if ($PSBoundParameters.ContainsKey('Text')) { $extras += Format-HookExtra $textExtra s $Text }
 if ($Direction) { $extras += Format-HookExtra direction s $Direction }
-if ($Action) { $extras += Format-HookExtra action s $Action }
+if ($Do -eq 'clock-policy') { $extras += Format-HookExtra action s state }
+elseif ($Action) { $extras += Format-HookExtra action s $Action }
 if ($Show) { $extras += Format-HookExtra show s $Show }
 if ($On) { $extras += Format-HookExtra on b $On }
 if ($Source) { $extras += Format-HookExtra source s $Source }
@@ -828,9 +836,8 @@ if ($ReadOnly) { $extras += Format-HookExtra readOnly b true }
 # plan 8I: offer-counts' instant
 if ($Since) { $extras += Format-HookExtra since s $Since }
 
-$call = Format-HookCall -Command $Command -Extras $extras
 if ($PrintCall) {
-    $call
+    Format-HookCall -Command $Command -Extras $extras
     return
 }
 
@@ -843,6 +850,7 @@ Use-KestrelToolchain
 # and the A71, the others on every test AVD (Get-HookNeeds); every hook runs on the benchmark AVD kestrel-aw too, whose
 # Copilot profile Assert-OwnerDataCommand keeps as on kestrel-api37.
 Assert-TestDevice -Serial $Serial -Needs (Get-HookNeeds -Command $Command -On $On -Live $Live.IsPresent), 'benchmark'
+$call = Format-HookCall -Command $Command -Extras $extras
 if ($Command -eq 'clipboard' -and $Clear -and $KestrelTestDevices[$Serial].Property -ne 'ro.boot.qemu.avd_name') { throw $clipboardClearRefused }
 # kestrel-api37 and kestrel-aw keep Kestrel's Copilot profile, so provider-delete never runs there.
 Assert-OwnerDataCommand -Serial $Serial -Command $Command

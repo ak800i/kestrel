@@ -135,8 +135,8 @@ internal class ScreenSteps(private val run: TaskRun) {
     }
 
     // The whole safety check asks the same question on [screen], and a tree element still shows what the observation showed.
-    private fun confirmedOn(screen: ScreenSnapshot, proposal: Proposal, yes: Confirmation, entry: TableEntry?): Boolean {
-        val again = SafetyCheck.assess(proposal, screen, run.safety, run.settings.safety, run.settings.environment)
+    private suspend fun confirmedOn(screen: ScreenSnapshot, proposal: Proposal, yes: Confirmation, entry: TableEntry?): Boolean {
+        val again = run.assessment(proposal, screen)
         val decision = again.decision
         if (decision is Decision.Block && again.beforeTestMode !is Decision.Block) throw Ended(EndReason.TEST_MODE, RunCourse.OUTSIDE, detail = decision.reason)
         return decision is Decision.Confirm && decision.confirmation.sameAs(yes) && (entry == null || entry.ocr || fits(entry, screen))
@@ -471,14 +471,14 @@ internal class ScreenSteps(private val run: TaskRun) {
     }
 
     suspend fun openSettings(call: AgentCall.OpenSettings): Done {
-        for (action in call.page.actions) {
+        for (action in call.page.tried) {
             // A page that no app opens is skipped for the next one of the list.
             val launch = when (val checked = run.launches.intent(IntentSpec(action))) {
                 is Launches.Launch.Stop -> return Done(call.tool, checked.outcome)
                 is Launches.Launch.Go -> checked.launch.takeIf { it.target != null } ?: continue
             }
             // The result names the page that opened, which can be a fallback of the page asked for (D11).
-            val page = if (action == call.page.actions.first()) call.page.wire else pageName(action)
+            val page = if (action in call.page.actions) call.page.wire else pageName(action)
             return open(call, launch, page)
         }
         return Done(call.tool, Outcome.Failed("this phone has no such settings page"))

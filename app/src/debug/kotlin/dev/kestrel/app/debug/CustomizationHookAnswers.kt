@@ -200,7 +200,7 @@ internal object CustomizationHookAnswers {
      * `unreadable` for a key that fails its check), and the [canaries] routines that the store holds; counts only. The
      * markers are read strictly too: `converted=unreadable` names a marker row that fails its check, apart from `none`.
      */
-    fun conversionState(markers: StoredSetting<List<ConvertedDomain>>, store: StoreCounts, legacy: LegacyCounts, canaries: Int): String {
+    fun conversionState(markers: StoredSetting<List<ConvertedDomain>>, store: StoreCounts, legacy: LegacyCounts, canaries: Int?): String {
         val converted = (markers as? StoredSetting.Value)?.value.orEmpty()
         fun read(domain: ConversionDomain, key: String) = converted.firstOrNull { it.domain == domain.wire }?.counts?.get(key) ?: 0
         val reads = listOf(
@@ -218,8 +218,10 @@ internal object CustomizationHookAnswers {
         val old = listOf(facts, count(legacy.notes) { notes -> notes.values.sumOf { it.size } }, count(legacy.routines) { it.size }, count(legacy.signatures) { it.size })
         val domains = if (markers is StoredSetting.Unreadable) UNREADABLE else converted.map { it.domain }.joinToString(",").ifEmpty { "none" }
         val counts = listOf(store.factsEntries, store.convertedNotes, store.waiting, store.convertedItems, store.routines, store.signatures)
-        return "converted=$domains read=${reads.joinToString(",")} store=${counts.joinToString(",")} legacy=${old.joinToString(",")} " +
-            "canaries=$canaries"
+        // owner-check already names its hash of approved files and pending changes `store`.
+        val countKey = if (canaries == null) "convertedStore" else "store"
+        val suffix = canaries?.let { " canaries=$it" }.orEmpty()
+        return "converted=$domains read=${reads.joinToString(",")} $countKey=${counts.joinToString(",")} legacy=${old.joinToString(",")}$suffix"
     }
 
     /** `do=clear-canaries`' answer: the entries that went ([removed]) and the canaries' tokens that are [left]. */

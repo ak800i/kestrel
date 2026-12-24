@@ -13,6 +13,7 @@ import dev.kestrel.app.KestrelApplication
 import dev.kestrel.app.customization.folder.ChooseFolder
 import dev.kestrel.app.customization.folder.SafGrants
 import dev.kestrel.app.debug.OwnerFolderPrecondition
+import dev.kestrel.app.debug.SessionFolder
 import dev.kestrel.app.debug.ShellFolders
 import dev.kestrel.app.debug.ShellReservations
 import dev.kestrel.app.debug.TestHooks.HookError
@@ -27,16 +28,16 @@ import java.security.SecureRandom
 
 /**
  * The hook `folder-spike` of spike S11 (main spec 19; plan 8D), in debug builds only. It answers facts by fixed words
- * ([FolderSpikeAnswers]), never a path or an address, and acts only in folders whose names start with [PREFIX] below
+ * ([FolderSpikeAnswers]), never a path or an address, and acts only in an evaluation session's folder ([SessionFolder.SESSION]) below
  * `Documents/`, which the script makes and deletes. A pick is the spike's only when its tree is the folder that the picker
  * was opened at, by the provider's identity and the tree document id ([identified]); any other pick is recorded as
  * `elsewhere` and never taken. Each request, each result and each grant is recorded by its label in its own file
  * (`files/spike-s11.json`) through [SpikePicks]: a request with a new generation before the picker opens, a result only
  * while that request is still asked, and a grant as `taking` before it is taken, so that it survives a restart, an update
- * and a process that died between the two, and `forget` releases exactly the recorded grants on `KestrelS11-` folders and
+ * and a process that died between the two, and `forget` releases exactly the recorded grants on the spike's folders and
  * drops every request still out (review round 5, 3):
- * - `do=seed --es text <Documents/KestrelS11-…/seed/README.md>`: adds the README through MediaStore.Files without any permission, into a folder that MediaStore makes;
- * - `do=pick --es text <Documents/KestrelS11-…> --es label a [--ez readOnly true]`: records the request and answers its
+ * - `do=seed --es text <Documents/KestrelEval/<session>/seed/README.md>`: adds the README through MediaStore.Files without any permission, into a folder that MediaStore makes;
+ * - `do=pick --es text <Documents/KestrelEval/<session>> --es label a [--ez readOnly true]`: records the request and answers its
  *   generation, with which the script starts [FolderSpikeActivity] through adb (plan 8D's amendment of 2026-12-02); the
  *   activity opens the picker there, and the script taps it;
  * - `do=pick-state --es label a`: `state=waiting|taking|picked|cancelled|elsewhere`, and the result's flags;
@@ -45,10 +46,10 @@ import java.security.SecureRandom
  * - `do=release --es label a`, `do=collide --es label a`, `do=metadata --es label a`, `do=listed --es label a --es text <name>`;
  * - `do=relation --es parent a --es child b`: isChildDocument and findDocumentPath between two picked trees;
  * - `do=ids --es parent a --es child b`: the provider's answer beside the external storage provider's id rule;
- * - `do=forget`: releases every recorded grant on a `KestrelS11-` folder that is not the owner's folder at that moment,
+ * - `do=forget`: releases every recorded grant on a spike's folder that is not the owner's folder at that moment,
  *   and forgets the records; it refuses while Kestrel holds any grant that the spike did not record;
  * - `do=grants`: `grants=<n> spike=<m>`, Kestrel's persisted grants and how many of them the spike recorded;
- * - `do=reserve --es text <Documents/KestrelS11-…>` and `do=unreserve --es text …`: the durable deletion reservation that
+ * - `do=reserve --es text <Documents/KestrelEval/<session>>` and `do=unreserve --es text …`: the durable deletion reservation that
  *   the script takes before it deletes a spike's folder with the shell, and gives back after ([ShellReservations]).
  *
  * Every release (`release` and `forget`), every reservation, every request of the picker and every result of it runs
@@ -298,7 +299,7 @@ internal class FolderSpike(
     }
 
     private fun spikeFolder(path: String?): String =
-        path?.takeIf { SPIKE_FOLDER.matches(it) } ?: throw HookError("add --es text with Documents/$PREFIX<8 hex> or its -moved name")
+        path?.takeIf(::isSpikeFolder) ?: throw HookError("add --es text with ${SessionFolder.ROOT}/<session> or its -moved name")
 
     // The script's precondition: no persisted grant of Kestrel's that the spike did not record, so none of the owner's.
     private fun grants(): String {
@@ -328,13 +329,12 @@ internal class FolderSpike(
     private fun label(extras: Bundle): String = extras.getString(EXTRA_LABEL)?.takeIf { LABEL.matches(it) } ?: throw HookError("add --es label with a, b or c")
 
     private fun spikePath(path: String?): String =
-        path?.takeIf { SPIKE_PATH.matches(it) } ?: throw HookError("add --es text with Documents/$PREFIX<hex> or a path below it")
+        path?.takeIf(::isSpikePath) ?: throw HookError("add --es text with ${SessionFolder.ROOT}/<session> or a path below it")
 
     private fun records(): Map<String, SpikeRecord> = records(context)
 
     companion object {
         val COMMANDS = setOf("FOLDER_SPIKE")
-        const val PREFIX = "KestrelS11-"
         private const val EXTRA_DO = "do"
         private const val EXTRA_TEXT = "text"
         private const val EXTRA_LABEL = "label"
@@ -342,8 +342,8 @@ internal class FolderSpike(
         private const val EXTRA_PARENT = "parent"
         private const val EXTRA_CHILD = "child"
         private val LABEL = Regex("[abc]")
-        private val SPIKE_PATH = Regex("Documents/$PREFIX[0-9a-f]{8}(/[A-Za-z0-9._-]+)*")
-        private val SPIKE_FOLDER = Regex("Documents/$PREFIX[0-9a-f]{8}(-moved)?")
+        private val SPIKE_PATH = Regex("${SessionFolder.SESSION.pattern}(/[A-Za-z0-9._-]+)*")
+        private val SPIKE_FOLDER = Regex("${SessionFolder.SESSION.pattern}(-moved)?")
         private val serializer = MapSerializer(String.serializer(), SpikeRecord.serializer())
 
         /**
@@ -383,8 +383,14 @@ internal class FolderSpike(
             }
         }
 
-        /** Whether [tree] is a tree of the external storage provider on a `KestrelS11-` folder, by its tree document id. */
-        fun spikeTree(tree: Uri): Boolean = primaryPath(tree)?.let(SPIKE_PATH::matches) == true
+        /** Whether [tree] is a tree of the external storage provider on the spike's folder or below it, by its tree document id. */
+        fun spikeTree(tree: Uri): Boolean = primaryPath(tree)?.let(::isSpikePath) == true
+
+        /** Whether [path] below the primary storage is the spike's folder or a path below it. */
+        fun isSpikePath(path: String): Boolean = SPIKE_PATH.matches(path)
+
+        /** Whether [path] is the spike's folder or its `-moved` name, which the shell may delete under a reservation. */
+        fun isSpikeFolder(path: String): Boolean = SPIKE_FOLDER.matches(path)
 
         /** Whether [tree] is exactly the folder [initial] that the picker was opened at: the spike's own folder, nothing else. */
         fun identified(tree: Uri, initial: String): Boolean = spikeTree(tree) && primaryPath(tree) == initial

@@ -74,6 +74,25 @@ object GesturePaths {
      */
     fun pointOn(bounds: IntRect, covers: List<IntRect>): ScreenPoint? = Uncovered.point(bounds, covers)
 
+    /**
+     * A slide over [area] that moves its content in [content] (the content's direction, as a scroll's) by half the area's
+     * height or width: the finger goes from three quarters of the area to one quarter, against the content's direction.
+     * Null for an area too small to move.
+     */
+    fun slide(area: IntRect, content: ScrollDirection): SwipeLine? {
+        val x = area.left + area.width / 2
+        val y = area.top + area.height / 2
+        val (near, far) = area.height / 4 to area.height * 3 / 4
+        val (nearX, farX) = area.width / 4 to area.width * 3 / 4
+        val line = when (content) {
+            ScrollDirection.DOWN -> SwipeLine(x, area.top + far, x, area.top + near)
+            ScrollDirection.UP -> SwipeLine(x, area.top + near, x, area.top + far)
+            ScrollDirection.RIGHT -> SwipeLine(area.left + farX, y, area.left + nearX, y)
+            ScrollDirection.LEFT -> SwipeLine(area.left + nearX, y, area.left + farX, y)
+        }
+        return line.takeIf { it.fromX != it.toX || it.fromY != it.toY }
+    }
+
     /** A swipe from one pixel inside [edge], at the middle of that edge, a third of the screen inwards. */
     fun fromEdge(screen: IntRect, edge: ScreenEdge): SwipeLine {
         val tall = screen.height / SWIPE_DIVISOR

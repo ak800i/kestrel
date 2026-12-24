@@ -30,6 +30,11 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
 
     override suspend fun listCalls(limit: Int): DataResult = look(data.listCalls(limit))
 
+    override fun alarmsRead(result: DataResult.Ok) {
+        look(result)
+        data.alarmsRead(result)
+    }
+
     // A failure's lines reach the model too, as the calendars' line of a list_events whose calendar fits none.
     private fun look(result: DataResult): DataResult {
         val lines = when (result) {

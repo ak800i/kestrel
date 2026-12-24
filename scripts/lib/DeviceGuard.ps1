@@ -597,11 +597,34 @@ function Test-KestrelApkInstalled([string]$Serial, [string]$Path) {
     ($answer -split '\s+')[0].ToLowerInvariant() -eq (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
-# The owner's data on kestrel-api37 ---------------------------------------------------------------------------------
+# The owner's data on kestrel-api37 and the A71 -------------------------------------------------------------------
 
-# Whether the serial is kestrel-api37, which holds the owner's own Google account and Kestrel's Copilot profile, which no
-# script may sign in, remove or clear there (AGENTS.md). Assert-TestDevice must have accepted the serial.
-function Test-OwnerDataDevice([string]$Serial) { Test-OwnerAvdDevice -Serial $Serial }
+function Test-OwnerDevice([string]$Serial) {
+    (Test-OwnerAvdDevice -Serial $Serial) -or $KestrelTestDevices[$Serial].A71
+}
+
+function Get-SessionOwnerState([string]$Serial) {
+    if (-not (Test-OwnerDevice $Serial)) { throw 'The session needs an owner device.' }
+    $data = Get-OwnerDataState -Serial $Serial
+    if (-not $data.Profiles) { throw 'Could not read the owner profiles before the session.' }
+    $answer = Read-OwnerFolderAnswer -Serial $Serial
+    if ((ConvertTo-OwnerFolderState $answer) -ne 'None') { throw 'The owner folder must be unchosen.' }
+    $pairs = ConvertFrom-HookPairs $answer
+    $hashes = @{}
+    foreach ($key in 'store','memory','usage','settings','folder') {
+        if ($pairs[$key] -notmatch '^[a-f0-9]{12}$') { throw "Missing owner evidence for $key." }
+        $hashes[$key] = $pairs[$key]
+    }
+    [pscustomobject]@{ Data = $data; Hashes = $hashes }
+}
+
+function Assert-SessionOwnerState([string]$Serial, $Before) {
+    $after = Get-SessionOwnerState $Serial
+    if (@(Get-OwnerDataChange $Before.Data $after.Data $Serial 'the session').Count) { throw 'Owner accounts or profiles changed during the session.' }
+    foreach ($key in $Before.Hashes.Keys) {
+        if ($Before.Hashes[$key] -cne $after.Hashes[$key]) { throw "Owner $key changed during the session." }
+    }
+}
 
 # Whether the serial is a clean test AVD, such as kestrel-api37b, which never holds a Google account or a Copilot profile
 # (scripts\lib\TestAvds.ps1). Assert-TestDevice must have accepted the serial.
@@ -610,12 +633,13 @@ function Test-CleanAvdDevice([string]$Serial) {
     [bool]($avd -and $avd.Role -ceq 'clean')
 }
 
-# Refuses a debug hook that deletes data that kestrel-api37 and the benchmark AVD kestrel-aw keep: provider-delete, which
-# deletes every Copilot profile with its credential. Both hold the owner's Copilot profile, which no script removes
+# Refuses a debug hook that deletes data that kestrel-api37, the A71 and the benchmark AVDs keep: provider-delete, which
+# deletes every Copilot profile with its credential. Each holds the owner's Copilot profile, which no script removes
 # (AGENTS.md). scripts\hook.ps1 asks before it sends a command.
 function Assert-OwnerDataCommand([string]$Serial, [string]$Command) {
-    if ($Command -eq 'provider-delete' -and ((Test-OwnerDataDevice -Serial $Serial) -or (Test-BenchmarkAvdDevice -Serial $Serial))) {
-        throw "provider-delete was refused on ${Serial}: $((Get-AcceptedTestAvd -Serial $Serial).Name) keeps Kestrel's Copilot profile and its credential (AGENTS.md)."
+    if ($Command -eq 'provider-delete' -and ((Test-OwnerDevice -Serial $Serial) -or (Test-BenchmarkAvdDevice -Serial $Serial))) {
+        $device = if ($KestrelTestDevices[$Serial].A71) { 'the A71' } else { (Get-AcceptedTestAvd -Serial $Serial).Name }
+        throw "provider-delete was refused on ${Serial}: $device keeps Kestrel's Copilot profile and its credential (AGENTS.md)."
     }
 }
 
@@ -865,12 +889,12 @@ function Get-OwnerFolderState([string]$Serial) {
     }
 }
 
-# The precondition of scripts\connected-test.ps1, scripts\eval.ps1 and scripts\spike-s11.ps1, on kestrel-api37 only
-# (Test-OwnerDataDevice): it passes when Kestrel is not installed, answers ownerFolder=none, or is a build without a
+# The precondition of scripts\connected-test.ps1, scripts\eval.ps1 and scripts\spike-s11.ps1 on either owner's device
+# (Test-OwnerDevice): it passes when Kestrel is not installed, answers ownerFolder=none, or is a build without a
 # folder; it throws, before anything runs, when the owner has a folder or a change of it under way, when his folder
 # setting cannot be read, and when Kestrel cannot tell (then install the current debug build with scripts\install.ps1).
 function Assert-NoOwnerFolder([string]$Serial) {
-    if (-not (Test-OwnerDataDevice -Serial $Serial)) { return }
+    if (-not (Test-OwnerDevice -Serial $Serial)) { return }
     $folder = Get-OwnerFolderState -Serial $Serial
     if ($folder.State -in 'None', 'NoFolderBuild', 'NotInstalled') { return }
     if ($folder.State -eq 'Unanswered') {
@@ -879,14 +903,14 @@ function Assert-NoOwnerFolder([string]$Serial) {
     throw "The owner has a folder chosen on $Serial, a change of it is under way, or his folder setting cannot be read ($($folder.State)): plan 8D's steps run only while the owner's folder is unchosen on kestrel-api37 (AGENTS.md), so nothing ran. Nothing of plan 8D chooses, clears or repairs it."
 }
 
-# scripts\install.ps1's rule, on kestrel-api37 only: it refuses, before it builds anything, when the installed Kestrel
+# scripts\install.ps1's rule on both owner's devices: it refuses, before it builds anything, when the installed Kestrel
 # answers that the owner has a folder or a change of it under way, or that his folder setting cannot be read, as every
 # entry point does. When the installed Kestrel cannot tell (Unanswered: a release build, which has no hooks, or one whose
 # process did not answer), it warns and installs, because an install changes no folder, the precondition then belongs to
 # the build that is installed, and the next scripts\connected-test.ps1, scripts\eval.ps1 or scripts\spike-s11.ps1 checks
 # that build, which answers. Not installed, None and NoFolderBuild install without a word.
 function Assert-InstallOwnerFolder([string]$Serial) {
-    if (-not (Test-OwnerDataDevice -Serial $Serial)) { return }
+    if (-not (Test-OwnerDevice -Serial $Serial)) { return }
     $folder = Get-OwnerFolderState -Serial $Serial
     if ($folder.State -in 'Present', 'Unreadable') {
         throw "The owner has a folder chosen on $Serial, a change of it is under way, or his folder setting cannot be read ($($folder.State)): plan 8D installs on kestrel-api37 only while the owner's folder is unchosen (AGENTS.md), so nothing was installed."
@@ -1025,13 +1049,13 @@ function Assert-BenchmarkAvd([string]$Serial, $Before, [string]$During = 'the st
     $state
 }
 
-# The guard of the data that only the owner's AVD holds, around a run on $Serial: on kestrel-api37 the owner's data
-# before the run (Get-OwnerDataState), which Complete-DeviceDataGuard compares afterwards; on a clean AVD the check that
+# The guard of the data that only the owner's devices hold, around a run on $Serial: on kestrel-api37 and the A71 the
+# owner's data before the run (Get-OwnerDataState), which Complete-DeviceDataGuard compares afterwards; on a clean AVD the check that
 # it is clean (Assert-CleanAvd), which throws before the run, and again afterwards; on the benchmark AVD its guard
-# (Assert-BenchmarkAvd), which throws before the run and compares its profile afterwards; nothing on a phone, where it
-# reads nothing. Returns the guard, or $null on a phone.
+# (Assert-BenchmarkAvd), which throws before the run and compares its profile afterwards; nothing on any other
+# phone. Returns the guard, or $null.
 function Start-DeviceDataGuard([string]$Serial) {
-    if (Test-OwnerDataDevice -Serial $Serial) { return [pscustomobject]@{ Kind = 'owner'; Before = Get-OwnerDataState -Serial $Serial } }
+    if (Test-OwnerDevice -Serial $Serial) { return [pscustomobject]@{ Kind = 'owner'; Before = Get-OwnerDataState -Serial $Serial } }
     if (Test-CleanAvdDevice -Serial $Serial) {
         Assert-CleanAvd -Serial $Serial
         return [pscustomobject]@{ Kind = 'clean'; Before = $null }
@@ -1121,14 +1145,14 @@ function Get-KestrelProcessIds([string]$Serial) {
     (@(Invoke-SettingsCommand -Serial $Serial -Command 'pidof dev.kestrel || true') -join ' ').Trim()
 }
 
-# scripts\install.ps1's start on kestrel-api37 (Test-OwnerDataDevice): it reads the installed build's traits, and
-# returns $null when the install keeps its usual order (not kestrel-api37, Kestrel not installed, or a Strict build).
+# scripts\install.ps1's start on an owner's device: it reads the installed build's traits and returns $null
+# when the install keeps its usual order (not an owner's device, Kestrel not installed, or a Strict build).
 # For a Legacy build it makes no content call and no 'am' command: it writes why the owner's folder check waits for the
 # new build, and returns the handover's record, the accounts (Get-OwnerDataState -NoKestrelCalls) and Kestrel's
 # process ids before the build, for Complete-InstallHandover. It throws, before anything is built, when the traits
 # cannot be read, and for the fixture app or a release build over a Legacy build, which give no hooks to check after it.
 function Start-InstallHandover([string]$Serial, [switch]$TestApp, [switch]$Release) {
-    if (-not (Test-OwnerDataDevice -Serial $Serial)) { return $null }
+    if (-not (Test-OwnerDevice -Serial $Serial)) { return $null }
     $traits = Get-InstalledBuildTraits -Serial $Serial
     if ($traits -eq 'Unknown') {
         throw ("Refusing to install on ${Serial}: the installed Kestrel's APK cannot be read, so nothing can tell whether it reads the owner's old " +

@@ -5,24 +5,35 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeParseException
 
 /**
- * The settings pages that `open_settings` opens (design D11 of sub-project 5): each page's intent actions, tried in
- * order until one has an activity. The protected pages (accessibility, security, device admin, unknown sources,
- * biometrics, lock screen) are not on the list (spec 12.3's floor).
+ * The settings pages that `open_settings` opens (design D11 of sub-project 5): each page's intent [actions], tried in
+ * order until one has an activity, and each opens the page itself, named by [wire]; then its [fallbacks], other pages
+ * that lead there, each named by its own action. The protected pages (accessibility, security, device admin, unknown
+ * sources, biometrics, lock screen) are not on the list (spec 12.3's floor).
  */
-enum class SettingsPage(val wire: String, val actions: List<String>) {
+enum class SettingsPage(val wire: String, val actions: List<String>, val fallbacks: List<String> = emptyList()) {
     WIFI("wifi", listOf("android.settings.WIFI_SETTINGS")),
     BLUETOOTH("bluetooth", listOf("android.settings.BLUETOOTH_SETTINGS")),
-    HOTSPOT("hotspot", listOf("android.settings.TETHER_SETTINGS", "com.android.settings.WIFI_TETHER_SETTINGS", "android.settings.WIRELESS_SETTINGS")),
+    HOTSPOT("hotspot", listOf("android.settings.TETHER_SETTINGS"), listOf("com.android.settings.WIFI_TETHER_SETTINGS", "android.settings.WIRELESS_SETTINGS")),
     MOBILE_DATA("mobile_data", listOf("android.settings.DATA_USAGE_SETTINGS")),
     DISPLAY("display", listOf("android.settings.DISPLAY_SETTINGS")),
     SOUND("sound", listOf("android.settings.SOUND_SETTINGS")),
     LOCATION("location", listOf("android.settings.LOCATION_SOURCE_SETTINGS")),
-    BATTERY("battery", listOf("android.settings.BATTERY_SAVER_SETTINGS")),
+
+    // The page that shows the battery's level: One UI's battery page of Device care, else Android's battery page; One UI
+    // opens its power saving page, without the level, for Android's battery saver action (plan 9C, Task 22).
+    BATTERY(
+        "battery",
+        listOf("com.samsung.android.sm.ACTION_BATTERY", "android.intent.action.POWER_USAGE_SUMMARY"),
+        listOf("android.settings.BATTERY_SAVER_SETTINGS"),
+    ),
     DATE_TIME("date_time", listOf("android.settings.DATE_SETTINGS")),
     APPS("apps", listOf("android.settings.APPLICATION_SETTINGS")),
-    NOTIFICATIONS("notifications", listOf("android.settings.ALL_APPS_NOTIFICATION_SETTINGS", "android.settings.APPLICATION_SETTINGS")),
+    NOTIFICATIONS("notifications", listOf("android.settings.ALL_APPS_NOTIFICATION_SETTINGS"), listOf("android.settings.APPLICATION_SETTINGS")),
     MAIN("main", listOf("android.settings.SETTINGS")),
     ;
+
+    /** Every action that the page tries, in order: its own, then its fallbacks. */
+    val tried: List<String> get() = actions + fallbacks
 
     companion object {
         fun fromWire(name: String): SettingsPage? = entries.firstOrNull { it.wire == name }

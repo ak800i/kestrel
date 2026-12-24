@@ -3,6 +3,7 @@ package dev.kestrel.app.debug
 import android.content.Context
 import android.os.Bundle
 import dev.kestrel.agent.observe.Quoting
+import dev.kestrel.agent.port.AlarmIdentity
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.customization.RoomCustomizationRows
@@ -14,12 +15,17 @@ import dev.kestrel.customization.store.ChangeResult
 import dev.kestrel.customization.transfer.ZipExport
 import dev.kestrel.customization.transfer.ZipImport
 import dev.kestrel.privacy.settings.SettingKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.utils.SeekableInMemoryByteChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 
 /**
  * The evaluation's hook `customization-eval` (main spec 22.9.1 and 22.9.3; plan 8C). Its answers hold ids, counts and
@@ -128,6 +134,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         "CUSTOMIZATION_EVAL" -> when (Eval.CHOICE.of(extras.getString(EXTRA_DO))) {
             Eval.OPEN -> open(extras)
             Eval.REOPEN -> reopen(session(extras))
+            Eval.CLOCK_POLICY -> clockPolicy(extras)
             Eval.STATE -> state(session(extras))
             Eval.CLOSE -> CustomizationHookAnswers.closed(sessions.close(session(extras)))
             Eval.LIST -> sessions.sessions().let { "sessions=${it.size} ids=${it.joinToString(",").ifEmpty { "none" }}" }
@@ -179,7 +186,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val learning = extras.getBoolean(EXTRA_LEARNING, false)
         return sessions.withNew(overrides, learning) { session ->
             val approved = if (fixture == null || bytes == null) 0 else load(session, fixture, bytes)
-            "session=$session fixture=${fixture ?: "none"} approved=$approved" +
+            val policy = if (sessions.clock.protects) " " + clock(session).status() else ""
+            "session=$session fixture=${fixture ?: "none"} approved=$approved$policy" +
                 (if (benchmark) " " + CustomizationHookAnswers.overridesText(overrides) else "")
         }
     }
@@ -200,6 +208,42 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             throw HookError("a benchmark session with test mode off needs the device's fresh attestation of this $operation (benchmark-attest)")
         }
         BenchmarkSessions.install(graph, context.filesDir)
+    }
+
+    private suspend fun clock(session: String) =
+        sessions.open(session)?.clockPolicy as? SessionClockPolicy ?: throw HookError("No owner-phone evaluation clock policy.")
+
+    private suspend fun clockPolicy(extras: Bundle): String {
+        val policy = clock(session(extras))
+        fun field(name: String) = extras.getString(name) ?: throw HookError("Missing clock-policy field.")
+        val action = field("action")
+        if (action == "state") return policy.status()
+        val run = field(EXTRA_RUN)
+        try {
+            // Every grant ends at the instant that the evaluation gives with it (the review of plan 9C), and an alarm's grant
+            // is accepted only up to its cutoff (the review of 23cca8b1..3f03015e); the policy reads its own clock for both.
+            fun until() = Instant.parse(field("until"))
+            when (action) {
+                "start" -> policy.start(run)
+                "grant-timer" -> policy.grantTimer(run, until())
+                // The revocation's own answer: the ended run's evidence, read under the policy's lock (the review of plan 9C).
+                "end", "revoke" -> return policy.revoke(run)
+                "grant" -> {
+                    val days = extras.getString("days")?.split(',')?.map { DayOfWeek.of(it.toInt()) }?.toSet().orEmpty()
+                    val alarm = AlarmIdentity(
+                        field("label"), LocalTime.parse(field("time")), days, LocalDate.parse(field("first")),
+                        extras.getString("date")?.let { LocalDate.parse(it) },
+                    )
+                    policy.grant(run, field("id"), alarm, until(), Instant.parse(field("cutoff")))
+                }
+                else -> throw HookError("Unknown clock-policy operation.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw HookError("Clock-policy change refused.")
+        }
+        return policy.status()
     }
 
     // The fixture that the script pushed, read within its limit; the file goes on every path, also when the read or the
@@ -245,7 +289,8 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         return "store=${CustomizationHookAnswers.hash(files + pending)} memory=${CustomizationHookAnswers.hash(memory)} " +
             "settings=${CustomizationHookAnswers.hash(settings)} usage=${CustomizationHookAnswers.usage(graph.customizationRows)} " +
             "ownerFolder=${OwnerFolderPrecondition.word(OwnerFolderPrecondition.read(graph.settings))} " +
-            "folder=${folderPart?.let(CustomizationHookAnswers::hash) ?: "incomplete"}"
+            "folder=${folderPart?.let(CustomizationHookAnswers::hash) ?: "incomplete"} " +
+            OwnerDiagnostics.ownerConversion(store, graph.settings)
     }
 
     // A setting's stored form, by its name, read strictly, so that owner-check never deletes a damaged key's row (plan 8E).
@@ -377,7 +422,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     }
 
     private fun sessionFolder(path: String?): String =
-        path?.takeIf { SESSION_FOLDER.matches(it) } ?: throw HookError("add --es text with Documents/KestrelEval/<session>")
+        path?.takeIf { SessionFolder.SESSION.matches(it) } ?: throw HookError("add --es text with Documents/KestrelEval/<session>")
 
     // Plan 8H, Task 10: puts back the owner's store snapshot of the given run only, which scripts\connected-test.ps1 asks
     // right after its Gradle run, or the controller with -RestoreOwnerStore; another run's stays as it is.
@@ -392,6 +437,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     enum class Eval(val word: String) {
         OPEN("open"),
         REOPEN("reopen"),
+        CLOCK_POLICY("clock-policy"),
         STATE("state"),
         CLOSE("close"),
         LIST("list"),
@@ -444,7 +490,6 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         private const val EXTRA_TEST_MODE = "testMode"
         private const val EXTRA_DATA_TOOLS = "dataTools"
         private const val EXTRA_RUN = "run"
-        private val SESSION_FOLDER = Regex("Documents/KestrelEval/[0-9a-f]{32}")
 
         private val SETTINGS_KEYS = listOf(SettingKeys.SAFETY, SettingKeys.AGENT_FREE_APPS, SettingKeys.ADVANCED, SettingKeys.SCREENSHOT_APPROVALS)
     }

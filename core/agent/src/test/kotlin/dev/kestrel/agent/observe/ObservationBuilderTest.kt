@@ -699,7 +699,7 @@ class ObservationBuilderTest {
             ),
             observation.text.lines().drop(1),
         )
-        assertFalse(SystemUiParts.DEFAULT.isTile(tree.snapshot().elements[tile]))
+        assertFalse(tile in SystemUiParts.DEFAULT.tiles(tree.snapshot()))
     }
 
     // Plan 9B's fix round 1: Android 13's SystemUI gives a tile no view ID of its own, only its label inside it, so a tile is
@@ -852,6 +852,27 @@ class ObservationBuilderTest {
         assertTrue(pay.ocr)
         assertEquals(null, pay.key)
         assertEquals("Pay now", pay.label)
+    }
+
+    // Outside touch mode, as on the A71 after its PIN was typed with keys, Android focuses an app's first focusable view,
+    // and a model read "focused" as the button to press (plan 9C, B20).
+    @Test
+    fun aFocusThatOnlyKeysMoveIsNotShownButATextFieldsAndOneWhileTheKeyboardShowsAre() {
+        val tree = TestTree(title = "OCR canvas")
+        tree.add(200, className = "android.widget.ImageButton", clickable = true, focused = true, height = 120)
+        tree.add(400, className = "android.view.View", clickable = true, height = 900)
+
+        val canvas = builder.build(ObservationInput(1, tree.snapshot(), "Fixtures")).text
+
+        assertFalse(canvas, "focused" in canvas || "Focus:" in canvas)
+
+        val field = TestTree()
+        field.add(1800, hint = "Message", editable = true, focused = true, className = "android.widget.EditText")
+        assertTrue("Focus: [1]" in builder.build(ObservationInput(1, field.snapshot(), "Chat")).text)
+
+        tree.window(2, "com.example.keyboard", IntRect(0, 1600, 1080, 2400), kind = WindowKind.INPUT_METHOD)
+        val typing = builder.build(ObservationInput(1, tree.snapshot(), "Fixtures")).text
+        assertTrue(typing, "Focus: [1]" in typing && "ImageButton focused" in typing)
     }
 
     @Test

@@ -61,6 +61,7 @@ internal class EvaluationSessions(
     private val context: Context,
     internal val owner: OwnerFolderAccess,
     internal val report: (String, Throwable) -> Unit,
+    internal val clock: EvaluationClockProtection = EvaluationClockProtection.ofDevice(context),
 ) : EvaluationSpaces {
     // [converted] says whether the session's old memory was moved into its store, which its first use does ([openLocked]).
     private class Opened(val storage: SessionStore, val space: CustomizationSpace, val folder: SessionFolder, var converted: Boolean)
@@ -73,7 +74,8 @@ internal class EvaluationSessions(
      * A new session with [overrides], and with [learning] the debug-only switch that lets its rounds learn routes (plan
      * 8E; spec 22.8.3's amendment); its first write makes its file. A new session holds no old memory, so it is only
      * marked as converted, and nothing is converted (review M2 of Task 10); when a write fails, the session's file and keys
-     * end again, so that no session is left that no caller knows.
+     * end again, so that no session is left that no caller knows. On a device that [clock] protects, the session's clock
+     * policy is installed before any model action (plan 9C, decision 14).
      */
     suspend fun create(overrides: RoundOverrides, learning: Boolean = false): String = lock.withLock {
         val session = newId()
@@ -82,6 +84,7 @@ internal class EvaluationSessions(
             MemoryConversion(RoomCustomizationRows(storage.customizations), System::currentTimeMillis).markNew()
             storage.settings.set(OVERRIDES, overrides)
             storage.settings.set(LEARNING, learning)
+            clock.created(storage.settings)
             opened(session, storage, converted = true)
         } catch (e: Throwable) {
             withContext(NonCancellable) { storage.close() }
@@ -221,7 +224,7 @@ internal class EvaluationSessions(
 
     // The one builder of a session's instance (plan 8E's amendment "8D as built", 3), which create and keptLocked call: the
     // session's space has the learning loop's full scope by the switch in its own settings, and else none (plan 8H), so a
-    // session opened again after a restart keeps it.
+    // session opened again after a restart keeps it; on a device that [clock] protects, it opens with its clock policy.
     private suspend fun opened(session: String, storage: SessionStore, converted: Boolean): Opened {
         val evaluation = CustomizationContext.Evaluation(session)
         val store = CustomizationStore(evaluation, RoomCustomizationRows(storage.customizations), System::currentTimeMillis, LearningGroupSteps.all)
@@ -248,6 +251,7 @@ internal class EvaluationSessions(
             ContextFolder(folder.sync, folder.choice) {},
             learningSwitch = { learning },
             routes = dev.kestrel.app.customization.LearnedRoutes(storage.settings),
+            clockPolicy = clock.policy(storage.settings),
         ) { storage.settings.get(OVERRIDES) }
 
     override fun toString(): String = "EvaluationSessions(opened=${opened.size}, closing=${closing.size})"

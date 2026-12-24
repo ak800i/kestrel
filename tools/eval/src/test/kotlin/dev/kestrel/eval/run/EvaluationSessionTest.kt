@@ -2,8 +2,11 @@ package dev.kestrel.eval.run
 
 import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.device.Device
+import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.device.TestAvdFixtures
+import dev.kestrel.eval.device.TestDevice
 import dev.kestrel.eval.hook.HookClient
 import dev.kestrel.eval.hook.Hooks
 import dev.kestrel.eval.task.FakeRun
@@ -253,6 +256,24 @@ class EvaluationSessionTest {
         owner = "store=a1 memory=b2 usage=e5 folder=d4"
         assertTrue(assertThrows(Refusal::class.java) { open(EvaluationSession.NONE) }.message.orEmpty().contains("no settings="))
         assertEquals(0, canaries)
+    }
+
+    // The review of plan 9C: an older Kestrel build (eb9b9013) answered the A71 session's open as installed, in this very
+    // form, and really sent the timer task's SET_TIMER; the series refuses such a build before its first run, and accepts
+    // only a policy that names its recording-only capability.
+    @Test
+    fun anOlderKestrelWhosePolicySendsTimersIsRefusedOnTheA71BeforeAnyRun() {
+        run.adb.props["ro.product.model"] = "SM-A715F"
+        run.adb.props["ro.boot.qemu.avd_name"] = ""
+        val phone = Device(run.adb, TestDevice(run.adb.serial, DeviceKind.A71, 33, null), run.clock)
+        fun openOn() = EvaluationSession.open(Hooks(HookClient(phone)), run.restores, run.console, push, root, work, phone, run.clock, EvaluationSession.NONE)
+        var policy = "clockPolicy=installed active=none operations=none timer=none clockPath=none clockTraces=none"
+        answer = { extra -> if (extra["do"] == "open") "session=$SESSION fixture=none approved=0 $policy" else null }
+        val refusal = assertThrows(Refusal::class.java) { openOn() }
+        assertTrue(refusal.message, refusal.message.orEmpty().contains("timerPolicy=record-1"))
+        assertTrue(run.restores.runAll().isEmpty())
+        policy = FakeAdb.clockState(null)
+        openOn().end(false)
     }
 
     private fun trace(clean: Boolean = true): EvaluationSession {

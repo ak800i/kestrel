@@ -12,13 +12,14 @@ import javax.crypto.KeyGenerator
 
 /**
  * Kestrel's encrypted settings over a table in memory, for the JVM tests of what keeps its data in the settings; each
- * write of a row first runs [beforePut], so that a test can hold a write where it wants. [table] gives the rows too, so
- * that a test can damage one, as a moved or tampered row fails its check, and compare its stored bytes.
+ * write of a row first runs [beforePut], and each read [beforeGet], so that a test can hold a write or a read where it
+ * wants. [table] gives the rows too, so that a test can damage one, as a moved or tampered row fails its check, and
+ * compare its stored bytes.
  */
 internal object MemorySettings {
     fun store(beforePut: suspend () -> Unit = {}): SettingsStore = table(beforePut).store
 
-    fun table(beforePut: suspend () -> Unit = {}): Table = Table(MemoryDao(beforePut))
+    fun table(beforePut: suspend () -> Unit = {}, beforeGet: suspend () -> Unit = {}): Table = Table(MemoryDao(beforePut, beforeGet))
 
     /** The settings' rows and the store over them. */
     class Table internal constructor(private val dao: MemoryDao) {
@@ -42,10 +43,13 @@ internal object MemorySettings {
         }
     }
 
-    class MemoryDao internal constructor(private val beforePut: suspend () -> Unit) : SettingsDao {
+    class MemoryDao internal constructor(private val beforePut: suspend () -> Unit, private val beforeGet: suspend () -> Unit = {}) : SettingsDao {
         val rows = MutableStateFlow<Map<String, SettingRow>>(emptyMap())
 
-        override suspend fun get(name: String): SettingRow? = rows.value[name]
+        override suspend fun get(name: String): SettingRow? {
+            beforeGet()
+            return rows.value[name]
+        }
 
         override fun observe(name: String): Flow<SettingRow?> = rows.map { it[name] }
 

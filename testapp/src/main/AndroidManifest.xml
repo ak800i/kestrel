@@ -99,6 +99,9 @@
         <activity
             android:name=".CommandsActivity"
             android:exported="true" />
+        <activity
+            android:name=".RebuildingSliderActivity"
+            android:exported="true" />
         <!-- Shows nothing: it posts or removes the notification and closes. -->
         <activity
             android:name=".NotificationActivity"
@@ -205,6 +208,14 @@
         </service>
         <receiver
             android:name=".EvalAccountReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+        <!-- The screen of a real-touch step (plan 9C) and its driver, which only adb's shell reaches, as the account's. -->
+        <activity
+            android:name=".TouchPromptActivity"
+            android:exported="true" />
+        <receiver
+            android:name=".TouchPromptReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
     </application>

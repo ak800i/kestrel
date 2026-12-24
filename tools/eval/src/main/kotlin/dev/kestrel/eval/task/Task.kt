@@ -32,6 +32,7 @@ data class DryRun(
     val fixtures: Map<String, List<String>> = emptyMap(),
     /** Real-device starting state needed only by the script, after the task's shared setup and before its first turn. */
     val setup: List<Setup> = emptyList(),
+    val phoneScript: String? = null,
 ) {
     init {
         require(fixtures.values.all { it.size == restarts.size + 1 }) { "A fixture's scripts are a first script and one for each restart" }
@@ -44,7 +45,8 @@ data class DryRun(
      * Every script that a run with [fixture]'s customizations installs, the first and then one for each restart: its own,
      * or else [scripts]. The one place that chooses a run's scripts (plan 8C).
      */
-    fun scriptsFor(fixture: String): List<String> = fixtures[fixture] ?: scripts
+    fun scriptsFor(fixture: String, device: DeviceKind = DeviceKind.EMULATOR): List<String> =
+        if (device == DeviceKind.A71) listOf(requireNotNull(phoneScript) { "No A71 script for this task." }) else fixtures[fixture] ?: scripts
 }
 
 /** How a rehearsal makes a task's end state without Kestrel (design D7 of sub-project 6). */
@@ -255,10 +257,16 @@ data class Task(
      * ([dev.kestrel.eval.command.Session.needs]); on a clean AVD the task does not run ([notRunnableOn]).
      */
     val ownerData: Boolean = true,
+    val phoneTurns: List<Turn>? = null,
+    /** The setup on the A71, the owner's phone, in place of [setup] (plan 9C), as [phoneTurns] for the turns. */
+    val phoneSetup: List<Setup>? = null,
 ) {
     init {
         Turns.problem(turns)?.let { throw IllegalArgumentException("Task $name: $it.") }
     }
+
+    /** The setup that a run or a rehearsal on [device] applies: [phoneSetup] on the A71 when the task has one, else [setup]. */
+    fun setupFor(device: DeviceKind): List<Setup> = if (device == DeviceKind.A71) phoneSetup ?: setup else setup
 
     /**
      * Why the task does not run on [device], or null when it does: a task that needs the owner's data never runs on a clean

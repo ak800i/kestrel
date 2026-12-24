@@ -1,8 +1,10 @@
 package dev.kestrel.screen.read
 
+import dev.kestrel.screen.model.ClippedNode
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.TextBounds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
@@ -12,6 +14,7 @@ class SnapshotBuilder(
     private val clock: () -> Long = System::currentTimeMillis,
     /** The monotonic clock of the text boxes' budget, in nanoseconds. */
     private val elapsedNanos: () -> Long = System::nanoTime,
+    private val systemUi: SystemUiIds = SystemUiIds.DEFAULT,
 ) {
     /**
      * A snapshot, together with the node behind each element, so that actions can use the live nodes, each window's
@@ -37,6 +40,7 @@ class SnapshotBuilder(
     private class WindowRead(val window: WindowData) {
         private val activeApp = window.active && window.kind == WindowKind.APPLICATION
         val anchors = mutableListOf<Anchor>()
+        val clipped = mutableListOf<ClippedNode>()
         var loading = false
 
         fun visible(node: NodeData, depth: Int, bounds: IntRect) {
@@ -52,6 +56,12 @@ class SnapshotBuilder(
         var loading = false
         for (window in windows.filterNot { it.isOverlay }.sortedByDescending { it.layer }) {
             val root = window.root
+            val read = WindowRead(window)
+            if (root != null) {
+                visit(root, read, depth = 0, parent = null, out = drafts)
+                anchors[window.id] = read.anchors
+                if (read.loading) loading = true
+            }
             summaries += WindowSummary(
                 id = window.id,
                 kind = window.kind,
@@ -61,13 +71,8 @@ class SnapshotBuilder(
                 layer = window.layer,
                 active = window.active,
                 focused = window.focused,
+                clipped = read.clipped,
             )
-            if (root != null) {
-                val read = WindowRead(window)
-                visit(root, read, depth = 0, parent = null, out = drafts)
-                anchors[window.id] = read.anchors
-                if (read.loading) loading = true
-            }
         }
         val keys = Keys()
         val read = drafts.map { it.toElement(keys.next(it)) }
@@ -119,18 +124,21 @@ class SnapshotBuilder(
         parent: Int?,
         out: MutableList<Draft>,
     ): List<String> {
-        if (!node.visible || depth > MAX_DEPTH || out.size >= MAX_ELEMENTS) return emptyList()
+        if (!node.visible || depth > MAX_DEPTH || out.size >= MAX_ELEMENTS) {
+            node.viewId?.let { read.clipped += ClippedNode(it, out.size) }
+            return emptyList()
+        }
         // The text keeps its line breaks; a label, which names the element and builds its key, is one line.
         val text = if (node.password) null else Labels.text(node.text)
         val name = Labels.clean(node.contentDescription) ?: Labels.clean(node.supplementalDescription) ?: Labels.clean(node.hint)
         // A text field is named by its description, supplemental description or hint, never by what was typed into it.
         val ownLabel = if (node.editable) name else Labels.clean(text) ?: name
         val bounds = node.bounds.intersect(read.window.bounds)
-        if (bounds != null) read.visible(node, depth, bounds)
+        if (bounds != null) read.visible(node, depth, bounds) else node.viewId?.let { read.clipped += ClippedNode(it, out.size) }
         // A slider counts as actionable, so that it gets a number, also without a name of its own.
         val actionable = node.clickable || node.longClickable || node.editable || node.checkable || node.slider
         val described = ownLabel != null || Labels.clean(node.stateDescription) != null
-        val index = if (bounds != null && (actionable || node.scrollable || described)) {
+        val index = if (bounds != null && (actionable || node.scrollable || described || tileGroup(node))) {
             out += Draft(node, read.window.id, parent, bounds, text, ownLabel)
             out.lastIndex
         } else {
@@ -144,10 +152,15 @@ class SnapshotBuilder(
                 if (pieces.size < MAX_LABEL_PIECES) pieces += piece
             }
         }
-        // A tappable row without text of its own is named after the text inside it, as in Voice Access.
+        // A tappable row without text of its own is named after the text inside it, as in Voice Access; an actionable
+        // element inside it takes its own presses, so its text names it alone, as in the observation (ObservationBuilder).
         if (index != null && ownLabel == null && actionable) out[index].innerLabel = Labels.join(pieces)
-        return pieces
+        return if (actionable || node.scrollable) emptyList() else pieces
     }
+
+    // A SystemUI tile group stays an element, because One UI's tiles have no view ID of their own and are known only as the
+    // outermost clickable elements inside one (SystemUiIds.tileGroupIds; plan 9C, Task 19).
+    private fun tileGroup(node: NodeData): Boolean = node.packageName == SystemUiIds.PACKAGE && systemUi.isTileGroup(node.viewId)
 
     private class Draft(
         val node: NodeData,

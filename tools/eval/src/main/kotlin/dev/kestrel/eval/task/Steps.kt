@@ -28,7 +28,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * and `{day}`, the day of the week of `{date}` as set_alarm's days name it (`tuesday`).
  */
 class RunValues(
-    val marker: String,
+    var marker: String,
     var name: String? = null,
     var time: String? = null,
     var number: String? = null,
@@ -38,6 +38,7 @@ class RunValues(
     var minute: String? = null,
     var alarmTab: String? = null,
     var calendarSave: String? = null,
+    var otherTime: String? = null,
 ) {
     /** The day of the week of `{date}`, or null without a date. */
     val day: DayOfWeek? get() = date?.let { LocalDate.parse(it).dayOfWeek }
@@ -50,6 +51,7 @@ class RunValues(
             "marker_url" -> URLEncoder.encode(marker, Charsets.UTF_8).replace("+", "%20")
             "name" -> name
             "time" -> time
+            "otherTime" -> otherTime
             "number" -> number
             "address" -> address
             "date" -> date
@@ -63,7 +65,7 @@ class RunValues(
     }
 
     private companion object {
-        val PLACEHOLDER = Regex("\\{(marker|marker_url|name|time|number|address|date|hour|minute|alarmTab|calendarSave|day)\\}")
+        val PLACEHOLDER = Regex("\\{(marker|marker_url|name|time|otherTime|number|address|date|hour|minute|alarmTab|calendarSave|day)\\}")
     }
 }
 
@@ -103,6 +105,12 @@ class RunScope(
     /** The run's ledger of requests, which Kestrel begins before the run's first command (plan 8F's fix 91; plan 8I, Task 5). */
     val ledger: RunLedger = RunLedger(),
 ) {
+    val runId = java.util.UUID.randomUUID().toString()
+    internal var policyActive = false
+    internal var phoneClock: PhoneAlarmUi? = null
+    internal var recovery: PhoneAlarmStore? = null
+    internal var expectedAlarms = emptyList<PhoneAlarm>()
+
     /** The tag of the task that the run gave, once it gave one. */
     var tag: String? = null
 
@@ -195,4 +203,11 @@ interface Check {
      * its values, which may be a name or a number of the owner's.
      */
     val wire: String
+
+    /**
+     * Why the check did not hold, null when it held: [wire], or `<wire>#<cause>` when the check names which of its parts did
+     * not hold by a fixed word of its own (plan 9C, Task 16), never one of its values. A failed run's line writes it as
+     * `failed=`.
+     */
+    fun failure(scope: RunScope, answer: HookAnswer): String? = wire.takeUnless { passes(scope, answer) }
 }

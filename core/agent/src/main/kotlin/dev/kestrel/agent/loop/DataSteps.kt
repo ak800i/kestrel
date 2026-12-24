@@ -94,6 +94,7 @@ internal class DataSteps(private val run: TaskRun) {
             val result = runAllowed(call, sharePackage, front, now, contact?.ref) ?: return Done(call.tool, Outcome.PermissionRefused)
             if (result is DataResult.Failed) return Done(call.tool, Outcome.Failed(result.reason), detail = detail(call), data = failedLines(result))
             var scheduled: DataResult.Ok? = null
+            var stop: String? = null
             // The app's screen that the tool prepared opens only through the launch check (plan 6B-basefix).
             val launched = (result as? DataResult.Opens)?.let { opens ->
                 val launch = when (val checked = run.launches.intent(opens.intent)) {
@@ -103,7 +104,7 @@ internal class DataSteps(private val run: TaskRun) {
                 // An alarm is set once the clock's list shows none that its intent would take, and moved to its date there; the
                 // clock's alarms are read on its list; both show the app in front again afterwards (plan 9A).
                 var shown = launch.target.takeIf { opens.front }
-                val schedule = AlarmSchedule(run, call.tool)
+                val schedule = AlarmSchedule(run, call.tool, launch.target)
                 val clock = when (call) {
                     is AgentCall.SetAlarm -> schedule.set(call, now, launch, front)
                     AgentCall.ListAlarms -> schedule.list(launch, front, now.toLocalDate())
@@ -112,10 +113,16 @@ internal class DataSteps(private val run: TaskRun) {
                 when (clock) {
                     is AlarmSchedule.Result.NotSet -> return Done(call.tool, clock.outcome, detail = detail(call))
                     is AlarmSchedule.Result.Set -> {
+                        if (call == AgentCall.ListAlarms) run.ports.data.alarmsRead(clock.ok)
                         scheduled = clock.ok
+                        stop = clock.stop
                         shown = clock.front ?: shown
                     }
-                    null -> if (!run.launches.open(launch).done) return Done(call.tool, Outcome.Failed(NOT_OPENED), detail = detail(call))
+                    null -> {
+                        // A refusal, such as the evaluation's clock policy's, names itself (plan 9C, Task 22).
+                        val opened = run.launches.open(launch)
+                        if (!opened.done) return Done(call.tool, Outcome.Failed(opened.reason ?: NOT_OPENED), detail = detail(call))
+                    }
                 }
                 Opened(shown, opens.done, restored = clock is AlarmSchedule.Result.Set && clock.front != null)
             }
@@ -131,7 +138,7 @@ internal class DataSteps(private val run: TaskRun) {
             } else {
                 null
             }
-            val outcome = if (ok.lines.isEmpty()) Outcome.DataEmpty else Outcome.DataOk(ok.lines.size)
+            val outcome = if (ok.lines.isEmpty()) Outcome.DataEmpty else Outcome.DataOk(ok.lines.size, stop)
             // add_contact adds nothing when the contact already has that number, and the report must not say it did.
             val unchanged = call is AgentCall.AddContact && ok.lines.any { it.fixed == DataPort.ADDED_NOTHING }
             return Done(call.tool, outcome, detail = detail(call), data = DataResultText.of(ok, run.redactor, run.quoting), after = after, unchanged = unchanged)

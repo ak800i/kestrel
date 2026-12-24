@@ -195,8 +195,14 @@ internal class SessionFolder(
         private const val NO_STEP = "none"
         private val END_AFTER = SettingKey("evaluation-folder-end-after", String.serializer(), NO_STEP)
 
+        /** The parent of every evaluation session's folder below the primary storage. */
+        const val ROOT = "Documents/KestrelEval"
+
+        /** An evaluation session's folder, `Documents/KestrelEval/<32 hex>`: the one rule of its shape. */
+        val SESSION = Regex("$ROOT/[0-9a-f]{32}")
+
         /** Where a session's folder lies below the primary storage, which the script makes before the pick. */
-        fun start(session: String): String = "Documents/KestrelEval/$session"
+        fun start(session: String): String = "$ROOT/$session"
 
         private fun request(session: String): String = "session:$session"
 
