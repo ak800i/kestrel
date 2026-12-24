@@ -3,9 +3,10 @@
 # the gate before a merge to main or a release and in CI on every push (docs\testing.md, "The quick gate").
 #
 # The rules, each from the changed file's path:
-#   - a file of scripts\ reaches every script that names it by its file name, and every script that names one of those,
-#     and so on; the Pester files among them run. When none is found, every Pester file runs. Every changed .ps1 is
-#     analysed (PSScriptAnalyzer).
+#   - a file of scripts\ reaches every script that loads it (dot-sources it by its file name), and every script that
+#     loads one of those, and so on; the Pester files that are among them or that name one of them outside a comment
+#     run. A script that only names a file, in a comment or in its data, does not depend on it. When no Pester file is
+#     found, every Pester file runs. Every changed .ps1 is analysed (PSScriptAnalyzer).
 #   - a file of a Gradle module (settings.gradle.kts' includes) runs that module's unit tests and ktlintCheck; build-logic
 #     runs :build-logic:convention:check; a root build file (settings.gradle.kts, build.gradle.kts, gradle.properties,
 #     gradle\) runs every module's.
@@ -56,6 +57,43 @@ function Find-QuickGateMentions([string]$Root, [string[]]$Names, [string[]]$Path
     @(& git -C $Root grep -l -i -E @patterns -- @Paths 2>$null)
 }
 
+# The .ps1 files of $Root's scripts folder, each with its path relative to $Root (with /) and its code without the lines
+# that are comments.
+function Read-QuickGateScripts([string]$Root) {
+    $folder = (Get-Item -LiteralPath (Join-Path $Root 'scripts')).FullName
+    foreach ($file in Get-ChildItem -LiteralPath $folder -Recurse -Filter *.ps1 -File) {
+        [pscustomobject]@{
+            Path = 'scripts/' + $file.FullName.Substring($folder.Length + 1).Replace('\', '/')
+            Code = (Get-Content -LiteralPath $file.FullName | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+        }
+    }
+}
+
+# The pattern of the file names $Names, in any case and not as the end of a longer name; with -Loads, only where a line
+# dot-sources them.
+function Get-QuickGateNamePattern([string[]]$Names, [switch]$Loads) {
+    $named = '(?<![A-Za-z0-9_.-])(' + (($Names | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')(?![A-Za-z0-9_-])'
+    if ($Loads) { "(?im)^\s*\.\s+.*$named" } else { "(?i)$named" }
+}
+
+# The Pester files that the changed scripts $Changed reach: the scripts that load one of them, and those that load one
+# of those, and so on (Read-QuickGateScripts), and of these and the changed ones, the Pester files among them and those
+# that name one of them.
+function Get-QuickGatePesterFiles([string]$Root, [string[]]$Changed) {
+    if (@($Changed).Count -eq 0) { return @() }
+    $scripts = @(Read-QuickGateScripts -Root $Root)
+    $reached = [Collections.Generic.HashSet[string]]::new([string[]]@($Changed))
+    $names = @($Changed | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object -Unique)
+    while ($names.Count -gt 0) {
+        $loads = Get-QuickGateNamePattern -Names $names -Loads
+        $found = @($scripts | Where-Object { -not $reached.Contains($_.Path) -and $_.Code -match $loads } | ForEach-Object { $_.Path })
+        foreach ($path in $found) { $reached.Add($path) | Out-Null }
+        $names = @($found | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object -Unique)
+    }
+    $named = Get-QuickGateNamePattern -Names @($reached | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object -Unique)
+    @($scripts | Where-Object { $_.Path -like 'scripts/tests/*.Tests.ps1' -and ($reached.Contains($_.Path) -or $_.Code -match $named) } | ForEach-Object { $_.Path } | Sort-Object)
+}
+
 # The checks that the changed files $Files of $Root need: the Pester files (AllPester when unsure), the .ps1 files to
 # analyse, the Gradle tasks and whether the adapter's tests run.
 function Get-QuickGatePlan([string]$Root, [string[]]$Files) {
@@ -77,15 +115,7 @@ function Get-QuickGatePlan([string]$Root, [string[]]$Files) {
         $module = $modules | Where-Object { $file.StartsWith("$($_.Folder)/") } | Select-Object -First 1
         if ($module) { & $addModule $module }
     }
-    # The scripts that reach a changed script by name, until no new one names one of them.
-    $reached = @($scripts)
-    $names = @($scripts | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object -Unique)
-    while ($names.Count -gt 0) {
-        $found = @(Find-QuickGateMentions -Root $Root -Names $names -Paths @('scripts/*.ps1') | Where-Object { $_ -notin $reached })
-        $reached += $found
-        $names = @($found | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object -Unique)
-    }
-    $pester = @($reached | Where-Object { $_ -like 'scripts/tests/*.Tests.ps1' -and (Test-Path -LiteralPath (Join-Path $Root $_)) } | Sort-Object -Unique)
+    $pester = @(Get-QuickGatePesterFiles -Root $Root -Changed $scripts | Where-Object { Test-Path -LiteralPath (Join-Path $Root $_) })
     [pscustomobject]@{
         PesterFiles = $pester
         AllPester = ($scripts.Count -gt 0 -and $pester.Count -eq 0)

@@ -26,6 +26,8 @@ BeforeAll {
             'scripts/tests/RunTool.Tests.ps1' = "& `"`$PSScriptRoot\..\run-tool.ps1`"`n"
             'scripts/tests/Registry.Tests.ps1' = "Get-Content `"`$PSScriptRoot\..\lib\registry.json`"`n"
             'scripts/tests/Other.Tests.ps1' = "# names AnotherBase.ps1 only`n"
+            'scripts/lib/Lists.ps1' = "# Base.ps1 and run-tool.ps1 are named here in a comment`n`$scripts = @{ 'run-tool.ps1' = 'a tool' }`n"
+            'scripts/tests/Lists.Tests.ps1' = ". `"`$PSScriptRoot\..\lib\Lists.ps1`"`n"
             'tools/androidworld/run_kestrel.py' = "print(1)`n"
             'docs/testing.md' = "# Testing`n"
         }
@@ -55,6 +57,11 @@ Describe 'The quick gate''s checks of a diff' {
         $plan.AnalysisFiles | Should -Be @('scripts/lib/Base.ps1')
         @($plan.GradleTasks).Count | Should -Be 0
         $plan.Python | Should -BeFalse
+    }
+
+    It 'follows only the scripts that load a changed script, not those that name it in a comment or in their data' {
+        (Get-QuickGatePlan -Root $root -Files @('scripts/run-tool.ps1')).PesterFiles | Should -Be @('scripts/tests/RunTool.Tests.ps1')
+        (Get-QuickGatePlan -Root $root -Files @('scripts/lib/Lists.ps1')).PesterFiles | Should -Be @('scripts/tests/Lists.Tests.ps1')
     }
 
     It 'runs a changed Pester file itself, and every Pester file when no script names a changed one' {
