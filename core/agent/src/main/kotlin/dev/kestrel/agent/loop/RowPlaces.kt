@@ -16,7 +16,6 @@ internal class RowPlaces {
     class Placed(val places: List<Int>, val motion: ScrollMotion?, val offsets: IntRange?)
 
     private var page: ListPage? = null
-    private var keys: List<String?> = emptyList()
 
     /** Whether the list gives its rows positions, once a page showed it; null before the first page. */
     var positioned: Boolean? = null
@@ -62,10 +61,10 @@ internal class RowPlaces {
         val before = page
         if (before != null && positions.any { it != null }) return stop(ListPage.UNMEASURED)
         if (again) {
-            if (before == null || viewport.bounds != before.list.bounds || bounds != before.rows || shown != keys) return stop(MOVED)
+            if (before == null || viewport.bounds != before.list.bounds || bounds != before.rows || shown != before.keys) return stop(MOVED)
             return Placed(bounds.indices.map { before.start + it }, before.motion, before.offsets)
         }
-        val follow = when (val next = before?.next(viewport, bounds, measured) ?: Follow.At(0, null)) {
+        val follow = when (val next = before?.next(viewport, bounds, shown, measured) ?: Follow.At(0, null)) {
             is Follow.Conflict -> return stop(next.why)
             is Follow.At -> next
         }
@@ -75,8 +74,7 @@ internal class RowPlaces {
             ScrollEvidence.Absent -> before?.motion
             else -> null
         }
-        page = ListPage(viewport, bounds, follow.start, motion, follow.offsets)
-        keys = shown
+        page = ListPage(viewport, bounds, shown, follow.start, motion, follow.offsets)
         return Placed(bounds.indices.map { follow.start + it }, motion, follow.offsets)
     }
 

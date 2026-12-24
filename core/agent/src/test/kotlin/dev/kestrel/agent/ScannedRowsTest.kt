@@ -222,7 +222,7 @@ class ScannedRowsTest {
     @Test
     fun rowsThatMovedWithoutAScrollEventAreNotTheRowsBefore() = runTest {
         val result = run(harness(scrolled(EIGHT, 0), Drag(ScrollEvidence.Absent, scrolled(EIGHT, 300))))
-        assertEquals(result, "No merged list of rows: a row showed other texts or another state on another page.", merged(result))
+        assertEquals(result, "No merged list of rows: ${ListPage.KEYS}.", merged(result))
     }
 
     // Plan 9B's A75: on kestrel-aw, TasksIncompleteTasksOnDate's read reached Tasks.org's end, where the next drag sent no
@@ -277,8 +277,25 @@ class ScannedRowsTest {
         }
         val (list, rows) = page(first)
         val (nextList, nextRows) = page(next)
-        val follow = ListPage(list, rows, 0, null).next(nextList, nextRows, MeasuredScroll(1, ScrollEvidence.Invalid(BACKWARDS), first, next))
+        val follow = ListPage(list, rows, rows.map { null }, 0, null).next(nextList, nextRows, nextRows.map { null }, MeasuredScroll(1, ScrollEvidence.Invalid(BACKWARDS), first, next))
         assertEquals(BACKWARDS, (follow as Follow.Conflict).why)
+    }
+
+    // A79 (A77's open issue): rows of one height match by their bounds at every whole number of rows, so a drag whose measured
+    // distance is a row short maps each row to the item before it. The rows that both pages show whole must keep their keys.
+    @Test
+    fun aDragThatMeasuredARowTooLittleIsNoEvidence() {
+        val first = scrolled(EIGHT, 0)
+        val next = scrolled(EIGHT, 600)
+        fun page(screen: ScreenSnapshot): Triple<ScreenElement, List<IntRect>, List<String?>> {
+            val list = screen.elements.indexOfFirst { it.scrollable }
+            val rows = ListRows.of(screen, list, RowEffect.READ, null)
+            return Triple(screen.elements[list], rows.map { screen.elements[it.index].bounds }, rows.map { it.key })
+        }
+        val (list, rows, keys) = page(first)
+        val (nextList, nextRows, nextKeys) = page(next)
+        val follow = ListPage(list, rows, keys, 0, null).next(nextList, nextRows, nextKeys, MeasuredScroll(1, ScrollEvidence.Valid(ScrollMotion(300, 900)), first, next))
+        assertEquals(ListPage.KEYS, (follow as? Follow.Conflict)?.why)
     }
 
     // Review of A74: a cut row at the page's edge may show fewer texts and no checkbox, but a row that both pages show whole
@@ -300,7 +317,7 @@ class ScannedRowsTest {
         val before = listOf("A", "B", "C", "D", "E").map { Item(null, it) }
         val after = before.map { if (it.texts.single() == "C") Item(null, "C", "Extra") else it }
         val result = readScreens(scrolled(before, 0), scrolled(after, 300), motions = listOf(ScrollMotion(300, 900)))
-        assertEquals(result, "No merged list of rows: a row showed other texts or another state on another page.", merged(result))
+        assertEquals(result, "No merged list of rows: ${ListPage.KEYS}.", merged(result))
     }
 
     @Test
