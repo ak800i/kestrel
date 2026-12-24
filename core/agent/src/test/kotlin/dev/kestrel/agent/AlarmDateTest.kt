@@ -497,6 +497,24 @@ class AlarmDateTest {
         assertTrue(h.lastRequestText(), h.lastRequestText().contains("1 alarm."))
     }
 
+    // Release 1.2.3's A71 run: at the list's top, One UI's expanded app bar went on changing after a slide, as its count of
+    // the time to the next alarm does each minute, while the list stayed where it was. The list's own window, not the whole
+    // screen, says whether a slide moved the list, so the unchanged list is its end and the read is complete.
+    @Test fun aSlideThatChangesOnlyTheAppBarHasReachedTheListsEnd() = runTest {
+        val h = listing(clock = SAMSUNG)
+        val list = UiAutomatorDump.snapshot(samsung("bootstrap-on").change("alarm_list") { it.copy(scrollable = true) })
+        val title = list.elements.single { it.viewId == null && it.label == "Alarm" }.key
+        h.samsungList(list)
+        var slides = 0
+        h.screen.on({ action, _ -> action is ScreenAction.Slide }) { shown ->
+            slides++
+            shown.copy(elements = shown.elements.map { if (it.key == title) it.copy(text = "Alarm in $slides minutes") else it })
+        }
+        h.run("which alarms do I have")
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("1 alarm."))
+        assertEquals(2, slides)
+    }
+
     @Test fun aClippedConflictStopsTheIntentThroughTheProductionReader() = runTest {
         val dump = samsung("list-clipped")
         val hidden = dump.elements.single { it.bounds.isEmpty && ScreenTree.idName(it.viewId) == "alarm_list_item" }
@@ -740,9 +758,10 @@ class AlarmDateTest {
             "button1" to if (repeatEditor) "editor" else "dated-editor", "menu_done" to "dated",
         )) {
             h.screen.on({ action, current ->
-                val element = (action as? ScreenAction.Tap)?.key?.let(current::element)
-                // A normal node click on the virtual day goes to the whole clickable calendar grid instead.
-                element != null && (element.clickable || action.press !in setOf(Press.ONCE, Press.VERIFIED)) &&
+                val key = (action as? ScreenAction.Tap)?.key ?: (action as? ScreenAction.TapCell)?.key
+                val element = key?.let(current::element)
+                // A node click on the virtual day goes to the whole clickable calendar grid instead; only a cell's tap presses it.
+                element != null && (element.clickable || action is ScreenAction.TapCell) &&
                     (ScreenTree.idName(element.viewId) ?: element.contentDescription) == id
             }) { shown(next) }
         }
@@ -753,7 +772,10 @@ class AlarmDateTest {
         val h = samsungMove()
         h.run("set an alarm for January 5")
         assertEquals(listOf(SHOW_ALARMS, intent.action), h.screen.sent.map { it.action })
-        assertEquals(6, h.screen.actions.filterIsInstance<ScreenAction.Tap>().size)
+        val taps = h.screen.actions.filterIsInstance<ScreenAction.Tap>()
+        assertEquals(5, taps.size)
+        assertTrue(taps.all { it.press == Press.VERIFIED })
+        assertEquals(1, h.screen.actions.filterIsInstance<ScreenAction.TapCell>().size)
         assertEquals(HOME, h.screen.current)
         assertTrue(h.lastRequestText(), h.lastRequestText().contains("the clock's alarm list shows it there"))
     }
@@ -769,7 +791,8 @@ class AlarmDateTest {
     @Test fun anEditorThatKeepsItsOldDateDoesNotReopenThePickerInALoop() = runTest {
         val h = samsungMove(repeatEditor = true)
         h.run("set an alarm for January 5")
-        assertEquals(5, h.screen.actions.filterIsInstance<ScreenAction.Tap>().size)
+        assertEquals(4, h.screen.actions.filterIsInstance<ScreenAction.Tap>().size)
+        assertEquals(1, h.screen.actions.filterIsInstance<ScreenAction.TapCell>().size)
         assertTrue(h.lastRequestText().contains("did not change"))
     }
 

@@ -113,6 +113,21 @@ class TapTest {
         }
     }
 
+    // A virtual cell's tap is one gesture on the cell's own bounds, never the node's click, and never a second press
+    // (plan 9C: the day of Samsung Clock's date picker; release 1.2.3's check of the press policies).
+    @Test
+    fun aCellIsTappedOnceByAGestureOnItsOwnBounds() = runBlocking {
+        screen.open("PressActivity", "Press fixture")
+
+        assertEquals(ActionResult.Done(ActionMethod.GESTURE), actions.tapCell(screen.awaitElement { it.label == "STUBBORN" }.key))
+        screen.awaitElement { it.label == "Pressed 1" }
+        delay(1_000)
+        assertTrue(screen.session.snapshots.current().snapshot.elements.any { it.label == "Pressed 1" })
+        assertEquals(ActionResult.CHANGED, actions.tapCell(screen.awaitElement { it.label == "STUBBORN" }.key, expected = { false }))
+        delay(500)
+        assertTrue(screen.session.snapshots.current().snapshot.elements.any { it.label == "Pressed 1" })
+    }
+
     @Test
     fun aRefusedClickThatDidNothingIsPressedOnceMoreByAGestureOnlyWhenVerified() = runBlocking {
         screen.open("PressActivity", "Press fixture")

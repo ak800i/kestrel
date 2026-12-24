@@ -73,7 +73,7 @@ enum class GlobalKind { BACK, HOME }
  * How often a tap may press (design D32 item 29): [ONCE] presses once and reports an uncertain result instead of
  * pressing again; [VERIFIED] presses a second time only when a fresh snapshot shows that the first press changed nothing.
  */
-enum class Press { ONCE, VERIFIED, EXACT_CELL }
+enum class Press { ONCE, VERIFIED }
 
 /**
  * What the element of a key looked like in the observation that the model acted on (design D32 item 27): `:app` checks
@@ -167,6 +167,14 @@ sealed interface ScreenAction {
 
     /** A tap at a point, for an OCR line (design D20). */
     data class TapAt(val x: Int, val y: Int) : ScreenAction
+
+    /**
+     * One tap of a virtual cell, such as a day of a clock's date picker whose grid alone takes clicks, by a gesture on the
+     * cell's own bounds while the cell is still where and what the snapshot showed; it never presses twice.
+     */
+    data class TapCell(val key: String, val expect: Expect) : ScreenAction {
+        override fun toString(): String = "TapCell(key=${key.length} chars)"
+    }
 
     /** Sets the whole field to [text], a vault value only after the owner's yes (design D17). */
     data class SetText(val key: String, val expect: Expect, val text: String) : ScreenAction {

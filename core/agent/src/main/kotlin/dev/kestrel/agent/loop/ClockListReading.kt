@@ -17,7 +17,17 @@ internal class ClockWindow(
     val hidden: List<String> = emptyList(),
     val hiddenAbove: Boolean = false,
     val hiddenBelow: Boolean = false,
-)
+) {
+    /**
+     * Whether this window shows the list exactly as [other] does: the same edges and the same cards at the same places. A
+     * scroll after which the list's window is the same left the list where it was, also when something else on the screen
+     * changed, such as One UI's app bar, whose count of the time to the next alarm changes each minute.
+     */
+    fun sameAs(other: ClockWindow): Boolean =
+        top == other.top && bottom == other.bottom && hidden == other.hidden && hiddenAbove == other.hiddenAbove &&
+            hiddenBelow == other.hiddenBelow && cards.size == other.cards.size &&
+            cards.zip(other.cards).all { (one, two) -> one.card == two.card && one.top == two.top && one.bottom == two.bottom && one.summary == two.summary }
+}
 
 /**
  * A card of the alarm list as one window shows it: its alarm, or null when the window cuts off the card's time or its

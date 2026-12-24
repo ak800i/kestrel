@@ -15,9 +15,6 @@ enum class PressPolicy {
      * before the press; never a third. A window that changed gives [ActionResult.UNCERTAIN].
      */
     VERIFIED,
-
-    /** A virtual cell with a clickable grid as its parent: use only the verified cell's own visible bounds. */
-    EXACT_CELL,
 }
 
 /** The plain check of [PressPolicy.VERIFIED]. */
