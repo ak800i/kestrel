@@ -180,6 +180,25 @@ class AgentToolsTest {
         assertEquals(null, report.modelSwitch)
     }
 
+    // A79: a page of a text of lines ends at the end of a line and the next page begins with the next line, so that no line,
+    // such as a record of a table in a note, is split between two pages; the pages then need no overlap.
+    @Test
+    fun lookCloserEndsAPageOfLinesAtTheEndOfALine() = runTest {
+        val note = (1..60).joinToString("\n") { "Recipe $it|A dish for any day.|2 servings|10 mins|as needed|" + "Cook it well. ".repeat(4).trim() }
+        val screen = ScreenBuilder.screen("com.example.notes") { field("Note", note, 300, viewId = "editor") }
+        val closer = call("look_closer", "Note", null, null, "reason" to "read the whole note")
+        val harness = Harness(screen, listOf(closer, closer, call("fail", null, null, null, "reason" to "Stop.")))
+
+        harness.run("Read my note")
+
+        val first = harness.requestText(1).substringAfter("look_closer read characters ")
+        val second = harness.requestText(2).substringAfterLast("look_closer read characters ")
+        val end = first.substringAfter("–").substringBefore(" ").toInt()
+        assertEquals(first, '\n', note[end - 1])
+        assertTrue(first, end <= 4000)
+        assertTrue(second, second.startsWith("${end + 1}–"))
+    }
+
     // A78: a tap on a key that shows one digit names the readout's digits before and after it, and says when they are not
     // the digits before followed by that key, so that a wrong key or a doubled press shows at once.
     @Test

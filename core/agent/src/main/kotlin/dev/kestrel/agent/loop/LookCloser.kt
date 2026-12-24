@@ -33,7 +33,7 @@ internal class LookCloser(private val run: TaskRun) {
     private val calls = mutableMapOf<Signature, Int>()
     private var ocrMissing = false
 
-    // How far look_closer read each cut text, by the element's key: the text that it read and the character after its last page.
+    // How far look_closer read each cut text, by the element's key: the text that it read and where its next page starts.
     private class Reading(val text: String, val next: Int)
 
     private val readings = mutableMapOf<String, Reading>()
@@ -41,22 +41,25 @@ internal class LookCloser(private val run: TaskRun) {
     /**
      * The text step (plan 9B, A78): on a target whose line cut its text ([TableEntry.fullText]), the text that the tree holds,
      * redacted, in pages of [PAGE] characters, before any OCR or picture; each page reads new characters, so it is progress, as a
-     * list read's page is. A later call on the same text goes on where the
-     * last page ended, [OVERLAP] characters back, so that the model can join the pages; a text that changed since starts
-     * again at its first character, and says so. Null when the target's line cut nothing, or its text was read to its end.
+     * list read's page is. A page of a text of lines ends at the end of its last whole line, and the next page begins with the
+     * next line, so that no line, such as a record of a table, is split (plan 9B, A79); a page that holds no line break goes on
+     * where the last page ended, [OVERLAP] characters back, so that the model can join the pages. A text that changed since
+     * starts again at its first character, and says so. Null when the target's line cut nothing, or its text was read to its end.
      */
     private suspend fun text(call: AgentCall.LookCloser, target: TableEntry): Done? {
         val whole = target.fullText ?: return null
         val key = target.key ?: return null
         val before = readings[key]
         val changed = before != null && before.text != whole
-        val start = if (before == null || changed) 0 else before.next
-        if (start >= whole.length) return null
-        val from = safe(whole, if (start == 0) 0 else start - OVERLAP)
-        val end = safe(whole, minOf(whole.length, from + PAGE))
-        readings[key] = Reading(whole, end)
+        val from = if (before == null || changed) 0 else before.next
+        if (from >= whole.length) return null
+        val limit = safe(whole, minOf(whole.length, from + PAGE))
+        val lineEnd = whole.lastIndexOf('\n', limit - 1).takeIf { limit < whole.length && it >= from }
+        val end = lineEnd?.plus(1) ?: limit
+        val following = if (lineEnd != null) end else safe(whole, end - OVERLAP)
+        readings[key] = Reading(whole, following)
         val again = if (changed) " The text changed since the last read, so this starts again at its first character." else ""
-        val next = if (end >= whole.length) "This is the end of the text." else "look_closer on [${target.number}] again reads on from character ${end - OVERLAP + 1}."
+        val next = if (end >= whole.length) "This is the end of the text." else "look_closer on [${target.number}] again reads on from character ${following + 1}."
         val line = "look_closer read characters ${from + 1}–$end of ${whole.length} of [${target.number}]'s text.$again $next\n" +
             run.quoting.quoteWhole(whole.substring(from, end))
         run.auditNote(Tools.LOOK_CLOSER, line)
