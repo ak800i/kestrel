@@ -49,6 +49,7 @@ class PhoneMeetingsTest {
         var perAlarm: java.time.Duration = java.time.Duration.ZERO
         override fun now() = now.atZone(zone)
         override fun read() = cards.toList()
+        override fun shown() = cards.toList()
         override fun inFront() = true
         override fun create(alarm: PhoneAlarm, skipUi: Boolean) {
             now += perAlarm

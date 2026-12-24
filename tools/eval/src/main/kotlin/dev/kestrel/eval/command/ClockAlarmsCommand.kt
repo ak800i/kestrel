@@ -346,13 +346,15 @@ internal class SamsungPhoneClock(private val session: Session, private val envir
         return if (button == null) null else listOf(card)
     }
 
+    override fun shown(): List<PhoneAlarm>? = PhoneAlarmPage.read(screen(), now().toLocalDate())?.cards
+
     override fun delete() {
         val (x, y) = checkNotNull(button).centre
         button = null
         expected = null
         recording = emptyList()
         device.once("input tap $x $y")
-        session.console.line("Recovery: checking removal against the full inventory.")
+        session.console.line("Recovery: checking the removal where the list shows it.")
     }
 
     // The device's instant in its own zone: the zone that Samsung Clock rings in, read each time, never assumed.

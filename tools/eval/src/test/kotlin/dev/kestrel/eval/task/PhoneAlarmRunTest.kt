@@ -36,12 +36,16 @@ class PhoneAlarmRunTest {
     private var selected = listOf(alarm)
     private var front = true
     private var takesExisting = false
+    private var reads = 0
+    private var deletes = true
     private val clock = object : PhoneAlarmUi {
         override fun now() = current.atZone(BELGRADE)
         override fun read(): List<PhoneAlarm>? {
+            reads++
             current += perRead
             return if (complete) cards.toList() else null
         }
+        override fun shown(): List<PhoneAlarm>? = if (complete) cards.toList() else null
         override fun inFront() = front
         override fun create(alarm: PhoneAlarm, skipUi: Boolean) {
             states += store.read().operations.last().state
@@ -57,10 +61,66 @@ class PhoneAlarmRunTest {
         override fun selected() = selected
         override fun delete() {
             states += store.read().operations.last().state
-            cards.remove(selected.single())
+            if (deletes) cards.remove(selected.single())
         }
     }
     private val session = PhoneAlarmRun(store, clock)
+
+    // Release 1.2.3: the recovery read the whole list after each removal, 16 times for meetings-alarms on the A71. It reads
+    // it once before the removals and once after them, and confirms each removal where the list shows it.
+    @Test fun recoveryReadsTheWholeListOnceBeforeAndOnceAfterItsRemovals() {
+        val three = PhoneAlarms.reserve(run, listOf(owner), 3, now.atZone(BELGRADE))
+        val alarms = three.times.mapIndexed { index, time -> owner.copy(time = time, label = three.marker + "ABC"[index], on = true) }
+        try {
+            store.create(three.copy(operations = alarms.map { PhoneOperation(it, AlarmState.CREATED) }))
+            cards += alarms
+            val deleted = mutableListOf<PhoneAlarm>()
+            val recovery = PhoneAlarmRun(
+                store,
+                object : PhoneAlarmUi by clock {
+                    override fun select(alarm: PhoneAlarm) {
+                        selected = listOf(alarm)
+                    }
+                    override fun delete() {
+                        deleted += selected.single()
+                        cards.remove(selected.single())
+                    }
+                },
+            )
+            reads = 0
+            recovery.recover()
+            assertEquals(2, reads)
+            assertEquals(alarms.reversed(), deleted)
+            assertEquals(listOf(owner), cards)
+            assertTrue(Files.notExists(path))
+        } finally {
+            Files.deleteIfExists(path)
+        }
+    }
+
+    // A deletion that the list still shows stops the recovery before the next one, and the record stays.
+    @Test fun aRemovalThatTheListStillShowsStopsTheRecovery() = withRecord {
+        session.create(alarm, true, null)
+        deletes = false
+        assertThrows(IllegalStateException::class.java) { session.recover() }
+        assertEquals(AlarmState.DELETING, store.read().operations.single().state)
+        assertTrue(Files.exists(path))
+    }
+
+    // An owner's card that a removal took with it is found by the final read of the whole list, and the record stays.
+    @Test fun anOwnersCardLostAtARemovalFailsTheFinalComparison() = withRecord {
+        session.create(alarm, true, null)
+        val recovery = PhoneAlarmRun(
+            store,
+            object : PhoneAlarmUi by clock {
+                override fun delete() {
+                    cards.clear()
+                }
+            },
+        )
+        assertThrows(IllegalStateException::class.java) { recovery.recover() }
+        assertTrue(Files.exists(path))
+    }
 
     @Test fun thePhonePromptAndSingleGrantAgreeWithTheDurablePlanBeforeAnIntent() {
         val fixture = FakeRun(dev.kestrel.eval.device.DeviceKind.A71)
