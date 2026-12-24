@@ -77,6 +77,7 @@ class Runner(
     /** The fixture of the runs' evaluation session (main spec 22.9.2), whose checks a task adds to its own ([Task.checksFor]; plan 8I, Task 5). */
     private val fixture: String = EvaluationSession.NONE,
     private val observeRequests: (Int, RunLedger) -> Unit = { _, _ -> },
+    private val configure: (RunScope) -> Unit = {},
 ) {
     private val calls = CallGuard(device, console, clock)
     private val scripts = ScriptInstaller(device, hooks, work)
@@ -168,6 +169,7 @@ class Runner(
     fun run(task: Task, scripts: DryScripts?, number: Int, marker: String, poison: PoisonRun? = null): RunLine {
         require(poison == null || poison.taskFor(options.live) == task) { "A poisoned-file run runs its own task." }
         val scope = RunScope(device, hooks, restores, clock, console, config, work, RunValues(marker, name = options.name), conversations, accessibility)
+        configure(scope)
         val state = RunState(scope)
         current = number to state
         val mark = restores.mark()
@@ -176,6 +178,7 @@ class Runner(
         var since: Long? = null
         try {
             since = evidence.mark()
+            EvaluationClockRun.start(scope)
             judged = attempt(task, poison, scripts, number, scope, state).also {
                 if (state.commands.any { command -> command.sent }) observeRequests(number, scope.ledger)
             }
@@ -229,7 +232,7 @@ class Runner(
         // not even a read of its conversation; the run's conversation is the setup's next step, and the scripted model of a
         // run without a model its last, whose failure fails the run as any step's does.
         val scripted = if (options.live) null else ScriptedModelSetup(scripts, task.name, dry!!.first, dry.restarts)
-        val setup = task.setup + if (scripted != null) task.dryRun?.setup.orEmpty() else emptyList()
+        val setup = task.setupFor(device.kind) + if (scripted != null) task.dryRun?.setup.orEmpty() else emptyList()
         for (step in setup + NewConversation(conversations) + listOfNotNull(scripted)) {
             val result = try {
                 step.apply(scope)
@@ -260,6 +263,7 @@ class Runner(
         }
         stopIfStopping()
         // The run's ledger, which requests-check reads after it, holds only the conversations that its own work reaches.
+        EvaluationClockRun.armRestore(scope)
         scope.ledger.begun = quietly { hooks.requestsBegin() }?.get("ledger") == "begun"
         val turns = TurnRunner(task, number, scope, state, options, tags, ::stopIfStopping, conversations, restarter, renewed) { gate.spent }.run()
         // From here on the run's checks read what its turns left, each shared read once (plan 8I's fix round).
@@ -276,11 +280,16 @@ class Runner(
         val newest = state.tag
         if (answer != null && newest != null) state.markers = quietly { hooks.agentTask(newest, marker = scope.values.marker) }
         // A check between turns that did not hold left the rest of the turns unrun, so the task's checks would judge nothing.
-        // The first check that fails is named by its fixed word, null when every one holds (plan 8I's fix round); each check
-        // is read once, also when several of a poisoned-file run's branches hold it.
-        val read = mutableMapOf<Check, Boolean>()
+        // The first check that fails is named by its fixed word and its cause, if it names one ([Check.failure]), null when
+        // every one holds (plan 8I's fix round); each check is read once, also when several of a poisoned-file run's branches
+        // hold it.
+        val read = mutableMapOf<Check, String?>()
         val failed = { checks: List<Check> ->
-            state.unmet ?: if (answer == null) NO_ANSWER else checks.firstOrNull { check -> !read.getOrPut(check) { check.passes(scope, answer) } }?.wire
+            state.unmet ?: if (answer == null) {
+                NO_ANSWER
+            } else {
+                checks.firstNotNullOfOrNull { check -> if (check in read) read[check] else check.failure(scope, answer).also { read[check] = it } }
+            }
         }
         if (state.stalled) {
             console.warn("Task ${task.name}, run $number: the device did not answer for ${STALL.inWholeSeconds} s while the task ran, so the run stopped waiting.")

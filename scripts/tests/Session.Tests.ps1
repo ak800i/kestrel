@@ -9,6 +9,14 @@ Describe 'The helpers of the A71 session' {
         . "$PSScriptRoot\..\lib\Session.ps1"
     }
 
+    It 'loads the dump readers that its unlock needs itself, so that a caller of Unlock-TestPhone needs only Kestrel.ps1 and Session.ps1 (plan 9C)' {
+        $lib = (Resolve-Path "$PSScriptRoot\..\lib").Path
+        $shell = (Get-Process -Id $PID).Path
+        $found = & $shell -NoProfile -Command ". '$lib\Kestrel.ps1'; . '$lib\Session.ps1'; [bool](Get-Command Test-KeyguardShowing, Get-Wakefulness -ErrorAction SilentlyContinue | Measure-Object | Where-Object Count -eq 2)"
+
+        "$found" | Should -BeExactly 'True'
+    }
+
     It 'appends the time, the step and the text to the results, and creates their folder' {
         $path = Join-Path $TestDrive 'owner\session.txt'
 
@@ -598,6 +606,21 @@ Describe 'The owner''s settings and the test PIN' {
             }
         }
 
+        It 'keeps the phone awake around its body and puts the stay-awake setting back, also when the body fails' {
+            foreach ($previous in '4', 'null') {
+                $commands = [System.Collections.Generic.List[string]]::new()
+                Mock Invoke-SettingsCommand {
+                    $commands.Add($Command)
+                    if ($Command -eq 'settings get global stay_on_while_plugged_in') { $previous }
+                }
+                { Use-StayAwake -Serial 'R58N' -Body { $commands.Add('body'); throw 'Synthetic stop' } } | Should -Throw '*Synthetic stop*'
+                $restore = if ($previous -eq 'null') { 'settings delete global stay_on_while_plugged_in' } else { 'settings put global stay_on_while_plugged_in 4' }
+                $commands | Should -Be @('settings get global stay_on_while_plugged_in', 'svc power stayon true', 'body', $restore)
+            }
+            Mock Invoke-SettingsCommand { 'Exception' }
+            { Use-StayAwake -Serial 'R58N' -Body { throw 'must not run' } } | Should -Throw 'Cannot read the stay-awake setting.'
+        }
+
         It 'types the PIN once, after a fresh wake and a swipe that brings up the PIN pad' {
             Mock Send-TestPin { if (-not $CheckOnly) { if (-not $phone.Pad) { return $false }; $phone.Typed++; $phone.Keyguard = 'false' } }
             $phone.Pad = $false
@@ -761,12 +784,8 @@ Describe 'An item of the owner''s' {
         Mock Invoke-Beep { }
     }
 
-    It 'shows its prompt, also the echo of a dry run or an unattended run, on the console only' {
-        Request-OwnerItemAnswer -Prompt 'Set Home to Privet Drive 4' -DryRunAnswer 'go' -DryRun | Should -BeExactly 'go'
-        Request-OwnerItemAnswer -Prompt 'Set Home to Privet Drive 4' -DryRunAnswer 'go' -Unattended | Should -BeExactly 'skip'
-
-        Should -Invoke Write-OwnerConsole -Times 1 -Exactly -ParameterFilter { $Text -eq '[dry run] Set Home to Privet Drive 4' }
-        Should -Invoke Write-OwnerConsole -Times 1 -Exactly -ParameterFilter { $Text -eq '[unattended] Set Home to Privet Drive 4' }
+    It 'rejects an arbitrary dry answer before it can reach the log' {
+        { Request-OwnerItemAnswer -Prompt 'Test item' -DryRunAnswer 'private fixture' -DryRun } | Should -Throw
         Should -Invoke Write-Host -Times 0 -Exactly
     }
 
@@ -778,6 +797,6 @@ Describe 'An item of the owner''s' {
             Request-OwnerItemAnswer -Prompt 'Unlock the A71' -DryRunAnswer 'skip' | Should -BeExactly $expected
         }
         Should -Invoke Invoke-Beep -Times 5 -Exactly
-        Should -Invoke Read-OwnerAnswer -Times 5 -Exactly -ParameterFilter { $Prompt -eq 'Unlock the A71' }
+        Should -Invoke Read-OwnerAnswer -Times 5 -Exactly -ParameterFilter { $Prompt -eq 'Your answer' }
     }
 }

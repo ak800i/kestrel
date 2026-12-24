@@ -1,5 +1,6 @@
 package dev.kestrel.screen.read
 
+import dev.kestrel.screen.model.ClippedNode
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenJson
 import dev.kestrel.screen.model.TextBounds
@@ -32,6 +33,45 @@ class SnapshotBuilderTest {
         assertEquals(listOf("Ana Petrović Online", "Ana Petrović", "Online"), elements.map { it.label })
         assertEquals(listOf(null, 0, 0), elements.map { it.parent })
         assertNull("the row's own text", elements[0].text)
+    }
+
+    // One UI's recent settings searches: a tappable chip holds its own Delete button, which takes its own taps, so the
+    // chip is named after its text alone, as the observation shows it, and a tap on it is no deletion (plan 9C, Task 22).
+    @Test
+    fun aTappableRowIsNotNamedAfterAnActionableElementInsideIt() {
+        val chip = FakeNode(
+            clickable = true,
+            className = "android.widget.LinearLayout",
+            children = listOf(
+                FakeNode(text = "screen timeout", className = "android.widget.TextView"),
+                FakeNode(contentDescription = "Delete screen timeout", clickable = true, className = "android.widget.ImageView"),
+            ),
+        )
+
+        val elements = build(FakeWindow(FakeNode(className = "android.widget.FrameLayout", children = listOf(chip)))).snapshot.elements
+
+        assertEquals(listOf("screen timeout", "screen timeout", "Delete screen timeout"), elements.map { it.label })
+    }
+
+    // A node that the snapshot leaves out keeps only its view ID and its place among the elements: before, between or after.
+    @Test
+    fun aLeftOutNodeKeepsItsViewIdAndItsPlaceButNoLabel() {
+        fun row(id: String, bounds: IntRect, visible: Boolean = true) = FakeNode(
+            viewId = "dev.app:id/$id", clickable = true, bounds = bounds, visible = visible,
+            children = listOf(FakeNode(text = "secret $id", bounds = bounds)),
+        )
+        val root = FakeNode(
+            className = "android.widget.FrameLayout", bounds = IntRect(0, 0, 1000, 1000),
+            children = listOf(row("above", IntRect(0, 0, 0, 0)), row("first", IntRect(0, 0, 1000, 100)), row("hidden", IntRect(0, 100, 1000, 200), visible = false), row("last", IntRect(0, 200, 1000, 300)), row("below", IntRect(0, 2000, 1000, 2100))),
+        )
+        val snapshot = build(FakeWindow(root, bounds = IntRect(0, 0, 1000, 1000))).snapshot
+        val labels = snapshot.elements.map { it.label }
+        assertEquals(listOf("secret first", "secret first", "secret last", "secret last"), labels)
+        assertEquals(
+            listOf(ClippedNode("dev.app:id/above", 0), ClippedNode("dev.app:id/hidden", 2), ClippedNode("dev.app:id/below", 4)),
+            snapshot.windows.single().clipped,
+        )
+        assertTrue(snapshot.toString(), "secret" !in ScreenJson.encode(snapshot).substringAfter("\"clipped\"").substringBefore("]"))
     }
 
     @Test

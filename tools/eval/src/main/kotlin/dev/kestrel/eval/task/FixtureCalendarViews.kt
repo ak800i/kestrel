@@ -58,28 +58,29 @@ internal class FixtureCalendarViews private constructor(val packageName: String)
     }
 }
 
-/** Rehearsal only: calibrate the script's reminder words against real fixture detail screens, never against provider rows. */
+/**
+ * Rehearsal only: check the calendar app's reminder words ([CalendarApps.reminderWords]), which the device's dry script
+ * waits for, against real fixture detail screens, never against provider rows.
+ */
 internal data class ReadFixtureReminders(val calendar: FixtureCalendar) : Setup {
     override fun apply(scope: RunScope): SetupResult {
         val events = calendar.events.filter { it.reminder != null }
         require(events.isNotEmpty())
         val views = FixtureCalendarViews.resolve(scope)
+        val words = CalendarApps.reminderWords(views.packageName)
+            ?: return SetupResult.Untestable("its calendar app ${views.packageName} has no reminder words in ${CalendarApps.FILE.removePrefix("/")}")
         val permission = "android.permission.READ_CALENDAR"
         val canRead = permission in Dumps.grantedPermissions(scope.device.read("dumpsys package ${views.packageName}"), listOf(permission))
         scope.console.line("calendarRead=${word(canRead)}")
         val verified = events.count { event ->
             val view = views.detail(scope, event)
-            val shape = if (!view.marked) null else SHAPES.entries.firstOrNull { (_, suffix) -> views.shows(scope, "${event.reminder} $suffix") }?.key
-            scope.console.line("view=event front=${view.front} marked=${word(view.marked)} reminder=${shape ?: "unverified"}")
-            shape == "minutes-before"
+            val shown = view.marked && views.shows(scope, "${event.reminder} $words")
+            scope.console.line("view=event front=${view.front} marked=${word(view.marked)} reminder=${if (shown) "verified" else "unverified"}")
+            shown
         }
         if (verified != events.size) throw SetupFailed("Verified the reminder display on $verified of ${events.size} marked Calendar detail screens.")
         return SetupResult.Ready
     }
 
     private fun word(value: Boolean) = if (value) "yes" else "no"
-
-    private companion object {
-        val SHAPES = mapOf("minutes-before" to "minutes before", "min-before" to "min before", "minutes" to "minutes", "min" to "min")
-    }
 }

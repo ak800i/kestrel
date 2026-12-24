@@ -4,6 +4,7 @@ import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.device.UiNode
 import java.time.DayOfWeek
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -11,7 +12,7 @@ import java.util.Locale
  * Only facts needed by the oracle leave a Clock hierarchy. In particular it never stores an alarm label. [rings] is when
  * the alarm rings as its card says it, or null when the card does not say it in a form that the read knows.
  */
-internal data class ListedAlarm(val time: LocalTime, val enabled: Boolean, val factory: Boolean, val rings: AlarmDays?)
+internal data class ListedAlarm(val time: LocalTime, val enabled: Boolean, val factory: Boolean, val rings: AlarmDays?, val matchesDatedAlarm: Boolean = false)
 
 /**
  * When an alarm rings, as Clock's card says it (live-fix of plan 9A): once today, once tomorrow, or every week on [Weekly.days].
@@ -73,7 +74,7 @@ internal sealed interface AlarmDays {
     }
 }
 
-internal class AlarmPage(screen: UiDump, private val clock: String) {
+internal class AlarmPage(screen: UiDump, private val clock: String, private val expected: PhoneAlarm? = null) {
     private val nodes = screen.nodes
     private val own = nodes.indices.filter { nodes[it].packageName == clock }
 
@@ -142,7 +143,10 @@ internal class AlarmPage(screen: UiDump, private val clock: String) {
             (repeat == null || listOf(repeat.description, repeat.text).any { days.matches(words(it)) })
         // A label ends with ". " before the schedule, so the schedule is what follows the last one; a label may name a day.
         val rings = schedule?.let { AlarmDays.parse(it.substringAfterLast(". ")) }
-        return ListedAlarm(time, enabled, factory, rings)
+        val dated = expected?.rings?.let { date ->
+            enabled && time == expected.time && DATES.any { schedule == "${expected.label}. Scheduled for ${it.format(date)}" }
+        } ?: false
+        return ListedAlarm(time, enabled, factory, rings, dated)
     }
 
     private fun time(match: MatchResult, followingMeridiem: String = ""): LocalTime? {
@@ -159,6 +163,7 @@ internal class AlarmPage(screen: UiDump, private val clock: String) {
 
     companion object {
         private val SPACE = Regex("""[\s\p{Z}\p{Cf}]+""")
+        private val DATES = listOf("MMMM d", "MMMM d, uuuu", "EEE, MMM d", "EEE, MMM d, uuuu").map { DateTimeFormatter.ofPattern(it, Locale.ENGLISH) }
         private const val CLOCK_TIME = """(\d{1,2}):(\d{2})(?:\s*([ap])\.?m\.?)?"""
         private val TIME = Regex(CLOCK_TIME, RegexOption.IGNORE_CASE)
         private val SUMMARY = Regex("""\b$CLOCK_TIME\s+Alarm is currently (enabled|disabled)[.!]?$""", RegexOption.IGNORE_CASE)

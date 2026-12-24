@@ -123,7 +123,8 @@ class HookClient(private val device: Device) {
     }
 
     companion object {
-        private val TIMEOUT = 60.seconds
+        /** The longest that one hook call may take; a grant that it carries reaches Kestrel within it ([dev.kestrel.eval.run.EvaluationClockRun.grantCutoff]). */
+        val TIMEOUT = 60.seconds
         private const val AUTHORITY = "dev.kestrel.hooks"
         private const val ANSWERED = 0
         private const val FAILED = 1

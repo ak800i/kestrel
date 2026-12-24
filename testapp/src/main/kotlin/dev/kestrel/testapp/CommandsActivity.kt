@@ -85,7 +85,8 @@ class CommandsActivity : ComponentActivity() {
 
                     override fun onStartTrackingTouch(bar: SeekBar) = Unit
 
-                    override fun onStopTrackingTouch(bar: SeekBar) = Unit
+                    // One UI's Font size takes its value only here, at the end of a touch (plan 9C, Task 22).
+                    override fun onStopTrackingTouch(bar: SeekBar) = report("Seek bar set ${bar.progress}")
                 })
             },
         )

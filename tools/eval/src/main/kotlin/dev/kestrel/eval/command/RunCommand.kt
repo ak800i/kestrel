@@ -1,5 +1,6 @@
 package dev.kestrel.eval.command
 
+import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.report.PlannedRuns
 import dev.kestrel.eval.report.ResultsFile
@@ -50,9 +51,12 @@ class RunCommand(private val environment: Environment, private val command: Comm
             return 0
         }
         // Every script that the runs install for the fixture: the first, then one for each restart.
-        val scripts = if (command.live) emptyList() else dryRun!!.scriptsFor(command.customizations)
+        if (!command.live && session.device.kind == DeviceKind.A71 && dryRun?.phoneScript == null) {
+            throw Refusal("This task has no A71 dry script.")
+        }
+        val scripts = if (command.live) emptyList() else dryRun!!.scriptsFor(command.customizations, session.device.kind)
         val runs = PlannedRuns.count(executed, if (command.dryRun) 1 else command.runs, session.console::warn)
-        return session.guarded {
+        return session.guarded(live = command.live) {
             session.prepare(listOf(executed), command.live, scripts)
             val evaluation = session.evaluation(command.customizations)
             val options = RunOptions(command.live, command.model, command.name)

@@ -55,13 +55,14 @@ function Format-TestDeviceCommand([string]$Serial, [string]$Command) {
 # empty line, which is dropped. A busy device, or one whose system is still starting, sometimes fails the command, so it
 # is repeated before it fails for good with the device's last complaint. The command runs only on the device that
 # Assert-TestDevice accepted for the serial, and throws at once on another one.
-function Invoke-SettingsCommand([string]$Serial, [string]$Command) {
+function Invoke-SettingsCommand([string]$Serial, [string]$Command, [switch]$Once) {
     $adb = Get-Adb
     $guarded = Format-TestDeviceCommand -Serial $Serial -Command "$Command && echo && echo kestrel-end"
     # Keeps adb's error lines as part of the answer, so that they neither stop the script nor fill the console.
     $ErrorActionPreference = 'Continue'
     $complaint = ''
     foreach ($try in 1..3) {
+        if ($Once -and $try -gt 1) { break }
         if ($try -gt 1) { Start-Sleep -Seconds 2 }
         $answer = @(& $adb -s $Serial shell $guarded 2>&1)
         $errors = @($answer | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
@@ -508,8 +509,8 @@ function Assert-TestDevice([string]$Serial, [switch]$AllowDailyPhone, [ValidateS
         if ($testAvd -and -not (Test-AvdServesNeed -Role $testAvd.Role -Needs $Needs)) { break }
         $device = if ($testAvd) {
             @{ Property = 'ro.boot.qemu.avd_name'; Pattern = $testAvd.Name; Avd = $testAvd }
-        } elseif ($model -like 'SM-A715F*') {
-            @{ Property = 'ro.product.model'; Pattern = 'SM-A715F*' }
+        } elseif (-not $avd -and $Serial -ceq 'R58N66RVD7Z' -and $model -ceq 'SM-A715F') {
+            @{ Property = 'ro.product.model'; Pattern = $model; A71 = $true }
         } elseif ($model -like 'SM-S916*' -and $AllowDailyPhone) {
             @{ Property = 'ro.product.model'; Pattern = 'SM-S916*' }
         }

@@ -48,4 +48,24 @@ object SliderMath {
 
     /** What set_slider answers for an element without a range, which is no slider. */
     val NOT_A_SLIDER = ActionResult.Failed("It isn't a slider.")
+
+    /**
+     * Where a finger presses a slider of [left] and [width] pixels for [fraction] of its range, when its track leaves
+     * [inset] pixels at each end to its thumb, as a View SeekBar's padding and a Compose Slider's thumb radius do.
+     */
+    fun pressX(left: Int, width: Int, fraction: Float, inset: Float = 0f): Int =
+        (left + inset + fraction.coerceIn(0f, 1f) * (width - 1 - 2 * inset)).roundToInt().coerceIn(left, left + width - 1)
+
+    /**
+     * The inset at each end of the track that explains why a press at [x] put the slider at [fraction] of its range, or
+     * null when that press tells nothing: at an end, where the slider stops, or near the middle, where the inset does not
+     * matter.
+     */
+    fun inset(left: Int, width: Int, x: Int, fraction: Float): Float? {
+        if (fraction <= 0f || fraction >= 1f || abs(2 * fraction - 1f) < MIDDLE) return null
+        val inset = (fraction * (width - 1) - (x - left)) / (2 * fraction - 1f)
+        return inset.takeIf { it >= 0f && it < (width - 1) / 2f }
+    }
+
+    private const val MIDDLE = 0.05f
 }

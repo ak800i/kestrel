@@ -175,14 +175,20 @@ try {{ Read-OwnerAnswer $Prompt }} finally {{ [IO.File]::WriteAllText($Marker, '
     $unanswered = New-RunScript (@'
 param([string]$Marker)
 . '{0}\Kestrel.ps1'
+. '{0}\Session.ps1'
+$lines = [Collections.Generic.Queue[string]]::new([string[]]@('private typed fixture', ' Q '))
 function Get-ConsoleLine {{
     $line = [System.Threading.Tasks.TaskCompletionSource[string]]::new()
-    $line.SetResult([NullString]::Value)
+    if ($lines.Count) {{ $line.SetResult($lines.Dequeue()) }} else {{ $line.SetResult([NullString]::Value) }}
     $line.Task
 }}
 'started'
 try {{
-    $answer = Read-OwnerAnswer 'Press Enter to call the test contact'
+    Request-OwnerItemAnswer 'Dry item' 'go' -DryRun | Out-Null
+    Request-OwnerItemAnswer 'Automatic item' 'go' -Unattended | Out-Null
+    Request-OwnerItemAnswer 'First item' 'skip' | Out-Null
+    Request-OwnerItemAnswer 'Second item' 'skip' | Out-Null
+    $answer = Request-OwnerItemAnswer 'Press Enter to call the test contact' 'skip'
     [IO.File]::WriteAllText("$Marker.item", "the item started with the answer '$answer'")
 }} finally {{
     [IO.File]::WriteAllText($Marker, 'finally ran')
@@ -804,6 +810,16 @@ Describe 'Watch-Run (Windows job objects)' @WindowsJobObject {
         Test-Path -LiteralPath "$marker.item" | Should -BeFalse -Because 'no item may start without the owner''s answer'
         Test-Path -LiteralPath $marker | Should -BeTrue
         $result.Shown | Should -Match "the run stops, because the owner's console gave no answer \(its input ended, or Ctrl\+C\); its finally blocks run now"
+        $log = [IO.File]::ReadAllLines($result.Run.Log)
+        ($log -join "`n") | Should -Not -Match 'private typed fixture| Q '
+        $items = @($log -match '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d owner (prompt|answer): ' -replace '^.{19} owner ', '')
+        $items | Should -BeExactly @(
+            'prompt: [dry run] Dry item', 'answer: go'
+            'prompt: [unattended] Automatic item', 'answer: skip'
+            'prompt: First item', 'answer: go'
+            'prompt: Second item', 'answer: quit'
+            'prompt: Press Enter to call the test contact', 'answer: no answer'
+        )
     }
 
     It 'lets the restores'' own calls run while the device answers again' {

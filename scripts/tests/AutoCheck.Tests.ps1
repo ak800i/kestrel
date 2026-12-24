@@ -54,11 +54,17 @@ Describe 'The check runner' {
         $reads.Count | Should -Be 4
         $sent.Count | Should -Be 1
         $sent[0].Text | Should -BeExactly 'go home'
+        $sent[0].ContainsKey('Session') | Should -BeFalse
         $sent[0].Tag | Should -Match '^k[0-9a-f]{12}$'
         $result.Tag | Should -BeExactly $sent[0].Tag
         $result.Passed | Should -BeTrue
         $result.State['task'] | Should -BeExactly '0'
         $result.Line | Should -BeExactly 'go home [text]: role=command kind=Global outcome=done check=pass (home in front)'
+
+        # With -Session, the text runs in that evaluation session (plan 9C).
+        $reads.Count = 3
+        Invoke-AutoCheck -Name 'go home' -Text 'go home' -Verify { $true } -Session 0123456789abcdef | Out-Null
+        $sent[1].Session | Should -BeExactly '0123456789abcdef'
     }
 
     It 'answers the command''s question with its own tag, and waits until the command ends' {
@@ -93,9 +99,15 @@ Describe 'The check runner' {
         $result = Invoke-AutoCheck -Name 'go home' -Text 'go home' -Clip $clip -Play { param($Clip) $played.Add($Clip.Path) } -Verify { $true }
 
         $sent[0].Text | Should -BeExactly 'Go home.'
+        $sent[0].ContainsKey('Session') | Should -BeFalse
         $played | Should -Be @('c004.wav')
         $result.Heard['transcribed'] | Should -Be '2100'
         $result.Line | Should -BeExactly 'go home [kokoro]: role=command kind=Global outcome=done check=pass matched=true words=2 errors=0 stray=1 split=0'
+
+        # With -Session, the clip's match runs in that evaluation session (plan 9C).
+        $results.Count = 0
+        Invoke-AutoCheck -Name 'go home' -Text 'go home' -Clip $clip -Play { } -Verify { $true } -Session 0123456789abcdef | Out-Null
+        $sent[1].Session | Should -BeExactly '0123456789abcdef'
     }
 
     It 'fails a clip that the phone did not match, without running the test' {

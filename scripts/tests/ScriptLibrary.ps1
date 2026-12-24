@@ -5,12 +5,22 @@
 $KestrelLibraryFiles = @('Kestrel.ps1', 'Host.ps1', 'Watchdog.ps1', 'WatchedRunProc.py', 'WatchedRunLinux.py', 'TestAvds.ps1', 'test-avds.json', 'EmulatorCapacity.ps1')
 
 # Copies scripts\lib\Kestrel.ps1 with the files that it needs ($KestrelLibraryFiles), and the further files of
-# scripts\lib named in $Library, into <Root>\scripts\lib, which it makes.
+# scripts\lib named in $Library, into <Root>\scripts\lib, which it makes, each with the library files that it dot-sources
+# itself (such as Session.ps1's Oracle.ps1), so that a test never has to know a library's own dependencies.
 function Copy-ScriptLibrary([string]$Root, [string[]]$Library = @()) {
     $folder = Join-Path $Root 'scripts\lib'
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
-    foreach ($file in @($KestrelLibraryFiles) + @($Library)) {
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\lib\$file") -Destination $folder
+    $queue = [System.Collections.Generic.Queue[string]]::new([string[]](@($KestrelLibraryFiles) + @($Library)))
+    $copied = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    while ($queue.Count) {
+        $file = $queue.Dequeue()
+        if (-not $copied.Add($file)) { continue }
+        $source = Join-Path $PSScriptRoot "..\lib\$file"
+        Copy-Item -LiteralPath $source -Destination $folder
+        if ($file -notlike '*.ps1') { continue }
+        foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $source).Path)) {
+            if ($line -match '^\s*\.\s+"\$PSScriptRoot[\\/]([\w.-]+\.ps1)"') { $queue.Enqueue($Matches[1]) }
+        }
     }
 }
 

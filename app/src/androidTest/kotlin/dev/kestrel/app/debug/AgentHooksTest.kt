@@ -29,7 +29,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -105,7 +104,7 @@ class AgentHooksTest {
     }
 
     @Test
-    fun theScriptedModelComesOnlyFromKestrelsFilesAndIsCleared() {
+    fun theScriptedModelComesOnlyFromKestrelsFilesAndNeverReachesTheOwnersSpace() {
         val folder = File(context.filesDir, AgentScripts.FOLDER).apply { mkdirs() }
         val file = File(folder, "hooks-test.json").apply { writeText("""[{"tool": "fail", "arguments": {"reason": "I stop here."}}]""") }
         try {
@@ -113,12 +112,11 @@ class AgentHooksTest {
             graph.roundCustomizations.owner.scriptedModel = null
             assertEquals("script=valid replies=1", answer(hook("AGENT_SCRIPT", "file" to "hooks-test.json", "check" to true)))
             assertNull(graph.roundCustomizations.owner.scriptedModel)
-            assertEquals("script=installed replies=1", answer(hook("AGENT_SCRIPT", "file" to "hooks-test.json")))
-            assertNotNull(graph.roundCustomizations.owner.scriptedModel)
-            assertTrue(failure(hook("AGENT_SCRIPT", "file" to "../hooks-test.json")).startsWith("error: add --es file"))
-
-            assertEquals("script=none", answer(hook("AGENT_SCRIPT", "clear" to true)))
+            // No hook installs or clears a script in the owner's space (plan 9C): only an evaluation session's.
+            assertEquals("error: ${VoiceHooks.MODEL_NEEDS_SESSION}", failure(hook("AGENT_SCRIPT", "file" to "hooks-test.json")))
+            assertEquals("error: ${VoiceHooks.MODEL_NEEDS_SESSION}", failure(hook("AGENT_SCRIPT", "clear" to true)))
             assertNull(graph.roundCustomizations.owner.scriptedModel)
+            assertTrue(failure(hook("AGENT_SCRIPT", "file" to "../hooks-test.json")).startsWith("error: add --es file"))
         } finally {
             graph.roundCustomizations.owner.scriptedModel = null
             file.delete()

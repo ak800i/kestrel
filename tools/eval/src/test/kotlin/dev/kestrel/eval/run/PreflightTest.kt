@@ -89,6 +89,27 @@ class PreflightTest {
 
     private fun preflight(of: FakeRun = run) = Preflight(of.device, of.hooks, of.restores, of.clock, installer, ConversationGuard(of.hooks, of.clock))
 
+    @Test fun aDryClockRunStartsSilentlyAndRestoresOffBeforeReleasingTheMicrophone() {
+        var mode = "off"
+        val changes = mutableListOf<String>()
+        run.adb.hook("VOICE_STATE") { "mode=$mode" }
+        run.adb.hook("VOICE_CLIP") { extra ->
+            val selection = if (extra["quiet"] == "true") "silent" else "own"
+            changes += selection
+            "selected=$selection"
+        }
+        run.adb.hook("VOICE") { extra ->
+            mode = if (extra["event"] == "toggle") "listening" else "off"
+            changes += mode
+            "sent"
+        }
+        run.adb.on("^am start -W -n dev.kestrel/.app.MainActivity$") { "Status: ok" }
+        preflight().prepare(false, dryClock = true)
+        assertEquals("listening", mode)
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf("silent", "listening", "off", "own"), changes)
+    }
+
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     private fun script(name: String, vararg arguments: String) =

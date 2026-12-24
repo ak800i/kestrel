@@ -1,5 +1,6 @@
 package dev.kestrel.agent.loop
 
+import dev.kestrel.agent.loop.clock.ClockApps
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.CheckedLaunch
@@ -35,8 +36,27 @@ internal class Launches(private val run: TaskRun) {
      * Opens [launch], as every tool and the return to the task's app do. The app that opened is one that the run used,
      * which the command's record names, also when no later step acts in it (design 8.1 of sub-project 7).
      */
-    suspend fun open(launch: CheckedLaunch): ActionOutcome {
-        val outcome = run.ports.screen.act(ScreenAction.Launch(launch))
+    suspend fun open(launch: CheckedLaunch, alarmOperation: String? = null): ActionOutcome {
+        suspend fun send() = run.ports.screen.act(ScreenAction.Launch(launch))
+        val activity = launch.opens as? CheckedLaunch.Opens.Activity
+        val policy = run.ports.clockPolicy
+        val outcome = if (policy != null && activity != null) {
+            val denied = ActionOutcome(false, reason = "This evaluation cannot change the clock.")
+            val target = launch.target
+            val clock = run.ports.screen.resolve(IntentSpec("android.intent.action.SET_ALARM"))
+            fun isClock(app: String?) = app != null && (app == clock || ClockApps.of(app) != null)
+            when (activity.intent.action) {
+                "android.intent.action.SET_ALARM", "android.intent.action.SET_TIMER" -> {
+                    if (target != clock || target != ClockApps.ownerPhonePackage) return denied
+                    policy.dispatch(run.clockRun ?: return denied, alarmOperation, activity.intent, ::send) ?: return denied
+                }
+                "android.intent.action.SHOW_ALARMS" -> send()
+                // An intent without a target opens Android's chooser, from which any of its handlers may take it.
+                else -> if (isClock(target) || (target == null && run.ports.screen.handlers(activity.intent).any(::isClock))) return denied else send()
+            }
+        } else {
+            send()
+        }
         if (outcome.done) launch.target?.let { run.trace.acted(it) }
         return outcome
     }

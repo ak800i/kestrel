@@ -18,14 +18,16 @@ import dev.kestrel.screen.model.Signature
 import kotlinx.coroutines.delay
 
 /**
- * `look_closer`'s three steps (design D20; spec 11.6), one per call on the same screen: OCR where the tree has no text,
+ * `look_closer`'s three steps (design D20; spec 11.6), one per call on the same area of the same screen, the whole screen
+ * or one element (plan 9C, B20: a look at one control must not use up the whole screen's OCR): OCR where the tree has no text,
  * then a screenshot for the model after the owner's yes, then the numbers for the owner to pick from. A call with a
  * target limits OCR and the screenshot to that element. When a step cannot run here (no OCR files, a model without
  * images, the owner's no or no answer), the next one runs in the same call. Both questions go through the run's
  * [OwnerTalk], so an interrupted one is asked again. Captures stay in memory and are closed at once.
  */
 internal class LookCloser(private val run: TaskRun) {
-    private val calls = mutableMapOf<Signature, Int>()
+    // The steps taken on each screen, by its signature, and area, the target's bounds or null for the whole screen.
+    private val calls = mutableMapOf<Pair<Signature, IntRect?>, Int>()
     private var ocrMissing = false
 
     /** Why a capture gave no picture: a secure window, or Kestrel's fixed sentence of `Capture.NotNow`. */
@@ -33,9 +35,9 @@ internal class LookCloser(private val run: TaskRun) {
 
     suspend fun step(call: AgentCall.LookCloser): Done {
         val target = call.target?.let(run.observation.table::entry)
-        val signature = run.observation.signature
-        val count = calls.getOrDefault(signature, 0)
-        calls[signature] = count + 1
+        val area = run.observation.signature to target?.bounds
+        val count = calls.getOrDefault(area, 0)
+        calls[area] = count + 1
         return try {
             when (count) {
                 0 -> ocr(call, target) ?: screenshot(call, target) ?: numbers(call)
@@ -44,7 +46,7 @@ internal class LookCloser(private val run: TaskRun) {
             }
         } catch (e: NoCapture) {
             // A secure screen goes on with the numbers next time; anything else may be tried again.
-            calls[signature] = if (e.secure) 2 else count
+            calls[area] = if (e.secure) 2 else count
             Done(
                 call.tool, result = e.reason, summary = "Step ${run.replies}: look_closer could not capture the screen.",
                 last = "look_closer could not capture the screen", after = run.fresh(), progress = false,

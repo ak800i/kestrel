@@ -179,6 +179,12 @@
             <action android:name="android.settings.LOCATION_SOURCE_SETTINGS" />
         </intent>
         <intent>
+            <action android:name="com.samsung.android.sm.ACTION_BATTERY" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.POWER_USAGE_SUMMARY" />
+        </intent>
+        <intent>
             <action android:name="android.settings.BATTERY_SAVER_SETTINGS" />
         </intent>
         <intent>

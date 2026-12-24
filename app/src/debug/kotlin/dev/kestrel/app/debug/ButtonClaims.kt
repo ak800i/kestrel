@@ -1,7 +1,5 @@
 package dev.kestrel.app.debug
 
-import android.content.ContentResolver
-import android.provider.Settings
 import dev.kestrel.app.conversation.InputIds
 import dev.kestrel.app.goal.ButtonActs
 import dev.kestrel.app.goal.GoalAction
@@ -39,7 +37,8 @@ import java.util.IdentityHashMap
  * step (a temporary file, then a rename) at every change. A claim holds the button's name, the goal's key, the boot's
  * count and two times, and no words.
  *
- * Without a boot count ([boot] null: a phone or an Android build that does not keep `Settings.Global.BOOT_COUNT`), no claim
+ * Without a boot count ([boot] null: a phone or an Android build that does not keep `Settings.Global.BOOT_COUNT`, or one
+ * that refuses Kestrel its read, [DeviceBoot]), no claim
  * in the file can be tied to this boot, so none is trusted: the file is deleted, and the claims live in this process's
  * memory only, where they stay exact, because the process's clock belongs to the current boot. A claim then never reaches
  * a new process, so [armForNewProcess], which `goal-control send-later` uses, refuses by itself, and `tap`, whose broadcast
@@ -265,13 +264,6 @@ internal class ButtonClaims(
 
         @Volatile
         private var current: ButtonClaims? = null
-
-        /**
-         * This boot's count, which Android counts up at every boot, or null when the phone does not keep it or keeps no
-         * number. It never throws, so that a phone without it starts Kestrel as usual; its claims then stay in one process.
-         */
-        fun bootCount(resolver: ContentResolver): Int? =
-            Settings.Global.getInt(resolver, Settings.Global.BOOT_COUNT, -1).takeIf { it >= 0 }
 
         /**
          * Starts the claims of this process in the boot [boot], or in this process only without a boot count

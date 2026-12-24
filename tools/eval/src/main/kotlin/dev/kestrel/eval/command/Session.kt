@@ -4,6 +4,7 @@ import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.config.Redactions
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceGuard
+import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.hook.HookClient
 import dev.kestrel.eval.hook.Hooks
@@ -19,6 +20,7 @@ import dev.kestrel.eval.run.Installer
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.LiveGate
 import dev.kestrel.eval.run.LiveSession
+import dev.kestrel.eval.run.OwnerPhoneGuard
 import dev.kestrel.eval.run.PinContext
 import dev.kestrel.eval.run.Preflight
 import dev.kestrel.eval.run.PrintConsole
@@ -29,6 +31,7 @@ import dev.kestrel.eval.run.ScriptAccessibilitySettings
 import dev.kestrel.eval.run.ScriptCheck
 import dev.kestrel.eval.run.ScriptInstaller
 import dev.kestrel.eval.run.SeriesGate
+import dev.kestrel.eval.task.PhoneAlarmStore
 import dev.kestrel.eval.task.Task
 import dev.kestrel.testavds.AvdRole
 import java.nio.file.Path
@@ -46,6 +49,7 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
     val restores = Restores(console, Redactions(config), environment.addShutdownHook)
     val device: Device = environment.adb(serial).let { adb -> Device(adb, DeviceGuard(environment.avds, environment.clock).accept(adb, needs), environment.clock) }
     val hooks = Hooks(HookClient(device))
+    private val ownerPhone = if (OwnerPhoneGuard.required(device)) OwnerPhoneGuard(device, hooks) else null
     val work: Path = environment.root.resolve("build").resolve("eval").resolve(serial)
     val accessibility = ScriptAccessibilitySettings(HostScripts(environment.root, environment.processes), device.serial, work, console)
 
@@ -60,7 +64,9 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
      * with `--live` the live gate.
      */
     fun prepare(tasks: List<Task>, live: Boolean, scripts: List<String>) {
-        preflight.prepare(needsTestApp = tasks.any { it.needsTestApp }) {
+        ownerPhone?.watchAlarms(SamsungPhoneClock(this, environment), console)
+        val dryClock = !live && tasks.isNotEmpty() && tasks.all { it.dryRun?.phoneScript != null }
+        preflight.prepare(needsTestApp = tasks.any { it.needsTestApp }, dryClock = dryClock) {
             val state = hooks.state()
             if (!PinContext.answered(state)) {
                 throw Refusal(
@@ -87,6 +93,7 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
         EvaluationSession.open(
             hooks, restores, console, DeviceFixturePush(device), environment.root, work, device, environment.clock, fixture, mode, agentFree, folder,
             learning = learning,
+            beforeMicRelease = preflight::stopTemporary,
             traceIntegrity = when (System.getenv("KESTREL_TRACE_CLEAN_INTEGRITY")) {
                 null -> false
                 "1" -> true
@@ -104,21 +111,40 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
         Runner(
             device, evaluation.hooks, restores, environment.clock, console, config, work, writer, options, { preflight.waitListening(); evaluation.waitSilent() }, conversations,
             evaluation::renew, accessibility, ErrorEvidence(device, results, environment.clock), gate = gate, fixture = evaluation.fixture, observeRequests = evaluation::observeRequests,
+            configure = ::configure,
         )
 
     /**
-     * Runs [body], then the restores, then the check of the data that only the owner's AVD holds: on kestrel-api37 that its
-     * accounts and profile are as before ([AccountGuard]), on a clean AVD that it still holds neither ([CleanAvdGuard],
-     * which also refuses the command before [body] when it holds one), on the A71 none. When the body threw, a failure of
+     * A run's or a rehearsal's scope on the A71, the owner's phone (plan 9C): Samsung Clock's reader and the run's private
+     * recovery record of its test alarms; nothing on a test AVD.
+     */
+    fun configure(scope: dev.kestrel.eval.task.RunScope) {
+        if (OwnerPhoneGuard.required(device)) {
+            scope.phoneClock = SamsungPhoneClock(this, environment)
+            scope.recovery = PhoneAlarmStore(environment.root, scope.runId)
+        }
+    }
+
+    /**
+     * Runs [body], then the restores, then the check of the owner's data on the A71 ([OwnerPhoneGuard]) or kestrel-api37
+     * ([AccountGuard]), or that a clean AVD still holds no accounts or profiles ([CleanAvdGuard]). When the body threw, a failure of
      * the check is added to the body's error as suppressed, so that the first error is kept and both reach the console;
      * when the body succeeded, the check's failure is the command's error.
      */
-    fun <T> guarded(body: () -> T): T {
-        val role = device.test.avd?.role
-        val accounts = if (role == AvdRole.OWNER) AccountGuard(device, hooks) else null
-        val clean = if (role == AvdRole.CLEAN) CleanAvdGuard(device, hooks) else null
-        val before = accounts?.read()
-        clean?.before()
+    fun <T> guarded(live: Boolean = false, body: () -> T): T {
+        val checkAfter: () -> Unit = when (device.kind) {
+            DeviceKind.A71 -> checkNotNull(ownerPhone).let { guard ->
+                val before = guard.read(live)
+                return@let { guard.check(before) }
+            }
+            DeviceKind.EMULATOR -> when (requireNotNull(device.test.avd).role) {
+                AvdRole.OWNER -> AccountGuard(device, hooks).let { guard ->
+                    val before = guard.read()
+                    return@let { guard.check(before) }
+                }
+                AvdRole.CLEAN -> CleanAvdGuard(device, hooks).apply { before() }::after
+            }
+        }
         var failure: Throwable? = null
         try {
             return body()
@@ -128,8 +154,7 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
         } finally {
             restores.report(restores.runAll())
             try {
-                if (accounts != null && before != null) accounts.check(before)
-                clean?.after()
+                checkAfter()
             } catch (e: Exception) {
                 if (failure == null) throw e
                 failure.addSuppressed(e)

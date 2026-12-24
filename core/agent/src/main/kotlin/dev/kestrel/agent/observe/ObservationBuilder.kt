@@ -92,6 +92,11 @@ class ObservationBuilder(
         val split = snapshot.windows.any { it.kind == WindowKind.SPLIT_SCREEN_DIVIDER }
         val dialogs = windows.filter { it.kind != WindowKind.SPLIT_SCREEN_DIVIDER && !isSystemUi(it) && !split && area(it.bounds) < largest * 0.9 }
             .map { it.id }.toSet()
+        val keyboard = snapshot.windows.any { it.kind == WindowKind.INPUT_METHOD }
+        // The focus counts where typing goes: a text field's, or any element's while the keyboard shows. Outside touch mode
+        // Android focuses an app's first focusable view, which only keys move, and a model reads that as the one to press
+        // (plan 9C, B20).
+        val typingFocus = { element: ScreenElement -> element.focused && (element.editable || keyboard) }
 
         val visible = BooleanArray(elements.size)
         var notifications = 0
@@ -101,7 +106,7 @@ class ObservationBuilder(
             if (isSystemUi(window)) {
                 val chain = listOf(index) + ScreenTree.ancestors(snapshot, index)
                 if (parts.isNotification(element) && ScreenTree.ancestors(snapshot, index).none { parts.isNotification(elements[it]) }) notifications++
-                if (chain.any { parts.isTile(elements[it]) } && chain.none { parts.isNotification(elements[it]) }) visible[index] = true
+                if (chain.any { parts.isTile(snapshot, it) } && chain.none { parts.isNotification(elements[it]) }) visible[index] = true
                 // SystemUI's sliders, such as the brightness dialog's and the shade's, stay too (design D19 of sub-project 6).
                 if (element.slider && element.enabled && chain.none { parts.isNotification(elements[it]) }) visible[index] = true
                 continue
@@ -185,8 +190,8 @@ class ObservationBuilder(
                 )
                 val position = pass.elementLine(index)
                 line.redacted = redaction.changed(position)
-                describe(line, element, texts.with(redaction.lines[position]), texts)
-                line.isProtected = element.focused || element.editable || window.id in dialogs || element.key == input.lastTargetKey ||
+                describe(line, element, texts.with(redaction.lines[position]), texts, typingFocus(element))
+                line.isProtected = typingFocus(element) || element.editable || window.id in dialogs || element.key == input.lastTargetKey ||
                     LabelWords.categoryOf(raw) != null
                 line.decoration = !line.actionable && (ScreenText.shortClass(element.className) == "Image" || (raw?.trim()?.length ?: 0) <= 1)
                 line.list = ScreenTree.ancestors(snapshot, index).firstOrNull { elements[it].scrollable }
@@ -224,12 +229,12 @@ class ObservationBuilder(
         // The launcher label comes from the app, so it is redacted like screen text (review 3 nit 3).
         val shownApp = input.appLabel?.let { redactor.redact(quoting.clean(it)) }
         val header = { numbers: Map<Line, Int> ->
-            val focus = lines.firstOrNull { it.element?.focused == true && it.element.editable } ?: lines.firstOrNull { it.element?.focused == true }
+            val focus = lines.firstOrNull { it.element?.editable == true && typingFocus(it.element) } ?: lines.firstOrNull { it.element?.let(typingFocus) == true }
             listOfNotNull(
                 "Observation ${input.step}",
                 "App: " + appText(shownApp, front?.packageName),
                 title?.let { "Screen: " + quoting.quote(it, ScreenText.LABEL_LIMIT) },
-                "Keyboard: " + if (snapshot.windows.any { it.kind == WindowKind.INPUT_METHOD }) "shown" else "hidden",
+                "Keyboard: " + if (keyboard) "shown" else "hidden",
                 focus?.let { numbers[it] }?.let { "Focus: [$it]" },
                 "Dialog".takeIf { snapshot.windows.firstOrNull { it.active }?.id in dialogs },
             ).joinToString(" · ")
@@ -270,7 +275,7 @@ class ObservationBuilder(
             rendered = render()
         }
         if (!fits()) {
-            val anchors = lines.filter { it.element?.focused == true || (input.lastTargetKey != null && it.element?.key == input.lastTargetKey) }.map { it.bounds }
+            val anchors = lines.filter { it.element?.let(typingFocus) == true || (input.lastTargetKey != null && it.element?.key == input.lastTargetKey) }.map { it.bounds }
             val order = lines.filter { !it.isProtected && it.leftOutAfter == 0 }.sortedByDescending { line ->
                 if (anchors.isEmpty()) line.order.toLong() else anchors.minOf { distance(it, line.bounds) }
             }
@@ -335,15 +340,20 @@ class ObservationBuilder(
     }
 
     /**
-     * Only content owned by a shown application window counts (spec 11.7). A window's kind decides it, not its package:
-     * an activity of SystemUI's, such as its brightness dialog, is a screen like any app's, while its status bar and shade
-     * are system windows and never count. Work before [build]'s prompt cap: an
+     * Only content owned by a shown application window counts (spec 11.7), and the Quick Settings tiles that the
+     * observation keeps of SystemUI's shade (D9; plan 9C, Task 22). A window's kind decides it, not its package: an activity
+     * of SystemUI's, such as its brightness dialog, is a screen like any app's, while its status bar and the rest of its
+     * shade are system windows and never count. Work before [build]'s prompt cap: an
      * overlay can displace an app row from the prompt without changing that row. OCR comes from pixels, not nodes:
      * its box must lie wholly in one window, with no higher window covering even part of it.
      */
     private fun appFingerprint(snapshot: ScreenSnapshot, windows: List<WindowSummary>, lines: List<Line>): String? {
         val apps = windows.filter { it.kind == WindowKind.APPLICATION }
-        if (apps.isEmpty()) return null
+        // The Quick Settings tiles that the observation keeps of SystemUI's shade (D9) are what the run sees there, so that
+        // opening them all from the shade's quick row is something new (plan 9C, Task 22).
+        val at = snapshot.elements.withIndex().associate { it.value.key to it.index }
+        val tiles = lines.filter { line -> line.element?.let { at[it.key] }?.let { parts.isTile(snapshot, it) } == true }
+        if (apps.isEmpty() && tiles.isEmpty()) return null
         val rows = lines.groupBy { line ->
             line.element?.windowId ?: snapshot.windows.firstOrNull { it.bounds.intersect(line.bounds) != null }
                 ?.takeIf { it.bounds.contains(line.bounds) }?.id
@@ -364,6 +374,11 @@ class ObservationBuilder(
                     field(line.body)
                     field(Region.of(line.bounds, window.bounds).label)
                 }
+            }
+            if (tiles.isNotEmpty()) {
+                field(SystemUiIds.PACKAGE)
+                field(tiles.size.toString())
+                for (line in tiles) field(line.body)
             }
         }
         if (content.isEmpty()) return null
@@ -442,7 +457,7 @@ class ObservationBuilder(
      * Fills the line's text after its number and before its region, and the label that the table keeps, from its redacted
      * [texts]; [unredacted] gives the short form's label as the model sees it, unredacted, beside its shown form.
      */
-    private fun describe(line: Line, element: ScreenElement, texts: LineTexts, unredacted: LineTexts) {
+    private fun describe(line: Line, element: ScreenElement, texts: LineTexts, unredacted: LineTexts, focused: Boolean) {
         val kind = ScreenText.shortClass(element.className)
         val words = mutableListOf(kind)
         if (element.editable) {
@@ -477,17 +492,17 @@ class ObservationBuilder(
                 }
             }
         }
-        val states = states(element, texts.state)
+        val states = states(element, texts.state, focused)
         line.body = (words + states).joinToString(" ")
         line.shortShown?.let { line.shortBody = (listOf(kind, it) + states).joinToString(" ") }
     }
 
-    private fun states(element: ScreenElement, state: String?): List<String> = buildList {
+    private fun states(element: ScreenElement, state: String?, focused: Boolean): List<String> = buildList {
         if (element.slider) element.sliderPercent?.let { add("value $it%") }
         if (element.checkable) add(if (element.checked) "checked" else "unchecked")
         if (element.selected) add("selected")
         if (!element.enabled) add("disabled")
-        if (element.focused) add("focused")
+        if (focused) add("focused")
         if (ElementAction.COLLAPSE in element.actions) {
             add("expanded")
         } else if (ElementAction.EXPAND in element.actions) {

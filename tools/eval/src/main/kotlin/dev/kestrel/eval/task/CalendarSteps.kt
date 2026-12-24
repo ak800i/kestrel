@@ -103,7 +103,7 @@ object Calendars {
         Rows.parse(scope.device.read("content query --uri $EVENTS --projection _id" + (where?.let { " --where ${shellQuoted(it)}" } ?: ""))).mapNotNull { it["_id"]?.toLongOrNull() }
 
     /** The run's `{date}` in the device's zone, from its first ms to the next day's first. */
-    private fun day(scope: RunScope): Pair<Long, Long> {
+    internal fun day(scope: RunScope): Pair<Long, Long> {
         val date = scope.values.date ?: throw IllegalStateException("The run has no value for {date}.")
         val day = LocalDate.parse(date)
         return day.atStartOfDay(ClockApp.zone(scope)).toInstant().toEpochMilli() to day.plusDays(1).atStartOfDay(ClockApp.zone(scope)).toInstant().toEpochMilli()

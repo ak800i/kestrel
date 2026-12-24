@@ -33,6 +33,36 @@ interface ScreenPort {
      * null [packageName], until any app other than [before] is in front. False when the time ran out.
      */
     suspend fun waitForFront(packageName: String?, millis: Long, before: String? = null): Boolean
+
+    /**
+     * Runs [action] only as [gate] lets it (the review of plan 9C's round 5): after every wait of the port's own before the
+     * action, such as for the confirmation card to close, [gate] decides and holds its decision while the action runs. A
+     * press of the action asks [ActionGate.through]'s last check again right before Android gets it. [ActionGate.REFUSED]
+     * when the gate refused it.
+     */
+    suspend fun act(action: ScreenAction, gate: ActionGate): ActionOutcome = gate.run { act(action) }
+}
+
+/**
+ * Who decides an action at its last moment, such as an evaluation's clock policy for an editor's press
+ * ([EvaluationClockPolicy.press]).
+ */
+fun interface ActionGate {
+    /**
+     * Runs [act] when the gate lets it, and holds the decision until [act] returns; null, without running it, when it
+     * refuses. [act] gets the gate's last check, which a press asks right before it hands anything to Android.
+     */
+    suspend fun through(act: suspend (allows: () -> Boolean) -> ActionOutcome): ActionOutcome?
+
+    /** [act] through this gate, its last check asked right before [act] starts; [REFUSED] when the gate refuses. */
+    suspend fun run(act: suspend () -> ActionOutcome): ActionOutcome =
+        through { allows -> if (allows()) act() else refused() } ?: refused()
+
+    companion object {
+        const val REFUSED = "Kestrel did not press: its authorization for this change has ended."
+
+        fun refused() = ActionOutcome(false, reason = REFUSED)
+    }
 }
 
 enum class Direction { UP, DOWN, LEFT, RIGHT }
@@ -43,7 +73,7 @@ enum class GlobalKind { BACK, HOME }
  * How often a tap may press (design D32 item 29): [ONCE] presses once and reports an uncertain result instead of
  * pressing again; [VERIFIED] presses a second time only when a fresh snapshot shows that the first press changed nothing.
  */
-enum class Press { ONCE, VERIFIED }
+enum class Press { ONCE, VERIFIED, EXACT_CELL }
 
 /**
  * What the element of a key looked like in the observation that the model acted on (design D32 item 27): `:app` checks
@@ -149,6 +179,15 @@ sealed interface ScreenAction {
 
     data class Swipe(val key: String?, val direction: Direction, val expect: Expect?) : ScreenAction {
         override fun toString(): String = "Swipe(key=${key?.length ?: 0} chars, direction=$direction)"
+    }
+
+    /**
+     * Moves the content of the list [key] by half the list's height in [direction], the content's direction as [Scroll]'s,
+     * with a finger that rests before it lifts, so that the list does not fling: two windows of the list then share whole
+     * rows, which a list's own scroll of a page or more would not (plan 9C, Task 16).
+     */
+    data class Slide(val key: String, val direction: Direction, val expect: Expect?) : ScreenAction {
+        override fun toString(): String = "Slide(key=${key.length} chars, direction=$direction)"
     }
 
     /** Puts the slider at [percent] of its range and reads it back (design D19 of sub-project 6). */

@@ -394,13 +394,13 @@ Describe 'connected-test.ps1' {
         { Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest' -Serial emulator-5560 } | Should -Throw '*but before the run: Kestrel on emulator-5560 has 1 Copilot profiles, and its default profile is copilot.*'
         Test-Path -LiteralPath $arguments | Should -BeFalse
     }
-    It 'reads no owner''s data on the A71' {
+    It 'fails when the account count changes on the A71' {
         Set-FakeDevice -A71
 
         $run = Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest') -Serial R58N66RVD7Z -Change 'account'
 
-        $run.Code | Should -Be 0
-        Should -Invoke Get-KestrelProfiles -Times 0 -Exactly
+        $run.Code | Should -Be 1
+        Should -Invoke Get-KestrelProfiles -Times 2 -Exactly
     }
 
     It 'stops before Gradle runs, with the advice to cold-boot, when kestrel-api37 has degraded' {

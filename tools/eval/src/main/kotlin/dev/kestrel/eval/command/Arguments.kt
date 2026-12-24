@@ -5,7 +5,9 @@ import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.SeriesName
 import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.EvaluationSession
+import dev.kestrel.eval.task.PhoneAlarmStore
 import java.time.Instant
+import java.time.LocalTime
 import java.time.format.DateTimeParseException
 
 /** A command line that the tool does not take; it is refused with the usage, exit code 2. */
@@ -87,6 +89,8 @@ sealed interface Command {
 
     data class EgressSetup(val device: String) : Command
 
+    data class ClockAlarms(val device: String, val action: AlarmAction) : Command
+
     /** The "Ask Kestrel?" offer's counts by week on kestrel-api37 (spec 22.7.4; plan 8I, Task 6), from [since] on, or all when null. */
     data class Offers(val device: String, val since: Instant? = null) : Command
 
@@ -107,6 +111,12 @@ sealed interface Command {
     data class ListTasks(val device: String? = null) : Command
 }
 
+sealed interface AlarmAction {
+    data object Count : AlarmAction
+    data class Recover(val run: String) : AlarmAction
+    data class Probe(val run: String, val time: LocalTime, val label: String, val skipUi: Boolean, val scenario: String?) : AlarmAction
+}
+
 /**
  * Reads the command line: a command and its options, each option once but `--series` and `--into`, which may repeat,
  * `--runs` from 1 to 10, `--credit-budget` a positive number of AI Credits for a live series only, `--since` an ISO-8601
@@ -114,7 +124,7 @@ sealed interface Command {
  * them as `--series <name>=<folder>[+<folder>…]`.
  */
 object Arguments {
-    private val FLAGS = setOf("--live", "--dry-run", "--compare", "--record-baseline", "--rerun", "--egress", "--multi-turn")
+    private val FLAGS = setOf("--live", "--dry-run", "--compare", "--record-baseline", "--rerun", "--egress", "--multi-turn", "--skip-ui")
 
     /** The commands whose first arguments are series of results folders. */
     private val SERIES = setOf("compare", "savings")
@@ -123,7 +133,7 @@ object Arguments {
     private val REPEATED = setOf("--series", "--into")
     private val VALUES = setOf(
         "--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations", "--credit-budget", "--since",
-        "--offers", "--accept-builds", "--from",
+        "--offers", "--accept-builds", "--from", "--run", "--time", "--label", "--case",
     ) + REPEATED
     private val ALLOWED = mapOf(
         "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations"),
@@ -138,6 +148,7 @@ object Arguments {
         "poison" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
         "learning" to setOf("--device"),
         "egress-setup" to setOf("--device"),
+        "clock-alarms" to setOf("--device", "--run", "--time", "--label", "--skip-ui", "--case"),
         "offers" to setOf("--device", "--since"),
         "results" to setOf("--series", "--offers", "--accept-builds", "--into", "--from"),
         "list" to setOf("--device"),
@@ -150,6 +161,7 @@ object Arguments {
         val lists = mutableMapOf<String, MutableList<String>>()
         val folders = mutableListOf<String>()
         var at = 1
+        val action = if (name == "clock-alarms") args.getOrNull(at++) else null
         if (name in SERIES) while (at < args.size && !args[at].startsWith("--")) folders.add(args[at++])
         while (at < args.size) {
             val option = args[at++]
@@ -231,9 +243,30 @@ object Arguments {
             }
             "learning" -> Command.Learning(device())
             "egress-setup" -> Command.EgressSetup(device())
+            "clock-alarms" -> Command.ClockAlarms(device(), alarmAction(action, options))
             "offers" -> Command.Offers(device(), options["--since"]?.let(::instant))
             "results" -> results(options, lists["--series"].orEmpty(), lists["--into"].orEmpty())
             else -> Command.ListTasks(options["--device"])
+        }
+    }
+
+    private fun alarmAction(action: String?, options: Map<String, String>): AlarmAction {
+        val run = options["--run"]?.takeIf { PhoneAlarmStore.RUN.matches(it) }
+        return when {
+            action == "count" && options.size == 1 -> AlarmAction.Count
+            action == "recover" && run != null && options.size == 2 -> AlarmAction.Recover(run)
+            action == "probe" && run != null -> {
+                val time = options["--time"]?.takeIf { Regex("""(?:[01]\d|2[0-3]):[0-5]\d""").matches(it) }
+                    ?: throw UsageError("A clock probe requires --time HH:mm.")
+                val label = options["--label"]?.takeIf { it in setOf("distinct", "same", "long25") }
+                    ?: throw UsageError("A clock probe requires --label distinct|same|long25.")
+                val scenario = options["--case"]
+                if (scenario != null && scenario !in setOf("editor", "same", "distinct", "weekly", "weekly-same", "dated", "discard", "interrupted", "edges")) {
+                    throw UsageError("Unknown clock probe case.")
+                }
+                AlarmAction.Probe(run, LocalTime.parse(time), label, "--skip-ui" in options, scenario)
+            }
+            else -> throw UsageError("Use clock-alarms count or probe|recover with --run.")
         }
     }
 

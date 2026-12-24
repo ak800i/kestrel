@@ -28,13 +28,16 @@ function Get-SpeechScript([ValidateSet('end', 'confirm', 'wait')][string]$Kind) 
 }
 
 # Copies the scripted model's replies as a JSON array into Kestrel's folder files/agent-scripts on the device, through
-# run-as, and installs them with the hook agent-script (plan 5B's format). The JSON goes as base64, so that no quote of
-# it reaches the device's shell. Throws when the hook does not answer that it installed all of them.
-function Install-AgentScript([string]$Name, [object[]]$Replies) {
+# run-as, and installs them with the hook agent-script (plan 5B's format) in the evaluation session $Session, whose
+# context alone a hook's task gets a model in (plan 9C). The JSON goes as base64, so that no quote of it reaches the
+# device's shell. Throws without a session, before anything reaches the device, and when the hook does not answer that
+# it installed all of them.
+function Install-AgentScript([string]$Name, [object[]]$Replies, [string]$Session) {
+    if (-not $Session) { throw "A scripted model goes only to an evaluation session; open one first (Open-AgentEvaluation)." }
     $json = ConvertTo-Json -InputObject @($Replies) -Depth 8 -Compress
     $base64 = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes($json))
     Invoke-SettingsCommand -Serial $Serial -Command "echo $base64 | base64 -d | run-as dev.kestrel sh -c 'mkdir -p files/agent-scripts && cat > files/agent-scripts/$Name'" | Out-Null
-    $answer = ConvertFrom-HookPairs (Invoke-Hook agent-script @{ File = $Name })
+    $answer = ConvertFrom-HookPairs (Invoke-Hook agent-script @{ File = $Name; Session = $Session })
     if ($answer['script'] -ne 'installed' -or $answer['replies'] -ne "$(@($Replies).Count)") { throw "agent-script did not install $Name." }
 }
 
@@ -43,6 +46,20 @@ function ConvertFrom-AgentTaskResult([string]$Text) {
     $result = ConvertFrom-HookPairs $Text
     if ($result['state'] -notin 'running', 'done') { throw "Not an answer of agent-task -Result: '$Text'" }
     $result
+}
+
+# What ended a task that a real touch of the owner's should stop, from one answer of 'agent-task -Result -Tag'
+# ($Result), or $null while it runs or before Kestrel linked the tag. Since sub-project 7 (D13) the owner's touch
+# interrupts a goal (end INTERRUPTED, which holds it) instead of cancelling it, so Kestrel acted when the task ended
+# INTERRUPTED with at least one touch of the owner's that the watcher reported (ownerTouches; signals counts those that
+# OwnerSignal found, branch B of D19). Detail holds only the end and the counts.
+function Get-TouchEnd($Result) {
+    if (-not $Result -or $Result['state'] -ne 'done') { return $null }
+    $touches = [int]"$($Result['ownerTouches'])"
+    [pscustomobject]@{
+        Acted = $Result['end'] -eq 'INTERRUPTED' -and $touches -ge 1
+        Detail = "end=$($Result['end']) ownerTouches=$touches signals=$([int]"$($Result['signals'])")"
+    }
 }
 
 # Reads 'agent-task -Result -Tag' until the task with the tag has ended, at most $Seconds, and returns its last answer, or
@@ -165,17 +182,18 @@ function Send-OwnTaskAnswer([string]$Tag, [string]$Text, [double]$Seconds = 30) 
 # ($Check.Asking); a task check installs its script before the clip. Afterwards it ends the check's task when it still
 # runs, the answer check's or the task check's own, and sends the phrase's $Then, for "remember" only after Kestrel has
 # asked its question; a remember question that is still open after that is cancelled, so that no later word can answer
-# it and nothing is written into the owner's memory, which no script writes or cleans up (plan 8E). Returns
-# Invoke-AutoCheck's result, whose Line goes into the results.
-function Invoke-AgentSpeechCheck($Check, $Clip, [scriptblock]$Play) {
+# it and nothing is written into its memory. The script, the check's task and the clip's transcript run in the
+# evaluation session $Session (plan 9C), never in the owner's context, whose store, memory and usage no script's task
+# changes. Returns Invoke-AutoCheck's result, whose Line goes into the results.
+function Invoke-AgentSpeechCheck($Check, $Clip, [scriptblock]$Play, [string]$Session) {
     $setup = @{ Tag = ''; Phrase = '' }
     $before = {
-        if ($Check.Script) { Install-AgentScript -Name 'speech-check.json' -Replies (Get-SpeechScript $Check.Script) }
+        if ($Check.Script) { Install-AgentScript -Name 'speech-check.json' -Replies (Get-SpeechScript $Check.Script) -Session $Session }
         if ($Check.Kind -ne 'answer') { return $null }
         Invoke-SettingsCommand -Serial $Serial -Command "am start -n $(Get-SpeechFixture)" | Out-Null
         Start-Sleep -Seconds 2
         $setup.Tag = New-CheckTag
-        Invoke-Hook voice @{ Send = 'heard'; Text = 'Kestrel, tap Rebuild on the views fixture.'; Named = $true; Tag = $setup.Tag } | Out-Null
+        Invoke-Hook voice @{ Send = 'heard'; Text = 'Kestrel, tap Rebuild on the views fixture.'; Named = $true; Tag = $setup.Tag; Session = $Session } | Out-Null
         $asking = $Check.Asking
         $state = Wait-AgentState -Tag $setup.Tag -Seconds 60 -Until {
             param($State)
@@ -202,7 +220,7 @@ function Invoke-AgentSpeechCheck($Check, $Clip, [scriptblock]$Play) {
     # The runner gives the tagged state, the context of -Before and what -Wait returned; the verdict needs the first and the last.
     $verify = { param($State) Get-AgentSpeechVerdict -Check $Check -State $State -Result $args[1] }
     try {
-        Invoke-AutoCheck -Name $Check.Name -Text '' -Clip $Clip -Play $Play -Before $before -Wait $wait -WaitSeconds 60 -Verify $verify
+        Invoke-AutoCheck -Name $Check.Name -Text '' -Clip $Clip -Play $Play -Before $before -Wait $wait -WaitSeconds 60 -Verify $verify -Session $Session
     } finally {
         if ($setup.Tag) { Stop-SpeechTask $setup.Tag }
         if ($Check.Then -and $Check.Read -eq 'remember' -and $setup.Phrase) {

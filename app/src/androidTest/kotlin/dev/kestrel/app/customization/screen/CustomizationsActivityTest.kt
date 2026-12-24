@@ -40,15 +40,17 @@ class CustomizationsActivityTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText(deleteAll).fetchSemanticsNodes().isNotEmpty() }
 
         // The dialog's window is the one that the click adds, known by its identity, so that no other window of the
-        // process can stand in for it.
-        val before = windows().toSet()
+        // screen can stand in for it. Only the screen's own windows count, those of the activity's token: Kestrel's
+        // accessibility overlays live in the same process, and on the A71 an earlier test's feedback bar was still there.
+        val before = screenWindows().toSet()
         compose.onNodeWithText(deleteAll).performScrollTo().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText(text(R.string.customizations_cancel)).fetchSemanticsNodes().isNotEmpty() }
-        compose.waitUntil(5_000) { windows().any { it !in before } }
+        compose.waitUntil(5_000) { screenWindows().any { it !in before } }
 
-        val dialog = windows().filter { it !in before }.single()
+        val dialog = screenWindows().filter { it !in before }.single()
         assertTrue(secure(dialog))
-        assertTrue(windows().all(::secure))
+        val open = screenWindows().filterNot(::secure).map { (it.layoutParams as WindowManager.LayoutParams).let { p -> "type=${p.type} title=${p.title}" } }
+        assertTrue("Windows without FLAG_SECURE: $open", open.isEmpty())
         compose.onNodeWithText(text(R.string.customizations_cancel)).performClick()
     }
 
@@ -112,6 +114,12 @@ class CustomizationsActivityTest {
         var views = emptyList<View>()
         InstrumentationRegistry.getInstrumentation().runOnMainSync { views = WindowInspector.getGlobalWindowViews().filter { it.isAttachedToWindow } }
         return views
+    }
+
+    // The windows of the screen: the activity's and those of its dialogs, which carry the activity's token.
+    private fun screenWindows(): List<View> {
+        val token = compose.activity.window.attributes.token
+        return windows().filter { (it.layoutParams as WindowManager.LayoutParams).token == token }
     }
 
     private companion object {

@@ -26,11 +26,11 @@ class FolderSpikeAnswersTest {
     @Test
     fun aResultIsTakenOnlyWhileItsRequestIsStillAsked() = runTest {
         val taken = mutableListOf<String>()
-        picks.request("a", "Documents/KestrelS11-0a1b2c3d", "g1", readOnly = false)
+        picks.request("a", "Documents/KestrelEval/0123456789abcdef0123456789abcdef", "g1", readOnly = false)
         picks.forget { 0 }
 
         assertEquals(SpikePicks.DROPPED, picks.deliver("a", "g1", "t1", "rwp", own) { taken += it })
-        picks.request("a", "Documents/KestrelS11-0a1b2c3d", "g2", readOnly = false)
+        picks.request("a", "Documents/KestrelEval/0123456789abcdef0123456789abcdef", "g2", readOnly = false)
         assertEquals(SpikePicks.DROPPED, picks.deliver("a", "g1", "t1", "rwp", own) { taken += it })
         assertEquals(SpikePicks.PICKED, picks.deliver("a", "g2", "t2", "rwp", own) { taken += it })
         assertEquals(SpikePicks.DROPPED, picks.deliver("a", "g2", "t3", "rwp", own) { taken += it })
@@ -45,7 +45,7 @@ class FolderSpikeAnswersTest {
     fun forgetWaitsForAResultUnderWayAndReleasesItsGrant() = runTest {
         val taking = CompletableDeferred<Unit>()
         val released = mutableListOf<String>()
-        picks.request("a", "Documents/KestrelS11-0a1b2c3d", "g1", readOnly = false)
+        picks.request("a", "Documents/KestrelEval/0123456789abcdef0123456789abcdef", "g1", readOnly = false)
 
         val delivery = launch { picks.deliver("a", "g1", "t1", "rwp", own) { taking.await() } }
         runCurrent()
@@ -66,7 +66,7 @@ class FolderSpikeAnswersTest {
     fun forgetReleasesATreeThatTwoLabelsNameOnce() = runTest {
         val released = mutableListOf<String>()
         for (label in listOf("a", "b")) {
-            picks.request(label, "Documents/KestrelS11-0a1b2c3d", "g-$label", readOnly = false)
+            picks.request(label, "Documents/KestrelEval/0123456789abcdef0123456789abcdef", "g-$label", readOnly = false)
             picks.deliver(label, "g-$label", "t1", "rwp", own) { }
         }
 
@@ -80,9 +80,9 @@ class FolderSpikeAnswersTest {
     // answered one.
     @Test
     fun thePickerOpensOnlyForTheRequestThatIsStillAsked() = runTest {
-        assertEquals("picking=a generation=g1", picks.request("a", "Documents/KestrelS11-0a1b2c3d", "g1", readOnly = true))
+        assertEquals("picking=a generation=g1", picks.request("a", "Documents/KestrelEval/0123456789abcdef0123456789abcdef", "g1", readOnly = true))
 
-        assertEquals("Documents/KestrelS11-0a1b2c3d", picks.pending("a", "g1")?.initial)
+        assertEquals("Documents/KestrelEval/0123456789abcdef0123456789abcdef", picks.pending("a", "g1")?.initial)
         assertTrue(picks.pending("a", "g1")!!.readOnly)
         assertNull(picks.pending("a", "g0"))
         assertNull(picks.pending("b", "g1"))

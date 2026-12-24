@@ -39,6 +39,7 @@ class Harness(
     launcher: List<LauncherApp> = FakeApps.DEFAULT,
     learning: FakeLearning = FakeLearning(),
 ) {
+    var clockPolicy: dev.kestrel.agent.port.EvaluationClockPolicy? = null
     val screen = FakeScreen(first).apply { installed = launcher.mapTo(mutableSetOf()) { it.packageName } }
     val owner = FakeOwner()
     val data = FakeData()
@@ -72,6 +73,7 @@ class Harness(
         goal,
         history,
         guidance,
+        clockPolicy,
     )
 
     /** Runs [text] as a task to its end and returns its one report. */

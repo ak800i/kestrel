@@ -10,7 +10,7 @@ BeforeAll {
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../a71-session.ps1'), [ref]$tokens, [ref]$errors)
-    $helpers = @('Get-NoticeLetter', 'Invoke-CorpusClip', 'Initialize-Air', 'Start-Kestrel',
+    $helpers = @('Get-NoticeLetter', 'Invoke-CorpusClip', 'Initialize-Air', 'Start-Kestrel', 'Register-SpotterRestore',
         'Get-AssistantVolume', 'Set-AssistantVolume', 'Invoke-BargeInStep')
     $functions = $tree.FindAll({
             param($node)
@@ -37,7 +37,33 @@ BeforeAll {
     function Measure-ReplyTail([int]$Try) { }
 }
 
+Describe 'Waiting for voice in the script scope' {
+    It '<_> sees the local settling rule when the session closes' -ForEach 'a71-commands.ps1','a71-session.ps1' {
+        $source = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot "..\$_"), [ref]$null, [ref]$null)
+        & {
+            . "$PSScriptRoot\..\lib\Kestrel.ps1"
+            foreach ($fn in $source.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in 'Wait-State','Wait-Mode' }, $true)) {
+                . ([scriptblock]::Create($fn.Extent.Text))
+            }
+            function Get-VoiceState { @{ mode = 'off'; session = 'closed' } }
+            Wait-Mode off 1 | Should -BeGreaterOrEqual 0
+            Wait-Mode listening 0.01 | Should -Be -1
+        }
+    }
+}
+
 Describe 'The helpers of the A71 session of sub-project 2' {
+    It 'puts back the actual spotter settings instead of a hard-coded default' {
+        Mock Invoke-Hook { 'boost=3.5 threshold=0.1' }
+        Mock Register-Restore { [pscustomobject]@{ Action = $Action; Data = $Data } }
+        $restore = Register-SpotterRestore
+        & $restore.Action $restore.Data
+        Should -Invoke Invoke-Hook -Exactly -Times 1 -ParameterFilter { $Command -eq 'voice-spotter' -and $With.Boost -eq 3.5 -and $With.Threshold -eq 0.1 }
+    }
+
+    It 'does not erase the battery history or end a phone call' {
+        [bool]($tree.Extent.Text -match 'batterystats --reset|Stop-DeviceCall') | Should -BeFalse
+    }
     It 'parses the script, and finds every helper' {
         $errors | Should -BeNullOrEmpty
         @($functions).Count | Should -Be $helpers.Count

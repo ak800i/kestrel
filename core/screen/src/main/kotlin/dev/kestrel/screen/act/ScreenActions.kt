@@ -192,6 +192,14 @@ class ScreenActions internal constructor(
         return gesture(listOf(from, to)) { arrayOf(Gestures.swipe(from, to)) }
     }
 
+    /** Moves from the first point to the second and rests there before it lifts, so that a list follows without a fling. */
+    suspend fun slide(fromX: Int, fromY: Int, toX: Int, toY: Int): ActionResult {
+        val from = ScreenPoint(fromX, fromY)
+        val to = ScreenPoint(toX, toY)
+        val drift = maxOf(1, ViewConfiguration.get(service).scaledTouchSlop / 2)
+        return gesture(listOf(from, to, ScreenPoint(toX + drift, toY))) { Gestures.slide(from, to, drift) }
+    }
+
     /** Presses and holds at the first point, then moves to the second point, as when moving an icon. */
     suspend fun drag(fromX: Int, fromY: Int, toX: Int, toY: Int): ActionResult {
         val from = ScreenPoint(fromX, fromY)
@@ -244,10 +252,13 @@ class ScreenActions internal constructor(
     }
 
     /**
-     * Puts the slider with [key] at [percent] of its range (design D19 of sub-project 6): with its set-progress action at
-     * `min + percent ÷ 100 × (max − min)`, rounded for a range of whole numbers, or else with its scroll-forward and
-     * scroll-backward steps toward that value, reading the range again after each step, at most [MAX_SLIDER_STEPS] steps,
-     * stopping at the step that comes closest. It then reads the value back, also after Android refused the action, and
+     * Puts the slider with [key] at [percent] of its range (design D19 of sub-project 6): first as a finger does, with a
+     * press on its track at the place of `min + percent ÷ 100 × (max − min)`, rounded for a range of whole numbers, and a
+     * second press corrected for the ends of the track that the first one revealed ([pressSlider]), because some apps take
+     * a slider's value only at the end of a touch, as One UI's Font size does (plan 9C, Task 22); when the presses do not
+     * set it, with its set-progress action at that value, or else with its scroll-forward and scroll-backward steps toward
+     * it, reading the range again after each step, at most [MAX_SLIDER_STEPS] steps, stopping at the step that comes
+     * closest. It then reads the value back, also after Android refused the action, and
      * answers as [SliderMath.readBack] says: [ActionResult.Done] within [SliderMath.TOLERANCE] points or at the whole
      * number nearest to [percent], "The slider stopped at N %." or "The slider didn't move." otherwise, and
      * [ActionResult.GONE] when the slider left the screen. Its actions are Kestrel's own, which the touch watcher's rules
@@ -261,18 +272,76 @@ class ScreenActions internal constructor(
         val node = live.node(key) ?: return NOT_ON_SCREEN
         if (!node.isEnabled) return DISABLED
         val range = node.rangeInfo ?: return SliderMath.NOT_A_SLIDER
-        val target = SliderMath.value(range.min, range.max, percent, range.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT)
-        val moved = if (node.offers(SET_PROGRESS)) {
+        val integer = range.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT
+        val target = SliderMath.value(range.min, range.max, percent, integer)
+        val element = live.snapshot.element(key) ?: return NOT_ON_SCREEN
+        val pressed = pressSlider(node, element, live.snapshot.coversAbove(element.windowId), range.min, range.max, target, integer, percent)
+        if (pressed.set) return ActionResult.Done(ActionMethod.ACTION)
+        val slider = pressed.node ?: return ActionResult.GONE
+        val moved = if (slider.offers(SET_PROGRESS)) {
             val arguments = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, target) }
-            node.perform(SET_PROGRESS, arguments)
+            slider.perform(SET_PROGRESS, arguments)
         } else {
-            stepToward(node, target)
+            stepToward(slider, target)
         }
         if (moved) settled(ActionMethod.ACTION)
-        val gone = !node.refresh()
-        val after = if (gone) null else node.rangeInfo?.let { SliderMath.Range(it.min, it.max, it.current, it.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT) }
+        val gone = !slider.refresh()
+        val after = if (gone) null else slider.rangeInfo?.let { SliderMath.Range(it.min, it.max, it.current, it.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT) }
         return SliderMath.readBack(gone, after, percent, moved)
     }
+
+    /**
+     * Presses the slider [node], the element [slider], on its track where [covers] leave it uncovered, at the place of
+     * [target], and, when it did not reach [target] exactly, once more at the place corrected for the ends of the track that
+     * the first press revealed ([SliderMath.inset]). It is set when the value read back counts as set to [percent]
+     * ([SliderMath.readBack]). An app that rebuilds its screen at the change, as Settings does for a new font scale, has a
+     * new node for the slider ([rebuilt]). Otherwise the answer holds
+     * the slider's node as it is now for set-progress, or none when the slider has left the screen.
+     */
+    private suspend fun pressSlider(
+        node: AccessibilityNodeInfo,
+        slider: ScreenElement,
+        covers: List<IntRect>,
+        min: Float,
+        max: Float,
+        target: Float,
+        integer: Boolean,
+        percent: Int,
+    ): SliderPress {
+        val bounds = slider.bounds
+        if (bounds.isEmpty || !(max > min)) return SliderPress(false, node)
+        val fraction = (target - min) / (max - min)
+        var live = node
+        var x = SliderMath.pressX(bounds.left, bounds.width, fraction)
+        repeat(SLIDER_PRESSES) { press ->
+            val y = Uncovered.line(bounds, covers, x, x) ?: return SliderPress(false, live)
+            if (gesture(listOf(ScreenPoint(x, y))) { arrayOf(Gestures.tap(x, y)) } !is ActionResult.Done) return SliderPress(false, live)
+            live = if (live.refresh()) live else rebuilt(slider) ?: return SliderPress(false, null)
+            val now = live.rangeInfo?.current ?: return SliderPress(false, live)
+            if (abs(now - target) <= (max - min) * EXACT) return SliderPress(true, live)
+            val inset = if (press < SLIDER_PRESSES - 1) SliderMath.inset(bounds.left, bounds.width, x, (now - min) / (max - min)) else null
+            if (inset == null) {
+                return SliderPress(SliderMath.readBack(false, SliderMath.Range(min, max, now, integer), percent, moved = true) is ActionResult.Done, live)
+            }
+            x = SliderMath.pressX(bounds.left, bounds.width, fraction, inset)
+        }
+        return SliderPress(false, live)
+    }
+
+    /**
+     * The node of [slider] on a fresh snapshot after its app rebuilt the screen: the slider of its package and view ID in
+     * its place, or else the only such slider, because a larger font moves it; null when there is none.
+     */
+    private suspend fun rebuilt(slider: ScreenElement): AccessibilityNodeInfo? {
+        snapshots.invalidate()
+        val fresh = snapshots.current()
+        val same = fresh.snapshot.elements.filter { it.slider && it.packageName == slider.packageName && it.viewId == slider.viewId }
+        val again = same.firstOrNull { it.bounds == slider.bounds } ?: same.singleOrNull() ?: return null
+        return fresh.node(again.key)
+    }
+
+    /** Whether [pressSlider] set the slider, and the slider's node as it is now, or null when it has left the screen. */
+    private class SliderPress(val set: Boolean, val node: AccessibilityNodeInfo?)
 
     /**
      * Moves a slider without set-progress one step at a time toward [target]; a step that went past it is taken back when
@@ -544,6 +613,15 @@ class ScreenActions internal constructor(
         if (guard != null && !guard(live.snapshot)) return ActionResult.CHANGED
         val node = live.node(key) ?: return NOT_ON_SCREEN
         val windowId = live.snapshot.element(key)?.windowId
+        if (policy == PressPolicy.EXACT_CELL) {
+            val cell = live.snapshot.element(key) ?: return NOT_ON_SCREEN
+            if (!cell.enabled || cell.bounds.isEmpty || !node.refresh() || !node.isVisibleToUser || !node.isEnabled ||
+                node.screenBounds() != cell.bounds || node.contentDescription?.toString() != cell.contentDescription
+            ) {
+                return ActionResult.CHANGED
+            }
+            return pressed(fallbackAt(cell.bounds, live.snapshot.coversAbove(windowId), fallback, dispatch))
+        }
         // Gecko's long click does nothing and answers true (r57), so a long press on a Firefox page is always a gesture,
         // where the node is now, as below; a node that has gone or is hidden is looked for again.
         val gecko = action == AccessibilityNodeInfo.ACTION_LONG_CLICK && node.firefoxPage(live.snapshot.element(key)?.packageName) != null
@@ -820,6 +898,12 @@ class ScreenActions internal constructor(
         const val SLIDER_STEPS = 20f
         const val MAX_SLIDER_STEPS = 100
         const val SLIDER_STEP_MILLIS = 50L
+
+        // A press, and one corrected for the ends of the track.
+        const val SLIDER_PRESSES = 2
+
+        // A press that put the slider at the value itself, as a fraction of its range.
+        const val EXACT = 0.001f
         const val INPUT_START_MILLIS = 2_000L
 
         // Five reads of a field's text, 50 ms apart.

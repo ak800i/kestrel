@@ -131,7 +131,8 @@ function ConvertTo-Verdict($Result) {
 # Kestrel has handled the transcript (a task, or a command that settled or counts down, which it cancels without calling
 # $Wait), then calls $Wait with the tag and $WaitSeconds (at most 600) instead of waiting for the command's end, reads the
 # tagged state after it, and gives $Verify what $Wait returned as its third argument; $Wait cannot be combined with
-# $Answer or $Respond. Returns the result with the line for the results file.
+# $Answer or $Respond. With $Session, the check's own transcript, its text or its clip's match, runs in that evaluation
+# session (plan 9C). Returns the result with the line for the results file.
 function Invoke-AutoCheck(
     [string]$Name,
     [string]$Text,
@@ -147,7 +148,8 @@ function Invoke-AutoCheck(
     [double]$TimeoutSeconds = 15,
     [scriptblock]$Wait = $null,
     [ValidateRange(1, 600)][double]$WaitSeconds = 600,
-    [double]$QuietSeconds = 15
+    [double]$QuietSeconds = 15,
+    [string]$Session = ''
 ) {
     if ((Test-YesCall $Text) -or (Test-YesCall $Answer) -or ($Clip -and (Test-YesCall $Clip.Text))) {
         throw 'No check may say "yes, call" (process rule 10).'
@@ -155,13 +157,15 @@ function Invoke-AutoCheck(
     if ($Wait -and ($Answer -or $Respond)) { throw 'A check with -Wait cannot answer or respond (-Answer, -Respond).' }
     $context = & $Before
     $tag = New-CheckTag
+    # The check's own transcript runs in the evaluation session $Session when the caller names one (plan 9C).
+    $inSession = if ($Session) { @{ Session = $Session } } else { @{} }
     $heard = $null
     $quiet = $true
     if ($Clip) {
         # Kestrel transcribes nothing while it speaks, such as the reply of the check before, so the clip waits for its end.
         $quiet = Wait-NotSpeaking -TimeoutSeconds $QuietSeconds
         if ($quiet) {
-            Invoke-Hook voice-expect @{ Text = $Clip.Text; Tag = $tag; Seconds = [int][math]::Ceiling($TimeoutSeconds + 5) } | Out-Null
+            Invoke-Hook voice-expect (@{ Text = $Clip.Text; Tag = $tag; Seconds = [int][math]::Ceiling($TimeoutSeconds + 5) } + $inSession) | Out-Null
             # A clip that could not play lets its expectation end first, so that it does not drop the next check's words.
             try { & $Play $Clip } catch { Wait-ExpectResult -Tag $tag -TimeoutSeconds ($TimeoutSeconds + 10) | Out-Null; throw }
             $heard = Wait-ExpectResult -Tag $tag -TimeoutSeconds ($TimeoutSeconds + 10)
@@ -169,7 +173,7 @@ function Invoke-AutoCheck(
     } elseif ($Send) {
         & $Send $tag
     } else {
-        Invoke-Hook voice @{ Send = 'heard'; Text = $Text; Tag = $tag } | Out-Null
+        Invoke-Hook voice (@{ Send = 'heard'; Text = $Text; Tag = $tag } + $inSession) | Out-Null
     }
     $state = $null
     $waited = $null

@@ -91,6 +91,7 @@ internal class CustomizationSpace(
      * build's `EvaluationSessions` for a session opened with it, for a session's.
      */
     private val learningSwitch: suspend () -> Boolean,
+    val clockPolicy: dev.kestrel.agent.port.EvaluationClockPolicy? = null,
     val overrides: suspend () -> RoundOverrides,
 ) {
     /** A debug script has the lifetime and identity of the space for which it was installed. */

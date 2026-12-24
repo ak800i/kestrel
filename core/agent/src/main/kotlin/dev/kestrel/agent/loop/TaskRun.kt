@@ -24,6 +24,7 @@ import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.guidance.RunUse
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.guidance.TaskScope
+import dev.kestrel.agent.loop.clock.ClockApps
 import dev.kestrel.agent.memory.MemoryProposals
 import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.RoutineMatcher
@@ -37,13 +38,17 @@ import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.QuotedTexts
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.observe.TableEntry
+import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.ConfirmEnd
+import dev.kestrel.agent.port.EvaluationClockPolicy
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
+import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.RoleModel
+import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.tools.AgentCall
@@ -206,6 +211,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val builder = ObservationBuilder(redactor, settings.agentFree, quoting)
     private val choices = ToolChoices()
     val launches = Launches(this)
+    var clockRun: String? = null
+        private set
     private val screenSteps = ScreenSteps(this)
     private val dataSteps = DataSteps(this)
     private val looks = LookCloser(this)
@@ -356,6 +363,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     private suspend fun start() {
+        clockRun = ports.clockPolicy?.activeRun()
         // Spec 22.5.1: the standing block passes the run's redactor before anything else of the run, so that its
         // placeholders depend on the pinned files alone and it is the same for every command.
         val launcher = advisory("apps", emptyList()) { ports.apps.launcherApps() }.filter { !settings.closed(it.packageName) }
@@ -588,7 +596,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (done.executed) record(reply, target, screen, failed)
         // update_checklist neither makes progress nor counts as a step without progress (design 7.2 of sub-project 7).
         if (!done.counted) return
-        progress.record(done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true)
+        progress.record(done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true, targeted = done.target != null)
         ledger(done, outcome)
         trace.ledger(ledger.lines)
         val escalate = escalation.afterStep(progress, replies)
@@ -934,8 +942,32 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     /** The safety check of one proposal (D13), logged with the decision before test mode and the final one (D25, D27). */
-    suspend fun assess(proposal: Proposal, screen: ScreenSnapshot): Assessment =
-        SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment).also { noted(proposal, it) }
+    suspend fun assess(proposal: Proposal, screen: ScreenSnapshot, operation: String? = null): Assessment =
+        assessment(proposal, screen, operation).also { noted(proposal, it) }
+
+    suspend fun assessment(proposal: Proposal, screen: ScreenSnapshot, operation: String? = null): Assessment {
+        val normal = SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment)
+        val policy = ports.clockPolicy ?: return normal
+        if (policy.allowsScreenAction(proposal, screen, clocks())) return normal
+        if (operation != null && policy.moving(operation)) return normal
+        val denied = Decision.Block("This evaluation cannot change the clock through a screen action.")
+        return normal.copy(beforeTestMode = denied, decision = denied, rule = SafetyRule.ALLOWANCE, beforeTestModeRule = null)
+    }
+
+    /**
+     * Runs [action], which the safety check cleared as [proposal] on [screen]. An action that reaches the clock only because
+     * an evaluation's operation [operation] is moving ([assessment]) runs through the clock policy's own decision at the
+     * press ([EvaluationClockPolicy.press]), so that a revocation or the grant's end while the action waits cannot let it
+     * change the clock (the review of plan 9C's round 5).
+     */
+    suspend fun act(proposal: Proposal, screen: ScreenSnapshot, operation: String?, action: ScreenAction): ActionOutcome {
+        val policy = ports.clockPolicy
+        if (policy == null || operation == null || policy.allowsScreenAction(proposal, screen, clocks())) return ports.screen.act(action)
+        return ports.screen.act(action) { act -> policy.press(operation, act) }
+    }
+
+    // The clock apps: every registered one and the one that the alarm intent resolves to.
+    private suspend fun clocks(): Set<String> = ClockApps.packages + listOfNotNull(ports.screen.resolve(IntentSpec("android.intent.action.SET_ALARM")))
 
     // The safety check's [assessment] of [proposal] in the activity log and the count of test mode (D25, D27).
     private suspend fun noted(proposal: Proposal, assessment: Assessment) {
@@ -953,7 +985,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** The safety check and its question or hand-over; a confirmation that the owner declines ends the task (D13, D14). */
     suspend fun decide(proposal: Proposal, screen: ScreenSnapshot, tool: String, target: TableEntry?): Clearance {
-        val assessment = SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment)
+        val assessment = assessment(proposal, screen)
         // Spec 22.5.3: the gate keys on the category that the check rates, whatever the model declared, so the owner's
         // instructions for sending, calling or deleting come before the decision; a held call is decided on its next call.
         TaskScope.ofCategory(assessment.category)?.let(::held)?.let { return Clearance.Stop(Done(tool, held = it, executed = false)) }

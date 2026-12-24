@@ -36,6 +36,13 @@ class Hooks(
             Extra.Flag("learning", true).takeIf { learning },
         )
 
+    fun clockPolicy(action: String, run: String, fields: Map<String, String> = emptyMap()): HookAnswer {
+        val bound = checkNotNull(sessionExtra()) { "A clock policy requires an evaluation session." }
+        val extras = listOf(Extra.Text("do", "clock-policy"), bound, Extra.Text("action", action), Extra.Text("run", run)) +
+            fields.map { (name, value) -> Extra.Text(name, value) }
+        return client.call("customization-eval", extras, retry = action == "state")
+    }
+
     /** conversation-control do=decisions-check (plan 8C): each decided call of the hooks' latest conversation, by fixed words. */
     fun decisionsCheck(): HookAnswer = read("conversation-control", Extra.Text("do", "decisions-check"))
 
@@ -171,10 +178,11 @@ class Hooks(
      * agent-task -Result: `state=running`, or `state=done` with the task's end, counts, model and tokens; with [marker],
      * whether the reply held it, and with [digits] (design D17 of sub-project 6), whether its digits held them.
      */
-    fun agentTask(tag: String, marker: String? = null, recipient: String? = null, digits: String? = null): HookAnswer =
+    fun agentTask(tag: String, marker: String? = null, recipient: String? = null, digits: String? = null, alarmTimes: String? = null): HookAnswer =
         read(
             "agent-task", Extra.Flag("result", true), Extra.Text("tag", tag), marker?.let { Extra.Text("marker", it) },
             recipient?.let { Extra.Text("recipient", it) }, digits?.let { Extra.Text("digits", it) },
+            alarmTimes?.let { Extra.Text("alarmTimes", it) },
         )
 
     /**

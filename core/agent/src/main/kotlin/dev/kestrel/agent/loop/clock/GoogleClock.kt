@@ -1,5 +1,13 @@
-package dev.kestrel.agent.loop
+package dev.kestrel.agent.loop.clock
 
+import dev.kestrel.agent.loop.ClockWindow
+import dev.kestrel.agent.loop.ShownCard
+import dev.kestrel.agent.loop.clock.ClockText.monthDay
+import dev.kestrel.agent.loop.clock.ClockText.parse
+import dev.kestrel.agent.loop.clock.ClockText.time
+import dev.kestrel.agent.loop.clock.ClockText.words
+import dev.kestrel.agent.loop.clock.ClockWords.ALIKE
+import dev.kestrel.agent.loop.clock.ClockWords.NOT_LISTED
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -7,53 +15,11 @@ import dev.kestrel.screen.model.ScreenTree
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.MonthDay
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.time.format.TextStyle
 import java.util.Locale
-
-/**
- * The one-time alarm that `set_alarm` moves to [date] on the clock app's screen, from its next day [next] (plan 9A); [existed]
- * are the one-time alarms of its time that the clock's list showed before the intent, whose cards the move never presses.
- */
-internal data class ClockAlarm(
-    val time: LocalTime,
-    val label: String?,
-    val date: LocalDate,
-    val next: LocalDate,
-    val today: LocalDate,
-    val existed: List<ClockCard> = emptyList(),
-) {
-    override fun toString(): String = "ClockAlarm(time=$time, label=${label?.length ?: 0} chars, date=$date, next=$next, existed=${existed.size})"
-}
-
-/**
- * An alarm of the clock's alarm list as its card shows it: its [time], its [label], its weekly [days], none for an alarm
- * that rings once and null for a weekly alarm whose days Kestrel cannot read, its switch, and, for an alarm that rings
- * once, the day on which its card says that it rings, or null when the card names none that Kestrel can read.
- */
-internal data class ClockCard(val time: LocalTime, val label: String?, val days: Set<DayOfWeek>?, val on: Boolean, val next: LocalDate? = null) {
-    val repeats: Boolean get() = days != emptySet<DayOfWeek>()
-
-    override fun toString(): String = "ClockCard(time=$time, label=${label?.length ?: 0} chars, days=${days?.size ?: "unread"}, on=$on, next=$next)"
-}
-
-/** What Kestrel does next on the clock app's screen to move an alarm to its date (plan 9A). */
-internal sealed interface ClockStep {
-    /** Press [element], which [what] names in the activity log and in a result that stops. */
-    data class Press(val element: ScreenElement, val what: String) : ClockStep
-
-    /** The alarm's card is not shown: scroll the alarm [list] in [direction]. */
-    data class Scroll(val list: ScreenElement, val direction: Direction) : ClockStep
-
-    /** The alarm list shows the alarm ringing once on its date, with its switch on. */
-    data object Moved : ClockStep
-
-    /** The screen is not one that the move knows, for the reason [why], one of Kestrel's fixed sentences. */
-    data class Lost(val why: String) : ClockStep
-}
 
 /**
  * Google Clock's screens for an alarm's date (plan 9A, the alarm's date), as Google Clock 9.3 draws them in English on
@@ -65,8 +31,19 @@ internal sealed interface ClockStep {
  * the alarm rings on the date ends the move. Any other screen, or a card that two alarms share, is [ClockStep.Lost]: the
  * move never presses what it cannot tell apart.
  */
-internal object GoogleClock {
+internal object GoogleClock : ClockApp {
     const val PACKAGE = "com.google.android.deskclock"
+    override val packageName = PACKAGE
+    override val order = ListOrder.BY_TIME
+    override val maxAlarms: Int? = null
+    override val maxSteps = 40
+
+    override fun storedLabel(label: String?): String? = label
+
+    override fun leave(screen: ScreenSnapshot): ClockStep.Press? = null
+
+    override fun takes(cards: Collection<ClockCard>, plan: FiringPlan): List<ClockCard> =
+        alike(cards, plan.time, plan.label, plan.days)
 
     /**
      * The cards of Google Clock's alarm list in front, from its top to its bottom, with the day on which each one-time alarm
@@ -79,7 +56,7 @@ internal object GoogleClock {
      * card shows its time and its switch, between the list's edges (the screen's front window when the list does not
      * scroll); null when the front screen is not that list.
      */
-    fun window(screen: ScreenSnapshot, today: LocalDate): ClockWindow? {
+    override fun window(screen: ScreenSnapshot, today: LocalDate): ClockWindow? {
         val page = page(screen)?.takeIf { it.isList() } ?: return null
         val edges = page.scrollable()?.bounds ?: ScreenTree.frontWindow(screen)?.bounds ?: return null
         val cards = page.all("alarm_card").map { element -> ShownCard(page.card(element)?.alarm(today), element.bounds.top, element.bounds.bottom) }
@@ -87,7 +64,7 @@ internal object GoogleClock {
     }
 
     /** The alarm list of Google Clock's screen in front, which scrolls; null when it does not scroll, as a short list does. */
-    fun alarmList(screen: ScreenSnapshot): ScreenElement? = page(screen)?.scrollable()
+    override fun alarmList(screen: ScreenSnapshot): ScreenElement? = page(screen)?.scrollable()
 
     /**
      * The alarms of [cards] that Android's alarm intent for [time], [label] and [days] takes as its own, on or off (AOSP
@@ -118,7 +95,7 @@ internal object GoogleClock {
         return days
     }
 
-    fun step(screen: ScreenSnapshot, alarm: ClockAlarm): ClockStep {
+    override fun step(screen: ScreenSnapshot, alarm: ClockAlarm): ClockStep {
         val page = page(screen) ?: return ClockStep.Lost(NOT_IN_FRONT)
         return page.calendar(alarm) ?: page.editor(alarm) ?: page.list(alarm) ?: ClockStep.Lost(UNKNOWN)
     }
@@ -156,7 +133,7 @@ internal object GoogleClock {
             if (alarm.label != null && words(one("alarm_label")?.text) != words(alarm.label)) return ClockStep.Lost(OTHER_ALARM)
             val scheduled = one("schedule_alarm_detail_1")?.let { scheduledFor(words(it.text), alarm.today) }
             return when {
-                scheduled == alarm.date -> ClockStep.Press(save, "Save")
+                scheduled == alarm.date -> ClockStep.Press(save, "Save", saves = true)
                 scheduled != null -> one("schedule_alarm_details")?.let { ClockStep.Press(it, "Edit") } ?: ClockStep.Lost(UNKNOWN)
                 else -> one("schedule_alarm_action")?.takeIf { words(it.text) == SCHEDULE }?.let { ClockStep.Press(it, SCHEDULE) } ?: ClockStep.Lost(NO_SCHEDULE)
             }
@@ -208,7 +185,11 @@ internal object GoogleClock {
 
             // The alarm that the card shows, with the day on which it rings from [today] when it rings once.
             fun alarm(today: LocalDate): ClockCard =
-                if (repeats) ClockCard(time, label, spoken?.let(::days), enabled) else ClockCard(time, label, emptySet(), enabled, rings(today))
+                if (repeats) {
+                    ClockCard(time, label, spoken?.let(::days), enabled)
+                } else {
+                    ClockCard(time, label, emptySet(), enabled, rings(today), specificDate = upcoming?.startsWith(SCHEDULED, ignoreCase = true) == true)
+                }
         }
 
         // A card's time, switch, label, next ring and days; null for a card cut by the list's edge, which shows no time.
@@ -246,33 +227,6 @@ internal object GoogleClock {
         return day.atYear(today.year).let { if (it < today) day.atYear(today.year + 1) else it }
     }
 
-    /** A clock's time as Google Clock writes it, "10:45 AM" or "15:55", or null. */
-    fun time(text: String): LocalTime? {
-        val match = TIME.matchEntire(text) ?: return null
-        val hour = match.groupValues[1].toInt()
-        val minute = match.groupValues[2].toInt()
-        val meridiem = match.groupValues[3]
-        if (minute !in 0..59) return null
-        if (meridiem.isEmpty()) return if (hour in 0..23) LocalTime.of(hour, minute) else null
-        if (hour !in 1..12) return null
-        return LocalTime.of(hour % 12 + if (meridiem.equals("p", ignoreCase = true)) 12 else 0, minute)
-    }
-
-    private fun words(text: String?): String = text.orEmpty().replace(SPACE, " ").trim()
-
-    private fun parse(text: String, format: DateTimeFormatter): LocalDate? = try {
-        LocalDate.parse(text, format)
-    } catch (_: DateTimeParseException) {
-        null
-    }
-
-    private fun monthDay(text: String, format: DateTimeFormatter): MonthDay? = try {
-        // A weekday in the text is checked against no year: the day's name is read and left aside.
-        MonthDay.from(format.parse(text))
-    } catch (_: DateTimeParseException) {
-        null
-    }
-
     private fun month(text: String): YearMonth? = try {
         YearMonth.parse(text, MONTH)
     } catch (_: DateTimeParseException) {
@@ -282,8 +236,6 @@ internal object GoogleClock {
     private const val SCHEDULED = "Scheduled for"
     private const val SCHEDULE = "Schedule alarm"
     private const val ADD_ALARM = "Add alarm"
-    private val SPACE = Regex("""[\s\p{Z}\p{Cf}]+""")
-    private val TIME = Regex("""(\d{1,2}):(\d{2})(?:\s*([AaPp])\.?\s*[Mm]\.?)?""")
     private val SELECTION = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH)
     private val MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
     private val DAY_CELL = DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.ENGLISH)
@@ -296,6 +248,4 @@ internal object GoogleClock {
     const val NO_SCHEDULE = "the clock's editor offers no date for this alarm"
     const val NO_DAY = "the clock's calendar does not offer that date"
     const val EXISTED = "the alarm's card was in the clock's list before Kestrel set it"
-    const val ALIKE = "two alarms in the clock's list look alike"
-    const val NOT_LISTED = "the clock's list does not show the alarm"
 }

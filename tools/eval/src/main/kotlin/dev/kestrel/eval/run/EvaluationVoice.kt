@@ -15,7 +15,7 @@ internal class EvaluationVoice(private val hooks: Hooks, private val clock: Cloc
     var summary = VoiceFinding.UNKNOWN
         private set
 
-    fun acquire(restores: Restores) {
+    fun acquire(restores: Restores, beforeRelease: () -> Unit = {}) {
         val initial = quietly { hooks.evaluationClip() }
         if (initial == null || initial["selected"] !in setOf("own", "clip", SILENT)) {
             throw Refusal("Kestrel cannot verify the evaluation microphone; install the current debug build.")
@@ -25,6 +25,7 @@ internal class EvaluationVoice(private val hooks: Hooks, private val clock: Cloc
         val what = "Kestrel's own microphone"
         val byHand = "Run the evaluation's voice-clip clear hook as described in docs/evaluation.md."
         restores.push(what, byHand) {
+            beforeRelease()
             hooks.evaluationClip(quiet = false)
             await("own")
             console.line("evaluation-microphone restored=own")

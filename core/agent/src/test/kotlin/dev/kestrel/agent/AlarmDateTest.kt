@@ -1,13 +1,21 @@
 package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.AlarmSchedule
-import dev.kestrel.agent.loop.GoogleClock
+import dev.kestrel.agent.loop.change
+import dev.kestrel.agent.loop.clock.ClockWords
+import dev.kestrel.agent.loop.clock.GoogleClock
+import dev.kestrel.agent.loop.samsung
+import dev.kestrel.agent.port.ActionOutcome
+import dev.kestrel.agent.port.AlarmIdentity
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Direction
+import dev.kestrel.agent.port.EvaluationClockPolicy
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.OperationState
+import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -94,7 +102,10 @@ class AlarmDateTest {
         // The calendar does not answer the date's press.
         harness.clockScreens("alarm_card" to "editor", "schedule_alarm_action" to "calendar")
 
-        harness.run("set an alarm for 10:45 tomorrow called Probe")
+        val report = harness.run("set an alarm for 10:45 tomorrow called Probe")
+
+        // The step's record names where the move stopped, by a fixed word (plan 9C, Task 16).
+        assertEquals("set_alarm#unchanged", report.path.first().wire)
 
         val text = harness.lastRequestText()
         assertTrue(
@@ -145,9 +156,22 @@ class AlarmDateTest {
         harness.run("set an alarm for 22:45 tomorrow called Gym")
 
         assertEquals(listOf(SHOW_ALARMS, intent.action), harness.screen.sent.map { it.action })
-        // No card after 22:45 is shown, so Kestrel scrolled the list to its end before the intent.
-        assertEquals(listOf("Launch", "Scroll", "Launch"), harness.kinds().take(3))
+        // A read of only the last part would miss a change to an earlier card.
+        assertEquals(listOf("Launch", "Scroll", "Scroll", "Launch"), harness.kinds().take(4))
         assertTrue(harness.lastRequestText(), !harness.lastRequestText().contains("Kestrel set nothing"))
+    }
+
+    // A71 dry run 12: Samsung Clock shows its list after the intent where Kestrel's read left it, at its end, where the new
+    // card higher up does not show. A window that shows no change after the intent is read whole, and the read decides.
+    @Test
+    fun aWindowThatShowsNoChangeAfterTheIntentIsReadWholeBeforeTheMoveStops() = runTest {
+        val harness = harness(calls = listOf(evening("Probe"), stop), at = LocalTime.of(17, 40))
+        harness.clockScreens(after = "list-before")
+
+        val report = harness.run("set an alarm for 22:45 tomorrow called Probe")
+
+        assertTrue(harness.kinds().toString(), "Tap" !in harness.kinds())
+        assertEquals("set_alarm#inventory", report.path.first().wire)
     }
 
     @Test
@@ -155,16 +179,17 @@ class AlarmDateTest {
         val harness = harness(calls = listOf(evening("Probe"), stop), at = LocalTime.of(17, 40))
         harness.clockScreens(after = "list-alike")
 
-        harness.run("set an alarm for 22:45 tomorrow called Probe")
+        val report = harness.run("set an alarm for 22:45 tomorrow called Probe")
 
         assertTrue(harness.kinds().toString(), "Tap" !in harness.kinds())
         val text = harness.lastRequestText()
-        assertTrue(text, text.contains("and could not move it to tomorrow on the clock's screen: ${GoogleClock.ALIKE}."))
+        assertTrue(text, text.contains("and could not move it to tomorrow on the clock's screen: ${ClockWords.ALIKE}."))
+        assertEquals("set_alarm#alike", report.path.first().wire)
     }
 
     @Test
     fun aClockAppWhoseScreenKestrelDoesNotKnowSetsNothingAndSaysSo() = runTest {
-        val harness = harness(clock = "com.sec.android.app.clockpackage")
+        val harness = harness(clock = "com.example.clock")
 
         harness.run("set an alarm for 10:45 tomorrow called Probe")
 
@@ -277,7 +302,7 @@ class AlarmDateTest {
     // Kestrel cannot read the list of a clock app whose screens it does not know: the intent alone runs as Android gives it.
     @Test
     fun aClockAppWhoseScreenKestrelDoesNotKnowTakesTheIntentAlone() = runTest {
-        val harness = alone("hour" to 22, "minute" to 45).intentAlone(clock = "com.sec.android.app.clockpackage")
+        val harness = alone("hour" to 22, "minute" to 45).intentAlone(clock = "com.example.clock")
 
         harness.run("set an alarm for 22:45")
 
@@ -428,7 +453,7 @@ class AlarmDateTest {
 
     @Test
     fun listAlarmsOfAClockAppWhoseScreenKestrelDoesNotKnowReadsNothingAndSaysSo() = runTest {
-        val harness = listing(clock = "com.sec.android.app.clockpackage")
+        val harness = listing(clock = "com.example.clock")
 
         harness.run("which alarms do I have")
 
@@ -436,7 +461,359 @@ class AlarmDateTest {
         assertTrue(harness.lastRequestText(), harness.lastRequestText().contains(AlarmSchedule.NOT_READABLE))
     }
 
+    @Test
+    fun samsungRefusesAnUnreadableListBeforeSendingTheAlarm() = runTest {
+        for (h in listOf(
+            alone("hour" to 11, "minute" to 0).intentAlone(SAMSUNG),
+            alone("hour" to 11, "minute" to 0, "days" to listOf("monday")).intentAlone(SAMSUNG),
+        )) {
+            h.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { samsung("bootstrap-selected") }
+            val report = h.run("set the alarm")
+            assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+            assertTrue(h.lastRequestText().contains("could not read"))
+            // The evaluation's record names why by a fixed word (plan 9C, Task 16).
+            assertTrue(dev.kestrel.agent.StepNote.wire(report.path), dev.kestrel.agent.StepNote.wire(report.path).startsWith("set_alarm~failed#no-list"))
+        }
+    }
+
+    private fun Harness.samsungList(before: ScreenSnapshot, after: ScreenSnapshot = before) {
+        var first = true
+        screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) {
+            if (first) before.also { first = false } else after
+        }
+        screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) { HOME }
+    }
+
+    // Samsung's list scrolls by its whole height, more than shows below its app bar, so Kestrel slides it by half its height,
+    // which leaves whole cards in two windows; Google Clock's list keeps its own scroll (plan 9C, Task 16).
+    @Test fun samsungsListIsReadBySlidesOfTheListAndGooglesByItsScroll() = runTest {
+        val h = listing(clock = SAMSUNG)
+        h.samsungList(UiAutomatorDump.snapshot(samsung("bootstrap-on").change("alarm_list") { it.copy(scrollable = true) }))
+        h.run("which alarms do I have")
+        val moves = h.screen.actions.filter { it is ScreenAction.Slide || it is ScreenAction.Scroll }
+        assertEquals(listOf(Direction.UP, Direction.DOWN), moves.map { (it as ScreenAction.Slide).direction })
+        val list = (moves.first() as ScreenAction.Slide).key
+        assertTrue(list.contains("alarm_list"))
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("1 alarm."))
+    }
+
+    @Test fun aClippedConflictStopsTheIntentThroughTheProductionReader() = runTest {
+        val dump = samsung("list-clipped")
+        val hidden = dump.elements.single { it.bounds.isEmpty && ScreenTree.idName(it.viewId) == "alarm_list_item" }
+        val label = checkNotNull(hidden.contentDescription).substringBefore(',')
+        val h = alone("hour" to 8, "minute" to 0, "label" to label).intentAlone(SAMSUNG)
+        h.samsungList(UiAutomatorDump.snapshot(dump))
+        h.run("set an alarm")
+        assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+        assertTrue(h.lastRequestText(), "incomplete" in h.lastRequestText())
+    }
+
+    @Test fun samsungConflictStopsAtTheListAndPutsTheAppBack() = runTest {
+        val h = alone("hour" to 8, "minute" to 0, "label" to "Probe").intentAlone(SAMSUNG)
+        h.samsungList(samsung("bootstrap-off").change("alarm_list_alarm_name") { it.copy(text = "Probe") })
+        h.run("set an alarm")
+        assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+        assertTrue(h.lastRequestText().contains("would change it"))
+        assertEquals(HOME, h.screen.current)
+    }
+
+    @Test fun samsungVerifiesAnIntentByReadingTheResultAndRejectsAnUnchangedInventory() = runTest {
+        val before = samsung("bootstrap-off")
+        val after = samsung("same-time")
+        for (unchanged in listOf(true, false)) {
+            val h = alone("hour" to 8, "minute" to 0, "label" to "Probe").intentAlone(SAMSUNG)
+            var first = true
+            val added = after.change("alarm_list_alarm_name") {
+                it.copy(text = if (first) "Other".also { first = false } else "Probe")
+            }
+            val existing = samsung("bootstrap-on").change("alarm_list_alarm_name") { it.copy(text = "Other") }
+            h.samsungList(if (unchanged) before else existing, if (unchanged) before else added)
+            h.run("set an alarm")
+            assertEquals(listOf(SHOW_ALARMS, intent.action, SHOW_ALARMS), h.screen.sent.map { it.action })
+            assertEquals(unchanged, h.lastRequestText().contains("could not verify"))
+            assertEquals(HOME, h.screen.current)
+        }
+    }
+
+    @Test fun aSamsungClockWithFiftyCardsDoesNotReceiveTheIntent() = runTest {
+        val source = samsung("bootstrap-on")
+        val row = source.elements.indexOfFirst { ScreenTree.idName(it.viewId) == "alarm_list_cardView" }
+        val children = source.elements.indices.filter { it == row || row in ScreenTree.ancestors(source, it) }
+        val list = source.elements.toMutableList()
+        repeat(49) { number ->
+            val shift = list.size - row
+            for (index in children) {
+                val node = source.elements[index]
+                val bounds = node.bounds.copy(top = 1600 + number * 10, bottom = 1605 + number * 10)
+                list += node.copy(key = "row-$number-$index", parent = node.parent?.let { if (it in children) it + shift else it }, bounds = bounds)
+            }
+        }
+        val h = alone("hour" to 9, "minute" to 0).intentAlone(SAMSUNG)
+        h.samsungList(source.copy(elements = list))
+        h.run("set an alarm")
+        assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+        assertTrue(h.lastRequestText().contains("already holds 50 alarms"))
+    }
+
+    @Test
+    fun aClockThatCannotReadDoesNotOpenTheList() = runTest {
+        val h = listing("com.example.clock")
+        h.run("list my alarms")
+        assertTrue(h.screen.sent.isEmpty())
+        assertTrue(h.lastRequestText().contains(AlarmSchedule.NOT_READABLE))
+    }
+
+    @Test fun samsungListsEachAlarmAndReturnsToTheOriginalApp() = runTest {
+        val h = listing(SAMSUNG)
+        h.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { samsung("same-time") }
+        h.screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) { HOME }
+        h.run("list alarms")
+        assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+        assertEquals(HOME, h.screen.current)
+        assertEquals(2, Regex("alarm · 08:00 · on").findAll(h.lastRequestText()).count())
+        assertTrue(h.lastRequestText().contains("2 alarms. Set a missing alarm with set_alarm."))
+    }
+
+    @Test fun aPauseOnTheSamsungListMakesNoFurtherPress() = runTest {
+        val h = listing(SAMSUNG)
+        h.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { samsung("weekly") }
+        h.owner.gates += listOf(Gate.GO, Gate.GO, Gate.RESUMED)
+        h.run("list alarms")
+        assertEquals(listOf("Launch"), h.kinds())
+        assertTrue(h.lastRequestText().contains("the task was paused"))
+    }
+
+    @Test
+    fun anUnregisteredClockStillReceivesAWeeklyIntent() = runTest {
+        val h = alone("hour" to 11, "minute" to 0, "days" to listOf("monday")).intentAlone("com.example.clock")
+        h.run("set an alarm every Monday")
+        assertEquals(listOf(intent.action), h.screen.sent.map { it.action })
+    }
+
+    @Test
+    fun anotherListHandlerIsNotEvidenceForTheAlarmIntent() = runTest {
+        val h = harness()
+        h.screen.installed += "com.example.clock"
+        h.screen.resolver = { if (it.action == SHOW_ALARMS) "com.example.clock" else GoogleClock.PACKAGE }
+        h.run("set the alarm")
+        assertTrue(h.screen.sent.isEmpty())
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("different clock"))
+    }
+
+    private fun cutList(): ScreenSnapshot = screen("list-before").let { list ->
+        list.copy(elements = list.elements.map { if (ScreenTree.idName(it.viewId) == "onoff") it.copy(viewId = null) else it })
+    }
+
+    @Test
+    fun anUnreadSwitchMakesTheListIncompleteRatherThanEmpty() = runTest {
+        val h = listing()
+        h.screen.onOpen(cutList())
+        h.run("list alarms")
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("incomplete") && h.lastRequestText().contains("switch"))
+    }
+
+    @Test
+    fun anUnreadCardStopsTheIntent() = runTest {
+        val h = harness()
+        h.screen.onOpen(cutList())
+        h.run("set an alarm")
+        assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+        assertTrue(h.lastRequestText().contains("incomplete"))
+    }
+
+    @Test
+    fun anUnknownScreenExplainsWhyTheListIsIncomplete() = runTest {
+        val h = listing()
+        h.clockScreens(before = "editor")
+        h.run("list alarms")
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("incomplete") && h.lastRequestText().contains("did not show"))
+    }
+
+    @Test
+    fun aFailedScrollCannotProveAnEndOfTheList() = runTest {
+        val h = listing()
+        h.clockScreens(before = "list-two-labels")
+        h.screen.outcome = { ActionOutcome(done = it !is ScreenAction.Scroll, method = "fake") }
+        h.run("list alarms")
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("incomplete") && h.lastRequestText().contains("alarm list"))
+    }
+
+    @Test
+    fun aNewCardWithAnotherCardChangedIsNotPressed() = runTest {
+        val h = harness()
+        h.clockScreens(before = "list-evening", after = "list-today")
+        h.run("set an alarm")
+        assertTrue("Tap" !in h.kinds())
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("inventory"))
+    }
+
+    @Test
+    fun noNewCardStopsBeforeAnyPress() = runTest {
+        val h = harness()
+        h.clockScreens(after = "list-before")
+        h.run("set an alarm")
+        assertTrue("Tap" !in h.kinds())
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("inventory"))
+    }
+
+    @Test
+    fun anAlarmAlreadyOnTheRequestedDayPreventsTheIntent() = runTest {
+        val h = harness()
+        h.clockScreens(before = "list-tomorrow")
+        h.run("set an alarm")
+        assertEquals(listOf(SHOW_ALARMS), h.screen.sent.map { it.action })
+        assertTrue(h.lastRequestText().contains("Kestrel set nothing"))
+    }
+
+    private fun Harness.afterSave(next: ScreenSnapshot) {
+        screen.on({ action, shown ->
+            val key = (action as? ScreenAction.Tap)?.key
+            key != null && ScreenTree.idName(shown.element(key)?.viewId) == "save_button"
+        }) { next }
+        clockScreens("alarm_card" to "editor-scheduled")
+    }
+
+    @Test
+    fun aChangedOtherCardAfterSaveIsNeverSuccess() = runTest {
+        val h = harness()
+        val saved = screen("list-tomorrow")
+        val other = saved.elements.first { ScreenTree.idName(it.viewId) == "onoff" }
+        h.afterSave(saved.copy(elements = saved.elements.map { if (it === other) it.copy(checked = !it.checked) else it }))
+        h.run("set an alarm")
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("inventory"))
+        assertTrue(!h.lastRequestText().contains("the clock's alarm list shows it there"))
+        assertTrue(h.lastRequestText().contains("could not verify"))
+        assertTrue(!h.lastRequestText().contains("rings once, today"))
+    }
+
+    @Test
+    fun aSaveWithoutTheRequestedAlarmDoesNotPressTheCardAgain() = runTest {
+        val h = harness()
+        h.afterSave(screen("list-today"))
+        h.run("set an alarm")
+        assertEquals(2, h.kinds().count { it == "Tap" })
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("inventory"))
+    }
+
+    @Test fun pauseAfterBackLeavesTheDiscardDialogUntouched() = runTest {
+        val h = samsungMove(repeatEditor = true, pauseAfterBack = true)
+        h.run("set an alarm for January 5")
+        assertEquals(listOf(ScreenAction.Global(GlobalKind.BACK)), h.screen.actions.dropWhile { it !is ScreenAction.Global })
+        assertTrue(h.lastRequestText(), "the task was paused" in h.lastRequestText())
+    }
+
+    @Test fun pauseBeforeReturnLeavesTheOwnersNewAppInFront() = runTest {
+        val h = listing(SAMSUNG)
+        h.screen.installed += "com.android.launcher3"
+        h.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { samsung("weekly") }
+        h.screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) {
+            h.owner.gates += Gate.RESUMED
+            Screens.app("other.app", "Other")
+        }
+        h.run("list my alarms")
+        assertEquals(listOf("Launch", "Global"), h.kinds())
+        assertTrue(h.lastRequestText(), "the task was paused" in h.lastRequestText())
+    }
+
+    private fun samsungMove(repeatEditor: Boolean = false, pauseAfterBack: Boolean = false): Harness {
+        val request = call("set_alarm", null, null, null, "hour" to 8, "minute" to 0, "label" to "Probe", "date" to "2055-01-05")
+        val h = harness(clock = SAMSUNG, calls = listOf(request, stop))
+        h.clock.time = ZonedDateTime.of(2054, 12, 19, 7, 0, 0, 0, ZoneId.of("Europe/Belgrade"))
+        fun shown(name: String) = samsung(name)
+            .change("alarm_list_alarm_name") { it.copy(text = "Probe") }.change("alarm_name") { it.copy(text = "Probe") }
+        val first = shown("launched-today")
+        val empty = first.copy(elements = first.elements.takeWhile { ScreenTree.idName(it.viewId) != "alarm_list_cardView" })
+            .change("menu_alarm_add") { it.copy(text = "No alarms") }
+        h.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { empty }
+        h.screen.onOpen(first)
+        h.screen.on({ action, _ -> action == ScreenAction.Global(GlobalKind.BACK) }) {
+            if (pauseAfterBack) {
+                h.owner.gates += Gate.RESUMED
+                samsung("discard")
+            } else {
+                HOME
+            }
+        }
+        for ((id, next) in listOf(
+            "alarm_list_cardView" to "editor", "alarm_datepicker" to "picker",
+            "sesl_date_picker_calendar_header_next_button" to "picker-next", "Tuesday, January 5, 2055" to "picker-chosen",
+            "button1" to if (repeatEditor) "editor" else "dated-editor", "menu_done" to "dated",
+        )) {
+            h.screen.on({ action, current ->
+                val element = (action as? ScreenAction.Tap)?.key?.let(current::element)
+                // A normal node click on the virtual day goes to the whole clickable calendar grid instead.
+                element != null && (element.clickable || action.press !in setOf(Press.ONCE, Press.VERIFIED)) &&
+                    (ScreenTree.idName(element.viewId) ?: element.contentDescription) == id
+            }) { shown(next) }
+        }
+        return h
+    }
+
+    @Test fun aSamsungMoveUsesOnlyVerifiedPressesAndReturnsHomeAfterSave() = runTest {
+        val h = samsungMove()
+        h.run("set an alarm for January 5")
+        assertEquals(listOf(SHOW_ALARMS, intent.action), h.screen.sent.map { it.action })
+        assertEquals(6, h.screen.actions.filterIsInstance<ScreenAction.Tap>().size)
+        assertEquals(HOME, h.screen.current)
+        assertTrue(h.lastRequestText(), h.lastRequestText().contains("the clock's alarm list shows it there"))
+    }
+
+    @Test fun aPausedSamsungMoveNeverPressesSaveOrBack() = runTest {
+        val h = samsungMove()
+        h.owner.gates += listOf(Gate.GO, Gate.GO, Gate.GO, Gate.RESUMED)
+        h.run("set an alarm for January 5")
+        assertEquals(listOf("Launch", "Launch"), h.kinds())
+        assertTrue(h.lastRequestText().contains("the task was paused"))
+    }
+
+    @Test fun anEditorThatKeepsItsOldDateDoesNotReopenThePickerInALoop() = runTest {
+        val h = samsungMove(repeatEditor = true)
+        h.run("set an alarm for January 5")
+        assertEquals(5, h.screen.actions.filterIsInstance<ScreenAction.Tap>().size)
+        assertTrue(h.lastRequestText().contains("did not change"))
+    }
+
+    // An evaluation's clock policy that lets the move run until [ended] says that its run was revoked or its grant ended.
+    private class MovePolicy : EvaluationClockPolicy {
+        var ended = false
+
+        override suspend fun authorize(plan: AlarmIdentity): String? = "id".takeUnless { ended }
+        override suspend fun activeRun() = "test"
+        override suspend fun dispatch(run: String, operation: String?, intent: IntentSpec, send: suspend () -> ActionOutcome): ActionOutcome? =
+            if (ended) null else send()
+        override suspend fun advance(id: String, state: OperationState) = !ended
+        override suspend fun moving(id: String) = !ended
+        override suspend fun press(id: String, act: suspend (allows: () -> Boolean) -> ActionOutcome): ActionOutcome? =
+            if (ended) null else act { !ended }
+    }
+
+    private fun isSave(action: ScreenAction, shown: ScreenSnapshot?): Boolean {
+        val element = (action as? ScreenAction.Tap)?.key?.let { shown?.element(it) } ?: return false
+        return ScreenTree.idName(element.viewId) == "menu_done"
+    }
+
+    // The review of round 5: the policy decides an editor's press at the press itself, after the screen's waits, such as
+    // the wait for the confirmation card to close. A revocation or the end of the grant while Save waits there leaves
+    // Save unpressed, so that the restore that follows the revocation reads the clock as no later press changes it.
+    @Test fun aGrantThatEndsWhileSaveWaitsLeavesSaveUnpressed() = runTest {
+        val h = samsungMove()
+        val policy = MovePolicy()
+        h.clockPolicy = policy
+        val saves = mutableListOf<ScreenAction>()
+        h.screen.beforeAct = { action ->
+            if (isSave(action, h.screen.current)) {
+                policy.ended = true
+                saves += action
+            }
+        }
+        h.run("set an alarm for January 5")
+        assertEquals(1, saves.size)
+        assertTrue(h.screen.actions.toString(), saves.none { it in h.screen.actions })
+        assertTrue(h.lastRequestText(), "the clock's alarm list shows it there" !in h.lastRequestText())
+    }
+
     private companion object {
+        const val SAMSUNG = "com.sec.android.app.clockpackage"
         const val SHOW_ALARMS = "android.intent.action.SHOW_ALARMS"
         val HOME: ScreenSnapshot = Screens.app("com.android.launcher3", "Home")
     }

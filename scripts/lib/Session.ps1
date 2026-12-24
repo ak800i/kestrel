@@ -3,6 +3,10 @@
 # numbers, intent actions, the short names of exception classes and Kestrel's own fixed descriptions, never what the
 # owner said or other apps' text.
 
+# The dump readers of the unlock (Unlock-TestPhone and the wake below it), which this file loads itself, so that no
+# caller has to know them (plan 9C).
+. "$PSScriptRoot\Oracle.ps1"
+
 # Appends a line to the session's results: the time, the step and the text, separated by tabs, and creates the file's
 # folder. The text must hold no private data, such as what Kestrel heard.
 function Add-SessionResult([string]$Path, [string]$Step, [string]$Text) {
@@ -30,24 +34,31 @@ function Read-YesNoAnswer([string]$Prompt, [scriptblock]$Read = { param($Text) R
     Read-Choice -Prompt $Prompt -Choices @{ y = 'y'; yes = 'y'; n = 'n'; no = 'n' } -Again 'Type y or yes, or n or no, and press Enter' -Read $Read
 }
 
-# One item of the owner's in an A71 session or sitting (their Request-OwnerItem): $Prompt says
-# what he does and what the screens show. Returns 'go' for Enter, 'skip' for s or skip, and 'quit' for q, which each
-# script turns into its own stop. A dry run answers $DryRunAnswer and an unattended run 'skip', without asking. The
-# prompt, also its echo in a dry run or an unattended run, goes to the console only (Write-OwnerConsole), never to the run
-# log, because it can hold a value of the owner's (docs\testing.md, the watchdog of long runs).
-function Request-OwnerItemAnswer([string]$Prompt, [string]$DryRunAnswer, [switch]$DryRun, [switch]$Unattended) {
-    if ($DryRun) {
-        Write-OwnerConsole "[dry run] $Prompt"
-        return $DryRunAnswer
+# The watchdog echoes the child's output from the log. Only reviewed A71 instructions and fixed answers go here.
+function Write-OwnerItemLine([string]$Text) {
+    Write-Host "$(Format-WatchTime ([DateTime]::UtcNow)) owner $Text"
+}
+
+function Request-OwnerItemAnswer(
+    [string]$Prompt, [ValidateSet('go', 'skip', 'quit')][string]$DryRunAnswer = 'go', [switch]$DryRun, [switch]$Unattended
+) {
+    $mode = if ($DryRun) { '[dry run] ' } elseif ($Unattended) { '[unattended] ' } else { '' }
+    Write-OwnerItemLine "prompt: $mode$Prompt"
+    $choice = 'no answer'
+    try {
+        if ($DryRun) { $choice = $DryRunAnswer.ToLowerInvariant() }
+        elseif ($Unattended) { $choice = 'skip' }
+        else {
+            Invoke-Beep -OwnerItem -Reason 'owner prompt'
+            $answer = Read-OwnerAnswer 'Your answer'
+            if ($null -eq $answer) { throw "The owner's console gave no answer." }
+            $typed = $answer.Trim().ToLowerInvariant()
+            $choice = if ($typed -eq 'q') { 'quit' } elseif ($typed -in 's', 'skip') { 'skip' } else { 'go' }
+        }
+        $choice
+    } finally {
+        Write-OwnerItemLine "answer: $choice"
     }
-    if ($Unattended) {
-        Write-OwnerConsole "[unattended] $Prompt"
-        return 'skip'
-    }
-    Invoke-Beep -OwnerItem -Reason 'owner prompt'
-    $answer = "$(Read-OwnerAnswer $Prompt)".Trim().ToLowerInvariant()
-    if ($answer -eq 'q') { return 'quit' }
-    if ($answer -in 's', 'skip') { 'skip' } else { 'go' }
 }
 
 function Test-InteractiveConsole {
@@ -884,7 +895,7 @@ function Test-KeyguardOccluded([string[]]$Dump) { @($Dump | Where-Object { $_ -m
 # later unlock of the run, which then throws at once: One UI locks the phone for a while after 5 wrong PINs, and can
 # reset it after 15 when that is switched on. Every other failure on the phone throws "the unlock failed" too, and the
 # records of $Error that the call added are removed, so the PIN never reaches a result, a log, $Error or the console.
-# Needs scripts\lib\Kestrel.ps1 and scripts\lib\Oracle.ps1.
+# Needs scripts\lib\Kestrel.ps1.
 function Unlock-TestPhone([string]$Serial, [string]$ConfigPath) {
     # A missing file or key stops here, before a command reaches the phone.
     Send-TestPin -ConfigPath $ConfigPath -CheckOnly
@@ -938,13 +949,28 @@ function Unlock-TestPhone([string]$Serial, [string]$ConfigPath) {
     if ($failed) { throw 'the unlock failed' }
 }
 
+# Runs $Body with the phone $Serial kept awake while it is plugged in ('svc power stayon true'), and puts its stay-awake
+# setting (stay_on_while_plugged_in) back as it was on every path, also when $Body throws; an unreadable setting throws
+# before any change. Returns $Body's output. Needs scripts\lib\Kestrel.ps1.
+function Use-StayAwake([string]$Serial, [scriptblock]$Body) {
+    $previous = ((Invoke-SettingsCommand -Serial $Serial -Command 'settings get global stay_on_while_plugged_in') -join '').Trim()
+    if ($previous -notmatch '^(?:null|[0-9]+)$') { throw 'Cannot read the stay-awake setting.' }
+    try {
+        Invoke-SettingsCommand -Serial $Serial -Command 'svc power stayon true' | Out-Null
+        & $Body
+    } finally {
+        $restore = if ($previous -eq 'null') { 'settings delete global stay_on_while_plugged_in' } else { "settings put global stay_on_while_plugged_in $previous" }
+        Invoke-SettingsCommand -Serial $Serial -Command $restore | Out-Null
+    }
+}
+
 # Closes an "isn't responding" dialog that has the focus on $Serial (Get-AnrPackage), such as one of Chrome's after the
 # Custom Tab tests, with its button "Close app" (the view ID aerr_close of the package android, or the text "Close app"),
 # because it stays over every app, and the checks after it would fail without a reason in their lines. The dialog's
 # hierarchy is read as the PIN pad's is (Send-TestPin): 'uiautomator dump' to /data/local/tmp, of which only the
 # button's bounds leave the phone. That dump unbinds every accessibility service for up to 10 s, so after a tap the
 # function waits 10 s. Returns $null when no such dialog has the focus, or else the text of a result line that says what
-# it did. Needs scripts\lib\Kestrel.ps1 and scripts\lib\Oracle.ps1.
+# it did. Needs scripts\lib\Kestrel.ps1.
 function Close-AnrDialog([string]$Serial) {
     $package = Get-AnrPackage @(Invoke-SettingsCommand -Serial $Serial -Command 'dumpsys window')
     if (-not $package) { return $null }

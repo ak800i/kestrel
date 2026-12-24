@@ -7,6 +7,7 @@ import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.agent.memory.Slot
 import dev.kestrel.agent.memory.SlotType
+import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.agent.MemorySettings
 import dev.kestrel.app.customization.JsonSettingsTables
 import dev.kestrel.app.customization.LegacyKeys
@@ -680,6 +681,27 @@ class CustomizationHookAnswersTest {
         assertFalse(before == after)
         RecentContactsStore(settings).clear()
         assertEquals(before, hash())
+    }
+
+    @Test
+    fun ownerCheckAddsConversionCountsWithoutReplacingTheStoreHashOrPrintingValues() = runTest {
+        val table = MemorySettings.table()
+        val settings = table.store
+        settings.set(
+            SettingKeys.CUSTOMIZATION_CONVERTED,
+            listOf(
+                ConvertedDomain("facts", mapOf("facts" to 1)),
+                ConvertedDomain("route-notes", mapOf("notes" to 2)),
+                ConvertedDomain("routines", mapOf("routines" to 3)),
+            ),
+        )
+        settings.set(LegacyKeys.SIGNATURES, mapOf("not-for-output" to 4))
+        val store = testStore(CustomizationContext.Owner, MemoryRows(), { 1_000L })
+        val answer = OwnerDiagnostics.ownerConversion(store, settings)
+        assertEquals("converted=facts,route-notes,routines read=1,0,2,0,0,0,0,0,3,0 convertedStore=0,0,0,0,0,0 legacy=0,0,0,0,1", answer)
+        val damaged = table.damage(SettingKeys.CUSTOMIZATION_CONVERTED.name)
+        assertTrue(OwnerDiagnostics.ownerConversion(store, settings).startsWith("converted=unreadable "))
+        assertArrayEquals(damaged, table.payload(SettingKeys.CUSTOMIZATION_CONVERTED.name))
     }
 
     // Plan 8F (review C1): owner-check's memory parts and conversion-state read the routine and signature rows strictly:

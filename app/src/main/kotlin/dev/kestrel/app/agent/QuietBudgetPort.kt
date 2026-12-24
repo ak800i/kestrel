@@ -1,5 +1,6 @@
 package dev.kestrel.app.agent
 
+import dev.kestrel.agent.port.ActionGate
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.ScreenPort
@@ -14,6 +15,8 @@ import dev.kestrel.screen.read.withQuietBudget
  */
 internal class QuietBudgetPort(private val screen: ScreenPort) : ScreenPort by screen {
     override suspend fun act(action: ScreenAction): ActionOutcome = withQuietBudget { screen.act(action) }
+
+    override suspend fun act(action: ScreenAction, gate: ActionGate): ActionOutcome = withQuietBudget { screen.act(action, gate) }
 
     override fun toString(): String = "QuietBudgetPort($screen)"
 }

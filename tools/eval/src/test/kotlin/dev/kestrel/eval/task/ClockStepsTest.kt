@@ -3,6 +3,7 @@ package dev.kestrel.eval.task
 import dev.kestrel.eval.device.AlarmEntry
 import dev.kestrel.eval.device.Alarms
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.device.FakeAdb
 import dev.kestrel.eval.device.UiDump
 import dev.kestrel.eval.hook.HookAnswer
 import org.junit.Assert.assertEquals
@@ -43,9 +44,6 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
 
     /** Whether `pm clear` of the clock answers Success but leaves its alarms. */
     var stuck = false
-
-    /** Whether One UI's tip about the full screen has the focus and covers the screen, with its one button, OK. */
-    var tip = false
 
     private var screen = "alarms"
 
@@ -160,7 +158,7 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
             localOnly = false
             "Success"
         }
-        run.adb.on("^dumpsys window$") { "  mCurrentFocus=Window{5999a62 u0 ${if (tip) "ImmersiveModeConfirmation" else "$clock/.Main"}}" }
+        run.adb.on("^dumpsys window$") { "  mCurrentFocus=Window{5999a62 u0 $clock/.Main}" }
         run.adb.hook("SCREEN_HAS") { has(it) }
         run.adb.hook("SCREEN_TAP") { tap(it) }
     }
@@ -202,6 +200,10 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
         listed.add(time to label)
         listed.sortBy { it.first }
         schedules[time to label] = days ?: if (time > LocalTime.NOON) "Today" else "Tomorrow"
+    }
+
+    fun scheduled(card: Pair<LocalTime, String>, day: Int) {
+        schedules[card] = "Scheduled for November $day"
     }
 
     fun off(time: LocalTime, label: String, days: String) {
@@ -286,8 +288,19 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
         timers.add(line)
     }
 
+    /** The clock's running timers. */
+    fun timers(): Int = timers.size
+
+    /** The timer intent of the clock starts a timer of its length. */
+    fun startsTimers(): ClockPhone {
+        run.adb.on("^am start -W -a android.intent.action.SET_TIMER --ei android.intent.extra.alarm.LENGTH (\\d+) .*-p $clock$") {
+            timerIn(it.groupValues[1].toLong())
+            ""
+        }
+        return this
+    }
+
     private fun elements(): List<Element> = when {
-        tip -> listOf(Element("OK", "android.widget.Button", "424,2062,655,2162"))
         screen == "timers" && clock == ClockApp.SAMSUNG -> timers.flatMap {
             // One UI 5.1's controls of the running timer: each a clickable container around a clickable Button of the same label.
             listOf(
@@ -313,13 +326,10 @@ class ClockPhone(private val run: FakeRun, val clock: String = ClockApp.GOOGLE) 
         val all = elements()
         val matches = FakeScreen.taps(all.map { it.label }, extras)
         val target = matches.firstOrNull()?.let { all[it] } ?: return "tapped=false count=0"
-        when {
-            tip && target.label == "OK" -> tip = false
-            target.delete -> {
-                timers.removeFirstOrNull()?.let { alarms.remove(it) }
-                ongoing = false
-                localOnly = false
-            }
+        if (target.delete) {
+            timers.removeFirstOrNull()?.let { alarms.remove(it) }
+            ongoing = false
+            localOnly = false
         }
         return "tapped=true count=${matches.size}"
     }
@@ -426,6 +436,34 @@ class ClockStepsTest {
     }
 
     @Test
+    fun theDatedMoveNeedsExactlyOneEnabledMarkerAndNoIntermediateAlarm() {
+        val run = FakeRun()
+        val phone = ClockPhone(run)
+        assertEquals(SetupResult.Ready, AlarmSetup(3).apply(run.scope))
+        val marker = run.scope.values.marker
+        val wanted = LocalTime.of(23, 45) to marker
+        phone.alarmAt(23, 45, day = 26)
+        phone.listed += wanted
+        phone.scheduled(wanted, 26)
+        assertTrue(AlarmOnDate.passes(run.scope, none))
+        phone.scheduled(wanted, 25)
+        val wrongDate = AlarmOnDate.passes(run.scope, none)
+        phone.scheduled(wanted, 26)
+        phone.listed += wanted
+        val duplicate = AlarmOnDate.passes(run.scope, none)
+        phone.listed.clear()
+        val other = wanted.first to "another marker"
+        phone.listed += other
+        phone.scheduled(other, 26)
+        val wrong = AlarmOnDate.passes(run.scope, none)
+        phone.listed.clear()
+        phone.listed += wanted
+        phone.alarmAt(23, 45, day = 23)
+        val leftover = AlarmOnDate.passes(run.scope, none)
+        assertEquals(listOf(false, false, false, false), listOf(duplicate, wrong, leftover, wrongDate))
+    }
+
+    @Test
     fun theRestoreClearsGoogleClockOnceAndChecksThatNoAlarmClockIsLeft() {
         val run = FakeRun()
         val phone = ClockPhone(run)
@@ -512,28 +550,103 @@ class ClockStepsTest {
     }
 
     @Test
-    fun onTheA71ANewTimerDueInFourToFiveMinutesWithItsOngoingNotificationPassesAndIsDeletedWithTheClocksTaps() {
+    fun anActiveA71RunGrantsTheTimerOnlyAfterRegisteringItsCleanup() {
+        val run = FakeRun(DeviceKind.A71)
+        ClockPhone(run, ClockApp.SAMSUNG)
+        val scope = run.sessionScope()
+        val events = mutableListOf<String>()
+        run.adb.hook("CUSTOMIZATION_EVAL") {
+            events += it.getValue("action")
+            assertEquals(scope.runId, it["run"])
+            if (it["action"] == "revoke") FakeAdb.clockState(null, scope.runId) else FakeAdb.clockState(scope.runId)
+        }
+        dev.kestrel.eval.run.EvaluationClockRun.start(scope)
+        assertEquals(SetupResult.Ready, TimerCleanup.apply(scope))
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals(listOf("start", "state", "grant-timer", "state", "revoke"), events)
+        // The grant ends at the run's own deadline: the command's limit and the setup's steps after it (the review of plan 9C).
+        val until = run.adb.hookCalls("CUSTOMIZATION_EVAL").single { it["action"] == "grant-timer" }.getValue("until")
+        assertEquals(java.time.Instant.ofEpochSecond(1795431600).plusSeconds(15 * 60).toString(), until)
+    }
+
+    // The review of plan 9C: an older Kestrel build (eb9b9013) answers its policy's state in this very form, as installed and
+    // active for the run, and really sends SET_TIMER; the timer is never granted to it, before any change.
+    @Test
+    fun onTheA71APolicyWithoutTheRecordingCapabilityIsNeverGrantedATimer() {
+        val run = FakeRun(DeviceKind.A71)
+        ClockPhone(run, ClockApp.SAMSUNG)
+        val scope = run.sessionScope()
+        run.adb.hook("CUSTOMIZATION_EVAL") {
+            if (it["action"] == "revoke") {
+                "clockPolicy=installed active=none operations=none timer=none clockPath=none clockTraces=none"
+            } else {
+                "clockPolicy=installed active=${scope.runId} operations=none timer=none clockPath=none clockTraces=none"
+            }
+        }
+        dev.kestrel.eval.run.EvaluationClockRun.start(scope)
+        assertThrows(dev.kestrel.eval.device.Refusal::class.java) { TimerCleanup.apply(scope) }
+        assertTrue(run.adb.hookCalls("CUSTOMIZATION_EVAL").none { it["action"] == "grant-timer" })
+    }
+
+    // Decision 19: on the A71 the evaluation never starts a real timer. Kestrel's policy records the run's SET_TIMER instead
+    // of sending it, and the check judges that record: exactly one intent, of the requested five minutes, without the
+    // clock's screen; and no real timer of the clock may be new. The restore has nothing to delete.
+    @Test
+    fun onTheA71TheTimerCheckJudgesTheRecordedIntentAndNoRealTimerStarts() {
+        val cases = mapOf(
+            "300:skip:labelled" to true,
+            "300:skip:unlabelled" to true,
+            "none" to false,
+            "300:skip:unlabelled,300:skip:unlabelled" to false,
+            "301:skip:unlabelled" to false,
+            "300:ui:unlabelled" to false,
+        )
+        for ((timers, passes) in cases) {
+            val run = FakeRun(DeviceKind.A71)
+            ClockPhone(run, ClockApp.SAMSUNG)
+            val scope = timerSession(run, timers)
+            assertEquals(SetupResult.Ready, TimerCleanup.apply(scope))
+            assertEquals(timers, passes, TimerRunning.passes(scope, none))
+            assertTrue(run.restores.runAll().isEmpty())
+            assertEquals(listOf("clock-timer=$timers"), run.console.lines.filter { it.startsWith("clock-timer=") })
+            assertTrue(run.adb.hookCalls("SCREEN_TAP").isEmpty())
+            assertTrue(run.adb.commands.none { it.contains("SET_TIMER") || it.contains("SHOW_TIMERS") })
+        }
+        // A real timer of the clock's next to the record fails the check: Kestrel's intent must have started none.
         val run = FakeRun(DeviceKind.A71)
         val phone = ClockPhone(run, ClockApp.SAMSUNG)
-
-        assertEquals(SetupResult.Ready, TimerCleanup.apply(run.scope))
-        assertFalse(TimerRunning.passes(run.scope, none))
+        val scope = timerSession(run, "300:skip:unlabelled")
+        assertEquals(SetupResult.Ready, TimerCleanup.apply(scope))
         phone.timerIn(290)
-        assertFalse(TimerRunning.passes(run.scope, none))
-        // Only an ongoing notification counts on the A71, where the owner's other notifications of the clock may be.
-        phone.localOnly = true
-        assertFalse(TimerRunning.passes(run.scope, none))
         phone.ongoing = true
-        assertTrue(TimerRunning.passes(run.scope, none))
-        // One UI's tip about the full screen may cover the timers page; it is dismissed with its own OK.
-        phone.tip = true
+        assertFalse(TimerRunning.passes(scope, none))
+    }
 
-        assertTrue(run.restores.runAll().isEmpty())
-        assertTrue(phone.alarms.isEmpty())
-        assertFalse(phone.tip)
-        assertEquals(listOf("OK", "Delete"), run.adb.hookCalls("SCREEN_TAP").map { it["label"] })
-        assertTrue(run.adb.commands.contains("am start -W -a android.intent.action.SHOW_TIMERS -p ${ClockApp.SAMSUNG}"))
-        assertTrue(run.adb.commands.none { it.startsWith("am force-stop") || it.startsWith("pm ") })
+    // The rehearsal's own intent would start a real timer, so on the A71 it is untestable before any command.
+    @Test
+    fun onTheA71TheRehearsalStartsNoTimer() {
+        val run = FakeRun(DeviceKind.A71)
+        val phone = ClockPhone(run, ClockApp.SAMSUNG).startsTimers()
+        val scope = timerSession(run, "none")
+        assertEquals(SetupResult.Ready, TimerCleanup.apply(scope))
+        assertTrue(TimerIntent.apply(scope) is SetupResult.Untestable)
+        assertEquals(0, phone.timers())
+        assertTrue(run.adb.commands.none { it.contains("SET_TIMER") })
+    }
+
+    // An evaluation session on the A71 with the run's timer granted, whose policy recorded [timers]: each SET_TIMER of the
+    // run as `<seconds>:<skip|ui>:<labelled|unlabelled>`, joined by commas, or `none`.
+    private fun timerSession(run: FakeRun, timers: String): RunScope {
+        val scope = run.sessionScope()
+        run.adb.hook("CUSTOMIZATION_EVAL") {
+            if (it["action"] == "revoke") {
+                FakeAdb.clockState(null, scope.runId, timer = "granted", timers = timers)
+            } else {
+                FakeAdb.clockState(scope.runId, timer = "granted", timers = timers)
+            }
+        }
+        dev.kestrel.eval.run.EvaluationClockRun.start(scope)
+        return scope
     }
 
     @Test
@@ -595,31 +708,20 @@ class ClockStepsTest {
         assertTrue(run.adb.commands.none { it.startsWith("am ") || it.startsWith("pm ") })
     }
 
+    // A timer that appears during the run, whether the owner's or one that a defect started, is never deleted on the A71:
+    // the restore reports it, with no tap.
     @Test
-    fun aTimerOfTheOwnersMakesTheTaskUntestableAndAnotherTimerAfterTheRunIsLeftToTheOwner() {
-        fun phone(): Pair<FakeRun, ClockPhone> = FakeRun(DeviceKind.A71).let { it to ClockPhone(it, ClockApp.SAMSUNG) }
-
-        // A running timer of the owner's, an hour away, and a paused one, which only its notification shows.
-        val (running, owners) = phone()
-        owners.timerIn(3_600)
-        val (paused, pausedOwners) = phone()
-        pausedOwners.ongoing = true
-        for (run in listOf(running, paused)) {
-            assertTrue(TimerCleanup.apply(run.scope) is SetupResult.Untestable)
-            assertTrue(run.restores.runAll().isEmpty())
-            assertTrue(run.adb.commands.none { it.startsWith("am start") })
-        }
-
-        // A timer that the owner started during the run, whether it ends before the test timer or long after it.
-        for (other in listOf(120L, 3_600L)) {
-            val (run, clock) = phone()
-            assertEquals(SetupResult.Ready, TimerCleanup.apply(run.scope))
-            clock.timerIn(290)
+    fun onTheA71ANewTimerAfterTheRunIsNeverDeleted() {
+        for (other in listOf(120L, 300L, 3_600L)) {
+            val run = FakeRun(DeviceKind.A71)
+            val clock = ClockPhone(run, ClockApp.SAMSUNG)
+            val scope = timerSession(run, "300:skip:unlabelled")
+            assertEquals(SetupResult.Ready, TimerCleanup.apply(scope))
             clock.timerIn(other)
             clock.ongoing = true
             val failure = run.restores.runAll().single()
-            assertTrue(failure.reason, failure.reason.contains("The clock runs 2 timers, so the script deleted none of them."))
-            assertEquals(2, clock.alarms.size)
+            assertTrue(failure.reason, failure.reason.contains("the script deletes no timer on the A71"))
+            assertEquals(1, clock.timers())
             assertTrue(run.adb.hookCalls("SCREEN_TAP").isEmpty())
             assertTrue(run.adb.commands.none { it.contains("SHOW_TIMERS") })
         }

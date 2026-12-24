@@ -352,12 +352,23 @@ internal class VoiceHooks(private val graph: AppGraph) {
             model?.let { put("model", it) }
             live?.let { put("live", it.toString()) }
             marker?.takeIf { it.isNotBlank() }?.let { put(DebugTaskWitness.MARKER, it) }
-            session?.let {
+            val named = if (live == true) modelSession(session) else session
+            named?.let {
                 if (!CustomizationContext.SESSION.matches(it)) throw HookError("add --es session with the session's id")
                 put(RoundCustomizations.OPTION, it)
             }
             // sub-project 5B
         }
+
+        /**
+         * The one rule of the hooks' models (plan 9C, Task 5): a hook gives an agent task a model, a script (agent-script)
+         * or a live call (--ez live true), only in an evaluation session, whose id [raw] must be. A task of the owner's
+         * context records its run in his store's usage rows and memory (spec 22.8.2), which no hook's task may change, so
+         * no hook gives his context a model; a hook's task without one is refused before it pins or records anything.
+         */
+        fun modelSession(raw: String?): String = raw?.takeIf(CustomizationContext.SESSION::matches) ?: throw HookError(MODEL_NEEDS_SESSION)
+
+        const val MODEL_NEEDS_SESSION = "a hook's task gets a model only in an evaluation session: add --es session with the session's id"
 
         /** How Kestrel's Requests read [text]: the request's kind in lower case, such as other or stop, or none. */
         fun readOf(text: String, named: Boolean): String = Requests.read(text, named)?.javaClass?.simpleName?.lowercase() ?: "none"
