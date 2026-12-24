@@ -66,9 +66,9 @@ Describe 'Get-RepositoryRoot and Invoke-RepositoryGradle' {
         $call = Join-Path $root 'gradlew-call.txt'
         Remove-Item -LiteralPath $call -ErrorAction SilentlyContinue
         Set-Content -LiteralPath (Join-Path $root 'fake-emulators.txt') -Value 'kestrel-api37', 'kestrel-api37b'
-        Set-Content -LiteralPath (Join-Path $root 'fake-memory.txt') -Value '1659', '19347'
+        Set-Content -LiteralPath (Join-Path $root 'fake-memory.txt') -Value '1659', '9000'
         try {
-            { Invoke-RepositoryGradle @(':app:connectedDebugAndroidTest') } | Should -Throw -ExpectedMessage 'Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after 0 minutes, 1659 MB of memory is available*'
+            { Invoke-RepositoryGradle @(':app:connectedDebugAndroidTest') } | Should -Throw -ExpectedMessage 'Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after 0 minutes, the commit headroom is 9000 MB*'
             $call | Should -Not -Exist
 
             Invoke-RepositoryGradle @('--stop')
@@ -91,7 +91,7 @@ Describe 'Get-RepositoryRoot and Invoke-RepositoryGradle' {
         Remove-Item -LiteralPath $call -ErrorAction SilentlyContinue
         # No room for a Gradle run beside two emulators, which would refuse it afterwards.
         Set-Content -LiteralPath (Join-Path $root 'fake-emulators.txt') -Value 'kestrel-api37', 'kestrel-api37b'
-        Set-Content -LiteralPath (Join-Path $root 'fake-memory.txt') -Value '1659', '19347'
+        Set-Content -LiteralPath (Join-Path $root 'fake-memory.txt') -Value '1659', '9000'
         try {
             foreach ($given in @(@(':app:assembleDebug', '--console=plain'), @('--console', 'rich', '--stop'))) {
                 { Invoke-RepositoryGradle $given } | Should -Throw -ExpectedMessage "Refusing the Gradle argument '--console*'. The scripts set Gradle's console mode themselves*"

@@ -19,14 +19,19 @@ Describe 'Get-EmulatorCapacityProblems' {
         $tight = [pscustomobject]@{ AvailableMB = 4000; CommitLimitMB = 73000; CommitHeadroomMB = 9000; CpuBusyPercent = 75.5 }
 
         @(Get-EmulatorCapacityProblems -Reading $tight -RamMB 4096) | Should -Be @(
-            "4000 MB of memory is available, and it needs $(4096 + $EmulatorMemoryMarginMB) MB (4096 MB for the emulator and $EmulatorMemoryMarginMB MB beside it)"
             "the commit headroom is 9000 MB, and it needs $(4096 + $EmulatorCommitMarginMB) MB (4096 MB for the emulator and $EmulatorCommitMarginMB MB beside it)"
             "75.5 % of the CPUs were busy, and at most $EmulatorCpuBusyLimit % may be"
         )
     }
 
+    # The owner's decision of 2026-12-24: Windows pages the memory, so little available memory alone does not refuse a start.
+    It 'finds no problem with little available memory when the commit headroom and the CPUs have room' {
+        $paging = [pscustomobject]@{ AvailableMB = 1000; CommitLimitMB = 73000; CommitHeadroomMB = 40000; CpuBusyPercent = 20.0 }
+        Get-EmulatorCapacityProblems -Reading $paging -RamMB 4096 | Should -BeNullOrEmpty
+    }
+
     It 'counts a reading at a limit as within it' {
-        $edge = [pscustomobject]@{ AvailableMB = 4096 + $EmulatorMemoryMarginMB; CommitLimitMB = 73000; CommitHeadroomMB = 4096 + $EmulatorCommitMarginMB; CpuBusyPercent = $EmulatorCpuBusyLimit }
+        $edge = [pscustomobject]@{ AvailableMB = 0; CommitLimitMB = 73000; CommitHeadroomMB = 4096 + $EmulatorCommitMarginMB; CpuBusyPercent = $EmulatorCpuBusyLimit }
         Get-EmulatorCapacityProblems -Reading $edge -RamMB 4096 | Should -BeNullOrEmpty
     }
 }
@@ -144,10 +149,19 @@ Describe 'Assert-EmulatorCapacity' {
 
     It 'refuses with the numbers and the reasons when this computer has no room' {
         Mock Get-RunningEmulatorAvds { @('kestrel-api37', 'zoran') }
-        Mock Read-HostCapacity { [pscustomobject]@{ AvailableMB = 6000; CommitLimitMB = 73000; CommitHeadroomMB = 40000; CpuBusyPercent = 10.0 } }
+        Mock Read-HostCapacity { [pscustomobject]@{ AvailableMB = 6000; CommitLimitMB = 73000; CommitHeadroomMB = 9000; CpuBusyPercent = 10.0 } }
 
-        { Assert-EmulatorCapacity -AvdName kestrel-api37b } | Should -Throw ('Refusing to start kestrel-api37b beside kestrel-api37, zoran: 6000 MB of memory is available*' +
-            'Measured: 6000 MB of memory available, 40000 MB of commit headroom (limit 73000 MB), 10 % of the CPUs busy over 10 s. Run the emulators one after the other*')
+        { Assert-EmulatorCapacity -AvdName kestrel-api37b } | Should -Throw ('Refusing to start kestrel-api37b beside kestrel-api37, zoran: the commit headroom is 9000 MB*' +
+            'Measured: 6000 MB of memory available, 9000 MB of commit headroom (limit 73000 MB), 10 % of the CPUs busy over 10 s. Run the emulators one after the other*')
+    }
+
+    It 'starts the emulator beside another one with little available memory when the commit headroom and the CPUs have room, and prints the numbers' {
+        Mock Get-RunningEmulatorAvds { @('kestrel-api37') }
+        Mock Read-HostCapacity { [pscustomobject]@{ AvailableMB = 1000; CommitLimitMB = 73000; CommitHeadroomMB = 40000; CpuBusyPercent = 20.0 } }
+
+        Assert-EmulatorCapacity -AvdName kestrel-api37b
+
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like 'There is room for kestrel-api37b beside kestrel-api37: 1000 MB of memory available, 40000 MB of commit headroom*' }
     }
 
     It 'refuses when it cannot read this computer''s room, which is the safe default' {
@@ -301,7 +315,7 @@ Describe 'Add-ReplacedEmulatorRoom' {
         Mock Get-EmulatorProcess { [pscustomobject]@{ WorkingSetSize = 5100MB; PrivatePageCount = 1600MB } } -ParameterFilter { $AvdName -ceq 'kestrel-api37b' }
         Mock Write-Host {}
 
-        { Assert-EmulatorCapacity -AvdName kestrel-api37b } | Should -Throw 'Refusing to start kestrel-api37b beside kestrel-api37: 6000 MB of memory is available*'
+        { Assert-EmulatorCapacity -AvdName kestrel-api37b } | Should -Throw 'Refusing to start kestrel-api37b beside kestrel-api37: the commit headroom is 13000 MB*'
         Assert-EmulatorCapacity -AvdName kestrel-api37b -Replacing
 
         Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
@@ -325,21 +339,26 @@ Describe 'Get-AvdRamMB' {
 }
 
 Describe 'Get-GradleMemoryProblems' {
-    It 'names each limit that a reading misses beside two emulators, and counts a reading at a limit as within it' {
-        $tight = [pscustomobject]@{ AvailableMB = 1659; CommitLimitMB = 73000; CommitHeadroomMB = 9000 }
-        $edge = [pscustomobject]@{ AvailableMB = $GradleMemoryNeedMB; CommitLimitMB = 73000; CommitHeadroomMB = $GradleCommitNeedMB }
+    It 'names the commit headroom that a reading misses beside two emulators, and counts a reading at the limit as within it' {
+        $tight = [pscustomobject]@{ AvailableMB = 8000; CommitLimitMB = 73000; CommitHeadroomMB = 9000 }
+        $edge = [pscustomobject]@{ AvailableMB = 8000; CommitLimitMB = 73000; CommitHeadroomMB = $GradleCommitNeedMB }
 
         @(Get-GradleMemoryProblems -Reading $tight) | Should -Be @(
-            "1659 MB of memory is available, and a Gradle run beside two emulators needs $GradleMemoryNeedMB MB"
             "the commit headroom is 9000 MB, and a Gradle run beside two emulators needs $GradleCommitNeedMB MB"
         )
         Get-GradleMemoryProblems -Reading $edge | Should -BeNullOrEmpty
+    }
+
+    # The owner's decision of 2026-12-24, with the lowest reading of the gate of plan 8H: Windows pages the memory.
+    It 'finds no problem with little available memory when the commit headroom has room' {
+        $paging = [pscustomobject]@{ AvailableMB = 1659; CommitLimitMB = 73000; CommitHeadroomMB = 19347 }
+        Get-GradleMemoryProblems -Reading $paging | Should -BeNullOrEmpty
     }
 }
 
 Describe 'Wait-GradleMemory' {
     BeforeAll {
-        $tight = [pscustomobject]@{ AvailableMB = 1659; CommitLimitMB = 73000; CommitHeadroomMB = 19347 }
+        $tight = [pscustomobject]@{ AvailableMB = 1659; CommitLimitMB = 73000; CommitHeadroomMB = 9000 }
         $beside = 'beside kestrel-api37 and kestrel-api37b'
     }
 
@@ -383,7 +402,7 @@ Describe 'Wait-GradleMemory' {
 
         Should -Invoke Start-Sleep -Times 2 -Exactly -ParameterFilter { $Seconds -eq $GradleMemorySliceSeconds }
         Should -Invoke Write-RunProgress -Times 2 -Exactly -ParameterFilter {
-            $Text -ceq "Gradle waits beside kestrel-api37 and kestrel-api37b until this computer has room: 1659 MB of memory is available, and a Gradle run beside two emulators needs $GradleMemoryNeedMB MB."
+            $Text -ceq "Gradle waits beside kestrel-api37 and kestrel-api37b until this computer has room: the commit headroom is 9000 MB, and a Gradle run beside two emulators needs $GradleCommitNeedMB MB."
         }
         Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like 'Gradle starts beside kestrel-api37 and kestrel-api37b: 16000 MB of memory available*' }
     }
@@ -402,8 +421,8 @@ Describe 'Wait-GradleMemory' {
         Mock Read-HostMemory { $tight }
 
         { Wait-GradleMemory -Deadline $deadline -Beside $beside } | Should -Throw ("Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after $GradleMemoryWaitMinutes minutes, " +
-            "1659 MB of memory is available, and a Gradle run beside two emulators needs $GradleMemoryNeedMB MB. " +
-            'Measured: 1659 MB of memory available, 19347 MB of commit headroom (limit 73000 MB), with 0 MB of memory and 0 MB of commit of 0 resident daemons that the run reuses. ' +
+            "the commit headroom is 9000 MB, and a Gradle run beside two emulators needs $GradleCommitNeedMB MB. " +
+            'Measured: 1659 MB of memory available, 9000 MB of commit headroom (limit 73000 MB), with 0 MB of memory and 0 MB of commit of 0 resident daemons that the run reuses. ' +
             'Close one emulator with scripts\stop-emulator.ps1*')
         Should -Invoke Start-Sleep -Times ($GradleMemoryWaitMinutes * 60 / $GradleMemorySliceSeconds) -Exactly
         $script:now | Should -Be $deadline

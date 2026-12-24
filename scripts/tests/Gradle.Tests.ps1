@@ -83,20 +83,21 @@ Describe 'gradle.ps1' {
 
     It 'refuses a build beside two emulators when this computer has no room for it, and does not start Gradle' {
         Set-Content -LiteralPath $emulators -Value 'kestrel-api37', 'kestrel-api37b'
-        Set-Content -LiteralPath $memory -Value '1659', '19347'
+        Set-Content -LiteralPath $memory -Value '8000', '9000'
 
         $run = Invoke-Gradle -Arguments @('check') -Serial ''
 
         $run.Code | Should -Be 1
-        $run.Output | Should -BeLike ('refused: Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after 0 minutes, 1659 MB of memory is available, ' +
-            'and a Gradle run beside two emulators needs 5120 MB. Measured: 1659 MB of memory available, 19347 MB of commit headroom (limit 73000 MB), ' +
+        $run.Output | Should -BeLike ('refused: Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: after 0 minutes, the commit headroom is 9000 MB, ' +
+            'and a Gradle run beside two emulators needs 10240 MB. Measured: 8000 MB of memory available, 9000 MB of commit headroom (limit 73000 MB), ' +
             'with 0 MB of memory and 0 MB of commit of 0 resident daemons that the run reuses.*')
         $arguments | Should -Not -Exist
     }
 
-    It 'starts a build beside two emulators when this computer has room for it, and a call without a task at once' {
+    # The owner's decision of 2026-12-24: Windows pages the memory, so little available memory alone does not hold a build.
+    It 'starts a build beside two emulators when this computer has commit headroom for it, with little memory available, and a call without a task at once' {
         Set-Content -LiteralPath $emulators -Value 'kestrel-api37', 'kestrel-api37b'
-        Set-Content -LiteralPath $memory -Value '8000', '30000'
+        Set-Content -LiteralPath $memory -Value '1659', '19347'
 
         $run = Invoke-Gradle -Arguments @('check') -Serial ''
 

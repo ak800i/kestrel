@@ -212,7 +212,7 @@ Describe 'connected-test.ps1' {
 
     It 'waits for the room of a Gradle run beside two emulators, as every Gradle run of the scripts does, and fails without starting Gradle' {
         Set-Content -LiteralPath (Join-Path $root 'fake-emulators.txt') -Value 'kestrel-api37', 'kestrel-api37b'
-        Set-Content -LiteralPath (Join-Path $root 'fake-memory.txt') -Value '1659', '19347'
+        Set-Content -LiteralPath (Join-Path $root 'fake-memory.txt') -Value '1659', '9000'
         try {
             { Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest') } | Should -Throw -ExpectedMessage 'Refusing to start Gradle beside kestrel-api37 and kestrel-api37b: *'
         } finally {
