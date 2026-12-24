@@ -7,13 +7,34 @@ function Get-ModuleFolders {
             $folders += Join-Path $env:ProgramFiles "$edition\Modules"
         }
         $folders += Join-Path $env:ProgramFiles 'PowerShell\7\Modules'
-        $folders += Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
+        $folders += Get-ServicedModuleFolders
     }
-    $folders | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Sort-Object -Unique
+    $folders | Where-Object { $_ -and (Test-ReadableFolder $_) } | Sort-Object -Unique
+}
+
+# A folder that this user may not read, such as another user's module folder in PSModulePath on Linux, is none that this
+# user's tools could write either. Depending on PowerShell's version, Linux denies it already at Test-Path or only at its
+# listing, so a folder counts as readable only once its listing has begun.
+function Test-ReadableFolder([string]$Path) {
+    try {
+        if (!(Test-Path -LiteralPath $Path -PathType Container)) { return $false }
+        $null = [IO.Directory]::EnumerateFileSystemEntries($Path) | Select-Object -First 1
+        $true
+    } catch {
+        for ($e = $_.Exception; $e; $e = $e.InnerException) { if ($e -is [UnauthorizedAccessException]) { return $false } }
+        throw
+    }
+}
+
+# The module folder that Windows itself services, as Defender's updates of its own module do: no edit may go there, but the
+# watch leaves it out, because it changes without any tool of this computer's user.
+function Get-ServicedModuleFolders {
+    if (Test-KestrelWindows) { Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules' }
 }
 
 function Get-WatchedState([switch]$ModulesOnly) {
-    $trees = @(Get-ModuleFolders)
+    $serviced = @(Get-ServicedModuleFolders)
+    $trees = @(Get-ModuleFolders | Where-Object { $folder = $_; !($serviced | Where-Object { [string]::Equals([IO.Path]::GetFullPath($folder).TrimEnd('\', '/'), [IO.Path]::GetFullPath($_).TrimEnd('\', '/'), [StringComparison]::OrdinalIgnoreCase) }) })
     $singles = @()
     if (!$ModulesOnly) {
         foreach ($name in '.config','.ssh','.aws','.azure','.kube','.secrets','.agents','.android','.gradle/init.d','.copilot/hooks') {
@@ -35,7 +56,7 @@ function Get-WatchedState([switch]$ModulesOnly) {
     $skip = '[/\\]\.android[/\\](avd[/\\]|cache[/\\]|breakpad[/\\]|[^/\\]*\.lock$|emu-|analytics|adb\.\d+$|adb_usb|modem-nv-ram-)|[/\\]\.config[/\\](gh[/\\]hosts\.yml$|.*[/\\]logs?[/\\])|[/\\]\.agents[/\\].*[/\\]\.cache[/\\]'
     $files = @(
         foreach ($tree in $trees) {
-            if (Test-Path -LiteralPath $tree) { Get-ChildItem -LiteralPath $tree -Recurse -Force -File }
+            if (Test-ReadableFolder $tree) { Get-ChildItem -LiteralPath $tree -Recurse -Force -File }
         }
         foreach ($path in $singles) {
             if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { Get-Item -LiteralPath $path -Force }

@@ -9,7 +9,10 @@ function Test-Under([string]$Path, [string]$Folder) {
 }
 
 try {
-    $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    # The request is UTF-8 JSON, whatever the console's code page; a byte order mark before it, as Windows PowerShell 5.1
+    # writes one, is no part of it.
+    $reader = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.UTF8Encoding]::new($false), $true)
+    $request = $reader.ReadToEnd() | ConvertFrom-Json
     if ($request.toolName -notin 'edit','create','write','str_replace_editor','apply_patch') { '{}'; return }
     $trees = @(Get-KestrelWorktrees | Sort-Object Length -Descending)
     $cwd = [IO.Path]::GetFullPath($request.cwd)
