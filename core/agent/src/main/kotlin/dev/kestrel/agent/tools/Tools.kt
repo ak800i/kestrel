@@ -183,7 +183,7 @@ object Tools {
         tool(LONG_PRESS, "Long-press an element of the newest observation.", listOf(target, reason, category), listOf("target", "reason", "category")),
         tool(
             TYPE_TEXT,
-            "${RuleStatements.EDITABLE} A placeholder such as [OTP_1] is typed as its real value only after the owner's yes. ${RuleStatements.KNOWN_PLACEHOLDERS} " +
+            "${RuleStatements.EDITABLE} The field needs no tap first, which would be a step of its own. A placeholder such as [OTP_1] is typed as its real value only after the owner's yes. ${RuleStatements.KNOWN_PLACEHOLDERS} " +
                 RuleStatements.placeholderPlaces(capabilities),
             listOf(
                 target,
