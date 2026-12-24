@@ -249,7 +249,7 @@ The loop's first use, on 22 December 2026, found why the audit was unavailable i
 
 AndroidWorld's `OsmAndApp.setup` downloads `Liechtenstein_europe.obf` into the app cache and copies it to `/storage/emulated/0/Android/data/net.osmand/files/`. Its snapshots cover only `/data/data`, not this folder. `Invoke-BenchmarkTrial` checks the cache against `tools\androidworld\app-data.lock.json`. After AndroidWorld initializes a task, `restore_external_assets` checks the map on the device for tasks that use the app. If the map is missing or differs, the harness copies the locked file back and checks its SHA-256 on the device. A failed check stops the run before Kestrel gets the goal. No separate map download or change to the task is needed.
 
-For a model comparison, run the same named tasks at the same commit with `-Configuration b` and then with `-Configuration b -Model <id>`. The first run uses the profile's models. The second uses the named model for both roles for the benchmark commands only. It does not edit the profile. Label it `b:<id>` and use `-Command scoreboard -Model <id>` to read it separately from the default scoreboard.
+For a model comparison, run the same named tasks at the same commit with `-Configuration b` and then with `-Configuration b -Model <id>`. The first run uses the profile's models. The second uses the named model for the lightweight role for the benchmark commands only. `AppModels.port` keeps the profile's versatile model for escalation. Neither run edits the profile. Label the second run `b:<id>` and use `-Command scoreboard -Model <id>` to read it separately from the default scoreboard.
 
 ### The scoreboard and the owner's rule
 
