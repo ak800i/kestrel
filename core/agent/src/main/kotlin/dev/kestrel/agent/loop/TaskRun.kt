@@ -907,8 +907,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         return emptyList()
     }
 
-    /** One step of `repeat`'s loop on the screen (plan 9B, Task 15), as the model's own call of [call] runs. */
-    suspend fun screenStep(call: AgentCall): Done = screenSteps.element(call)
+    /**
+     * One step of `repeat`'s loop on the screen (plan 9B, Task 15), as the model's own call of [call] runs, which acts only on a
+     * screen that [still] accepts (A79: the control still belongs to the loop's chosen row).
+     */
+    suspend fun screenStep(call: AgentCall, still: ((ScreenSnapshot) -> Boolean)? = null): Done = screenSteps.element(call, still)
 
     /** Counts one of `repeat`'s actions as a step of its own (plan 9B, Task 15), so that a loop never runs past the steps. */
     fun loopStep() {
@@ -1145,9 +1148,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     suspend fun assess(proposal: Proposal, screen: ScreenSnapshot): Assessment =
         SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment).also { noted(proposal, it) }
 
-    /** The category that the safety check rates [proposal] with on [screen], the one that its decision and question use, unlogged. */
-    fun category(proposal: Proposal, screen: ScreenSnapshot): Category =
-        SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment).category
+    /** The safety check's assessment of [proposal] on [screen], the one that its decision and question use, unlogged. */
+    fun rating(proposal: Proposal, screen: ScreenSnapshot): Assessment =
+        SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment)
 
     // The safety check's [assessment] of [proposal] in the activity log and the count of test mode (D25, D27).
     private suspend fun noted(proposal: Proposal, assessment: Assessment) {
@@ -1171,6 +1174,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         TaskScope.ofCategory(assessment.category)?.let(::held)?.let { return Clearance.Stop(Done(tool, held = it, executed = false)) }
         noted(proposal, assessment)
         path.decided(assessment.decision)
+        // Plan 9B, A79: a loop's delete removes its own row only; a bulk or an indeterminate delete is refused in every mode.
+        repeats.refusal(assessment)?.let { return Clearance.Stop(Done(tool, Outcome.Refused(it, rule = null), target, after = screen)) }
         return when (val decision = assessment.decision) {
             Decision.Run -> {
                 events.decided(assessment.category, DecisionKind.RUN, null, null, assessment.rule)

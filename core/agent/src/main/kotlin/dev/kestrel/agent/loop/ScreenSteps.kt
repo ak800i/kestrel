@@ -43,7 +43,12 @@ internal class ScreenSteps(private val run: TaskRun) {
     // Whether the last open() sent its link, which the Firefox retry needs (a pause, a refusal or a hand-over sends none).
     private var sentLink = false
 
-    suspend fun element(call: AgentCall): Done {
+    /**
+     * One action on an element. [still], when a caller gives it, is a check that the screen must pass on the fresh snapshot
+     * before the action, again after the owner's yes, and at the press itself, as `repeat` checks that a row's control still
+     * belongs to the row that the loop chose (plan 9B, A79).
+     */
+    suspend fun element(call: AgentCall, still: ((ScreenSnapshot) -> Boolean)? = null): Done {
         val table = run.observation.table
         val entry = when (call) {
             is AgentCall.Tap -> table.entry(call.target)
@@ -58,6 +63,7 @@ internal class ScreenSteps(private val run: TaskRun) {
             if (run.gate()) return paused(call.tool, entry)
             val before = run.fresh()
             if (entry != null && !entry.ocr && !fits(entry, before)) return Done(call.tool, Outcome.Failed(CHANGED_BEFORE), entry, after = before)
+            if (still?.invoke(before) == false) return Done(call.tool, Outcome.Failed(CHANGED_BEFORE), entry, after = before)
             if (call is AgentCall.Swipe) {
                 ActionMapper.swipeRefusal(call, table, before)?.let { return Done(call.tool, Outcome.Refused(it, rule = null), entry, after = before) }
             }
@@ -67,8 +73,8 @@ internal class ScreenSteps(private val run: TaskRun) {
                 Clearance.Again -> continue
                 is Clearance.Stop -> return clearance.done
                 is Clearance.Go -> {
-                    val yes = clearance.confirmation ?: return perform(call, entry, proposal, before, clearance.category, confirmed = false)
-                    return afterYes(call, entry, proposal, yes, clearance.category, clearance.covered)
+                    val yes = clearance.confirmation ?: return perform(call, entry, proposal, before, clearance.category, confirmed = false, still = still)
+                    return afterYes(call, entry, proposal, yes, clearance.category, clearance.covered, still)
                 }
             }
         }
@@ -78,9 +84,17 @@ internal class ScreenSteps(private val run: TaskRun) {
     // the same question on the fresh screen (the same recipients, app, content and target, also the element under a
     // point) lets the press run; a block that only test mode made ends the task. A tap on an OCR line also needs its row
     // to be the confirmed one ([pointChecked]).
-    private suspend fun afterYes(call: AgentCall, entry: TableEntry?, proposal: Proposal, yes: Confirmation, category: Category, covered: Boolean): Done {
+    private suspend fun afterYes(
+        call: AgentCall,
+        entry: TableEntry?,
+        proposal: Proposal,
+        yes: Confirmation,
+        category: Category,
+        covered: Boolean,
+        still: ((ScreenSnapshot) -> Boolean)?,
+    ): Done {
         var fresh = run.fresh()
-        if (!confirmedOn(fresh, proposal, yes, entry)) return changedAfter(call, entry, fresh)
+        if (!confirmedOn(fresh, proposal, yes, entry) || still?.invoke(fresh) == false) return changedAfter(call, entry, fresh)
         if (entry != null && entry.ocr) {
             when (val point = pointChecked(entry, proposal, yes, fresh)) {
                 is PointCheck.Press -> fresh = point.screen
@@ -96,7 +110,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         val sharing = flow?.takeIf { yes.category == Category.SENDING }
         // The share counts as tried from the moment the tap worked, so that a cancel while Kestrel waits for its chat still
         // reports it, never "I didn't change anything" (D24).
-        val done = perform(call, entry, proposal, fresh, category, confirmed = true, shareFlow = sharing) {
+        val done = perform(call, entry, proposal, fresh, category, confirmed = true, shareFlow = sharing, still = still) {
             sharing?.let { run.sends.shareTapped(it, yes, ended = false) }
         }
         when {
@@ -267,6 +281,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         category: Category,
         confirmed: Boolean,
         shareFlow: ShareFlow? = null,
+        still: ((ScreenSnapshot) -> Boolean)? = null,
         pressed: () -> Unit = {},
     ): Done {
         val revealed = (call as? AgentCall.TypeText)?.let { typed ->
@@ -280,7 +295,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         val action = ActionMapper.screenAction(call, run.observation.table, revealed, press)
             ?: return Done(call.tool, Outcome.Failed(NOTHING_TO_ACT_ON), entry, after = before)
         val requested = if (action is ScreenAction.Scroll) action.copy(measure = run.scrollMeasure) else action
-        val outcome = run.ports.screen.act(guarded(requested, proposal))
+        val outcome = run.ports.screen.act(guarded(requested, proposal, still))
         if (!confirmed && category in WATCHED) run.unconfirmed++
         if (outcome.done) pressed()
         val key = entry?.key ?: (action as? ScreenAction.Scroll)?.key ?: (action as? ScreenAction.Swipe)?.key
@@ -324,15 +339,17 @@ internal class ScreenSteps(private val run: TaskRun) {
         return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra, measured = outcome.measured, readout = readout)
     }
 
-    // In test mode, a press carries test mode's check, which the port runs again on the snapshot that it presses on: the
-    // screen can change between the check and the press, and the element's own signs fit the Send of any chat
-    // (fix-5c-selfchats-review M1).
-    private fun guarded(action: ScreenAction, proposal: Proposal): ScreenAction {
+    // A press carries the checks that the port runs again on the snapshot that it presses on, because the screen can change
+    // between the check and the press: in test mode, test mode's check, since the element's own signs fit the Send of any chat
+    // (fix-5c-selfchats-review M1); and the caller's [still], such as a loop's check that the control belongs to its row (A79).
+    private fun guarded(action: ScreenAction, proposal: Proposal, still: ((ScreenSnapshot) -> Boolean)?): ScreenAction {
         val settings = run.settings.safety
-        if (!settings.testMode) return action
         val task = run.safety
         val environment = run.settings.environment
-        val guard = { screen: ScreenSnapshot -> SafetyCheck.testModeAllows(proposal, screen, task, settings, environment) }
+        val testMode = { screen: ScreenSnapshot -> SafetyCheck.testModeAllows(proposal, screen, task, settings, environment) }.takeIf { settings.testMode }
+        val checks = listOfNotNull(testMode, still)
+        if (checks.isEmpty()) return action
+        val guard = { screen: ScreenSnapshot -> checks.all { it(screen) } }
         return when (action) {
             is ScreenAction.Tap -> action.copy(guard = guard)
             is ScreenAction.LongPress -> action.copy(guard = guard)

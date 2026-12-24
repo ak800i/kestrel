@@ -129,6 +129,21 @@ object ListRows {
     }
 
     /**
+     * Whether the list [list] of [snapshot] shows its top, by the same rule as [showsEnd] towards the other edge (plan 9B, A79):
+     * the list offers no scroll back, while it offers one on or does not scroll at all; no ancestor in its window that scrolls
+     * up and down offers a scroll back or scrolls without saying which way; and a list that does not scroll itself shows each
+     * of its rows inside its window's bounds.
+     */
+    fun showsTop(snapshot: ScreenSnapshot, list: Int): Boolean {
+        val element = snapshot.elements[list]
+        if (canScrollUp(element) || (scrolls(element) && !canScrollDown(element))) return false
+        val containers = ScreenTree.ancestors(snapshot, list).map { snapshot.elements[it] }
+            .filter { it.windowId == element.windowId && it.scrollAxis != ScrollAxis.HORIZONTAL }
+        if (containers.any { canScrollUp(it) || (scrolls(it) && !canScrollDown(it)) }) return false
+        return scrolls(element) || rowsInsideWindow(snapshot, list)
+    }
+
+    /**
      * Whether the list's own collection info contradicts an end on [snapshot] (plan 9B, A78): it counts more items than the
      * positions of its rows reach, or, for a list that does not scroll and gives no positions, than it shows rows.
      */
@@ -169,7 +184,13 @@ data class LoopSpec(
 ) {
     override fun toString(): String = "LoopSpec(effect=$effect, control=${control != null}, match=${match != null}, count=$count, stop=${stopText != null}, start=$start)"
 
+    /** Whether [row] is one that the loop acts on: it holds the match, or every row when there is none. */
+    fun matches(row: LoopRow): Boolean = match == null || row.texts.any { holds(it, match) }
+
     companion object {
+        /** Whether [text] holds [part], both folded as the safety check reads a screen's text. */
+        fun holds(text: String, part: String): Boolean = Normalizer.normalize(text).contains(Normalizer.normalize(part))
+
         /** At most this many actions per call (I11). */
         const val MAX_ACTIONS = 100
 
@@ -185,6 +206,37 @@ data class LoopSpec(
 }
 
 /**
+ * The row that one action of a loop is for (plan 9B, A79): the [row] that the loop chose on its screen, by its key and texts,
+ * under the loop's [spec]. A list's rows share the view IDs and labels of their controls, so a control found again by its key
+ * can belong to another row once the list changed; the action needs its control to belong to that row still.
+ */
+class RowTarget(private val spec: LoopSpec, val row: LoopRow) {
+    /**
+     * Whether the element with [controlKey] on [snapshot] is still the control of a row of [list] that has the chosen row's key
+     * and texts and matches the loop's match.
+     */
+    fun heldBy(snapshot: ScreenSnapshot, list: Int, controlKey: String): Boolean {
+        val control = snapshot.elements.indexOfFirst { it.key == controlKey }.takeIf { it >= 0 } ?: return false
+        val now = ListRows.of(snapshot, list, spec.effect, spec.control).firstOrNull { it.control == control } ?: return false
+        return now.key == row.key && now.texts == row.texts && spec.matches(now)
+    }
+
+    override fun toString(): String = "RowTarget(row=$row)"
+}
+
+/** What a delete of a loop's action would remove, by the safety check's scope of the delete (plan 9B, A79). */
+enum class Deletion {
+    /** The action deletes nothing. */
+    NONE,
+
+    /** It deletes the one row that holds its control. */
+    ROW,
+
+    /** It deletes something else: a selection of rows, the open item, or what Kestrel cannot tell. */
+    OTHER,
+}
+
+/**
  * How the loop reaches the screen (plan 9B, Task 15): the newest snapshot and the list's index in it, one action on a row's
  * control that the safety check decides ([act], false when it refused or stopped it), a scroll of the list (null when it
  * moved, otherwise the stop reason), Back, and the checks between two actions.
@@ -194,13 +246,15 @@ interface LoopScreen {
 
     fun list(snapshot: ScreenSnapshot): Int?
 
-    suspend fun act(snapshot: ScreenSnapshot, control: Int): Acted
+    /** One action on the control of [target]'s row, which must still belong to that row when it runs (plan 9B, A79). */
+    suspend fun act(snapshot: ScreenSnapshot, target: RowTarget): Acted
 
     /**
-     * Whether an action on [control] deletes, as the safety check rates it from the control and its screen, the rating that
-     * also asks the owner to confirm a delete; never from the effect that the call declared (plan 9B, A78).
+     * What an action on [control], inside the row [row] of the loop's list, deletes, as the safety check rates it from the
+     * control and its screen, the rating that also asks the owner to confirm a delete; never from the effect that the call
+     * declared (plan 9B, A78), and with the delete's scope (A79).
      */
-    fun deletes(snapshot: ScreenSnapshot, control: Int): Boolean
+    fun deletion(snapshot: ScreenSnapshot, control: Int, row: Int): Deletion
 
     suspend fun scroll(snapshot: ScreenSnapshot, list: Int): LoopStop?
 
@@ -272,8 +326,9 @@ class LoopMemory {
  * their order on the screen: a [RowEffect.REMOVE] treats them as one key with a count, a [RowEffect.STATE] or
  * [RowEffect.EDIT] tells them apart by what the operation did to them, and an [RowEffect.OPEN_AND_RETURN], which changes no
  * row, by their places in the list ([LoopScreen.places]) together with the keys that those places showed. Each row gets at
- * most one removal's tap: unless the list's count or a drop of the acted rows proves that one item left, the loop stops as
- * ambiguous rather than tap again, and a control that deletes ([LoopScreen.deletes]) runs only under [RowEffect.REMOVE].
+ * most one removal's tap: unless the rows read again prove that the acted row left its place ([RowRemoval]), the loop stops as
+ * ambiguous rather than tap again, and a control that deletes ([LoopScreen.deletion]) runs only under [RowEffect.REMOVE] and
+ * only on its own row.
  */
 class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen, private val memory: LoopMemory = LoopMemory()) {
     private val handled = mutableListOf<String>()
@@ -293,7 +348,7 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen, priva
             val before = screen.read() ?: return record(LoopStop.LIST_GONE, listEnd)
             val list = screen.list(before) ?: return record(LoopStop.LIST_GONE, listEnd)
             val rows = ListRows.of(before, list, spec.effect, spec.control)
-            if (spec.stopText != null && rows.any { row -> row.texts.any { holds(it, spec.stopText) } }) return record(LoopStop.STOP_TEXT, listEnd)
+            if (spec.stopText != null && rows.any { row -> row.texts.any { LoopSpec.holds(it, spec.stopText) } }) return record(LoopStop.STOP_TEXT, listEnd)
             // An opened row comes back unchanged, so its place in the list tells it from an equal row.
             val places = if (spec.effect == RowEffect.OPEN_AND_RETURN) screen.places(before, list)?.takeIf { it.size == rows.size } else null
             if (spec.effect == RowEffect.OPEN_AND_RETURN) {
@@ -342,10 +397,15 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen, priva
                 return record(LoopStop.AMBIGUOUS, listEnd, UNPLACED)
             }
             val control = next.control ?: return record(LoopStop.AMBIGUOUS, listEnd, "a matching row has no control to act on")
-            // Only a removal may delete, so a deleting control under another effect is refused before it runs (A78).
-            if (spec.effect != RowEffect.REMOVE && screen.deletes(before, control)) return record(LoopStop.REFUSED, listEnd, DELETES_UNDECLARED)
+            // Only a removal may delete, so a deleting control under another effect is refused before it runs (A78), and a delete
+            // acts on its own row only, never on a selection of rows or on what Kestrel cannot tell (A79).
+            when (screen.deletion(before, control, next.index)) {
+                Deletion.NONE -> Unit
+                Deletion.ROW -> if (spec.effect != RowEffect.REMOVE) return record(LoopStop.REFUSED, listEnd, DELETES_UNDECLARED)
+                Deletion.OTHER -> return record(LoopStop.REFUSED, listEnd, if (spec.effect != RowEffect.REMOVE) DELETES_UNDECLARED else NOT_ONE_ROW)
+            }
             actions++
-            val acted = screen.act(before, control)
+            val acted = screen.act(before, RowTarget(spec, next))
             if (!acted.ran) return record(acted.stop ?: LoopStop.REFUSED, listEnd)
             var after = screen.read() ?: return record(LoopStop.LIST_GONE, listEnd)
             if (spec.effect == RowEffect.OPEN_AND_RETURN && screen.list(after) == null) {
@@ -422,11 +482,7 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen, priva
         val nowCounts = now.mapNotNull { it.key }.groupingBy { it }.eachCount()
         return when (spec.effect) {
             RowEffect.READ -> error("Reading scrolls without acting on a row")
-            RowEffect.REMOVE -> {
-                // Rows that moved in at the list's edge are no change; a row that left without being the acted one is.
-                val othersLost = wasCounts.any { (other, count) -> other != key && (nowCounts[other] ?: 0) < count && !leftAtEdge(was, now, other) }
-                if (othersLost) Reconciled.Ambiguous(UNATTRIBUTED) else removal(before.elements[listBefore], after.elements[list], (wasCounts[key] ?: 0) - (nowCounts[key] ?: 0))
-            }
+            RowEffect.REMOVE -> removal(before, listBefore, was, after, list, now, row)
             RowEffect.STATE -> {
                 val wasOn = was.filter { it.key == key }.map { it.checked }
                 val nowOn = now.filter { it.key == key }.map { it.checked }
@@ -465,8 +521,8 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen, priva
         }
     }
 
-    // Safe progress proved without an item's identity (R2-6): for a removal, the matching rows dropped by exactly one and no
-    // other row changed; for a state, the matching rows in the new state rose by exactly one and no other row's state changed.
+    // Safe progress proved without an item's identity (R2-6): for a removal, the rows that prove its place left (A79); for a
+    // state, the matching rows in the new state rose by exactly one and no other row's state changed.
     private fun proven(before: ScreenSnapshot, after: ScreenSnapshot, row: LoopRow): Reconciled {
         val list = screen.list(after) ?: return Reconciled.Ambiguous(UNATTRIBUTED)
         val listBefore = screen.list(before)!!
@@ -474,12 +530,9 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen, priva
         val now = ListRows.of(after, list, spec.effect, spec.control)
         val othersWas = was.filterNot(::matches).map { it.key to it.checked }
         val othersNow = now.filterNot(::matches).map { it.key to it.checked }
-        val othersSame = othersNow.containsAll(othersWas.filter { other -> other != othersWas.firstOrNull() && other != othersWas.lastOrNull() })
+
         return when (spec.effect) {
-            RowEffect.REMOVE -> {
-                val dropped = was.count(::matches) - now.count(::matches)
-                if (!othersSame || dropped !in 0..1) Reconciled.Ambiguous(UNATTRIBUTED) else removal(before.elements[listBefore], after.elements[list], dropped)
-            }
+            RowEffect.REMOVE -> removal(before, listBefore, was, after, list, now, row)
             RowEffect.STATE -> {
                 val flipped = row.checked?.let { !it } ?: return Reconciled.Ambiguous(UNATTRIBUTED)
                 when (now.filter(::matches).count { it.checked == flipped } - was.filter(::matches).count { it.checked == flipped }) {
@@ -492,24 +545,15 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen, priva
         }
     }
 
-    // Whether a removal took one item from the list, when the acted rows that show [dropped] by that many (A78). A removal is
-    // never tapped again, so anything but proof of one removal stops the loop: the list's own count dropped by one, or the
-    // acted rows dropped by one while the list reports no count. Rows that look as before prove nothing, because an equal row
-    // may have taken the removed row's place, also in a list that shows all of its rows, which an app can fill again; and a
-    // count that stayed while the rows dropped, as a count that lags behind does, contradicts the rows.
-    private fun removal(was: ScreenElement, now: ScreenElement, dropped: Int): Reconciled {
-        val left = was.listCount?.let { count -> now.listCount?.let { count - it } }
-        return when {
-            left == 1 && dropped in 0..1 -> Reconciled.Handled
-            left == null && dropped == 1 -> Reconciled.Handled
-            dropped == 0 && (left == null || left == 0) -> Reconciled.Ambiguous(REPLACED)
-            else -> Reconciled.Ambiguous(UNATTRIBUTED)
+    // A removal counts only when the rows read again prove that the acted row left its place (A79, [RowRemoval]). It is never
+    // tapped again, so anything else stops the loop: rows that look as before may hide an equal row that took the removed
+    // row's place, and a count that dropped may have lost another item.
+    private fun removal(before: ScreenSnapshot, listBefore: Int, was: List<LoopRow>, after: ScreenSnapshot, list: Int, now: List<LoopRow>, row: LoopRow): Reconciled =
+        when (RowRemoval.of(before, listBefore, was, after, list, now, row.index)) {
+            RowRemoval.Verdict.REMOVED -> Reconciled.Handled
+            RowRemoval.Verdict.LOOKS_THE_SAME -> Reconciled.Ambiguous(REPLACED)
+            RowRemoval.Verdict.UNPROVED -> Reconciled.Ambiguous(UNPROVED_REMOVAL)
         }
-    }
-
-    // A key that left the visible part of the list at its top or bottom edge, as rows do when the list moves.
-    private fun leftAtEdge(was: List<LoopRow>, now: List<LoopRow>, key: String): Boolean =
-        was.firstOrNull()?.key == key || was.lastOrNull()?.key == key || now.isEmpty()
 
     // Whether a row with [row]'s key is done: a state row that shows the new state, an occurrence that an edit made, or an
     // opened row: by its [place] when Kestrel knows it, where the place must still show the key that was opened there, and
@@ -525,9 +569,7 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen, priva
         }
     }
 
-    private fun matches(row: LoopRow): Boolean = spec.match == null || row.texts.any { holds(it, spec.match) }
-
-    private fun holds(text: String, part: String): Boolean = Normalizer.normalize(text).contains(Normalizer.normalize(part))
+    private fun matches(row: LoopRow): Boolean = spec.matches(row)
 
     private fun keys(snapshot: ScreenSnapshot): List<String?> =
         screen.list(snapshot)?.let { list -> ListRows.of(snapshot, list, spec.effect, spec.control).map { it.key } }.orEmpty()
@@ -540,6 +582,8 @@ class ListLoop(private val spec: LoopSpec, private val screen: LoopScreen, priva
         const val UNATTRIBUTED = "the change after acting on a row cannot be attributed to one item"
         const val REPLACED = "the rows looked the same after the delete, so either nothing was removed or an equal row took the removed row's place; a delete is never tapped again"
         const val DELETES_UNDECLARED = "the control deletes, which only the effect remove may do"
+        const val NOT_ONE_ROW = "the delete would act on more than its own row, such as the rows that the list has selected, or on what Kestrel cannot tell"
+        const val UNPROVED_REMOVAL = "the rows after the delete do not prove that the acted row left the list: no rows moved into its place by one row while the list stayed where it was; a delete is never tapped again"
         const val COUNT_BEYOND = "the list did not move, but its count says that more items exist than its rows reach"
         const val REORDERED = "a row that was opened is no longer in its place, so the list's order changed"
         const val UNPLACED = "a row equal to one that was opened shows, and without its place in the list it cannot be told from that row"

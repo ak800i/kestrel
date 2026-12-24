@@ -18,6 +18,10 @@ import org.junit.Test
 
 /** Plan 9B, Task 15: `repeat` in a run, its safety, its steps and its record. */
 class RepeatTest {
+    private companion object {
+        const val SECOND_TAP_READ = 4
+    }
+
     @Test
     fun readingAListPreservesTheColourAndStrikethroughThatItsTreeOmits() = runTest {
         val screen = ScreenBuilder.screen("com.example.notes", "Notes") {
@@ -357,12 +361,89 @@ class RepeatTest {
         assertTrue(scrolls.filter { it.direction == Direction.DOWN }.none { it.fling })
     }
 
-    // A notes app's list of [titles], each row with its title and a "Delete" button.
-    private fun notes(titles: List<String>, atTop: Boolean = true): ScreenSnapshot = ScreenBuilder.screen("com.example.notes", "Notes") {
+    // A79, finding 4: a row's Delete button is found by its place, which another row takes when the list reorders between the
+    // loop's choice of a row and its tap. The tap needs the button to belong to the chosen row, which must still match, so
+    // the row that moved there is never deleted.
+    @Test
+    fun aListThatReordersBeforeTheTapNeverDeletesTheRowThatMovedThere() = runTest {
+        val shown = mutableListOf("old 1", "keep", "old 2")
+        val harness = Harness(notes(shown), listOf(repeatDelete, call("fail", null, null, null, "reason" to "Stopped")))
+        harness.owner.confirms += ConfirmEnd.YES
+        val deleted = deletions(harness, shown) { notes(it) }
+        beforeSecondTap(harness, deleted) {
+            shown.reverse()
+            notes(shown)
+        }
+
+        harness.run("Delete my old notes")
+
+        assertEquals(listOf("old 1"), deleted)
+        assertEquals(1, harness.screen.actions.count { it is ScreenAction.Tap })
+    }
+
+    // A79, finding 5: a delete of the loop acts on one matching row only. A delete that the screen's selection makes a bulk
+    // delete is refused before it runs, whether the selection was there from the start or came after a single row's yes.
+    @Test
+    fun aLoopNeverRunsABulkDelete() = runTest {
+        val shown = mutableListOf("old 1", "keep", "old 2")
+        val selected = Harness(notes(shown, checked = setOf("keep", "old 2")), listOf(repeatDelete, call("fail", null, null, null, "reason" to "Stopped")))
+        selected.owner.confirms += ConfirmEnd.YES
+        deletions(selected, shown) { notes(it, checked = setOf("keep", "old 2")) }
+
+        selected.run("Delete my old notes")
+
+        assertEquals(0, selected.screen.actions.count { it is ScreenAction.Tap })
+        assertEquals(0, selected.owner.confirmations.size)
+        val result = selected.requestText(1)
+        assertTrue(result, "repeat did 0 rows" in result && "it stopped: refused" in result)
+
+        val later = mutableListOf("old 1", "keep", "old 2", "old 3")
+        val covered = Harness(notes(later), listOf(repeatDelete, call("fail", null, null, null, "reason" to "Stopped")))
+        covered.owner.confirms += ConfirmEnd.YES
+        var selecting = false
+        val deleted = deletions(covered, later) { notes(it, checked = if (selecting) setOf("keep", "old 3") else emptySet()) }
+        beforeSecondTap(covered, deleted) {
+            selecting = true
+            notes(later, checked = setOf("keep", "old 3"))
+        }
+
+        covered.run("Delete my old notes")
+
+        assertEquals(listOf("old 1"), deleted)
+        assertEquals(1, covered.screen.actions.count { it is ScreenAction.Tap })
+        assertEquals(1, covered.owner.confirmations.size)
+    }
+
+    // A tap on a row's Delete removes that row from [shown] and shows [screen] of the rest; the titles that it removed, in order.
+    private fun deletions(harness: Harness, shown: MutableList<String>, screen: (List<String>) -> ScreenSnapshot): List<String> {
+        val deleted = mutableListOf<String>()
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "Delete" }) { snapshot ->
+            val tap = harness.screen.actions.last() as ScreenAction.Tap
+            val row = snapshot.element(tap.key)!!.let { delete -> snapshot.elements.first { it.key == delete.key }.parent!! }
+            val title = snapshot.elements.first { it.parent == row && it.label != "Delete" && it.text != null }.label!!
+            deleted += title
+            shown.remove(title)
+            screen(shown)
+        }
+        return deleted
+    }
+
+    // The screen becomes [change] on the read that comes after the loop chose its second row and before it taps that row: the
+    // fourth read after the first delete (the delete's own screen, the loop's check of it, the loop's choice, the tap's read).
+    private fun beforeSecondTap(harness: Harness, deleted: List<String>, change: () -> ScreenSnapshot) {
+        var reads = 0
+        harness.screen.onSnapshot = {
+            if (deleted.size == 1 && ++reads == SECOND_TAP_READ) harness.screen.current = change()
+        }
+    }
+
+    // A notes app's list of [titles], each row with its title and a "Delete" button, and a checked box in each row of [checked].
+    private fun notes(titles: List<String>, atTop: Boolean = true, checked: Set<String> = emptySet()): ScreenSnapshot = ScreenBuilder.screen("com.example.notes", "Notes") {
         val list = list("Notes", 200, 2200, viewId = "notes", atTop = atTop)
         titles.forEachIndexed { index, title ->
             val row = group("note_$index", 200 + index * 200, 400 + index * 200, parent = list)
             text(title, 210 + index * 200, parent = row)
+            if (checked.isNotEmpty()) checkbox(title in checked, 260 + index * 200, parent = row)
             icon("Delete", 210 + index * 200, parent = row, left = 900, right = 1040)
         }
     }

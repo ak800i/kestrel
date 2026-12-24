@@ -61,10 +61,12 @@ class ListLoopTest {
 
         override fun places(snapshot: ScreenSnapshot, list: Int): List<Int>? = if (placed) rowOrder(snapshot).indices.map { offset + it } else null
 
-        // The control deletes when it is the row's "Delete" button, as the safety check rates that label.
-        override fun deletes(snapshot: ScreenSnapshot, control: Int): Boolean = snapshot.elements[control].contentDescription == "Delete"
+        // The control deletes its own row when it is the row's "Delete" button, as the safety check rates that label.
+        override fun deletion(snapshot: ScreenSnapshot, control: Int, row: Int): Deletion =
+            if (snapshot.elements[control].contentDescription == "Delete") Deletion.ROW else Deletion.NONE
 
-        override suspend fun act(snapshot: ScreenSnapshot, control: Int): LoopScreen.Acted {
+        override suspend fun act(snapshot: ScreenSnapshot, target: RowTarget): LoopScreen.Acted {
+            val control = target.row.control!!
             val row = snapshot.elements[control].parent.takeIf { it != listIndex } ?: control
             val item = items[offset + rowOrder(snapshot).indexOf(row)]
             acted += item
@@ -403,8 +405,8 @@ class ListLoopTest {
     }
 
     // A77, finding 1: after a removal an equal row can slide into view, so the visible rows look as before. A destructive loop
-    // never deletes again on that guess: without the list's count it stops ambiguous after one delete; with the count it
-    // knows that the item left, and a count of one stops at one delete.
+    // never deletes again on that guess, with or without the list's count, which another item may have lowered (A79): it
+    // stops ambiguous after one delete.
     @Test
     fun aRemovalThatAnEqualRowReplacesIsNeverRepeatedOnAGuess() = runTest {
         fun milk() = MutableList(3) { Item("Milk", "marked") }
@@ -416,9 +418,9 @@ class ListLoopTest {
         assertEquals(LoopStop.AMBIGUOUS to 0, stopped.stop to stopped.handled.size)
 
         val counted = FakeList(milk(), window = 2, onAct = remove).apply { this.counted = true }
-        val record = run(counted, RowEffect.REMOVE, "Delete", "marked", count = 1)
+        val record = run(counted, RowEffect.REMOVE, "Delete", "marked", count = 2)
         assertEquals(1, counted.acted.size)
-        assertEquals(LoopStop.COUNT to 1, record.stop to record.handled.size)
+        assertEquals(LoopStop.AMBIGUOUS to 0, record.stop to record.handled.size)
         assertEquals(2, counted.items.size)
     }
 
@@ -547,6 +549,30 @@ class ListLoopTest {
             assertEquals(effect.wire, 0, list.acted.size)
             assertEquals(effect.wire, LoopStop.REFUSED, record.stop)
         }
+    }
+
+    // A79, finding 3: a count that drops because another item left the list, as a sync removes one, proves no removal of the
+    // acted row. The row that its delete did not remove is never tapped again, also under a count of two.
+    @Test
+    fun aCountThatDropsForAnotherItemProvesNoRemoval() = runTest {
+        val list = FakeList(marked(12, setOf(0, 1)), window = 4, onAct = { items.removeAt(items.lastIndex) }).apply { counted = true }
+
+        val record = run(list, RowEffect.REMOVE, "Delete", "marked", count = 2)
+
+        assertEquals(1, list.acted.size)
+        assertEquals(LoopStop.AMBIGUOUS to 0, record.stop to record.handled.size)
+    }
+
+    // A79, finding 3: a row that scrolls out of view after its delete left the screen, not the list. Only rows that shift by
+    // exactly one row into its place while the list stays where it was prove the removal, so the loop stops after one tap.
+    @Test
+    fun aRowThatScrollsOutOfViewProvesNoRemoval() = runTest {
+        val list = FakeList(marked(10, setOf(0, 2)), window = 4, onAct = { offset += 1 })
+
+        val record = run(list, RowEffect.REMOVE, "Delete", "marked", count = 2)
+
+        assertEquals(1, list.acted.size)
+        assertEquals(LoopStop.AMBIGUOUS to 0, record.stop to record.handled.size)
     }
 
     // A78: a list whose count says that more items exist than the positions of its rows reach does not show its end, whatever

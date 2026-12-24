@@ -134,10 +134,11 @@ object SafetyCheck {
         // Test mode turns a send to anyone but the owner, every call and a text message into Block, before any question.
         val reason = if (settings.testMode) testModeBlock(proposal, screen, category, sends, task, settings, env) else null
         if (reason != null) sources += Source.TEST_MODE
+        val scope = if (category == Category.DELETING) DeleteScope.of(screen, pressed, window) else null
         return if (reason == null) {
-            Assessment(category, sources, before.decision, before.decision, before.rule, sends)
+            Assessment(category, sources, before.decision, before.decision, before.rule, sends, deleteScope = scope)
         } else {
-            Assessment(category, sources, before.decision, Decision.Block(reason), SafetyRule.TEST_MODE, sends, beforeTestModeRule = before.rule)
+            Assessment(category, sources, before.decision, Decision.Block(reason), SafetyRule.TEST_MODE, sends, beforeTestModeRule = before.rule, deleteScope = scope)
         }
     }
 

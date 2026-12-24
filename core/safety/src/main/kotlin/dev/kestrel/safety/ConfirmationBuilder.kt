@@ -110,17 +110,13 @@ object ConfirmationBuilder {
             return ask("Send to $title on $app: '$shown'?", shown, listOf(title))
         }
         if (category == Category.DELETING) {
-            // Only the selected rows of a list count, never a checked switch beside it (review 2 M8).
-            val selected = window?.let { ContextRules.checkedRows(screen, it.id).size } ?: 0
             val title = window?.let { ScreenTitle.of(screen, it, label, withRule3 = false) }
                 ?.takeIf { !sameName(it, label) }
                 ?.let { Placeholders.forConfirmation(task.hide(it)) }
-            // A control inside a row of a list deletes that row, which the question names (plan 9B, fix round 2).
-            val row = pressed?.let { ContextRules.row(screen, it) }?.takeIf { it != pressed }
-                ?.let { ContextRules.rowName(screen, it) }
-                ?.let { Placeholders.forConfirmation(task.hide(it)) }
+            val scope = DeleteScope.of(screen, pressed, window)
+            val row = (scope as? DeleteScope.Row)?.let { ContextRules.rowName(screen, it.row) }?.let { Placeholders.forConfirmation(task.hide(it)) }
             return when {
-                selected > 0 -> ask("Delete $selected ${if (selected == 1) "item" else "items"} in $app?", "$selected")
+                scope is DeleteScope.Selection -> ask("Delete ${scope.count} ${if (scope.count == 1) "item" else "items"} in $app?", "${scope.count}")
                 row != null -> ask("Delete '$row' in $app?", row)
                 title != null -> ask("Delete '$title' in $app?", title)
                 else -> Decision.HandOver(

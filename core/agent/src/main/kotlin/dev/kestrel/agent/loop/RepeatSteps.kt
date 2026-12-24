@@ -7,8 +7,10 @@ import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.safety.ActionKind
+import dev.kestrel.safety.Assessment
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
+import dev.kestrel.safety.DeleteScope
 import dev.kestrel.safety.Proposal
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.MeasuredScroll
@@ -95,8 +97,19 @@ internal class RepeatSteps(private val run: TaskRun) {
         if (active != null && confirmation.category == Category.DELETING) covered = confirmation.category
     }
 
-    /** Whether the loop's earlier yes covers [confirmation]: a delete inside the same loop. */
+    /**
+     * Whether the loop's earlier yes covers [confirmation]: a delete inside the same loop, which [refusal] lets through only for
+     * the one row that holds its control.
+     */
     fun covers(confirmation: Confirmation): Boolean = active != null && covered != null && confirmation.category == covered
+
+    /**
+     * Why the safety check's [assessment] of an action inside a loop is refused (plan 9B, A79): a delete of a loop removes the
+     * one row that holds its control, so a delete of a selection of rows, of the open item, or of what Kestrel cannot tell is
+     * refused in every mode, before any question; null outside a loop and for any other action.
+     */
+    fun refusal(assessment: Assessment): String? =
+        ListLoop.NOT_ONE_ROW.takeIf { active != null && assessment.category == Category.DELETING && assessment.deleteScope !is DeleteScope.Row }
 
     /**
      * Where a loop that acted on rows ended (plan 9B, A77 and A78): its call, what the screen showed of its list when it ended,
@@ -227,19 +240,29 @@ internal class RepeatSteps(private val run: TaskRun) {
             return placed?.places
         }
 
-        override suspend fun act(snapshot: ScreenSnapshot, control: Int): LoopScreen.Acted {
+        // The tap passes every check of a tap on the fresh screen, and also needs its control to belong to the chosen row there.
+        override suspend fun act(snapshot: ScreenSnapshot, target: RowTarget): LoopScreen.Acted {
+            val control = target.row.control ?: return LoopScreen.Acted(ran = false, LoopStop.REFUSED)
+            val controlKey = snapshot.elements[control].key
             val table = run.observe(snapshot, last = null, targetKey = null).table
-            val number = table.entries.firstOrNull { it.key == snapshot.elements[control].key }?.number ?: return LoopScreen.Acted(ran = false, LoopStop.REFUSED)
+            val number = table.entries.firstOrNull { it.key == controlKey }?.number ?: return LoopScreen.Acted(ran = false, LoopStop.REFUSED)
             step()
-            val done = run.screenStep(AgentCall.Tap(number, call.reason, call.category))
+            val still = { screen: ScreenSnapshot -> list(screen)?.let { target.heldBy(screen, it, controlKey) } == true }
+            val done = run.screenStep(AgentCall.Tap(number, call.reason, call.category), still)
             if (done.held != null || !done.executed) return LoopScreen.Acted(ran = false, LoopStop.PAUSED)
             return LoopScreen.Acted(ran = !done.failed, if (done.failed) LoopStop.REFUSED else null)
         }
 
-        // The safety check's rating of a tap on the control with the call's declared category, as the tap itself would get it.
-        override fun deletes(snapshot: ScreenSnapshot, control: Int): Boolean {
+        // The safety check's rating of a tap on the control with the call's declared category, as the tap itself would get it,
+        // with the scope of its delete: the row [row] alone, or anything else.
+        override fun deletion(snapshot: ScreenSnapshot, control: Int, row: Int): Deletion {
             val proposal = Proposal(Tools.TAP, ActionKind.TAP, call.category, targetKey = snapshot.elements[control].key, frontAppLabel = run.observation.appLabel)
-            return run.category(proposal, snapshot) == Category.DELETING
+            val rating = run.rating(proposal, snapshot)
+            return when {
+                rating.category != Category.DELETING -> Deletion.NONE
+                (rating.deleteScope as? DeleteScope.Row)?.row == row -> Deletion.ROW
+                else -> Deletion.OTHER
+            }
         }
 
         override suspend fun scroll(snapshot: ScreenSnapshot, list: Int): LoopStop? {
