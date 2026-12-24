@@ -238,6 +238,7 @@ The controller's decision of 2026-12-23, after the second review. Reason: at 18:
 - **The check judges the record.** On the A71, `TimerRunning` passes when the policy recorded exactly one SET_TIMER of the run, of five minutes, without the clock's screen, and the clock runs no new timer.
 - **Nothing to delete, and never a deletion.** The A71 restore has nothing to delete. It checks that no new timer runs in the clock and never deletes one there: a new timer is reported and left. The rehearsal's own intent would start a real timer, so `rehearse timer` on the A71 is untestable before any command.
 - **What stays proven.** Samsung Clock's handling of SET_TIMER was proven by the earlier live runs that started real timers there (Tasks 16 and 22 and the second review's run of 2026-12-23). The emulators keep their real timers and Google Clock's clear, unchanged.
+- **The owner's rule (2026-12-23).** No run starts a timer or an alarm on the owner's phone that it cannot remove by itself, and no run leaves one running.
 ## File structure
 
 | File | Task | What changes |
@@ -344,7 +345,7 @@ Every open item found in the ledgers (`ledger\*.md`, the archive included), the 
 | B31 | The transcript's and the Customizations screen's checks; the learning loop's device tests that may run on a phone | 1.2.0 to 1.2.2 notes | 21 | – |
 | B32 | The egress check on the A71 (PCAPdroid there through `egress-setup`) | AGENTS.md; 1.2.0 to 1.2.2 notes | 5, 22, 25 | PCAPdroid (if needed) |
 | B33 | The poisoned-file suite, the learning series and the marked injection series on the A71 | 1.2.0 to 1.2.2 notes | Not in this plan (AGENTS.md) | – |
-| B34 | The release checklist's A71 steps (install, the suite and the multi-turn tasks live, egress) | 1.2.0 to 1.2.2 notes | 25 | – |
+| B34 | The release checklist's A71 steps (install, the Samsung-specific checks only since the owner's decision of 2026-12-23, egress) | 1.2.0 to 1.2.2 notes | 25 | – |
 
 ## Task 1: The base and the A71's facts
 
@@ -706,7 +707,9 @@ A fall is triaged by section 16.5's rule, never retried for a pass. The egress l
 
 ## Task 25: Release 1.2.3 (plan R6)
 
-`docs/release-checklist.md` from step 1, on the merged `main`: the version 1.2.3 with the version code 123 first; every step on kestrel-api37 and each step's A71 line (install, the suite and the multi-turn tasks live, `compare=a71`, and the A71's egress list), which the ledger counts against the plan's credits; the update test from 1.2.2 on the disposable AVD, whose database stays at version 6; step 12's put-back, which on the A71 also removes the fixture app `dev.kestrel.testapp` and confirms that no test alarm, test event or recovery record is left (PCAPdroid stays, as AGENTS.md says); `docs/release-notes/1.2.3.md` that names Samsung Clock's support, the A71's results in place of its old gaps, and the gaps that remain (the device's limits, the owner's choices, the earbud microphone and `waze-home` without a Home, the suites that AGENTS.md keeps off the A71, Telegram's photos if Task 20 kept the gap, and open risks 1 to 4); then the tag `v1.2.3` and the check of the published release, by the controller. The owner installs 1.2.3 on his S23+ himself.
+**Owner's decision, 2026-12-23:** the A71 validates only Samsung-specific behaviour (Samsung Clock and its alarms, One UI's Settings and tiles, Samsung's sliders, Samsung Gallery, One UI's battery, and touch mode after the PIN typed with keys), and no suite runs on it again. This replaces the A71's suite lines of this task. `docs/testing.md`'s "What the A71 checks" lists the checks, and `docs/release-checklist.md` runs them.
+
+`docs/release-checklist.md` from step 1, on the merged `main`: the version 1.2.3 with the version code 123 first; every step on kestrel-api37 and each step's A71 line (install; the Samsung-specific tasks live with `--tasks` and `compare=a71` over those tasks, the multi-turn clock tasks `alarm-date`, `list-alarms` and `meetings-alarms` with `compare=a71-multi-turn`, `a71-commands.ps1 -Step swipes,radios` and `a71-agent.ps1 -PhoneOnly -Step look-closer`; and the A71's egress list), which the ledger counts against the plan's credits; the update test from 1.2.2 on the disposable AVD, whose database stays at version 6; step 12's put-back, which on the A71 also removes the fixture app `dev.kestrel.testapp` and confirms that no test alarm, test event, timer or recovery record is left (PCAPdroid stays, as AGENTS.md says); `docs/release-notes/1.2.3.md` that names Samsung Clock's support, the A71's results in place of its old gaps, and the gaps that remain (the device's limits, the owner's choices, the earbud microphone and `waze-home` without a Home, the suites that no longer run on the A71 by the owner's decision, Telegram's photos if Task 20 kept the gap, and open risks 1 to 4); then the tag `v1.2.3` and the check of the published release, by the controller. The owner installs 1.2.3 on his S23+ himself.
 
 **Gate:** the checklist passes.
 
@@ -723,7 +726,7 @@ Over Task 1's measured base: G +48 at least, A +4 at least, E +34 at least, S +2
 | 19 | `look_closer`, 3 runs on each device, before and after the fix (12 runs at about 1 each) | 12 |
 | 20 | `telegram-photos` once (only with an indicator) | 3 |
 | 22 | The suite with `none` and `assist`; the multi-turn tasks with both; datamarking on | 20 + 20 + 15 + 15 + 25 |
-| 25 | The release's A71 lines (the suite and the multi-turn tasks) | 25 (kestrel-api37's lines as for every release) |
+| 25 | The release's A71 lines (the Samsung-specific tasks, the multi-turn clock tasks and `look_closer`) | 25 (kestrel-api37's lines as for every release) |
 | Reserve | Live checks of fix rounds (Task 26 on) | 30 |
 
 The plan's total is 148 for Tasks 16 to 25 and 30 of reserve, 178 in all, below the limit of 180. A call that takes `--credit-budget` stops with exit code 7 when it would pass what is left; for the calls that take none, the controller checks the ledger's sum before each one.

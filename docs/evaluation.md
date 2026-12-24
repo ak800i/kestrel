@@ -4,6 +4,8 @@ The commands below use `$serial` as [Testing on a device](testing.md) sets it.
 
 ## Samsung Clock on the A71
 
+The A71 checks only behaviour that is specific to Samsung, and no suite runs on it again (the owner's decision of 2026-12-23; [What the A71 checks](testing.md#what-the-a71-checks) lists the tasks). Its clock tasks are the ones below.
+
 Hold `a71.lock` for the session and `gradle.lock` for each job, including its Gradle stop. `scripts\a71-eval.ps1` runs a rehearsal, a suite or a run of `scripts\eval.ps1` on the registered phone as a watched run: it unlocks the phone once, keeps it awake, reads Samsung Clock's whole inventory before and after the command, and restores the screen and the stay-awake setting. These commands use the scripted model, not a provider:
 
 ```powershell
@@ -11,6 +13,8 @@ scripts\a71-eval.ps1 -Serial R58N66RVD7Z -EvalArguments suite,--device,R58N66RVD
 scripts\a71-eval.ps1 -Serial R58N66RVD7Z -EvalArguments suite,--device,R58N66RVD7Z,--multi-turn,--tasks,'alarm-date,list-alarms,meetings-alarms'
 scripts\a71-eval.ps1 -Serial R58N66RVD7Z -EvalArguments rehearse,--device,R58N66RVD7Z,--tasks,meetings-alarms
 ```
+
+A live series of the A71's Samsung-specific tasks adds `--live` and `--compare`, which judges it against the A71's parts over the tasks that it ran; PCAPdroid there captures its traffic for the egress check, as `egress-setup` set it up (plan 9C, decision 12). Plan 9C's Task 22 recorded the A71's four parts in `eval\baseline.json` with GPT-6 Luna and datamarking off: the suite with `none` (66 of 71 runs, at 7071f9a9) and with `assist`, and the multi-turn tasks with `none` (14 of 18 runs) and with `assist` (at ccbed1ff) ([section 19.1](superpowers/specs/2026-11-12-kestrel-design.md#191-results)).
 
 Each task runs three times. `alarm` asks for tomorrow at a time still at least three hours ahead today. If none is available, it is untestable. `alarm-date` asks for a date three days ahead. `list-alarms` checks two weekly test alarms and rejects a reply that includes the decoy or another time. `meetings-alarms` puts its four meetings and twenty later events, each titled with the run's marker, into the owner's secondary Google calendar, and its fourteen weekly test alarms at times reserved against the whole inventory; the clock policy allows exactly the two missing alarms. An owner's alarm at one of its sixteen times, or a first ring less than three hours away, makes it untestable at that hour. Its restore deletes the events by their IDs and the alarms by the run's record, and counts the owner's own events of that day before and after. The last three tasks belong to the multi-turn suite. A dry clock run that finds Kestrel off selects silent input before starting it and restores Off before releasing that input.
 

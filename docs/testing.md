@@ -111,11 +111,28 @@ Device work runs on the test AVDs of the registry ([The test AVDs](#the-test-avd
 
 Automated checks and investigations may use the A71 while it is on USB, without the owner, within these limits:
 
+- only the checks of behaviour that is specific to Samsung ([What the A71 checks](#what-the-a71-checks));
 - no call;
 - no message, except the task suite's own messages to his Telegram's Saved Messages and its e-mails to himself;
 - no change to his accounts, except the suite's calendar events and contacts in his secondary Google account, each removed after its run;
+- no timer or alarm that the run cannot remove by itself, with proof that it is the run's own, and none left running: a Samsung Clock timer rings until someone dismisses it, as one that a run left did on 2026-12-23 from 18:08 until 18:13, so no evaluation starts a real timer there (plan 9C, decision 19);
 - every setting put back afterwards;
 - no words that Kestrel heard in any result.
+
+### What the A71 checks
+
+By the owner's decision of 2026-12-23, the A71 checks only behaviour that is specific to Samsung, and no suite runs on it again: neither the task suite nor the multi-turn tasks as a whole (design spec, section 16.5). A series there names its tasks with `--tasks`, runs through `scripts\a71-eval.ps1` ([Samsung Clock on the A71](evaluation.md#samsung-clock-on-the-a71)), and is judged with `--compare` against the A71's parts over those tasks only.
+
+| Samsung's behaviour | The checks on the A71 |
+|---|---|
+| Samsung Clock and its alarms | The tasks `alarm` and `timer`, and the multi-turn tasks `alarm-date`, `list-alarms` and `meetings-alarms` |
+| One UI's Settings and Quick Settings tiles | The tasks `dark-mode`, `screen-timeout`, `dnd`, `bluetooth-off`, `font-size` and `wifi-settings`; `scripts\a71-commands.ps1 -Step radios`, whose commands go through the tiles |
+| Samsung's sliders | `scripts\a71-commands.ps1 -Step swipes`, whose slider case sets the brightness slider in Quick Settings; `font-size`, whose slider One UI takes only at the end of a touch; `brightness` and `two-settings` are untestable on the A71 (One UI's brightness curve) |
+| Samsung Gallery | The task `photo-latest`, in Samsung Gallery's own viewer |
+| One UI's battery | The task `battery-level`, on One UI's battery page |
+| Touch mode after the PIN typed with keys | `scripts\a71-agent.ps1 -Serial R58N66RVD7Z -PhoneOnly -Sitting 2 -NewRecord -CreditCeiling 6 -Step look-closer`, after the unlock with the test PIN, which leaves the display out of touch mode (plan 9C, B20) |
+
+The install of each release and the egress check of its live series run on the A71 too ([the release checklist](release-checklist.md)).
 
 ### The owner's data on kestrel-api37
 
@@ -264,7 +281,7 @@ The A71 is the owner's phone, so its Samsung Clock holds his alarms beside the e
 
 - **The evaluation's test alarms.** `PhoneAlarms` in `:tools:eval` reserves a run's alarms against the whole inventory that the run read first: a marker that no card's label holds, the task's fixed times, each free and ringing at least three hours of elapsed time after the start in the phone's zone, then free times of one-time alarms; a run never makes more than the clock's 50 cards. A one-time card is known by the day on which it rings, never by how its card words that day, so a card read again after midnight is the same card. At the end, `PhoneAlarms.compare` accepts the inventory only when every card of the owner's is as it was, except a one-time alarm that rang during the run and is now off.
 - **The recovery record.** Before the first change, the run writes its reservation and each operation, before it is sent, to `eval\local\recovery\<run-id>.json`, which git ignores, through `<run-id>-<number>.pending` files that are renamed into place. A new record is refused while the folder holds any run's record or pending file. The restore deletes only the cards that the record names, after the run's clock grants are confirmed revoked, and the record after a verified restore. When a restore stops, the record stays for `scripts\samsung-clock-record.ps1 -Output recover -Run <run-id>` ([The agent's evaluation](evaluation.md#samsung-clock-on-the-a71)); never print it.
-- **The evaluation's clock policy.** In a debug build, `SessionClockPolicy` (`EvaluationClockPolicy` in `:core:agent`) allows Kestrel's clock tools only the operations that the run's setup authorized, each by its label, time, days, first ring and final date, with the three-hour lead checked in the device's zone at the authorization and again right before the send (`AlarmLead`). It refuses every action on an element or a window of a clock app, active or not, and every action without a target while a clock window shows, but the safe ones (scroll, back, home, `look_closer`, `list_alarms` and the like). Every failed read of the clock's list is kept as a trace of geometry and numbers only (`clockTraces=`), which the run line prints as `clock-trace=`.
+- **The evaluation's clock policy.** In a debug build, `SessionClockPolicy` (`EvaluationClockPolicy` in `:core:agent`) allows Kestrel's clock tools only the operations that the run's setup authorized, each by its label, time, days, first ring and final date, with the three-hour lead checked in the device's zone at the authorization and again right before the send (`AlarmLead`). Each grant ends by the policy's own clock, as absolute time and as elapsed time since the boot, and is accepted only up to its cutoff ([The agent's evaluation](evaluation.md#samsung-clock-on-the-a71)). The run's SET_TIMER is recorded and never sent, so no real timer starts on the A71. The policy refuses every action on an element or a window of a clock app, active or not, and every action without a target while a clock window shows, but the safe ones (scroll, back, home, `look_closer`, `list_alarms` and the like). Every failed read of the clock's list is kept as a trace of geometry and numbers only (`clockTraces=`), which the run line prints as `clock-trace=`.
 - **`OwnerPhoneGuard`.** Around every command of an A71 run, `:tools:eval` checks that the phone is unlocked, reads Samsung Clock's whole inventory, and afterwards compares the owner's accounts, profiles, store and folder, and the inventory by `PhoneAlarms.compare`. Its console line `owner-before=<n> hash=<sha256> owner-after=<n> hash=<sha256> rang=<n>` names counts and hashes only; a change stops the series.
 
 ## The screen's device tests
