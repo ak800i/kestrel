@@ -84,6 +84,9 @@ object CompletionAudits {
         other than the one that the owner's words ask for (an item, a name, a date, a time, an amount, a file name), when
         something that the words ask to remove or change still shows its old state, when a part of the task was not done,
         or when a list was not read to its end for a task about every item. ${SystemPrompt.SAVED_NAME}
+        An edit of something that the app keeps, such as a note, a file, a contact or an event, is done only once the app
+        saved it: reject it while the newest screen of its app still shows the edit with an enabled Save control that no
+        later step tapped.
         For a question, derive the answer independently from the observed screens and data, then compare the exact
         answer to check. Never use the agent's summary, earlier verdicts or assertions as proof. Check
         filters, dates, units and arithmetic, counting overlapping rows only once. ${SystemPrompt.ROW_CUES} Distinguish an item's type from
