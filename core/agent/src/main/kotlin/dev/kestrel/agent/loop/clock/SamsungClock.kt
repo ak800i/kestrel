@@ -26,8 +26,6 @@ internal object SamsungClock : ClockApp {
 
     override val verifyIntent = true
 
-    // Its RecyclerView's accessibility scroll moves its whole height, more than the part below the app bar that shows.
-    override val slidesList = true
     override fun storedLabel(label: String?) = label?.let(::words)?.takeIf(String::isNotEmpty)
     override fun takes(cards: Collection<ClockCard>, plan: FiringPlan): List<ClockCard> = cards.filter { card ->
         when {

@@ -49,11 +49,11 @@ import java.util.Locale
  * whole, and `set_alarm`, after the launch check cleared its alarm intent, reads it first, and moves an alarm on a later
  * day than its next time there. Android has no API for another app's alarms, so the list is read as the owner would read
  * it: each step reads a fresh snapshot, the clock app names the press or the scroll, and it runs only when the safety check
- * runs it without a question, as Kestrel's own taps before a question do. The list's windows overlap as it scrolls, and
- * [ClockListReading] reads each card once by its place in the list. Afterwards Kestrel shows again the app that was in
- * front before the call ([putBack]), unless the task was paused meanwhile, after which the owner's screen stays for the next
- * turn to observe: a task never finds the clock's list, with its "Add alarm", left in front by a
- * tool (plan 9A's release candidate: in a live run of 17 December 2026 the model created an alarm on that screen).
+ * runs it without a question, as Kestrel's own taps before a question do. Kestrel slides the list by half its height, so
+ * that its windows overlap, and [ClockListReading] reads each card once by its place in the list. Afterwards Kestrel shows
+ * again the app that was in front before the call ([putBack]), unless the task was paused meanwhile, after which the
+ * owner's screen stays for the next turn to observe: a task never finds the clock's list, with its "Add alarm", left in
+ * front by a tool (plan 9A's release candidate: in a live run of 17 December 2026 the model created an alarm on that screen).
  *
  * Android's alarm intent has no date, so `set_alarm`'s intent sets the alarm for its next time with the clock app's screen
  * shown, and Kestrel then moves it to its date on that screen. The result says truthfully when the alarm rings: on its
@@ -237,7 +237,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
     }
 
     private suspend fun scan(today: LocalDate, first: ScreenSnapshot? = null): Read {
-        val reading = ClockListReading(slides = app.slidesList)
+        val reading = ClockListReading()
         var top = false
         var bottom = false
         // The scroll that showed the screen in front, while its window is still to be read; null for the list's first.
@@ -451,9 +451,8 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         return screen.elements.filter { it.windowId == window }.map { "${it.viewId}|${it.text}|${it.contentDescription}|${it.checked}|${it.bounds}" }
     }
 
-    // The list moves by the clock app's own rule: a slide of half its height, or the list's scroll.
-    private fun moveList(list: ScreenElement, direction: Direction): ScreenAction =
-        if (app.slidesList) ScreenAction.Slide(list.key, direction, expect(list)) else ScreenAction.Scroll(list.key, direction, expect(list))
+    // The list moves by a slide of half its height, which the next window overlaps ([ClockListReading]).
+    private fun moveList(list: ScreenElement, direction: Direction): ScreenAction = ScreenAction.Slide(list.key, direction, expect(list))
 
     private fun expect(element: ScreenElement) =
         Expect(element.label, element.className, element.packageName, editable = element.editable, password = element.password, checkable = element.checkable)

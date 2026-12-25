@@ -306,14 +306,10 @@ class SamsungClockTest {
         val (a, b, c) = listOf(7, 8, 9).map { base.copy(time = LocalTime.of(it, 0)) }
         val first = ClockWindow(listOf(ShownCard(a, 10, 140), ShownCard(b, 150, 280), ShownCard(null, 290, 300)), 0, 300)
         val second = ClockWindow(listOf(ShownCard(b, 15, 145), ShownCard(c, 155, 285)), 0, 300, hiddenAbove = true)
-        val reading = ClockListReading(slides = true)
+        val reading = ClockListReading()
         assertTrue(reading.add(first, null))
         assertTrue(reading.add(second, Direction.DOWN))
         assertEquals(listOf(a, b, c), (reading.finish(true, true) as ListRead.Complete).cards)
-        // A scroll of up to a whole window could also have taken the cut card for the second one, with the first left out.
-        val scrolled = ClockListReading()
-        assertTrue(scrolled.add(first, null))
-        assertFalse(scrolled.add(second, Direction.DOWN))
         // Without the left-out card above, a read card that the window would show and does not still stops it.
         val strict = ClockListReading()
         assertTrue(strict.add(ClockWindow(listOf(ShownCard(a, 10, 140), ShownCard(b, 150, 280), ShownCard(null, 290, 300)), 0, 300), null))
@@ -327,7 +323,7 @@ class SamsungClockTest {
         val (e, f) = listOf(11, 12).map { base.copy(time = LocalTime.of(it, 0)) }
         val four = ClockWindow(listOf(ShownCard(a, 10, 140), ShownCard(b, 150, 280), ShownCard(c, 290, 420), ShownCard(d, 430, 560)), 0, 600)
         fun problem(first: ClockWindow, second: ClockWindow): ClockUnread? {
-            val reading = ClockListReading(slides = true)
+            val reading = ClockListReading()
             assertTrue(reading.add(first, null))
             assertFalse(reading.add(second, Direction.DOWN))
             return reading.problem
@@ -342,7 +338,7 @@ class SamsungClockTest {
         val alike = ClockWindow(listOf(ShownCard(a, 10, 70), ShownCard(a, 80, 140), ShownCard(a, 150, 210), ShownCard(a, 220, 280)), 0, 300)
         assertEquals(ClockUnread.AMBIGUOUS, problem(alike, ClockWindow(listOf(ShownCard(a, 10, 70), ShownCard(a, 80, 140)), 0, 300, hiddenBelow = true)))
         // A row that the screen hid and no window showed.
-        val unseen = ClockListReading(slides = true)
+        val unseen = ClockListReading()
         assertTrue(unseen.add(ClockWindow(listOf(ShownCard(a, 10, 140, "a")), 0, 300, hidden = listOf("x")), null))
         assertEquals(ClockUnread.UNSEEN, (unseen.finish(true, true) as ListRead.Incomplete).reason)
     }
@@ -366,7 +362,7 @@ class SamsungClockTest {
             listOf(ShownCard(c13, 976, 1270), ShownCard(c14, 1302, 1596), ShownCard(c15, 1628, 1922), ShownCard(c16, 1954, 2248), ShownCard(null, 2280, 2361)),
             976, 2361,
         )
-        val reading = ClockListReading(slides = true)
+        val reading = ClockListReading()
         assertTrue(reading.add(slid, null))
         assertTrue(reading.trace(), reading.add(top, Direction.UP))
         assertEquals(listOf(c13, c14, c15, c16, c10, c11, c12), (reading.finish(true, true) as ListRead.Complete).cards)
@@ -378,7 +374,7 @@ class SamsungClockTest {
     fun aReadingTracesItsWindowsByGeometryAndCardNumbersOnly() {
         val base = card("bootstrap-on")
         val (a, b, c) = listOf(7, 8, 9).map { base.copy(time = LocalTime.of(it, 0)) }
-        val reading = ClockListReading(slides = true)
+        val reading = ClockListReading()
         assertTrue(reading.add(ClockWindow(listOf(ShownCard(a, 10, 140), ShownCard(b, 150, 280), ShownCard(null, 290, 300)), 0, 300, listOf("x"), hiddenBelow = true), null))
         assertFalse(reading.add(ClockWindow(listOf(ShownCard(c, 15, 145), ShownCard(b, 155, 285)), 0, 300, hiddenAbove = true), Direction.DOWN))
         assertEquals("start;0,300;vh1;10-140:1,150-280:2,290-300:?|down;0,300;^;15-145:3,155-285:2!unplaced", reading.trace())

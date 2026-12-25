@@ -18,6 +18,7 @@ import dev.kestrel.agent.port.OperationState
 import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.screen.model.ScreenJson
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.UiAutomatorDump
@@ -157,7 +158,7 @@ class AlarmDateTest {
 
         assertEquals(listOf(SHOW_ALARMS, intent.action), harness.screen.sent.map { it.action })
         // A read of only the last part would miss a change to an earlier card.
-        assertEquals(listOf("Launch", "Scroll", "Scroll", "Launch"), harness.kinds().take(4))
+        assertEquals(listOf("Launch", "Slide", "Slide", "Launch"), harness.kinds().take(4))
         assertTrue(harness.lastRequestText(), !harness.lastRequestText().contains("Kestrel set nothing"))
     }
 
@@ -357,9 +358,9 @@ class AlarmDateTest {
         harness.run("which alarms do I have")
 
         assertEquals(listOf(SHOW_ALARMS), harness.screen.sent.map { it.action })
-        // The list scrolls: up to its top, which does not move, then down to its end, which does not move either.
-        assertEquals(listOf("Launch", "Scroll", "Scroll", "Global"), harness.kinds())
-        assertEquals(listOf(Direction.UP, Direction.DOWN), harness.screen.actions.filterIsInstance<ScreenAction.Scroll>().map { it.direction })
+        // The list slides: up to its top, which does not move, then down to its end, which does not move either.
+        assertEquals(listOf("Launch", "Slide", "Slide", "Global"), harness.kinds())
+        assertEquals(listOf(Direction.UP, Direction.DOWN), harness.screen.actions.filterIsInstance<ScreenAction.Slide>().map { it.direction })
         assertEquals(HOME, harness.screen.current)
         val text = harness.lastRequestText()
         for (line in listOf(
@@ -373,15 +374,15 @@ class AlarmDateTest {
         }
     }
 
-    // Review of plan 9A's release candidate: the list's windows overlap as it scrolls, and a card read in two windows is one
+    // Review of plan 9A's release candidate: the list's windows overlap as it slides, and a card read in two windows is one
     // alarm, but two alike alarms, unlabelled one-time alarms at 07:00 that are both off, are two. The list's two windows,
-    // drawn from list-two-labels' cards at its top and scrolled by 604 pixels to its end, both show the second one.
+    // drawn from list-two-labels' cards at its top and slid by 604 pixels to its end, both show the second one.
     @Test
     fun twoAlikeAlarmsAreTwoAlarmsByTheirPlaceInTheListAcrossItsOverlappingWindows() = runTest {
         val harness = listing()
         harness.clockScreens(before = "list-sevens-top")
         var scrolled = false
-        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && action.direction == Direction.DOWN && !scrolled }) {
+        harness.screen.on({ action, _ -> action is ScreenAction.Slide && action.direction == Direction.DOWN && !scrolled }) {
             scrolled = true
             screen("list-sevens-bottom")
         }
@@ -394,6 +395,39 @@ class AlarmDateTest {
         for (line in listOf("alarm · 08:30 · off", "alarm · 09:00 · off", "alarm · 22:45 · on · once, today", "alarm · 22:45 · off · once", "6 alarms.")) {
             assertTrue(line, text.contains(line))
         }
+    }
+
+    // Release 1.2.3's dry meetings-alarms failed 3 of 3 on kestrel-api37 (set_alarm#unread-unplaced): Google Clock's own scroll
+    // moves its list by a whole window, so that two windows share no whole card, and by less where it stops at the list's
+    // end, so that the window's height, the distance that the read took then, misplaced the window. Kestrel's own snapshots
+    // of Google Clock on kestrel-api37b on Friday 25 December 2026, with fourteen weekly alarms "Probe" on Saturdays, its
+    // two weekly alarms and a one-time alarm at 20:45 scheduled for tomorrow, the list at its end: each move of the list
+    // shows the next window that Google Clock showed after that move, a scroll (page-*) or a slide of half the list
+    // (slide-*), up to the list's top and then down to its end, where the list stays as it is.
+    @Test
+    fun listAlarmsReadsGoogleClocksLongListFromItsEndBySlidesOfHalfTheList() = runTest {
+        val harness = listing()
+        harness.clock.time = ZonedDateTime.of(2026, 12, 25, 8, 40, 0, 0, ZoneId.of("Europe/Belgrade"))
+        fun recorded(name: String) = ScreenJson.decode(checkNotNull(javaClass.getResource("/dev/kestrel/agent/clock/long-list/$name.json")).readText())
+        harness.screen.on({ action, _ -> sent(action)?.action == SHOW_ALARMS }) { recorded("end") }
+        harness.screen.on({ action, shown -> action == ScreenAction.Global(GlobalKind.BACK) && ScreenTree.frontWindow(shown)?.packageName == GoogleClock.PACKAGE }) { HOME }
+        for ((kind, count) in listOf("page" to 3, "slide" to 7)) {
+            for (direction in listOf(Direction.UP, Direction.DOWN)) {
+                val windows = ArrayDeque((1..count).map { "$kind-${direction.name.lowercase()}-$it" })
+                harness.screen.on({ action, _ ->
+                    val moved = (action as? ScreenAction.Scroll)?.direction ?: (action as? ScreenAction.Slide)?.direction
+                    moved == direction && (if (kind == "page") action is ScreenAction.Scroll else action is ScreenAction.Slide)
+                }) { shown -> windows.removeFirstOrNull()?.let(::recorded) ?: shown }
+            }
+        }
+
+        harness.run("which alarms do I have")
+
+        val text = harness.lastRequestText()
+        assertTrue(text, text.contains("17 alarms."))
+        assertEquals(text, 14, Regex("alarm · \\d\\d:\\d\\d · on · every Saturday · label: \"Probe\"").findAll(text).count())
+        assertTrue(text, text.contains("alarm · 20:45 · on · once, tomorrow\n"))
+        assertEquals(HOME, harness.screen.current)
     }
 
     // Review of plan 9A's release candidate: a pause lets the owner use the phone, so a tool that stopped at the gate leaves
@@ -442,12 +476,12 @@ class AlarmDateTest {
         val harness = listing()
         harness.clockScreens(before = "list-two-labels")
         val owners = Screens.app("org.telegram.messenger", "Telegram")
-        harness.screen.on({ action, _ -> action is ScreenAction.Scroll }) { owners }
+        harness.screen.on({ action, _ -> action is ScreenAction.Slide }) { owners }
         harness.screen.inFront = { wanted -> harness.screen.current?.let { ScreenTree.frontWindow(it)?.packageName } == wanted }
 
         harness.run("which alarms do I have")
 
-        assertEquals(listOf("Launch", "Scroll"), harness.kinds())
+        assertEquals(listOf("Launch", "Slide"), harness.kinds())
         assertEquals(owners, harness.screen.current)
     }
 
@@ -648,10 +682,10 @@ class AlarmDateTest {
     }
 
     @Test
-    fun aFailedScrollCannotProveAnEndOfTheList() = runTest {
+    fun aFailedSlideCannotProveAnEndOfTheList() = runTest {
         val h = listing()
         h.clockScreens(before = "list-two-labels")
-        h.screen.outcome = { ActionOutcome(done = it !is ScreenAction.Scroll, method = "fake") }
+        h.screen.outcome = { ActionOutcome(done = it !is ScreenAction.Slide, method = "fake") }
         h.run("list alarms")
         assertTrue(h.lastRequestText(), h.lastRequestText().contains("incomplete") && h.lastRequestText().contains("alarm list"))
     }
