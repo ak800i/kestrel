@@ -1682,3 +1682,23 @@ Astra's failures, by cause (written into each trial's `causes.jsonl`, unreviewed
 **Costs and times.** Replays 39.20 credits; the regression run 157.44 credits and 11.6 minutes from the command's start; the 37-task run 3,100.99 credits and 40.4 minutes; SimpleSmsResend's run 12.10 credits and 4.4 minutes. Total 3,309.73 AI Credits.
 
 **Checks.** The full gate passed: `scripts\gradle.ps1 :build-logic:convention:check :repositories:check check kestrelAudit` and `scripts\test-scripts.ps1`. The three emulators were closed with sync, and no lock of this plan is held.
+
+### A84. Measure the remaining 68 tasks with Astra, 25 December 2026
+
+**The Astra scoreboard at `f4f0a775`** (`androidworld-scoreboard-20261225-013859`, `b:gpt-6.3-astra`) shows **101 passes in 116 tasks, or 87.1 %**, with one scored trial per task and none unknown. A83's 37 passes in 48 tasks at `f10b01bd` count at HEAD because only the plan changed. The other 64 passes in 68 tasks were measured at `f4f0a775`. The projection is below the owner's 88 % threshold. No full run started.
+
+**The run.** `androidworld-run-20261224-235209` ran A83's 68 unknown tasks with `-Parallel` on kestrel-aw2 and kestrel-aw3. The capacity guard left out kestrel-aw at 65 % CPU use. It also refused cold boots after 10 and 30 tasks on kestrel-aw2 and after 20 on kestrel-aw3. Each trial resumed from its own checkpoint when there was room. No task ran twice, and no AndroidWorld setup failed. Both egress checks passed, each over four captures. The two emulators were closed with sync and their locks released.
+
+The 68 tasks cost 2,584.03 AI Credits and took 1 h 48 min 40 s from the command's start, including waits and resumes. All 116 scored trials together cost 5,854.56 credits, excluding A83's replays.
+
+**Failures by cause.** These classifications in each trial's `causes.jsonl` are unreviewed.
+
+| Cause | A83 | A84 | Total | New failures in A84 |
+| --- | ---: | ---: | ---: | --- |
+| Incorrect completion | 4 | 3 | 7 | ExpenseDeleteDuplicates2, SimpleCalendarFirstEventAfterStartTime, SystemBrightnessMax (the audit accepted all three) |
+| Navigation | 1 | 1 | 2 | RetroPlayingQueue (stuck after 12 of 32 steps) |
+| Step budget | 2 | 0 | 2 | — |
+| Visual content | 2 | 0 | 2 | — |
+| List iteration | 1 | 0 | 1 | — |
+| Web content | 1 | 0 | 1 | — |
+| **Total** | **11** | **4** | **15** | |
