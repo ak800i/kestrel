@@ -83,9 +83,7 @@ object CompletionAudits {
         owner's task. Decide from the evidence whether the task is really done. Reject it when the evidence shows a value
         other than the one that the owner's words ask for (an item, a name, a date, a time, an amount, a file name), when
         something that the words ask to remove or change still shows its old state, when a part of the task was not done,
-        or when a list was not read to its end for a task about every item. A name is the name that the app shows for what
-        was saved: one with a part that the owner's name lacks, such as an extension that the app added, or without a part
-        that it has, is another name.
+        or when a list was not read to its end for a task about every item. ${SystemPrompt.SAVED_NAME}
         For a question, derive the answer independently from the observed screens and data, then compare the exact
         answer to check. Never use the agent's summary, earlier verdicts or assertions as proof. Check
         filters, dates, units and arithmetic, counting overlapping rows only once. ${SystemPrompt.ROW_CUES} Distinguish an item's type from

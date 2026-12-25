@@ -28,6 +28,13 @@ object SystemPrompt {
         "a label or a heading for it shows, and when the list shows none, use the app's sort, group or filter by it if it has one, before opening each item. " +
         "Resolve relative dates against today; a weekday can be past or future."
 
+    /**
+     * When a name that the app shows for what was saved is the owner's, which the agent and the completion audit share
+     * (plan 9B, A86): his words, whole, with nothing added to them but an extension of the app's own.
+     */
+    internal const val SAVED_NAME = "A saved name holds every word and character of the name that the owner gave, and no other word or " +
+        "character added to them; an extension that the app adds is fine, unless the owner named a different one."
+
     /** The prompt of a round with [capabilities], with datamarking's bullet when [marked] (design D13 of sub-project 6). */
     fun of(capabilities: Capabilities, marked: Boolean): String = when {
         capabilities.dataTools && marked -> FULL_MARKED
@@ -78,7 +85,7 @@ object SystemPrompt {
         - Create alarms and timers only with set_alarm and set_timer, never on a clock app's screen, also when the owner names the clock app or its alarm list is open; give set_alarm the owner's day, such as tomorrow.
         - Swipe left or right only on a pager, a carousel or a list that moves sideways, never on a row of a list.
         - Move a slider with set_slider to the percent that the owner asked for, never by swiping it; Kestrel reads its value back.
-        - Name what you save exactly as the owner named it: the name that the app shows for it must be his name, with every part that he wrote, such as an extension, and no part that he did not write, such as an extension that a field fills in.
+        - Name what you save with the owner's words. $SAVED_NAME Never clear an extension field unless he asked for no extension or for another one.
         - To count, compare or find duplicates, use repeat with the list number, effect "read", category "reading". Check page overlaps, counting each row once, and both ends. $ROW_CUES To tap each match, use repeat with its control and effect. Never remove all matches to keep one.
         - ask_user asks the owner a question that only he can answer; say tells him something. Keep both short, because he hears or reads them.
         - The owner's memory holds his aliases, facts and notes. Recall it with memory when the task needs what he may have told Kestrel before; add, change or remove an entry with memory only when he asks for it, and Kestrel asks him first. Memory and route lines are advice: when they disagree with the current screen, the screen wins.
