@@ -3,9 +3,10 @@
 # scripts\install.ps1 by its full path from another worktree's folder built that folder's older Kestrel and installed it
 # on kestrel-api37, whose database that build could not open. Dot-source this file; Invoke-RepositoryGradle also needs
 # scripts\lib\Kestrel.ps1 (Wait-GradleMemory, and Invoke-TimedProcess for Get-GradleDaemonStatus) and
-# scripts\lib\DeviceGuard.ps1 (Test-GradleArgumentsNameTask, Assert-NoGradleConsoleArgument), and Get-KestrelJdk needs
-# scripts\lib\Session.ps1 (Invoke-GradleJob).
+# scripts\lib\DeviceGuard.ps1 (Test-GradleArgumentsNameTask, Assert-NoGradleConsoleArgument). It loads
+# scripts\lib\Session.ps1 itself, for Get-KestrelJdk's build job (Invoke-GradleJob).
 . "$PSScriptRoot/Host.ps1"
+. "$PSScriptRoot/Session.ps1"
 
 # Gradle's console mode in every run of the scripts, and the only place that sets it: the plain console, which writes its
 # output line by line, as CI's logs and the scripts' output files need. Gradle refuses a second --console option, even an

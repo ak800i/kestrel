@@ -5,7 +5,6 @@ param()
 BeforeAll {
     . "$PSScriptRoot/../lib/Kestrel.ps1"
     . "$PSScriptRoot/../lib/Repository.ps1"
-    . "$PSScriptRoot/../lib/Session.ps1"
 }
 
 Describe 'The host toolchain' {
