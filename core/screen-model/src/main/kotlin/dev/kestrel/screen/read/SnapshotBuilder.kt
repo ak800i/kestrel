@@ -128,8 +128,13 @@ class SnapshotBuilder(
             node.viewId?.let { read.clipped += ClippedNode(it, out.size) }
             return emptyList()
         }
-        // The text keeps its line breaks; a label, which names the element and builds its key, is one line.
-        val text = if (node.password) null else Labels.text(node.text)
+        // The text keeps its line breaks, and a field's value also those at its ends; a label, which names the element and
+        // builds its key, is one line.
+        val text = when {
+            node.password -> null
+            node.editable -> Labels.value(node.text)
+            else -> Labels.text(node.text)
+        }
         val name = Labels.clean(node.contentDescription) ?: Labels.clean(node.supplementalDescription) ?: Labels.clean(node.hint)
         // A text field is named by its description, supplemental description or hint, never by what was typed into it.
         val ownLabel = if (node.editable) name else Labels.clean(text) ?: name

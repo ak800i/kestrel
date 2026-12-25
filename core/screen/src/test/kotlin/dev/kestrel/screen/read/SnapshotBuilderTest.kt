@@ -99,6 +99,20 @@ class SnapshotBuilderTest {
         assertEquals("First line\nSecond line" to "First line Second line", shown.text to shown.label)
     }
 
+    // Plan 9B, A85: each note of MarkorMergeNotes ended with a line break, which the field's value left out, so the merge put
+    // one line break between the notes where their contents and a new line make two. A field's value keeps the line breaks
+    // at its start and its end, which are part of what it holds; a text that only shows keeps dropping them.
+    @Test
+    fun aFieldsValueKeepsTheLineBreaksAtItsEnds() {
+        val note = FakeNode(text = "\nFirst note\n", className = "android.widget.EditText", editable = true)
+        val paragraph = FakeNode(text = "\nFirst line\n", className = "android.widget.TextView")
+
+        val elements = build(FakeWindow(FakeNode(className = "android.widget.FrameLayout", children = listOf(note, paragraph)))).snapshot.elements
+
+        assertEquals("\nFirst note\n", elements.single { it.editable }.text)
+        assertEquals("First line", elements.single { it.className == "android.widget.TextView" }.text)
+    }
+
     @Test
     fun aSliderIsActionableWithoutANameAndAProgressBarIsNot() {
         val slider = FakeNode(className = "android.widget.SeekBar", slider = true)

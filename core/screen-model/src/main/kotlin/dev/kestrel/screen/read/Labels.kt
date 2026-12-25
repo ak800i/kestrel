@@ -19,8 +19,16 @@ object Labels {
      * note or a table stay apart (plan 9B, A79: a note's records ran together); each line's other whitespace collapses into
      * one space and is trimmed, and empty lines at the start and the end go. Null for blank text.
      */
-    fun text(text: CharSequence?): String? =
-        text?.toString()?.split(lineBreak)?.joinToString("\n") { it.replace(whitespace, " ").trim() }?.trim('\n')?.takeIf { it.isNotBlank() }
+    fun text(text: CharSequence?): String? = lines(text)?.trim('\n')?.takeIf { it.isNotBlank() }
+
+    /**
+     * A field's value (plan 9B, A85): its text as [text] reads it, but with the line breaks at its start and its end, which
+     * are part of what the field holds, as the line break that ends a note is. Null for blank text.
+     */
+    fun value(text: CharSequence?): String? = lines(text)?.takeIf { it.isNotBlank() }
+
+    private fun lines(text: CharSequence?): String? =
+        text?.toString()?.split(lineBreak)?.joinToString("\n") { it.replace(whitespace, " ").trim() }
 
     /** Joins texts found inside an element into one label of at most 80 characters. */
     fun join(pieces: List<String>): String? = clean(pieces.joinToString(" "))?.let { shorten(it, MAX_LENGTH) }?.trimEnd()
