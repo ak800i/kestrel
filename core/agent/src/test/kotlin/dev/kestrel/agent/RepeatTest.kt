@@ -109,6 +109,30 @@ class RepeatTest {
         assertTrue(result, "To go back to the list's top, scroll up with far." in result)
     }
 
+    // Plan 9B, A85: TasksDueNextWeek in androidworld-run-20261224-221626 read the task list's scrolling container, which offered
+    // only to scroll back up while the list inside it went on; the read said that the list's end was reached after the first
+    // rows, and the count was wrong. A read of such a container reads the list inside it.
+    @Test
+    fun aReadOfAContainerReadsTheListInsideIt() = runTest {
+        fun tasks(titles: List<String>) = ScreenBuilder.screen("com.example.tasks", "Tasks") {
+            val outer = container("Task list", 200, 2200, viewId = "coordinator")
+            val list = innerList(200, 2200, parent = outer, viewId = "recycler")
+            titles.forEachIndexed { index, title -> text(title, 210 + index * 200, parent = list) }
+        }
+        val read = call(
+            "repeat", null, null, null, "list" to mapOf("label" to "Task list"), "effect" to "read",
+            "reason" to "count the tasks", "category" to "reading",
+        )
+        val harness = Harness(tasks(listOf("Monday", "Tuesday")), listOf(read, call("fail", null, null, null, "reason" to "Only counted.")))
+        val pages = ArrayDeque(listOf(listOf("Tuesday", "Wednesday"), listOf("Wednesday", "Thursday")))
+        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && pages.isNotEmpty() }) { tasks(pages.removeFirst()) }
+
+        harness.run("How many tasks are due next week?")
+
+        val result = harness.requestText(1)
+        assertTrue(result, "Thursday" in result && "list's end was reached" in result)
+    }
+
     @Test
     fun theListItselfOffersTheReadOperationBeforeTheFirstScroll() = runTest {
         val harness = harness(listOf("First", "Second"), call("fail", null, null, null, "reason" to "Stopped."))

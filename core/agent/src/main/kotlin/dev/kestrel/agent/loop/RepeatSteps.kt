@@ -45,7 +45,7 @@ internal class RepeatSteps(private val run: TaskRun) {
         val listKey = entry?.key ?: return Done(call.tool, Outcome.Failed(NOT_A_LIST), entry)
         val first = run.fresh()
         val listIndex = first.elements.indexOfFirst { it.key == listKey }.takeIf { it >= 0 && ListRows.isList(first.elements[it]) }
-            ?: return Done(call.tool, Outcome.Failed(NOT_A_LIST), entry)
+            ?.let { ListRows.rowsList(first, it) } ?: return Done(call.tool, Outcome.Failed(NOT_A_LIST), entry)
         val spec = LoopSpec(call.effect, call.control, call.match, call.count, call.stopText, call.from)
         val continued = cursor?.takeIf { call.from == LoopStart.HERE && it.continues(call, first, listIndex, run.replies) }
         cursor = null

@@ -62,6 +62,20 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
             actions = if (atTop) setOf(ElementAction.SCROLL_FORWARD) else setOf(ElementAction.SCROLL_FORWARD, ElementAction.SCROLL_BACKWARD),
         )
 
+    /**
+     * A list inside a scrolling [parent] that scrolls without saying which way, as a RecyclerView inside a coordinator layout
+     * does, whose container offers the scrolls instead.
+     */
+    fun innerList(top: Int, bottom: Int, parent: Int, viewId: String? = null): Int =
+        add(null, top, viewId, parent, "androidx.recyclerview.widget.RecyclerView", scrollable = true, bottom = bottom)
+
+    /** A vertical scrolling container around a list, which offers to scroll down only when [down] and always to scroll up. */
+    fun container(label: String?, top: Int, bottom: Int, viewId: String? = null, down: Boolean = false): Int =
+        add(
+            label, top, viewId, null, "android.widget.ScrollView", scrollable = true, bottom = bottom, scrollAxis = ScrollAxis.VERTICAL,
+            actions = if (down) setOf(ElementAction.SCROLL_FORWARD, ElementAction.SCROLL_BACKWARD) else setOf(ElementAction.SCROLL_BACKWARD),
+        )
+
     /** A clickable row of a list; [checked] makes it checkable, as a picker's row is once it is picked. */
     fun row(label: String, top: Int, parent: Int, viewId: String? = null, checked: Boolean? = null): Int =
         add(

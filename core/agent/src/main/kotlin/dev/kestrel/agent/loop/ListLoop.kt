@@ -89,6 +89,23 @@ object ListRows {
     fun descendants(snapshot: ScreenSnapshot, row: Int): List<Int> =
         snapshot.elements.indices.filter { it != row && row in ScreenTree.ancestors(snapshot, it) }
 
+    /**
+     * The list whose rows a loop on [list] of [snapshot] works on (plan 9B, A85): [list] itself, unless it is a scrolling
+     * container that is no list view itself, such as a coordinator layout, around exactly one list in its window that scrolls
+     * itself up and down; then that inner list, whose rows are the items. The container's own scroll range is not the list's:
+     * a read of the container ended where the container offered no scroll on, while the list inside it went on.
+     */
+    fun rowsList(snapshot: ScreenSnapshot, list: Int): Int {
+        val element = snapshot.elements[list]
+        if (isListView(element)) return list
+        return descendants(snapshot, list).filter { index ->
+            val inner = snapshot.elements[index]
+            inner.windowId == element.windowId && isListView(inner) && scrolls(inner) && inner.scrollAxis != ScrollAxis.HORIZONTAL
+        }.singleOrNull() ?: list
+    }
+
+    private fun isListView(element: ScreenElement): Boolean = element.className?.let { "RecyclerView" in it || "ListView" in it } == true
+
     // The control within a row: the element whose own label is [label], or with none the row itself or its first
     // clickable element.
     private fun control(snapshot: ScreenSnapshot, inside: List<Int>, label: String?): Int? {
@@ -168,7 +185,7 @@ object ListRows {
     )
 
     /** Whether [element] is a list that the loop can read: it scrolls or holds rows. */
-    fun isList(element: ScreenElement): Boolean = element.scrollable || element.className?.let { "RecyclerView" in it || "ListView" in it } == true
+    fun isList(element: ScreenElement): Boolean = element.scrollable || isListView(element)
 }
 
 /** What the loop asked for: its operation's [effect], the [match] that a row must hold (every row when null), and its bounds. */
