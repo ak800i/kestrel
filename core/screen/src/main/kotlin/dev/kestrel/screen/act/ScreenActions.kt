@@ -370,7 +370,7 @@ class ScreenActions internal constructor(
      * set it, with its set-progress action at that value, or else with its scroll-forward and scroll-backward steps toward
      * it, reading the range again after each step, at most [MAX_SLIDER_STEPS] steps, stopping at the step that comes
      * closest. It then reads the value back, also after Android refused the action, and
-     * answers as [SliderMath.readBack] says: [ActionResult.Done] within [SliderMath.TOLERANCE] points or at the whole
+     * answers as [SliderMath.readBack] says: [ActionResult.Done] when [SliderPercent.holds] or at the whole
      * number nearest to [percent], "The slider stopped at N %." or "The slider didn't move." otherwise, and
      * [ActionResult.GONE] when the slider left the screen. Its actions are Kestrel's own, which the touch watcher's rules
      * cover as they cover a tap. [expected] checks the element with [key] as [tap] does. The instant commands' [adjust]

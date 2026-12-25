@@ -10,7 +10,7 @@ import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTitle
 import dev.kestrel.screen.model.ScreenTree
-import kotlin.math.abs
+import dev.kestrel.screen.model.SliderPercent
 
 /**
  * The result of [CompletionCheck.check]: passed; what was missing, which the model gets as "finish failed: …", with the
@@ -112,7 +112,7 @@ internal object CompletionCheck {
             val shownPercent = element.sliderPercent
             if (element.slider && shownPercent != null) {
                 val wantedPercent = evidence.percent ?: lastSlider[key] ?: return Verdict.Missing("say which percent ($target) should show", CallRule.FINISH_PERCENT_UNSAID)
-                if (abs(shownPercent - wantedPercent) > SLIDER_POINTS) return Verdict.Missing("($target) shows $shownPercent %", CallRule.FINISH_PERCENT)
+                if (!SliderPercent.holds(shownPercent, wantedPercent)) return Verdict.Missing("($target) shows $shownPercent %", CallRule.FINISH_PERCENT)
             }
             val text = listOfNotNull(element.label, element.text, element.contentDescription).joinToString(" ")
             cited += text
@@ -161,8 +161,6 @@ internal object CompletionCheck {
 
     private const val SHOWN_RESULT = "cite the element of the newest observation that shows its result"
 
-    // How far a slider may stand from the percent asked for, as set_slider's read-back allows.
-    private const val SLIDER_POINTS = 2
     private val MEDIA_CLASSES = listOf("ImageView", "VideoView")
     private val MEDIA_WORDS = setOf(
         "photo", "photos", "video", "videos", "image", "images", "picture", "pictures",

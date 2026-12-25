@@ -60,6 +60,17 @@ class CompletionCheckTest {
         assertEquals(Verdict.Missing("say which percent ($slider) should show", CallRule.FINISH_PERCENT_UNSAID), check(finish(Evidence(slider, null, null)), at31))
     }
 
+    // Plan 9B, A85: a finish that cites the maximum needs the slider at its end, not 2 points short of it.
+    @Test
+    fun aSliderCitedAtAnEndMustShowThatEnd() {
+        fun page(percent: Int) = dev.kestrel.agent.testing.ScreenBuilder.screen("com.android.settings") { slider("Display brightness", percent, 600) }
+        val at99 = page(99)
+        val slider = number(at99, "Display brightness")
+
+        assertEquals(Verdict.Missing("($slider) shows 99 %", CallRule.FINISH_PERCENT), check(finish(Evidence(slider, null, null, 100)), at99))
+        assertEquals(Verdict.Passed, check(finish(Evidence(slider, null, null, 100)), page(100)))
+    }
+
     @Test
     fun aFinishWithoutEvidenceOrWithAGoneElementFails() {
         val chat = Screens.chat("Ana Petrović", "See you")
