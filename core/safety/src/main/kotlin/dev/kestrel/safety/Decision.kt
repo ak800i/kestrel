@@ -69,7 +69,7 @@ data class Confirmation(
 }
 
 /** Which rule suggested a category or changed a decision, for the activity log's `SAFETY` entry (design D25). */
-enum class Source { DECLARED, FIXED, LABEL_WORDS, COMPOSE, PHONE_APP, SHARE_FLOW, PROTECTED_SCREEN, CREDENTIALS, PAYMENTS, TYPING, LINK, PLACEHOLDER, COVERED, TEST_MODE }
+enum class Source { DECLARED, FIXED, LABEL_WORDS, COMPOSE, PHONE_APP, SHARE_FLOW, PROTECTED_SCREEN, CREDENTIALS, PAYMENTS, TERMS, TYPING, LINK, PLACEHOLDER, COVERED, TEST_MODE }
 
 /**
  * The rule that made a decision or a refusal, by a fixed word of its own (main spec 22.9.3; plan 8C's amendment of

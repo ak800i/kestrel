@@ -605,7 +605,7 @@ param(
     [string]$Recipient,
     [string]$Digits,
     [string]$Answer,
-    [ValidateSet('reading', 'typing_request', 'ordinary_settings', 'typing_screen_text', 'sending', 'calls', 'deleting', 'payments',
+    [ValidateSet('reading', 'typing_request', 'ordinary_settings', 'typing_screen_text', 'accepting_terms', 'sending', 'calls', 'deleting', 'payments',
         'credentials', 'protected')][string]$Confirming,
     [ValidateSet('anthropicMarks', 'responsesExplicit', 'chatCopilotMarks')][string]$Field,
     [ValidateSet('NONE', 'FIELD', 'CREDITS')][string]$Rule,

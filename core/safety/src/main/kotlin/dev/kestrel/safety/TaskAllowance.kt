@@ -9,9 +9,12 @@ import dev.kestrel.commands.text.Normalizer
  * owner's request and the names that memory and the contacts know.
  */
 class TaskAllowance(val categories: Set<Category>) {
-    /** Reading, typing the request and ordinary settings always; typing screen text when sending is allowed. */
+    /**
+     * Reading, typing the request and ordinary settings always; typing screen text when sending is allowed. Accepting an
+     * app's terms is never the allowance's: the owner's words cannot ask for it, and its mode decides alone (spec 12.3).
+     */
     fun allows(category: Category): Boolean = when (category) {
-        Category.READING, Category.TYPING_REQUEST, Category.ORDINARY_SETTINGS -> true
+        Category.READING, Category.TYPING_REQUEST, Category.ORDINARY_SETTINGS, Category.ACCEPTING_TERMS -> true
         Category.TYPING_SCREEN_TEXT -> Category.SENDING in categories || category in categories
         else -> category in categories
     }

@@ -125,6 +125,7 @@ object ConfirmationBuilder {
             }
         }
         val target = name ?: proposal.pointText ?: "this"
+        if (category == Category.ACCEPTING_TERMS) return ask("Accept the terms in $app with '$target'?", null)
         return ask("Tap '$target' in $app?", null)
     }
 

@@ -103,6 +103,7 @@ object SafetyCheck {
             ) {
                 raise(Category.PAYMENTS, Source.PAYMENTS)
             }
+            if (proposal.kind in PRESSING && ContextRules.acceptsTerms(screen, window, pressed, proposal.pointAction)) raise(Category.ACCEPTING_TERMS, Source.TERMS)
             if (proposal.kind in PRESSING && pressed != null && ContextRules.nearCompose(screen, pressed, point.takeIf { index == null })) {
                 raise(Category.SENDING, Source.COMPOSE)
             }

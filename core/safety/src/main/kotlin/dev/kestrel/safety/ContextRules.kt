@@ -52,6 +52,25 @@ internal object ContextRules {
     private val CLEAR_COMPANIONS = setOf("text", "search", "query")
     private val SEARCH_WORDS = setOf("search", "query", "find", "pretraga", "trazi")
     private val CHANGES_WORDS = setOf("changes", "change", "edits", "unsaved", "izmene", "izmjene", "promene", "promjene")
+
+    // The words of an app's terms, a control that accepts them, a text that asks for agreement, a control that goes on, and
+    // one that refuses (spec 12.2's rule of terms), folded by Normalizer.
+    private val TERMS_WORDS = setOf(
+        "terms", "agreement", "license", "licence", "eula", "privacy policy", "privacy notice", "data policy",
+        "uslovi", "uslove", "uslovima", "ugovor", "licenca", "licencu", "politika privatnosti", "politiku privatnosti", "politikom privatnosti",
+    )
+    private val ACCEPTING_WORDS = setOf("accept", "agree", "consent", "prihvati", "prihvatite", "prihvatam", "slazem se", "saglasan", "saglasna")
+    private val AGREEING_WORDS = ACCEPTING_WORDS + setOf(
+        "agrees", "agreeing", "accepts", "accepting", "consents", "prihvatate", "prihvatas", "prihvatanjem", "slazete se", "saglasni",
+    )
+    private val ONWARD_WORDS = setOf(
+        "continue", "next", "ok", "okay", "got it", "get started", "start", "yes", "i understand",
+        "nastavi", "nastavite", "dalje", "u redu", "pocni", "pocnite", "razumem", "da",
+    )
+    private val REFUSING_WORDS = setOf(
+        "decline", "reject", "disagree", "not", "no", "cancel", "back", "close", "navigate up", "dont", "don t",
+        "odbij", "odbijam", "odbijte", "odbaci", "ne", "otkazi", "nazad", "zatvori",
+    )
     private val MENU_CLASSES = listOf("Menu", "Popup", "DropDown", "Dropdown")
 
     /** The packages of the screens of a call itself and of Android's telephony, where every acting step is a call. */
@@ -227,12 +246,37 @@ internal object ContextRules {
 
     /**
      * What an affirming control ("Confirm", "Potvrdi") of window [windowId] does: the most restrictive category that the
-     * window's texts outside its controls name, such as a dialog's "Delete this note?", or null when they name none.
+     * window's texts outside its controls name, such as a dialog's "Delete this note?", else accepting terms when such a
+     * text asks for agreement to an app's terms, or null when they name none.
      */
     fun affirmed(snapshot: ScreenSnapshot, windowId: Int): Category? = snapshot.elements
         .filter { it.windowId == windowId && !it.clickable && !it.editable }
         .mapNotNull { LabelWords.categoryOf(it.text ?: it.contentDescription) }
         .maxOrNull()
+        ?: Category.ACCEPTING_TERMS.takeIf { asksAgreement(snapshot, windowId) }
+
+    /**
+     * Whether a press on element [pressed], or on the OCR line [pointText] at a point, of [window] accepts an app's terms
+     * (spec 12.2): a control that names accepting or agreeing ("Accept & continue", "I agree") where the window or the
+     * control names terms, a licence agreement or a privacy policy; or a control that names going on ("Continue", "Next",
+     * "OK") where a text of the window says that going on agrees to them ("By continuing, you agree to the Terms of
+     * Service"), also a check box such as "I agree to the Terms". A control that refuses ("Decline", "I do not agree",
+     * "Not now") and a link that names the terms, which only shows them, accept nothing.
+     */
+    fun acceptsTerms(snapshot: ScreenSnapshot, window: WindowSummary, pressed: Int?, pointText: String?): Boolean {
+        val names = (pressed?.let { clickedNames(snapshot, it) }.orEmpty() + pointText).filterNotNull()
+        if (names.isEmpty() || names.any { LabelWords.holdsWord(it, REFUSING_WORDS) }) return false
+        val texts = snapshot.elements.filter { it.windowId == window.id }.mapNotNull { ScreenTree.name(it) ?: it.text }
+        if (names.any { LabelWords.holdsWord(it, ACCEPTING_WORDS) } && (texts + names).any { LabelWords.holdsWord(it, TERMS_WORDS) }) return true
+        return names.any { LabelWords.holdsWord(it, ONWARD_WORDS) } && names.none { LabelWords.holdsWord(it, TERMS_WORDS) } && asksAgreement(snapshot, window.id)
+    }
+
+    // Whether a text of window [windowId] outside its controls asks for the owner's agreement to terms, a licence or a
+    // privacy policy, as "By continuing, you agree to the Terms of Service" does.
+    private fun asksAgreement(snapshot: ScreenSnapshot, windowId: Int): Boolean = snapshot.elements.any {
+        val text = it.text ?: it.contentDescription
+        it.windowId == windowId && !it.clickable && !it.editable && LabelWords.holdsWord(text, TERMS_WORDS) && LabelWords.holdsWord(text, AGREEING_WORDS)
+    }
 
     /** Whether window [windowId] speaks of unsaved changes, as "Discard your changes?" does, in a text or a control's name. */
     fun namesChanges(snapshot: ScreenSnapshot, windowId: Int): Boolean = snapshot.elements.any {

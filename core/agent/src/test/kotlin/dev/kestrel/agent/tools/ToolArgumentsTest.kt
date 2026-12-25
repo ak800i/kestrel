@@ -176,7 +176,7 @@ class ToolArgumentsTest {
         assertEquals("The argument target must be an integer.", invalid("tap", """{"target": "1", "reason": "r", "category": "reading"}"""))
         assertEquals("The argument target must be an integer.", invalid("tap", """{"target": 1.5, "reason": "r", "category": "reading"}"""))
         assertEquals(
-            "The argument category must be one of: reading, typing_request, ordinary_settings, typing_screen_text, sending, calls, deleting, payments, credentials, protected.",
+            "The argument category must be one of: reading, typing_request, ordinary_settings, typing_screen_text, accepting_terms, sending, calls, deleting, payments, credentials, protected.",
             invalid("tap", """{"target": 1, "reason": "r", "category": "harmless"}"""),
         )
         assertEquals("The argument text must be a string.", invalid("type_text", """{"target": 2, "text": 5, "reason": "r", "category": "typing_request"}"""))

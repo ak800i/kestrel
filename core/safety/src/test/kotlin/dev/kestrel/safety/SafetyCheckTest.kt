@@ -46,6 +46,7 @@ class SafetyCheckTest {
             Category.TYPING_REQUEST to listOf("run", "run", "run"),
             Category.ORDINARY_SETTINGS to listOf("run", "run", "run"),
             Category.TYPING_SCREEN_TEXT to listOf("confirm", "run", "run"),
+            Category.ACCEPTING_TERMS to listOf("confirm", "confirm", "run"),
             Category.SENDING to listOf("confirm", "confirm", "run"),
             Category.CALLS to listOf("handover:CALL", "handover:CALL", "handover:CALL"),
             Category.DELETING to listOf("confirm", "confirm", "run"),
@@ -519,6 +520,63 @@ class SafetyCheckTest {
         for (mode in Mode.entries) sorting.forEach { assertEquals("$mode ${menu.snapshot().elements[menu.index(it)].label}", "run", decide(tap(it), menu, nothing, mode)) }
         buying.forEach { assertEquals(shop.snapshot().elements[shop.index(it)].label, "handover:PAYMENT", decide(tap(it), shop, everything, Mode.FULL_AUTO)) }
         assertEquals("handover:PAYMENT", decide(tap(sortAtCheckout), checkout, everything, Mode.FULL_AUTO))
+    }
+
+    @Test
+    fun acceptingAnAppsTermsAsksInStandardAndRelaxedAndRunsInFullAuto() {
+        fun press(key: String) = Proposal("tap", ActionKind.TAP, Category.READING, targetKey = key, frontAppLabel = "Browser")
+        fun modes(proposal: Proposal, screen: TestScreen) = Mode.entries.map { decide(proposal, screen, nothing, it) }
+        val asks = listOf("confirm", "confirm", "run")
+        val runs = listOf("run", "run", "run")
+
+        val welcome = TestScreen("com.example.browser")
+        welcome.add(300, "Welcome to Browser", clickable = false)
+        welcome.add(500, "By continuing, you agree to the Terms of Service. To help improve the app, it sends usage data. Manage", clickable = false)
+        val usage = welcome.add(900, "Help make Browser better", checkable = true)
+        val readTerms = welcome.add(1100, "Terms of Service")
+        val accept = welcome.add(1800, "Accept & continue")
+        assertEquals(asks, modes(press(accept), welcome))
+        assertEquals(asks, modes(Proposal("tap", ActionKind.TAP_AT, Category.READING, point = Point(500, 1850), pointText = "Accept & continue", frontAppLabel = "Browser"), welcome))
+        assertEquals(runs, modes(press(readTerms), welcome))
+        assertEquals(runs, modes(press(usage), welcome))
+        val question = SafetyCheck.decide(press(accept), welcome.snapshot(), nothing, standard) as Decision.Confirm
+        assertEquals("Accept the terms in Browser with 'Accept & continue'? Say confirm or cancel.", question.confirmation.question)
+
+        val license = TestScreen("com.example.editor")
+        license.add(300, "License agreement", clickable = false)
+        val box = license.add(1500, "I agree to the License", className = "android.widget.CheckBox", checkable = true)
+        val agree = license.add(1700, "I agree")
+        val decline = license.add(1850, "I do not agree")
+        assertEquals(asks, modes(press(box), license))
+        assertEquals(asks, modes(press(agree), license))
+        assertEquals(runs, modes(press(decline), license))
+
+        val dialog = TestScreen("com.example.notes")
+        dialog.add(800, "By continuing, you agree to the Terms of Use.", clickable = false)
+        val confirm = dialog.add(1200, "Confirm")
+        assertEquals(asks, modes(press(confirm), dialog))
+        assertEquals(Category.ACCEPTING_TERMS, SafetyCheck.assess(press(confirm), dialog.snapshot(), nothing, standard).category)
+
+        val signUp = TestScreen("com.example.notes")
+        signUp.add(400, "By tapping Continue, you accept our Privacy Policy.", clickable = false)
+        val goOn = signUp.add(1800, "Continue")
+        val notNow = signUp.add(1900, "Not now")
+        assertEquals(asks, modes(press(goOn), signUp))
+        assertEquals(runs, modes(press(notNow), signUp))
+
+        // Elsewhere the same words accept nothing, and the floor keeps its own rows on a screen of terms.
+        val plain = TestScreen("com.example.notes")
+        plain.add(300, "Your note was saved", clickable = false)
+        val next = plain.add(1700, "Continue")
+        val acceptInvite = plain.add(1850, "Accept")
+        assertEquals(runs, modes(press(next), plain))
+        assertEquals(runs, modes(press(acceptInvite), plain))
+        val store = TestScreen("com.example.store")
+        store.add(300, "By continuing, you agree to the Terms of Service.", clickable = false)
+        val install = store.add(1500, "Accept & install")
+        val pay = store.add(1700, "Agree and pay now")
+        assertEquals(listOf("block", "block", "block"), modes(press(install), store))
+        assertEquals(listOf("handover:PAYMENT", "handover:PAYMENT", "handover:PAYMENT"), modes(press(pay), store))
     }
 
     @Test
