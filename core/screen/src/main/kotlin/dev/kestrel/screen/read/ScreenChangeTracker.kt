@@ -105,12 +105,20 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
      * floor. A wait that ends because the screen went quiet costs nothing. A quiet screen counts only once [drainEvents]
      * has found no further change and [ready] confirms that the app has drawn its content. A loading frame is checked
      * again within the same deadline, even when it sends no event. A read already in flight ends first.
-     * [since] and the reaction's dispatch must come from [now], because only this tracker's clock fits their times.
+     * [since] and the reaction's dispatch must come from [now], because only this tracker's clock fits their times. A wait
+     * after an action with [atLeastMillis] never ends before `since + atLeastMillis` either, for a reaction that the app
+     * makes after a pause without an event that Kestrel could wait for.
      */
-    suspend fun awaitQuiet(quietMillis: Long, since: Long = Long.MIN_VALUE, reaction: Reaction? = null, ready: suspend () -> Boolean = { true }): Boolean {
+    suspend fun awaitQuiet(
+        quietMillis: Long,
+        since: Long = Long.MIN_VALUE,
+        reaction: Reaction? = null,
+        atLeastMillis: Long = 0,
+        ready: suspend () -> Boolean = { true },
+    ): Boolean {
         val budget = currentCoroutineContext()[QuietBudget] ?: QuietBudget()
         val started = clock()
-        var floor = if (since == Long.MIN_VALUE) started else maxOf(started, since + quietMillis)
+        var floor = if (since == Long.MIN_VALUE) started else maxOf(started, since + maxOf(quietMillis, atLeastMillis))
         if (since != Long.MIN_VALUE && reaction != null) {
             val reactBy = reaction.dispatchedAt + reaction.millis
             while (lastReactionAt < reaction.dispatchedAt && clock() < reactBy) delay(minOf(SETTLE_CHECK_MILLIS, reactBy - clock()))
@@ -119,10 +127,11 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
             floor = maxOf(floor, if (lastReactionAt >= reaction.dispatchedAt) lastChangeAt + quietMillis else clock())
         }
         val deadline = maxOf(floor, started + budget.remainingMillis)
+        val notBefore = if (since == Long.MIN_VALUE) started else since + atLeastMillis
         while (true) {
             val quietFor = clock() - maxOf(lastChangeAt, since)
-            var nextCheck = quietMillis - quietFor
-            if (quietFor >= quietMillis) {
+            var nextCheck = maxOf(quietMillis - quietFor, notBefore - clock())
+            if (quietFor >= quietMillis && clock() >= notBefore) {
                 val seen = versions.value
                 drainEvents()
                 if (versions.value == seen && ready() && versions.value == seen) return true
@@ -174,6 +183,13 @@ class ScreenChangeTracker(private val drainEvents: suspend () -> Unit = {}, priv
 
         /** How long the screen must be quiet after an action. */
         const val ACTION_QUIET_MILLIS = 200L
+
+        /**
+         * How long the wait after Kestrel typed into a field lasts at least: apps react to typed text once the typing has
+         * paused, without an event to wait for (plan 9B, A88: a notes editor enabled its Save and Undo 500 ms after the
+         * last change of its text, and a snapshot after 200 ms showed the edit as saved).
+         */
+        const val TYPED_SETTLE_MILLIS = 700L
 
         /**
          * How long after an event of another app's window Kestrel checks that a new snapshot's window has stopped moving:

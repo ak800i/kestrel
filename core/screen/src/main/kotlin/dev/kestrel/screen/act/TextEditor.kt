@@ -107,7 +107,7 @@ class TextEditor(
                     connection.setSelection(selectionStart, selectionEnd)
                 }
             }
-            if (shows(field.node, expected, password, phone)) return settled(ActionMethod.INPUT_METHOD, sent)
+            if (shows(field.node, expected, password, phone)) return edited(ActionMethod.INPUT_METHOD, sent)
         }
         if (password && expected.isNotEmpty()) return NOT_TAKEN
         if (!field.node.refresh() || !same(field.node.shownText().orEmpty(), before, password)) return NOT_TAKEN
@@ -148,7 +148,7 @@ class TextEditor(
         if (connection != null) {
             val sent = snapshots.now()
             withContext(Dispatchers.Main) { if (typed) connection.commitText("\n", 1, null) else connection.enter() }
-            if (changes(field.node, before)) return settled(ActionMethod.INPUT_METHOD, sent)
+            if (changes(field.node, before)) return edited(ActionMethod.INPUT_METHOD, sent)
         }
         if (password(field)) return NOT_TAKEN
         return setText(field, before.substring(0, start) + "\n" + before.substring(end), start + 1, start + 1)
@@ -267,7 +267,7 @@ class TextEditor(
         // A cut, and a paste at the cursor, must change the text; a paste over a selection may put back the same text.
         val changing = kind == ClipboardKind.CUT || (kind == ClipboardKind.PASTE && start == end)
         if (changing && !changes(field.node, before)) return NOT_TAKEN
-        return settled(ActionMethod.ACTION, sent)
+        return if (kind == ClipboardKind.COPY) settled(ActionMethod.ACTION, sent) else edited(ActionMethod.ACTION, sent)
     }
 
     /**
@@ -287,7 +287,7 @@ class TextEditor(
         val sent = snapshots.now()
         withContext(Dispatchers.Main) { connection.commitText(text, 1, null) }
         return if (hasLength(field.node, before.length - (end - start) + text.length)) {
-            settled(ActionMethod.INPUT_METHOD, sent)
+            edited(ActionMethod.INPUT_METHOD, sent)
         } else {
             NOT_TAKEN
         }
@@ -312,7 +312,7 @@ class TextEditor(
         withContext(Dispatchers.Main) {
             if (end > start) connection.commitText("", 1, null) else connection.deleteSurroundingText(removed, 0)
         }
-        return if (hasLength(field.node, before.length - removed)) settled(ActionMethod.INPUT_METHOD, sent) else NOT_TAKEN
+        return if (hasLength(field.node, before.length - removed)) edited(ActionMethod.INPUT_METHOD, sent) else NOT_TAKEN
     }
 
     private class Field(val element: ScreenElement, val node: AccessibilityNodeInfo)
@@ -415,7 +415,7 @@ class TextEditor(
         val sent = snapshots.now()
         if (!field.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) return NOT_TAKEN
         setSelection(field.node, selectionStart, selectionEnd)
-        return if (shows(field.node, text, password(field), phone(field))) settled(ActionMethod.ACTION, sent) else NOT_TAKEN
+        return if (shows(field.node, text, password(field), phone(field))) edited(ActionMethod.ACTION, sent) else NOT_TAKEN
     }
 
     /**
@@ -496,6 +496,12 @@ class TextEditor(
      */
     private suspend fun settled(method: ActionMethod, sent: Long): ActionResult {
         snapshots.awaitAfterAction(sent)
+        return ActionResult.Done(method)
+    }
+
+    // [settled]'s wait after an edit that changed the field's text, which gives the app time to react to it (SnapshotCache.awaitAfterTyping).
+    private suspend fun edited(method: ActionMethod, sent: Long): ActionResult {
+        snapshots.awaitAfterTyping(sent)
         return ActionResult.Done(method)
     }
 

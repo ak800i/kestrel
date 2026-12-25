@@ -90,6 +90,26 @@ class SnapshotCacheTest {
         assertEquals(dispatched + 300 + ScreenChangeTracker.ACTION_QUIET_MILLIS, tracker.now())
     }
 
+    // Plan 9B, A88: a notes editor enabled its Save and its Undo 500 ms after the last change of its text, without an event
+    // that Kestrel waited for, and the snapshot 200 ms after Kestrel typed still showed both disabled, so the agent and the
+    // completion audit took the edit as saved.
+    @Test
+    fun theSnapshotAfterTypingShowsWhatTheAppChangedAfterAPauseInTheTyping() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        delay(1_000)
+        val typed = tracker.now()
+        val cache = SnapshotCache(tracker) { if (tracker.now() < typed + 50 + 500) "save disabled" else "save enabled" }
+        launch {
+            delay(50)
+            tracker.onScreenChanged()
+        }
+        // Kestrel reads the field back before it waits.
+        delay(100)
+
+        assertTrue(cache.awaitAfterTyping(typed))
+        assertEquals("save enabled", cache.current())
+    }
+
     @Test
     fun aPersistentLoadingFrameSpendsOnlyTheCommandsQuietBudget() = runTest {
         val tracker = ScreenChangeTracker { testScheduler.currentTime }

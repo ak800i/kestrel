@@ -88,10 +88,19 @@ class SnapshotCache<T : Any>(
      * [ScreenChangeTracker.SETTLE_MAX_MILLIS] after the dispatch: an activity that the action starts in another app's
      * process, which starts cold, sends its first event that late. The quiet time counts from now at the earliest.
      */
-    suspend fun awaitAfterAction(dispatchedAt: Long): Boolean = tracker.awaitQuiet(
+    suspend fun awaitAfterAction(dispatchedAt: Long): Boolean = awaitAfter(dispatchedAt, atLeastMillis = 0)
+
+    /**
+     * [awaitAfterAction]'s wait after Kestrel typed into a field, which also lasts at least
+     * [ScreenChangeTracker.TYPED_SETTLE_MILLIS] from now: an app reacts to typed text once the typing has paused.
+     */
+    suspend fun awaitAfterTyping(dispatchedAt: Long): Boolean = awaitAfter(dispatchedAt, ScreenChangeTracker.TYPED_SETTLE_MILLIS)
+
+    private suspend fun awaitAfter(dispatchedAt: Long, atLeastMillis: Long): Boolean = tracker.awaitQuiet(
         ScreenChangeTracker.ACTION_QUIET_MILLIS,
         since = tracker.now(),
         reaction = ScreenChangeTracker.Reaction(dispatchedAt, ScreenChangeTracker.SETTLE_MAX_MILLIS),
+        atLeastMillis = atLeastMillis,
     ) {
         !loading(afterQuiet())
     }

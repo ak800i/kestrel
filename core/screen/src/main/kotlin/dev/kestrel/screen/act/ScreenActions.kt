@@ -166,7 +166,7 @@ class ScreenActions internal constructor(
             }
             val sent = tracker.now()
             if (node.perform(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments) && node.shows(text, element.password)) {
-                return settled(ActionMethod.ACTION, sent)
+                return typed(ActionMethod.ACTION, sent)
             }
             if (!node.refresh()) {
                 // The field has gone, so the app refused nothing: look for it again once (design spec, section 14.3).
@@ -847,7 +847,7 @@ class ScreenActions internal constructor(
                 connection.commitText(text, 1, null)
             }
             return if (node.shows(text, element.password)) {
-                settled(ActionMethod.INPUT_METHOD, sent)
+                typed(ActionMethod.INPUT_METHOD, sent)
             } else {
                 ActionResult.Failed("The text field did not take the text.")
             }
@@ -908,12 +908,18 @@ class ScreenActions internal constructor(
         return ActionResult.Done(method)
     }
 
-    // The wait of [settled]: whether the screen went quiet within the command's budget.
-    private suspend fun awaitSettled(sent: Long): Boolean {
+    // [settled]'s wait after Kestrel typed into a field, which gives the app time to react to the text (SnapshotCache.awaitAfterTyping).
+    private suspend fun typed(method: ActionMethod, sent: Long): ActionResult {
+        awaitSettled(sent, typing = true)
+        return ActionResult.Done(method)
+    }
+
+    // The wait of [settled] and [typed]: whether the screen went quiet within the command's budget.
+    private suspend fun awaitSettled(sent: Long, typing: Boolean = false): Boolean {
         // The settle wait belongs to the action, so that no event of it counts as the owner's (design D19 of sub-project 5).
         own.begin()
         try {
-            return snapshots.awaitAfterAction(sent)
+            return if (typing) snapshots.awaitAfterTyping(sent) else snapshots.awaitAfterAction(sent)
         } finally {
             own.end()
         }
