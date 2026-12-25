@@ -41,21 +41,17 @@ internal sealed interface ListRead {
 }
 
 /**
- * The alarm list read window by window as it scrolls (plan 9A's release candidate): each card once by its place in the
- * list, so that two windows that overlap give each card that both show once, and two alarms that look alike, which only
- * their places tell apart, are two. A scroll moves every card of the list by the same distance, which [add] reads from the
- * cards that both windows show whole on one side: their uncut tops or bottoms. A window whose distance more than one
- * reading allows, or none, is not added: Kestrel cannot tell which of its cards it has read already.
+ * The alarm list read window by window as Kestrel slides it by half its height (plan 9A's release candidate; plan 9C, Task
+ * 16): each card once by its place in the list, so that two windows that overlap give each card that both show once, and
+ * two alarms that look alike, which only their places tell apart, are two. A slide moves every card of the list by the same
+ * distance, at most as far as the finger, which [add] reads from the cards that both windows show whole on one side: their
+ * uncut tops or bottoms. A window is placed only within half the height of the window that the slide moved, the one added
+ * before it, and a twentieth more, which no reading of a card left out above or below can stretch to a farther place. A
+ * window whose distance more than one reading allows, or none, is not added: Kestrel cannot tell which of its cards it has
+ * read already. A list's own scroll is no way to read it: it moves a whole window, so that two windows share no card, and
+ * less where it stops at the list's end, so that the window's height is no distance either (release 1.2.3, Google Clock).
  */
-internal class ClockListReading(
-    /**
-     * Whether the list moves by slides of half its height ([dev.kestrel.agent.port.ScreenAction.Slide]): a slide moves the
-     * cards at most as far as the finger, so a window is placed only within half the height of the window that the slide
-     * moved, the one added before it, and a twentieth more,
-     * which no reading of a card left out above or below can stretch to a farther place.
-     */
-    private val slides: Boolean = false,
-) {
+internal class ClockListReading {
     // A card at its place in the list: the edges that a window showed uncut, in the first window's coordinates.
     private class Placed(var card: ClockCard?, var top: Int, var bottom: Int, var topWhole: Boolean, var bottomWhole: Boolean)
 
@@ -106,7 +102,7 @@ internal class ClockListReading(
     }
 
     /**
-     * Adds [window], which a scroll in the direction [scrolled] showed after the window added last, or, without one, the
+     * Adds [window], which a slide in the direction [scrolled] showed after the window added last, or, without one, the
      * list's first window; false when its place in the list cannot be told.
      */
     fun add(window: ClockWindow, scrolled: Direction?): Boolean {
@@ -125,25 +121,17 @@ internal class ClockListReading(
             slid = window.bottom - window.top
             return true
         }
-        val step = window.bottom - window.top
-        val distances = window.cards.flatMap { shown -> placed.flatMap { anchors(it, shown, window) } }.toMutableList()
-        val crossesEdge = if (scrolled == Direction.DOWN) {
-            placed.any { !it.bottomWhole && it.card == null }
-        } else {
-            placed.any { !it.topWhole && it.card == null }
-        }
-        // A scroll moves the list by its window's height when no card shows where; a slide's distance only its cards tell.
-        if (!slides && required.isEmpty() && !crossesEdge) distances += if (scrolled == Direction.DOWN) step else -step
+        val distances = window.cards.flatMap { shown -> placed.flatMap { anchors(it, shown, window) } }
         if (distances.isEmpty()) return fail(ClockUnread.UNANCHORED)
         val directed = distances.map { offset + it }.distinct().filter { if (scrolled == Direction.DOWN) it > offset else it < offset }
         // A slide moves the window that it slid, the one added last, whose height can differ from this one's: One UI expands
         // its app bar at the list's top (A71 dry run 14).
-        val near = directed.filter { abs(it - offset) <= limit(slid ?: step) }
+        val near = directed.filter { abs(it - offset) <= slid / 2 + slid / SLIDE_SLACK }
         if (directed.isNotEmpty() && near.isEmpty()) return fail(ClockUnread.TOO_FAR)
         val fitting = near.filter { fits(window, it) }
         if (fitting.size > 1) return fail(ClockUnread.AMBIGUOUS)
         place(window, fitting.singleOrNull() ?: return fail(ClockUnread.UNPLACED))
-        slid = step
+        slid = window.bottom - window.top
         return true
     }
 
@@ -230,9 +218,7 @@ internal class ClockListReading(
     }
 
     // The height of the window added last, which the next slide moves.
-    private var slid: Int? = null
-
-    private fun limit(step: Int): Int = if (slides) step / 2 + step / SLIDE_SLACK else step
+    private var slid = 0
 
     private companion object {
         // A slide's cards move at most half the window's height; a twentieth of it more allows for the list's own rounding.
