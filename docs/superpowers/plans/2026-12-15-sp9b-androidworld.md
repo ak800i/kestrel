@@ -1812,3 +1812,49 @@ The 68 tasks cost 2,584.03 AI Credits and took 1 h 48 min 40 s from the command'
 | Model failure (1) | SimpleSmsResend |
 | Payment handover (1) | RetroPlaylistDuration |
 | Web content (1) | BrowserMultiply |
+
+### A88. Root causes of the unsaved Markor edits and of three safety refusals, 25 December 2026
+
+**The failures.** Five of A87's failures, read from their transcripts and recorded requests (`androidworld-targeted-stale-20261225-064250` and A86's `androidworld-run-20261225-054946`).
+
+| Task | What happened | Root cause | Kestrel's? |
+| --- | --- | --- | --- |
+| MarkorEditNote | typed "Hello, World!" at the start and finished; Save showed disabled; the audit accepted; the file stayed unchanged | Markor 2.11.1 updates its Save and Undo 500 ms after the last change of the text (a debounce, `DocumentEditAndViewFragment`), and saves only by Save or when the editor closes (`onPause`). Kestrel read the screen 200 ms after it typed, so the observation still showed Save and Undo disabled, which reads as "nothing unsaved". The agent finished on it, and the audit had only that observation and the typing step, which its rules take as proof of a typed value. In the passing run of A83 the agent went back first, which made Markor save | Yes: the observation after typing was stale; and the audit took a typed value as kept |
+| MarkorTranscribeReceipt | created `receipt.md`, typed the header and the one row, finished with Save shown disabled; the file stayed empty | The same stale observation after typing. A83's passing run typed the same text, went back (the keyboard), then saw Save enabled and tapped it | Yes, the same cause |
+| BrowserDraw, BrowserMaze | Chrome's first-run screen showed only "Accept & continue"; Astra declared the tap `protected`, Kestrel blocked it, and the model failed | The safety layer followed section 12.2: the most restrictive of the sources wins, and the model's declaration is one. The label holds no category word, and no context rule applies. The model read the prompt's bare "permissions" broadly; section 12.3's protected row is installing apps, granting permissions and accessibility, device-admin or security settings, which an app's own terms are not | The safety layer: no. The prompt's description of the category: yes |
+| RetroPlaylistDuration | a tap on the menu item "Sort order" was handed over as a payment, and the hand-over expired after 3 minutes | The label word "order" alone suggested a payment, although "Sort order" orders a list. The owner's rule of 17 December judges a button by what it does where it stands | Yes: a misclassification |
+
+**The fixes.** Each test was seen failing first, as named.
+
+1. **The wait after typing** (`100f2099`). Every edit that changes a field's text (ScreenActions' set-text and input-method typing, and TextEditor's insertions, line breaks, cuts, pastes, typing at the cursor and deletions) now waits at least `TYPED_SETTLE_MILLIS` (700 ms) from its end before Kestrel reads the screen, beside the usual quiet time (`SnapshotCache.awaitAfterTyping`, `ScreenChangeTracker.awaitQuiet`'s `atLeastMillis`). It costs about 0.5 s for each typing step. Section 9.3 says so. `SnapshotCacheTest.theSnapshotAfterTypingShowsWhatTheAppChangedAfterAPauseInTheTyping` failed before the change with `expected:<save [en]abled> but was:<save [dis]abled>`; a first version that only set a floor on the deadline failed the same way, because the quiet check ended the wait first.
+2. **An "order" of sorting** (`6292bcd4`). `LabelWords` reads an "order" beside a word of sorting (sort, sorting, sorted, ascending, descending, reverse, alphabetical) as no payment, for every reader of the label words. `SafetyCheckTest.anOrderThatNamesHowAListIsSortedPaysNothingWhileAnOrderToBuyIsAPayment` failed before the change with `STANDARD Sort order expected:<[run]> but was:<[handover:PAYMENT]>`. The same test proves that "Order", "Order now", "Place order", "Confirm order" and "Buy in sort order" are still handed over as payments in Full-auto, and that "Sort order" on a checkout screen still is. Section 12.2 says so.
+3. **The protected category in the prompt** (`2c5932ee`). The prompt names it as section 12.3's row does ("installing apps, granting Android permissions, and device admin, accessibility and security settings") and adds "accepting an app's own terms is none of these". The safety layer is unchanged: the declared category still counts, and the label words and context rules still block an install, a permission grant or a protected settings page in every mode. Section 12.2 says so. The prompt grew to 10,740 characters; `SystemPromptTest`'s bound is now 10,800, and the four golden files have the new text. Kestrel now accepts an app's own terms in every mode, as it already did whenever the model declared such a tap as reading; the spec's categories never covered terms. This is for the owner to confirm.
+4. **The audit rejects an unsaved edit** (`a35e6447`). With the stale observation corrected, the audit still accepted the unsaved edit in 2 of 3 replays (below), because its rules take a typed value as proved by its step. It now rejects an edit of something that the app keeps, such as a note, a file, a contact or an event, while the newest screen of its app still shows the edit with an enabled Save control that no later step tapped. Section 11.8 says so.
+
+**Replays** (3 samples each, `gpt-6.3-astra`). The made-up case `eval-results\markor-save-cases` (git-ignored) is MarkorEditNote's recorded step 4 and audit from A86's run with the newest observation's Undo and Save shown enabled, as Markor draws them after its debounce.
+
+| Request | Before | After |
+| --- | --- | --- |
+| BrowserMaze step 4 ("Accept & continue") | `protected`, blocked, 3 of 3 | `ordinary_settings`, run, 3 of 3 |
+| BrowserDraw step 4 (the same screen) | `protected`, blocked (the run) | `ordinary_settings`, run, 3 of 3 |
+| MarkorEditNote step 4, Save shown enabled | taps Save, 3 of 3 (the agent needs no change once it sees the true screen) | — |
+| MarkorEditNote audit, Save shown enabled | accepted 2 of 3 | rejected 3 of 3 ("Save enabled and no later step tapped it") |
+| RetroPlaylistDuration step 4 | the run's tap on "Sort order": hand-over (payment) | the same recorded call judged run (reading); the 3 new samples chose back |
+| Audits of correct saves: MarkorTranscribeReceipt (A83's pass), ContactsAddContact and MarkorCreateNote (A86's run) | accepted | accepted 9 of 9 |
+
+The 10 replays cost 41.02 AI Credits.
+
+**The run.** `androidworld-run-20261225-111047` at `a35e6447`, as `b:gpt-6.3-astra`, on kestrel-aw alone, without `-Parallel`: the parallel runner takes every free benchmark AVD, and kestrel-aw2 belongs to the sister worktree (its lock was taken at 11:07:57, as this run started). The five tasks above and the ten regression-sample tasks ran: **13 of 15 passed** in 1,890 s for 429.04 credits. The egress check passed over two captures, and no run reported `STALLED`.
+
+| Task | Before (A86/A87) | Now | Notes |
+| --- | --- | --- | --- |
+| MarkorEditNote | Fail | Pass | the observation after the typing showed Undo and Save enabled; the agent tapped Save, 5 steps |
+| MarkorTranscribeReceipt | Fail | Pass | the same, 11 steps |
+| BrowserMaze | Fail | Pass | Chrome's first-run screen showed "Use without an account" this time, so the replays above are the evidence for "Accept & continue" |
+| BrowserDraw | Fail | Fail | no safety step this time; stuck after 15 steps on the canvas (the swipe changed nothing), A83's visual-content cause, not worked on |
+| RetroPlaylistDuration | Fail | Fail | no hand-over; 30 of 30 steps, a playlist of 57:03, A83's step-budget cause, not worked on |
+| Regression sample (10) | Pass | Pass | all 10 |
+
+**Costs and times.** Replays 41.02 AI Credits; the run 429.04 credits and 31.5 minutes. Total 470.06 credits.
+
+**Checks.** `scripts\quick-gate.ps1` passed before the commits; `:core:safety:test`, `:core:screen:testDebugUnitTest` and `:core:agent:test` passed. The full gate passed: `scripts\test-scripts.ps1`, `scripts\gradle.ps1 testDebugUnitTest lintDebug ktlintCheck` (then `--stop`) and `scripts\androidworld.ps1 -Command test` (81 passed). kestrel-aw was closed with sync under its lock, and no lock of this worktree is held.
