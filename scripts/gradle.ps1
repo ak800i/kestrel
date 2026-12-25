@@ -17,7 +17,7 @@
 # a Gradle run beside them, for at most 30 minutes with a progress line, and refuses with the numbers after that, as
 # every Gradle run of the scripts does (Invoke-RepositoryGradle, Wait-GradleMemory in scripts\lib\EmulatorCapacity.ps1).
 # A call without a task, such as --stop, does not wait for memory. A build and a --stop take the build jobs' lock
-# (gradle.lock), so that no job's --stop ends another job's build.
+# (gradle.lock), so that no job's --stop ends another job's build (Invoke-GradleJob in scripts\lib\Session.ps1).
 # Example: scripts\gradle.ps1 check kestrelAudit
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
@@ -30,17 +30,8 @@ $callerSerial = $env:ANDROID_SERIAL
 $code = 1
 try {
     $env:ANDROID_SERIAL = 'kestrel-no-device'
-    $gradleArguments = $args
-    $result = @{ Code = 1 }
-    $run = {
-        Invoke-RepositoryGradle $gradleArguments
-        $result.Code = $LASTEXITCODE
-    }
-    # A stop waits for the lock too: without it, one job's --stop ends the daemon of another job's build.
-    if ((Test-GradleArgumentsNameTask -Arguments $gradleArguments) -or $gradleArguments -ccontains '--stop') {
-        Invoke-JobLock gradle $run
-    } else { & $run }
-    $code = $result.Code
+    Invoke-GradleJob $args
+    $code = $LASTEXITCODE
 } finally {
     $env:ANDROID_SERIAL = $callerSerial
 }

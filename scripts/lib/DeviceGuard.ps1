@@ -327,14 +327,15 @@ function Get-ConnectedTestGroups([string[]]$Arguments) {
 # could not install there.
 $ConnectedRunnerFailure = 'AndroidTestRunner failed on |failed to install|\bINSTALL_(PARSE_)?FAILED_'
 
-# Runs one Gradle run of scripts\connected-test.ps1 with Invoke-RepositoryGradle and prints its output, also its error
+# Runs one Gradle run of scripts\connected-test.ps1 as a build job, under the build jobs' lock (Invoke-GradleJob in
+# scripts\lib\Session.ps1), and prints its output, also its error
 # stream, and returns the lines that match $ConnectedRunnerFailure. $LASTEXITCODE is Gradle's. The Android Gradle plugin
 # 9.5 prints a failure of its test runner only on its error stream and still ends with BUILD SUCCESSFUL and exit code 0:
 # on 24 December 2026, adb refused to install an older Kestrel over a newer one (INSTALL_FAILED_VERSION_DOWNGRADE), and
 # no test ran.
 function Invoke-ConnectedTestGradle([string[]]$Arguments) {
     $failures = [Collections.Generic.List[string]]::new()
-    & { $ErrorActionPreference = 'Continue'; Invoke-RepositoryGradle $Arguments 2>&1 } | ForEach-Object {
+    & { $ErrorActionPreference = 'Continue'; Invoke-GradleJob $Arguments 2>&1 } | ForEach-Object {
         $line = "$_"
         if ($line -match $ConnectedRunnerFailure) { $failures.Add($line.Trim()) }
         Write-Host $line
