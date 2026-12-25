@@ -504,6 +504,23 @@ class SafetyCheckTest {
         assertEquals("run", decide(tap(add), expenses, nothing, Mode.FULL_AUTO))
     }
 
+    // Plan 9B, A88: a music app's menu item "Sort order" was handed over as a payment. An "order" beside a word of sorting
+    // names how a list is ordered; an order to buy stays a payment, and so does any control of a checkout screen.
+    @Test
+    fun anOrderThatNamesHowAListIsSortedPaysNothingWhileAnOrderToBuyIsAPayment() {
+        val menu = TestScreen("com.example.music")
+        val sorting = listOf("Sort order", "Ascending order", "Reverse order", "Sorting order", "Sorted in alphabetical order").map { menu.add(300, it, className = "android.widget.LinearLayout") }
+        val shop = TestScreen("com.example.shop")
+        val buying = listOf("Order", "Order now", "Place order", "Confirm order", "Buy in sort order").map { shop.add(1800, it) }
+        val checkout = TestScreen("com.example.shop", title = "Checkout")
+        checkout.add(100, "Checkout", clickable = false)
+        val sortAtCheckout = checkout.add(1800, "Sort order")
+
+        for (mode in Mode.entries) sorting.forEach { assertEquals("$mode ${menu.snapshot().elements[menu.index(it)].label}", "run", decide(tap(it), menu, nothing, mode)) }
+        buying.forEach { assertEquals(shop.snapshot().elements[shop.index(it)].label, "handover:PAYMENT", decide(tap(it), shop, everything, Mode.FULL_AUTO)) }
+        assertEquals("handover:PAYMENT", decide(tap(sortAtCheckout), checkout, everything, Mode.FULL_AUTO))
+    }
+
     @Test
     fun linksAreCheckedBeforeTheyOpen() {
         val screen = TestScreen("org.mozilla.firefox")

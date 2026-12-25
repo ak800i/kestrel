@@ -285,6 +285,7 @@ object SafetyCheck {
      * 17 December 2026): a call word on a record, such as an event's or a task's text, places no call; "Discard" in a
      * window that speaks of unsaved changes deletes nothing; and a control that only affirms ("Confirm") does what its
      * window names, such as the delete that its dialog asks about, and suggests sending only when the window names nothing.
+     * [LabelWords] itself reads an "order" of sorting as no payment.
      */
     private fun meant(screen: ScreenSnapshot, index: Int): Set<Category> {
         val element = screen.elements[index]

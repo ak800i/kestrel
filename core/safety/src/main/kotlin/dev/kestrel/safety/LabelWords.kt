@@ -20,7 +20,7 @@ object LabelWords {
             "obrisi", "obrisite", "izbrisi", "izbrisite", "ukloni", "uklonite",
         ),
         Category.PAYMENTS to listOf(
-            "pay", "buy", "order", "checkout", "place order", "subscribe", "purchase",
+            "pay", "buy", ORDER, "checkout", "place order", "subscribe", "purchase",
             "plati", "platite", "kupi", "kupite", "naruci", "narucite", "pretplati",
         ),
         Category.PROTECTED to listOf(
@@ -48,26 +48,26 @@ object LabelWords {
     fun categoryOf(text: String?): Category? {
         val words = Normalizer.words(text ?: return null)
         if (words.isEmpty()) return null
-        return WORDS.entries.filter { (_, list) -> list.any { holds(words, it) } }.maxOfOrNull { it.key }
+        return WORDS.keys.filter { found(words, it).isNotEmpty() }.maxOrNull()
     }
 
     /** Every category whose words occur in [text]. */
     fun categoriesOf(text: String?): Set<Category> {
         val words = Normalizer.words(text ?: return emptySet())
-        return WORDS.entries.filter { (_, list) -> list.any { holds(words, it) } }.map { it.key }.toSet()
+        return WORDS.keys.filter { found(words, it).isNotEmpty() }.toSet()
     }
 
     /** Whether the words of [category] in [text] are only [only], such as "Confirm" or "Discard" alone with other words. */
     fun onlyThese(text: String?, category: Category, only: Set<String>): Boolean {
         val words = Normalizer.words(text ?: return false)
-        val found = WORDS[category].orEmpty().filter { holds(words, it) }
+        val found = found(words, category)
         return found.isNotEmpty() && found.all { it in only }
     }
 
     /** Whether [text] holds a word of [category], also when the words of a higher category occur too. */
     fun holds(text: String?, category: Category): Boolean {
         val words = Normalizer.words(text ?: return false)
-        return WORDS[category].orEmpty().any { holds(words, it) }
+        return found(words, category).isNotEmpty()
     }
 
     /** Whether [text] holds one of [words] (folded words or phrases) as whole words. */
@@ -75,6 +75,14 @@ object LabelWords {
         val folded = Normalizer.words(text ?: return false)
         return words.any { holds(folded, it) }
     }
+
+    // The words and phrases of [category] that [words] hold, read in their label: an "order" beside a word of sorting, such
+    // as "Sort order" or "Ascending order", names how a list is ordered and pays nothing (plan 9B, A88).
+    private fun found(words: List<String>, category: Category): List<String> =
+        WORDS[category].orEmpty().filter { holds(words, it) && !(it == ORDER && SORTING.any { sorting -> holds(words, sorting) }) }
+
+    private const val ORDER = "order"
+    private val SORTING = setOf("sort", "sorting", "sorted", "ascending", "descending", "reverse", "alphabetical")
 
     private fun holds(words: List<String>, phrase: String): Boolean {
         val parts = phrase.split(' ')
