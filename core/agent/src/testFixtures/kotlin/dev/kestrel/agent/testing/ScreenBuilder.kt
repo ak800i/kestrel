@@ -69,6 +69,17 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
     fun innerList(top: Int, bottom: Int, parent: Int, viewId: String? = null): Int =
         add(null, top, viewId, parent, "androidx.recyclerview.widget.RecyclerView", scrollable = true, bottom = bottom)
 
+    /**
+     * A sideways pager, as ViewPager2's RecyclerView is, which offers to turn to the next page when [next] and back to the one
+     * before when [previous].
+     */
+    fun pager(label: String?, top: Int, bottom: Int, next: Boolean, previous: Boolean = false): Int =
+        add(
+            label, top, null, null, "androidx.recyclerview.widget.RecyclerView", scrollable = true, bottom = bottom,
+            scrollAxis = ScrollAxis.HORIZONTAL,
+            actions = setOfNotNull(ElementAction.SCROLL_FORWARD.takeIf { next }, ElementAction.SCROLL_BACKWARD.takeIf { previous }),
+        )
+
     /** A vertical scrolling container around a list, which offers to scroll down only when [down] and always to scroll up. */
     fun container(label: String?, top: Int, bottom: Int, viewId: String? = null, down: Boolean = false): Int =
         add(

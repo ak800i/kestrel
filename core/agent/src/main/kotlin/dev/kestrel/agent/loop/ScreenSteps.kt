@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.observe.ScreenText
+import dev.kestrel.agent.observe.ScrollDirections
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.CaptureTarget
@@ -295,7 +296,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         val action = ActionMapper.screenAction(call, run.observation.table, revealed, press)
             ?: return Done(call.tool, Outcome.Failed(NOTHING_TO_ACT_ON), entry, after = before)
         val requested = if (action is ScreenAction.Scroll) action.copy(measure = run.scrollMeasure) else action
-        val outcome = run.ports.screen.act(guarded(requested, proposal, still))
+        var outcome = run.ports.screen.act(guarded(requested, proposal, still))
         if (!confirmed && category in WATCHED) run.unconfirmed++
         if (outcome.done) pressed()
         val key = entry?.key ?: (action as? ScreenAction.Scroll)?.key ?: (action as? ScreenAction.Swipe)?.key
@@ -303,6 +304,15 @@ internal class ScreenSteps(private val run: TaskRun) {
         // A measured drag is judged on the screen that it measured, so that its result and its evidence are one screen.
         var after = outcome.measured?.after ?: run.fresh()
         var changed = Changes.outcome(before, after, key, run.settings::closed)
+        // A list that ignores touches, such as a pager that turns only by its Next button, takes no fling; when it offers a scroll
+        // that way, a far scroll that moved nothing turns it one page by its own scroll, as a scroll without far does (A88b).
+        val paged = requested is ScreenAction.Scroll && requested.fling && outcome.done && changed == Outcome.NothingChanged &&
+            key?.let(before::element)?.let { requested.direction in ScrollDirections.offered(it) } == true
+        if (paged) {
+            outcome = run.ports.screen.act(guarded((requested as ScreenAction.Scroll).copy(fling = false), proposal, still))
+            after = run.fresh()
+            changed = Changes.outcome(before, after, key, run.settings::closed)
+        }
         var safety = SafetyCheck.afterAction(acted, before, after, run.safety)
         // A share target can show the chat that a press sent to only after the press has settled, such as a chat that opens
         // in a new activity on a slow phone, and the screens in between show neither (D14, D24). So a press of share flow
@@ -335,7 +345,11 @@ internal class ScreenSteps(private val run: TaskRun) {
         }
         // A readout changes on its own screen; a tap that opened another one changed none. The observation of [after] decides it.
         val readout = if (call is AgentCall.Tap && outcome.done && result !is Outcome.AnotherScreen) DigitReadout.Tap(before, key) else null
-        val extra = UNCERTAIN.takeIf { result == Outcome.Uncertain }?.let(Redacted::kestrel)
+        val extra = when {
+            result == Outcome.Uncertain -> UNCERTAIN
+            paged -> PAGED
+            else -> null
+        }?.let(Redacted::kestrel)
         return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra, measured = outcome.measured, readout = readout)
     }
 
@@ -556,6 +570,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         const val CHANGED_AFTER = "the screen changed after the confirmation; nothing was sent"
         const val PRESS_YOURSELF = "I can't check which row this press lands on. Please check it and press it yourself, then say 'Kestrel, continue'."
         const val UNCERTAIN = "The tap may not have worked; check the screen before trying again."
+        const val PAGED = "The list did not move with the fling, so Kestrel turned it one page by its own scroll."
         const val PAUSED = "The task was paused before this action, so nothing was done."
         const val EMPTY_PAGE = "the page shows no content to Kestrel"
         const val ACTION_FAILED = "the action failed"

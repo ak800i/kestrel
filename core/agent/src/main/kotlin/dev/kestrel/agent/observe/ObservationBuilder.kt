@@ -15,7 +15,6 @@ import dev.kestrel.screen.model.ScreenSignature
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTitle
 import dev.kestrel.screen.model.ScreenTree
-import dev.kestrel.screen.model.ScrollAxis
 import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
@@ -575,20 +574,9 @@ class ObservationBuilder(
         if (element.scrollable) add(scroll(element))
     }
 
-    /** The directions in which [element] scrolls, from its actions and its axis; "scroll" alone when they are unknown. */
+    /** The directions in which [element] scrolls ([ScrollDirections]); "scroll" alone when they are unknown. */
     private fun scroll(element: ScreenElement): String {
-        val actions = element.actions
-        val directions = linkedSetOf<String>()
-        val axis = element.scrollAxis
-        for (direction in listOf("up", "down", "left", "right")) {
-            val explicit = when (direction) {
-                "up" -> ElementAction.SCROLL_UP in actions || (axis == ScrollAxis.VERTICAL && ElementAction.SCROLL_BACKWARD in actions)
-                "down" -> ElementAction.SCROLL_DOWN in actions || (axis == ScrollAxis.VERTICAL && ElementAction.SCROLL_FORWARD in actions)
-                "left" -> ElementAction.SCROLL_LEFT in actions || (axis == ScrollAxis.HORIZONTAL && ElementAction.SCROLL_BACKWARD in actions)
-                else -> ElementAction.SCROLL_RIGHT in actions || (axis == ScrollAxis.HORIZONTAL && ElementAction.SCROLL_FORWARD in actions)
-            }
-            if (explicit) directions += direction
-        }
+        val directions = ScrollDirections.offered(element).map { it.name.lowercase() }
         if (directions.isEmpty()) return "scroll"
         val more = directions.map { MORE.getValue(it) }
         val repeat = if ("down" in directions) " repeat: read pages" else ""
