@@ -20,8 +20,9 @@ import kotlinx.coroutines.flow.asSharedFlow
  * the main thread.
  *
  * Android injects the touches of Kestrel's gestures from its virtual input device, while a finger's touches come
- * from the touchscreen, so the watcher leaves out touches from the virtual device while one of Kestrel's gestures
- * runs (spike S3). The device is the clue that works on every version: Android 13 to 15, and Android 16 before QPR2
+ * from the touchscreen, so the watcher leaves out touches from the virtual device that started while one of Kestrel's
+ * gestures ran (spike S3), judged by the time of the touch's own event, however late it arrives. The device is the clue
+ * that works on every version: Android 13 to 15, and Android 16 before QPR2
  * depending on feature flags, mark a finger's touches as accessibility events while a gesture service is on, and from
  * Android 16 QPR2, Android no longer cancels Kestrel's gesture when a finger touches the screen (design spec, section
  * 14.1 and B35). On Android 17 a click of Kestrel's through a node action arrives as a touch from the touchscreen, so
@@ -41,7 +42,7 @@ internal class TouchWatcher(private val host: OverlayHost, private val gestures:
     private val view = View(host.context).apply {
         setOnTouchListener { _, event ->
             val starts = event.actionMasked == MotionEvent.ACTION_OUTSIDE || event.actionMasked == MotionEvent.ACTION_DOWN
-            if (starts) report(own.classify(event.deviceId, event.source, event.getToolType(0), event.flags, gestures.isRunning()))
+            if (starts) report(own.classify(event.deviceId, event.source, event.getToolType(0), event.flags, gestures.ranAt(event.eventTime), event.eventTime))
             false
         }
     }

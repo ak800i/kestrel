@@ -44,7 +44,9 @@ data class TouchSource(val rule: TouchRule, val branch: TouchBranch = TouchBranc
  * One touch that the watcher saw, as the rule classified it: whether it is the [owner]'s, its input [deviceId] (or
  * [OwnActions.SIGNAL_DEVICE] for a signal without a touch), [source], [toolType] and [flags], the time since Kestrel's last
  * node action returned ([sinceNodeActionMillis], null when none ran while the watcher ran), and whether a credit took it.
- * It holds no screen content.
+ * With it come times only, which the debug hooks read: how long after the touch started the watcher got it
+ * ([lagMillis], null for a signal), and for a credited touch how long after its click returned it started
+ * ([afterReturnMillis], null when the click had not returned yet). It holds no screen content.
  */
 data class Touch(
     val owner: Boolean,
@@ -54,16 +56,21 @@ data class Touch(
     val flags: Int,
     val sinceNodeActionMillis: Long?,
     val credited: Boolean,
+    val lagMillis: Long? = null,
+    val afterReturnMillis: Long? = null,
 )
 
 /**
  * Kestrel's own actions while the touch watcher runs (design D19 of sub-project 5): `ScreenActions` reports each node
  * action, gesture and settle wait here, and the watcher asks [classify] about each touch. With [TouchRule.CREDITS], each
  * click or long click ([ECHOING]) while the watcher runs creates one credit, which lives from the call until
- * [CREDIT_MILLIS] after it returned; the first touch inside that time uses it and is Kestrel's. A refused click keeps its
- * credit like an accepted one, because Android 17 echoes the click before the app answers, and the credit covers that
- * echo. Starting the watcher and [clear] forget every credit, so that an action made before can never hide the owner's
- * touch. [busy] tells `OwnerSignal` that Kestrel is acting or settling. Any thread may call it.
+ * [CREDIT_MILLIS] after Kestrel's action has ended: the call and the gestures and settle wait that follow it, as long as
+ * the app takes. The first touch that started inside that time uses it and is Kestrel's: a touch is judged by the time of
+ * its own event, never by when the watcher got it, so that a busy phone that delivers an echo late cannot make it the
+ * owner's. A refused click keeps its credit like an accepted one, because Android 17 echoes the click before the app
+ * answers, and the credit covers that echo. Starting the watcher and [clear] forget every credit, so that an action made
+ * before can never hide the owner's touch. [busy] tells `OwnerSignal` that Kestrel is acting or settling. Any thread may
+ * call it.
  */
 class OwnActions internal constructor(private val clock: () -> Long, private val sdk: Int) {
     enum class Kind { CLICK, LONG_CLICK, SCROLL, SET_TEXT, FOCUS, OTHER }
@@ -75,7 +82,9 @@ class OwnActions internal constructor(private val clock: () -> Long, private val
     @Volatile
     internal var report: (Touch) -> Unit = {}
 
-    private class Credit {
+    // A click's credit: from its call ([from]) until [until], which stays open while Kestrel's action runs.
+    private class Credit(val from: Long) {
+        var returnedAt: Long? = null
         var until = Long.MAX_VALUE
         var used = false
     }
@@ -105,7 +114,7 @@ class OwnActions internal constructor(private val clock: () -> Long, private val
     internal fun node(kind: Kind, perform: () -> Boolean): Boolean {
         val credit = synchronized(lock) {
             acting++
-            if (watching && kind in ECHOING && credits()) Credit().also { credits += it } else null
+            if (watching && kind in ECHOING && credits()) Credit(clock()).also { credits += it } else null
         }
         var returned = false
         try {
@@ -113,41 +122,57 @@ class OwnActions internal constructor(private val clock: () -> Long, private val
         } finally {
             synchronized(lock) {
                 val now = clock()
-                acting--
-                quietFrom = maxOf(quietFrom, now + OWN_WINDOW_TAIL_MILLIS)
-                if (watching) lastNodeAction = now
                 if (credit != null) {
-                    if (!returned && !credit.used) credits.remove(credit) else credit.until = now + CREDIT_MILLIS
+                    if (!returned && !credit.used) credits.remove(credit) else credit.returnedAt = now
                 }
+                if (watching) lastNodeAction = now
+                stopped(now)
             }
         }
     }
 
-    /** A gesture or a settle wait of Kestrel's begins; each [begin] needs its [end]. */
-    internal fun begin() = synchronized(lock) { acting++ }
+    /**
+     * A gesture or a settle wait of Kestrel's begins; each [begin] needs its [end]. It belongs to the action of the clicks
+     * whose credits are still open, so they stay open until it ends.
+     */
+    internal fun begin() = synchronized(lock) {
+        val now = clock()
+        acting++
+        for (credit in credits) if (!credit.used && credit.returnedAt != null && credit.until >= now) credit.until = Long.MAX_VALUE
+    }
 
-    internal fun end() = synchronized(lock) {
+    internal fun end() = synchronized(lock) { stopped(clock()) }
+
+    // One of Kestrel's actions ended at [now]; once none runs, the open credits end [CREDIT_MILLIS] later.
+    private fun stopped(now: Long) {
         acting--
-        quietFrom = maxOf(quietFrom, clock() + OWN_WINDOW_TAIL_MILLIS)
+        quietFrom = maxOf(quietFrom, now + OWN_WINDOW_TAIL_MILLIS)
+        if (acting > 0) return
+        for (credit in credits) if (credit.returnedAt != null && credit.until == Long.MAX_VALUE) credit.until = now + CREDIT_MILLIS
     }
 
     /** Whether Kestrel acts now, or acted less than [OWN_WINDOW_TAIL_MILLIS] ago. */
     internal fun busy(): Boolean = synchronized(lock) { acting > 0 || clock() < quietFrom }
 
-    /** Classifies a touch that starts outside the watcher's window. */
-    internal fun classify(deviceId: Int, inputSource: Int, toolType: Int, flags: Int, gestureRunning: Boolean): Touch = synchronized(lock) {
+    /**
+     * Classifies a touch that starts outside the watcher's window at [eventTime], the time of its own event on [clock]'s
+     * scale; [gestureRunning] tells whether one of Kestrel's gestures ran at that time.
+     */
+    internal fun classify(deviceId: Int, inputSource: Int, toolType: Int, flags: Int, gestureRunning: Boolean, eventTime: Long): Touch = synchronized(lock) {
         val now = clock()
+        val at = minOf(eventTime, now)
         val since = lastNodeAction?.let { now - it }
-        fun touch(owner: Boolean, credited: Boolean = false) = Touch(owner, deviceId, inputSource, toolType, flags, since, credited)
+        fun touch(owner: Boolean, credit: Credit? = null) =
+            Touch(owner, deviceId, inputSource, toolType, flags, since, credit != null, now - at, credit?.returnedAt?.let { at - it })
         if (gestureRunning && deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD) return touch(owner = false)
         if (source.rule == TouchRule.FIELD && sdk >= FIELD_SDK && flags and ACCESSIBILITY_FLAG != 0) return touch(owner = false)
         if (credits()) {
-            credits.removeAll { !it.used && it.until < now }
-            val credit = credits.firstOrNull { !it.used }
+            credits.removeAll { !it.used && it.until < now - LATE_DELIVERY_MILLIS }
+            val credit = credits.firstOrNull { !it.used && at >= it.from && at <= it.until }
             if (credit != null) {
                 credit.used = true
                 credits.remove(credit)
-                return touch(owner = false, credited = true)
+                return touch(owner = false, credit = credit)
             }
         }
         touch(owner = true)
@@ -167,8 +192,11 @@ class OwnActions internal constructor(private val clock: () -> Long, private val
     override fun toString(): String = "OwnActions(source=$source, credits=${synchronized(lock) { credits.size }})"
 
     companion object {
-        /** How long after Kestrel's click returned its echo may use its credit: twice the probe's bound of an echo's delay. */
+        /** How long after Kestrel's action ended its click's echo may use its credit: twice the probe's bound of an echo's delay. */
         const val CREDIT_MILLIS = 400L
+
+        /** How long after its credit ended a touch that started inside it may still reach the watcher and use it. */
+        const val LATE_DELIVERY_MILLIS = 10_000L
 
         /** How long after an action of Kestrel's the screen's events are still its own, for `OwnerSignal`. */
         const val OWN_WINDOW_TAIL_MILLIS = 300L

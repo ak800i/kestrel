@@ -79,7 +79,7 @@ class OwnerSignalTest {
         val own = branchB { now }
         // During the intent's settle wait, the watcher's touch is the owner's: an intent creates no credit.
         own.begin()
-        assertTrue(own.classify(deviceId = 3, inputSource = 4098, toolType = 1, flags = 0, gestureRunning = false).owner)
+        assertTrue(own.classify(deviceId = 3, inputSource = 4098, toolType = 1, flags = 0, gestureRunning = false, eventTime = now).owner)
         now += 200
         own.end()
 
