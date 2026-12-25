@@ -1702,3 +1702,54 @@ The 68 tasks cost 2,584.03 AI Credits and took 1 h 48 min 40 s from the command'
 | List iteration | 1 | 0 | 1 | — |
 | Web content | 1 | 0 | 1 | — |
 | **Total** | **11** | **4** | **15** | |
+
+### A85. Find the root causes of Astra's incorrect completions and its stuck queue, and fix five of them, 25 December 2026
+
+**The failures.** The 7 incorrect completions are A84's: AudioRecorderRecordAudioWithFileName, ExpenseAddMultipleFromMarkor, MarkorMergeNotes and TasksDueNextWeek from A83, and ExpenseDeleteDuplicates2, SimpleCalendarFirstEventAfterStartTime and SystemBrightnessMax from A84. Each was read from its transcript, its recorded requests and AndroidWorld's check of the task. The audit accepted all seven.
+
+| Task | What the task required | What Kestrel finished with, and why | Root cause at Kestrel's level |
+| --- | --- | --- | --- |
+| SystemBrightnessMax | `screen_brightness` 255 | set_slider pressed the track near its end, read it back as 100 % and took it as set; the finish cited 100 %, the host's check allowed 2 points, and the audit saw "100%" | A value read wrongly: a slider short of its end showed as at it, and an end counted within 2 points |
+| TasksDueNextWeek | 6 tasks | 2: the read named the coordinator layout around the task list, which offered only to scroll back up, so the read said "the list's end was reached" after 2 pages; the audit trusted that line | A list's end claimed wrongly: the container's scroll range is not the list's. Luna's passing runs named the RecyclerView itself |
+| MarkorMergeNotes | a file named `mIObBbo4` holding the three notes with a blank line between them | `mIObBbo4.md`, because the name dialog's extension field held ".md", and one line break between the notes; the audit accepted the name as the owner's | Two causes: the saved name differed from the owner's, which neither the prompt nor the audit asked about; and the snapshot dropped the line break that ends each note (`Labels.text` trims the line breaks at a text's ends), so the agent could not see it |
+| AudioRecorderRecordAudioWithFileName | a file `presentation_fGwr.m4a.m4a` (AndroidWorld appends ".m4a" to the name that the task gives) | the name `presentation_fGwr`, because the app adds ".m4a"; the audit took the base name and the format as the name | Not a Kestrel fault: the saved file is the name that the owner gave. Matching AndroidWorld would mean typing a name that the owner did not want. Not fixed |
+| ExpenseAddMultipleFromMarkor | the two reimbursable expenses, each with its note without the marker "Reimbursable." | both expenses with their whole notes, marker included | Not a Kestrel fault: the agent copied the note as the file shows it. Not fixed |
+| SimpleCalendarFirstEventAfterStartTime | Grocery Shopping, which starts at 17:20, the time named | Appointment for Budget Planning, the first event that starts strictly after 17:20 | An ambiguity of "after" that AndroidWorld reads as "at or after". A rule for it would fit the benchmark. Not fixed |
+| ExpenseDeleteDuplicates2 | delete one of two identical Jeans expenses of 1 October | "no duplicates": the read of the expense log ended at its 40th row, before the two Jeans rows | Unverified: the read's list showed its end without them. In this round's run the same read showed them, and the task scored a pass |
+
+**The fixes.** Each test was seen failing first, as named.
+
+1. **Slider ends** (`df62577e`). `SliderPercent` in `:core:screen-model` is now the one rule of a slider's percent, which set_slider (`SliderMath`), the snapshot and the completion check read: only an end itself shows as 0 or 100 %, and an end asked for counts only at that end; between the ends, 2 points still count. Before the change, `SliderPercentTest.onlyAnEndShowsAsAnEndAndCountsAsOne` failed with `expected:<99> but was:<100>`, `SliderMathTest.aSliderAskedForAnEndIsSetOnlyAtThatEnd` with `expected:<Failed(reason=The slider stopped at 99 %.)> but was:<Done(...)>`, and `CompletionCheckTest.aSliderCitedAtAnEndMustShowThatEnd` with `expected:<Missing(..., rule=FINISH_PERCENT)> but was:<Passed>`. The duplicate tolerance in `CompletionCheck` is gone.
+2. **The list inside a container** (`1a159d65`). `ListRows.rowsList`: a loop on a scrolling container that is no list view itself, around exactly one list that scrolls up and down by itself, works on that inner list. `RepeatTest.aReadOfAContainerReadsTheListInsideIt` failed before the change: "repeat read 1 pages; it stopped: list-end; the list's end was reached; 0 actions".
+3. **The owner's whole name** (`acd3b9b0`). The system prompt says that the name that the app shows for what is saved must be the owner's, with no part added or missing, such as an extension; the audit rejects a name that differs so. Replays at the recorded requests: MarkorMergeNotes step 10 (the OK with ".md" in the extension field) cleared the extension in 3 of 3 samples, where the run had tapped OK; the audits of MarkorMergeNotes (step 14) and AudioRecorderRecordAudioWithFileName (step 9) rejected the saved name in 3 of 3 samples each, where the runs had accepted it. AudioRecorderRecordAudioWithFileName step 7 still typed the base name in 3 of 3, which the new audit then rejects. The prompt grew by 237 characters; `SystemPromptTest`'s bound is now 10,700, and the four golden files have the new line.
+4. **A field's value keeps the line breaks at its ends** (`22c86fc9`). `Labels.value` keeps them for an editable element's text; a text that only shows still drops them. `SnapshotBuilderTest.aFieldsValueKeepsTheLineBreaksAtItsEnds` failed before the change with `expected:<[\nFirst note\n]> but was:<[First note]>`.
+
+**The two step budgets and the two navigation failures.** RetroPlayingQueue (Navigation) had a root cause at Kestrel's level: each song went to the queue through the same menu, and back to the list that the run had seen, so no step counted as progress, although each one did a checklist item. The run switched models and ended as stuck after 12 of its 32 steps. `a742a6ff` counts a step that does a checklist item for the first time (the item's step is the step itself) as progress, each item once; a standalone update never does. `ProgressTest.anItemDoneForTheFirstTimeIsProgressOnAScreenThatTheRunHasSeen` failed before the change, and `AgentGoalTest.stepsThatEachDoAnItemAreProgressOnScreensThatTheRunHasSeen` failed with `expected:<FAILED_BY_MODEL> but was:<STUCK>` when `scripts\Break-OnPurpose.ps1` took the new term out of `Progress`. No quick root cause was found for the others: SportsTrackerActivitiesCountForWeek spent 3 of its 10 steps on the app's introduction, RetroPlaylistDuration built its playlist one song at a time, and OsmAndTrack did not find the way to save a track. All three are planning; none was changed.
+
+**The runs.** Both ran with `-Parallel` as `b:gpt-6.3-astra`. Every egress check passed, and no run reported `STALLED`.
+
+- `androidworld-run-20261225-025001` at `acd3b9b0`, the 15 failures and the 10 regression-sample tasks: kestrel-aw3 was left out at 58 % CPU use (kestrel-api37 of another plan was running), and kestrel-aw2's cold boot after 10 tasks was refused at 68 %, so TasksDueNextWeek and TasksDueOnDate did not run. 14 of 23 passed in 2,042 s for 1,745.49 credits.
+- `androidworld-run-20261225-032500` at `22c86fc9`, after fix 4: MarkorMergeNotes, the two tasks that had not run, and three regression tasks that type into fields (MarkorCreateNote, ContactsAddContact, SimpleSmsReply). 6 of 6 passed in 622 s for 137.77 credits.
+
+| Task | Before (A83/A84) | Now | Notes |
+| --- | --- | --- | --- |
+| SystemBrightnessMax | Fail | Pass | the same steps; the fix is on the device's side |
+| TasksDueNextWeek | Fail | Pass (run 2) | the read named the container again and read 4 pages; answer 6 |
+| MarkorMergeNotes | Fail | Fail, then Pass (run 2) | run 1 saved `mIObBbo4` but with one line break; run 2 typed the blank lines |
+| RetroPlayingQueue | Fail | Pass | 16 steps, no switch |
+| ExpenseDeleteDuplicates2 | Fail | Pass | scored by the app's state; Kestrel ended it as failed after the audit's rejection about the log's date filter |
+| SportsTrackerActivitiesCountForWeek | Fail | Pass | 9 of 10 steps |
+| OsmAndTrack | Fail | Pass | 58 steps, 481.95 credits |
+| AudioRecorderRecordAudioWithFileName | Fail | Fail | the audit rejected the base name; the agent showed the file's details, `presentation_fGwr.m4a` |
+| ExpenseAddMultipleFromMarkor | Fail | Fail | the notes again kept "Reimbursable." |
+| SimpleCalendarFirstEventAfterStartTime | Fail | Fail | "after" again strict |
+| RetroPlaylistDuration | Fail | Fail | 30 of 30 steps |
+| RecipeDeleteDuplicateRecipes3 | Fail | Fail | failed by the model at 31 steps |
+| BrowserDraw, BrowserMultiply, RecipeAddMultipleRecipesFromImage | Fail | Fail | visual and web content, not worked on |
+| Regression sample (10) | Pass | Pass | 9 in run 1, TasksDueOnDate in run 2; MarkorCreateNote, ContactsAddContact and SimpleSmsReply passed again in run 2 |
+
+**The scoreboard** (`androidworld-scoreboard-20261225-033342`, `-Model gpt-6.3-astra` at `22c86fc9`) has 6 tasks measured at HEAD, because fix 4 changes the snapshot that every task reads, and 110 stale. With the stale tasks at their last rate the projection is 93.1 % (108 of 116); from the tasks at HEAD alone it is 5.2 %. The owner's rule needs 88 % at HEAD with no unknown task, and 110 are unknown, so no full run started. The 110 stale tasks take about 166 minutes to measure again (`-Command targeted -Stale`).
+
+**Costs and times.** Replays 21.10 AI Credits (about 5 minutes); run 1 1,745.49 credits and 34 minutes; run 2 137.77 credits and 10 minutes. Total 1,904.36 credits.
+
+**Checks.** The full gate passed: `scripts\test-scripts.ps1`, `scripts\gradle.ps1 testDebugUnitTest lintDebug ktlintCheck` and `scripts\androidworld.ps1 -Command test` (81 passed). The three benchmark emulators were closed with sync, and no lock of this plan is held.
