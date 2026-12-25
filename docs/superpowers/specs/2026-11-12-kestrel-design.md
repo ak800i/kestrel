@@ -780,7 +780,7 @@ Typed input counts as the owner's only when he typed it with a keyboard on Kestr
 
 The safety check puts every proposed action into one of the categories that form the rows of the table in section 12.3. The rows are ordered from least to most restrictive, and this order holds in every mode. Three sources suggest a category, and when they disagree, the category that is lower in the table wins:
 
-1. **The category that the model declares** for the action (section 11.4).
+1. **The category that the model declares** for the action (section 11.4). The system prompt describes the protected category as the table's row does, and adds that accepting an app's own terms is none of it (plan 9B, A88: the model declared Chrome's first-run "Accept & continue" protected, so Kestrel blocked it and the task failed).
 2. **Words in the label of the element that will be pressed and of its clickable parents** (for an element without a label, the name that Kestrel derived from its view ID; for a tap on a line that OCR read, that line and the elements under the point), in English and Serbian, in both Serbian scripts (the matcher's normaliser writes Cyrillic in Latin letters), as whole words:
    - send, resend, post, share, confirm, submit, reply, forward and voice message (pošalji, pošaljite, objavi, podeli, podijeli, podelite, potvrdi, potvrdite, odgovori, odgovorite, prosledi, prosledite) suggest sending; "record" and "snimi" do not, because recording sends nothing (the owner's decision of 17 December 2026);
    - call, dial and video call (pozovi, pozovite, nazovi) suggest a call, and so do "emergency" and "SOS" in a line that OCR read under a tap at a point, as R1 (section 8.7) makes an element with that name a call;
