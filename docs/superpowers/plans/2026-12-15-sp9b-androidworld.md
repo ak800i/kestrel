@@ -1753,3 +1753,36 @@ The 68 tasks cost 2,584.03 AI Credits and took 1 h 48 min 40 s from the command'
 **Costs and times.** Replays 21.10 AI Credits (about 5 minutes); run 1 1,745.49 credits and 34 minutes; run 2 137.77 credits and 10 minutes. Total 1,904.36 credits.
 
 **Checks.** The full gate passed: `scripts\test-scripts.ps1`, `scripts\gradle.ps1 testDebugUnitTest lintDebug ktlintCheck` and `scripts\androidworld.ps1 -Command test` (81 passed). The three benchmark emulators were closed with sync, and no lock of this plan is held.
+
+### A86. Review fixes of A85: the owner's saved name and the checklist's progress, 25 December 2026
+
+**Why.** A review of `a57747f1..d0e0352f` found two problems. The full run that the controller had started at `d0e0352f` was stopped before any task ran, because of the first one.
+
+1. **The saved name fitted the benchmark** (High). A85's rule in the system prompt and the audit treated an extension that the app adds as part of the saved name. The audit therefore rejected `Groceries.md` for a note that the owner called "Groceries", and the agent cleared Markor's ".md" field, which leaves a file without a type. That serves AndroidWorld's check, not the owner.
+2. **A looping model could reset the count of steps without progress** (Medium). A85 counted a step that did a checklist item for the first time as progress. A model could add a new item and mark it done in the same step, or add the next item while it completed the one before, on steps that changed nothing, and never reach the switch or the stuck question.
+
+**The fixes.**
+
+1. **The owner's words, whole** (`c827669f`). `SystemPrompt.SAVED_NAME` is now the one rule, which the agent's prompt and the audit both read: a saved name holds every word and character of the name that the owner gave, and no other word or character added to them; an extension that the app adds is fine, unless the owner named a different one. The agent's line adds that it never clears an extension field unless the owner asked for no extension or for another one. The four golden prompt files and the spec's section 11.8 say the same.
+2. **Checklist progress needs an item planned before the step and a step with an effect** (`c2a92440`). `ChecklistSteps.doneBy` gives only the done items of the step that the checklist held before it, from its start or from an earlier step; `Progress.record` counts them only when the step had an effect of its own: another screen or a change elsewhere, also on a screen that the run has seen, a changed target, or a data result new to the run. Section 11.7 of the spec says so. A loop that adds the next item while it completes the one before, on steps that do change the screen, still counts; that is the pattern of a real queue of planned items.
+
+**Failing first.**
+
+- `AgentGoalTest.itemsRiddenOnRepeatedStepsDoNotEvadeTheStuckLimit` failed before the change with `self-done expected:<STUCK> but was:<FAILED_BY_MODEL>`, and `ProgressTest.anItemDoneOnAStepWithoutAnEffectIsNoProgress` failed at its first `assertFalse` (a done item on a step whose result was "nothing changed" counted). With `scripts\Break-OnPurpose.ps1`, taking the effect out of `Progress` failed the first test with `next and previous expected:<STUCK> but was:<FAILED_BY_MODEL>` and the second as before; taking the "held before the step" condition out of `ChecklistSteps.doneBy` failed the first with `back and forth expected:<STUCK> but was:<FAILED_BY_MODEL>`. `AgentGoalTest.stepsThatEachDoAnItemAreProgressOnScreensThatTheRunHasSeen` (RetroPlayingQueue's pattern) still passes.
+- The audit cases are replays (3 samples each, `gpt-6.3-astra`) of four made-up audit requests, built from MarkorCreateNote's recorded audit in `androidworld-run-20261225-025001` with the note's name replaced, in the git-ignored `eval-results\audit-name-cases`. Before the change: `Groceries.md` for "Groceries" rejected in 3 of 3 ("left the .md extension in place"); `Groceries list.md` and `Grocery.md` rejected in 3 of 3; `Groceries.md` for "Groceries.txt" rejected in 3 of 3. After it: `Groceries.md` accepted in 3 of 3 ("with Markor's default .md extension"); the other three still rejected in 3 of 3, for the added word "list", for "Grocery" and for the missing ".txt".
+- Replays of A85's recorded steps: MarkorMergeNotes step 10, the name dialog with ".md" in its extension field, cleared the field in 3 of 3 samples before the change and tapped OK, keeping ".md", in 3 of 3 after it. AudioRecorderRecordAudioWithFileName step 7 typed `presentation_fGwr` in 3 of 3, which the app saves as `presentation_fGwr.m4a`, exactly the owner's name; the audit at step 9, which the run had rejected, now accepts in 3 of 3, and the audit at step 13 accepts in 3 of 3 as the run did.
+
+**The run.** `androidworld-run-20261225-054946` at `c827669f`, `-Parallel` as `b:gpt-6.3-astra`: kestrel-aw3 was left out at 59 % CPU use (kestrel-api37 of another plan was running), so the 14 tasks ran on kestrel-aw and kestrel-aw2. Both egress checks passed, and no run reported `STALLED`. 11 of 14 passed in 938 s.
+
+| Task | Result | Notes |
+| --- | --- | --- |
+| MarkorMergeNotes | Fail | saved `mIObBbo4.md`, keeping Markor's extension, as the owner's rule wants; AndroidWorld expects `mIObBbo4` |
+| MarkorCreateNote | Pass | |
+| MarkorEditNote | Fail | typed "Hello, World!" at the start and finished without saving: Markor's Save showed as disabled after the typing, and the audit accepted. The same path failed in round 1 (b), round 3 (b3's replacement) and round 4 (b3), before both fixes; not worked on here |
+| AudioRecorderRecordAudioWithFileName | Fail | saved `presentation_fGwr.m4a`, the owner's name, and the audit accepted; AndroidWorld expects `presentation_fGwr.m4a.m4a` (A85) |
+| RetroPlayingQueue | Pass | 16 steps, no switch |
+| Regression sample (10) | Pass | all 10 |
+
+**Costs and times.** Replays 72.20 AI Credits (13 replays, about 15 minutes); the run 284.78 credits (182.26 on kestrel-aw, 102.52 on kestrel-aw2) and 16 minutes. Total 356.98 credits.
+
+**Checks.** The full gate passed: `scripts\test-scripts.ps1` (0 failed), `scripts\gradle.ps1 testDebugUnitTest lintDebug ktlintCheck` and `scripts\androidworld.ps1 -Command test` (81 passed). The two benchmark emulators were closed with sync under their locks, and no lock of this plan is held.
