@@ -1786,3 +1786,29 @@ The 68 tasks cost 2,584.03 AI Credits and took 1 h 48 min 40 s from the command'
 **Costs and times.** Replays 72.20 AI Credits (13 replays, about 15 minutes); the run 284.78 credits (182.26 on kestrel-aw, 102.52 on kestrel-aw2) and 16 minutes. Total 356.98 credits.
 
 **Checks.** The full gate passed: `scripts\test-scripts.ps1` (0 failed), `scripts\gradle.ps1 testDebugUnitTest lintDebug ktlintCheck` and `scripts\androidworld.ps1 -Command test` (81 passed). The two benchmark emulators were closed with sync under their locks, and no lock of this plan is held.
+
+### A87. Refresh the Astra scoreboard before the three proof trials, 25 December 2026
+
+**The proof did not start.** At `c4ce22f3`, `androidworld-scoreboard-20261225-063946` projected 91.38 % only by counting 102 stale tasks at their previous rates. After measuring those tasks again, `androidworld-scoreboard-20261225-094736` has **99 of 116 passes (85.34 %)**, no unknown task and `fullRun=false`. That is 1.16 percentage points below Coati's 86.5 % and below [the owner's 88 % threshold](../../evaluation.md#the-scoreboard-and-the-owners-rule). This is one score per task, not three trials. There is no three-trial mean or standard deviation.
+
+| Evidence for `b:gpt-6.3-astra` | Passed | Rate | AI Credits |
+| --- | ---: | ---: | ---: |
+| A86, `androidworld-run-20261225-054946` | 11/14 | 78.57 % | 284.78 |
+| Refresh, kestrel-aw | 45/51 | 88.24 % | 2,400.45 |
+| Refresh, kestrel-aw2 | 43/51 | 84.31 % | 2,996.62 |
+| **Scoreboard** | **99/116** | **85.34 %** | **5,681.85** |
+
+**The refresh.** `androidworld-targeted-stale-20261225-064250` ran with `-Parallel` under the watchdog. The capacity guard refused kestrel-aw3 at 51 % CPU use. The runner assigns tasks once at the start. At 54 % it refused the cold boot of kestrel-aw after 20 tasks. Once the parallel run released its locks, kestrel-aw resumed from its checkpoint. The refresh took 3 h 5 min 31 s from the command's start, including the wait, and cost 5,397.07 credits. SimpleSmsReplyMostRecent and TurnOffWifiAndTurnOnBluetooth each have a retryable record followed by a pass. Neither shard excluded any task. Both egress checks passed over six captures each. No watchdog reported `STALLED`. Both emulators closed with sync under their locks.
+
+**Per-task results.** Each task below scored 0/1; every other task scored 1/1. These are unreviewed classifications in the trials' `causes.jsonl`, not findings that every failure was a Kestrel defect.
+
+| Cause | Tasks |
+| --- | --- |
+| Incorrect completion (6) | AudioRecorderRecordAudioWithFileName, ExpenseAddMultipleFromMarkor, MarkorEditNote, MarkorMergeNotes, MarkorTranscribeReceipt, SimpleCalendarFirstEventAfterStartTime |
+| Step budget (3) | ExpenseDeleteDuplicates2, SportsTrackerActivitiesCountForWeek, SportsTrackerTotalDurationForCategoryThisWeek |
+| Protected action (2) | BrowserDraw, BrowserMaze |
+| Visual content (2) | MarkorTranscribeVideo, RecipeAddMultipleRecipesFromImage |
+| List iteration (1) | RecipeDeleteDuplicateRecipes3 |
+| Model failure (1) | SimpleSmsResend |
+| Payment handover (1) | RetroPlaylistDuration |
+| Web content (1) | BrowserMultiply |
