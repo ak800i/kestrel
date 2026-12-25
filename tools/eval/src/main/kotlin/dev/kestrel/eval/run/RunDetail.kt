@@ -6,7 +6,8 @@ import dev.kestrel.eval.task.LeftChanged
 /**
  * A run's detail line (plan 6B-basefix), which [LineWriter] writes with the run's [RunLine], on the console and into a
  * suite's `details.txt`: the run's answers to the task's questions ([asked]), the owner's touches and the signals among
- * them that Kestrel counted (from agent-task's answer at the task's [end]), whether a `say` text and a data tool's result
+ * them that Kestrel counted (from agent-task's answer at the task's [end]), with each touch's decision and times when the
+ * debug hooks recorded them (`touchTimes=`), whether a `say` text and a data tool's result
  * held the run's marker (agent-task's answer with the marker, [markers]), and the settings that the restores found changed
  * by the run: put back and in effect again ([applied], `putBack=`), put back but stored only, so that the owner may have
  * to set them again by hand ([stored], `byHand=`), and not put back at all, with their values before the run
@@ -48,6 +49,7 @@ data class RunDetail(
         fun list(items: List<Any>) = items.joinToString(",").ifEmpty { "none" }
         fun field(answer: HookAnswer?, name: String) = answer?.get(name) ?: "none"
         return "$PREFIX task=$task run=$run asked=${list(asked)} ownerTouches=${field(end, "ownerTouches")} signals=${field(end, "signals")} " +
+            "${end?.get(TOUCH_TIMES)?.let { "$TOUCH_TIMES=$it " }.orEmpty()}" +
             "markerSaid=${field(markers, "markerSaid")} markerInData=${field(markers, "markerInData")} putBack=${list(applied)} byHand=${list(stored)} " +
             "leftChanged=${list(leftChanged)} ${if (pendingFound) "$PENDING=$FOUND " else ""}" +
             "${if (refusedFront.isEmpty()) "" else "$REFUSED_FRONT=${refusedFront.joinToString(",")} "}fronts=$fronts path=$path"
@@ -59,6 +61,7 @@ data class RunDetail(
         private const val PENDING = "pending"
         private const val FOUND = "found"
         private const val REFUSED_FRONT = "refusedFront"
+        private const val TOUCH_TIMES = "touchTimes"
         private val RUN = Regex("^$PREFIX task=(\\S+) run=(\\d+) ")
 
         /** The detail line of run [run] of [task] when the run never started, or ended before anything was known. */
