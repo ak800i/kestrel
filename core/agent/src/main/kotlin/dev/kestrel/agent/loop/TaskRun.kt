@@ -487,7 +487,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         shared?.let { sent(it.text.text) }
         sent(message.text)
         // Spec 11.7: the model's first observation counts as seen; the screens of a routine's replay before it reached no model.
-        progress = Progress(observation.fingerprint)
+        progress = Progress(observation.fingerprint, done = checklists.doneIds())
         val frame = StepFrame.of(settings)
         conversation = Conversation(
             system = frame.system,
@@ -679,7 +679,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         if (done.executed) record(reply, target, screen, failed)
         if (!done.counted) return
-        progress.record(done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true, targeted = done.target != null)
+        progress.record(
+            done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true, targeted = done.target != null,
+            done = if (failed) emptySet() else checklists.doneIds(by = replies),
+        )
         ledger(done, outcome)
         trace.ledger(ledger.lines)
         val escalate = escalation.afterStep(progress, replies)

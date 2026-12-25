@@ -5,6 +5,7 @@ import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistCheck
 import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.ChecklistState
+import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.tools.AgentCall
 
 /** A finish stages the same edits as an action, but commits them only after the independent checks. */
@@ -12,6 +13,10 @@ internal class ChecklistSteps(private val run: TaskRun) {
     private var state: ChecklistState? = null
     private var lastSaved: Int? = null
     val checklist: Checklist? get() = state?.checklist
+
+    /** The ids of the checklist's done items, or only of those that step [by] did. */
+    fun doneIds(by: Int? = null): Set<String> =
+        checklist?.items.orEmpty().filter { it.state == ItemState.DONE && (by == null || it.step == by) }.mapTo(mutableSetOf()) { it.id }
 
     class RideCheck(val saved: ChecklistCheck.Saved?, val errors: List<String>, val fault: CallFault?)
 

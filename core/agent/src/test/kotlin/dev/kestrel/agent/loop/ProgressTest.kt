@@ -110,6 +110,21 @@ class ProgressTest {
         assertTrue(progress.record(Tools.SET_SLIDER, Outcome.SliderAt(50, moved = true), DAY))
     }
 
+    // Plan 9B, A85: each song added to a queue from the same menu went back to a screen that the run had seen, while each
+    // step marked one more checklist item done, and the run ended as stuck after 12 of its 32 steps. An item done for the
+    // first time in the run is progress; marking it again, or an item that was done when the run began, is none.
+    @Test
+    fun anItemDoneForTheFirstTimeIsProgressOnAScreenThatTheRunHasSeen() {
+        val progress = Progress(first = DAY, done = setOf("c1"))
+
+        assertTrue(progress.record(Tools.TAP, Outcome.AnotherScreen("Day"), DAY, done = setOf("c1", "c2")))
+        assertFalse(progress.record(Tools.TAP, Outcome.AnotherScreen("Day"), DAY, done = setOf("c1", "c2")))
+        assertFalse(progress.record(Tools.TAP, Outcome.AnotherScreen("Day"), DAY, done = setOf("c1")))
+        assertFalse(progress.record(Tools.TAP, Outcome.AnotherScreen("Day"), DAY, done = setOf("c1", "c2")))
+        assertEquals(3, progress.withoutProgress)
+        assertTrue(progress.record(Tools.TAP, Outcome.AnotherScreen("Day"), DAY, done = setOf("c1", "c2", "c3")))
+    }
+
     @Test
     fun aScrollWithoutAToolbarTitleChangesTheTargetNotTheScreen() {
         // Review A3-M1: on a screen without a toolbar title, rule 3 would pick the first visible row, which a scroll

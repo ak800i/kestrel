@@ -584,6 +584,28 @@ class AgentGoalTest {
         assertEquals(7, harness.goal.checklists.size)
     }
 
+    // Plan 9B, A85: RetroPlayingQueue in androidworld-run-20261224-235209 added each song to the queue from the same menu, which
+    // went back to the list that the run had seen, while each addition did one more checklist item; the run switched
+    // models and ended as stuck. A step that does an item for the first time is progress.
+    @Test
+    fun stepsThatEachDoAnItemAreProgressOnScreensThatTheRunHasSeen() = runTest {
+        val ids = listOf("c1", "c2", "c3", "c4")
+        val plan = checklist(*ids.map { item("Queue song $it", "todo") }.toTypedArray())
+        val menu = call("tap", "Song", null, null, "reason" to "open its menu", "category" to "reading")
+        fun add(id: String) = call("tap", "Add to queue", null, null, "reason" to "add it", "category" to "ordinary_settings", "completes" to listOf(id))
+        val list = Screens.app("com.example.music", "Songs", "Song")
+        val harness = Harness(list, listOf(plan) + ids.flatMap { listOf(menu, add(it)) } + fail())
+        harness.screen.onTap("Song", Screens.app("com.example.music", "Add to queue"))
+        harness.screen.onTap("Add to queue", list)
+
+        val report = harness.run("Queue four songs")
+
+        assertEquals(EndReason.FAILED_BY_MODEL, report.end)
+        assertEquals(List(10) { ModelRole.LIGHTWEIGHT }, harness.model.roles)
+        assertTrue(harness.owner.asked.isEmpty())
+        assertTrue(report.checklist?.open.orEmpty().isEmpty())
+    }
+
     @Test
     fun repeatedNoOpEditsDoNotWriteOrEvadeTheStuckLimit() = runTest {
         val edit = checklist(item("Read", "todo", "id" to "c1"))
