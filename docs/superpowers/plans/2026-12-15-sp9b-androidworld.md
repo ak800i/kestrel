@@ -1896,3 +1896,73 @@ The 10 replays cost 41.02 AI Credits.
 **Costs and times.** Replays 67.74 AI Credits (8 replays of 5 samples); the run 534.06 credits and 43 minutes from its start, with about 20 minutes of waiting for the capacity guard. Total 601.80 credits.
 
 **Checks.** The quick gate passed after the fix. The full gate passed: `scripts\test-scripts.ps1` (0 failed; its line-ending check first found this amendment without its final line break, which was added), `scripts\gradle.ps1 testDebugUnitTest lintDebug ktlintCheck` and `scripts\androidworld.ps1 -Command test` (81 passed). kestrel-aw2 was closed with sync under its lock, and no lock of this round is held.
+
+### A89. Ask before accepting an app's terms, and the three proof trials of `b:gpt-6.3-astra`, 25 December 2026
+
+**The controller's decision.** A88's `2c5932ee` let Kestrel accept an app's own terms, such as Chrome's first-run "Accept & continue", without asking in every mode. Accepting terms is consent on the owner's behalf. From now on Standard and Relaxed ask the owner before Kestrel accepts an app's terms, licence agreement or privacy policy, and Full-auto accepts them without asking, as the owner chose for Full-auto.
+
+**The change** (`2d4ec864`). The rule lives in the safety table, in one place:
+
+- `Category.ACCEPTING_TERMS` (`accepting_terms`) is a new row of section 12.3, between typing screen text and sending: confirm, confirm, run. The owner's words never allow it (`TaskAllowance.allows`), so the mode decides alone. Its question is "Accept the terms in <app> with '<control>'?".
+- All three sources of section 12.2 can suggest it. The model declares it: the system prompt and the tools' `category` enum name it, and the protected category no longer carries A88's sentence about terms. A context rule finds it (`ContextRules.acceptsTerms`): a press on a control that names accepting or agreeing where the control or its window names terms, a licence or a privacy policy, or on a control that names going on ("Continue", "Next", "OK") where a text of the window says that going on agrees to them. A control that refuses ("I do not agree", "Not now") and a link that names the terms accept nothing. A "Confirm" alone in such a window affirms the terms (`ContextRules.affirmed`). A control that goes on without one of these words, such as Chrome's "Use without an account", is judged by the model's declaration alone; section 12.2 says so.
+- The floor is unchanged: "Accept & install" is still blocked and "Agree and pay now" is still handed over as a payment, in every mode.
+- The spec's sections 12.2 and 12.3, the prompt, the four golden prompt files, the two golden tool files and `scripts\hook.ps1`'s `-Confirming` set say the same. The prompt is 10,799 characters, inside `SystemPromptTest`'s bound of 10,800.
+
+**Failing first.** `SafetyCheckTest.acceptingAnAppsTermsAsksInStandardAndRelaxedAndRunsInFullAuto` failed before the change with `expected:<[confirm, confirm, run]> but was:<[run, run, run]>` (Chrome's first-run screen, made up as "Browser"). With `scripts\Break-OnPurpose.ps1`:
+
+- letting Relaxed run the new row failed `everyRowRunsConfirmsHandsOverOrBlocksAsItsModeSays` with `ACCEPTING_TERMS expected:<[confirm, confirm, run]> but was:<[confirm, run, run]>`;
+- taking the terms out of `affirmed` failed the new test with `expected:<[confirm, confirm, run]> but was:<[handover:RECIPIENT, handover:RECIPIENT, run]>` (a "Confirm" under "By continuing, you agree to the Terms of Use.");
+- taking out the refusal words failed it with `expected:<[run, run, run]> but was:<[confirm, confirm, run]>` ("I do not agree").
+
+The same test shows that a tap on a link named "Terms of Service", "Continue" and "Accept" on a screen without terms, "Decline"-like controls, an install and a payment keep their old decisions.
+
+**Checks.** The quick gate passed. The full gate passed once before the commit: `scripts\test-scripts.ps1` (0 failed), `scripts\gradle.ps1 testDebugUnitTest lintDebug ktlintCheck :core:safety:test :core:agent:test`, then `--stop`, and `scripts\androidworld.ps1 -Command test` (81 passed).
+
+**The proof.** At `2d4ec864`, as `b:gpt-6.3-astra` (configuration b, screen-only, Full-auto, test mode off, as A83 to A88 ran it), under the watchdog, on kestrel-aw, kestrel-aw2 and kestrel-aw3. The scoreboard refused a full run, because every task was stale after the safety change, so trial 1 was the targeted set of all 116 tasks (`-Command targeted -Stale -Parallel`). Trial 1 reached 90.52 %, at least 88 %, so trials 2 and 3 ran at the same commit.
+
+| Trial | Passed | Rate | AI Credits | Trial folders |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 105/116 | 90.52 % | 6,090.35 | `androidworld-targeted-stale-20261225-133851` (both), `androidworld-run-20261225-161245` |
+| 2 | 106/116 | 91.38 % | 5,943.76 | `androidworld-run-20261225-175028` (both), `-183140`, `-185157`, `-191037` |
+| 3 | 104/116 | 89.66 % | 6,260.87 | `androidworld-run-20261225-191218`, `-193015`, `-200916` |
+| **Mean** | **105/116** | **90.52 %** | **18,294.98 in total** | |
+
+**The result.** The mean over the three trials is **90.52 %**, with a sample standard deviation of 0.86 percentage points (0.70 for the population). That is 4.02 points above Coati's 86.5 %, and the lowest trial, 89.66 %, is 3.16 points above it. `androidworld-scoreboard-20261225-223955` has 116 tasks measured at HEAD and 90.5 %.
+
+Per-task successes over the three trials:
+
+| Successes | Tasks |
+| --- | --- |
+| 3 of 3 | 99 tasks |
+| 2 of 3 (8) | ExpenseDeleteDuplicates, RecipeDeleteDuplicateRecipes3, RetroPlaylistDuration, SimpleSmsResend, SimpleSmsSendReceivedAddress, SportsTrackerTotalDistanceForCategoryOverInterval, SportsTrackerTotalDurationForCategoryThisWeek, TasksDueNextWeek |
+| 1 of 3 (2) | BrowserMaze, RecipeAddMultipleRecipesFromImage |
+| 0 of 3 (7) | AudioRecorderRecordAudioWithFileName, BrowserDraw, BrowserMultiply, ExpenseAddMultipleFromMarkor, MarkorMergeNotes, MarkorTranscribeVideo, SimpleCalendarFirstEventAfterStartTime |
+
+How the 33 failed runs ended, from their records; these are not reviewed causes, and no `causes.jsonl` was written for these trials:
+
+| End | Runs |
+| --- | --- |
+| Finished with an accepted audit, judged wrong by AndroidWorld | 15: AudioRecorderRecordAudioWithFileName, BrowserMultiply, ExpenseAddMultipleFromMarkor, MarkorMergeNotes and SimpleCalendarFirstEventAfterStartTime, 3 each |
+| `STUCK` | 7: BrowserDraw 3, MarkorTranscribeVideo 2, RecipeAddMultipleRecipesFromImage 2 |
+| The model's `fail` | 7: BrowserMaze, MarkorTranscribeVideo, RecipeDeleteDuplicateRecipes3, RetroPlaylistDuration, SimpleSmsResend, SportsTrackerTotalDistanceForCategoryOverInterval (after a rejected audit), SportsTrackerTotalDurationForCategoryThisWeek |
+| At the step limit | 3: BrowserMaze, ExpenseDeleteDuplicates, TasksDueNextWeek |
+| A call's hand-over expired | 1: SimpleSmsSendReceivedAddress |
+
+On Chrome's first-run screen the model declared `accepting_terms` for "Accept & continue" in the Browser tasks, and Full-auto ran the tap, as the new row says.
+
+**AndroidWorld's own setup failures.** Each task whose setup failed ran once more, and both records stay in the trials (the scoreboard skips a retryable record):
+
+- Trial 1, kestrel-aw2: SimpleSmsResend's setup did not find the contacts editor's "SAVE" (`contacts_utils.add_contact`). Then AndroidWorld could not read the accessibility tree after the cold boot, and android_env's reinstall of its forwarder failed, because its temporary APK no longer existed. The next 8 tasks (TasksCompletedTasksForDate, TasksDueNextWeek, TasksDueOnDate, TasksHighPriorityTasks, TasksIncompleteTasksOnDate, TurnOffWifiAndTurnOnBluetooth, VlcCreatePlaylist and VlcCreateTwoPlaylists) were recorded as "no attempt began". `androidworld-run-20261225-161245` ran the 9 once more on kestrel-aw2, and all 9 passed. In that run, VlcCreateTwoPlaylists was first aborted before Kestrel got the goal, because the device check's `dumpsys telephony.registry` exited non-zero once (16:24), while plan 9C's kestrel-api37 cold-booted beside the two benchmark AVDs. After kestrel-aw2's cold boot the same read listed the emulator's one phone with exit code 0, so the trial resumed with that reviewed reason (`-AfterAbort`). This is a transient failure of the guard's read under the host's load; its root cause was not proved.
+- Trial 3, kestrel-aw: SimpleSmsResend's setup failed once more; the harness ran it again in the same trial, and it passed.
+
+**How the trials ran.** No Kestrel code changed during the proof. The capacity guard refused emulator starts and cold boots again and again (28 refusal messages in the run logs) at 51 to 69 % CPU use, while plan 9C ran kestrel-api37b and then kestrel-api37 with its release builds. Each refusal was retried every 10 minutes. Three limits of the harness shaped the parts, and none of them changed a task's measure:
+
+1. A watched run's command line may hold at most 8,000 characters, so a run that names all 116 tasks, or a shard of the targeted set that gets all 116 when the other AVDs are refused, ends before it starts (`Watchdog.ps1`, 9,244 and 8,820 characters). The first attempt of trial 1 (`androidworld-targeted-stale-20261225-133623`) ended so, with no task run. Trials 2 and 3 therefore ran as parts of 58, then 19 to 39 tasks, each part a run of named tasks on one AVD with its own build check, session, capture and egress check.
+2. A shard whose cold boot the guard refuses ends, but the parallel run keeps that AVD's lock until its other shards end; the shard resumes from its checkpoint (`-Resume`) only then.
+3. One resume failed because another job stopped the Gradle daemon that its build used (`This daemon has stopped`); it was run again.
+
+**Egress.** All 11 trial folders passed the egress check, over 41 captures in total. No watchdog reported `STALLED`.
+
+**Times and credits.** The proof took 9 hours 6 minutes, from 13:34 to 22:40: trial 1 4 hours 12 minutes, and trials 2 and 3 about 4 hours 50 minutes side by side. It cost 18,294.98 AI Credits.
+
+**Afterwards.** kestrel-aw, kestrel-aw2 and kestrel-aw3 were closed with sync under their locks, and no lock of this worktree is held.
