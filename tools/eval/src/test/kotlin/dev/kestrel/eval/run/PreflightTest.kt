@@ -115,6 +115,37 @@ class PreflightTest {
     private fun script(name: String, vararg arguments: String) =
         listOf("pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", repo.resolve("scripts").resolve(name).toString()) + arguments
 
+    // The evaluation is the owner, who is there for the whole series: the screen stays on, also when a task's setup shortens
+    // its timeout, so that Kestrel never keeps a run's final words for an owner who is away and holds the run's conversation
+    // open (design 6.4 of sub-project 7). The setting goes back once the series' cleanup of its conversations has run.
+    @Test
+    fun theScreenStaysOnForTheSeriesAndStayAwakeGoesBackAfterTheConversationsCleanup() {
+        run.adb.settings["global/stay_on_while_plugged_in"] = "0"
+        val restored = "settings put global stay_on_while_plugged_in 0"
+        val awakeAtDeletes = mutableListOf<Boolean>()
+        run.adb.hook("CONVERSATION_CONTROL") { extras ->
+            if (extras["do"] == "delete-typed") awakeAtDeletes += "svc power stayon true" in run.adb.commands && restored !in run.adb.commands
+            FakeAdb.NOTHING_DELETED
+        }
+        val guard = ConversationGuard(run.hooks, run.clock)
+
+        Preflight(run.device, run.hooks, run.restores, run.clock, installer, guard).prepare(needsTestApp = false)
+        guard.gave("run-1")
+
+        assertTrue("svc power stayon true" in run.adb.commands)
+        assertTrue(run.restores.runAll().isEmpty())
+        assertEquals("0", run.adb.settings["global/stay_on_while_plugged_in"])
+        assertEquals(listOf(true, true), awakeAtDeletes)
+    }
+
+    @Test
+    fun aDeviceWithoutStayAwakeLosesTheSettingAgain() {
+        preflight().prepare(needsTestApp = false)
+
+        assertTrue(run.restores.runAll().isEmpty())
+        assertTrue("settings delete global stay_on_while_plugged_in" in run.adb.commands)
+    }
+
     @Test
     fun testModeIsTurnedOnWithARestore() {
         preflight().prepare(needsTestApp = true)
@@ -139,9 +170,9 @@ class PreflightTest {
             ),
             installs,
         )
-        // On kestrel-api37 :testapp stays, as it always has; the restores are test mode's and the series' cleanup of the
-        // hooks' own conversations.
-        assertEquals(2, run.restores.size)
+        // On kestrel-api37 :testapp stays, as it always has; the restores are "Stay awake", test mode's and the series' cleanup
+        // of the hooks' own conversations.
+        assertEquals(3, run.restores.size)
     }
 
     // Plan 8E's final fix round (Q5): the fixture app keeps one versionCode, so the preflight builds it from the worktree's
