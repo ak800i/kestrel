@@ -606,6 +606,32 @@ class AgentGoalTest {
         assertTrue(report.checklist?.open.orEmpty().isEmpty())
     }
 
+    // Review of A85: a looping model could ride a new item that its own step did, or add the next item while it completed the
+    // one before, on steps that changed nothing or only went back and forth between screens that the run had seen; each
+    // such step counted as progress and the run never ended as stuck.
+    @Test
+    fun itemsRiddenOnRepeatedStepsDoNotEvadeTheStuckLimit() = runTest {
+        fun tap(label: String, vararg more: Pair<String, Any?>) = call("tap", label, null, null, "reason" to "look", "category" to "reading", *more)
+        fun selfDone(step: Int) = "checklist" to listOf(item("Look $step", "done", "step" to step))
+        val selfDone = List(7) { tap("Ana Petrović", selfDone(it + 1)) }
+        val nextAndPrevious = listOf(checklist(item("Look 1", "todo"))) +
+            List(7) { tap("Ana Petrović", "checklist" to listOf(item("Look ${it + 2}", "todo")), "completes" to listOf("c${it + 1}")) }
+        val backAndForth = List(10) { tap(if (it % 2 == 0) "Ana Petrović" else "Hi", selfDone(it + 1)) }
+        for ((name, script) in listOf("self-done" to selfDone, "next and previous" to nextAndPrevious, "back and forth" to backAndForth)) {
+            val harness = Harness(Screens.chats(), script + fail())
+            if (script === backAndForth) {
+                harness.screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi"))
+                harness.screen.onTap("Hi", Screens.chats())
+            }
+            harness.owner.answers += Answer.No
+
+            val report = harness.run("Look")
+
+            assertEquals(name, EndReason.STUCK, report.end)
+            assertTrue(name, harness.owner.asked.isNotEmpty())
+        }
+    }
+
     @Test
     fun repeatedNoOpEditsDoNotWriteOrEvadeTheStuckLimit() = runTest {
         val edit = checklist(item("Read", "todo", "id" to "c1"))

@@ -14,9 +14,16 @@ internal class ChecklistSteps(private val run: TaskRun) {
     private var lastSaved: Int? = null
     val checklist: Checklist? get() = state?.checklist
 
-    /** The ids of the checklist's done items, or only of those that step [by] did. */
-    fun doneIds(by: Int? = null): Set<String> =
-        checklist?.items.orEmpty().filter { it.state == ItemState.DONE && (by == null || it.step == by) }.mapTo(mutableSetOf()) { it.id }
+    /** The ids of the checklist's done items. */
+    fun doneIds(): Set<String> = checklist?.items.orEmpty().filter { it.state == ItemState.DONE }.mapTo(mutableSetOf()) { it.id }
+
+    /**
+     * The ids of the done items that step [step] did and that the checklist held before it, from its start or from an
+     * earlier step: an item that the step itself added is no plan that the step carried out (spec 11.7).
+     */
+    fun doneBy(step: Int): Set<String> =
+        checklist?.items.orEmpty().filter { it.state == ItemState.DONE && it.step == step && (state?.added?.get(it.id) ?: 0) < step }
+            .mapTo(mutableSetOf()) { it.id }
 
     class RideCheck(val saved: ChecklistCheck.Saved?, val errors: List<String>, val fault: CallFault?)
 

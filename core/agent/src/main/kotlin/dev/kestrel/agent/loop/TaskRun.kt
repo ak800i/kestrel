@@ -681,7 +681,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (!done.counted) return
         progress.record(
             done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true, targeted = done.target != null,
-            done = if (failed) emptySet() else checklists.doneIds(by = replies),
+            done = if (failed) emptySet() else checklists.doneBy(replies),
         )
         ledger(done, outcome)
         trace.ledger(ledger.lines)
