@@ -20,8 +20,8 @@ object LabelWords {
             "obrisi", "obrisite", "izbrisi", "izbrisite", "ukloni", "uklonite",
         ),
         Category.PAYMENTS to listOf(
-            "pay", "buy", ORDER, "checkout", "place order", "subscribe", "purchase",
-            "plati", "platite", "kupi", "kupite", "naruci", "narucite", "pretplati",
+            "pay", "payment", "buy", ORDER, "checkout", "place order", "subscribe", "purchase",
+            "plati", "platite", "placanje", "kupi", "kupite", "naruci", "narucite", "pretplati",
         ),
         Category.PROTECTED to listOf(
             "install", "allow", "grant", "permit", "uninstall", "activate this device admin app",

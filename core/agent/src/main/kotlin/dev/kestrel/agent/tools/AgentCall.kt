@@ -47,11 +47,13 @@ sealed interface AgentCall {
         override val reason: String,
         val category: Category,
         val from: LoopStart = LoopStart.TOP,
+        /** Whether a read also reads the formatting of the list's texts, which costs a capture per page (spec 11.6). */
+        val formatting: Boolean = false,
     ) : AgentCall {
         override val tool: String get() = Tools.REPEAT
 
         override fun toString(): String =
-            "Repeat(list=$list, effect=$effect, control=${control != null}, match=${match != null}, count=$count, stop=${stopText != null}, category=$category, from=$from)"
+            "Repeat(list=$list, effect=$effect, control=${control != null}, match=${match != null}, count=$count, stop=${stopText != null}, category=$category, from=$from, formatting=$formatting)"
     }
 
     data class TypeText(val target: Int, val text: String, override val reason: String, val category: Category, val at: TextPlace = TextPlace.WHOLE) : AgentCall {

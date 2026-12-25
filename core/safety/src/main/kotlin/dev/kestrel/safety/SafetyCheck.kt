@@ -69,13 +69,13 @@ object SafetyCheck {
         // 1. The declared category, or the tool's fixed one.
         if (proposal.kind in DECLARING) raise(proposal.declared ?: Category.READING, Source.DECLARED) else raise(fixed(proposal.kind), Source.FIXED)
 
-        // 2. The words of the labels that the action reaches, and of their clickable ancestors, read in their context: a
-        // search field's own controls search, and a word means what its control does there ([meant]).
+        // 2. The words of the labels that the action reaches, and of their clickable ancestors, read in their context ([meant]),
+        // and of the line at a point, whose call words a vision parse's content uses as a record's title does.
         if (proposal.kind in PRESSING || proposal.kind == ActionKind.SWIPE || proposal.kind == ActionKind.SET_SLIDER) {
             val clears = index != null && ContextRules.clearsAField(screen, index)
-            val search = index != null && ContextRules.searchControl(screen, index)
             val lineage = reached.flatMap { at -> listOf(at) + ScreenTree.ancestors(screen, at).filter { screen.elements[it].clickable } }.distinct()
-            val suggested = if (search) emptySet() else lineage.flatMap { meant(screen, it) }.toSet() + LabelWords.categoriesOf(proposal.pointAction)
+            val atPointWords = LabelWords.categoriesOf(proposal.pointText).let { if (proposal.pointContent) it - Category.CALLS else it }
+            val suggested = lineage.flatMap { meant(screen, it) }.toSet() + atPointWords
             val words = suggested.maxOrNull()
             raise(if (clears && words == Category.DELETING) Category.TYPING_REQUEST else words, Source.LABEL_WORDS)
             if (Category.SENDING in suggested) sends = true
@@ -103,7 +103,7 @@ object SafetyCheck {
             ) {
                 raise(Category.PAYMENTS, Source.PAYMENTS)
             }
-            if (proposal.kind in PRESSING && ContextRules.acceptsTerms(screen, window, pressed, proposal.pointAction)) raise(Category.ACCEPTING_TERMS, Source.TERMS)
+            if (proposal.kind in PRESSING && ContextRules.acceptsTerms(screen, window, pressed, proposal.pointText)) raise(Category.ACCEPTING_TERMS, Source.TERMS)
             if (proposal.kind in PRESSING && pressed != null && ContextRules.nearCompose(screen, pressed, point.takeIf { index == null })) {
                 raise(Category.SENDING, Source.COMPOSE)
             }
@@ -226,7 +226,7 @@ object SafetyCheck {
             val row = ContextRules.row(before, pressed)?.let { ContextRules.rowName(before, it) }
             if (row != null && row !in current.selected) current = current.copy(selected = current.selected + row)
         }
-        if (current == null && proposal.kind in PRESSING && ContextRules.startsShare(before, pressed, proposal.pointAction)) {
+        if (current == null && proposal.kind in PRESSING && ContextRules.startsShare(before, pressed, proposal.pointText)) {
             current = ShareFlow(front, emptyList(), null, serial)
         }
         if (current == null && ContextRules.shareSheetInFront(after)) current = ShareFlow(front, emptyList(), null, serial)
@@ -283,21 +283,23 @@ object SafetyCheck {
 
     /**
      * The categories that the words of element [index]'s name suggest where it stands (spec 12.2; the owner's decision of
-     * 17 December 2026): a call word on a record, such as an event's or a task's text, places no call; "Discard" in a
-     * window that speaks of unsaved changes deletes nothing; and a control that only affirms ("Confirm") does what its
-     * window names, such as the delete that its dialog asks about, and suggests sending only when the window names nothing.
-     * [LabelWords] itself reads an "order" of sorting as no payment.
+     * 17 December 2026): a call word on a record, such as an event's or a task's text, places no call, and a payment word
+     * on a record of a list, such as an expense "Rent payment", pays nothing; "Discard" in a dialog that only dismisses
+     * unsaved changes deletes nothing; a search field's own "Submit query" sends nothing; and a control that only affirms
+     * ("Confirm") also does what its window names, such as the delete that its dialog asks about, which then replaces its
+     * send when it is above sending. [LabelWords] itself reads an "order" of sorting as no payment.
      */
     private fun meant(screen: ScreenSnapshot, index: Int): Set<Category> {
         val element = screen.elements[index]
         val name = ScreenTree.name(element)
         var found = LabelWords.categoriesOf(name)
         if (Category.CALLS in found && ContextRules.isRecord(screen, index)) found = found - Category.CALLS
-        if (LabelWords.onlyThese(name, Category.DELETING, setOf(LabelWords.DISCARD)) && ContextRules.namesChanges(screen, element.windowId)) {
-            found = found - Category.DELETING
-        }
+        if (Category.PAYMENTS in found && ContextRules.isDataRow(screen, index)) found = found - Category.PAYMENTS
+        if (Category.DELETING in found && ContextRules.dismissesEdits(screen, index)) found = found - Category.DELETING
+        if (Category.SENDING in found && ContextRules.submitsSearch(screen, index)) return found - Category.SENDING
         if (LabelWords.onlyThese(name, Category.SENDING, LabelWords.AFFIRMING)) {
-            found = found - Category.SENDING + (ContextRules.affirmed(screen, element.windowId) ?: Category.SENDING)
+            val asked = ContextRules.affirmed(screen, element.windowId)
+            if (asked != null) found = (if (asked > Category.SENDING) found - Category.SENDING else found) + asked
         }
         return found
     }

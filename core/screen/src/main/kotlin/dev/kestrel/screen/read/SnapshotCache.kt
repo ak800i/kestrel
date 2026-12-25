@@ -91,10 +91,13 @@ class SnapshotCache<T : Any>(
     suspend fun awaitAfterAction(dispatchedAt: Long): Boolean = awaitAfter(dispatchedAt, atLeastMillis = 0)
 
     /**
-     * [awaitAfterAction]'s wait after Kestrel typed into a field, which also lasts at least
-     * [ScreenChangeTracker.TYPED_SETTLE_MILLIS] from now: an app reacts to typed text once the typing has paused.
+     * [awaitAfterAction]'s wait after an edit of a field's text by [by]. The agent reads the screen right after its own
+     * typing, so its wait also lasts at least [ScreenChangeTracker.TYPED_SETTLE_MILLIS] from now: an app reacts to typed text
+     * once the typing has paused. The owner's dictation and text commands keep the usual wait, because he sees the screen
+     * himself and each piece of his dictation is an edit of its own.
      */
-    suspend fun awaitAfterTyping(dispatchedAt: Long): Boolean = awaitAfter(dispatchedAt, ScreenChangeTracker.TYPED_SETTLE_MILLIS)
+    suspend fun awaitAfterEdit(dispatchedAt: Long, by: Editor): Boolean =
+        awaitAfter(dispatchedAt, if (by == Editor.AGENT) ScreenChangeTracker.TYPED_SETTLE_MILLIS else 0)
 
     private suspend fun awaitAfter(dispatchedAt: Long, atLeastMillis: Long): Boolean = tracker.awaitQuiet(
         ScreenChangeTracker.ACTION_QUIET_MILLIS,
@@ -209,3 +212,6 @@ class SnapshotCache<T : Any>(
     private fun fresh(): T? =
         entry?.takeIf { it.version == tracker.version.value && it.invalidations == invalidations.get() && !loading(it.value) }?.value
 }
+
+/** Who made an edit of a field's text, which decides the wait after it ([SnapshotCache.awaitAfterEdit]). */
+enum class Editor { AGENT, OWNER }

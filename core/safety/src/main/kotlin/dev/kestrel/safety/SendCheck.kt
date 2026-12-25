@@ -33,7 +33,7 @@ object SendCheck {
         val point = proposal.point.takeIf { proposal.targetKey == null }
         val pressed = ContextRules.pressed(screen, index, point)
         if (pressed != null && ContextRules.nearCompose(screen, pressed, point)) return true
-        val names = pressed?.let { ContextRules.clickedNames(screen, it) }.orEmpty() + proposal.pointAction
+        val names = pressed?.let { ContextRules.clickedNames(screen, it) }.orEmpty() + proposal.pointText
         return names.any { LabelWords.holds(it, Category.SENDING) || LabelWords.holdsWord(it, LabelWords.SAVE_WORDS) }
     }
 

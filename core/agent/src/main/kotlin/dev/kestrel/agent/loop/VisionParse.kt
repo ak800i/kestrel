@@ -21,8 +21,11 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 
-/** One element that the vision parse found (plan 9B, Task 10): its [text] when it shows one, its [role] and its screen [bounds]. */
-data class ParsedElement(val text: String?, val role: String, val bounds: IntRect) {
+/**
+ * One element that the vision parse found (plan 9B, Task 10): its [text] when it shows one, its [role] and its screen
+ * [bounds]. A line that OCR's repair added has no role: it is an OCR line, read as its words say (spec 11.6).
+ */
+data class ParsedElement(val text: String?, val role: String?, val bounds: IntRect) {
     override fun toString(): String = "ParsedElement(text=${text?.length}, role=$role, bounds=$bounds)"
 }
 
@@ -174,7 +177,7 @@ object OcrRepair {
         return texts.count { text -> ocr.any { same(it.text, text) } } >= texts.size * AGREEMENT
     }
 
-    /** [parsed] repaired with [ocr], and the confident lines that no parsed element covers, added as text elements. */
+    /** [parsed] repaired with [ocr], and the confident lines that no parsed element covers, added as OCR lines. */
     fun repair(parsed: List<ParsedElement>, ocr: List<OcrLine>): List<ParsedElement> {
         val lines = ocr.filter(::confident)
         val repaired = parsed.map { element ->
@@ -184,7 +187,7 @@ object OcrRepair {
                 else -> lines.filter { same(it.text, element.text) }.singleOrNull()?.let { element.copy(bounds = it.bounds) } ?: element
             }
         }
-        val added = lines.filter { line -> repaired.none { overlaps(line.bounds, it.bounds) } }.map { ParsedElement(it.text, "text", it.bounds) }
+        val added = lines.filter { line -> repaired.none { overlaps(line.bounds, it.bounds) } }.map { ParsedElement(it.text, null, it.bounds) }
         return repaired + added
     }
 

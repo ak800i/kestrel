@@ -75,8 +75,8 @@ sealed interface Capture {
  */
 data class OcrLine(val text: String, val bounds: IntRect, val score: Double, val vision: String? = null) {
     /**
-     * Whether the line is content that a vision parse found, such as a record's title, whose words name what it shows,
-     * not what a press on it does (plan 9B, fix round 2); an OCR line, of no role, is not.
+     * Whether the line is content that a vision parse found, such as a record's title, whose call words name what it shows,
+     * not a call that a press on it places (plan 9B, fix round 2; spec 12.2); an OCR line, of no role, is not.
      */
     val content: Boolean get() = vision in CONTENT_ROLES
 

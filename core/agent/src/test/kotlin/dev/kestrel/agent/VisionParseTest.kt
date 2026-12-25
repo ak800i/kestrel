@@ -2,6 +2,7 @@ package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.OcrRepair
 import dev.kestrel.agent.loop.ParsedElement
+import dev.kestrel.agent.loop.VisionLines
 import dev.kestrel.agent.loop.VisionParses
 import dev.kestrel.agent.observe.TreeQuality
 import dev.kestrel.agent.port.OcrLine
@@ -208,6 +209,11 @@ class VisionParseTest {
         assertEquals("Gear", repaired[1].text)
         assertEquals("Title", repaired[2].text)
         assertEquals(listOf("Footer"), repaired.drop(3).map { it.text })
+        // The review of plan 9B: a line that OCR added is an OCR line, which the safety check reads as its words say, never
+        // a parsed text, whose call words name no call.
+        assertEquals(listOf(null), repaired.drop(3).map { it.role })
+        val window = ScreenBuilder.screen("com.example.draw") { text("Canvas", 100) }
+        assertEquals(listOf(false), VisionLines.of(repaired.drop(3), window).map { it.content })
         val twice = OcrRepair.repair(listOf(save), ocr + OcrLine("Save", IntRect(0, 600, 80, 640), 0.9))
         assertEquals(save.bounds, twice.first().bounds)
 

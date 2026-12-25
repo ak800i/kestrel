@@ -58,7 +58,12 @@ internal class LookCloser(private val run: TaskRun) {
         val limit = safe(whole, minOf(whole.length, from + PAGE))
         val lineEnd = whole.lastIndexOf('\n', limit - 1).takeIf { limit < whole.length && it >= from }
         val end = lineEnd?.plus(1) ?: limit
-        val following = if (lineEnd != null) end else safe(whole, end - OVERLAP)
+        // Only a page before the last goes on before its end, so that the model can join the pages; the last page ends the text.
+        val following = when {
+            end >= whole.length -> whole.length
+            lineEnd != null -> end
+            else -> safe(whole, end - OVERLAP)
+        }
         readings[key] = Reading(whole, following)
         val again = if (changed) " The text changed since the last read, so this starts again at its first character." else ""
         val next = if (end >= whole.length) "This is the end of the text." else "look_closer on [${target.number}] again reads on from character ${following + 1}."

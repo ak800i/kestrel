@@ -199,6 +199,23 @@ class AgentToolsTest {
         assertTrue(second, second.startsWith("${end + 1}–"))
     }
 
+    // The review of plan 9B: the last page of a text named its next character 100 before the text's end, so each later call
+    // read that end again and never went on to OCR or a screenshot.
+    @Test
+    fun lookCloserGoesOnToTheScreenOnceItReadTheTextToItsEnd() = runTest {
+        val note = (1..900).joinToString(" ") { "word$it" }
+        val screen = ScreenBuilder.screen("com.example.notes") { field("Note", note, 300, viewId = "editor") }
+        val closer = call("look_closer", "Note", null, null, "reason" to "read the whole note")
+        val harness = Harness(screen, listOf(closer, closer, closer, call("fail", null, null, null, "reason" to "Stop.")))
+
+        harness.run("Read my note")
+
+        assertTrue(harness.requestText(2), "the end of the text" in harness.requestText(2))
+        val third = harness.requestText(3).substringAfterLast("look_closer")
+        assertFalse(third, "read characters" in third)
+        assertEquals(1, harness.eyes.captures)
+    }
+
     // A80: a one-time code whose groups a line break splits inside a note is redacted before the observation and before
     // look_closer's pages, which page the redacted text, so neither shows its digits, also where a page would end between them.
     @Test

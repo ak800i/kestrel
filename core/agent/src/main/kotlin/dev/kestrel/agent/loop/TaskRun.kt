@@ -1239,7 +1239,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     return Clearance.Go(assessment.category, decision.confirmation, covered = true)
                 }
                 if (gate()) return Clearance.Again
-                if (confirm(repeats.question(decision.confirmation), assessment.rule) != ConfirmEnd.YES) {
+                if (confirm(repeats.question(decision.confirmation, screen), assessment.rule) != ConfirmEnd.YES) {
                     if (!talk.interrupted()) return Clearance.Again
                     declined = true
                     throw Ended(EndReason.DECLINED, RunCourse.OUTSIDE)

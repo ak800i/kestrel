@@ -106,8 +106,26 @@ class SnapshotCacheTest {
         // Kestrel reads the field back before it waits.
         delay(100)
 
-        assertTrue(cache.awaitAfterTyping(typed))
+        assertTrue(cache.awaitAfterEdit(typed, Editor.AGENT))
         assertEquals("save enabled", cache.current())
+    }
+
+    // The review of plan 9B: the agent's wait after typing also slowed the owner's dictation, which edits the field once for
+    // each piece of speech. The owner's edits keep the usual wait after an action.
+    @Test
+    fun theOwnersEditKeepsTheUsualWaitAfterAnAction() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        delay(1_000)
+        val typed = tracker.now()
+        val cache = SnapshotCache(tracker) { "field" }
+        launch {
+            delay(50)
+            tracker.onScreenChanged()
+        }
+        delay(100)
+
+        assertTrue(cache.awaitAfterEdit(typed, Editor.OWNER))
+        assertEquals(typed + 100 + ScreenChangeTracker.ACTION_QUIET_MILLIS, tracker.now())
     }
 
     @Test

@@ -136,14 +136,12 @@ data class Proposal(
     /** Where `type_text`'s [text] goes in its field. */
     val place: TextPlace = TextPlace.WHOLE,
     /**
-     * Whether [pointText] is content that a vision parse found, such as a text or a list item, rather than a control or
-     * an OCR line (plan 9B, fix round 2): its words name no action, as a record's title names none.
+     * Whether [pointText] is content that a vision parse found, such as a text or a list item, rather than a control or an
+     * OCR line: its call words name what the record is about and place no call, as a record's title in the tree does
+     * (spec 12.2); its other words, such as Send, Delete or Pay, count as any press's words do.
      */
     val pointContent: Boolean = false,
 ) {
-    /** The words at the point that name what the press does: [pointText], unless it is content ([pointContent]). */
-    val pointAction: String? get() = pointText.takeUnless { pointContent }
-
     override fun toString(): String =
         "Proposal(tool=$tool, kind=$kind, declared=$declared, target=${targetKey != null}, point=${point != null}, " +
             "textLength=${text?.length ?: 0}, place=$place, linkLength=${link?.length ?: 0}, percent=$percent, contact=${contactName != null})"

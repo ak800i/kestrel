@@ -460,7 +460,7 @@ class ScannedRowsTest {
     private fun readCalls(count: Int? = null) = listOf(
         call(
             "repeat", null, null, null,
-            *listOfNotNull("list" to mapOf("label" to "Tasks"), "effect" to "read", "reason" to "read all", "category" to "reading", count?.let { "count" to it }).toTypedArray(),
+            *listOfNotNull("list" to mapOf("label" to "Tasks"), "effect" to "read", "reason" to "read all", "category" to "reading", "formatting" to true, count?.let { "count" to it }).toTypedArray(),
         ),
         call("fail", null, null, null, "reason" to "Read only."),
     )

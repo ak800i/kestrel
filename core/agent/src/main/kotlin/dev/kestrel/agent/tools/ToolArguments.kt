@@ -209,7 +209,7 @@ object ToolArguments {
         Tools.REPEAT -> AgentCall.Repeat(
             r.target("list"), r.choice("effect", EFFECTS), r.optionalString("control"), r.optionalString("match"),
             r.optionalInt("count", 1..LoopSpec.MAX_ACTIONS), r.optionalString("stop_text"), reason(r), category(r),
-            r.optionalChoice("from", STARTS) ?: LoopStart.TOP,
+            r.optionalChoice("from", STARTS) ?: LoopStart.TOP, r.optionalBoolean("formatting") == true,
         )
         Tools.MEDIA_CONTROL -> AgentCall.MediaControl(r.choice("action", MEDIA))
         Tools.NAVIGATE -> AgentCall.Navigate(r.choice("app", NAVIGATION), r.string("to"), r.optionalChoice("mode", MODES))

@@ -9,6 +9,7 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import dev.kestrel.screen.model.ScreenElement
+import dev.kestrel.screen.read.Editor
 import dev.kestrel.screen.read.LiveSnapshot
 import dev.kestrel.screen.read.SnapshotCache
 import dev.kestrel.screen.read.shownText
@@ -84,7 +85,15 @@ class TextEditor(
      * planned on the old text. A password field shows only dots, so there only the length is checked, and set-text only
      * empties it. A phone number field may format the number as it goes in, so there only the dialable characters count.
      */
-    suspend fun replace(key: String, start: Int, end: Int, replacement: String, selectionStart: Int, selectionEnd: Int): ActionResult {
+    suspend fun replace(
+        key: String,
+        start: Int,
+        end: Int,
+        replacement: String,
+        selectionStart: Int,
+        selectionEnd: Int,
+        by: Editor = Editor.OWNER,
+    ): ActionResult {
         val field = field(key) ?: return NOT_ON_SCREEN
         if (!field.element.editable) return NOT_A_FIELD
         if (!field.node.isEnabled) return DISABLED
@@ -107,11 +116,11 @@ class TextEditor(
                     connection.setSelection(selectionStart, selectionEnd)
                 }
             }
-            if (shows(field.node, expected, password, phone)) return edited(ActionMethod.INPUT_METHOD, sent)
+            if (shows(field.node, expected, password, phone)) return edited(ActionMethod.INPUT_METHOD, sent, by)
         }
         if (password && expected.isNotEmpty()) return NOT_TAKEN
         if (!field.node.refresh() || !same(field.node.shownText().orEmpty(), before, password)) return NOT_TAKEN
-        return setText(field, expected, selectionStart, selectionEnd)
+        return setText(field, expected, selectionStart, selectionEnd, by)
     }
 
     /**
@@ -125,7 +134,7 @@ class TextEditor(
         if (!expected(field.element)) return ActionResult.CHANGED
         val offset = if (atStart) 0 else field.node.shownText().orEmpty().length
         val cursor = offset + text.length
-        return replace(key, offset, offset, text, cursor, cursor)
+        return replace(key, offset, offset, text, cursor, cursor, Editor.AGENT)
     }
 
     /**
@@ -148,7 +157,7 @@ class TextEditor(
         if (connection != null) {
             val sent = snapshots.now()
             withContext(Dispatchers.Main) { if (typed) connection.commitText("\n", 1, null) else connection.enter() }
-            if (changes(field.node, before)) return edited(ActionMethod.INPUT_METHOD, sent)
+            if (changes(field.node, before)) return edited(ActionMethod.INPUT_METHOD, sent, Editor.OWNER)
         }
         if (password(field)) return NOT_TAKEN
         return setText(field, before.substring(0, start) + "\n" + before.substring(end), start + 1, start + 1)
@@ -267,7 +276,7 @@ class TextEditor(
         // A cut, and a paste at the cursor, must change the text; a paste over a selection may put back the same text.
         val changing = kind == ClipboardKind.CUT || (kind == ClipboardKind.PASTE && start == end)
         if (changing && !changes(field.node, before)) return NOT_TAKEN
-        return if (kind == ClipboardKind.COPY) settled(ActionMethod.ACTION, sent) else edited(ActionMethod.ACTION, sent)
+        return if (kind == ClipboardKind.COPY) settled(ActionMethod.ACTION, sent) else edited(ActionMethod.ACTION, sent, Editor.OWNER)
     }
 
     /**
@@ -287,7 +296,7 @@ class TextEditor(
         val sent = snapshots.now()
         withContext(Dispatchers.Main) { connection.commitText(text, 1, null) }
         return if (hasLength(field.node, before.length - (end - start) + text.length)) {
-            edited(ActionMethod.INPUT_METHOD, sent)
+            edited(ActionMethod.INPUT_METHOD, sent, Editor.OWNER)
         } else {
             NOT_TAKEN
         }
@@ -312,7 +321,7 @@ class TextEditor(
         withContext(Dispatchers.Main) {
             if (end > start) connection.commitText("", 1, null) else connection.deleteSurroundingText(removed, 0)
         }
-        return if (hasLength(field.node, before.length - removed)) edited(ActionMethod.INPUT_METHOD, sent) else NOT_TAKEN
+        return if (hasLength(field.node, before.length - removed)) edited(ActionMethod.INPUT_METHOD, sent, Editor.OWNER) else NOT_TAKEN
     }
 
     private class Field(val element: ScreenElement, val node: AccessibilityNodeInfo)
@@ -408,14 +417,14 @@ class TextEditor(
         editor.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION) in PASSWORD_TYPES
 
     /** Sets the whole [text] with the set-text action, then the selection, and reads it back. */
-    private suspend fun setText(field: Field, text: String, selectionStart: Int, selectionEnd: Int): ActionResult {
+    private suspend fun setText(field: Field, text: String, selectionStart: Int, selectionEnd: Int, by: Editor = Editor.OWNER): ActionResult {
         if (!field.node.refresh()) return NOT_ON_SCREEN
         // Compose reads the argument as a String, so it must be one (research r17).
         val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         val sent = snapshots.now()
         if (!field.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) return NOT_TAKEN
         setSelection(field.node, selectionStart, selectionEnd)
-        return if (shows(field.node, text, password(field), phone(field))) edited(ActionMethod.ACTION, sent) else NOT_TAKEN
+        return if (shows(field.node, text, password(field), phone(field))) edited(ActionMethod.ACTION, sent, by) else NOT_TAKEN
     }
 
     /**
@@ -499,9 +508,9 @@ class TextEditor(
         return ActionResult.Done(method)
     }
 
-    // [settled]'s wait after an edit that changed the field's text, which gives the app time to react to it (SnapshotCache.awaitAfterTyping).
-    private suspend fun edited(method: ActionMethod, sent: Long): ActionResult {
-        snapshots.awaitAfterTyping(sent)
+    // [settled]'s wait after an edit that changed the field's text, by the agent or the owner (SnapshotCache.awaitAfterEdit).
+    private suspend fun edited(method: ActionMethod, sent: Long, by: Editor): ActionResult {
+        snapshots.awaitAfterEdit(sent, by)
         return ActionResult.Done(method)
     }
 

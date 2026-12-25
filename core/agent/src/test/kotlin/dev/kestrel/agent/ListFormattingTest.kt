@@ -75,6 +75,25 @@ class ListFormattingTest {
         assertEquals(PARTLY_READ.replace("1 of 1 screens", "2 of 2 screens").replace("1 row stayed", "1 text stayed"), gap.lines().single { it.startsWith("Formatting (red text, strikethrough)") })
     }
 
+    // The review of plan 9B: a read that needed only the rows' texts captured and read the formatting of every page, at least
+    // 250 ms and a capture each. A read reads formatting only when its call asks for it, and says that it did not.
+    @Test
+    fun aReadOfTheTextAloneCapturesNothing() = runTest {
+        val items = listOf(Item(0, listOf("Alpha")), Item(1, listOf("Beta")))
+        val textOnly = call(
+            "repeat", null, null, null,
+            "list" to mapOf("label" to "Tasks"), "effect" to "read", "reason" to "read all", "category" to "reading",
+        )
+        val harness = harness(items, next = listOf(listOf(Item(1, listOf("Beta")), Item(2, listOf("Gamma")))), call = textOnly)
+
+        harness.run(QUESTION)
+
+        assertEquals(0, harness.eyes.captures)
+        val result = harness.requestText(1)
+        assertTrue(result, "Formatting (red text, strikethrough) was not read: this read asked for the text only" in result)
+        assertTrue(result, "\"Gamma\"" in result)
+    }
+
     @Test
     fun aReadThatEndsAtTheListsEndShowsItsLastPageMarkedOnceInTheNewestObservation() = runTest {
         val harness = harness(listOf(Item(0, listOf("One")), Item(1, listOf("Two"))), next = listOf(listOf(Item(1, listOf("Two")), Item(2, listOf("Three")))))
@@ -320,7 +339,7 @@ class ListFormattingTest {
 
     private fun read(vararg extra: Pair<String, Any>): JsonObject = call(
         "repeat", null, null, null,
-        "list" to mapOf("label" to "Tasks"), "effect" to "read", "reason" to "read all", "category" to "reading", *extra,
+        "list" to mapOf("label" to "Tasks"), "effect" to "read", "reason" to "read all", "category" to "reading", "formatting" to true, *extra,
     )
 
     // The pages of a read's result, and the newest observation after it.

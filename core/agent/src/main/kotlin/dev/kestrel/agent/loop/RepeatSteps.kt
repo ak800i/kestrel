@@ -6,11 +6,14 @@ import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.Tools
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.safety.ActionKind
 import dev.kestrel.safety.Assessment
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
+import dev.kestrel.safety.ConfirmationBuilder
 import dev.kestrel.safety.DeleteScope
+import dev.kestrel.safety.Placeholders
 import dev.kestrel.safety.Proposal
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.MeasuredScroll
@@ -35,7 +38,9 @@ internal class RepeatSteps(private val run: TaskRun) {
     /** How the scroll that a read sends now should be measured: only for a list whose pages join by a measured drag (spec 11.4). */
     var scrollMeasure: ScrollMeasure? = null
         private set
-    private var covered: Category? = null
+    private var covered: Offered? = null
+    private var offered: Offered? = null
+    private var activeScreen: Screen? = null
 
     // Where the newest loop that acted on rows ended, so that a call right after it can go on from there.
     private var cursor: Cursor? = null
@@ -51,12 +56,15 @@ internal class RepeatSteps(private val run: TaskRun) {
         cursor = null
         active = call
         val screen = Screen(call, first.elements[listIndex], continued?.tracking ?: Tracking())
+        activeScreen = screen
         val memory = continued?.memory ?: LoopMemory()
         val record = try {
             ListLoop(spec, screen, memory).run()
         } finally {
             active = null
+            activeScreen = null
             covered = null
+            offered = null
         }
         val brief = if (call.effect == RowEffect.READ) "repeat read ${screen.pages.size} pages" else "repeat did ${record.handled.size} rows"
         val start = when {
@@ -84,24 +92,60 @@ internal class RepeatSteps(private val run: TaskRun) {
         )
     }
 
-    /** The question of a loop's first delete, which says that its yes covers the loop's deletes; [confirmation] unchanged otherwise. */
-    fun question(confirmation: Confirmation): Confirmation {
+    /**
+     * The question of a loop's first delete, which says which rows its yes covers ([confirmation] unchanged otherwise): the
+     * set that the call describes, with its match quoted as screen text ("every row that contains 'Groceries'", or "every row
+     * of the list" without one), and the rows of that set that [snapshot] shows, by the names that a delete names them by.
+     */
+    fun question(confirmation: Confirmation, snapshot: ScreenSnapshot): Confirmation {
         val call = active?.takeIf { confirmation.category == Category.DELETING } ?: return confirmation
-        val rows = call.count?.let { "up to $it rows" } ?: "every matching row"
-        val prefix = "This repeats it for $rows of the list. "
+        val match = call.match?.let { shown(it) }
+        val rows = call.count?.let { if (it == 1) "1 row" else "up to $it rows" } ?: "every row"
+        val verb = if (call.count == null || call.count == 1) "contains" else "contain"
+        val set = match?.let { " that $verb '$it'" } ?: " of the list"
+        val visible = activeScreen?.let { screen -> screen.list(snapshot)?.let { list -> visibleRows(snapshot, list) } }.orEmpty()
+        // Only the rows that the question names by name count as shown; "and 2 more" shows none.
+        val named = listOfNotNull(confirmation.content) + visible.take(LISTED)
+        offered = Offered(match = call.match, names = named.map(Normalizer::normalize).toSet())
+        val listed = when {
+            visible.isEmpty() -> ""
+            visible.size <= LISTED -> " The rows that show now: ${visible.joinToString(", ") { "'$it'" }}."
+            else -> " The rows that show now: ${visible.take(LISTED).joinToString(", ") { "'$it'" }} and ${visible.size - LISTED} more."
+        }
+        val prefix = "This repeats it for $rows$set.$listed "
         return confirmation.copy(question = prefix + confirmation.question, spoken = prefix + confirmation.spoken)
     }
 
-    /** The owner said yes to [confirmation] inside a loop: its category is covered for the rest of the loop. */
+    // The rows of [list] on [snapshot] that the active loop's call matches, by the names that a delete's question gives them.
+    private fun visibleRows(snapshot: ScreenSnapshot, list: Int): List<String> {
+        val call = active ?: return emptyList()
+        val spec = LoopSpec(call.effect, call.control, call.match, call.count, call.stopText, call.from)
+        return ListRows.of(snapshot, list, call.effect, call.control).filter(spec::matches)
+            .mapNotNull { ConfirmationBuilder.rowShown(snapshot, it.index, run.safety) }.distinct()
+    }
+
+    // A text of the call, such as its match, as a question names screen text: the task's secrets hidden, a placeholder by its kind.
+    private fun shown(text: String): String = Placeholders.forConfirmation(run.safety.hide(text))
+
+    /** The owner said yes to [confirmation] inside a loop: the rows that its question described are covered for the rest of the loop. */
     fun confirmed(confirmation: Confirmation) {
-        if (active != null && confirmation.category == Category.DELETING) covered = confirmation.category
+        if (active != null && confirmation.category == Category.DELETING) covered = offered
     }
 
     /**
      * Whether the loop's earlier yes covers [confirmation]: a delete inside the same loop, which [refusal] lets through only for
-     * the one row that holds its control.
+     * the one row that holds its control, of a row that the yes covered: one that its question named, or one of the set that
+     * it described, every row of the list or a row whose name holds the quoted match. A row whose name shows neither, such
+     * as one whose match stands only in another of its texts, is asked about again.
      */
-    fun covers(confirmation: Confirmation): Boolean = active != null && covered != null && confirmation.category == covered
+    fun covers(confirmation: Confirmation): Boolean {
+        val yes = covered?.takeIf { active != null && confirmation.category == Category.DELETING } ?: return false
+        val row = confirmation.content ?: return false
+        return yes.match == null || Normalizer.normalize(row) in yes.names || LoopSpec.holdsWords(row, yes.match)
+    }
+
+    // What a loop's question offered: the call's match, and the folded names of the rows that it named.
+    private class Offered(val match: String?, val names: Set<String>)
 
     /**
      * Why the safety check's [assessment] of an action inside a loop is refused (plan 9B, A79): a delete of a loop removes the
@@ -320,9 +364,10 @@ internal class RepeatSteps(private val run: TaskRun) {
             return take(end, list, run.table(end, emptyList(), emptyList(), emptyList()))
         }
 
-        // The rows of one screen of the list and their formatting, read once per screen.
+        // The rows of one screen of the list and their formatting, read once per screen, and only for a read that asked for it:
+        // reading it captures the screen, which a read of the text alone does not need.
         private suspend fun take(snapshot: ScreenSnapshot, list: Int, table: ObservationTable): ListFormatting {
-            val formatting = styles.read(snapshot, list, table)
+            val formatting = if (call.formatting) styles.read(snapshot, list, table) else ListFormatting(snapshot, list, looked = false)
             rows.add(snapshot, list, table, formatting, run::quoted, tracking.pending)
             tracking.pending?.let { tracking.lastDrag = it.id }
             tracking.pending = null
@@ -339,6 +384,7 @@ internal class RepeatSteps(private val run: TaskRun) {
          */
         fun formattingLine(): String? {
             if (call.effect != RowEffect.READ || screens == 0) return null
+            if (!call.formatting) return "$FORMATTING was not read: this read asked for the text only, so its lines say nothing about formatting."
             if (looked == 0) return "$FORMATTING was not read on this list; its lines say nothing about it."
             val rowsLeft = rows.unchecked()
             val left = rowsLeft ?: uncheckedTexts
@@ -387,6 +433,9 @@ internal class RepeatSteps(private val run: TaskRun) {
 
     private companion object {
         const val PAGE_CHARS = 16_000
+
+        // How many of the rows that show a loop's question names; it counts the rest.
+        const val LISTED = 5
         const val FORMATTING = "Formatting (red text, strikethrough)"
         const val NOT_A_LIST = "That element is no list."
         const val TOO_LONG = "No merged list of rows: it would not fit in one result beside the pages."

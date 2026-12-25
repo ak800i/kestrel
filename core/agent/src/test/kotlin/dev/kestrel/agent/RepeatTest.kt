@@ -38,7 +38,7 @@ class RepeatTest {
             val harness = Harness(
                 screen,
                 listOf(
-                    call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read", "reason" to "read all", "category" to "reading"),
+                    call("repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "read", "reason" to "read all", "category" to "reading", "formatting" to true),
                     call("fail", null, null, null, "reason" to "Read only."),
                 ),
             )
@@ -591,12 +591,101 @@ class RepeatTest {
 
         assertEquals(EndReason.FINISHED, report.end)
         assertEquals(1, harness.owner.confirmations.size)
-        assertTrue(harness.owner.confirmations.single().question, harness.owner.confirmations.single().question.startsWith("This repeats it for every matching row"))
+        assertTrue(
+            harness.owner.confirmations.single().question,
+            harness.owner.confirmations.single().question.startsWith("This repeats it for every row that contains 'old'. The rows that show now: 'old 1', 'old 2', 'old 3'. Delete 'old 1'"),
+        )
         assertEquals(3, harness.screen.actions.count { it is ScreenAction.Tap })
         // The loop's three deletes and its scroll at the list's end are steps, beside the model's two replies.
         assertTrue("steps=${report.steps}", report.steps >= 5)
         val result = harness.requestText(1)
         assertTrue(result, "repeat did 3 rows" in result && "the list's end was reached" in result)
+    }
+
+    // The review of plan 9B: a loop's one yes covered rows that the owner was never shown, its question said "every matching
+    // row" also without a match, and its match was a folded substring, so "Ana" found "Diana". The question now quotes the
+    // match and names the rows that show, and a match is whole words.
+    @Test
+    fun aLoopsDeleteQuestionQuotesItsMatchAndNamesTheRowsThatHoldItAsWords() = runTest {
+        val harness = harness(
+            listOf("Ana", "Diana", "Ana list", "keep"),
+            call(
+                "repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "remove", "control" to "Delete", "match" to "Ana",
+                "reason" to "delete Ana's notes", "category" to "deleting",
+            ),
+            call("finish", null, null, null, "summary" to "Deleted.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Diana")))),
+        )
+        harness.owner.confirms += ConfirmEnd.YES
+
+        harness.run("Delete Ana's notes")
+
+        val question = harness.owner.confirmations.single().question
+        assertTrue(question, question.startsWith("This repeats it for every row that contains 'Ana'. The rows that show now: 'Ana', 'Ana list'. Delete 'Ana'"))
+        assertEquals(2, harness.screen.actions.count { it is ScreenAction.Tap })
+        assertTrue(harness.lastRequestText(), "Diana" in harness.lastRequestText())
+    }
+
+    @Test
+    fun aLoopWithoutAMatchAsksForEveryRowOfTheList() = runTest {
+        val harness = harness(
+            listOf("draft 1", "draft 2"),
+            call(
+                "repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "remove", "control" to "Delete",
+                "reason" to "delete every note", "category" to "deleting",
+            ),
+            call("fail", null, null, null, "reason" to "Stop."),
+        )
+        harness.owner.confirms += ConfirmEnd.YES
+
+        harness.run("Delete all my notes")
+
+        val question = harness.owner.confirmations.single().question
+        assertTrue(question, question.startsWith("This repeats it for every row of the list. The rows that show now: 'draft 1', 'draft 2'. Delete 'draft 1'"))
+        assertEquals(2, harness.screen.actions.count { it is ScreenAction.Tap })
+    }
+
+    // A row that the question did not name, and whose name does not hold the quoted match, is asked about again: here the
+    // question names five of seven rows, and each row holds the match only in its second text.
+    @Test
+    fun aRowWhoseNameTheOwnerWasNotShownIsAskedAboutAgain() = runTest {
+        val rows = "ABCDEFG".map { "Note $it" }.toMutableList()
+        fun tagged() = ScreenBuilder.screen("com.example.notes", "Notes") {
+            val list = list("Notes", 200, 2200, viewId = "notes", atTop = true)
+            rows.forEachIndexed { index, title ->
+                val row = group("note_$index", 200 + index * 200, 400 + index * 200, parent = list)
+                text(title, 210 + index * 200, parent = row)
+                text("old", 300 + index * 200, parent = row)
+                icon("Delete", 210 + index * 200, parent = row, left = 900, right = 1040)
+            }
+        }
+        val harness = Harness(
+            tagged(),
+            listOf(
+                call(
+                    "repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "remove", "control" to "Delete", "match" to "old",
+                    "reason" to "delete the old notes", "category" to "deleting",
+                ),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "Delete" }) { snapshot ->
+            val tap = harness.screen.actions.last() as ScreenAction.Tap
+            val row = snapshot.elements[snapshot.elements.indexOfFirst { it.key == tap.key }].parent!!
+            rows.remove(snapshot.elements.first { it.parent == row && it.label != "Delete" }.label)
+            tagged()
+        }
+        harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.YES)
+
+        harness.run("Delete my old notes")
+
+        val questions = harness.owner.confirmations.map { it.question }
+        assertEquals(questions.joinToString(" | "), 2, questions.size)
+        assertTrue(
+            questions[0],
+            questions[0].startsWith("This repeats it for every row that contains 'old'. The rows that show now: 'Note A', 'Note B', 'Note C', 'Note D', 'Note E' and 2 more. Delete 'Note A'"),
+        )
+        assertTrue(questions[1], "The rows that show now: 'Note F', 'Note G'. Delete 'Note F'" in questions[1])
+        assertEquals(7, harness.screen.actions.count { it is ScreenAction.Tap })
     }
 
     // Behaviour 3: the audit reads the loop's record, so a claim over every matching row sees whether the list's end was reached.

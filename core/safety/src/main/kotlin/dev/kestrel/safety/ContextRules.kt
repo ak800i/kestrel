@@ -51,7 +51,9 @@ internal object ContextRules {
     private val PICKER_WORDS = setOf("search", "pretraga", "trazi", "back", "close", "nazad", "zatvori", "navigate up")
     private val CLEAR_COMPANIONS = setOf("text", "search", "query")
     private val SEARCH_WORDS = setOf("search", "query", "find", "pretraga", "trazi")
+    private val SEARCH_SUBMIT = setOf("submit")
     private val CHANGES_WORDS = setOf("changes", "change", "edits", "unsaved", "izmene", "izmjene", "promene", "promjene")
+    private val CHANGE_FILLERS = setOf("all", "your", "the", "these", "unsaved", "sve", "vase", "ove")
 
     // The words of an app's terms, a control that accepts them, a text that asks for agreement, a control that goes on, and
     // one that refuses (spec 12.2's rule of terms), folded by Normalizer.
@@ -100,8 +102,7 @@ internal object ContextRules {
     fun isPermissionDialog(snapshot: ScreenSnapshot, window: WindowSummary): Boolean {
         if (window.packageName !in PERMISSION_CONTROLLERS) return false
         if (snapshot.elements.any { it.windowId == window.id && ScreenTree.idName(it.viewId) in PERMISSION_IDS }) return true
-        val tallest = snapshot.windows.maxOfOrNull { it.bounds.height } ?: return false
-        return window.bounds.height < tallest * 0.9
+        return isDialog(snapshot, window)
     }
 
     /** Whether [window] is a protected screen, on which every action that presses or types is blocked (design D13). */
@@ -215,21 +216,47 @@ internal object ContextRules {
         return index == row || !element.clickable
     }
 
+    /**
+     * Whether element [index] is a record that a list shows as data, such as an expense named "Rent payment", rather than a
+     * control: the row itself of a list of rows outside a menu, or a text inside such a row that takes no press of its own,
+     * and in both cases no button. A form that scrolls holds its controls in a vertical container too, so a button there,
+     * or a button inside a row, such as "Make payment" or a row's "Pay", is a control and no record.
+     */
+    fun isDataRow(snapshot: ScreenSnapshot, index: Int): Boolean {
+        val element = snapshot.elements[index]
+        if (element.className.orEmpty().endsWith("Button")) return false
+        val row = row(snapshot, index) ?: return false
+        if (inMenu(snapshot, row)) return false
+        return index == row || !element.clickable
+    }
+
     // Whether the list that holds [row] is a menu: a list of a popup, a drop-down or a menu, or a window smaller than the screen.
     private fun inMenu(snapshot: ScreenSnapshot, row: Int): Boolean {
         val list = snapshot.elements[row].parent ?: return false
         if (MENU_CLASSES.any { snapshot.elements[list].className.orEmpty().contains(it) }) return true
         val window = snapshot.windows.firstOrNull { it.id == snapshot.elements[row].windowId } ?: return false
+        return isDialog(snapshot, window)
+    }
+
+    // Whether [window] is smaller than the screen, as a dialog, a popup or a menu is.
+    private fun isDialog(snapshot: ScreenSnapshot, window: WindowSummary): Boolean {
         val tallest = snapshot.windows.maxOfOrNull { it.bounds.height } ?: return false
         return window.bounds.height < tallest * 0.9
     }
 
     /**
-     * Whether element [index] is a search field's own control, such as its "Submit query" or "Clear query": its name or
-     * view ID holds a search word, and a search field of its window lies in its row. It searches or empties the field and
-     * sends or deletes nothing.
+     * Whether element [index] submits a search field's query, as its "Submit query" does: a search field's own control
+     * ([searchControl]) whose only word of sending is "submit". It searches and sends nothing; its other words, such as
+     * "Delete search", keep their categories.
      */
-    fun searchControl(snapshot: ScreenSnapshot, index: Int): Boolean {
+    fun submitsSearch(snapshot: ScreenSnapshot, index: Int): Boolean =
+        searchControl(snapshot, index) && LabelWords.onlyThese(ScreenTree.name(snapshot.elements[index]), Category.SENDING, SEARCH_SUBMIT)
+
+    /**
+     * Whether element [index] is a search field's own control, such as its "Submit query" or "Clear query": its name or
+     * view ID holds a search word, and a search field of its window lies in its row.
+     */
+    private fun searchControl(snapshot: ScreenSnapshot, index: Int): Boolean {
         val element = snapshot.elements[index]
         if (element.editable) return false
         val names = listOf(ScreenTree.name(element), ScreenTree.idName(element.viewId)?.replace('_', ' '))
@@ -245,15 +272,13 @@ internal object ContextRules {
             .any { LabelWords.holdsWord(it?.replace('_', ' '), SEARCH_WORDS) }
 
     /**
-     * What an affirming control ("Confirm", "Potvrdi") of window [windowId] does: the most restrictive category that the
-     * window's texts outside its controls name, such as a dialog's "Delete this note?", else accepting terms when such a
-     * text asks for agreement to an app's terms, or null when they name none.
+     * What an affirming control ("Confirm", "Potvrdi") of window [windowId] affirms: the most restrictive category that the
+     * window's texts outside its controls name, such as a dialog's "Delete this note?", or null when they name none.
      */
     fun affirmed(snapshot: ScreenSnapshot, windowId: Int): Category? = snapshot.elements
         .filter { it.windowId == windowId && !it.clickable && !it.editable }
         .mapNotNull { LabelWords.categoryOf(it.text ?: it.contentDescription) }
         .maxOrNull()
-        ?: Category.ACCEPTING_TERMS.takeIf { asksAgreement(snapshot, windowId) }
 
     /**
      * Whether a press on element [pressed], or on the OCR line [pointText] at a point, of [window] accepts an app's terms
@@ -272,15 +297,51 @@ internal object ContextRules {
     }
 
     // Whether a text of window [windowId] outside its controls asks for the owner's agreement to terms, a licence or a
-    // privacy policy, as "By continuing, you agree to the Terms of Service" does.
-    private fun asksAgreement(snapshot: ScreenSnapshot, windowId: Int): Boolean = snapshot.elements.any {
-        val text = it.text ?: it.contentDescription
-        it.windowId == windowId && !it.clickable && !it.editable && LabelWords.holdsWord(text, TERMS_WORDS) && LabelWords.holdsWord(text, AGREEING_WORDS)
+    // privacy policy: a statement of agreement that names them itself, as "By continuing, you agree to the Terms of Service"
+    // does, or whose next elements name them, as "By continuing, you agree to our" followed by a link "Terms of Service" does.
+    private fun asksAgreement(snapshot: ScreenSnapshot, windowId: Int): Boolean = snapshot.elements.indices.any { index ->
+        val element = snapshot.elements[index]
+        val text = element.text ?: element.contentDescription
+        element.windowId == windowId && !element.clickable && !element.editable && LabelWords.holdsWord(text, AGREEING_WORDS) &&
+            (LabelWords.holdsWord(text, TERMS_WORDS) || continuing(snapshot, index).any { LabelWords.holdsWord(ScreenTree.name(snapshot.elements[it]) ?: snapshot.elements[it].text, TERMS_WORDS) })
     }
 
-    /** Whether window [windowId] speaks of unsaved changes, as "Discard your changes?" does, in a text or a control's name. */
-    fun namesChanges(snapshot: ScreenSnapshot, windowId: Int): Boolean = snapshot.elements.any {
-        it.windowId == windowId && LabelWords.holdsWord(ScreenTree.name(it) ?: it.text, CHANGES_WORDS)
+    // The elements that continue the statement [index] on the screen: under the same parent, also one level inside a sibling,
+    // and starting on the statement's own lines or the line right below them, as a sentence's linked words do.
+    private fun continuing(snapshot: ScreenSnapshot, index: Int): List<Int> {
+        val statement = snapshot.elements[index]
+        val parent = statement.parent ?: return emptyList()
+        val lastLine = statement.bounds.bottom + statement.bounds.height
+        return snapshot.elements.indices.filter { other ->
+            val top = snapshot.elements[other].bounds.top
+            other != index && parent in ScreenTree.ancestors(snapshot, other).take(2) && top >= statement.bounds.top && top < lastLine
+        }
+    }
+
+    /**
+     * Whether the control [index] only dismisses unsaved edits (spec 12.2): it is named "Discard" alone or with the changes
+     * ("Discard changes"), and it stands in a dialog, a window smaller than the screen, whose own question speaks of unsaved
+     * changes ("Discard your changes?"), discards nothing but them and names no other delete. An explicit disposal of a draft
+     * or an item ("Discard draft", "Discard the draft?") stays a delete, and so does a "Discard" on a screen that only
+     * mentions a change somewhere.
+     */
+    fun dismissesEdits(snapshot: ScreenSnapshot, index: Int): Boolean {
+        val control = snapshot.elements[index]
+        val name = Normalizer.words(ScreenTree.name(control) ?: return false)
+        if (name.firstOrNull() != LabelWords.DISCARD || name.drop(1).any { it !in CHANGES_WORDS && it !in CHANGE_FILLERS }) return false
+        val window = snapshot.windows.firstOrNull { it.id == control.windowId }?.takeIf { isDialog(snapshot, it) } ?: return false
+        val question = snapshot.elements.filter { it.windowId == window.id && !it.clickable && !it.editable }.mapNotNull { it.text ?: it.contentDescription }
+        return question.any { LabelWords.holdsWord(it, CHANGES_WORDS) } && question.all(::discardsOnlyChanges)
+    }
+
+    // Whether [text] deletes nothing but changes: its only word of deleting is "discard", and each "discard" names changes,
+    // past "all", "your" and "the" ("Discard your changes?"), never a draft or an item.
+    private fun discardsOnlyChanges(text: String): Boolean {
+        if (!LabelWords.holds(text, Category.DELETING)) return true
+        if (!LabelWords.onlyThese(text, Category.DELETING, setOf(LabelWords.DISCARD))) return false
+        val words = Normalizer.words(text)
+        return words.indices.filter { words[it] == LabelWords.DISCARD }
+            .all { at -> words.drop(at + 1).dropWhile { it in CHANGE_FILLERS }.firstOrNull() in CHANGES_WORDS }
     }
 
     // The element that receives a press on [pressed] and the elements between them, as [clickedNames] reads them.
@@ -310,14 +371,15 @@ internal object ContextRules {
     }
 
     /**
-     * Whether [window] is a checkout or payment screen: its heading or one of its buttons holds a payment word. A row of a
-     * list of rows is data, such as an expense named "Rent payment", and no button.
+     * Whether [window] is a checkout or payment screen: its heading or one of its controls holds a payment word. A record
+     * of a list ([isDataRow]) is data, such as an expense named "Rent payment", and no control; a button in a form that
+     * scrolls, or in a row, is one.
      */
     fun isPayment(snapshot: ScreenSnapshot, window: WindowSummary): Boolean =
         LabelWords.holdsWord(heading(snapshot, window), PAYMENT_WORDS) ||
             snapshot.elements.indices.any { index ->
                 val element = snapshot.elements[index]
-                element.windowId == window.id && element.clickable && row(snapshot, index) == null && LabelWords.holdsWord(ScreenTree.name(element), PAYMENT_WORDS)
+                element.windowId == window.id && element.clickable && !isDataRow(snapshot, index) && LabelWords.holdsWord(ScreenTree.name(element), PAYMENT_WORDS)
             }
 
     /**

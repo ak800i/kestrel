@@ -520,6 +520,10 @@ object Tools {
                 "match" to string("A text that a row must hold to be done; leave it out for every row."),
                 "count" to integer("At most this many scrolls for read, or rows for other effects; omit for the whole list."),
                 "stop_text" to string("Stop when a row holding this text shows."),
+                "formatting" to boolean(
+                    "For read only: true when the answer depends on how rows look, such as red or struck-through text, which Kestrel then reads " +
+                        "on the phone at some cost of time; leave it out to read the text only.",
+                ),
                 "from" to string(
                     "Where an action on rows begins: top, the default, scrolls the list to its top first, so that the whole list is done; here begins " +
                         "at the rows that show: right after a repeat on the same list with the same effect, control and match, it goes on after the " +

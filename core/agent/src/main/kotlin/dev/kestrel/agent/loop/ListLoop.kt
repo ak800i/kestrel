@@ -201,12 +201,22 @@ data class LoopSpec(
 ) {
     override fun toString(): String = "LoopSpec(effect=$effect, control=${control != null}, match=${match != null}, count=$count, stop=${stopText != null}, start=$start)"
 
-    /** Whether [row] is one that the loop acts on: it holds the match, or every row when there is none. */
-    fun matches(row: LoopRow): Boolean = match == null || row.texts.any { holds(it, match) }
+    /** Whether [row] is one that the loop acts on: it holds the match as whole words, or every row when there is none. */
+    fun matches(row: LoopRow): Boolean = match == null || row.texts.any { holdsWords(it, match) }
 
     companion object {
         /** Whether [text] holds [part], both folded as the safety check reads a screen's text. */
         fun holds(text: String, part: String): Boolean = Normalizer.normalize(text).contains(Normalizer.normalize(part))
+
+        /**
+         * Whether [text] holds the words of [part] whole and in a row, both folded as the safety check reads a screen's text,
+         * so that a match "Ana" never finds "Diana".
+         */
+        fun holdsWords(text: String, part: String): Boolean {
+            val wanted = Normalizer.words(part).takeIf { it.isNotEmpty() } ?: return false
+            val words = Normalizer.words(text)
+            return (0..words.size - wanted.size).any { start -> wanted.indices.all { words[start + it] == wanted[it] } }
+        }
 
         /** At most this many actions per call (I11). */
         const val MAX_ACTIONS = 100

@@ -25,6 +25,7 @@ import dev.kestrel.screen.model.ScrollMeasure
 import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.read.AccessibilityWindowData
+import dev.kestrel.screen.read.Editor
 import dev.kestrel.screen.read.LiveSnapshot
 import dev.kestrel.screen.read.ScreenChangeTracker
 import dev.kestrel.screen.read.SnapshotCache
@@ -908,18 +909,19 @@ class ScreenActions internal constructor(
         return ActionResult.Done(method)
     }
 
-    // [settled]'s wait after Kestrel typed into a field, which gives the app time to react to the text (SnapshotCache.awaitAfterTyping).
+    // [settled]'s wait after the agent typed into a field, which gives the app time to react to the text before the agent's next
+    // observation (SnapshotCache.awaitAfterEdit): only the agent types with setText.
     private suspend fun typed(method: ActionMethod, sent: Long): ActionResult {
-        awaitSettled(sent, typing = true)
+        awaitSettled(sent, Editor.AGENT)
         return ActionResult.Done(method)
     }
 
     // The wait of [settled] and [typed]: whether the screen went quiet within the command's budget.
-    private suspend fun awaitSettled(sent: Long, typing: Boolean = false): Boolean {
+    private suspend fun awaitSettled(sent: Long, edit: Editor? = null): Boolean {
         // The settle wait belongs to the action, so that no event of it counts as the owner's (design D19 of sub-project 5).
         own.begin()
         try {
-            return if (typing) snapshots.awaitAfterTyping(sent) else snapshots.awaitAfterAction(sent)
+            return if (edit != null) snapshots.awaitAfterEdit(sent, edit) else snapshots.awaitAfterAction(sent)
         } finally {
             own.end()
         }
