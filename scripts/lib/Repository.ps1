@@ -73,7 +73,8 @@ function Get-CaptureKeysFile { 'eval\local\pcapdroid-keys.json' }
 
 # Runs the repository's Gradle wrapper with $GradleConsoleArgument and the arguments, in the repository's root folder, so
 # that Gradle builds this repository's project. It is the scripts' one way to Gradle (scripts\gradle.ps1, connected-test.ps1
-# and install.ps1 run Gradle only through it), so it is also where a caller's own --console option is refused, before
+# and install.ps1 run Gradle only through it, as build jobs under the build jobs' lock: Invoke-GradleJob in
+# scripts\lib\Session.ps1), so it is also where a caller's own --console option is refused, before
 # anything else and whatever the caller is: it throws without waiting for the room of a run and without starting Gradle
 # (Assert-NoGradleConsoleArgument). It stands in for the wrapper itself: Gradle's output is its output, and
 # $LASTEXITCODE is Gradle's exit code. The caller's current folder is put back afterwards. A call that names a task runs,

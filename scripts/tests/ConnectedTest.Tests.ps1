@@ -19,6 +19,8 @@ Describe 'connected-test.ps1' {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\connected-test.ps1') -Destination (Join-Path $root 'scripts')
         . "$PSScriptRoot\ScriptLibrary.ps1"
         Copy-ScriptLibrary -Root $root -Library 'WatchedRun.ps1', 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1'
+        # A repository of its own, whose .superpowers\sdd holds the build jobs' lock (Get-LockFolder).
+        git -C $root init -q
         # This computer for the memory guard of every Gradle run (Wait-GradleMemory), from the files of Set-FakeHostRoom.
         Set-FakeHostRoom -Root $root
         $connectedTest = Join-Path $root 'scripts\connected-test.ps1'
@@ -34,6 +36,9 @@ Describe 'connected-test.ps1' {
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-arguments.txt''), ($args -join [char]10))'
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-serial.txt''), "$env:ANDROID_SERIAL")'
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-folder.txt''), (Get-Location).ProviderPath)'
+            # Who held the build jobs' lock while this Gradle run ran.
+            '$jobLock = Join-Path $PSScriptRoot ''.superpowers\sdd\gradle.lock'''
+            '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-lock.txt''), $(if (Test-Path -LiteralPath $jobLock) { [IO.File]::ReadAllText($jobLock) } else { ''none'' }))'
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-notices.txt''), ((Get-ChildItem -LiteralPath "$env:KESTREL_WATCH_LOG.watch" -Filter ''notice-*.json'' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join [char]10))'
             '$state = [IO.File]::ReadAllText($env:KESTREL_FAKE_ADB) | ConvertFrom-Json'
             # Each run, with Kestrel's permissions at its start, as the device tests find them.
@@ -205,6 +210,30 @@ Describe 'connected-test.ps1' {
             Remove-Item -LiteralPath (Join-Path $root 'fake-emulators.txt'), (Join-Path $root 'fake-memory.txt') -ErrorAction SilentlyContinue
         }
         $arguments | Should -Not -Exist
+    }
+
+    # The release of 1.2.3, 2026-12-24/25: another job's gradle.ps1 --stop ended two :app runs in the middle, because the
+    # Gradle runs of connected-test.ps1 took no lock. Each of them is a build job and holds the build jobs' lock
+    # (gradle.lock) while it runs, as gradle.ps1's builds do, so that a stop waits for it.
+    It 'holds the build jobs'' lock while each Gradle run runs, and starts no Gradle run while another job holds it' {
+        $jobLock = Join-Path $root '.superpowers\sdd\gradle.lock'
+        $timeout = $env:KESTREL_LOCK_TIMEOUT_SECONDS
+        $env:KESTREL_LOCK_TIMEOUT_SECONDS = '1'
+        New-Item -ItemType File -Path $jobLock -Force -Value 'another, since yesterday' | Out-Null
+        try {
+            { Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest') } | Should -Throw -ExpectedMessage 'Timed out after 1 seconds waiting for gradle, held by another.'
+            $arguments | Should -Not -Exist
+        } finally {
+            Remove-Item -LiteralPath $jobLock
+            $env:KESTREL_LOCK_TIMEOUT_SECONDS = $timeout
+        }
+
+        $run = Invoke-ConnectedTest -Arguments @(':app:connectedDebugAndroidTest', '-Pandroid.testInstrumentationRunnerArguments.package=dev.kestrel.app.agent')
+
+        $run.Code | Should -Be 0
+        @(Get-Content -LiteralPath (Join-Path $root 'gradlew-runs.txt')).Count | Should -Be 2
+        [IO.File]::ReadAllText((Join-Path $root 'gradlew-lock.txt')) | Should -Not -BeExactly 'none'
+        $jobLock | Should -Not -Exist
     }
 
     It 'tells its watchdog, while Gradle runs, that the files of the tests'' results show their progress' {

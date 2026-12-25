@@ -16,7 +16,8 @@ import kotlin.time.Duration.Companion.seconds
  * What every run needs, checked before the first run (design D5 and D7 of sub-project 6): Kestrel's debug build and, for
  * the fixtures, `:testapp` installed as the worktree builds it (through [Installer] when missing or when the installed APK is
  * not the build's, plan 8E's final fix round; `:testapp` leaves the A71 again when the tool
- * installed it there, as install.ps1 says the session that installs it must), its accessibility service on, test mode on
+ * installed it there, as install.ps1 says the session that installs it must), its accessibility service on, the screen kept
+ * on while the device is plugged in ("Stay awake", with a restore), test mode on
  * (turned on with a restore when it is off, so that the work goes on without the owner) and Kestrel listening. The hooks'
  * content call starts Kestrel's process itself, also after a force-stop. A problem is a [Refusal], before any run.
  */
@@ -35,6 +36,7 @@ class Preflight(
         }
         checkBuild()
         if (needsTestApp) prepareTestApp()
+        stayAwake()
         conversationHooks()
         testModeOn()
         if (dryClock && hooks.voiceState()["mode"] == "off") startSilent()
@@ -106,6 +108,18 @@ class Preflight(
     }
 
     private fun installed(packageName: String): Boolean = Dumps.packageListed(device.read("pm list packages $packageName"), packageName)
+
+    // The evaluation is the owner, who is there for the whole series: the screen stays on while the device is plugged in,
+    // also when a task's setup shortens the screen's timeout, because Kestrel keeps a goal's final words for an owner whose
+    // screen is off and holds his conversation open until he is back (design 6.4 of sub-project 7). Its restore is pushed
+    // before the series' cleanup of the hooks' conversations, so it runs after that cleanup, with the screen still on.
+    private fun stayAwake() {
+        val before = device.read("settings get global $STAY_ON").joinToString("").trim()
+        val undo = if (before == "null") "settings delete global $STAY_ON" else "settings put global $STAY_ON $before"
+        val byHand = "Run: adb -s ${device.serial} shell $undo"
+        restores.push("the setting \"Stay awake\" as before on ${device.serial}", byHand) { device.idempotent(undo) }
+        restores.change("the screen kept on on ${device.serial}", byHand) { device.idempotent("svc power stayon true") }
+    }
 
     // The fixture app as the worktree builds it: installed when it is missing, and again when the installed APK is not the
     // build's, since its versionCode never changes (plan 8E's final fix round). It leaves the A71 again only when the
@@ -181,6 +195,7 @@ class Preflight(
 
     private companion object {
         const val KESTREL = "dev.kestrel"
+        const val STAY_ON = "stay_on_while_plugged_in"
         val LISTENING = 90.seconds
         val LISTENING_EVERY = 3.seconds
         val SHA256 = Regex("[0-9a-f]{64}")
