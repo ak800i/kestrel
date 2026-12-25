@@ -5,6 +5,7 @@ param()
 BeforeAll {
     . "$PSScriptRoot/../lib/Kestrel.ps1"
     . "$PSScriptRoot/../lib/Repository.ps1"
+    . "$PSScriptRoot/../lib/Session.ps1"
 }
 
 Describe 'The host toolchain' {
@@ -82,7 +83,7 @@ Describe 'The JDK of the scripts' {
 
     It 'is the JDK that Gradle runs the build on, which its task jdkHome names' {
         $env:JAVA_HOME = Join-Path $TestDrive 'the JDK that started PowerShell'
-        Mock Invoke-RepositoryGradle {
+        Mock Invoke-GradleJob {
             [IO.File]::WriteAllText((Join-Path $root 'build/jdk-home.txt'), $jdk)
             $global:LASTEXITCODE = 0
         }
@@ -90,14 +91,14 @@ Describe 'The JDK of the scripts' {
         Use-KestrelJdk
 
         $env:JAVA_HOME | Should -BeExactly $jdk
-        Should -Invoke Invoke-RepositoryGradle -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Invoke-GradleJob -Times 1 -Exactly -ParameterFilter {
             ($Arguments -join ' ') -ceq '--quiet --no-daemon jdkHome'
         }
     }
 
     It 'refuses when Gradle cannot name it, and leaves JAVA_HOME as it was' {
         $env:JAVA_HOME = Join-Path $TestDrive 'the JDK that started PowerShell'
-        Mock Invoke-RepositoryGradle { $global:LASTEXITCODE = 1 }
+        Mock Invoke-GradleJob { $global:LASTEXITCODE = 1 }
 
         { Use-KestrelJdk } | Should -Throw '*jdkHome*exit code 1*'
         $env:JAVA_HOME | Should -BeExactly (Join-Path $TestDrive 'the JDK that started PowerShell')
@@ -106,7 +107,7 @@ Describe 'The JDK of the scripts' {
     It 'refuses a JDK home without java' {
         $empty = Join-Path $TestDrive 'no JDK'
         New-Item -ItemType Directory -Force -Path $empty | Out-Null
-        Mock Invoke-RepositoryGradle {
+        Mock Invoke-GradleJob {
             [IO.File]::WriteAllText((Join-Path $root 'build/jdk-home.txt'), $empty)
             $global:LASTEXITCODE = 0
         }
