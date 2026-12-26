@@ -28,8 +28,9 @@
 #              first download into app-data.lock.json, and without it the cache is checked against the lock.
 #   run        B8, a trial: [-Tasks <a,b>] -Trial <name> -Kind smoke|baseline|part|round|final -Configuration a|b
 #              [-Model <id>], or -Resume <folder> [-AfterAbort <reviewed reason>]; it cold-boots kestrel-aw first, the
-#              runner stops after every ten instances, and the script closes the session, cold-boots kestrel-aw, opens it
-#              again and resumes, until the suite is done; then it ends the session and runs the egress check. Exit codes
+#              runner stops after every ten instances that leave one to run, and the script closes the session,
+#              cold-boots kestrel-aw, opens it again and resumes, until the suite is done; then it ends the session and
+#              runs the egress check. Exit codes
 #              21 (abort) and 22 (egress) stop the trial for the controller.
 #              Without -Trial, a run of the named tasks only (plan 9B's fast loop, Invoke-BenchmarkRun): -Tasks <a,b>
 #              [-Repeat <n>] [-Configuration a|b, b by default] [-Model <id>] refuses a worktree with uncommitted changes

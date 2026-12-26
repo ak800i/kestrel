@@ -46,7 +46,9 @@ class RunAbort(BaseException):
 
 
 class StopAfter(BaseException):
-  """The runner's planned stop after its `--stop_after` new instances, for the scheduled cold boot (decision 4)."""
+  """The runner's planned stop after its `--stop_after` new instances, for the scheduled cold boot (decision 4): raised as
+  the next new instance begins, never after the last one, so that a part whose size is a multiple of `--stop_after` ends
+  as done instead of stopping for a cold boot before no task (plan 9B, A91)."""
 
 
 class KestrelMachineryError(Exception):
@@ -161,8 +163,12 @@ class AttemptContext:
     self.recovery: dict[str, str] = {}
     self.faults: dict[str, str | None] = {}
     self.budgets: dict[str, int] = {}
+    # The planned stop (StopAfter's reason) that the checkpointer set after its last new instance, for the next one's begin.
+    self.stop: str | None = None
 
   def begin(self, task: str, instance: str) -> None:
+    if self.stop is not None:
+      raise StopAfter(self.stop)
     self.task, self.instance, self.attempt = task, instance, None
 
   def prepared(self) -> str:
@@ -178,7 +184,7 @@ class AttemptContext:
 
 class LifecycleCheckpointer(checkpointer_lib.Checkpointer):
   """AndroidWorld's IncrementalCheckpointer with decision 24's rules where records are written and read, and the stop
-  after `stop_after` new instances."""
+  after `stop_after` new instances, which the next instance's begin raises (AttemptContext.stop)."""
 
   def __init__(self, directory: str, context: AttemptContext, stop_after: int | None = None,
                on_saved: Callable[[Episode, str], None] | None = None):
@@ -198,7 +204,7 @@ class LifecycleCheckpointer(checkpointer_lib.Checkpointer):
       self._on_saved(episodes[0], task_name)
     self._saved += 1
     if self._stop_after is not None and self._saved >= self._stop_after:
-      raise StopAfter(f'{self._saved} new instances')
+      self._context.stop = f'{self._saved} new instances'
 
   def _judged(self, episode: Episode, instance: str) -> Episode:
     if episode.get(constants.EpisodeConstants.EXCEPTION_INFO) is None:

@@ -485,10 +485,12 @@ function Invoke-BenchmarkSetup([string]$Root, [string]$Serial, [switch]$RecordAp
 
 # B8: a trial (decision 4) in $Folder, a new one's (New-BenchmarkTrialFolder) or a resumed one's: the app data checked
 # against the lock; then, until the suite is done, a cold boot of kestrel-aw, androidworld open (which creates or reopens
-# the trial's session), the runner with --stop_after $BenchmarkBatch, and androidworld close; at the end the session's
-# end and the egress check, and in every case the device's automatic time back on. -Warm starts the first batch on the
-# running kestrel-aw that the caller verified, without a cold boot (a run of named tasks, Invoke-BenchmarkRun); every
-# later batch starts after a cold boot. Returns 0, 21 for an abort, 22 for a failed egress check, or the runner's code.
+# the trial's session), the runner with --stop_after $BenchmarkBatch, and androidworld close, also when the runner failed;
+# at the end the session's end and the egress check, and in every case the device's automatic time back on. The runner
+# stops only with an instance left (run_kestrel.py), so no cold boot follows the last task, and a trial whose tasks are
+# done is always ended and judged. -Warm starts the first batch on the running kestrel-aw that the caller verified,
+# without a cold boot (a run of named tasks, Invoke-BenchmarkRun); every later batch starts after a cold boot. Returns 0,
+# 21 for an abort, 22 for a failed egress check, or the runner's code.
 function Invoke-BenchmarkTrial([string]$Root, [string]$Serial, [string]$Folder, [string]$Tasks, [string]$AfterAbort, [switch]$Warm) {
     $paths = Get-AndroidWorldPaths $Root
     Write-Host "The trial's folder is $Folder."
@@ -507,10 +509,17 @@ function Invoke-BenchmarkTrial([string]$Root, [string]$Serial, [string]$Folder, 
             if ($Tasks) { $arguments += @('--tasks', $Tasks) }
             if ($AfterAbort) { $arguments += @('--after_abort', $AfterAbort) }
             Remove-Item -LiteralPath (Join-Path $Folder 'connected.json') -ErrorAction SilentlyContinue
-            $code = Invoke-BenchmarkRunner -Root $Root -Serial $Serial -EvalTool $tool -Arguments $arguments -Connected (Join-Path $Folder 'connected.json') -NoticeMinutes 15 `
-                -Temp (Get-BenchmarkRunTemp -Root $Root -Serial $Serial)
-            Invoke-BenchmarkEval @('androidworld', 'actions', '--device', $Serial, '--trial', $Folder)
-            Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $Folder)
+            try {
+                $code = Invoke-BenchmarkRunner -Root $Root -Serial $Serial -EvalTool $tool -Arguments $arguments -Connected (Join-Path $Folder 'connected.json') -NoticeMinutes 15 `
+                    -Temp (Get-BenchmarkRunTemp -Root $Root -Serial $Serial)
+            } finally {
+                # Every batch's capture is closed, also after a failed runner, so that the trial can be resumed or ended.
+                try {
+                    Invoke-BenchmarkEval @('androidworld', 'actions', '--device', $Serial, '--trial', $Folder)
+                } finally {
+                    Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $Folder)
+                }
+            }
         }
         if ($code -ne 0) { return $code }
         Invoke-BenchmarkEval @('androidworld', 'close', '--device', $Serial, '--trial', $Folder, '--end-trial')

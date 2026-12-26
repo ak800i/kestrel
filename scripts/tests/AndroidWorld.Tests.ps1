@@ -379,6 +379,25 @@ Describe 'The fast loop of plan 9B' {
         Should -Invoke Invoke-KestrelColdBoot -Times 3 -Exactly
     }
 
+    # Plan 9B, A91: a trial must never be left with a capture open; a batch whose runner failed is closed all the same.
+    It 'closes a batch whose runner failed, and ends no trial that has tasks left' {
+        Mock Test-AndroidWorldAppData { @() }
+        Mock Get-EvalToolCommand { 'tool' }
+        Mock Get-Adb { 'adb' }
+        Mock Invoke-KestrelColdBoot {}
+        Mock Invoke-BenchmarkEval {}
+        Mock Invoke-BenchmarkEgressCheck { 0 }
+        Mock Invoke-AndroidWorldPython { 0 }
+        Mock Invoke-SettingsCommand {}
+        Mock Invoke-BenchmarkRunner { throw 'the runner failed' }
+
+        { Invoke-BenchmarkTrial -Root $root -Serial emulator-5570 -Folder (Join-Path $root 'eval-results\t1') -Tasks 'TasksDueNextWeek' -Warm } | Should -Throw 'the runner failed'
+        Should -Invoke Invoke-BenchmarkEval -Times 1 -Exactly -ParameterFilter { $Arguments[1] -eq 'actions' }
+        Should -Invoke Invoke-BenchmarkEval -Times 1 -Exactly -ParameterFilter { $Arguments[1] -eq 'close' -and $Arguments -notcontains '--end-trial' }
+        Should -Invoke Invoke-BenchmarkEval -Times 0 -Exactly -ParameterFilter { $Arguments -contains '--end-trial' }
+        Should -Invoke Invoke-BenchmarkEgressCheck -Times 0 -Exactly
+    }
+
     It 'cold-boots a degraded kestrel-aw before a run and refuses a busy one' {
         Mock Invoke-KestrelColdBoot {}
         Mock Get-EmulatorHealthRefusal { [pscustomobject]@{ Kind = 'Degraded'; Message = 'the sensors HAL is above its limit' } }

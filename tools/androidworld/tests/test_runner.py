@@ -79,6 +79,24 @@ def test_the_checkpointer_stops_after_its_new_instances(tmp_path):
   assert sum(1 for e in events if e.startswith('init:')) == 10
 
 
+# Plan 9B, A91: a part of 20 tasks stopped after its twentieth, the script cold-booted for a batch that had no task, and a
+# refused cold boot left the trial open with its captures unjudged.
+def test_the_checkpointer_does_not_stop_after_the_suites_last_instance(tmp_path):
+  events = []
+  ids = iter(f'a{i}' for i in range(50))
+  context = lifecycle.AttemptContext(lifecycle.AttemptLedger(str(tmp_path)), lambda: next(ids))
+  import kestrel_agent
+  import kestrel_tool
+  tool = kestrel_tool.KestrelTool(FakeBridge(FakeKestrel(events)), 'emulator-5570', str(tmp_path), context, echo=lambda s: None)
+  agent = kestrel_agent.KestrelAgent(FakeEnv(events), tool, context)
+  checkpointer = lifecycle.LifecycleCheckpointer(str(tmp_path / 'c'), context, stop_after=10)
+  suite = suite_utils.Suite()
+  for i in range(10):
+    suite[f'T{i:02d}'] = [make_task(f'T{i:02d}', f'Goal {i}.', events)]
+
+  suite_utils.run(run_kestrel.tracked(suite, context), agent, checkpointer=checkpointer, process_episodes_fn=lambda *a, **k: None)
+  assert sum(1 for e in events if e.startswith('init:')) == 10
+
 def _inventory(tmp_path):
   root = tmp_path / 'repo'
   (root / 'tools' / 'androidworld' / '.venv').mkdir(parents=True)

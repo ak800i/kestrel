@@ -9,9 +9,9 @@ restarts the adb server (`keep_shared_adb_server`), which every device of this c
 manifest with the harness fingerprint, and refuses a resume whose fingerprint changed, naming each changed part. Its
 setup runs AndroidWorld's app setup through `emulator_setup`, which keeps the app snapshots where a boot keeps them.
 
-Exit codes: 0 when the suite is done, 3 when an app's setup failed (`emulator_setup`), 10 after `--stop_after` new
-instances (the script cold-boots kestrel-aw and resumes), 21 after an abort (`abort.json`), 2 for a refusal before any
-task.
+Exit codes: 0 when the suite is done, 3 when an app's setup failed (`emulator_setup`), 10 when it stopped after
+`--stop_after` new instances with an instance left (the script cold-boots kestrel-aw and resumes), 21 after an abort
+(`abort.json`), 2 for a refusal before any task.
 """
 
 from __future__ import annotations
