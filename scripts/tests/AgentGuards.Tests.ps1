@@ -135,6 +135,14 @@ Describe 'Agent guardrails' {
         foreach ($file in $files) { Get-Content -LiteralPath (Join-Path $target $file) | Should -Be 'fixture-only' }
         git -C $target status --short | Should -BeNullOrEmpty
     }
+    It 'never copies a run''s recovery records, which hold the owner''s alarms and belong to the worktree that ran it' {
+        $target = Join-Path $scratch 'tree without records'
+        foreach ($file in 'eval\local\recovery\run-1.json', 'eval\local\recovery\run-1-2.pending', 'eval\local\recovery\create.lock') {
+            New-Item -Path (Join-Path $root $file) -ItemType File -Force -Value 'fixture-only' | Out-Null
+        }
+        & "$bin\new-worktree.ps1" -Branch fixture-records -Path $target -From HEAD *>&1 | Out-Null
+        Test-Path -LiteralPath (Join-Path $target 'eval\local\recovery') | Should -BeFalse
+    }
     It 'refuses missing inputs before the watchdog starts' {
         $ErrorActionPreference = 'Continue'
         Add-Content -LiteralPath "$bin\lib\Watchdog.ps1" -Value 'function Invoke-WatchedRun { throw "reached watchdog" }'
