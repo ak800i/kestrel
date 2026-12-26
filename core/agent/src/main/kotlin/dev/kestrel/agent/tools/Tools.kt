@@ -3,10 +3,13 @@ package dev.kestrel.agent.tools
 import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.HistoryPort
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.loop.LoopStart
+import dev.kestrel.agent.loop.RowEffect
 import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.providers.chat.ToolSpec
 import dev.kestrel.safety.Category
+import dev.kestrel.safety.TextPlace
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -57,9 +60,10 @@ object Tools {
     const val SEARCH_CONVERSATIONS = "search_conversations"
     const val SKILL = "skill"
     const val LIST_ALARMS = "list_alarms"
+    const val REPEAT = "repeat"
 
     /** The tools whose call declares a category: those that act on an element. */
-    val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER)
+    val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER, REPEAT)
 
     /**
      * The tools that act on the screen in an app's window, on an element or the screen before them: a routine's step of one
@@ -73,6 +77,12 @@ object Tools {
      * (design 7.2 of sub-project 7). `wait` and `look_closer` only look, and the dialogue tools only talk.
      */
     val ACTING: Set<String> = WITH_CATEGORY + setOf(BACK, HOME, OPEN_APP, OPEN_URL, OPEN_DEEP_LINK, OPEN_SETTINGS)
+
+    /** The argument of a checklist's update that rides along with another call of the same reply. */
+    const val RIDE = "checklist"
+
+    internal const val FOCUS = "focus_id"
+    internal val CHECKLIST_FIELDS = setOf(RIDE, "completes", FOCUS)
 
     internal const val REASON_LIMIT = 120
     internal const val QUESTION_LIMIT = 200
@@ -105,8 +115,13 @@ object Tools {
 
     private fun boolean(description: String): JsonObject = JsonObject(mapOf("type" to JsonPrimitive("boolean"), "description" to JsonPrimitive(description)))
 
-    private fun array(description: String, items: JsonObject): JsonObject =
-        JsonObject(mapOf("type" to JsonPrimitive("array"), "description" to JsonPrimitive(description), "items" to items))
+    private fun array(description: String?, items: JsonObject): JsonObject = JsonObject(
+        buildMap {
+            put("type", JsonPrimitive("array"))
+            if (description != null) put("description", JsonPrimitive(description))
+            put("items", items)
+        },
+    )
 
     private fun objectOf(properties: List<Pair<String, JsonObject>>, required: List<String>, description: String? = null): JsonObject = JsonObject(
         buildMap {
@@ -120,30 +135,84 @@ object Tools {
     private val target = "target" to integer("${RuleStatements.TARGET} ${RuleStatements.OCR_LINE}")
     private val optionalTarget = "target" to integer("${RuleStatements.TARGET} ${RuleStatements.OCR_LINE} Leave it out for the whole screen.")
     private val reason = "reason" to string("Why this action, in a few words; at most $REASON_LIMIT characters. Logged, never spoken.")
-    private val category = "category" to string(
-        "${RuleStatements.CATEGORY} The kind of this action: reading, typing the owner's request, ordinary settings, typing text from the screen, sending, " +
-            "calls, deleting, payments, credentials or protected settings. Kestrel's code checks it.",
-        Category.ACTIONS.map { it.wire },
-    )
+
+    // The system prompt says what each category covers, once for every tool that declares one.
+    private val category = "category" to string("${RuleStatements.CATEGORY} Kestrel's code checks it.", Category.ACTIONS.map { it.wire })
     private val direction = "direction" to string("Which way to move the content's view: up, down, left or right.", DIRECTIONS)
 
-    private fun tool(name: String, description: String, properties: List<Pair<String, JsonObject>>, required: List<String>) =
-        ToolSpec(name, description, objectOf(properties, required))
+    internal val itemStates = ItemState.entries.filterNot { it == ItemState.DOING }.associateBy { it.wire }
+    private val states = itemStates.keys.toList()
+    private val focus = FOCUS to string("One existing open id, e.g. c2. Omit until Kestrel assigns ids.")
+    private val ridingItem = objectOf(
+        listOf(
+            "id" to JsonObject(mapOf("type" to JsonPrimitive("string"))),
+            "text" to JsonObject(mapOf("type" to JsonPrimitive("string"))),
+            "state" to JsonObject(mapOf("type" to JsonPrimitive("string"), "enum" to JsonArray(states.map(::JsonPrimitive)))),
+            "answer" to JsonObject(mapOf("type" to JsonPrimitive("boolean"))),
+            "step" to JsonObject(mapOf("type" to JsonPrimitive("integer"))),
+            "why" to JsonObject(mapOf("type" to JsonPrimitive("string"))),
+        ),
+        listOf("state"),
+    )
 
-    val ALL: List<ToolSpec> = listOf(
+    /**
+     * The checklist's fields that ride along with [name]'s call (plan 9B, A72). The system prompt defines them once, and
+     * [UPDATE_CHECKLIST] describes their items, so each tool carries only their types (A83: their descriptions in every
+     * tool took a local Ollama model's room for a task); finish's `completes` keeps the rule that only it has.
+     */
+    private fun ride(name: String): List<Pair<String, JsonObject>> = listOf(
+        RIDE to array(null, ridingItem),
+        FOCUS to JsonObject(mapOf("type" to JsonPrimitive("string"))),
+        "completes" to array(if (name == FINISH) RuleStatements.ANSWER else null, JsonObject(mapOf("type" to JsonPrimitive("string")))),
+    )
+
+    private fun tool(name: String, description: String, properties: List<Pair<String, JsonObject>>, required: List<String>): ToolSpec =
+        ToolSpec(name, description, objectOf(if (name in RIDES) properties + ride(name) else properties, required))
+
+    /**
+     * The data tools and the intent tools, which a round without data tools neither describes nor accepts (plan 9B,
+     * decision 20): it works through the screen, and opens apps by their launcher entry with [OPEN_APP].
+     */
+    val DATA_AND_INTENT: Set<String> = setOf(
+        FIND_CONTACT, FIND_MEDIA, SHARE_MEDIA, LIST_EVENTS, CREATE_EVENT, SET_ALARM, SET_TIMER, LIST_NOTIFICATIONS, LIST_SMS, COMPOSE_SMS,
+        LIST_CALLS, GET_LOCATION, MEDIA_CONTROL, NAVIGATE, ADD_CONTACT, DELETE_CONTACT, SEARCH_CONVERSATIONS, OPEN_URL, OPEN_DEEP_LINK, OPEN_SETTINGS,
+        LIST_ALARMS,
+    )
+
+    val RIDES: Set<String> = ACTING + DATA_AND_INTENT + FINISH
+
+    // Every tool in its order, each description rendered from [capabilities], without the tools that they do not offer.
+    private fun specs(capabilities: Capabilities): List<ToolSpec> = listOf(
         tool(TAP, "Tap an element of the newest observation.", listOf(target, reason, category), listOf("target", "reason", "category")),
         tool(LONG_PRESS, "Long-press an element of the newest observation.", listOf(target, reason, category), listOf("target", "reason", "category")),
         tool(
             TYPE_TEXT,
-            "${RuleStatements.EDITABLE} A placeholder such as [OTP_1] is typed as its real value only after the owner's yes. ${RuleStatements.KNOWN_PLACEHOLDERS} " +
-                RuleStatements.PLACEHOLDER_PLACES,
-            listOf(target, "text" to string("The field's whole new text."), reason, category),
+            "${RuleStatements.EDITABLE} The field needs no tap first, which would be a step of its own. A placeholder such as [OTP_1] is typed as its real value only after the owner's yes. ${RuleStatements.KNOWN_PLACEHOLDERS} " +
+                RuleStatements.placeholderPlaces(capabilities),
+            listOf(
+                target,
+                "text" to string("The text to type: the field's whole new text, or with at start or end, only the text to add."),
+                "at" to string(
+                    "Where the text goes: whole, the default, replaces the field's whole text; start adds it before the text that the field holds, " +
+                        "and end after it, keeping that text. Put any space or line break between them into text.",
+                    TextPlace.entries.map { it.wire },
+                ),
+                reason,
+                category,
+            ),
             listOf("target", "text", "reason", "category"),
         ),
         tool(
             SCROLL,
             "Scroll an element, or the largest scrollable element of the screen, to show more content in the given direction: down shows what is below.",
-            listOf(direction, optionalTarget, reason, category),
+            listOf(
+                direction, optionalTarget,
+                "far" to boolean(
+                    "Fling it many pages at once, as to go back to a list's top or reach its end without reading the pages between; each fling " +
+                        "is one step. Leave it out to scroll one page.",
+                ),
+                reason, category,
+            ),
             listOf("direction", "reason", "category"),
         ),
         tool(
@@ -186,7 +255,7 @@ object Tools {
         ),
         tool(
             LOOK_CLOSER,
-            "When the observation misses something that the screen shows: the first call reads text with OCR, the second may send a screenshot, the third asks the owner to pick a number.",
+            "When the observation misses something that the screen shows: the first call reads text with OCR, the second may send a screenshot, the third asks the owner to pick a number. On a target whose text was cut, each call first reads that whole text in pages.",
             listOf(optionalTarget, reason),
             listOf("reason"),
         ),
@@ -298,13 +367,21 @@ object Tools {
             listOf(
                 "summary" to string("What was done; at most $SUMMARY_LIMIT characters."),
                 "evidence" to array(
-                    "What shows that the task is done: elements of the newest observation, or the steps of data tools. ${RuleStatements.TARGET_OR_STEP} " +
-                        "${RuleStatements.STILL_SHOWN} ${RuleStatements.SENT_SHOWN}",
+                    if (capabilities.dataTools) {
+                        "What shows that the task is done: elements of the newest observation, or the steps of data tools. ${RuleStatements.TARGET_OR_STEP} " +
+                            "${RuleStatements.STILL_SHOWN} ${RuleStatements.SENT_SHOWN}"
+                    } else {
+                        "What shows that the task is done: elements of the newest observation, or the steps that the owner did. " +
+                            "${RuleStatements.TARGET_OR_STEP_OWNER} ${RuleStatements.STILL_SHOWN} ${RuleStatements.SENT_SHOWN}"
+                    },
                     objectOf(
-                        listOf(
+                        listOfNotNull(
                             "target" to integer(RuleStatements.TARGET),
-                            "step" to integer("${RuleStatements.EVIDENCE_STEP} A step that acted on the screen is no evidence: cite its element instead."),
-                            "command" to integer(RuleStatements.EVIDENCE_COMMAND),
+                            "step" to integer(
+                                "${if (capabilities.dataTools) RuleStatements.EVIDENCE_STEP else RuleStatements.EVIDENCE_STEP_OWNER} " +
+                                    "A step that acted on the screen is no evidence: cite its element instead.",
+                            ),
+                            ("command" to integer(RuleStatements.EVIDENCE_COMMAND)).takeIf { capabilities.dataTools },
                             "checked" to boolean(RuleStatements.CHECKED),
                             "percent" to integer(RuleStatements.PERCENT),
                         ),
@@ -371,20 +448,21 @@ object Tools {
         // Design 7.2 of sub-project 7: ChecklistRules checks the list, Kestrel gives the ids.
         tool(
             UPDATE_CHECKLIST,
-            "Write the goal's checklist before you work on it: the steps to reach the owner's goal and the state of each. ${RuleStatements.LEFT_OUT} " +
-                "${RuleStatements.DONE_BY_STEP} ${RuleStatements.ONE_DOING} ${RuleStatements.NOT_TWICE}",
+            "Plan the goal. Send only changes. ${RuleStatements.DONE_BY_STEP} ${RuleStatements.ONE_DOING}",
             listOf(
+                focus,
                 "items" to array(
                     "${RuleStatements.ITEMS} New steps go at the end, in the order given.",
                     objectOf(
                         listOf(
                             "id" to string(RuleStatements.ITEM_ID),
-                            "text" to string("One step, in a few words; at most ${ChecklistRules.TEXT_LIMIT} characters. ${RuleStatements.DONE_TEXT}"),
-                            "state" to string("The step's state: todo, doing, done, skipped or failed.", ItemState.entries.map { it.wire }),
+                            "text" to string("Required for a new item; at most ${ChecklistRules.TEXT_LIMIT} characters. ${RuleStatements.DONE_TEXT}"),
+                            "state" to string("Use todo for new work.", states),
+                            "answer" to boolean("Set only on creation for an item that just reports the answer."),
                             "step" to integer("For done: the number of the step that did it, which its result line names: Result (step 4) is step 4. ${RuleStatements.DONE_STEPS}"),
                             "why" to string(RuleStatements.WHY),
                         ),
-                        listOf("text", "state"),
+                        listOf("state"),
                     ),
                 ),
             ),
@@ -423,7 +501,50 @@ object Tools {
             emptyList(),
             emptyList(),
         ),
-    )
+        // Plan 9B, Task 15 (Coati 3.4): one action over many rows of a list, which Kestrel runs and checks row by row.
+        tool(
+            REPEAT,
+            "Read multiple pages of a list from where it shows now, without tapping (effect read, category reading), or do the same action on many rows, from the list's top unless from is here: tap the control in each row " +
+                "that holds match (every row when left out), scrolls the list when no such row is visible, and stops at count, at a row that " +
+                "holds stop_text, at the list's end, or when it cannot tell which row changed. Every action passes the same safety checks as a " +
+                "tap, and each action counts as a step, the first one being this call's own. The result names the rows done, why it stopped and " +
+                "whether it reached the list's end, and for read and open-and-return what it read.",
+            listOf(
+                "list" to integer("The number of the list in the newest observation."),
+                "effect" to string(
+                    "read (scroll down and return visible pages for counting, comparing or finding duplicates; no taps), remove (the row leaves the list), state (a state such as checked or starred changes), " +
+                        "edit (a text of the row changes) or open-and-return (it opens each row, returns what the opened screen shows, and Kestrel goes back).",
+                    RowEffect.entries.map { it.wire },
+                ),
+                "control" to string("The label of the control within each row, such as Delete; leave it out to tap the row itself."),
+                "match" to string("A text that a row must hold to be done; leave it out for every row."),
+                "count" to integer("At most this many scrolls for read, or rows for other effects; omit for the whole list."),
+                "stop_text" to string("Stop when a row holding this text shows."),
+                "formatting" to boolean(
+                    "For read only: true when the answer depends on how rows look, such as red or struck-through text, which Kestrel then reads " +
+                        "on the phone at some cost of time; leave it out to read the text only.",
+                ),
+                "from" to string(
+                    "Where an action on rows begins: top, the default, scrolls the list to its top first, so that the whole list is done; here begins " +
+                        "at the rows that show: right after a repeat on the same list with the same effect, control and match, it goes on after the " +
+                        "rows that that repeat did, as after it stopped at count or a bound; otherwise at the first matching row that shows. " +
+                        "A read always begins at the rows that show.",
+                    LoopStart.entries.map { it.wire },
+                ),
+                reason,
+                category,
+            ),
+            listOf("list", "effect", "reason", "category"),
+        ),
+    ).filter { capabilities.dataTools || it.name !in DATA_AND_INTENT }
+
+    /** Every tool with every capability, in its order: the tools of a round with "Use data tools" on. */
+    val ALL: List<ToolSpec> = specs(Capabilities.ALL)
+
+    private val SCREEN_ONLY: List<ToolSpec> = specs(Capabilities(dataTools = false))
+
+    /** The tools that a round with [capabilities] offers the model, in their order (plan 9B, decision 20 and R2-7). */
+    fun offered(capabilities: Capabilities): List<ToolSpec> = if (capabilities.dataTools) ALL else SCREEN_ONLY
 
     private val byName = ALL.associateBy { it.name }
 

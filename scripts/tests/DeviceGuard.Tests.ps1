@@ -19,9 +19,9 @@ BeforeAll {
     # (-Granted), the files in their APKs (-Apks), and this number of Google accounts, and makes its next commands fail as
     # often as -Failures says. It is kestrel-api37, or the Galaxy A71 with -A71.
     function Set-FakeDevice([System.Collections.IDictionary]$Packages = @{}, [System.Collections.IDictionary]$Granted = @{}, [System.Collections.IDictionary]$Apks = @{},
-        [int]$Accounts = 1, [int]$Failures = 0, [switch]$A71) {
+        [int]$Accounts = 1, [int]$Failures = 0, [switch]$A71, [string]$Avd = 'kestrel-api37') {
         $state = [ordered]@{
-            avd = $(if ($A71) { '' } else { 'kestrel-api37' }); model = $(if ($A71) { 'SM-A715F' } else { 'sdk_gphone64_x86_64' })
+            avd = $(if ($A71) { '' } else { $Avd }); model = $(if ($A71) { 'SM-A715F' } else { 'sdk_gphone64_x86_64' })
             settings = @{}; packages = $Packages; granted = $Granted; apks = $Apks; accounts = $Accounts; keepsTiles = $false; failures = $Failures; calls = @(); refused = @()
         }
         [IO.File]::WriteAllText($env:KESTREL_FAKE_ADB, (ConvertTo-Json -Depth 3 -InputObject $state))
@@ -594,6 +594,14 @@ Describe 'The helpers that read and change the device' {
             { Assert-OwnerDataCommand -Serial R58N66RVD7Z -Command provider-delete } | Should -Throw '*refused*'
         }
 
+        It 'refuses provider-delete on the benchmark AVD kestrel-aw too, which keeps the owner''s Copilot profile' {
+            Set-FakeDevice -Avd kestrel-aw
+            Assert-TestDevice -Serial emulator-5570 -Needs benchmark
+            { Assert-OwnerDataCommand -Serial emulator-5570 -Command provider-delete } |
+                Should -Throw -ExpectedMessage "provider-delete was refused on emulator-5570: kestrel-aw keeps Kestrel's Copilot profile and its credential (AGENTS.md)."
+            { Assert-OwnerDataCommand -Serial emulator-5570 -Command provider-standin } | Should -Not -Throw
+        }
+
         It 'reads the stand-in''s answer with the default profile''s kind and ID, its credential and the number of Copilot profiles' {
             $state = ConvertFrom-StandInAnswer 'standin=off profile=copilot copilot=1 id=profile-1 credential=present'
 
@@ -744,6 +752,65 @@ Describe 'Get-OwnerDataChange' {
     }
 }
 
+Describe 'The guard of the benchmark AVD kestrel-aw' {
+    BeforeAll {
+        function New-BenchmarkState([int]$Accounts = 0, [string]$Id = 'profile-1', [string]$Stored = 'present', [int]$Copilot = 1, [string]$Kind = 'copilot') {
+            [pscustomobject]@{ GoogleAccounts = $Accounts; Profiles = [pscustomobject]@{ Profile = $Kind; Copilot = $Copilot; Id = $Id; Credential = $Stored }; ProfilesUnread = $null; KestrelInstalled = $true }
+        }
+        $before = New-BenchmarkState
+    }
+
+    It 'passes an AVD without a Google account before a step, and an unchanged one after it, and returns the state that it read' {
+        Mock Get-BenchmarkAvdState { New-BenchmarkState }
+        (Assert-BenchmarkAvd -Serial emulator-5570).Profiles.Id | Should -BeExactly 'profile-1'
+        (Assert-BenchmarkAvd -Serial emulator-5570 -Before $before -During 'the step').Profiles.Id | Should -BeExactly 'profile-1'
+    }
+
+    It 'refuses a Google account, before a step and after it' {
+        Mock Get-BenchmarkAvdState { New-BenchmarkState -Accounts 1 }
+        { Assert-BenchmarkAvd -Serial emulator-5570 } | Should -Throw -ExpectedMessage ("kestrel-aw on emulator-5570 is a benchmark AVD, which never holds the owner's Google account, " +
+            'but before the step: emulator-5570 has 1 Google accounts. No script signs anything in there and none removes it: the operator checks how it got there (docs\testing.md, the test AVDs).')
+        { Assert-BenchmarkAvd -Serial emulator-5570 -Before $before -During 'the step' } | Should -Throw -ExpectedMessage '*but after the step: emulator-5570 has 1 Google accounts.*'
+    }
+
+    It 'refuses a replaced default profile and a missing credential after a step' {
+        Mock Get-BenchmarkAvdState { New-BenchmarkState -Id 'profile-2' }
+        { Assert-BenchmarkAvd -Serial emulator-5570 -Before $before -During 'the step' } |
+            Should -Throw -ExpectedMessage '*Kestrel''s default profile on emulator-5570 was replaced during the step: profile-1 before, profile-2 now.*'
+        Mock Get-BenchmarkAvdState { New-BenchmarkState -Stored 'missing' }
+        { Assert-BenchmarkAvd -Serial emulator-5570 -Before $before -During 'the step' } |
+            Should -Throw -ExpectedMessage '*The credential of Kestrel''s default profile on emulator-5570 changed during the step: present before, missing now.*'
+        Mock Get-BenchmarkAvdState { New-BenchmarkState -Copilot 2 }
+        { Assert-BenchmarkAvd -Serial emulator-5570 -Before $before -During 'the step' } |
+            Should -Throw -ExpectedMessage '*The number of Kestrel''s Copilot profiles on emulator-5570 changed during the step: 1 before, 2 now.*'
+    }
+
+    It 'refuses an installed Kestrel whose profiles cannot be read, because a profile could then not be checked' {
+        Mock Get-BenchmarkAvdState { [pscustomobject]@{ GoogleAccounts = 0; Profiles = $null; ProfilesUnread = 'exit code 1'; KestrelInstalled = $true } }
+        { Assert-BenchmarkAvd -Serial emulator-5570 } | Should -Throw -ExpectedMessage "*Kestrel's profiles on emulator-5570 could not be read (exit code 1)*"
+        Mock Get-BenchmarkAvdState { [pscustomobject]@{ GoogleAccounts = 0; Profiles = $null; ProfilesUnread = 'Kestrel is not installed'; KestrelInstalled = $false } }
+        { Assert-BenchmarkAvd -Serial emulator-5570 } | Should -Not -Throw
+    }
+
+    It 'reads the Google accounts, whether Kestrel is installed, and its profiles' {
+        Mock Get-OwnerDataState { [pscustomobject]@{ GoogleAccounts = 0; Profiles = $null; ProfilesUnread = 'x' } }
+        Mock Get-KestrelPackageNames { @('dev.kestrel') }
+        $state = Get-BenchmarkAvdState -Serial emulator-5570
+        $state.KestrelInstalled | Should -BeTrue
+        $state.GoogleAccounts | Should -Be 0
+    }
+
+    It 'guards kestrel-aw around a run, as every script that uses the device data guard does' {
+        Mock Get-AcceptedTestAvd { Get-TestAvd -Name 'kestrel-aw' }
+        Mock Get-BenchmarkAvdState { New-BenchmarkState }
+        $guard = Start-DeviceDataGuard -Serial emulator-5570
+        $guard.Kind | Should -BeExactly 'benchmark'
+        Complete-DeviceDataGuard -Guard $guard -Serial emulator-5570 -During 'the run' | Should -BeNullOrEmpty
+        Mock Get-BenchmarkAvdState { New-BenchmarkState -Id 'profile-9' }
+        Complete-DeviceDataGuard -Guard $guard -Serial emulator-5570 -During 'the run' | Should -BeLike '*was replaced during the run: profile-1 before, profile-9 now.*'
+    }
+}
+
 Describe 'The health of kestrel-api37' {
     BeforeAll {
         # An answer of Format-EmulatorHealthCommand's command, as kestrel-api37 gave it on 2026-11-27 (healthy: 57 ticks
@@ -793,6 +860,10 @@ Describe 'The health of kestrel-api37' {
         [math]::Round($reading.Seconds, 2) | Should -Be 10.03
     }
 
+    It 'finds the sensors HAL by each name that a test AVD''s image gives it: AIDL on Android 17, HIDL 2.1 on kestrel-aw''s Android 13' {
+        Format-EmulatorHealthCommand | Should -BeLike 'p=$(pidof android.hardware.sensors-service.multihal android.hardware.sensors@2.1-service.multihal); echo pid=$p; *'
+    }
+
     It 'counts the time of all of Android from the 8 times of /proc/stat: <Name>' -ForEach @(
         @{ Name = 'iowait counts as idle'; Answer = @{ BusyTicks = 48; IowaitTicks = 1000 }; Busy = 0.048 }
         @{ Name = 'irq, softirq and steal count as busy'; Answer = @{ BusyTicks = 0; IrqTicks = 100; SoftirqTicks = 100; StealTicks = 300 }; Busy = 0.5 }
@@ -812,7 +883,7 @@ Describe 'The health of kestrel-api37' {
 
     It 'refuses a degraded kestrel-api37 at once, with the advice to cold-boot, when the sensors HAL is above its limit: <Name>' -ForEach @(
         @{ Name = 'the sensors HAL'; Ticks = 5509 + 476; Busy = 200
-            Message = 'Refusing to start on emulator-5554: kestrel-api37 has degraded: the sensors HAL (android.hardware.sensors-service.multihal) used 47.5 % of one CPU over 10.0 s, above the limit of 30 %. Cold-boot it with scripts\cold-boot.ps1 -Serial emulator-5554, and then run this again.' }
+            Message = 'Refusing to start on emulator-5554: kestrel-api37 has degraded: the sensors HAL (android.hardware.sensors-service.multihal or android.hardware.sensors@2.1-service.multihal) used 47.5 % of one CPU over 10.0 s, above the limit of 30 %. Cold-boot it with scripts\cold-boot.ps1 -Serial emulator-5554, and then run this again.' }
         @{ Name = 'the sensors HAL and all of Android'; Ticks = 5509 + 900; Busy = 1600
             Message = 'Refusing to start on emulator-5554: kestrel-api37 has degraded: the sensors HAL * above the limit of 30 %; Android used 1.60 of its 4 CPUs * above the limit of 1 CPU. Cold-boot it with *' }
     ) {
@@ -862,8 +933,8 @@ Describe 'The health of kestrel-api37' {
     It 'refuses kestrel-api37 with the advice to cold-boot when the health cannot be read: <Name>' -ForEach @(
         @{ Name = 'no sensors HAL'; Answer = @('pid=', 'ticks=100', 'cpus=4', 'first=1221.23 3836.58', 'firstcpu=cpu 1000 100 2000 400000 50 0 20 0 0 0'
                 'second=1231.26 3875.04', 'secondcpu=cpu 1048 100 2000 403952 50 0 20 0 0 0')
-            Message = '*no process ID of android.hardware.sensors-service.multihal*' }
-        @{ Name = 'a HAL that started again'; Answer = 'restarted'; Message = '*no second sample of android.hardware.sensors-service.multihal under the process ID 487*' }
+            Message = '*no process ID of android.hardware.sensors-service.multihal or android.hardware.sensors@2.1-service.multihal*' }
+        @{ Name = 'a HAL that started again'; Answer = 'restarted'; Message = '*no second sample of android.hardware.sensors-service.multihal or android.hardware.sensors@2.1-service.multihal under the process ID 487*' }
         @{ Name = 'no CPU times of all of Android'; Answer = 'nocpu'; Message = '*no secondcpu sample of /proc/stat*' }
         @{ Name = 'a cpu line with fewer than 8 times'; Answer = 'shortcpu'; Message = '*no firstcpu sample of /proc/stat*' }
         @{ Name = 'no CPU time between the samples'; Answer = 'samecpu'; Message = '*no CPU time between the two samples of /proc/stat*' }
@@ -948,7 +1019,7 @@ Describe 'The setup of kestrel-api37' {
     It 'lets kestrel-api37 start with 6 CPUs, -gpu swiftshader and its crash reporter off, and then reads its health' {
         Mock Read-EmulatorSetup { New-Setup }
 
-        Get-EmulatorSetupProblem -Setup (New-Setup) -Serial emulator-5554 | Should -BeNullOrEmpty
+        Get-EmulatorSetupProblem -Setup (New-Setup) -Serial emulator-5554 -AvdName kestrel-api37 | Should -BeNullOrEmpty
         { Assert-EmulatorHealthy -Serial emulator-5554 } | Should -Not -Throw
 
         Should -Invoke Read-EmulatorHealthWithin -Times 1 -Exactly
@@ -988,6 +1059,26 @@ Describe 'The setup of kestrel-api37' {
 
         Should -Invoke Read-EmulatorSetup -Times 0 -Exactly
     }
+
+    It 'reads the -grpc option of the emulator''s qemu process' {
+        Mock Invoke-SettingsCommand { '6' }
+        Mock Get-EmulatorProcess { [pscustomobject]@{ ProcessId = 4711; CommandLine = 'qemu-system-x86_64-headless.exe -avd kestrel-aw -gpu swiftshader -port 5570 -grpc 8554 -crash-report-mode disabled' } }
+
+        (Read-EmulatorSetup -Serial emulator-5554).Grpc | Should -BeExactly '8554'
+    }
+
+    It 'refuses kestrel-aw without its gRPC port, or with another, and passes it with its own; the other AVDs need none' -ForEach @(
+        @{ Grpc = ''; Message = "kestrel-aw is not set up for a run: it runs without a -grpc option, not with -grpc 8554, which AndroidWorld's controller connects to.*Cold-boot it with *" }
+        @{ Grpc = '8555'; Message = "kestrel-aw is not set up for a run: it runs with -grpc 8555, not with -grpc 8554, which AndroidWorld's controller connects to.*" }
+    ) {
+        $setup = New-Setup
+        $setup | Add-Member NoteProperty Grpc $(if ($Grpc) { $Grpc } else { $null })
+        Get-EmulatorSetupProblem -Setup $setup -Serial emulator-5570 -AvdName kestrel-aw | Should -BeLike $Message
+        $setup.Grpc = '8554'
+        Get-EmulatorSetupProblem -Setup $setup -Serial emulator-5570 -AvdName kestrel-aw | Should -BeNullOrEmpty
+        $setup.Grpc = $null
+        Get-EmulatorSetupProblem -Setup $setup -Serial emulator-5560 -AvdName kestrel-api37b | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Invoke-KestrelColdBoot' {
@@ -1007,15 +1098,17 @@ Describe 'Invoke-KestrelColdBoot' {
         Mock Wait-EmulatorHealthy { $steps.Add("Wait-EmulatorHealthy $Serial") }
     }
 
-    It 'checks the device, reads the owner''s data, cold-boots without a window, compares the owner''s data and waits for a healthy emulator, in this order' {
+    # Plan 9B's fix round 2: right after the boot Android is busy, and Kestrel's hook could not be read then, which ended a
+    # trial; the data is compared on the settled emulator.
+    It 'checks the device, reads the owner''s data, cold-boots without a window, waits for a healthy emulator and compares the owner''s data, in this order' {
         Invoke-KestrelColdBoot -Serial emulator-5554
 
         @($steps) | Should -BeExactly @(
-            'Assert-TestDevice emulator-5554 needs=clean'
+            'Assert-TestDevice emulator-5554 needs=clean benchmark'
             'Get-OwnerDataState emulator-5554'
             'Restart-KestrelEmulator emulator-5554 window=False gpu=swiftshader'
-            'Compare-OwnerData emulator-5554 during=the cold boot'
             'Wait-EmulatorHealthy emulator-5554'
+            'Compare-OwnerData emulator-5554 during=the cold boot'
         )
         Should -Invoke Compare-OwnerData -Times 1 -Exactly -ParameterFilter { $Before -eq $state }
     }
@@ -1036,7 +1129,7 @@ Describe 'Invoke-KestrelColdBoot' {
 
         { Invoke-KestrelColdBoot -Serial R58N66RVD7Z } | Should -Throw -ExpectedMessage 'Refusing to cold-boot R58N66RVD7Z: only the test AVDs are cold-booted.'
 
-        @($steps) | Should -BeExactly @('Assert-TestDevice R58N66RVD7Z needs=clean')
+        @($steps) | Should -BeExactly @('Assert-TestDevice R58N66RVD7Z needs=clean benchmark')
     }
 
     It 'does not close the emulator when the owner''s data cannot be read before the boot' {
@@ -1062,7 +1155,7 @@ Describe 'Invoke-KestrelColdBoot' {
         { Invoke-KestrelColdBoot -Serial emulator-5554 } |
             Should -Throw -ExpectedMessage 'The number of Google accounts on emulator-5554 changed during the cold boot: 1 before, 0 now.'
 
-        Should -Invoke Wait-EmulatorHealthy -Times 0 -Exactly
+        Should -Invoke Wait-EmulatorHealthy -Times 1 -Exactly
     }
 
     It 'refuses to boot when Kestrel''s profiles cannot be read before it, because the check after it could not tell the owner''s profile from another' {
@@ -1071,7 +1164,7 @@ Describe 'Invoke-KestrelColdBoot' {
         { Invoke-KestrelColdBoot -Serial emulator-5554 } | Should -Throw -ExpectedMessage ("Refusing to cold-boot emulator-5554: Kestrel's profiles could not be read before the boot " +
             '(scripts\hook.ps1 provider-standin did not end within 60 s), so the boot could not check that the default profile keeps its ID and its credential (AGENTS.md).*')
 
-        @($steps) | Should -BeExactly @('Assert-TestDevice emulator-5554 needs=clean', 'Get-OwnerDataState emulator-5554')
+        @($steps) | Should -BeExactly @('Assert-TestDevice emulator-5554 needs=clean benchmark', 'Get-OwnerDataState emulator-5554')
     }
 
     It 'cold-boots a clean AVD with the check that it holds no Google account and no Copilot profile before and after the boot, and compares no owner''s data' {
@@ -1082,11 +1175,11 @@ Describe 'Invoke-KestrelColdBoot' {
         Invoke-KestrelColdBoot -Serial emulator-5560
 
         @($steps) | Should -BeExactly @(
-            'Assert-TestDevice emulator-5560 needs=clean'
+            'Assert-TestDevice emulator-5560 needs=clean benchmark'
             'Get-OwnerDataState emulator-5560'
             'Restart-KestrelEmulator emulator-5560 window=False gpu=swiftshader'
-            'Get-OwnerDataState emulator-5560'
             'Wait-EmulatorHealthy emulator-5560'
+            'Get-OwnerDataState emulator-5560'
         )
         Should -Invoke Compare-OwnerData -Times 0 -Exactly
     }
@@ -1104,7 +1197,29 @@ Describe 'Invoke-KestrelColdBoot' {
         Mock Get-OwnerDataState { [pscustomobject]@{ GoogleAccounts = $reads.Dequeue(); Profiles = $null; ProfilesUnread = 'Kestrel is not installed' } }
 
         { Invoke-KestrelColdBoot -Serial emulator-5560 } | Should -Throw -ExpectedMessage '*but after the cold boot: emulator-5560 has 1 Google accounts.*'
-        Should -Invoke Wait-EmulatorHealthy -Times 0 -Exactly
+        Should -Invoke Wait-EmulatorHealthy -Times 1 -Exactly
+    }
+
+    It 'cold-boots the benchmark AVD kestrel-aw with its guard before and after the boot: no Google account, and the profile unchanged' {
+        Mock Get-AcceptedTestAvd { Get-TestAvd -Name 'kestrel-aw' }
+        $reads = [System.Collections.Generic.Queue[string]]::new([string[]]@('profile-1', 'profile-1'))
+        Mock Get-BenchmarkAvdState {
+            $steps.Add("Get-BenchmarkAvdState $Serial")
+            [pscustomobject]@{ GoogleAccounts = 0; Profiles = [pscustomobject]@{ Profile = 'copilot'; Copilot = 1; Id = $reads.Dequeue(); Credential = 'present' }; ProfilesUnread = $null; KestrelInstalled = $true }
+        }
+
+        Invoke-KestrelColdBoot -Serial emulator-5570
+
+        @($steps) | Should -BeExactly @(
+            'Assert-TestDevice emulator-5570 needs=clean benchmark'
+            'Get-BenchmarkAvdState emulator-5570'
+            'Restart-KestrelEmulator emulator-5570 window=False gpu=swiftshader'
+            'Wait-EmulatorHealthy emulator-5570'
+            'Get-BenchmarkAvdState emulator-5570'
+        )
+
+        $reads = [System.Collections.Generic.Queue[string]]::new([string[]]@('profile-1', 'profile-2'))
+        { Invoke-KestrelColdBoot -Serial emulator-5570 } | Should -Throw -ExpectedMessage '*was replaced during the cold boot: profile-1 before, profile-2 now.*'
     }
 }
 
@@ -1232,7 +1347,7 @@ Describe 'Wait-EmulatorHealthy' {
         $start = $clock.Now
         Mock Get-Date { $clock.Now }
         Mock Start-Sleep { $clock.Now = $clock.Now.AddSeconds($Seconds) }
-        $degraded = [pscustomobject]@{ Kind = 'Degraded'; Text = 'kestrel-api37 has degraded: the sensors HAL (android.hardware.sensors-service.multihal) used 47.5 % of one CPU over 10.0 s, above the limit of 30 %' }
+        $degraded = [pscustomobject]@{ Kind = 'Degraded'; Text = 'kestrel-api37 has degraded: the sensors HAL (android.hardware.sensors-service.multihal or android.hardware.sensors@2.1-service.multihal) used 47.5 % of one CPU over 10.0 s, above the limit of 30 %' }
         $busy = [pscustomobject]@{ Kind = 'Busy'; Text = 'kestrel-api37 is busy: Android used 1.20 of its 4 CPUs (30.0 %) over 10.0 s, above the limit of 1 CPU' }
         Mock Write-Host {}
     }

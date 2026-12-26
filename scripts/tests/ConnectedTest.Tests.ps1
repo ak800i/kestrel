@@ -201,6 +201,27 @@ Describe 'connected-test.ps1' {
             Should -Throw -ExpectedMessage "Refusing the Gradle argument '${role}owner'. connected-test.ps1 sets kestrelAvdRole itself:*"
     }
 
+    It 'runs on the benchmark AVD only the test classes that the registry gives its role, inside its guard, and refuses any other' {
+        $class = '-Pandroid.testInstrumentationRunnerArguments.class='
+        $probe = 'dev.kestrel.app.screen.OwnActionsTest'
+        Set-FakeDevice -Avd 'kestrel-aw' -Accounts 0
+        Mock Read-EmulatorSetup { [pscustomobject]@{ Cpus = 6; CpusAnswer = '6'; Process = $true; Gpu = 'swiftshader'; CrashReports = 'disabled'; Grpc = '8554' } }
+        (Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest' -Serial emulator-5570).Code | Should -Be 0
+        @(Get-Content -LiteralPath $arguments | Where-Object { $_ -like "$class*" }) | Should -BeExactly @("$class$probe")
+        @(Get-Content -LiteralPath $arguments | Where-Object { $_ -like '*kestrelAvdRole=*' }) | Should -BeExactly @('-Pandroid.testInstrumentationRunnerArguments.kestrelAvdRole=benchmark')
+        (Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest', "$class$probe#probeRecordsWhatKestrelsActionsLookLikeToTheWatcher" -Serial emulator-5570).Code | Should -Be 0
+        @(Get-Content -LiteralPath $arguments | Where-Object { $_ -like "$class*" }) | Should -BeExactly @("$class$probe#probeRecordsWhatKestrelsActionsLookLikeToTheWatcher")
+
+        foreach ($other in "${class}dev.kestrel.app.InstallTest", "$class$probe,dev.kestrel.app.InstallTest", '-Pandroid.testInstrumentationRunnerArguments.package=dev.kestrel.app') {
+            Remove-Item -LiteralPath $arguments -ErrorAction SilentlyContinue
+            { & $connectedTest -Serial emulator-5570 ':app:connectedDebugAndroidTest' $other } | Should -Throw -ExpectedMessage "*kestrel-aw runs only the device tests $probe*"
+            $arguments | Should -Not -Exist
+        }
+
+        # The benchmark AVD's guard: a Google account that a run added fails it.
+        (Invoke-ConnectedTest -Arguments ':app:connectedDebugAndroidTest' -Change 'add-account' -Serial emulator-5570).Code | Should -Be 1
+    }
+
     It 'waits for the room of a Gradle run beside two emulators, as every Gradle run of the scripts does, and fails without starting Gradle' {
         Set-Content -LiteralPath (Join-Path $root 'fake-emulators.txt') -Value 'kestrel-api37', 'kestrel-api37b'
         Set-Content -LiteralPath (Join-Path $root 'fake-memory.txt') -Value '1659', '9000'

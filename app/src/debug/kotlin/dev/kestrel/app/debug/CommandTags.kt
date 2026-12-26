@@ -38,10 +38,18 @@ internal class CommandTags {
     enum class Role { PENDING, COMMAND, CONVERSE, TASK, ANSWER, CANCEL, NONE }
 
     /**
-     * What a tagged transcript did: its [role] for [command] (0 for none), how Kestrel's Requests read it, and the number
-     * of the conversation's command that it started ([task], 0 for none).
+     * What a tagged transcript did: its [role] for [command] (0 for none), how Kestrel's Requests read it, the number
+     * of the conversation's command that it started ([task], 0 for none), and where the transcript keeps that work's
+     * events ([place], null for none).
      */
-    data class Tagged(val role: Role, val command: Int, val read: String, val task: Int = 0)
+    data class Tagged(val role: Role, val command: Int, val read: String, val task: Int = 0, val place: Place? = null)
+
+    /**
+     * Where the transcript keeps a command's work: its conversation, and the record of that conversation that the work
+     * belongs to. A record counts within its conversation, while a command's number counts across the process's
+     * conversations, so a later conversation's first record has a higher command's number.
+     */
+    data class Place(val conversation: ConversationId, val record: Int)
 
     /** What a command said and showed, as hashes, oldest first, at most [MAX_TEXTS] each, and its route. */
     data class Record(val said: List<String> = emptyList(), val shown: List<String> = emptyList(), val detail: String? = null)
@@ -337,7 +345,7 @@ internal class CommandTags {
             // The run's ledger takes every conversation that the hooks' work reaches, whoever opened it (plan 8F's fix 91).
             if (hooksWork) listOfNotNull(step.state.id, (effect as? ConversationEffect.SwitchTo)?.id).forEach(runConversation)
             val tag = input?.let { inputs.remove(it.id) } ?: continue
-            tags[tag]?.let { tags[tag] = it.copy(role = Role.TASK, task = command) }
+            tags[tag]?.let { tags[tag] = it.copy(role = Role.TASK, task = command, place = placeOf(effect, step)) }
         }
         // The one rule for work still to come (plan 7G): an input keeps its tag while the machine holds its work for a later
         // step (ConversationState.pendingInputs), and the tag goes to that work's command when it starts, above. The step's
@@ -372,6 +380,19 @@ internal class CommandTags {
         is ConversationEffect.RunLocal -> effect.command to effect.input
         is ConversationEffect.SwitchTo -> effect.command to effect.input
         else -> null
+    }
+
+    // Where the transcript keeps the work of [effect] ([Place]): a goal's record, the record of a local request that keeps
+    // one, or a resumed goal's own record; null for work that keeps no record, as a switch.
+    private fun placeOf(effect: ConversationEffect, step: MachineStep): Place? {
+        val conversation = step.state.id ?: return null
+        val record = when (effect) {
+            is ConversationEffect.StartGoal -> effect.record
+            is ConversationEffect.RunLocal -> effect.record
+            is ConversationEffect.ResumeGoal -> step.state.goal?.record
+            else -> null
+        } ?: return null
+        return Place(conversation, record)
     }
 
     // Whether the owner chose [switch]: its request is his (the step's [request]), or its input is, for a switch whose request

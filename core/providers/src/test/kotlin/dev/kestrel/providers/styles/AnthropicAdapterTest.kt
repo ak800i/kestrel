@@ -4,6 +4,7 @@ import dev.kestrel.providers.catalog.ModelEntry
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ImageType
+import dev.kestrel.providers.chat.ModelTarget
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.chat.ReasoningLevel
 import dev.kestrel.providers.chat.ReasoningState
@@ -164,6 +165,30 @@ class AnthropicAdapterTest {
         val haiku = bench.body(bench.take())
         assertEquals(json("""{"type":"any","disable_parallel_tool_use":true}"""), haiku["tool_choice"])
         assertNull(haiku["temperature"])
+    }
+
+    // Plan 9B, A77: a request that wants the least reasoning, as the vision parse does, asks for a level only where the model
+    // reasons unasked. Claude Sonnet 4.6 then keeps its thinking off and its forced tool choice; Claude Sonnet 5, which thinks
+    // by default, thinks at the least effort.
+    @Test
+    fun theLeastReasoningTurnsNoThinkingOnForAModelThatDoesNotThinkUnasked() = runBlocking {
+        repeat(2) { bench.reply("anthropic/text.sse") }
+        val sonnet46 = anthropic.copy(model = ModelEntry("claude-sonnet-4-6", "Claude Sonnet 4.6", reasoning = true), sentModelId = "claude-sonnet-4-6")
+        fun least(target: ModelTarget) = request(user("Hi")) {
+            copy(toolChoice = ToolChoice.REQUIRED, reasoning = ReasoningLevel.MINIMAL.takeIf { DefaultReasoning.reasonsUnasked(target.sentModelId, target.model.reasoning) })
+        }
+
+        adapter.complete(least(sonnet46), sonnet46)
+        adapter.complete(least(anthropic), anthropic)
+
+        val adaptive = bench.body(bench.take())
+        assertNull(adaptive["thinking"])
+        assertEquals(json("""{"type":"any","disable_parallel_tool_use":true}"""), adaptive["tool_choice"])
+        val byDefault = bench.body(bench.take())
+        assertEquals(json("""{"type":"adaptive"}"""), byDefault["thinking"])
+        assertEquals(json("""{"effort":"low"}"""), byDefault["output_config"])
+        assertTrue(DefaultReasoning.reasonsUnasked("gpt-6-luna", reasoning = true))
+        assertFalse(DefaultReasoning.reasonsUnasked("gpt-4o", reasoning = false))
     }
 
     @Test

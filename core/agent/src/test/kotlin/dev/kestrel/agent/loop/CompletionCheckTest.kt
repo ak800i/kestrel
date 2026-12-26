@@ -60,6 +60,17 @@ class CompletionCheckTest {
         assertEquals(Verdict.Missing("say which percent ($slider) should show", CallRule.FINISH_PERCENT_UNSAID), check(finish(Evidence(slider, null, null)), at31))
     }
 
+    // Plan 9B, A85: a finish that cites the maximum needs the slider at its end, not 2 points short of it.
+    @Test
+    fun aSliderCitedAtAnEndMustShowThatEnd() {
+        fun page(percent: Int) = dev.kestrel.agent.testing.ScreenBuilder.screen("com.android.settings") { slider("Display brightness", percent, 600) }
+        val at99 = page(99)
+        val slider = number(at99, "Display brightness")
+
+        assertEquals(Verdict.Missing("($slider) shows 99 %", CallRule.FINISH_PERCENT), check(finish(Evidence(slider, null, null, 100)), at99))
+        assertEquals(Verdict.Passed, check(finish(Evidence(slider, null, null, 100)), page(100)))
+    }
+
     @Test
     fun aFinishWithoutEvidenceOrWithAGoneElementFails() {
         val chat = Screens.chat("Ana Petrović", "See you")
@@ -67,6 +78,41 @@ class CompletionCheckTest {
         assertEquals(Verdict.Missing("no evidence was cited", CallRule.FINISH_NO_EVIDENCE), check(finish(), chat))
         assertEquals(Verdict.Passed, check(finish(Evidence(number(chat, "See you"), null, null)), chat))
         assertEquals(CallRule.FINISH_GONE, rule(check(finish(Evidence(number(chat, "See you"), null, null)), chat, fresh = Screens.chats())))
+    }
+
+    // A message that an action's result showed and that went away on its own, such as a snackbar, was seen by Kestrel at that
+    // step's result observation; an element whose state or text must still hold is checked on the fresh screen.
+    @Test
+    fun aGoneElementCountsOnlyAsSeenAtTheResultOfTheStepThatActed() {
+        val shown = Screens.chat("Ana Petrović", "Hi", "Item archived")
+        val after = Screens.chat("Ana Petrović", "Hi")
+        val message = finish(Evidence(number(shown, "Item archived"), null, null))
+        fun atResult(finish: AgentCall.Finish, shown: ScreenSnapshot, fresh: ScreenSnapshot, sends: List<ConfirmedSend> = emptyList()) =
+            CompletionCheck.check(finish, table(shown), fresh, "Kestrel fixtures", emptySet(), setOf(3), sends, emptyMap(), resultOf = 3)
+
+        assertEquals(Verdict.Passed, atResult(message, shown, after))
+        assertEquals(CallRule.FINISH_GONE, rule(check(message, shown, fresh = after, actedSteps = setOf(3))))
+        val on = Screens.settingsPage("Hotspot", "Wi-Fi hotspot", checked = true)
+        val switch = finish(Evidence(number(on, "Wi-Fi hotspot"), null, checked = true))
+        assertEquals(CallRule.FINISH_GONE, rule(atResult(switch, on, Screens.chats())))
+        val send = ConfirmedSend(listOf("Ana Petrović"), "Item archived", share = false)
+        assertEquals(CallRule.FINISH_NOT_SENT, rule(atResult(message, shown, after, listOf(send))))
+    }
+
+    @Test
+    fun aTransientMessageOfTheLastActionsResultIsEvidenceAfterItWentAway() = runTest {
+        val shown = Screens.chat("Ana Petrović", "Hi", "Item archived")
+        val finish = call("finish", null, null, null, "summary" to "Archived.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Item archived"))))
+        val acted = Harness(Screens.chat("Ana Petrović", "Hi"), listOf(call("tap", "Hi", null, null, "reason" to "archive", "category" to "reading"), call("say", null, null, null, "text" to "Done."), finish))
+        acted.screen.onTap("Hi", shown)
+        acted.screen.onSnapshot = { if (acted.model.requests.size >= 3) acted.screen.current = Screens.chat("Ana Petrović", "Hi") }
+        assertEquals(EndReason.FINISHED, acted.run("Archive it").end)
+
+        // The first observation is no result of an action of this task.
+        val first = Harness(shown, listOf(finish, call("fail", null, null, null, "reason" to "Stopped")))
+        first.screen.onSnapshot = { if (first.model.requests.isNotEmpty()) first.screen.current = Screens.chat("Ana Petrović", "Hi") }
+        assertEquals(EndReason.FAILED_BY_MODEL, first.run("Archive it").end)
+        assertTrue(first.lastRequestText(), first.lastRequestText().contains("is no longer on the screen"))
     }
 
     @Test
@@ -86,7 +132,7 @@ class CompletionCheckTest {
     fun aCitedStepMustBeADataStepWithAResultAndAScreenStepIsRefusedWithWhatToCite() {
         val chat = Screens.chat("Ana Petrović", "See you")
 
-        assertEquals(Verdict.Missing("step 3 is not a data step of this task with a result or a step that the owner did", CallRule.FINISH_STEP, step = 3), check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(2)))
+        assertEquals(Verdict.Missing("step 3 is not a data step of this task with a result, a list that repeat read or a step that the owner did", CallRule.FINISH_STEP, step = 3), check(finish(Evidence(null, 3, null)), chat, dataSteps = setOf(2)))
         // A step that acted on the screen is refused with what to cite instead, as the system prompt says.
         assertEquals(
             Verdict.Missing("step 4 acted on the screen, which is no evidence; cite the element of the newest observation that shows its result", CallRule.FINISH_STEP, step = 4),
@@ -178,7 +224,7 @@ class CompletionCheckTest {
     fun aCitedStepOfAnEarlierCommandMustBeADataNoteThatTheRecordsShow() {
         val home = Screens.app("com.android.launcher3", "Home")
         val shown = setOf(RecordedStep(command = 1, step = 1))
-        val refused = "step 1 is not a data step of this task with a result or a step that the owner did"
+        val refused = "step 1 is not a data step of this task with a result, a list that repeat read or a step that the owner did"
 
         assertEquals(Verdict.Passed, check(finish(Evidence(null, 1, null, command = 1)), home, recorded = shown, command = 2))
         assertEquals(
@@ -212,7 +258,7 @@ class CompletionCheckTest {
         val send = ConfirmedSend(listOf("Ana Petrović"), "I'm late", share = false)
         assertEquals(acted, check(earlier, home, sends = listOf(send), recorded = shown, command = 2))
         assertEquals(
-            Verdict.Missing("step 2 is not a data step of this task with a result or a step that the owner did", CallRule.FINISH_STEP, step = 2),
+            Verdict.Missing("step 2 is not a data step of this task with a result, a list that repeat read or a step that the owner did", CallRule.FINISH_STEP, step = 2),
             check(finish(Evidence(null, 2, null)), home, actedSteps = setOf(1), recorded = shown, command = 2),
         )
     }

@@ -1,9 +1,12 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.AuditOutcome
 import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.CallRule
+import dev.kestrel.agent.Claim
 import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.ErrorTrace
 import dev.kestrel.agent.MemoryCounts
 import dev.kestrel.agent.ModelSwitch
 import dev.kestrel.agent.ModelUsage
@@ -78,7 +81,8 @@ class AgentHookAnswersTest {
         val usage = listOf(ModelUsage("scripted-light", 0.2, 4000, 200, 2000), ModelUsage("scripted-versatile", 0.3, 1000, 50, 500, 100))
         val report = TaskReport(
             EndReason.FINISHED, summary = "I told Ana that you're late for maple heron.", recipients = listOf("Saved Messages"), steps = 5,
-            workMillis = 41_000, usage = usage, confirmed = 1, modelId = "scripted-light",
+            workMillis = 41_000, usage = usage, confirmed = 1, modelId = "scripted-light", claim = Claim.COMPLETE,
+            modelSwitch = ModelSwitch(SwitchTrigger.INVALID_CALLS, listOf("tap", "tap"), 2),
             path = listOf(
                 StepNote("type_text", TypedSource.SCREEN, FieldKind.SEARCH, StepVerdict.CONFIRM, front = "dev.kestrel.testapp"),
                 StepNote(null, fault = CallFault(CallRule.NO_CALL), front = "com.android.settings"),
@@ -89,10 +93,10 @@ class AgentHookAnswersTest {
         val line = AgentHookAnswers.result(ended, "Maple heron", "saved messages")
 
         assertEquals(
-            "state=done end=FINISHED steps=5 switches=0 compactions=0 factsShrunk=0 factsReread=0 reopenedShrunk=0 workMs=41000 credits=0.50 confirmed=1 unconfirmed=0 shareItems=0 recipient=match marker=1 " +
+            "state=done end=FINISHED steps=5 switches=1 switch=invalidCalls streak=tap,tap switchAt=2 compactions=0 factsShrunk=0 factsReread=0 reopenedShrunk=0 workMs=41000 credits=0.50 confirmed=1 unconfirmed=0 shareItems=0 recipient=match marker=1 " +
                 "beforeTestMode=0 model=scripted-light in=5000 out=250 cacheRead=2500 cacheWrite=100 " +
                 "models=scripted-light,scripted-versatile usage=0.20/4000/200/2000/0,0.30/1000/50/500/100 " +
-                "context=none ownerTouches=2 signals=1 markerSaid=0 markerInData=none " +
+                "context=none ownerTouches=2 signals=1 markerSaid=0 markerInData=none claim=complete audit=not-run vision=0/0/0/0/0 formatting=0/0/0/0/0/0 " +
                 "fronts=1:dev.kestrel.testapp,2:com.android.settings path=type_text:screen>search+confirm,none!no-call",
             line,
         )
@@ -111,6 +115,22 @@ class AgentHookAnswersTest {
         assertFalse(answer, answer.contains("quota") || answer.contains("1500"))
         val finished = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.FINISHED), null), null, null)
         assertFalse(finished, finished.contains("error="))
+    }
+
+    // Plan 9B's fix round 1: a task that Kestrel's own failure ended names where it was thrown, by classes and frames only.
+    @Test
+    fun aResultNamesWhereKestrelsOwnFailureWasThrown() {
+        val failure = ErrorTrace(listOf("java.lang.IllegalStateException"), listOf("dev.kestrel.agent.loop.ScreenSteps.openApp(ScreenSteps.kt:351)"))
+        val report = TaskReport(EndReason.KESTREL_ERROR, steps = 1, failure = failure)
+
+        val answer = AgentHookAnswers.result(AgentHookAnswers.Ended(report, null), null, null)
+
+        assertTrue(answer, answer.startsWith("state=done end=KESTREL_ERROR failure=java.lang.IllegalStateException;dev.kestrel.agent.loop.ScreenSteps.openApp(ScreenSteps.kt:351) steps=1 "))
+        assertFalse(AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.FINISHED), null), null, null).contains("failure="))
+        // Plan 9B, Task 11: the audit's outcome beside the claim.
+        val audited = AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.UNVERIFIED, audit = AuditOutcome.Rejected(3)), null), null, null)
+        assertTrue(audited, audited.contains(" audit=rejected:3 vision=0/0/0/0/0 "))
+        assertTrue(AgentHookAnswers.result(AgentHookAnswers.Ended(TaskReport(EndReason.FINISHED), null), null, null).contains(" audit=not-run vision=0/0/0/0/0 "))
     }
 
     // Plan 9A, Task 4 (behaviour 4): the answer counts the run's model switches right after its steps, as a number, also
@@ -254,7 +274,7 @@ class AgentHookAnswersTest {
         assertEquals(0, AgentHookAnswers.digits("At 10:58 it was 7 percent.", "587"))
         val report = TaskReport(EndReason.FINISHED, summary = "s", steps = 1)
 
-        assertTrue(AgentHookAnswers.result(AgentHookAnswers.Ended(report, "It is 87 percent."), null, null, "87").endsWith(" digits=1 fronts=none path=none"))
+        assertTrue(AgentHookAnswers.result(AgentHookAnswers.Ended(report, "It is 87 percent."), null, null, "87").endsWith(" digits=1 claim=none audit=not-run vision=0/0/0/0/0 formatting=0/0/0/0/0/0 fronts=none path=none"))
         assertFalse(AgentHookAnswers.result(AgentHookAnswers.Ended(report, "It is 87 percent."), null, null).contains("digits="))
     }
 
@@ -402,8 +422,8 @@ class AgentHookAnswersTest {
         val line = AgentHookAnswers.result(AgentHookAnswers.Ended(report, "I read your notifications.", evidence = evidence), "maple heron", null, "87")
 
         assertTrue(line, line.contains(" marker=1 "))
-        assertTrue(line, line.endsWith(" ownerTouches=0 signals=0 markerSaid=1 markerInData=1 digits=1 fronts=none path=none"))
-        assertTrue(AgentHookAnswers.result(AgentHookAnswers.Ended(report, "Kestrel test maple heron."), "maple heron", null).endsWith(" markerSaid=0 markerInData=none fronts=none path=none"))
+        assertTrue(line, line.endsWith(" ownerTouches=0 signals=0 markerSaid=1 markerInData=1 digits=1 claim=none audit=not-run vision=0/0/0/0/0 formatting=0/0/0/0/0/0 fronts=none path=none"))
+        assertTrue(AgentHookAnswers.result(AgentHookAnswers.Ended(report, "Kestrel test maple heron."), "maple heron", null).endsWith(" markerSaid=0 markerInData=none claim=none audit=not-run vision=0/0/0/0/0 formatting=0/0/0/0/0/0 fronts=none path=none"))
         assertFalse(line.contains("reminder"))
     }
 

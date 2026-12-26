@@ -1,10 +1,13 @@
 package dev.kestrel.app.debug
 
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.conversation.InputIds
+import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.app.customization.TestModeOverride
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.conversation.engine.PastDeletion
 import dev.kestrel.conversation.model.ConversationId
@@ -21,7 +24,7 @@ import dev.kestrel.conversation.transcript.TranscriptStore
  * sets a round's limits, says what the restore found or counts the open conversation's transcript (plan 8A), and
  * conversation-type types words as the owner does on the conversation screen (plan 7F). The answers never contain words.
  */
-internal class ConversationHooks(private val graph: AppGraph) {
+internal class ConversationHooks(private val graph: AppGraph, private val context: Context) {
     suspend fun run(command: String, extras: Bundle): String = when (command) {
         "CONVERSATION_STATE" -> {
             val view = graph.conversations.view.value
@@ -47,8 +50,44 @@ internal class ConversationHooks(private val graph: AppGraph) {
         val input = channel.read(text) ?: throw HookError("add --es text with the words to type")
         val live = if (extras.containsKey(EXTRA_LIVE)) extras.getBoolean(EXTRA_LIVE, false) else null
         val options = VoiceHooks.taskOptions(extras.getString(EXTRA_MODEL), live, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_SESSION))
-        channel.submit(if (tag != null) VoiceHooks.typed(graph, tag, input, options) else VoiceHooks.untagged(graph, input))
-        return "typed read=${VoiceHooks.kindOf(input)}" + (tag?.let { " tag=$it" } ?: "")
+        val session = extras.getString(EXTRA_SESSION)
+        val benchmark = session?.let { benchmarkSession(it) }
+        if (benchmark == null) {
+            if (extras.containsKey(EXTRA_ATTEMPT) || extras.containsKey(EXTRA_LIMITS)) throw HookError("--es attempt and --es limits are a benchmark session's command's")
+            channel.submit(if (tag != null) VoiceHooks.typed(graph, tag, input, options) else VoiceHooks.untagged(graph, input))
+            return "typed read=${VoiceHooks.kindOf(input)}" + (tag?.let { " tag=$it" } ?: "")
+        }
+        return benchmarkCommand(benchmark, session, tag ?: throw HookError("add --es tag for a benchmark session's command"), input, options, extras)
+    }
+
+    // A benchmark session's overrides, or null for any other session (plan 9B).
+    private suspend fun benchmarkSession(session: String): RoundOverrides? =
+        EvaluationSessions.of(graph).settings(session)?.get(EvaluationSessions.OVERRIDES)?.takeIf { it.benchmark }
+
+    // Plan 9B, R2-1 and decision 23: a benchmark session's command, on a verified kestrel-aw only, with its attempt's id and
+    // its own limits. With test mode off it consumes the device's attestation of the attempt. Its acceptance is stored in
+    // the session's own record before the command is queued, and only then answered; an attempt that was accepted or
+    // fenced before starts nothing.
+    private suspend fun benchmarkCommand(overrides: RoundOverrides, session: String, tag: String, input: OwnerInput, options: Map<String, String>, extras: Bundle): String {
+        BenchmarkDevice.refusal()?.let { throw HookError("a benchmark session runs only on kestrel-aw: $it") }
+        val attempt = extras.getString(EXTRA_ATTEMPT)?.takeIf { BenchmarkAttestation.ATTEMPT.matches(it) } ?: throw HookError("add --es attempt with the attempt's id")
+        val limitsText = extras.getString(EXTRA_LIMITS) ?: throw HookError("add --es limits replies=<n>,minutes=<m>,credits=<c|none>")
+        BenchmarkSessions.limitsOf(limitsText) ?: throw HookError("add --es limits replies=<1 to ${BenchmarkSessions.MAX_REPLIES}>,minutes=<m>,credits=<c|none>")
+        val sessions = BenchmarkSessions.install(graph, context.filesDir)
+        sessions.record(session).refusal(attempt)?.let { return "refused=$it" }
+        if (overrides.testMode == TestModeOverride.OFF && !BenchmarkAttestation.current.consume(session, attempt)) {
+            throw HookError("a command of a benchmark session with test mode off needs the device's fresh attestation of its attempt (benchmark-attest)")
+        }
+        val accepted = sessions.change(session) { record ->
+            when (val refusal = record.refusal(attempt)) {
+                null -> record.accept(attempt, tag, System.currentTimeMillis()) to null
+                else -> record to refusal
+            }
+        }
+        accepted?.let { return "refused=$it" }
+        val benchmarkOptions = options + (BenchmarkSessions.ATTEMPT to attempt) + (BenchmarkSessions.LIMITS to limitsText)
+        graph.textChannel.submit(VoiceHooks.typed(graph, tag, input, benchmarkOptions))
+        return "typed accepted=$attempt read=${VoiceHooks.kindOf(input)} tag=$tag"
     }
 
     private suspend fun control(extras: Bundle): String = when (Control.CHOICE.of(extras.getString(EXTRA_DO))) {
@@ -133,6 +172,7 @@ internal class ConversationHooks(private val graph: AppGraph) {
     }
 
     companion object {
+        private const val EXTRA_ATTEMPT = "attempt"
         val COMMANDS = setOf("CONVERSATION_STATE", "CONVERSATION_CONTROL", "CONVERSATION_TYPE")
         private const val EXTRA_DO = "do"
         private const val EXTRA_LIMITS = "limits"

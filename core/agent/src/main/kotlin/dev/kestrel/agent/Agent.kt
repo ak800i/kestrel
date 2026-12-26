@@ -42,7 +42,7 @@ class Agent(
             withContext(NonCancellable) { end(run, run.cancelled(cancellation?.reason ?: EndReason.CANCELLED, cancellation?.interruption), once) }
             throw e
         } catch (e: Exception) {
-            withContext(NonCancellable) { end(run, run.cancelled(EndReason.KESTREL_ERROR), once) }
+            withContext(NonCancellable) { end(run, run.cancelled(EndReason.KESTREL_ERROR, failure = ErrorTrace.of(e)), once) }
             throw e
         } finally {
             run.close()

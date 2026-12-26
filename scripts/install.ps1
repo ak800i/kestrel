@@ -21,7 +21,13 @@
 # before anything when the installed APK cannot be read.
 # On a clean test AVD, such as kestrel-api37b, it refuses, before it builds anything, when the AVD holds a Google account or
 # a Copilot profile of Kestrel's (Assert-CleanAvd), which it never does (docs\testing.md, the test AVDs).
+# On the benchmark AVD kestrel-aw it installs Kestrel only, never -TestApp, and checks around the install that the AVD holds
+# no Google account and that Kestrel's profile there stays as it was (Start-DeviceDataGuard, Complete-DeviceDataGuard);
+# the end of the guard ends the script with exit code 1.
 # Installing with adb avoids Android's restricted-settings block for accessibility services.
+# -OnlyWhenChanged builds as always and installs only when the built debug APK is not Kestrel's installed one, by their
+# SHA-256 (Test-KestrelApkInstalled), so that a run of named tasks on kestrel-aw reinstalls only a changed build (plan 9B's
+# fast loop); it is for Kestrel's debug build only.
 # -TestApp builds and installs the fixture app dev.kestrel.testapp instead, which the A71 sessions' automatic checks use
 # (plan 4D); the session that installs it also uninstalls it.
 # -Release builds the release APK instead, signed with this computer's debug key (Get-DebugSigningEnvironment), and
@@ -34,17 +40,23 @@ param(
     [switch]$AllowDailyPhone,
     [switch]$TestApp,
     [switch]$Release,
-    [Nullable[int]]$InstalledDatabaseVersion
+    [Nullable[int]]$InstalledDatabaseVersion,
+    [switch]$OnlyWhenChanged
 )
 $ErrorActionPreference = 'Stop'
+if ($OnlyWhenChanged -and ($TestApp -or $Release)) { throw '-OnlyWhenChanged is for Kestrel''s debug build, not with -TestApp or -Release.' }
 . "$PSScriptRoot\lib\Kestrel.ps1"
 . "$PSScriptRoot\lib\Session.ps1"
 . "$PSScriptRoot\lib\Repository.ps1"
 . "$PSScriptRoot\lib\DeviceGuard.ps1"
 Use-KestrelToolchain
 # An install needs none of the owner's data, so it goes onto every test AVD; a clean AVD must be clean first.
-Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone -Needs clean
+Assert-TestDevice -Serial $Serial -AllowDailyPhone:$AllowDailyPhone -Needs clean, benchmark
 Assert-CleanAvd -Serial $Serial
+# kestrel-aw runs AndroidWorld with Kestrel alone (docs\testing.md, the test AVDs).
+$benchmark = Test-BenchmarkAvdDevice -Serial $Serial
+if ($benchmark -and $TestApp) { throw "Refusing to install the fixture app on ${Serial}: kestrel-aw runs only AndroidWorld with Kestrel (docs\testing.md, the test AVDs)." }
+$guard = if ($benchmark) { Start-DeviceDataGuard -Serial $Serial }
 # Plan 8F: over a build that reads the owner's old routines with repairs, nothing may start it (Start-InstallHandover).
 $handover = Start-InstallHandover -Serial $Serial -TestApp:$TestApp -Release:$Release
 # Plan 8D: on kestrel-api37, no install while the owner has a folder there (Assert-InstallOwnerFolder says the exact rule);
@@ -67,4 +79,13 @@ if ($Release) {
     $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
 }
 if ($handover) { exit (Complete-InstallHandover -Serial $Serial -Path $apk -Handover $handover -StatedInstalledVersion $InstalledDatabaseVersion) }
-exit (Install-KestrelApk -Serial $Serial -Path $apk -StatedInstalledVersion $InstalledDatabaseVersion)
+$code = if ($OnlyWhenChanged -and (Test-KestrelApkInstalled -Serial $Serial -Path $apk)) {
+    Write-Host "Kestrel's installed APK on $Serial is this build's; nothing to install."
+    0
+} else {
+    Install-KestrelApk -Serial $Serial -Path $apk -StatedInstalledVersion $InstalledDatabaseVersion
+}
+$changes = @(Complete-DeviceDataGuard -Guard $guard -Serial $Serial -During 'the install')
+foreach ($change in $changes) { Write-Host $change -ForegroundColor Red }
+if ($changes.Count -gt 0 -and $code -eq 0) { $code = 1 }
+exit $code

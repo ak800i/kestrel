@@ -1,6 +1,7 @@
 package dev.kestrel.app.settings
 
 import dev.kestrel.agent.prompt.SystemPrompt
+import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.agent.tools.Tools
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,12 +11,23 @@ import org.junit.Test
 class ModelBriefingTest {
     @Test
     fun theBriefingHoldsThePromptThatTheSwitchChoosesAndEveryTool() {
-        val marked = ModelBriefing.text(marked = true)
-        val plain = ModelBriefing.text(marked = false)
+        val marked = ModelBriefing.text(marked = true, Capabilities.ALL)
+        val plain = ModelBriefing.text(marked = false, Capabilities.ALL)
 
-        assertTrue(marked.startsWith(SystemPrompt.MARKED))
-        assertTrue(plain.startsWith(SystemPrompt.TEXT))
-        assertFalse(plain.startsWith(SystemPrompt.MARKED))
+        assertTrue(marked.startsWith(SystemPrompt.of(Capabilities.ALL, marked = true)))
+        assertTrue(plain.startsWith(SystemPrompt.of(Capabilities.ALL, marked = false)))
+        assertFalse(plain.startsWith(SystemPrompt.of(Capabilities.ALL, marked = true)))
         assertTrue(Tools.ALL.all { plain.contains("\n\n${it.name}: ${it.description}\n") })
+    }
+
+    // Plan 9B, R2-7: with "Use data tools" off the briefing is what a screen-only round sends.
+    @Test
+    fun theBriefingFollowsUseDataTools() {
+        val screenOnly = Capabilities(dataTools = false)
+        val briefing = ModelBriefing.text(marked = false, screenOnly)
+
+        assertTrue(briefing.startsWith(SystemPrompt.of(screenOnly, marked = false)))
+        assertTrue(Tools.offered(screenOnly).all { briefing.contains("\n\n${it.name}: ${it.description}\n") })
+        assertFalse(briefing.contains("\n\n${Tools.LIST_SMS}: "))
     }
 }

@@ -17,6 +17,7 @@
     <string name="conversations_credits_title">AI Credits per round</string>
     <string name="conversations_replies">%1$s replies</string>
     <string name="conversations_credits">%1$s AI Credits</string>
+    <string name="conversations_credits_none">No limit</string>
     <plurals name="conversations_seconds">
         <item quantity="one">%d second</item>
         <item quantity="other">%d seconds</item>

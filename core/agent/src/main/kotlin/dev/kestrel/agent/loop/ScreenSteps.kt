@@ -3,8 +3,10 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.guidance.RunCourse
 import dev.kestrel.agent.observe.ScreenText
+import dev.kestrel.agent.observe.ScrollDirections
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.port.Capture
+import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.LauncherApp
@@ -42,7 +44,12 @@ internal class ScreenSteps(private val run: TaskRun) {
     // Whether the last open() sent its link, which the Firefox retry needs (a pause, a refusal or a hand-over sends none).
     private var sentLink = false
 
-    suspend fun element(call: AgentCall): Done {
+    /**
+     * One action on an element. [still], when a caller gives it, is a check that the screen must pass on the fresh snapshot
+     * before the action, again after the owner's yes, and at the press itself, as `repeat` checks that a row's control still
+     * belongs to the row that the loop chose and that a delete's scope is still that row (plan 9B, A79).
+     */
+    suspend fun element(call: AgentCall, still: ((ScreenSnapshot) -> Boolean)? = null): Done {
         val table = run.observation.table
         val entry = when (call) {
             is AgentCall.Tap -> table.entry(call.target)
@@ -57,6 +64,7 @@ internal class ScreenSteps(private val run: TaskRun) {
             if (run.gate()) return paused(call.tool, entry)
             val before = run.fresh()
             if (entry != null && !entry.ocr && !fits(entry, before)) return Done(call.tool, Outcome.Failed(CHANGED_BEFORE), entry, after = before)
+            if (still?.invoke(before) == false) return Done(call.tool, Outcome.Failed(CHANGED_BEFORE), entry, after = before)
             if (call is AgentCall.Swipe) {
                 ActionMapper.swipeRefusal(call, table, before)?.let { return Done(call.tool, Outcome.Refused(it, rule = null), entry, after = before) }
             }
@@ -66,8 +74,8 @@ internal class ScreenSteps(private val run: TaskRun) {
                 Clearance.Again -> continue
                 is Clearance.Stop -> return clearance.done
                 is Clearance.Go -> {
-                    val yes = clearance.confirmation ?: return perform(call, entry, proposal, before, clearance.category, confirmed = false)
-                    return afterYes(call, entry, proposal, yes, clearance.category, clearance.covered)
+                    val yes = clearance.confirmation ?: return perform(call, entry, proposal, before, clearance.category, confirmed = false, still = still)
+                    return afterYes(call, entry, proposal, yes, clearance.category, clearance.covered, still)
                 }
             }
         }
@@ -77,9 +85,17 @@ internal class ScreenSteps(private val run: TaskRun) {
     // the same question on the fresh screen (the same recipients, app, content and target, also the element under a
     // point) lets the press run; a block that only test mode made ends the task. A tap on an OCR line also needs its row
     // to be the confirmed one ([pointChecked]).
-    private suspend fun afterYes(call: AgentCall, entry: TableEntry?, proposal: Proposal, yes: Confirmation, category: Category, covered: Boolean): Done {
+    private suspend fun afterYes(
+        call: AgentCall,
+        entry: TableEntry?,
+        proposal: Proposal,
+        yes: Confirmation,
+        category: Category,
+        covered: Boolean,
+        still: ((ScreenSnapshot) -> Boolean)?,
+    ): Done {
         var fresh = run.fresh()
-        if (!confirmedOn(fresh, proposal, yes, entry)) return changedAfter(call, entry, fresh)
+        if (!confirmedOn(fresh, proposal, yes, entry) || still?.invoke(fresh) == false) return changedAfter(call, entry, fresh)
         if (entry != null && entry.ocr) {
             when (val point = pointChecked(entry, proposal, yes, fresh)) {
                 is PointCheck.Press -> fresh = point.screen
@@ -95,7 +111,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         val sharing = flow?.takeIf { yes.category == Category.SENDING }
         // The share counts as tried from the moment the tap worked, so that a cancel while Kestrel waits for its chat still
         // reports it, never "I didn't change anything" (D24).
-        val done = perform(call, entry, proposal, fresh, category, confirmed = true, shareFlow = sharing) {
+        val done = perform(call, entry, proposal, fresh, category, confirmed = true, shareFlow = sharing, still = still) {
             sharing?.let { run.sends.shareTapped(it, yes, ended = false) }
         }
         when {
@@ -170,7 +186,8 @@ internal class ScreenSteps(private val run: TaskRun) {
         }
         if (looksAlike(entry, lines)) return PointCheck.Owner(HandOver(HandOverKind.RECIPIENT, PRESS_YOURSELF), SafetyRule.RECIPIENT)
         if (!lines.filter { !it.ocr }.all { stillShown(it, before) }) return PointCheck.Changed(before)
-        val capture = run.ports.eyes.capture() as? Capture.Captured ?: return PointCheck.Changed(before)
+        val front = CaptureTarget.of(before) ?: return PointCheck.Changed(before)
+        val capture = run.frontCheck.capture(front) as? Capture.Captured ?: return PointCheck.Changed(before)
         val exclude = before.elements.filter { it.password || it.dataSensitive }.map { it.bounds }
         val read = capture.image.use { run.ports.eyes.read(capture, listOf(band), exclude) } ?: return PointCheck.Changed(before)
         val same = lines.filter { it.ocr }.all { line -> read.any { it.text.trim() == line.label?.trim() && near(it.bounds, line.bounds, 0, 0) } }
@@ -265,6 +282,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         category: Category,
         confirmed: Boolean,
         shareFlow: ShareFlow? = null,
+        still: ((ScreenSnapshot) -> Boolean)? = null,
         pressed: () -> Unit = {},
     ): Done {
         val revealed = (call as? AgentCall.TypeText)?.let { typed ->
@@ -277,13 +295,24 @@ internal class ScreenSteps(private val run: TaskRun) {
         val press = ActionMapper.press(category, confirmed)
         val action = ActionMapper.screenAction(call, run.observation.table, revealed, press)
             ?: return Done(call.tool, Outcome.Failed(NOTHING_TO_ACT_ON), entry, after = before)
-        val outcome = run.ports.screen.act(guarded(action, proposal))
+        val requested = if (action is ScreenAction.Scroll) action.copy(measure = run.scrollMeasure) else action
+        var outcome = run.ports.screen.act(guarded(requested, proposal, still))
         if (!confirmed && category in WATCHED) run.unconfirmed++
         if (outcome.done) pressed()
         val key = entry?.key ?: (action as? ScreenAction.Scroll)?.key ?: (action as? ScreenAction.Swipe)?.key
         val acted = proposal.copy(text = revealed ?: proposal.text)
-        var after = run.fresh()
+        // A measured drag is judged on the screen that it measured, so that its result and its evidence are one screen.
+        var after = outcome.measured?.after ?: run.fresh()
         var changed = Changes.outcome(before, after, key, run.settings::closed)
+        // A list that ignores touches, such as a pager that turns only by its Next button, takes no fling; when it offers a scroll
+        // that way, a far scroll that moved nothing turns it one page by its own scroll, as a scroll without far does (A88b).
+        val paged = requested is ScreenAction.Scroll && requested.fling && outcome.done && changed == Outcome.NothingChanged &&
+            key?.let(before::element)?.let { requested.direction in ScrollDirections.offered(it) } == true
+        if (paged) {
+            outcome = run.ports.screen.act(guarded((requested as ScreenAction.Scroll).copy(fling = false), proposal, still))
+            after = run.fresh()
+            changed = Changes.outcome(before, after, key, run.settings::closed)
+        }
         var safety = SafetyCheck.afterAction(acted, before, after, run.safety)
         // A share target can show the chat that a press sent to only after the press has settled, such as a chat that opens
         // in a new activity on a slow phone, and the screens in between show neither (D14, D24). So a press of share flow
@@ -314,19 +343,27 @@ internal class ScreenSteps(private val run: TaskRun) {
             }
             else -> changed
         }
-        val extra = if (result == Outcome.Uncertain) Redacted.kestrel(UNCERTAIN) else null
-        return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra)
+        // A readout changes on its own screen; a tap that opened another one changed none. The observation of [after] decides it.
+        val readout = if (call is AgentCall.Tap && outcome.done && result !is Outcome.AnotherScreen) DigitReadout.Tap(before, key) else null
+        val extra = when {
+            result == Outcome.Uncertain -> UNCERTAIN
+            paged -> PAGED
+            else -> null
+        }?.let(Redacted::kestrel)
+        return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra, measured = outcome.measured, readout = readout)
     }
 
-    // In test mode, a press carries test mode's check, which the port runs again on the snapshot that it presses on: the
-    // screen can change between the check and the press, and the element's own signs fit the Send of any chat
-    // (fix-5c-selfchats-review M1).
-    private fun guarded(action: ScreenAction, proposal: Proposal): ScreenAction {
+    // A press carries the checks that the port runs again on the snapshot that it presses on, because the screen can change
+    // between the check and the press: in test mode, test mode's check, since the element's own signs fit the Send of any chat
+    // (fix-5c-selfchats-review M1); and the caller's [still], such as a loop's check that the control belongs to its row (A79).
+    private fun guarded(action: ScreenAction, proposal: Proposal, still: ((ScreenSnapshot) -> Boolean)?): ScreenAction {
         val settings = run.settings.safety
-        if (!settings.testMode) return action
         val task = run.safety
         val environment = run.settings.environment
-        val guard = { screen: ScreenSnapshot -> SafetyCheck.testModeAllows(proposal, screen, task, settings, environment) }
+        val testMode = { screen: ScreenSnapshot -> SafetyCheck.testModeAllows(proposal, screen, task, settings, environment) }.takeIf { settings.testMode }
+        val checks = listOfNotNull(testMode, still)
+        if (checks.isEmpty()) return action
+        val guard = { screen: ScreenSnapshot -> checks.all { it(screen) } }
         return when (action) {
             is ScreenAction.Tap -> action.copy(guard = guard)
             is ScreenAction.LongPress -> action.copy(guard = guard)
@@ -461,7 +498,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         return Done(call.tool, Outcome.Failed("this phone has no such settings page"))
     }
 
-    // Opens what the launch check allowed, then waits up to 5 s until its app is in front (D11; review A M15, A2-N7).
+    // Opens what the launch check allowed, then waits up to 5 s for the screen that it opened (D11; review A M15, A2-N7).
     private suspend fun open(call: AgentCall, launch: CheckedLaunch, detail: String?): Done {
         val link = linkOf(call)
         val linkTarget = launch.target.takeIf { link != null }
@@ -481,7 +518,7 @@ internal class ScreenSteps(private val run: TaskRun) {
                     val outcome = run.launches.open(launch)
                     if (!outcome.done) return Done(call.tool, Outcome.Failed(outcome.reason ?: ACTION_FAILED), after = run.fresh())
                     if (link != null) sentLink = true
-                    run.ports.screen.waitForFront(launch.target, FRONT_WAIT_MILLIS, before = ScreenTree.frontWindow(before)?.packageName)
+                    run.ports.screen.waitForOpened(launch.target, FRONT_WAIT_MILLIS, before)
                     val after = run.fresh()
                     run.safety = SafetyCheck.afterAction(proposal, before, after, run.safety)
                     return Done(call.tool, Changes.outcome(before, after, null, run.settings::closed), detail = detail, after = after)
@@ -524,7 +561,7 @@ internal class ScreenSteps(private val run: TaskRun) {
     private fun pageName(action: String): String =
         action.substringAfterLast('.').removeSuffix("_SETTINGS").lowercase().replace('_', ' ')
 
-    private fun quoted(text: String): String = run.quoting.untrusted(text, ScreenText.LABEL_LIMIT) { run.redactor.redact(it) }
+    private fun quoted(text: String): String = run.quoted(text)
 
     override fun toString(): String = "ScreenSteps"
 
@@ -533,6 +570,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         const val CHANGED_AFTER = "the screen changed after the confirmation; nothing was sent"
         const val PRESS_YOURSELF = "I can't check which row this press lands on. Please check it and press it yourself, then say 'Kestrel, continue'."
         const val UNCERTAIN = "The tap may not have worked; check the screen before trying again."
+        const val PAGED = "The list did not move with the fling, so Kestrel turned it one page by its own scroll."
         const val PAUSED = "The task was paused before this action, so nothing was done."
         const val EMPTY_PAGE = "the page shows no content to Kestrel"
         const val ACTION_FAILED = "the action failed"

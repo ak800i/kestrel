@@ -2,12 +2,17 @@ package dev.kestrel.app.agent
 
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Expect
+import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.ScreenElement
+import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -43,6 +48,61 @@ class AgentScreenChecksTest {
         assertFalse(AgentScreenChecks.inFront(chat, null, before = "com.viber.voip"))
     }
 
+    // Plan 9B, ContactsAddContact: open_app Contacts while another Contacts screen was in front ended at once, before the
+    // screen that the launch opened came.
+    // Review of plan 9B's settle fix: an app in front that takes the launch in its own window (onNewIntent, a deep link, a
+    // clock that adds the alarm to the list in front) shows the launch's screen in the window that was in front.
+    @Test
+    fun aLaunchsScreenIsANewWindowOrTheWindowInFrontWithOtherContent() {
+        val editor = ScreenBuilder("com.google.android.contacts", windowId = 5).apply { button("Save", 200) }.build()
+        val list = ScreenBuilder("com.google.android.contacts", windowId = 6).apply { button("Create contact", 2000) }.build()
+        val added = ScreenBuilder("com.google.android.contacts", windowId = 5).apply {
+            button("Save", 200)
+            text("Added", 400)
+        }.build()
+
+        assertEquals(LaunchShown.ALREADY_SHOWN, AgentScreenChecks.launched(editor, "com.google.android.contacts", before = editor))
+        assertEquals(LaunchShown.OPENED, AgentScreenChecks.launched(added, "com.google.android.contacts", before = editor))
+        assertEquals(LaunchShown.OPENED, AgentScreenChecks.launched(list, "com.google.android.contacts", before = editor))
+        assertNull(AgentScreenChecks.launched(list, "com.viber.voip", before = editor))
+        assertEquals(LaunchShown.OPENED, AgentScreenChecks.launched(chat, null, before = editor))
+        assertNull(AgentScreenChecks.launched(list, null, before = editor))
+    }
+
+    @Test
+    fun aLaunchThatChangesTheWindowInFrontEndsItsWaitAtTheChange() = runTest {
+        val editor = ScreenBuilder("com.google.android.contacts", windowId = 5).apply { button("Save", 200) }.build()
+        val added = ScreenBuilder("com.google.android.contacts", windowId = 5).apply {
+            button("Save", 200)
+            text("Added", 400)
+        }.build()
+
+        val shown = awaitLaunch("com.google.android.contacts", editor) { if (it < 300) editor else added }
+
+        assertEquals(LaunchShown.OPENED to 300L, shown)
+    }
+
+    @Test
+    fun aLaunchOfTheScreenAlreadyInFrontEndsAfterItsShorterLimit() = runTest {
+        val editor = ScreenBuilder("com.google.android.contacts", windowId = 5).apply { button("Save", 200) }.build()
+
+        assertEquals(LaunchShown.ALREADY_SHOWN to LaunchShown.ALREADY_SHOWN_MILLIS, awaitLaunch("com.google.android.contacts", editor) { editor })
+    }
+
+    @Test
+    fun aLaunchThatNeverShowsItsAppWaitsTheWholeLimit() = runTest {
+        val editor = ScreenBuilder("com.google.android.contacts", windowId = 5).apply { button("Save", 200) }.build()
+
+        assertEquals(LaunchShown.NOT_SHOWN to LAUNCH_MILLIS, awaitLaunch("com.viber.voip", editor) { editor })
+    }
+
+    // What a launch from [before] showed and when, with the screen that [at] gives for each moment of the wait.
+    private suspend fun TestScope.awaitLaunch(packageName: String, before: ScreenSnapshot, at: (Long) -> ScreenSnapshot): Pair<LaunchShown, Long> {
+        val started = testScheduler.currentTime
+        val shown = AgentScreenChecks.awaitLaunch(packageName, LAUNCH_MILLIS, before, 100, { testScheduler.currentTime }) { at(testScheduler.currentTime - started) }
+        return shown to testScheduler.currentTime - started
+    }
+
     @Test
     fun aSwipeGoesAcrossItsElementOrTheAppWindow() {
         val screen = IntRect(0, 0, 1080, 2400)
@@ -50,6 +110,31 @@ class AgentScreenChecksTest {
         assertEquals(field.bounds, AgentScreenChecks.swipeArea(chat, field.key, screen))
         assertEquals(IntRect(0, 0, 1080, 2400), AgentScreenChecks.swipeArea(chat, null, IntRect(0, 0, 10, 10)))
         assertNull(AgentScreenChecks.swipeArea(chat, "gone", screen))
+    }
+
+    // Plan 9B's fix round 2: on the open shade a stroke without a target goes across its tiles, where a downward stroke opens
+    // all of Quick Settings with its brightness; from the screen's middle, below the tiles, it opened nothing.
+    @Test
+    fun aSwipeOnTheOpenShadeGoesAcrossItsTiles() {
+        val screen = IntRect(0, 0, 1080, 2400)
+        val shade = ScreenSnapshot(
+            0,
+            listOf(WindowSummary(9, WindowKind.SYSTEM, SystemUiIds.PACKAGE, null, screen, layer = 3, active = true, focused = true)),
+            listOf(
+                ScreenElement("tile", 9, packageName = SystemUiIds.PACKAGE, className = "android.widget.Switch", label = "On", bounds = IntRect(42, 525, 529, 735)),
+                ScreenElement(
+                    "label", 9, parent = 0, packageName = SystemUiIds.PACKAGE, viewId = "${SystemUiIds.PACKAGE}:id/tile_label", label = "Internet",
+                    bounds = IntRect(163, 579, 418, 630),
+                ),
+                ScreenElement("tile2", 9, packageName = SystemUiIds.PACKAGE, className = "android.widget.Switch", label = "Off", bounds = IntRect(550, 525, 1037, 735)),
+                ScreenElement(
+                    "label2", 9, parent = 2, packageName = SystemUiIds.PACKAGE, viewId = "${SystemUiIds.PACKAGE}:id/tile_label", label = "Flashlight",
+                    bounds = IntRect(671, 579, 979, 630),
+                ),
+            ),
+        )
+
+        assertEquals(IntRect(42, 525, 1037, 735), AgentScreenChecks.swipeArea(shade, null, screen))
     }
 
     // Plan 9C, Task 22: with SystemUI's shade over the app, a swipe without an element goes across the shade's Quick
@@ -75,5 +160,9 @@ class AgentScreenChecksTest {
         // Plan 5A's ScreenSteps reads `uncertain` only on an outcome that is done (design D32 item 29 of sub-project 5).
         assertEquals(ActionOutcome(done = true, uncertain = true), AppScreenPort.outcome(ActionResult.UNCERTAIN))
         assertEquals(ActionOutcome(done = false, reason = ActionResult.CHANGED.reason), AppScreenPort.outcome(ActionResult.CHANGED))
+    }
+
+    private companion object {
+        const val LAUNCH_MILLIS = 5_000L
     }
 }

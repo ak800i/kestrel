@@ -1,11 +1,15 @@
 package dev.kestrel.screen.act
 
+import dev.kestrel.screen.read.ScreenChangeTracker
+import dev.kestrel.screen.read.SnapshotCache
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,16 +36,31 @@ class SystemControlsTest {
 
     @Test
     fun theCacheIsClearedAlsoWhenTheCommandIsCancelledDuringTheWait() = runTest {
-        var reported = false
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
         var cleaned = false
         val pan = launch(start = CoroutineStart.UNDISPATCHED) {
-            changeMagnification({ true }, REFUSED, { reported = true }, { awaitCancellation() }, EmptyCoroutineContext) { cleaned = true }
+            changeMagnification({ true }, REFUSED, tracker, { awaitCancellation() }, EmptyCoroutineContext) { cleaned = true }
         }
 
         pan.cancelAndJoin()
 
-        assertTrue(reported)
+        assertEquals(1L, tracker.version.value)
         assertTrue(cleaned)
+    }
+
+    // Android sends no event for a zoom or a pan; the change that Kestrel reports itself is the screen's reaction, so the
+    // wait after it ends after its quiet time and does not wait for another reaction until the limit. On the phone the
+    // wait starts a few milliseconds after the report.
+    @Test
+    fun theWaitAfterAMagnificationCountsItsOwnReportAsTheReaction() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val cache = SnapshotCache(tracker) { "screen" }
+        delay(1_000)
+
+        val result = changeMagnification({ true }, REFUSED, tracker, { sent -> delay(REPORTED_MILLIS).also { cache.awaitAfterAction(sent) }.let { DONE } }, EmptyCoroutineContext) {}
+
+        assertEquals(DONE, result)
+        assertEquals(1_000 + REPORTED_MILLIS + ScreenChangeTracker.ACTION_QUIET_MILLIS, testScheduler.currentTime)
     }
 
     @Test
@@ -50,7 +69,7 @@ class SystemControlsTest {
         lateinit var zoom: Job
         // The cancel arrives while Android changes the magnification on the main thread, which then returns the change.
         zoom = launch {
-            changeMagnification({ zoom.cancel(); true }, REFUSED, {}, { DONE }, StandardTestDispatcher(testScheduler)) { cleaned = true }
+            changeMagnification({ zoom.cancel(); true }, REFUSED, tracker(), { DONE }, StandardTestDispatcher(testScheduler)) { cleaned = true }
         }
 
         zoom.join()
@@ -63,7 +82,7 @@ class SystemControlsTest {
     fun aRefusedChangeNeedsNoCleanup() = runTest {
         var cleaned = false
 
-        val result = changeMagnification({ false }, REFUSED, {}, { DONE }, StandardTestDispatcher(testScheduler)) { cleaned = true }
+        val result = changeMagnification({ false }, REFUSED, tracker(), { DONE }, StandardTestDispatcher(testScheduler)) { cleaned = true }
 
         assertEquals(REFUSED, result)
         assertFalse(cleaned)
@@ -79,8 +98,11 @@ class SystemControlsTest {
         }
     }
 
+    private fun TestScope.tracker() = ScreenChangeTracker { testScheduler.currentTime }
+
     private companion object {
         val REFUSED = ActionResult.Failed("Android refused")
         val DONE = ActionResult.Done(ActionMethod.MAGNIFICATION)
+        const val REPORTED_MILLIS = 5L
     }
 }

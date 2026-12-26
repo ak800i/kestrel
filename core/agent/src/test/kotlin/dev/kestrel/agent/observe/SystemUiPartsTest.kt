@@ -31,7 +31,7 @@ class SystemUiPartsTest {
     // the A71's SystemUiFilterTest found no tile while the raw recording held the tile groups).
     private fun a71(name: String): ScreenSnapshot = UiAutomatorDump.snapshot(UiAutomatorDump.read("/dev/kestrel/agent/systemui/a71/$name.xml"))
 
-    private fun tiles(snapshot: ScreenSnapshot) = snapshot.elements.indices.filter { parts.isTile(snapshot, it) }
+    private fun tiles(snapshot: ScreenSnapshot) = parts.tiles(snapshot)
 
     @Test
     fun quickSettingsTilesAreTheOutermostClickableElementsOfTheTilePage() {
@@ -42,9 +42,9 @@ class SystemUiPartsTest {
         assertTrue(tiles(qs).containsAll(onPage))
         // A tile's clickable label inside it is part of the tile, not a tile of its own.
         val labels = qs.elements.indices.filter { ScreenTree.idName(qs.elements[it].viewId) == "label_group" }
-        assertTrue(labels.isNotEmpty() && labels.none { parts.isTile(qs, it) })
+        assertTrue(labels.isNotEmpty() && labels.none { it in tiles(qs) })
         // The page itself, which is no clickable element, is no tile.
-        assertFalse(parts.isTile(qs, page))
+        assertFalse(page in tiles(qs))
     }
 
     @Test

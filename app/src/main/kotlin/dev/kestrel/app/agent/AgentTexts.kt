@@ -17,6 +17,9 @@ internal object AgentTexts {
     const val COULD_NOT_START = "I couldn't start the task."
     const val TEST_BUILD = "this test build runs tasks only with a test script or in a live session."
     const val NO_SERVICE = "Kestrel's accessibility service is off."
+
+    /** An action that a benchmark session's gate dropped before it was dispatched (plan 9B, R3-2). */
+    const val ACTION_DROPPED = "The action was not performed: its task was stopped."
     const val NO_PROFILE = "No provider profile is set up. Open Kestrel to add one."
     const val NO_WATCHER = "I can't watch the screen for your touches, so I won't run the task. Turn Kestrel's accessibility " +
         "service off and on."

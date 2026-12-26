@@ -1,5 +1,6 @@
 package dev.kestrel.eval.command
 
+import dev.kestrel.eval.androidworld.BenchmarkReplay
 import dev.kestrel.eval.report.BuildDecision
 import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.SeriesName
@@ -89,6 +90,63 @@ sealed interface Command {
 
     data class EgressSetup(val device: String) : Command
 
+    /**
+     * `androidworld <action> --device <s>` (plan 9B): [action] is one of [ACTIONS]; `device-check` takes `--attest` with the
+     * operation that it attests and `--session` with its session, `new` by default; every other action takes the trial's
+     * folder with `--trial`: `attempt-state` and `quiesce` also `--attempt`, `quiesce` `--bridge-job`, the bridge's root
+     * process; `task` the goal's file (`--goal-file`), the task's budget in Kestrel's steps (`--budget`), its attempt and
+     * the file of its line (`--out`); `probe` `--frozen-date`; `close` `--end-trial`; `services` takes nothing; `actions` the trial;
+     * `replay` the trial's [task], the request's [step], its [kind] (`step` by default, or `audit`) and its [samples] (1 by default).
+     */
+    data class AndroidWorld(
+        val action: String,
+        val device: String,
+        val attest: String? = null,
+        val session: String? = null,
+        val trial: String? = null,
+        val attempt: String? = null,
+        val bridgeJob: Long? = null,
+        val goalFile: String? = null,
+        val budget: Int? = null,
+        val out: String? = null,
+        val frozenDate: Boolean = false,
+        val endTrial: Boolean = false,
+        val task: String? = null,
+        val step: Int? = null,
+        val kind: String? = null,
+        val samples: Int? = null,
+    ) : Command {
+        companion object {
+            const val DEVICE_CHECK = "device-check"
+            const val EGRESS_CHECK = "egress-check"
+            const val ATTEMPT_STATE = "attempt-state"
+            const val QUIESCE = "quiesce"
+            const val OPEN = "open"
+            const val TASK = "task"
+            const val PROBE = "probe"
+            const val CLOSE = "close"
+            const val SERVICES = "services"
+            const val ACTION_RECORD = "actions"
+            const val REPLAY = "replay"
+            val ACTIONS = setOf(DEVICE_CHECK, EGRESS_CHECK, ATTEMPT_STATE, QUIESCE, OPEN, TASK, PROBE, CLOSE, SERVICES, ACTION_RECORD, REPLAY)
+
+            /** The options that each action takes besides `--device`, and of them the ones that it needs. */
+            val OPTIONS = mapOf(
+                DEVICE_CHECK to (setOf("--attest", "--session") to emptySet()),
+                EGRESS_CHECK to (setOf("--trial") to setOf("--trial")),
+                ATTEMPT_STATE to (setOf("--trial", "--attempt") to setOf("--trial", "--attempt")),
+                QUIESCE to (setOf("--trial", "--attempt", "--bridge-job") to setOf("--trial", "--attempt")),
+                OPEN to (setOf("--trial") to setOf("--trial")),
+                TASK to (setOf("--trial", "--goal-file", "--budget", "--attempt", "--out") to setOf("--trial", "--goal-file", "--budget", "--attempt", "--out")),
+                PROBE to (setOf("--trial", "--frozen-date") to setOf("--trial")),
+                CLOSE to (setOf("--trial", "--end-trial") to setOf("--trial")),
+                SERVICES to (emptySet<String>() to emptySet()),
+                ACTION_RECORD to (setOf("--trial") to setOf("--trial")),
+                REPLAY to (setOf("--trial", "--task", "--step", "--kind", "--samples") to setOf("--trial", "--task", "--step")),
+            )
+        }
+    }
+
     data class ClockAlarms(val device: String, val action: AlarmAction) : Command
 
     /** The "Ask Kestrel?" offer's counts by week on kestrel-api37 (spec 22.7.4; plan 8I, Task 6), from [since] on, or all when null. */
@@ -124,16 +182,23 @@ sealed interface AlarmAction {
  * them as `--series <name>=<folder>[+<folder>…]`.
  */
 object Arguments {
-    private val FLAGS = setOf("--live", "--dry-run", "--compare", "--record-baseline", "--rerun", "--egress", "--multi-turn", "--skip-ui")
+    private val FLAGS = setOf("--live", "--dry-run", "--compare", "--record-baseline", "--rerun", "--egress", "--multi-turn", "--frozen-date", "--end-trial", "--skip-ui")
+
+    /** The most steps that a task's budget gives, a round's most replies (plan 9B, decision 23; Kestrel's BenchmarkSessions.MAX_REPLIES). */
+    private const val MAX_BUDGET = 500
 
     /** The commands whose first arguments are series of results folders. */
     private val SERIES = setOf("compare", "savings")
+
+    /** The commands whose first argument is their action. */
+    private val ACTIONS = mapOf("androidworld" to Command.AndroidWorld.ACTIONS, "clock-alarms" to setOf("count", "probe", "recover"))
 
     /** The options that may be given more than once, each time with a value. */
     private val REPEATED = setOf("--series", "--into")
     private val VALUES = setOf(
         "--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations", "--credit-budget", "--since",
-        "--offers", "--accept-builds", "--from", "--run", "--time", "--label", "--case",
+        "--offers", "--accept-builds", "--from", "--attest", "--session", "--trial", "--attempt", "--bridge-job", "--goal-file", "--budget", "--out",
+        "--step", "--kind", "--samples", "--run", "--time", "--label", "--case",
     ) + REPEATED
     private val ALLOWED = mapOf(
         "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations"),
@@ -152,6 +217,10 @@ object Arguments {
         "offers" to setOf("--device", "--since"),
         "results" to setOf("--series", "--offers", "--accept-builds", "--into", "--from"),
         "list" to setOf("--device"),
+        "androidworld" to setOf(
+            "--device", "--attest", "--session", "--trial", "--attempt", "--bridge-job", "--goal-file", "--budget", "--out", "--frozen-date", "--end-trial",
+            "--task", "--step", "--kind", "--samples",
+        ),
     )
 
     fun parse(args: List<String>): Command {
@@ -161,8 +230,10 @@ object Arguments {
         val lists = mutableMapOf<String, MutableList<String>>()
         val folders = mutableListOf<String>()
         var at = 1
-        val action = if (name == "clock-alarms") args.getOrNull(at++) else null
         if (name in SERIES) while (at < args.size && !args[at].startsWith("--")) folders.add(args[at++])
+        val action = ACTIONS[name]?.let { actions ->
+            args.getOrNull(at++)?.takeIf { it in actions } ?: throw UsageError("$name takes one of ${actions.joinToString(", ")} first.")
+        }
         while (at < args.size) {
             val option = args[at++]
             if (option !in allowed) throw UsageError("$name takes no option $option.")
@@ -243,6 +314,24 @@ object Arguments {
             }
             "learning" -> Command.Learning(device())
             "egress-setup" -> Command.EgressSetup(device())
+            "androidworld" -> {
+                val attest = options["--attest"]
+                if (options["--session"] != null && attest == null) throw UsageError("--session names the session of an attestation: give --attest.")
+                val (takes, needs) = Command.AndroidWorld.OPTIONS.getValue(action!!)
+                options.keys.firstOrNull { it != "--device" && it !in takes }?.let { throw UsageError("androidworld $action takes no $it.") }
+                needs.firstOrNull { it !in options }?.let { throw UsageError("androidworld $action needs $it.") }
+                val job = options["--bridge-job"]?.let { it.toLongOrNull() ?: throw UsageError("--bridge-job takes the bridge's process ID, not $it.") }
+                val budget = options["--budget"]?.let { value -> value.toIntOrNull()?.takeIf { it in 1..MAX_BUDGET } ?: throw UsageError("--budget takes 1 to $MAX_BUDGET steps, not $value.") }
+                val step = options["--step"]?.let { value -> value.toIntOrNull()?.takeIf { it >= 0 } ?: throw UsageError("--step takes a step's number, not $value.") }
+                val kind = options["--kind"]?.let { value -> value.takeIf { it in BenchmarkReplay.KINDS } ?: throw UsageError("--kind takes ${BenchmarkReplay.KINDS.joinToString(" or ")}, not $value.") }
+                val samples = options["--samples"]?.let { value ->
+                    value.toIntOrNull()?.takeIf { it in 1..BenchmarkReplay.MAX_SAMPLES } ?: throw UsageError("--samples takes 1 to ${BenchmarkReplay.MAX_SAMPLES}, not $value.")
+                }
+                Command.AndroidWorld(
+                    action, device(), attest, options["--session"], options["--trial"], options["--attempt"], job, options["--goal-file"], budget, options["--out"],
+                    options["--frozen-date"] == "true", options["--end-trial"] == "true", options["--task"], step, kind, samples,
+                )
+            }
             "clock-alarms" -> Command.ClockAlarms(device(), alarmAction(action, options))
             "offers" -> Command.Offers(device(), options["--since"]?.let(::instant))
             "results" -> results(options, lists["--series"].orEmpty(), lists["--into"].orEmpty())

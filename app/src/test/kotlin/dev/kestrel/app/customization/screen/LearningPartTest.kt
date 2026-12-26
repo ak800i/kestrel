@@ -91,10 +91,24 @@ class LearningPartTest {
     // What the model's "Draft it" gets from its drafter, which a test sets.
     private var drafting: DraftStaging? = null
     private val draftedOffers = mutableListOf<String>()
+    private val preferences = LearningSwitch(MemorySettings.store())
     private val model by lazy {
-        CustomizationsModel(store, desk, SkillDrafter { offer -> drafting.also { draftedOffers += offer } }, LearningSwitch(MemorySettings.store()), shares, log, folder, ComposerHandoff())
+        CustomizationsModel(store, desk, SkillDrafter { offer -> drafting.also { draftedOffers += offer } }, preferences, shares, log, folder, ComposerHandoff())
     }
     private val state get() = model.state.value
+
+    @Test
+    fun reviewShowsAutomaticRoutesAndRemovesTheSelectedOne() = runTest {
+        model.refresh()
+        assertEquals(false, state.autoRoutes)
+        model.learning.setAutoRoutes(true)
+        preferences.routes.learn("signer", listOf(dev.kestrel.agent.guidance.RouteDraft("example.notes", "Notes", "tap \"Archive\"", "1", "en")))
+        model.refresh()
+        assertEquals(true, state.autoRoutes)
+        model.learning.forgetRoute(state.learnedRoutes.single())
+        assertTrue(state.learnedRoutes.isEmpty())
+        assertTrue(preferences.routes.all().isEmpty())
+    }
 
     @After
     fun cancelShares() = sharesScope.cancel()

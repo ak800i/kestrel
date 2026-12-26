@@ -69,7 +69,7 @@ data class Confirmation(
 }
 
 /** Which rule suggested a category or changed a decision, for the activity log's `SAFETY` entry (design D25). */
-enum class Source { DECLARED, FIXED, LABEL_WORDS, COMPOSE, PHONE_APP, SHARE_FLOW, PROTECTED_SCREEN, CREDENTIALS, PAYMENTS, TYPING, LINK, PLACEHOLDER, COVERED, TEST_MODE }
+enum class Source { DECLARED, FIXED, LABEL_WORDS, COMPOSE, PHONE_APP, SHARE_FLOW, PROTECTED_SCREEN, CREDENTIALS, PAYMENTS, TERMS, TYPING, LINK, PLACEHOLDER, COVERED, TEST_MODE }
 
 /**
  * The rule that made a decision or a refusal, by a fixed word of its own (main spec 22.9.3; plan 8C's amendment of
@@ -110,6 +110,7 @@ enum class SafetyRule(val wire: String) {
  * mode changed the decision, and null when it did not (plan 8F's amendment of 2026-12-04; spec 22.9.3), so that a record
  * shows which rule would have decided the call without test mode. [refusedApp] is the package of the app that an
  * agent-free or Play services' refusal kept the action out of (plan 8I's fix round), which the evaluation's record names.
+ * [deleteScope] is what a delete removes ([DeleteScope]), for an action of the deleting category, and null for any other.
  */
 data class Assessment(
     val category: Category,
@@ -120,4 +121,5 @@ data class Assessment(
     val sends: Boolean = false,
     val beforeTestModeRule: SafetyRule? = null,
     val refusedApp: String? = null,
+    val deleteScope: DeleteScope? = null,
 )

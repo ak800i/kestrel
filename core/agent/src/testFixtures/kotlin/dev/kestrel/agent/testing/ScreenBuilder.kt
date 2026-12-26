@@ -54,10 +54,37 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
             actions = setOf(ElementAction.CLICK),
         )
 
-    fun list(label: String?, top: Int, bottom: Int, viewId: String? = null): Int =
+    /** A vertical list, which can scroll down, and up unless it shows its top ([atTop]), as a RecyclerView offers its scrolls. */
+    fun list(label: String?, top: Int, bottom: Int, viewId: String? = null, atTop: Boolean = false): Int =
         add(
             label, top, viewId, null, "androidx.recyclerview.widget.RecyclerView", scrollable = true, bottom = bottom,
-            scrollAxis = ScrollAxis.VERTICAL, actions = setOf(ElementAction.SCROLL_FORWARD, ElementAction.SCROLL_BACKWARD),
+            scrollAxis = ScrollAxis.VERTICAL,
+            actions = if (atTop) setOf(ElementAction.SCROLL_FORWARD) else setOf(ElementAction.SCROLL_FORWARD, ElementAction.SCROLL_BACKWARD),
+        )
+
+    /**
+     * A list inside a scrolling [parent] that scrolls without saying which way, as a RecyclerView inside a coordinator layout
+     * does, whose container offers the scrolls instead.
+     */
+    fun innerList(top: Int, bottom: Int, parent: Int, viewId: String? = null): Int =
+        add(null, top, viewId, parent, "androidx.recyclerview.widget.RecyclerView", scrollable = true, bottom = bottom)
+
+    /**
+     * A sideways pager, as ViewPager2's RecyclerView is, which offers to turn to the next page when [next] and back to the one
+     * before when [previous].
+     */
+    fun pager(label: String?, top: Int, bottom: Int, next: Boolean, previous: Boolean = false): Int =
+        add(
+            label, top, null, null, "androidx.recyclerview.widget.RecyclerView", scrollable = true, bottom = bottom,
+            scrollAxis = ScrollAxis.HORIZONTAL,
+            actions = setOfNotNull(ElementAction.SCROLL_FORWARD.takeIf { next }, ElementAction.SCROLL_BACKWARD.takeIf { previous }),
+        )
+
+    /** A vertical scrolling container around a list, which offers to scroll down only when [down] and always to scroll up. */
+    fun container(label: String?, top: Int, bottom: Int, viewId: String? = null, down: Boolean = false): Int =
+        add(
+            label, top, viewId, null, "android.widget.ScrollView", scrollable = true, bottom = bottom, scrollAxis = ScrollAxis.VERTICAL,
+            actions = if (down) setOf(ElementAction.SCROLL_FORWARD, ElementAction.SCROLL_BACKWARD) else setOf(ElementAction.SCROLL_BACKWARD),
         )
 
     /** A clickable row of a list; [checked] makes it checkable, as a picker's row is once it is picked. */
@@ -72,18 +99,29 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
      * layer names such a row after the texts inside it, joined by spaces (`Labels.join` in `:core:screen`), while the
      * observation shows the model its texts joined by " · ".
      */
-    fun namedRow(texts: List<String>, top: Int, parent: Int, viewId: String? = null): Int {
+    fun namedRow(texts: List<String>, top: Int, parent: Int, viewId: String? = null, listRow: Int? = null): Int {
         val row = add(
             texts.joinToString(" "), top, viewId, parent, "android.view.ViewGroup", clickable = true, ownText = false,
-            actions = setOf(ElementAction.CLICK),
+            actions = setOf(ElementAction.CLICK), listRow = listRow,
         )
         texts.forEachIndexed { index, text -> add(text, top + 10 + index * 50, null, row, "android.widget.TextView", bottom = top + 50 + index * 50) }
         return row
     }
 
-    /** A container without a label or an action, such as a toolbar, from [top] to [bottom]. */
-    fun group(viewId: String, top: Int, bottom: Int, parent: Int? = null, className: String = "android.view.ViewGroup"): Int =
-        add(null, top, viewId, parent, className, bottom = bottom)
+    /**
+     * A container without a label or an action, such as a toolbar, from [top] to [bottom]; a list's item has the [listRow]
+     * that the list gives it.
+     */
+    fun group(viewId: String, top: Int, bottom: Int, parent: Int? = null, className: String = "android.view.ViewGroup", listRow: Int? = null): Int =
+        add(null, top, viewId, parent, className, bottom = bottom, listRow = listRow)
+
+    /** A checkbox without a label inside [parent], such as a task's. */
+    fun checkbox(checked: Boolean, top: Int, parent: Int): Int =
+        add(null, top, null, parent, "android.widget.CheckBox", clickable = true, checkable = true, checked = checked, left = 40, right = 120, actions = setOf(ElementAction.CLICK))
+
+    /** A tab of a tab bar, from [left] to [right], which shows its page while it is [selected]. */
+    fun tab(label: String, top: Int, selected: Boolean, left: Int = 40, right: Int = 540): Int =
+        add(label, top, null, null, "android.widget.TextView", clickable = true, left = left, right = right, actions = setOf(ElementAction.CLICK), selected = selected)
 
     /** A picture without a label. */
     fun image(top: Int, viewId: String? = null, parent: Int? = null): Int = add(null, top, viewId, parent, "android.widget.ImageView")
@@ -120,6 +158,8 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
         slider: Boolean = false,
         sliderPercent: Int? = null,
         ownText: Boolean = true,
+        listRow: Int? = null,
+        selected: Boolean = false,
     ): Int {
         val id = viewId?.let { "$packageName:id/$it" }
         elements += ScreenElement(
@@ -150,6 +190,8 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
             scrollAxis = scrollAxis,
             slider = slider,
             sliderPercent = sliderPercent,
+            listRow = listRow,
+            selected = selected,
         )
         return elements.size - 1
     }

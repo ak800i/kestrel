@@ -3,7 +3,6 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.DataResultText
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.guidance.RunCourse
-import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
@@ -49,8 +48,9 @@ internal class DataSteps(private val run: TaskRun) {
     }
 
     // A data tool's app screen that opened: [front] is the app to wait for, when it comes to the front, and [done] the
-    // tool's fixed sentence.
-    private class Opened(val front: String?, val done: String)
+    // tool's fixed sentence. [restored] says that the tool's own steps have already shown [front] and waited for it, as the
+    // clock's tools do when they show the app that was in front again, so no launch is left to wait for.
+    private class Opened(val front: String?, val done: String, val restored: Boolean = false)
 
     suspend fun run(asked: AgentCall): Done {
         val call = resolved(asked)
@@ -124,7 +124,7 @@ internal class DataSteps(private val run: TaskRun) {
                         if (!opened.done) return Done(call.tool, Outcome.Failed(opened.reason ?: NOT_OPENED), detail = detail(call))
                     }
                 }
-                Opened(shown, opens.done)
+                Opened(shown, opens.done, restored = clock is AlarmSchedule.Result.Set && clock.front != null)
             }
             val ok = scheduled ?: launched?.let { DataResult.Ok(listOf(DataLine(it.done, emptyList()))) } ?: result as DataResult.Ok
             remember(call, ok, asked)
@@ -133,7 +133,7 @@ internal class DataSteps(private val run: TaskRun) {
             val opens = call is AgentCall.ShareMedia || call is AgentCall.ComposeSms
             val opened = launched?.front
             val after = if (opens || opened != null) {
-                run.ports.screen.waitForFront(opened ?: sharePackage, ScreenSteps.FRONT_WAIT_MILLIS, before = front)
+                if (launched?.restored != true) run.ports.screen.waitForOpened(opened ?: sharePackage, ScreenSteps.FRONT_WAIT_MILLIS, before)
                 run.fresh().also { run.safety = SafetyCheck.afterAction(proposal, before, it, run.safety) }
             } else {
                 null
@@ -284,7 +284,7 @@ internal class DataSteps(private val run: TaskRun) {
         else -> "Kestrel needs a permission for this step."
     }
 
-    private fun quoted(text: String): String = run.quoting.untrusted(text, ScreenText.LABEL_LIMIT) { run.redactor.redact(it) }
+    private fun quoted(text: String): String = run.quoted(text)
 
     override fun toString(): String = "DataSteps(items=${videos.size})"
 

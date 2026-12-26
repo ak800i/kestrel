@@ -9,10 +9,11 @@ param()
 BeforeAll {
     . "$PSScriptRoot/../lib/Host.ps1"
     . "$PSScriptRoot\..\lib\FileTime.ps1"
+    . "$PSScriptRoot\..\lib\EvalTool.ps1"
     $tokens = $null
     $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../eval.ps1'), [ref]$tokens, [ref]$errors)
-    $helpers = @('Get-EvalDevice', 'Get-SourceFile', 'Get-NewestSource', 'Test-EvalStale', 'Invoke-Gradle', 'Update-EvalTool', 'Invoke-Java', 'Invoke-EvalScript')
+    $helpers = @('Get-EvalDevice', 'Invoke-EvalScript')
     $functions = $tree.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $helpers
@@ -64,7 +65,7 @@ Describe 'scripts\eval.ps1' {
     It 'reaches file-only commands without a device host but refuses the device-backed offers command before building' {
         . "$PSScriptRoot/ScriptLibrary.ps1"
         $root = Join-Path $TestDrive 'eval entry'
-        Copy-ScriptLibrary -Root $root -Library @('DeviceGuard.ps1', 'Repository.ps1', 'Session.ps1', 'FileTime.ps1')
+        Copy-ScriptLibrary -Root $root -Library @('DeviceGuard.ps1', 'Repository.ps1', 'Session.ps1', 'FileTime.ps1', 'EvalTool.ps1')
         $scripts = Join-Path $root 'scripts'
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../eval.ps1') -Destination $scripts
         Add-Content -LiteralPath (Join-Path $scripts 'lib/Host.ps1') -Value 'function Test-DeviceHost { $false }'
@@ -231,6 +232,25 @@ Describe 'scripts\eval.ps1' {
         Should -Invoke Get-EmulatorHealthRefusal -Times 1 -Exactly
         Should -Invoke Invoke-Java -Times 2 -Exactly
     }
+    It 'gives scripts\androidworld.ps1 the same command line of the tool that scripts\eval.ps1 runs' {
+        Mock Update-EvalTool { $true }
+        Mock Use-KestrelJdk { }
+        $root = New-Repository $built
+        $javaHome = $env:JAVA_HOME
+        $env:JAVA_HOME = Join-Path $TestDrive 'jdk'
+        try {
+            $tool = Get-EvalToolCommand $root
+        } finally {
+            $env:JAVA_HOME = $javaHome
+        }
+
+        $tool.Java | Should -BeExactly (Join-Path (Join-Path $TestDrive 'jdk') "bin/$(Get-HostProgramName java)")
+        $scripts = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+        @($tool.Arguments) | Should -Be @("-Dkestrel.eval.scripts=$scripts", '-classpath', (Join-Path $root 'tools\eval\build\install\eval\lib\*'), 'dev.kestrel.eval.MainKt')
+        Mock Update-EvalTool { $false }
+        { Get-EvalToolCommand $root } | Should -Throw '*installDist failed*'
+    }
+
     It 'gives the program every argument as it was, without cmd.exe, and returns its exit code' {
         # A PowerShell like this one stands in for java.exe: it writes the arguments of its own command line, which it
         # splits by the same rules, to a file.

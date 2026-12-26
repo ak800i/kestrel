@@ -12,6 +12,8 @@ import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
 
 /** Tags a request with the task that caused it, so that the network log can show it. */
 data class TaskTag(val taskId: String)
@@ -50,17 +52,32 @@ fun interface NetworkLogEntry {
 /**
  * The only HTTP client in Kestrel (design spec, section 13.1). It refuses hosts outside the allowlist
  * before any DNS lookup or connection, never follows redirects on its own, ignores system proxies and
- * writes every request to [log] for the network log, when it starts and when it ends.
+ * writes every request to [log] for the network log, when it starts and when it ends. It checks servers' certificates
+ * with [NetworkTrustManager]: the [platform]'s trust while [time] is the device's clock, and at [time] over the
+ * platform's own anchors otherwise (plan 9B, decision 8); OkHttp's host-name check runs as always.
  */
-class NetworkGateway(
+class NetworkGateway internal constructor(
     policy: NetworkPolicy,
+    time: NetworkTime,
+    platform: X509TrustManager,
     log: NetworkLogSink,
 ) {
+    /**
+     * The gateway with the platform's default trust manager. The app knows only this constructor, so that no class outside
+     * the gateway's package names a type of the platform's TLS (the audit's rule of the network APIs, audit\rules.txt).
+     */
+    constructor(policy: NetworkPolicy, time: NetworkTime = DeviceNetworkTime, log: NetworkLogSink) :
+        this(policy, time, NetworkTrustManager.platformDefault(), log)
+
+    // The trust manager of every handshake, which chooses per handshake.
+    private val trust = NetworkTrustManager(platform, time)
+
     // The bytes of each running call, which ByteCounting counts and the call's listener reads at the call's end.
     private val counts = ConcurrentHashMap<Call, ByteCount>()
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
+        .sslSocketFactory(SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }.socketFactory, trust)
         .followRedirects(false)
         .followSslRedirects(false)
         .readTimeout(30, TimeUnit.SECONDS)

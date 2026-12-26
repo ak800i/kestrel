@@ -4,6 +4,7 @@ import android.content.Context
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.agent.eyes.ScreenshotApprovals
+import dev.kestrel.app.agent.eyes.SessionScreenshotConsent
 import dev.kestrel.app.customization.CustomizationSpace
 import dev.kestrel.app.customization.EvaluationSpaces
 import dev.kestrel.app.customization.RecentContactsStore
@@ -246,9 +247,10 @@ internal class EvaluationSessions(
             evaluation,
             store,
             RecentContactsStore(storage.settings),
-            ScreenshotApprovals(storage.settings),
+            SessionScreenshotConsent(ScreenshotApprovals(storage.settings)) { storage.settings.get(OVERRIDES).screenshots },
             ContextFolder(folder.sync, folder.choice) {},
             learningSwitch = { learning },
+            routes = dev.kestrel.app.customization.LearnedRoutes(storage.settings),
             clockPolicy = clock.policy(storage.settings),
         ) { storage.settings.get(OVERRIDES) }
 

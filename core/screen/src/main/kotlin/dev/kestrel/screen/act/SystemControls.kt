@@ -36,8 +36,9 @@ class SystemControls(
      * P4), in a new task.
      */
     suspend fun start(intent: Intent): ActionResult = try {
+        val sent = tracker.now()
         service.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        settled(ActionMethod.INTENT)
+        settled(ActionMethod.INTENT, sent)
     } catch (e: ActivityNotFoundException) {
         NO_ACTIVITY
     } catch (e: SecurityException) {
@@ -48,8 +49,9 @@ class SystemControls(
     suspend fun openActivity(component: ComponentName, user: UserHandle): ActionResult {
         val launcher = service.getSystemService(LauncherApps::class.java) ?: return NO_ACTIVITY
         return try {
+            val sent = tracker.now()
             launcher.startMainActivity(component, user, null, null)
-            settled(ActionMethod.INTENT)
+            settled(ActionMethod.INTENT, sent)
         } catch (e: ActivityNotFoundException) {
             NO_ACTIVITY
         } catch (e: SecurityException) {
@@ -66,21 +68,24 @@ class SystemControls(
     suspend fun previousApp(): ActionResult {
         val before = frontApp()
         val overview = setOfNotNull(recentsApp(), homeApp())
+        val sent = tracker.now()
         if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)) return RECENTS_REFUSED
         delay(RECENTS_GAP_MILLIS)
         if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)) return RECENTS_REFUSED
         val switched = tracker.awaitCondition(SWITCH_MILLIS, POLL_MILLIS) { switchedTo(activeApp(), before, overview) }
         tracker.onScreenChanged()
-        return if (switched) settled(ActionMethod.GLOBAL_ACTION) else NOT_SWITCHED
+        return if (switched) settled(ActionMethod.GLOBAL_ACTION, sent) else NOT_SWITCHED
     }
 
     /** Performs the system action [id], such as Circle to Search (500) where the launcher offers it (research r25). */
-    suspend fun systemAction(id: Int): ActionResult =
-        if (service.performGlobalAction(id)) {
-            settled(ActionMethod.GLOBAL_ACTION)
+    suspend fun systemAction(id: Int): ActionResult {
+        val sent = tracker.now()
+        return if (service.performGlobalAction(id)) {
+            settled(ActionMethod.GLOBAL_ACTION, sent)
         } else {
             ActionResult.Failed("Android refused the system action.")
         }
+    }
 
     /**
      * Moves the centre of the magnified area by [dx] and [dy] pixels of the screen; Android keeps the magnified area on the
@@ -101,8 +106,8 @@ class SystemControls(
         return changeMagnification(
             change = { controller.setMagnificationConfig(moved, false) },
             refused = ActionResult.Failed("Android refused to move the magnification."),
-            report = tracker::onScreenChanged,
-            settle = { settled(ActionMethod.MAGNIFICATION) },
+            tracker = tracker,
+            settle = { sent -> settled(ActionMethod.MAGNIFICATION, sent) },
         ) {
             service.clearCache()
             tracker.onScreenChanged()
@@ -151,8 +156,9 @@ class SystemControls(
         }
     }
 
-    private suspend fun settled(method: ActionMethod): ActionResult {
-        snapshots.awaitAfterAction()
+    // [sent]: the tracker's time right before the action went to Android.
+    private suspend fun settled(method: ActionMethod, sent: Long): ActionResult {
+        snapshots.awaitAfterAction(sent)
         return ActionResult.Done(method)
     }
 
@@ -175,26 +181,28 @@ internal fun switchedTo(now: String?, before: String?, overview: Set<String>): B
 internal fun recentsPackage(component: String?): String? = component?.substringBefore('/')?.trim()?.takeIf { it.isNotEmpty() }
 
 /**
- * Changes Android's magnification with [change] on the [main] thread and, when Android takes the change, reports it with
- * [report] and waits with [settle]. Android sends no event for a change of the magnification, so [cleanup] then removes the
- * old positions from Android's node cache. It runs also when the command is cancelled during the wait, or while the change
+ * Changes Android's magnification with [change] on the [main] thread and, when Android takes the change, reports it to
+ * [tracker] as the screen's reaction, because Android sends no event for it, and waits with [settle], which gets the
+ * tracker's time right before the change, so that the wait counts that report as the reaction and does not wait for
+ * another. Android's node cache keeps the old positions, so [cleanup] then removes them. It runs also when the command is cancelled during the wait, or while the change
  * still runs on the main thread: `withContext` then drops the change's result, but Android has made the change. A cancel
  * before the change starts leaves the magnification as it was, so nothing needs cleaning then.
  */
 internal suspend fun changeMagnification(
     change: () -> Boolean,
     refused: ActionResult,
-    report: () -> Unit,
-    settle: suspend () -> ActionResult,
+    tracker: ScreenChangeTracker,
+    settle: suspend (sent: Long) -> ActionResult,
     main: CoroutineContext = Dispatchers.Main,
     cleanup: () -> Unit,
 ): ActionResult {
     val changed = AtomicBoolean(false)
     try {
+        val sent = tracker.now()
         withContext(main) { changed.set(change()) }
         if (!changed.get()) return refused
-        report()
-        return settle()
+        tracker.onScreenChanged()
+        return settle(sent)
     } finally {
         if (changed.get()) withContext(NonCancellable) { cleanup() }
     }

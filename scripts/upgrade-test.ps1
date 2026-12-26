@@ -653,11 +653,12 @@ $failures = [System.Collections.Generic.List[string]]::new()
 # the emulator starts, at most $EmulatorStartLockWaitMinutes (15), and the boot, at most 6, with a margin.
 $offline = Open-WatchNotice -Reason "the start of the disposable emulator $serial" -Minutes 25 -Offline $serial
 try {
-    New-KestrelImageAvd -Name $UpgradeTestAvd | Out-Null
+    $upgradeAvd = Get-TestAvd -Name $UpgradeTestAvd
+    New-KestrelImageAvd -Avd $upgradeAvd | Out-Null
     # kestrel-api37's memory, CPUs and hardware keyboard, so that Kestrel's agent has room and the disposable AVD runs as
     # kestrel-api37 does (Get-KestrelAvdSettings, as scripts\create-avd.ps1 writes them).
     $config = Join-Path $avdHome "$UpgradeTestAvd.avd\config.ini"
-    Set-Content -LiteralPath $config -Value @(Set-AvdConfigLines -Lines @(Get-Content -LiteralPath $config) -Settings (Get-KestrelAvdSettings)) -Encoding ascii
+    Set-Content -LiteralPath $config -Value @(Set-AvdConfigLines -Lines @(Get-Content -LiteralPath $config) -Settings (Get-KestrelAvdSettings -Avd $upgradeAvd)) -Encoding ascii
     # Under the lock of the emulator starts until the boot (Use-EmulatorStartLock), which first checks this computer's
     # room beside the other emulators. The process goes into the script's $emulator, so that the cleanup closes it also
     # when the boot fails.

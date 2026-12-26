@@ -145,7 +145,7 @@ enum class CallRule(val wire: String) {
     CHECKLIST_SIZE("checklist-size"),
     CHECKLIST_NAMED_TWICE("checklist-named-twice"),
     CHECKLIST_UNKNOWN_ID("checklist-unknown-id"),
-    CHECKLIST_LEFT_OUT("checklist-left-out"),
+    CHECKLIST_OPEN_LIMIT("checklist-open-limit"),
     CHECKLIST_DOING("checklist-doing"),
     CHECKLIST_NO_IDS("checklist-no-ids"),
     CHECKLIST_DONE_TEXT("checklist-done-text"),
@@ -153,7 +153,7 @@ enum class CallRule(val wire: String) {
     CHECKLIST_DONE_EARLY("checklist-done-early"),
     CHECKLIST_DONE_NO_STEP("checklist-done-no-step"),
     CHECKLIST_NO_WHY("checklist-no-why"),
-    CHECKLIST_RIGHT_AFTER("checklist-right-after"),
+    CHECKLIST_ANSWER("checklist-answer"),
 
     // The completion check of `finish`.
     FINISH_OPEN_ITEMS("finish-open-items"),

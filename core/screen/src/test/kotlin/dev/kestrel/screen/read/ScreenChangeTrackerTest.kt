@@ -49,6 +49,51 @@ class ScreenChangeTrackerTest {
         assertEquals(1_200, testScheduler.currentTime)
     }
 
+    // Plan 9B, ContactsAddContact: a tap that started another app's activity, whose process started cold, brought its first
+    // event about a second later, and a wait that called the screen quiet 200 ms after the tap reported that nothing changed.
+    // The tapped view's own click event, which came about 200 ms after the tap, is no reaction of the screen.
+    @Test
+    fun aWaitAfterAnActionWaitsForTheFirstChangeOfAScreenThatReactsLate() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        delay(1_000)
+        val acted = tracker.now()
+        launch {
+            delay(200)
+            tracker.onScreenChanged(reaction = ScreenEvents.reacts(AccessibilityEvent.TYPE_VIEW_CLICKED))
+            delay(700)
+            tracker.onScreenChanged(window = 7)
+        }
+
+        assertTrue(tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = acted, reaction = reaction(acted)))
+        assertEquals(acted + 900 + ScreenChangeTracker.ACTION_QUIET_MILLIS, testScheduler.currentTime)
+    }
+
+    @Test
+    fun aScreenThatReactsAtOnceIsQuietAfterItsQuietTimeAndOneThatNeverReactsAtTheLimit() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        delay(1_000)
+        val budget = QuietBudget()
+        withContext(budget) {
+            val tapped = tracker.now()
+            launch {
+                delay(50)
+                tracker.onScreenChanged()
+            }
+            assertTrue(tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = tapped, reaction = reaction(tapped)))
+            assertEquals(tapped + 50 + ScreenChangeTracker.ACTION_QUIET_MILLIS, testScheduler.currentTime)
+
+            // A press that only the view acknowledges changes nothing else.
+            val pressed = tracker.now()
+            launch {
+                delay(200)
+                tracker.onScreenChanged(reaction = ScreenEvents.reacts(AccessibilityEvent.TYPE_VIEW_CLICKED))
+            }
+            assertTrue(tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = pressed, reaction = reaction(pressed)))
+            assertEquals(pressed + ScreenChangeTracker.SETTLE_MAX_MILLIS, testScheduler.currentTime)
+        }
+        assertEquals(QuietBudget.MILLIS, budget.remainingMillis)
+    }
+
     @Test
     fun theWaitsOfOneCommandOnAScreenThatNeverGoesQuietTakeItsBudgetInAll() = runTest {
         val tracker = ScreenChangeTracker { testScheduler.currentTime }
@@ -300,6 +345,8 @@ class ScreenChangeTrackerTest {
     // The window events that the earlier tests read as booleans: whether the event may move the window itself.
     private fun WindowEvents.moves(eventType: Int, packageName: CharSequence?, className: CharSequence?, windowId: Int, windowChanges: Int) =
         change(eventType, packageName, className, windowId, windowChanges, AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED) == WindowChange.WINDOW
+
+    private fun reaction(dispatchedAt: Long) = ScreenChangeTracker.Reaction(dispatchedAt, ScreenChangeTracker.SETTLE_MAX_MILLIS)
 
     private companion object {
         const val OVERLAY = "dev.kestrel.screen.overlay.Overlay"

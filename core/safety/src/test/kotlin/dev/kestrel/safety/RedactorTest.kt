@@ -151,8 +151,8 @@ class RedactorTest {
     }
 
     // Re-checks of the second to fourth safety fixes: a code's groups and the gap to a neighbouring number never span a
-    // line break, because the model reads a code alone on its line, while a card's groups may, because the model can join
-    // the halves.
+    // line break when a line shows a code alone, because the model reads a code alone on its line, while a card's groups
+    // may, because the model can join the halves.
     @Test
     fun aCodeNeverSpansALineBreakButACardDoes() {
         val redactor = redactor()
@@ -170,6 +170,28 @@ class RedactorTest {
         assertEquals("Card [CARD_1]", redactor().redact("Card 5500 0000\r\n0000 0004"))
         // A space or a dash still makes a code part of a phone number.
         assertEquals("Call 064 123 4567 for your code", redactor.redact("Call 064 123 4567 for your code"))
+    }
+
+    // Plan 9B, A80: an element's text keeps its line breaks, so a code whose groups a line break splits inside one text is
+    // one code when the text holds a code keyword. The line break joins only groups that are no code alone, inside one text
+    // that holds the keyword; one line's digits, another text's or a keyword beside the text never join across it.
+    @Test
+    fun aCodeThatALineBreakSplitsInsideATextWithItsKeywordIsRedacted() {
+        val vault = Vault()
+        val redactor = Redactor(vault)
+
+        assertEquals("Verification code: [OTP_1]", redactor.redact("Verification code: 482\n913"))
+        assertEquals("482913", vault.valueOf("[OTP_1]"))
+        assertEquals("Your PIN: [OTP_2]", redactor.redact("Your PIN: 12\r\n34"))
+        assertEquals(listOf("Kod za prijavu", "Šifra [OTP_3]"), redactor.screened("Kod za prijavu", "Šifra 4\n172"))
+        // The value that the vault holds is hidden wherever it shows later, also on one line.
+        assertEquals("Again [OTP_1]", redactor.redact("Again 482 913"))
+
+        val apart = redactor()
+        assertEquals("Floor 12\n34 rooms", apart.redact("Floor 12\n34 rooms", neighbours = listOf("Your verification code")))
+        assertEquals(listOf("Verification code: 482", "913"), apart.screened(listOf("Verification code: 482", "913"), visual = { 0 }))
+        assertEquals("Your code: [OTP_1]\n12 left", apart.redact("Your code: 4821\n12 left"))
+        assertEquals("Code 48\n\n91 ref", apart.redact("Code 48\n\n91 ref"))
     }
 
     // Re-check of the fifth safety fix, I1 and I2: a card is a maximal run of digit groups joined by any runs of gaps,

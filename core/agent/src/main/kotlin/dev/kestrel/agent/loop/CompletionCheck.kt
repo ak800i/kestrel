@@ -10,7 +10,7 @@ import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTitle
 import dev.kestrel.screen.model.ScreenTree
-import kotlin.math.abs
+import dev.kestrel.screen.model.SliderPercent
 
 /**
  * The result of [CompletionCheck.check]: passed; what was missing, which the model gets as "finish failed: …", with the
@@ -31,9 +31,12 @@ sealed interface Verdict {
 /**
  * Spec 11.8's completion check (design D21; r61): `finish` must cite evidence, and Kestrel checks it on a fresh snapshot
  * taken after the settle wait. A cited element of the newest observation ([table]) must still exist with the same key and
- * label, or an element with the same label and class in the same app; a cited checkable element must show the state that
+ * label, or an element with the same label and class in the same app, unless [table] is the result observation of the step
+ * [resultOf], the step that acted last, whose result Kestrel recorded: an element of it that shows no state, value or typed
+ * text, such as a snackbar that went away on its own, counts as seen there; a cited checkable element must show the state that
  * its evidence names, or else the state that the task's own last action on it produced ([lastChecked]), and one of the two
- * must exist; a cited step must be one of [steps]: the task's data steps whose result was `ok` and the steps that the
+ * must exist; a cited step must be one of [steps]: the task's data steps whose result was `ok`, its list reads (plan 9B's
+ * fix round 4: the pages that `repeat` read are what Kestrel read, as a data tool's result is) and the steps that the
  * owner did by hand after a hand-over, or of an earlier command whose data note the records block shows in full
  * ([recorded]), by that command's number (plan 9A, continue-past): a follow-up that answers from the records proves it
  * there, as its data tool's step would, and the evidence's command of this command itself ([command]) names this task's
@@ -59,6 +62,7 @@ internal object CompletionCheck {
         hide: (String) -> String = { it },
         recorded: Set<RecordedStep> = emptySet(),
         command: Int? = null,
+        resultOf: Int? = null,
     ): Verdict {
         if (finish.evidence.isEmpty()) return Verdict.Missing("no evidence was cited", CallRule.FINISH_NO_EVIDENCE)
         val cited = mutableListOf<String>()
@@ -83,7 +87,7 @@ internal object CompletionCheck {
                 if (step in actedSteps) return Verdict.Missing("step $step acted on the screen, which is no evidence; $SHOWN_RESULT", CallRule.FINISH_STEP, step)
                 if (step !in steps) {
                     val again = if (fromRecords && recorded.isNotEmpty()) "; ${RuleStatements.CITE_EARLIER}" else ""
-                    return Verdict.Missing("step $step is not a data step of this task with a result or a step that the owner did$again", CallRule.FINISH_STEP, step)
+                    return Verdict.Missing("step $step is not a data step of this task with a result, a list that repeat read or a step that the owner did$again", CallRule.FINISH_STEP, step)
                 }
                 checkable = true
             }
@@ -94,7 +98,12 @@ internal object CompletionCheck {
             checkable = true
             val element = fresh.element(key)?.takeIf { it.label == entry.label && it.className == entry.className }
                 ?: fresh.elements.firstOrNull { it.label == entry.label && it.className == entry.className && it.packageName == entry.packageName }
-                ?: return Verdict.Missing("($target) is no longer on the screen", CallRule.FINISH_GONE)
+            if (element == null) {
+                // What the acting step's own result showed, such as a snackbar, may go away on its own; Kestrel saw it there.
+                // An element whose state, value or text must still hold is checked on the fresh screen alone.
+                if (resultOf == null || entry.checkable || entry.slider || entry.editable) return Verdict.Missing("($target) is no longer on the screen", CallRule.FINISH_GONE)
+                continue
+            }
             if (element.checkable) {
                 val wanted = evidence.checked ?: lastChecked[key] ?: return Verdict.Missing("say which state ($target) should show", CallRule.FINISH_STATE_UNSAID)
                 if (element.checked != wanted) return Verdict.Missing("($target) is ${if (element.checked) "checked" else "not checked"}", CallRule.FINISH_STATE)
@@ -103,7 +112,7 @@ internal object CompletionCheck {
             val shownPercent = element.sliderPercent
             if (element.slider && shownPercent != null) {
                 val wantedPercent = evidence.percent ?: lastSlider[key] ?: return Verdict.Missing("say which percent ($target) should show", CallRule.FINISH_PERCENT_UNSAID)
-                if (abs(shownPercent - wantedPercent) > SLIDER_POINTS) return Verdict.Missing("($target) shows $shownPercent %", CallRule.FINISH_PERCENT)
+                if (!SliderPercent.holds(shownPercent, wantedPercent)) return Verdict.Missing("($target) shows $shownPercent %", CallRule.FINISH_PERCENT)
             }
             val text = listOfNotNull(element.label, element.text, element.contentDescription).joinToString(" ")
             cited += text
@@ -152,8 +161,6 @@ internal object CompletionCheck {
 
     private const val SHOWN_RESULT = "cite the element of the newest observation that shows its result"
 
-    // How far a slider may stand from the percent asked for, as set_slider's read-back allows.
-    private const val SLIDER_POINTS = 2
     private val MEDIA_CLASSES = listOf("ImageView", "VideoView")
     private val MEDIA_WORDS = setOf(
         "photo", "photos", "video", "videos", "image", "images", "picture", "pictures",

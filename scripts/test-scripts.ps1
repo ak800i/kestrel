@@ -8,6 +8,8 @@
 # -Shell powershell or -Shell pwsh runs only that shell's parts, so that CI runs the two shells on runners of their own,
 # side by side; without it, Windows runs them all and Linux runs only PowerShell 7. Linux's native test fixtures also
 # need the .NET 8 SDK or newer. ScriptDependencies.psd1 pins the module versions for this script and CI's setup.
+# -Part Tests -TestFiles <files> runs only those Pester files, for the quick gate (scripts\quick-gate.ps1); the check of the
+# Windows-only tests' list, which counts the whole suite, is then the full run's.
 # Example: scripts\test-scripts.ps1
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', 'Invoke-Pester/Configuration',
     Justification = 'The script loads Pester 6.2.0; the 5.1 profile knows only the Pester 3.4 that comes with Windows PowerShell.')]
@@ -16,6 +18,7 @@ param(
     [ValidateSet('All', 'Tests', 'Analysis', 'Text')][string]$Part = 'All',
     [ValidateSet('All', 'powershell', 'pwsh')][string]$Shell = 'All',
     [string[]]$AnalysisFiles,
+    [string[]]$TestFiles,
     [string]$AnalysisRoot = $PSScriptRoot
 )
 $ErrorActionPreference = 'Stop'
@@ -38,7 +41,7 @@ if ($Part -eq 'Tests') {
     [AppDomain]::CurrentDomain.SetData('Kestrel.SoundAttempt', $false)
     Import-Module Pester -RequiredVersion $dependencies.Pester
     $configuration = New-PesterConfiguration
-    $configuration.Run.Path = Join-Path $PSScriptRoot 'tests'
+    $configuration.Run.Path = if ($TestFiles) { $TestFiles } else { Join-Path $PSScriptRoot 'tests' }
     $configuration.Run.PassThru = $true
     $result = Invoke-Pester -Configuration $configuration
     if ([AppDomain]::CurrentDomain.GetData('Kestrel.SoundAttempt')) {
@@ -50,6 +53,7 @@ if ($Part -eq 'Tests') {
         'Pester found no tests.'
         exit 1
     }
+    if ($TestFiles) { exit $(if ($result.Result -eq 'Passed') { 0 } else { 1 }) }
     # The tests that only Windows can run (tests\WindowsNative.psd1): the summary names the skipped ones, here and in CI's job
     # summary, and a count that differs from the reviewed one, or a test skipped by no reason, fails the run.
     . (Join-Path $PSScriptRoot 'tests/WindowsNative.ps1')

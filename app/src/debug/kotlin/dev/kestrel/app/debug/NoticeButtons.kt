@@ -90,7 +90,7 @@ internal class NoticeButtons(private val parts: SystemUiParts = SystemUiParts.DE
     /** Whether SystemUI's active window shows a Quick Settings tile that [SystemUiParts] knows. */
     fun showsTiles(snapshot: ScreenSnapshot): Boolean {
         val active = activeWindow(snapshot) ?: return false
-        return snapshot.elements.indices.any { snapshot.elements[it].windowId == active.id && parts.isTile(snapshot, it) }
+        return parts.tiles(snapshot).any { snapshot.elements[it].windowId == active.id }
     }
 
     private fun activeWindow(snapshot: ScreenSnapshot): WindowSummary? =

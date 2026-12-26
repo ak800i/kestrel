@@ -142,8 +142,19 @@ Describe 'Every Gradle run of the scripts' {
                 $name = $command.GetCommandName()
                 if ($name -and $allowed.ContainsKey($name) -and (& $around $command) -cnotin $allowed[$name]) { "$($file.Name): $(& $around $command) calls $name" }
             }
+            # The quick gate's list of the files that change the root build names the wrapper's files as paths of a diff;
+            # it runs nothing (scripts\lib\QuickGate.ps1).
+            $pathLists = @('QuickGateRootBuild')
+            $inPathList = {
+                param($Ast)
+                for ($node = $Ast.Parent; $node; $node = $node.Parent) {
+                    if ($node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                        $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -cin $pathLists) { return $true }
+                }
+                $false
+            }
             foreach ($text in $tree.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -match '\bgradlew\b' }, $true)) {
-                if ((& $around $text) -cne 'Get-RepositoryWrapper') { "$($file.Name): $(& $around $text) names the wrapper" }
+                if ((& $around $text) -cne 'Get-RepositoryWrapper' -and -not (& $inPathList $text)) { "$($file.Name): $(& $around $text) names the wrapper" }
             }
         }
         @($outside) | Should -BeNullOrEmpty

@@ -374,6 +374,19 @@ class AlarmDateTest {
         }
     }
 
+    // Review of plan 9B's settle fix: Back from the clock's list shows the window that was in front before the tool, with
+    // its window ID, and the step does not wait for it as if a launch had opened it.
+    @Test
+    fun theWindowThatListAlarmsShowsAgainIsNoLaunchToWaitFor() = runTest {
+        val harness = listing()
+        harness.clockScreens(before = "list-two-labels")
+
+        harness.run("which alarms do I have")
+
+        assertEquals(HOME, harness.screen.current)
+        assertEquals(0L, harness.screen.launchWaitMillis)
+    }
+
     // Review of plan 9A's release candidate: the list's windows overlap as it slides, and a card read in two windows is one
     // alarm, but two alike alarms, unlabelled one-time alarms at 07:00 that are both off, are two. The list's two windows,
     // drawn from list-two-labels' cards at its top and slid by 604 pixels to its end, both show the second one.

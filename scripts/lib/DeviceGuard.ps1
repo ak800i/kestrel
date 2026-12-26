@@ -267,6 +267,33 @@ function Add-OwnerOnlyExclusion([string[]]$Arguments) {
     if (-not $placed) { $joined }
 }
 
+# The instrumentation arguments with which AndroidJUnitRunner chooses the device tests that it runs.
+$ConnectedTestClassArgument = '-Pandroid.testInstrumentationRunnerArguments.class='
+$ConnectedTestChoiceArguments = @('class', 'notClass', 'package', 'notPackage', 'tests_regex', 'testFile', 'notTestFile', 'annotation', 'size')
+
+# $Arguments, the Gradle arguments of Get-ConnectedTestArguments, for a run on a test AVD of the role $Role: unchanged when
+# the registry lets that role run every device test (Get-RoleConnectedTests), and otherwise limited to the role's
+# classes: the caller's class argument when each class that it names (a method after '#' too) is one of them, or the
+# role's classes when the caller names none. Any other choice of tests, by package, by another class or by a filter,
+# is refused.
+function Limit-ConnectedTests([string[]]$Arguments, [string]$Role, [string]$AvdName) {
+    $allowed = Get-RoleConnectedTests -Role $Role
+    if ($null -eq $allowed) { return $Arguments }
+    $refusal = "$AvdName runs only the device tests $($allowed -join ', ') (the registry's connectedTests for its role $Role, scripts\lib\test-avds.json)"
+    $chose = $false
+    foreach ($argument in $Arguments) {
+        foreach ($name in $ConnectedTestChoiceArguments) {
+            if (-not $argument.StartsWith("-Pandroid.testInstrumentationRunnerArguments.$name=", [StringComparison]::Ordinal)) { continue }
+            if ($name -cne 'class') { throw "Refusing the Gradle argument '$argument': $refusal." }
+            $outside = @($argument.Substring($ConnectedTestClassArgument.Length) -split ',' | Where-Object { ($_ -split '#')[0] -cnotin $allowed })
+            if ($outside.Count -gt 0 -or $argument.Length -eq $ConnectedTestClassArgument.Length) { throw "Refusing the Gradle argument '$argument': $refusal." }
+            $chose = $true
+        }
+    }
+    if ($chose) { return $Arguments }
+    @($Arguments) + "$ConnectedTestClassArgument$($allowed -join ',')"
+}
+
 # The device test classes of :app that need some of Kestrel's runtime permissions off, each with those permissions. A test
 # cannot take back one of Kestrel's permissions without ending Kestrel's process, and other classes of :app grant them and
 # leave them granted (AgentEndToEndTest's share case and the "Allow all" of PermissionFlowTest the photos, AgentLocationTest
@@ -581,6 +608,15 @@ function Install-KestrelApk([string]$Serial, [string]$Path, [Nullable[int]]$Stat
     Install-DeviceApk -Serial $Serial -Path $Path
 }
 
+# Whether Kestrel's installed base.apk on $Serial is the APK $Path, by their SHA-256 (scripts\install.ps1 -OnlyWhenChanged);
+# false when Kestrel is not installed there.
+function Test-KestrelApkInstalled([string]$Serial, [string]$Path) {
+    $base = @(Invoke-SettingsCommand -Serial $Serial -Command 'pm path dev.kestrel || true') | Where-Object { $_ -match '^package:(.+base\.apk)\s*$' } | Select-Object -First 1
+    if (-not $base) { return $false }
+    $answer = (@(Invoke-SettingsCommand -Serial $Serial -Command "sha256sum '$($base.Trim().Substring('package:'.Length))'") -join '').Trim()
+    ($answer -split '\s+')[0].ToLowerInvariant() -eq (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
 # The owner's data on kestrel-api37 and the A71 -------------------------------------------------------------------
 
 function Test-OwnerDevice([string]$Serial) {
@@ -617,11 +653,12 @@ function Test-CleanAvdDevice([string]$Serial) {
     [bool]($avd -and $avd.Role -ceq 'clean')
 }
 
-# Refuses a debug hook that deletes data that kestrel-api37 keeps: provider-delete, which deletes every Copilot profile
-# with its credential. scripts\hook.ps1 asks before it sends a command.
+# Refuses a debug hook that deletes data that kestrel-api37, the A71 and the benchmark AVDs keep: provider-delete, which
+# deletes every Copilot profile with its credential. Each holds the owner's Copilot profile, which no script removes
+# (AGENTS.md). scripts\hook.ps1 asks before it sends a command.
 function Assert-OwnerDataCommand([string]$Serial, [string]$Command) {
-    if ($Command -eq 'provider-delete' -and (Test-OwnerDevice -Serial $Serial)) {
-        $device = if ($KestrelTestDevices[$Serial].A71) { 'the A71' } else { 'kestrel-api37' }
+    if ($Command -eq 'provider-delete' -and ((Test-OwnerDevice -Serial $Serial) -or (Test-BenchmarkAvdDevice -Serial $Serial))) {
+        $device = if ($KestrelTestDevices[$Serial].A71) { 'the A71' } else { (Get-AcceptedTestAvd -Serial $Serial).Name }
         throw "provider-delete was refused on ${Serial}: $device keeps Kestrel's Copilot profile and its credential (AGENTS.md)."
     }
 }
@@ -990,22 +1027,78 @@ function Assert-CleanAvd([string]$Serial) {
     if ($refusal) { throw $refusal }
 }
 
-# Compare the owner's data around a run on either owner's device. A clean AVD must stay clean.
+# The benchmark AVD ---------------------------------------------------------------------------------------------------
+
+# Reads, and changes nothing, what the guard of a benchmark AVD compares around a step: the number of Google
+# accounts, Kestrel's profiles or why they could not be read (Get-OwnerDataState), and whether Kestrel is installed, which
+# a profile needs. Throws when it cannot read the accounts or Kestrel answers in another form.
+function Get-BenchmarkAvdState([string]$Serial) {
+    $installed = (Get-KestrelPackageNames -Serial $Serial) -contains 'dev.kestrel'
+    $state = Get-OwnerDataState -Serial $Serial
+    [pscustomobject]@{ GoogleAccounts = $state.GoogleAccounts; Profiles = $state.Profiles; ProfilesUnread = $state.ProfilesUnread; KestrelInstalled = $installed }
+}
+
+# Why the benchmark AVD on $Serial, read as $State (Get-BenchmarkAvdState), is not as it must be after $During, compared
+# with $Before ($null before a step): a Google account, which it never holds; Kestrel's profiles that cannot be read while
+# it is installed, so that its profile cannot be checked; and each change of Kestrel's profiles since $Before
+# (Get-OwnerDataChange: the default profile's kind, ID and credential, and the number of Copilot profiles).
+function Get-BenchmarkAvdProblems($State, $Before, [string]$Serial, [string]$During) {
+    if ($State.GoogleAccounts -gt 0) { "$Serial has $($State.GoogleAccounts) Google accounts" }
+    if (-not $State.Profiles -and $State.KestrelInstalled) {
+        "Kestrel's profiles on $Serial could not be read ($($State.ProfilesUnread)), so its Copilot profile could not be checked"
+    }
+    if ($Before) {
+        Get-OwnerDataChange -Before $Before -After $State -Serial $Serial -During $During | Where-Object { $_ -notlike 'The number of Google accounts*' } |
+            ForEach-Object { $_.TrimEnd('.') }
+    }
+}
+
+# The guard of a benchmark AVD (kestrel-aw or a clone of it), which never holds the owner's Google account and holds one Copilot profile
+# that no script, test or agent changes: reads its state (Get-BenchmarkAvdState) and throws, naming when ('before $During'
+# without $Before, 'after $During' with it), when it holds a Google account, when Kestrel is installed but its profiles
+# cannot be read, and, with $Before, the state before the step, when the default profile's kind, ID or credential changed
+# or a Copilot profile was added or removed. Returns the state that it read, for the check after the step.
+function Assert-BenchmarkAvd([string]$Serial, $Before, [string]$During = 'the step') {
+    $state = Get-BenchmarkAvdState -Serial $Serial
+    $problems = @(Get-BenchmarkAvdProblems -State $state -Before $Before -Serial $Serial -During $During)
+    if ($problems.Count -gt 0) {
+        $when = if ($Before) { "after $During" } else { "before $During" }
+        throw ("$((Get-BenchmarkAvdOfSerial $Serial).Name) on $Serial is a benchmark AVD, which never holds the owner's Google account, but ${when}: " +
+            "$($problems -join '; '). No script signs anything in there and none removes it: the operator checks how it got there (docs\testing.md, the test AVDs).")
+    }
+    $state
+}
+
+# The guard of the data that only the owner's devices hold, around a run on $Serial: on kestrel-api37 and the A71 the
+# owner's data before the run (Get-OwnerDataState), which Complete-DeviceDataGuard compares afterwards; on a clean AVD the check that
+# it is clean (Assert-CleanAvd), which throws before the run, and again afterwards; on the benchmark AVD its guard
+# (Assert-BenchmarkAvd), which throws before the run and compares its profile afterwards; nothing on any other
+# phone. Returns the guard, or $null.
 function Start-DeviceDataGuard([string]$Serial) {
     if (Test-OwnerDevice -Serial $Serial) { return [pscustomobject]@{ Kind = 'owner'; Before = Get-OwnerDataState -Serial $Serial } }
     if (Test-CleanAvdDevice -Serial $Serial) {
         Assert-CleanAvd -Serial $Serial
         return [pscustomobject]@{ Kind = 'clean'; Before = $null }
     }
+    if (Test-BenchmarkAvdDevice -Serial $Serial) { return [pscustomobject]@{ Kind = 'benchmark'; Before = Assert-BenchmarkAvd -Serial $Serial -During 'the run' } }
     $null
 }
 
 # After the run $During on $Serial: a message for each change of the owner's data on kestrel-api37 (Compare-OwnerData),
-# or one when a clean AVD is not clean any more (Get-CleanAvdRefusal) or could not be read; nothing when $Guard is
-# $null or all is as it must be. It writes nothing, so that each script reports the messages in its own way.
+# or one when a clean AVD is not clean any more (Get-CleanAvdRefusal) or the benchmark AVD is not as before
+# (Assert-BenchmarkAvd), or either could not be read; nothing when $Guard is $null or all is as it must be. It writes
+# nothing, so that each script reports the messages in its own way.
 function Complete-DeviceDataGuard($Guard, [string]$Serial, [string]$During) {
     if (-not $Guard) { return }
     if ($Guard.Kind -ceq 'owner') { return (Compare-OwnerData -Serial $Serial -Before $Guard.Before -During $During) }
+    if ($Guard.Kind -ceq 'benchmark') {
+        try {
+            Assert-BenchmarkAvd -Serial $Serial -Before $Guard.Before -During $During | Out-Null
+        } catch {
+            $_.Exception.Message
+        }
+        return
+    }
     try {
         Get-CleanAvdRefusal -Serial $Serial -When "after $During"
     } catch {
@@ -1138,7 +1231,7 @@ function Complete-InstallHandover([string]$Serial, [string]$Path, $Handover, [Nu
 # system_server restarts, and the tests then fail for reasons that are not Kestrel's. Only a cold boot brings it back,
 # because the Quick Boot snapshot would bring the degraded state back too. So each gate reads two measures on
 # kestrel-api37 before it starts (Assert-EmulatorHealthy), in Android, through adb:
-#   - the CPU use of the sensors HAL, $EmulatorSensorsProcess, over $EmulatorHealthSampleSeconds seconds, in % of one
+#   - the CPU use of the sensors HAL, by its name in $EmulatorSensorsProcesses, over $EmulatorHealthSampleSeconds seconds, in % of one
 #     CPU. Healthy, it used 1 to 6 % (about 6 % in the first minutes after a cold boot, then about 1.2 % while idle,
 #     and 5 % during a suite of the :app device tests, as debug-emu-load-report.md measured again);
 #     degraded, 8 to 52 % from the 13th minute of test runs on, and up to 90 % when the tests failed. The limit,
@@ -1162,7 +1255,11 @@ function Complete-InstallHandover([string]$Serial, [string]$Path, $Handover, [Nu
 # that job (Get-EmulatorHealthProblem's kinds, and $EmulatorBusySeconds below).
 # The host's process list cannot tell the sensors HAL from the rest of the emulator, because one qemu process runs all
 # of Android, so the reading comes from Android's /proc.
-$EmulatorSensorsProcess = 'android.hardware.sensors-service.multihal'
+# The sensors HAL's process has the name that the AVD's system image gives it: the AIDL HAL on kestrel-api37's Android 17,
+# and the HIDL 2.1 HAL on kestrel-aw's Android 13 (plan 9B), which run one of them each. $EmulatorSensorsName names them in
+# the messages.
+$EmulatorSensorsProcesses = @('android.hardware.sensors-service.multihal', 'android.hardware.sensors@2.1-service.multihal')
+$EmulatorSensorsName = $EmulatorSensorsProcesses -join ' or '
 $EmulatorHealthSampleSeconds = 10
 $EmulatorSensorsCpuLimit = 30
 $EmulatorBusyCpusLimit = 1
@@ -1172,7 +1269,7 @@ $EmulatorBusyCpusLimit = 1
 # /proc/stat. Each line starts with its name and '='. It has no double quotes, which Windows PowerShell 5.1 would not
 # pass on to adb.
 function Format-EmulatorHealthCommand([int]$Seconds = $EmulatorHealthSampleSeconds) {
-    'p=$(pidof ' + $EmulatorSensorsProcess + '); echo pid=$p; echo ticks=$(getconf CLK_TCK); echo cpus=$(nproc); ' +
+    'p=$(pidof ' + ($EmulatorSensorsProcesses -join ' ') + '); echo pid=$p; echo ticks=$(getconf CLK_TCK); echo cpus=$(nproc); ' +
     'echo first=$(cat /proc/uptime) $(cat /proc/$p/stat); echo firstcpu=$(head -n 1 /proc/stat); sleep ' + $Seconds + '; ' +
     'echo second=$(cat /proc/uptime) $(cat /proc/$p/stat); echo secondcpu=$(head -n 1 /proc/stat)'
 }
@@ -1188,14 +1285,14 @@ function ConvertFrom-EmulatorHealthAnswer([string[]]$Lines) {
         if ("$line" -match '^(\w+)=(.*)$') { $values[$Matches[1]] = $Matches[2].Trim() }
     }
     $fail = { param($what) throw [System.IO.InvalidDataException]::new("$what in the answer '$($Lines -join ' | ')'") }
-    if ("$($values['pid'])" -notmatch '^\d+$') { & $fail "no process ID of $EmulatorSensorsProcess" }
+    if ("$($values['pid'])" -notmatch '^\d+$') { & $fail "no process ID of $EmulatorSensorsName" }
     if ("$($values['ticks'])" -notmatch '^[1-9]\d*$') { & $fail 'no clock ticks per second' }
     if ("$($values['cpus'])" -notmatch '^[1-9]\d*$') { & $fail 'no number of CPUs' }
     $samples = foreach ($name in 'first', 'second') {
         # The uptime, the idle time, then the stat: the process ID, its name in parentheses, and from the state on the
         # fields 3 to 52, of which utime and stime are the 14th and the 15th.
         if ("$($values[$name])" -notmatch '^(\d+(?:\.\d+)?) \S+ (\d+) \(.*\) (.*)$' -or $Matches[2] -ne $values['pid']) {
-            & $fail "no $name sample of $EmulatorSensorsProcess under the process ID $($values['pid'])"
+            & $fail "no $name sample of $EmulatorSensorsName under the process ID $($values['pid'])"
         }
         $uptime = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture)
         $fields = $Matches[3] -split ' '
@@ -1230,7 +1327,7 @@ function Get-EmulatorHealthProblems($Reading) {
     if ($Reading.SensorsCpuPercent -gt $EmulatorSensorsCpuLimit) {
         [pscustomobject]@{
             Kind = 'Degraded'
-            Text = "the sensors HAL ($EmulatorSensorsProcess) used $($Reading.SensorsCpuPercent.ToString('0.0', $invariant)) % of one CPU over " +
+            Text = "the sensors HAL ($EmulatorSensorsName) used $($Reading.SensorsCpuPercent.ToString('0.0', $invariant)) % of one CPU over " +
                 "$($Reading.Seconds.ToString('0.0', $invariant)) s, above the limit of $EmulatorSensorsCpuLimit %"
         }
     }
@@ -1315,8 +1412,9 @@ function Read-EmulatorHealthWithin([string]$Serial, [int]$Seconds, [int]$PauseSe
 $EmulatorBusySeconds = 120
 $EmulatorBusyPauseSeconds = 20
 
-# The setup of kestrel-api37 for every run (AGENTS.md, docs\testing.md): $KestrelEmulatorCpus CPUs, from hw.cpu.ncore in
-# its config.ini, which scripts\create-avd.ps1 writes, software rendering, $KestrelEmulatorGpu, which
+# The setup of a test AVD for every run (AGENTS.md, docs\testing.md): the CPUs of its hardware in scripts\lib\test-avds.json
+# (6, the most that the emulator gives an x86_64 AVD; with 6 instead of 4 the instant commands' tests all passed and took
+# 1 to 3 % less time, emu-config-report.md), from hw.cpu.ncore in its config.ini, which scripts\create-avd.ps1 writes, software rendering, $KestrelEmulatorGpu, which
 # scripts\start-emulator.ps1 and scripts\cold-boot.ps1 start it with ($KestrelEmulatorGpu in scripts\lib\Kestrel.ps1
 # says why), and the emulator's crash reporter off, $EmulatorCrashReportMode, which every script's start gives it
 # (Start-EmulatorProcess; $EmulatorCrashReportMode says why). A gate refuses an emulator that runs otherwise, rather than
@@ -1339,17 +1437,21 @@ function Read-EmulatorSetup([string]$Serial) {
         Process = [bool]$process
         Gpu = if ($process) { ConvertFrom-EmulatorGpuCommandLine $process.CommandLine } else { $null }
         CrashReports = if ($process) { ConvertFrom-EmulatorCrashReportCommandLine $process.CommandLine } else { $null }
+        Grpc = if ($process) { ConvertFrom-EmulatorOptionCommandLine $process.CommandLine 'grpc' } else { $null }
     }
 }
 
 # Why the test AVD $AvdName on $Serial, set up as $Setup says (Read-EmulatorSetup), is not set up for a run, with the fix, or
-# nothing.
+# nothing. Each AVD needs the CPUs of its own hardware, and the benchmark AVD its gRPC port (scripts\lib\TestAvds.ps1).
 function Get-EmulatorSetupProblem($Setup, [string]$Serial, [string]$AvdName) {
+    $avd = Get-TestAvd -Name $AvdName
+    if (-not $avd) { throw "$AvdName is not a test AVD of $TestAvdsFile." }
+    $cpus = [int]$avd.Hardware['cpus']
     $problems = @()
     if ($null -eq $Setup.Cpus) {
         $problems += "its number of CPUs could not be read ('nproc' answered '$($Setup.CpusAnswer)')"
-    } elseif ($Setup.Cpus -ne $KestrelEmulatorCpus) {
-        $problems += "it runs with $($Setup.Cpus) CPUs, not $KestrelEmulatorCpus"
+    } elseif ($Setup.Cpus -ne $cpus) {
+        $problems += "it runs with $($Setup.Cpus) CPUs, not $cpus"
     }
     if (-not $Setup.Process) {
         $problems += 'its qemu process was not found, so its GPU mode and its crash reporter are unknown'
@@ -1363,15 +1465,19 @@ function Get-EmulatorSetupProblem($Setup, [string]$Serial, [string]$AvdName) {
         } elseif ($Setup.CrashReports -cne $EmulatorCrashReportMode) {
             $problems += "it runs with -crash-report-mode $($Setup.CrashReports), not with -crash-report-mode $EmulatorCrashReportMode"
         }
+        if ($avd -and $avd.GrpcPort -and "$($Setup.Grpc)" -cne "$($avd.GrpcPort)") {
+            $running = if ($Setup.Grpc) { "with -grpc $($Setup.Grpc)" } else { 'without a -grpc option' }
+            $problems += "it runs $running, not with -grpc $($avd.GrpcPort), which AndroidWorld's controller connects to"
+        }
     }
     if ($problems.Count -eq 0) { return }
     $coldBoot = "scripts\cold-boot.ps1 -Serial $Serial, which starts it with -gpu $KestrelEmulatorGpu and -crash-report-mode $EmulatorCrashReportMode"
-    $fix = if ($null -ne $Setup.Cpus -and $Setup.Cpus -ne $KestrelEmulatorCpus) {
-        "Run scripts\create-avd.ps1, which sets hw.cpu.ncore=$KestrelEmulatorCpus in its config.ini, and then cold-boot it with $coldBoot"
+    $fix = if ($null -ne $Setup.Cpus -and $Setup.Cpus -ne $cpus) {
+        "Run scripts\create-avd.ps1, which sets hw.cpu.ncore=$cpus in its config.ini, and then cold-boot it with $coldBoot"
     } else {
         "Cold-boot it with $coldBoot"
     }
-    "$AvdName is not set up for a run: $($problems -join '; '). Every run needs $KestrelEmulatorCpus CPUs, -gpu " +
+    "$AvdName is not set up for a run: $($problems -join '; '). Every run needs $cpus CPUs, -gpu " +
     "$KestrelEmulatorGpu and the emulator's crash reporter off (-crash-report-mode $EmulatorCrashReportMode): with the " +
     "graphics card the instant commands' tests failed, and after a crash the crash reporter leaves the emulator frozen " +
     "(docs\testing.md). $fix, and then run this again."
@@ -1424,30 +1530,32 @@ function Wait-EmulatorHealthy([string]$Serial) {
         "$($ColdBootHealthSeconds / 60) minutes: $($problem.Text). Look for what loads the emulator " +
         'or this computer, such as a Gradle build, and run scripts\cold-boot.ps1 again.')
 }
-# Cold-boots the test AVD on $Serial, kestrel-api37 or a clean one such as kestrel-api37b, without a window, and checks
-# around the boot the data that only kestrel-api37 holds; docs\testing.md asks for it before each long device suite,
-# because only a cold boot brings back an emulator that degraded (see above). In order:
+# Cold-boots the test AVD on $Serial, kestrel-api37, a clean one such as kestrel-api37b, or the benchmark AVD kestrel-aw,
+# without a window, and checks around the boot the data that kestrel-api37 and kestrel-aw hold; docs\testing.md asks for
+# it before each long device suite, because only a cold boot brings back an emulator that degraded (see above). In order:
 #   1. Assert-TestDevice, and a refusal of every device that is no test AVD;
 #   2. the guard before the boot (Start-DeviceDataGuard): on kestrel-api37 the owner's data (Get-OwnerDataState), and it
 #      refuses to boot when Kestrel's profiles cannot be read, as well as when Kestrel answers in another form, as an
 #      older build does: AGENTS.md asks that the default profile keeps its kind, its ID and its stored credential
 #      through a run on kestrel-api37, and a check after the boot alone could not tell the owner's profile from one that
-#      replaced it; on a clean AVD the check that it holds no Google account and no Copilot profile (Assert-CleanAvd).
-#      Refusing changes nothing on the device;
+#      replaced it; on a clean AVD the check that it holds no Google account and no Copilot profile (Assert-CleanAvd);
+#      on kestrel-aw its guard (Assert-BenchmarkAvd), which refuses a Google account, and an installed Kestrel whose
+#      profiles cannot be read, for the same reason. Refusing changes nothing on the device;
 #   3. Restart-KestrelEmulator without a window and with the GPU mode $Gpu, which closes nothing unless the
 #      emulator's console answers exactly a test AVD's name, nor when this computer has no room for it beside the other
 #      emulators (read under the lock of the emulator starts, Use-EmulatorStartLock), closes it through
 #      Stop-KestrelEmulator ('sync' in Android, then 'adb emu kill'), starts it from a cold boot with the GPU mode $Gpu,
 #      checks that Kestrel's package still has its APK ('pm path dev.kestrel'; it installs nothing when it does not),
 #      and checks that it came back headless under the same serial;
-#   4. the guard after the boot (Complete-DeviceDataGuard): the owner's data compared with the data before it, or the
-#      clean AVD checked again;
-#   5. the wait until the emulator passes the gates' health check (Wait-EmulatorHealthy), so that a gate that starts
-#      after the cold boot accepts it.
-# Throws with the reason when a step fails, the owner's data changed or a clean AVD is not clean.
+#   4. the wait until the emulator passes the gates' health check (Wait-EmulatorHealthy), so that a gate that starts
+#      after the cold boot accepts it, and so that the next step reads Kestrel's hook on a settled Android: right after
+#      the boot Android is busy, and the hook could not be read then (plan 9B's fix round 2);
+#   5. the guard after the boot (Complete-DeviceDataGuard): the owner's data compared with the data before it, the clean
+#      AVD checked again, or kestrel-aw's profile compared with the one before it.
+# Throws with the reason when a step fails, the owner's data or kestrel-aw's profile changed, or a clean AVD is not clean.
 function Invoke-KestrelColdBoot([string]$Serial, [string]$Gpu = $KestrelEmulatorGpu) {
     Assert-EmulatorGpuMode $Gpu
-    Assert-TestDevice -Serial $Serial -Needs clean
+    Assert-TestDevice -Serial $Serial -Needs clean, benchmark
     $avd = Get-AcceptedTestAvd -Serial $Serial
     if (-not $avd) { throw "Refusing to cold-boot ${Serial}: only the test AVDs are cold-booted." }
     $guard = Start-DeviceDataGuard -Serial $Serial
@@ -1458,9 +1566,9 @@ function Invoke-KestrelColdBoot([string]$Serial, [string]$Gpu = $KestrelEmulator
     }
     $problem = Restart-KestrelEmulator -Serial $Serial -Window $false -Gpu $Gpu
     if ($problem) { throw "The cold boot of $($avd.Name) failed: $problem." }
+    Wait-EmulatorHealthy -Serial $Serial
     $changes = @(Complete-DeviceDataGuard -Guard $guard -Serial $Serial -During 'the cold boot')
     if ($changes.Count -gt 0) { throw ($changes -join ' ') }
-    Wait-EmulatorHealthy -Serial $Serial
-    $state = if ($guard.Kind -ceq 'owner') { Format-OwnerDataState $guard.Before $Serial } else { 'it holds no Google account and no Copilot profile' }
+    $state = if ($guard.Kind -cin 'owner', 'benchmark') { Format-OwnerDataState $guard.Before $Serial } else { 'it holds no Google account and no Copilot profile' }
     Write-Host "$($avd.Name) ($Serial) was cold-booted; $state, as before."
 }

@@ -4,14 +4,18 @@ import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.CallRule
+import dev.kestrel.agent.Claim
 import dev.kestrel.agent.ContextCounts
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.ErrorTrace
+import dev.kestrel.agent.FormattingCounts
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.MemoryCounts
 import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.TaskRequest
+import dev.kestrel.agent.VisionCounts
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.guidance.EntryUse
 import dev.kestrel.agent.guidance.GuidanceBudgets
@@ -38,6 +42,7 @@ import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.QuotedTexts
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.observe.TableEntry
+import dev.kestrel.agent.observe.TreeQuality
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
@@ -50,8 +55,10 @@ import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.RoleModel
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.TaskLog
-import dev.kestrel.agent.prompt.SystemPrompt
+import dev.kestrel.agent.replay.JudgeInputs
+import dev.kestrel.agent.replay.RequestRecord
 import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.agent.transcript.BeforeTestMode
 import dev.kestrel.agent.transcript.CallStatus
@@ -67,10 +74,12 @@ import dev.kestrel.agent.transcript.RunKind
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.http.ProviderException
+import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.safety.ActionKind
 import dev.kestrel.safety.Assessment
 import dev.kestrel.safety.Category
@@ -86,12 +95,16 @@ import dev.kestrel.safety.SafetyCheck
 import dev.kestrel.safety.SafetyRule
 import dev.kestrel.safety.TaskAllowance
 import dev.kestrel.safety.TaskSafety
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.safety.TypedSource
 import dev.kestrel.safety.Vault
+import dev.kestrel.screen.model.MeasuredScroll
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
+import dev.kestrel.screen.model.ScrollMeasure
 import dev.kestrel.screen.model.Signature
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -107,6 +120,7 @@ internal class Ended(
     val error: ProviderError? = null,
     val summary: String? = null,
     val interruption: Interruption? = null,
+    val claim: Claim = Claim.NONE,
 ) : Exception(null, null, false, false)
 
 /**
@@ -118,9 +132,10 @@ internal class Ended(
  * whether it made progress when the step decides that itself ([progress]); the rule that its call broke when the run
  * refused the call after all ([fault], which makes it an invalid tool call); whether it ran at all ([executed] is
  * false when a pause withdrew it); whether a data tool that worked changed nothing ([unchanged]), so that the ledger names
- * nothing; whether the step counts for progress at all ([counted]: `update_checklist` neither makes progress nor counts
- * as a step without progress, design 7.2 of sub-project 7); and the gate that [held] the call before its kind's first
- * run (spec 22.5.3; plan 8C), when the call did not run for that.
+ * nothing; whether the step counts for progress ([counted]); a checklist [repair] counts against progress, not as an
+ * invalid action (spec 11.7); the gate that [held] the call before its kind's first
+ * run (spec 22.5.3; plan 8C), when the call did not run for that; and whether its result is pages of a list that it read
+ * without changing anything ([read], plan 9B's fix round 4), which is evidence as a data tool's result is.
  */
 internal class Done(
     val tool: String,
@@ -139,13 +154,26 @@ internal class Done(
     val ocrCopies: List<OcrLine> = emptyList(),
     val progress: Boolean? = null,
     val fault: CallFault? = null,
+    val repair: CallFault? = null,
     val executed: Boolean = true,
     val unchanged: Boolean = false,
     val counted: Boolean = true,
     val held: Held? = null,
+    val read: Boolean = false,
+    /**
+     * Whether a step that acted may complete a checklist item: a loop that stopped before it finished its work acted on the
+     * screen, which the completion check counts, but proves no item done (spec 11.4).
+     */
+    val completes: Boolean = true,
+    /** What Kestrel read of the formatting of a list on [after], which the observation of [after] shows (spec 11.3). */
+    val formatting: ListFormatting? = null,
+    /** The measured drag of a list that a read asked for (spec 11.4), whose settled screen is [after]. */
+    val measured: MeasuredScroll? = null,
+    /** A tap whose change of a readout of digits the observation of [after] names (spec 11.4), when that pass allows it. */
+    val readout: DigitReadout.Tap? = null,
 ) {
     /** Whether the step failed: its action failed, was refused or failed its check, or its call was not valid. */
-    val failed: Boolean get() = outcome is Outcome.Failed || outcome is Outcome.Refused || outcome is Outcome.CheckFailed || invalid
+    val failed: Boolean get() = outcome is Outcome.Failed || outcome is Outcome.Refused || outcome is Outcome.CheckFailed || invalid || repair != null
 
     /** Whether its call was not valid after all, which counts as an invalid tool call. */
     val invalid: Boolean get() = fault != null
@@ -195,6 +223,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      */
     val quoting = settings.quoting.collecting(quoted)
 
+    // What the round may use besides the screen, from its effective settings (plan 9B, R2-7): its tools and its prompt.
+    private val capabilities = Capabilities.of(settings)
+
+    // The texts of the run's say calls as the owner heard them (plan 9B).
+    val said = mutableListOf<String>()
+
     /** What the run tells the goal around it for the command's record (plan 7A). */
     val trace = RunTrace(given.goal, given.apps, vault, redactor, quoting) { kind, text -> log(kind, text) }
 
@@ -216,6 +250,18 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private val screenSteps = ScreenSteps(this)
     private val dataSteps = DataSteps(this)
     private val looks = LookCloser(this)
+    private val audits = AuditSteps(this)
+
+    // Transcript and evidence numbers stay unique. Only the bounded audit retries are outside the task's step budget.
+    private val taskSteps: Int get() = replies - audits.rejections
+    private val repeats = RepeatSteps(this)
+    val scrollMeasure: ScrollMeasure? get() = repeats.scrollMeasure
+
+    // How the run's vision parses went (plan 9B, Task 10), which its report names.
+    private var visionCounts = VisionCounts()
+
+    /** The run's readings of a list's formatting (spec 11.6), which [ListTextStyles] counts. */
+    var formatting = FormattingCounts()
     private val dialogue = DialogueSteps(this)
     private val checklists = ChecklistSteps(this)
     private val searches = HistorySteps(this)
@@ -225,6 +271,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** What the run says to the owner and asks him, whose questions share one count of interruptions (D2). */
     val talk = OwnerTalk(this)
     val memory = TaskMemory(redactor)
+    private var routes: RunRoutes? = null
     private val recorded = mutableListOf<RoutineStep>()
 
     // The run's steps for the evaluation's record (spec 16.5).
@@ -270,12 +317,21 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /** What is in front when the run looks at the screen (D16, D24; design 10.2 of sub-project 7). */
     val frontCheck = FrontCheck(this)
-    val okDataSteps = mutableSetOf<Int>()
+
+    // The steps whose result is what Kestrel read, which a finish may cite: data steps that gave a result, and list reads
+    // (plan 9B's fix round 4), which moved the list but changed nothing in it.
+    private val resultSteps = mutableSetOf<Int>()
     private val ownerSteps = mutableSetOf<Int>()
 
-    // The steps that acted on the screen without failing; with the data steps that gave a result and the steps that the
-    // owner did, they are the steps that a done item of the checklist may name (design 7.2 of sub-project 7).
+    // The steps that acted on the screen without failing, other than list reads, which the completion check counts as the
+    // task's own action (spec 11.8); [workSteps] are those of them that may complete a checklist item.
     private val actedSteps = mutableSetOf<Int>()
+    private val workSteps = mutableSetOf<Int>()
+
+    // The newest step that acted, with the observation of its result, which Kestrel itself recorded (spec 11.8).
+    private class ActedResult(val step: Int, val observation: Observation)
+
+    private var actedResult: ActedResult? = null
     val lastChecked = mutableMapOf<String, Boolean>()
 
     /**
@@ -305,14 +361,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         @Suppress("UNREACHABLE_CODE")
         throw IllegalStateException()
     } catch (e: Ended) {
-        report(e.reason, e.detail, e.error, e.summary, e.interruption, e.course)
+        if (e.course != RunCourse.OUTSIDE && learnsFromGoal()) recalled(Unit) { routes?.checkAttempts() }
+        report(e.reason, e.detail, e.error, e.summary, e.interruption, e.course, e.claim)
     }
 
     /**
      * The report of a task that was cancelled with [reason], and [interruption] when a touch interrupted it, from what it
      * had done so far (D24, D32 item 4); its course is outside the agent's (plan 8H).
      */
-    fun cancelled(reason: EndReason, interruption: Interruption? = null): TaskReport = report(reason, null, null, null, interruption, RunCourse.OUTSIDE)
+    fun cancelled(reason: EndReason, interruption: Interruption? = null, failure: ErrorTrace? = null): TaskReport =
+        report(reason, null, null, null, interruption, RunCourse.OUTSIDE, failure = failure)
 
     /**
      * What this run used and how it ended (spec 22.8.2; plan 8H, "Changes to the design" 6, 7 and 8), for the [report] that
@@ -369,6 +427,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val launcher = advisory("apps", emptyList()) { ports.apps.launcherApps() }.filter { !settings.closed(it.packageName) }
         // Spec 22.5.5 (plan 8E): the command's pinned memory, its aliases and facts for the run and its notes and scoped files as guidance.
         memory.load(advisory("guidance", emptyList()) { ports.guidance.memory() }, launcher)
+        routes = ports.guidance.routes?.let { RunRoutes(it, launcher) }
         val pinned = advisory("guidance", emptyList()) { ports.guidance.instructions() } + MemoryGuidance.files(memory.files)
         val pinnedSkills = advisory("guidance", emptyList()) { ports.guidance.skills() }
         guidance = RunGuidance(pinned, pinnedSkills, GuidanceBudgets.of(ports.model.model), redactor, launcher, task.skill)
@@ -382,7 +441,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val facts = memory.context(task.text)
         names = task.knownNames + memory.aliasKeys
         safety = OwnerWords.seeded(task, names, memory.usedValues)
-        observation = observe(first, last = null, targetKey = null)
+        // Plan 9B, Task 10: a first screen that the tree cannot show gets the vision parse's lines.
+        observation = observe(first, last = null, targetKey = null, ocr = vision(first))
         // A resumed goal replays no routine: it continues from its checklist (design 7.6 of sub-project 7). The routines are
         // the command's pinned ones (spec 22.5.2 and 22.6.4; plan 8F): one approved after the pin, or pending, never matches.
         if (task.resume == null) {
@@ -421,16 +481,17 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (started != null) trace.skillStarted()
         val begun = RunGuidance.Part.joined(listOfNotNull(scoped, started))
         val shared = TaskText.context(task, settings.safety.testMode, facts, redactor, standing?.text, begun?.text)
-        val message = TaskText.message(task, request, today(), safety.allowance, routineNote, quoting, started = started != null)
+        val message = TaskText.message(task, request, today, safety.allowance.describe(settings.safety.mode), routineNote, quoting, started = started != null, steps = task.limits.replies)
         // The records block's quoted texts and a resumed goal's are texts that the model reads, as a screen is.
         safety = safety.withRead(task.conversationQuoted)
         shared?.let { sent(it.text.text) }
         sent(message.text)
         // Spec 11.7: the model's first observation counts as seen; the screens of a routine's replay before it reached no model.
-        progress = Progress(observation.fingerprint)
+        progress = Progress(observation.fingerprint, done = checklists.doneIds())
+        val frame = StepFrame.of(settings)
         conversation = Conversation(
-            system = if (quoting.marked) SystemPrompt.MARKED else SystemPrompt.TEXT,
-            tools = Tools.ALL,
+            system = frame.system,
+            tools = frame.tools,
             context = shared?.text,
             task = message,
             first = observation,
@@ -447,7 +508,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     }
 
     // The local date and time of the task message (D3).
-    private fun today(): String = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH).format(ports.clock.now())
+    val today: String by lazy { DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH).format(ports.clock.now()) }
 
     private suspend fun turn() {
         if (gate() || resumePending) resumed()
@@ -455,6 +516,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // A resume during the limit's question is observed before this turn's model call too (D2).
         if (resumePending) resumed()
         steer()
+        recalled(null) { routes?.advice(observation, redactor) }?.let {
+            conversation.addGuidance(replies, it)
+            sent(it.text)
+        }
         // The step's number for the goal, once the waits before the step are over (design 10.5 of sub-project 7).
         trace.stepStarted(replies + 1)
         // What the model reads now: the last step's results, the new observation, a data tool's result, steering.
@@ -468,7 +533,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
         account(priced)
         val message = priced.response.message
-        when (val reply = ToolCalls.read(priced.response, observation.table, vault, quoting)) {
+        when (val reply = ToolCalls.read(priced.response, observation.table, vault, quoting, capabilities)) {
             is Reply.Invalid -> {
                 path.invalid(reply.tool, reply.fault, frontApp())
                 conversation.add(Step(replies, message, reply.results, reprompt = reply.reprompt))
@@ -485,11 +550,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // end before it.
     private suspend fun steer() {
         for (steer in ports.goal.takeSteering()) {
-            val before = safety.allowance.describe()
+            val before = safety.allowance.describe(settings.safety.mode)
             safety = OwnerWords.steered(safety, steer.text, names)
             heard(steer.text)
             // Only a sentence that the steering changed is repeated: remembering joins the allowance but not its sentence (plan 8H).
-            val message = TaskText.steered(steer, replies, safety.allowance.describe().takeIf { it != before }, redactor)
+            val message = TaskText.steered(steer, replies, safety.allowance.describe(settings.safety.mode).takeIf { it != before }, redactor)
             conversation.addOwnerMessage(replies, message)
             // Spec 22.5.3: steering that names an app or a contact or adds a category gets its guidance right after it, in
             // a message of Kestrel's own, so that a file's words never become the owner's (D43).
@@ -533,17 +598,32 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             typedSecret = true
             trace.secretTyped()
         }
-        val done = TaskScope.ofTool(reply.name)?.let(::held)?.let { Done(reply.name, held = it, executed = false) } ?: execute(reply.call)
+        val gated = TaskScope.ofTool(reply.name)?.let(::held)
+        val finishing = gated == null && call is AgentCall.Finish
+        val riding = if (finishing) reply.ride?.let { checklists.checkRide(it, doneSteps(), finishing = true) } else null
+        val done = gated?.let { Done(reply.name, held = it, executed = false) } ?: execute(call, riding)
         done.held?.let { held ->
             path.ended()
             notYet(message, reply, held, started)
             return
         }
+        val failed = done.failed
+        if (done.outcome is Outcome.DataOk || done.read) resultSteps += replies
+        if (done.result == OWNER_DID_IT_RESULT) ownerSteps += replies
+        if (done.executed && !failed && done.tool in Tools.ACTING && !done.read) {
+            actedSteps += replies
+            if (done.completes) workSteps += replies
+        }
+        val rode = if (finishing) riding?.let(checklists::notKept) else reply.ride?.let { checklists.keep(checklists.checkRide(it, doneSteps())) }
         path.acted(done.outcome)
-        done.fault?.let(path::broke)
+        (done.fault ?: done.repair)?.let(path::broke)
         path.ended()
         val first = StepResult(replies, done.tool, done.outcome ?: Outcome.Answered, done.target, observation.appLabel, done.detail, quoting)
-        val next = done.after?.let { observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr, done.maskedOcr, done.ocrCopies) }
+        // Plan 9B, Task 10: a screen that the tree cannot show gets the vision parse's lines, unless look_closer read it.
+        val next = done.after?.let {
+            observe(it, done.last ?: first.lastLine(), done.target?.key, done.ocr.ifEmpty { vision(it) }, done.maskedOcr, done.ocrCopies, done.formatting)
+        }
+        if (next != null && replies in actedSteps) actedResult = ActedResult(replies, next)
         // `Changes` leaves another screen's title to the loop, which takes it from the new observation, redacted there.
         val outcome = if (done.outcome is Outcome.AnotherScreen) Outcome.AnotherScreen(next?.title) else done.outcome
         val result = first.copy(outcome = outcome ?: Outcome.Answered)
@@ -552,6 +632,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val data = done.data?.takeIf { next == null }
         if (next != null) done.data?.let { line += "\n" + it.text }
         done.extra?.let { line += "\n" + it.text }
+        next?.let { observed -> done.readout?.let { readoutLine(it, observed) } }?.let { line += "\n" + it }
+        rode?.let { line += "\n" + it }
+        if (rode != null || done.repair != null || call is AgentCall.UpdateChecklist || !checklists.checklist?.open.isNullOrEmpty()) {
+            line += "\n" + checklists.references(doneSteps())
+        }
         if (frontCheck.takeAppStopped()) line += "\n" + APP_STOPPED
         // Spec 22.5.3: an app first in front after this step, or a contact that this data step first names, gets its
         // guidance below the result line, where it never shrinks.
@@ -560,7 +645,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             done.data?.takeIf { done.tool in CONTACT_TOOLS }?.let { quoting.unmarked(it.text) },
         )
         val sentLine = listOfNotNull(line, arrival?.text?.text).joinToString("\n")
-        val failed = done.failed
+        // The audit reads what a typing step typed beside its result, as the model wrote it (plan 9B, fix round 2).
+        val typed = (reply.call as? AgentCall.TypeText)?.let { " It typed \"${it.text}\"${if (it.at == TextPlace.WHOLE) "" else " at the ${it.at.wire}"}." }
+        audits.stepped(line.lineSequence().first() + typed.orEmpty())
         conversation.add(
             Step(
                 number = replies,
@@ -580,13 +667,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // The owner reads the activity log, so its line has no marks; the PROMPT entry keeps what the model got.
         log(TaskLog.Kind.ACTION, "${done.tool}: ${quoting.unmarked(line)} (${ports.clock.elapsedMillis() - started} ms)")
         done.data?.let { trace.data(done.tool, replies, it, done.items) }
-        if (done.outcome is Outcome.DataOk) okDataSteps += replies
-        if (done.result == OWNER_DID_IT_RESULT) ownerSteps += replies
-        if (done.executed && !failed && done.tool in Tools.ACTING) actedSteps += replies
+        done.data?.let { audits.data(replies, done.tool, it.text) }
         // Spec 22.8.2 (plan 8H, "Changes to the design" 8): the app in whose window a step acted on the screen; opening an
         // app acts in none, nor does a data step.
         if (done.executed && !failed && done.tool in Tools.ON_SCREEN) (target?.packageName ?: front)?.let(memory::actedIn)
-        checklists.stepped(done.tool)
         // A step that counts neither way still showed the run its screen, which is no news later (spec 11.7).
         if (done.invalid || !done.counted) next?.let { progress.saw(it.fingerprint) }
         if (done.invalid) {
@@ -594,9 +678,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             return
         }
         if (done.executed) record(reply, target, screen, failed)
-        // update_checklist neither makes progress nor counts as a step without progress (design 7.2 of sub-project 7).
         if (!done.counted) return
-        progress.record(done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true, targeted = done.target != null)
+        progress.record(
+            done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true, targeted = done.target != null,
+            done = if (failed) emptySet() else checklists.doneBy(replies),
+        )
         ledger(done, outcome)
         trace.ledger(ledger.lines)
         val escalate = escalation.afterStep(progress, replies)
@@ -618,7 +704,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // its result never shrinks.
     private suspend fun notYet(message: ChatMessage.Assistant, reply: Reply.Act, held: Held, started: Long) {
         val summary = StepResult.line(replies, GuidanceText.notYet(held.kind))
-        val line = summary + "\n" + held.part.text.text
+        val line = listOfNotNull(summary, held.part.text.text).joinToString("\n")
         conversation.add(Step(replies, message, listOf(ResultText(reply.callId, reply.name, Redacted.kestrel(line))) + reply.notRun, summary = Redacted.kestrel(summary)))
         pendingPrompt = line
         events.resultSent(CallStatus.NOT_RUN, line, null, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started)
@@ -659,6 +745,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (call is AgentCall.TypeText && Vault.PLACEHOLDER.containsMatchIn(call.text)) typedSecret = true
         if (failed || reply.name in UNRECORDED) return
         memory.acted(target?.packageName, target?.viewLabel)
+        routes?.acted(target?.packageName, target?.viewLabel)
         target?.packageName?.let { trace.acted(it) }
         // As Kestrel read them, without datamarking's marks (design D13 of sub-project 6).
         val arguments = reply.arguments
@@ -700,7 +787,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         trace.ledger(ledger.lines)
     }
 
-    internal suspend fun execute(call: AgentCall): Done = when (call) {
+    internal suspend fun execute(call: AgentCall, ride: ChecklistSteps.RideCheck? = null): Done = when (call) {
         is AgentCall.Tap, is AgentCall.LongPress, is AgentCall.TypeText, is AgentCall.Scroll, is AgentCall.Swipe, is AgentCall.SetSlider,
         is AgentCall.Back, is AgentCall.Home,
         -> screenSteps.element(call)
@@ -711,12 +798,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.LookCloser -> looks.step(call)
         is AgentCall.AskUser -> dialogue.askUser(call)
         is AgentCall.Say -> dialogue.say(call)
-        is AgentCall.Finish -> finish(call)
-        is AgentCall.Fail -> throw Ended(EndReason.FAILED_BY_MODEL, RunCourse.AGENT_FAILED, detail = spoken(call.reason))
+        is AgentCall.Finish -> finish(call, ride)
+        is AgentCall.Fail -> throw Ended(EndReason.FAILED_BY_MODEL, RunCourse.AGENT_FAILED, detail = spoken(call.reason), claim = Claim.IMPOSSIBLE)
         is AgentCall.Memory -> memories.step(call)
-        is AgentCall.UpdateChecklist -> checklists.update(call, actedSteps + okDataSteps + ownerSteps)
+        is AgentCall.UpdateChecklist -> checklists.update(call, doneSteps())
         is AgentCall.SearchConversations -> searches.search(call)
         is AgentCall.Skill -> skills.step(call)
+        is AgentCall.Repeat -> repeats.step(call)
         else -> dataSteps.run(call)
     }
 
@@ -739,7 +827,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             guidance.sent()
             memory.sent()
             try {
-                return ports.model.call(role, request, replies + 1)
+                val step = replies + 1
+                val priced = ports.model.call(role, request, step)
+                ports.requests.recorded(
+                    RequestRecord.Step(step, role, current.id, request, settings, JudgeInputs(snapshot, observation.table, observation.appLabel, safety)),
+                    priced.response,
+                )
+                return priced
             } catch (e: ProviderException) {
                 val error = e.error
                 events.requestFailed(RequestFailure.of(error))
@@ -754,6 +848,109 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             }
         }
     }
+
+    /**
+     * The completion audit's one request to the lightweight model for [evidence] (plan 9B, Task 11), whose cost counts as
+     * the run's; a provider's error, a timeout or a reply that is no verdict gives [Audit.Unavailable].
+     */
+    suspend fun audited(evidence: AuditEvidence): Audit {
+        val request = CompletionAudits.request(evidence)
+        val response = aside(request, "audit", ModelRole.LIGHTWEIGHT)?.response
+        ports.requests.recorded(RequestRecord.Audit(replies, ModelRole.LIGHTWEIGHT, roleModel(ModelRole.LIGHTWEIGHT).id, request, evidence), response)
+        return response?.let(CompletionAudits::verdict) ?: Audit.Unavailable
+    }
+
+    // One request beside the run's steps to [role]'s model (plan 9B, Tasks 10 and 11), whose cost counts as the run's; null
+    // after a provider's error or a timeout.
+    private suspend fun aside(request: ChatRequest, what: String, role: ModelRole): PricedResponse? {
+        val model = roleModel(role)
+        val priced = try {
+            withTimeoutOrNull(ASIDE_MILLIS) { ports.model.call(role, request, replies) } ?: return null
+        } catch (e: ProviderException) {
+            log(TaskLog.Kind.ERROR, "$what: ${e.error}")
+            return null
+        }
+        val tokens = priced.response.usage
+        usage.add(ModelUsage(model.id, priced.cost.credits, tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite))
+        return priced
+    }
+
+    /**
+     * The vision parse's lines for [after] (plan 9B, Task 10): on a screen that the tree cannot show ([TreeQuality.poor]),
+     * where Kestrel may take a screenshot without asking and a model of the profile takes images ([imageRole]), the parse of the picture,
+     * repaired with OCR on the same picture and requested once more when too few of its texts agree with OCR, or when its reply
+     * is malformed though whole ([VisionParses.worthAsking]); the elements that the tree already has are left out. None otherwise, after a failed parse, or when the second
+     * reply is malformed or disagrees too. A reply cut at the output limit or filtered would come back so again, so only a whole
+     * reply is asked for once more, whether it was malformed or disagreed (plan 9B, A78).
+     */
+    private suspend fun vision(after: ScreenSnapshot): List<OcrLine> {
+        if (!TreeQuality.poor(after)) return emptyList()
+        val role = imageRole() ?: return emptyList()
+        val shot = looks.parseShot(roleModel(role), after) ?: return emptyList()
+        for (attempt in 1..PARSES) {
+            visionCounts = visionCounts.copy(asked = visionCounts.asked + 1)
+            val request = VisionParses.request(shot.image, roleModel(role).reasonsUnasked)
+            val response = aside(request, "parse", role)
+            ports.requests.recorded(RequestRecord.Parse(replies + 1, role, roleModel(role).id, request), response?.response)
+            if (response == null) {
+                visionCounts = visionCounts.copy(failed = visionCounts.failed + 1)
+                return emptyList()
+            }
+            val parsed = VisionParses.elements(response.response, shot.area)
+            // Without OCR on the phone nothing can check or repair the parse, which is then shown as it came.
+            val ocr = shot.ocr
+            if (parsed != null && (ocr == null || OcrRepair.agrees(parsed, ocr))) {
+                val lines = VisionLines.of(ocr?.let { OcrRepair.repair(parsed, it) } ?: parsed, after)
+                if (lines.isNotEmpty()) visionCounts = visionCounts.copy(shown = visionCounts.shown + 1)
+                log(TaskLog.Kind.ACTION, "parse: ${parsed.size} elements, ${ocr?.size ?: "no"} OCR lines, ${lines.size} shown")
+                return lines
+            }
+            val last = attempt == PARSES || !VisionParses.worthAsking(response.response)
+            if (parsed == null) {
+                visionCounts = visionCounts.copy(malformed = visionCounts.malformed + 1)
+                log(TaskLog.Kind.ACTION, "parse: the reply was no list of elements")
+            } else if (last) {
+                visionCounts = visionCounts.copy(disagreed = visionCounts.disagreed + 1)
+                log(TaskLog.Kind.ACTION, "parse: dropped, it disagreed with OCR")
+            }
+            if (last) break
+        }
+        return emptyList()
+    }
+
+    /**
+     * One step of `repeat`'s loop on the screen (plan 9B, Task 15), as the model's own call of [call] runs, which acts only on a
+     * screen that [still] accepts (A79: the control still belongs to the loop's chosen row, and its delete's scope is that row).
+     */
+    suspend fun screenStep(call: AgentCall, still: ((ScreenSnapshot) -> Boolean)? = null): Done = screenSteps.element(call, still)
+
+    /** Counts one of `repeat`'s actions as a step of its own (plan 9B, Task 15), so that a loop never runs past the steps. */
+    fun loopStep() {
+        replies++
+    }
+
+    // The steps that a done item of the checklist may name (design 7.2 of sub-project 7): the steps that did their work on
+    // the screen without failing, the steps whose result Kestrel read, and the steps that the owner did.
+    private fun doneSteps(): Set<Int> = workSteps + resultSteps + ownerSteps
+
+    /** Whether the round's limits are reached at [step] (plan 9B, Task 15: each of a loop's actions is a step). */
+    fun nextStepReachesLimit(): Boolean = limits.reached(taskSteps + 1) != null
+
+    /** A result that the completion audit reads beside the data tools' (plan 9B, Task 15: a loop's record). */
+    fun auditNote(tool: String, text: String) = audits.data(replies, tool, text)
+
+    // The role whose model reads pictures: the lightweight one when it takes images, else the versatile one when it does
+    // (plan 9B, fix round 2: the owner's lightweight model may take none).
+    private fun imageRole(): ModelRole? = when {
+        ports.model.model.lightweight.takesImages -> ModelRole.LIGHTWEIGHT
+        ports.model.model.versatile.takesImages -> ModelRole.VERSATILE
+        else -> null
+    }
+
+    private fun roleModel(role: ModelRole): RoleModel = if (role == ModelRole.LIGHTWEIGHT) ports.model.model.lightweight else ports.model.model.versatile
+
+    /** A screenshot of the newest screen for the audit, only where Kestrel may take one without asking (spec 11.6). */
+    suspend fun auditImage(): Part.Image? = looks.approvedShot(ports.model.model.lightweight)
 
     // [priced] came from the model that the task uses now, which a switch changes only before the next call.
     private suspend fun account(priced: PricedResponse) {
@@ -777,11 +974,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // At a round's first limit the owner is asked "Continue?" (design 7.4 of sub-project 7): yes gives the same again, no
     // stops the goal, and no answer pauses it. The question is built by code, never by the model.
     private suspend fun checkLimits() {
-        val limit = limits.reached(replies) ?: return
-        val question = LimitQuestion.text(limit, replies, limits.workMillis, limits.credits, checklists.checklist, ledger.lines.map(vault::spoken))
+        val limit = limits.reached(taskSteps) ?: return
+        val question = LimitQuestion.text(limit, taskSteps, limits.workMillis, limits.credits, checklists.checklist, ledger.lines.map(vault::spoken))
         // The third interruption in a row counts as no answer, which keeps a goal open.
         when (talk.ask(question, AnswerKind.LIMIT)) {
-            Answer.Yes -> limits.nextRound(replies)
+            Answer.Yes -> limits.nextRound(taskSteps)
             Answer.Silence -> throw Ended(EndReason.PAUSED_AT_LIMIT, RunCourse.OUTSIDE)
             else -> throw Ended(EndReason.STOPPED_AT_LIMIT, RunCourse.OUTSIDE)
         }
@@ -801,6 +998,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     suspend fun fresh(): ScreenSnapshot = ports.screen.snapshot() ?: throw Ended(EndReason.NO_SCREEN, RunCourse.OUTSIDE)
 
+    /** [text] from the screen as the model reads it in a result: redacted, cut to a label's length and quoted (D8, D13). */
+    fun quoted(text: String): String = quoting.untrusted(text, ScreenText.LABEL_LIMIT) { redactor.redact(it) }
+
     /** The front app's launcher label, which the observation and the safety check name (D8, D13). */
     suspend fun label(packageName: String?): String? = packageName?.let { ports.apps.label(it) }
 
@@ -810,7 +1010,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /** The package of the app in front of the newest snapshot, the screen that the model sees for its next step. */
     private fun frontApp(): String? = ScreenTree.frontWindow(snapshot)?.packageName
 
-    /** The observation of [after], which becomes the newest (D8). */
+    /** The observation of [after], which becomes the newest (D8), with the [formatting] that Kestrel read of that screen. */
     suspend fun observe(
         after: ScreenSnapshot,
         last: String?,
@@ -818,15 +1018,29 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         ocr: List<OcrLine> = emptyList(),
         maskedOcr: List<OcrLine> = emptyList(),
         ocrCopies: List<OcrLine> = emptyList(),
+        formatting: ListFormatting? = null,
     ): Observation {
         val checked = frontCheck.checked(after)
         val front = ScreenTree.frontWindow(checked)?.packageName
         val previous = if (::observation.isInitialized) observation else null
-        val next = builder.build(ObservationInput(replies + 1, checked, label(front), last, previous, targetKey, ocr, maskedOcr, ocrCopies))
+        val built = builder.build(ObservationInput(replies + 1, checked, label(front), last, previous, targetKey, ocr, maskedOcr, ocrCopies))
+        val next = formatting?.takeIf { it.of(checked) }?.let { built.withNotes(it.notes(built.table, ::quoted)) } ?: built
         snapshot = checked
         observation = next
+        front?.let { audits.read(label(it) ?: it, replies, next.text, next.fingerprint) }
         resumePending = false
         return next
+    }
+
+    // A tap's readout of digits in Kestrel's words (plan 9B, A78), on the screen that [observed] shows, only from texts that
+    // the redaction passes of the screens before and after the tap read and left unchanged (A79), each quoted as screen text.
+    private suspend fun readoutLine(tap: DigitReadout.Tap, observed: Observation): String? {
+        val change = DigitReadout.of(tap.before, snapshot, tap.key) ?: return null
+        if (!change.shownIn(table(tap.before, emptyList(), emptyList(), emptyList()).plainKeys, observed.table.plainKeys)) return null
+        fun shown(digits: String) = if (digits.isEmpty()) "no digits" else quoting.quote(redactor.redact(digits), StepResult.LABEL_CUT)
+        val key = change.digit?.let { " with the key ${quoting.quote(it.toString(), 1)}" }.orEmpty()
+        val wrong = if (change.follows) "" else ", which is not ${shown(change.was)} followed by that key"
+        return "Readout: its digits went from ${shown(change.was)} to ${shown(change.now)}$key$wrong."
     }
 
     /**
@@ -969,6 +1183,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // The clock apps: every registered one and the one that the alarm intent resolves to.
     private suspend fun clocks(): Set<String> = ClockApps.packages + listOfNotNull(ports.screen.resolve(IntentSpec("android.intent.action.SET_ALARM")))
 
+    /** The safety check's assessment of [proposal] on [screen], the one that its decision and question use, unlogged. */
+    fun rating(proposal: Proposal, screen: ScreenSnapshot): Assessment =
+        SafetyCheck.assess(proposal, screen, safety, settings.safety, settings.environment)
+
     // The safety check's [assessment] of [proposal] in the activity log and the count of test mode (D25, D27).
     private suspend fun noted(proposal: Proposal, assessment: Assessment) {
         val before = assessment.beforeTestMode
@@ -991,6 +1209,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         TaskScope.ofCategory(assessment.category)?.let(::held)?.let { return Clearance.Stop(Done(tool, held = it, executed = false)) }
         noted(proposal, assessment)
         path.decided(assessment.decision)
+        // Plan 9B, A79: a loop's delete removes its own row only; a bulk or an indeterminate delete is refused in every mode.
+        repeats.refusal(assessment)?.let { return Clearance.Stop(Done(tool, Outcome.Refused(it, rule = null), target, after = screen)) }
         return when (val decision = assessment.decision) {
             Decision.Run -> {
                 events.decided(assessment.category, DecisionKind.RUN, null, null, assessment.rule)
@@ -1013,8 +1233,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     events.decided(assessment.category, DecisionKind.CONFIRM, decision.confirmation.question, DecisionAnswer.COVERED, assessment.rule)
                     return Clearance.Go(assessment.category, decision.confirmation, covered = true)
                 }
+                // Plan 9B, Task 15: a loop's deletes are confirmed once, by a question that says that it repeats.
+                if (repeats.covers(decision.confirmation)) {
+                    events.decided(assessment.category, DecisionKind.CONFIRM, decision.confirmation.question, DecisionAnswer.COVERED, assessment.rule)
+                    return Clearance.Go(assessment.category, decision.confirmation, covered = true)
+                }
                 if (gate()) return Clearance.Again
-                if (confirm(decision.confirmation, assessment.rule) != ConfirmEnd.YES) {
+                if (confirm(repeats.question(decision.confirmation, screen), assessment.rule) != ConfirmEnd.YES) {
                     if (!talk.interrupted()) return Clearance.Again
                     declined = true
                     throw Ended(EndReason.DECLINED, RunCourse.OUTSIDE)
@@ -1022,6 +1247,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 talk.countAgain()
                 confirmed++
                 sends.confirmed(shareTap, decision.confirmation)
+                repeats.confirmed(decision.confirmation)
                 Clearance.Go(assessment.category, decision.confirmation)
             }
         }
@@ -1047,28 +1273,34 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     // --- Finishing ---
 
-    private suspend fun finish(call: AgentCall.Finish): Done {
-        // An open item of the checklist refuses the finish before anything else, so that a pause cannot end the run as
-        // unverified while an item is open (design 7.2 of sub-project 7).
-        checklists.finishRefusal()?.let { return finishFailed(call, it, CallFault(CallRule.FINISH_OPEN_ITEMS), after = null) }
+    private suspend fun finish(call: AgentCall.Finish, ride: ChecklistSteps.RideCheck?): Done {
+        checklists.finishRefusal(ride)?.let {
+            val line = "finish failed: $it."
+            return Done(call.tool, result = line, summary = "Step $replies: $line", last = line, repair = CallFault(CallRule.FINISH_OPEN_ITEMS))
+        }
         // A lock or a call while the model answered: the check cannot run on the screen that the model saw (D21).
-        if (gate()) throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary))
+        if (gate()) throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary), claim = Claim.COMPLETE)
         // Kestrel's own screen in front is waited for as before every observation; when it stays, the task ends as
         // interrupted (design 10.2 of sub-project 7).
         val fresh = frontCheck.pastKestrel(ports.screen.snapshot()) { ports.screen.snapshot() }
         val front = fresh?.let { ScreenTree.frontWindow(it)?.packageName }
         if (fresh == null || settings.agentFree.isAgentFree(front) || PlayServices.handsOver(fresh)) {
-            throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary))
+            throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary), claim = Claim.COMPLETE)
         }
+        // The newest observation may still be the result of the step that acted last, whose messages can go away on their own.
+        val resultOf = actedResult?.takeIf { it.observation === observation }?.step
         val verdict = CompletionCheck.check(
-            call, observation.table, fresh, label(front), okDataSteps + ownerSteps, actedSteps, sends.confirmed, lastChecked, lastSlider, safety::hide,
-            recorded = task.recordedSteps, command = task.command,
+            call, observation.table, fresh, label(front), resultSteps + ownerSteps, actedSteps, sends.confirmed, lastChecked, lastSlider, safety::hide,
+            recorded = task.recordedSteps, command = task.command, resultOf = resultOf,
         )
         when (verdict) {
             Verdict.Passed -> Unit
-            Verdict.Unverifiable -> throw Ended(EndReason.UNVERIFIED, RunCourse.AGENT_FAILED, summary = spoken(call.summary))
+            Verdict.Unverifiable -> throw Ended(EndReason.UNVERIFIED, RunCourse.AGENT_FAILED, summary = spoken(call.summary), claim = Claim.COMPLETE)
             is Verdict.Missing -> return finishFailed(call, verdict.what, CallFault(verdict.rule, step = verdict.step), after = fresh)
         }
+        // Plan 9B, Task 11: the host's check passed; the audit judges whether the evidence shows what the owner asked for.
+        audits.check(call, spoken(call.summary))?.let { return it }
+        ride?.let { checklists.keep(it) }
         // Spec 22.5.7 and 22.8.1: the verified task's memory entries of the owner's own words and its routes go to the
         // context's learning, which returns the suggestions that they made, memory entries first (plan 8H, "Changes to the
         // design" 16); a command that typed a vault value, in this round or an earlier one of its goal, learns nothing
@@ -1077,7 +1309,15 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             val entries = MemoryProposals.admitted(call.memory, commandWords, hisContacts)
             val remembered = if (entries.isEmpty()) emptyList() else recalled(emptyList()) { ports.guidance.learning.proposeMemory(entries) }
             val routes = memory.admitted(call.notes)
-            val routed = if (routes.isEmpty()) emptyList() else recalled(emptyList()) { ports.guidance.learning.proposeRoutes(routes) }
+            val automatic = this.routes
+            val routed = when {
+                routes.isEmpty() -> emptyList()
+                automatic == null -> recalled(emptyList()) { ports.guidance.learning.proposeRoutes(routes) }
+                else -> {
+                    recalled(Unit) { automatic.accepted(routes) }
+                    emptyList()
+                }
+            }
             suggestions = remembered + routed
         }
         val signature = call.signature
@@ -1090,7 +1330,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (recording != null && signature != null && recalled(0) { ports.guidance.routineWrites.countSignature(signature) } >= OFFER_AT) {
             recalled(null) { ports.guidance.learning.offerSkill(signature, recording, ports.goal.conversation) }?.let { suggestions = suggestions + it }
         }
-        throw Ended(EndReason.FINISHED, RunCourse.VERIFIED, summary = spoken(call.summary))
+        throw Ended(EndReason.FINISHED, RunCourse.VERIFIED, summary = spoken(call.summary), claim = Claim.COMPLETE)
     }
 
     // A finish that the run refuses is an invalid call with [fault], whose result says what is missing; [after] is the
@@ -1165,7 +1405,16 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         line?.let(ledger::add)
     }
 
-    private fun report(reason: EndReason, detail: String?, error: ProviderError?, summary: String?, interruption: Interruption?, course: RunCourse): TaskReport = TaskReport(
+    private fun report(
+        reason: EndReason,
+        detail: String?,
+        error: ProviderError?,
+        summary: String?,
+        interruption: Interruption?,
+        course: RunCourse,
+        claim: Claim = Claim.NONE,
+        failure: ErrorTrace? = null,
+    ): TaskReport = TaskReport(
         end = reason,
         interruption = interruption,
         detail = detail?.let(vault::spoken),
@@ -1174,7 +1423,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         ledger = (ledger.lines + sends.pendingLines).map(vault::spoken),
         sends = sends.lines,
         recipients = sends.recipients,
-        steps = replies,
+        steps = taskSteps,
         workMillis = limits.workMillis,
         usage = usage.models,
         confirmed = confirmed,
@@ -1189,6 +1438,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         context = contextCounts(),
         modelSwitch = escalation.transition,
         memory = if (::conversation.isInitialized) conversation.memory else MemoryCounts(),
+        claim = claim,
+        said = said.toList(),
+        failure = failure,
+        audit = audits.outcome,
+        vision = visionCounts,
+        formatting = formatting,
     ).also { ending = it to course }
 
     /** Writes [text] to the activity log; a failure of the log never ends the task. */
@@ -1263,6 +1518,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         const val CALL_PLACED = "You placed the call."
         private val PRESSING = setOf(ActionKind.TAP, ActionKind.LONG_PRESS, ActionKind.TAP_AT)
         private const val OFFER_AT = 2
+
+        // How long a request beside the steps may take: the audit's counts as unavailable after it (plan 9B, Tasks 10 and 11).
+        private const val ASIDE_MILLIS = 90_000L
+
+        // A vision parse that disagrees with OCR is requested once more (plan 9B, Task 10).
+        private const val PARSES = 2
         private val WATCHED = setOf(Category.SENDING, Category.CALLS, Category.DELETING)
         private val UNRECORDED = setOf(
             Tools.ASK_USER, Tools.SAY, Tools.FINISH, Tools.FAIL, Tools.MEMORY, Tools.LOOK_CLOSER, Tools.UPDATE_CHECKLIST,

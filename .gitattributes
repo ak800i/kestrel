@@ -9,6 +9,7 @@
 # files. This is their one definition: a debug build's dirty flag (build-logic's BuildCommitTask) and the commits that
 # :tools:eval compares (Resume.kestrelChanges) leave them out through git's pathspec ':(exclude,attr:kestrel-neutral)'.
 tools/eval/** kestrel-neutral
+tools/androidworld/** kestrel-neutral
 eval/baseline.json kestrel-neutral
 docs/** kestrel-neutral
 *.md kestrel-neutral

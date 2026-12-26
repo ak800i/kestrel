@@ -3,6 +3,7 @@ package dev.kestrel.app.debug
 import android.os.Bundle
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.agent.EndReason
+import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
@@ -62,7 +63,7 @@ class ConversationHooksTest {
             assertEquals("limits=$was", hook("CONVERSATION_CONTROL", "do" to "limits-check"))
             assertEquals("limits=50/5/10 was=$was", hook("CONVERSATION_CONTROL", "do" to "limits"))
             assertEquals("limits=50/5/10", hook("CONVERSATION_CONTROL", "do" to "limits-check"))
-            assertEquals(GoalLimits(50, 5, 10), runBlocking { settings.get(SettingKeys.CONVERSATIONS) }.roundLimits)
+            assertEquals(GoalLimits(50, 5, CreditLimit.Credits(10)), runBlocking { settings.get(SettingKeys.CONVERSATIONS) }.roundLimits)
             assertEquals("limits=$was was=50/5/10", hook("CONVERSATION_CONTROL", "do" to "limits", "limits" to was))
             assertEquals(stored, runBlocking { settings.get(SettingKeys.CONVERSATIONS) })
 

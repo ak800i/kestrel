@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "source": "The tasks that passed in all three of round 4's trials of configuration b (androidworld-r4-b1-20261222-031435, androidworld-r4-b2-20261222-065613 and androidworld-r4-b3-20261222-104700): 54 tasks.",
+  "rule": "One task for each of ten apps, the app's quickest of those tasks that still reads or changes its data; in this order, so that any first n of them span n apps. A new version replaces the list only from a new round's three trials.",
+  "tasks": [
+    { "task": "TasksDueOnDate", "app": "Tasks" },
+    { "task": "ExpenseDeleteSingle", "app": "Pro Expense" },
+    { "task": "MarkorCreateNote", "app": "Markor" },
+    { "task": "RecipeDeleteSingleWithRecipeWithNoise", "app": "Broccoli" },
+    { "task": "SimpleCalendarLocationOfEvent", "app": "Simple Calendar Pro" },
+    { "task": "SimpleSmsReply", "app": "Simple SMS Messenger" },
+    { "task": "ContactsAddContact", "app": "Contacts" },
+    { "task": "SystemWifiTurnOffVerify", "app": "Settings" },
+    { "task": "NotesMeetingAttendeeCount", "app": "Joplin" },
+    { "task": "OsmAndFavorite", "app": "OsmAnd" }
+  ]
+}

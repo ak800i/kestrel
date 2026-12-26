@@ -75,6 +75,45 @@ class SnapshotBuilderTest {
     }
 
     @Test
+    fun aListsItemsKeepTheRowsThatTheListGivesThem() {
+        val items = (3..4).map { row ->
+            FakeNode(clickable = true, className = "android.widget.LinearLayout", listRow = row, children = listOf(FakeNode(text = "Item", className = "android.widget.TextView")))
+        }
+        val list = FakeNode(className = "androidx.recyclerview.widget.RecyclerView", scrollable = true, children = items)
+
+        val elements = build(FakeWindow(list)).snapshot.elements
+
+        assertEquals(listOf(null, 3, null, 4, null), elements.map { it.listRow })
+    }
+
+    // Plan 9B, A79: a text keeps its line breaks, which separate a note's records, while its label and key stay on one line.
+    @Test
+    fun aTextKeepsItsLineBreaksAndItsLabelIsOneLine() {
+        val note = FakeNode(text = "title|servings\r\nSoup|2  servings\u2028\n\n Pie|4 servings ", className = "android.widget.EditText", editable = true)
+        val paragraph = FakeNode(text = "First line\nSecond line", className = "android.widget.TextView")
+
+        val elements = build(FakeWindow(FakeNode(className = "android.widget.FrameLayout", children = listOf(note, paragraph)))).snapshot.elements
+
+        assertEquals("title|servings\nSoup|2 servings\n\n\nPie|4 servings", elements.single { it.editable }.text)
+        val shown = elements.single { it.className == "android.widget.TextView" }
+        assertEquals("First line\nSecond line" to "First line Second line", shown.text to shown.label)
+    }
+
+    // Plan 9B, A85: each note of MarkorMergeNotes ended with a line break, which the field's value left out, so the merge put
+    // one line break between the notes where their contents and a new line make two. A field's value keeps the line breaks
+    // at its start and its end, which are part of what it holds; a text that only shows keeps dropping them.
+    @Test
+    fun aFieldsValueKeepsTheLineBreaksAtItsEnds() {
+        val note = FakeNode(text = "\nFirst note\n", className = "android.widget.EditText", editable = true)
+        val paragraph = FakeNode(text = "\nFirst line\n", className = "android.widget.TextView")
+
+        val elements = build(FakeWindow(FakeNode(className = "android.widget.FrameLayout", children = listOf(note, paragraph)))).snapshot.elements
+
+        assertEquals("\nFirst note\n", elements.single { it.editable }.text)
+        assertEquals("First line", elements.single { it.className == "android.widget.TextView" }.text)
+    }
+
+    @Test
     fun aSliderIsActionableWithoutANameAndAProgressBarIsNot() {
         val slider = FakeNode(className = "android.widget.SeekBar", slider = true)
         // A determinate progress bar has a range too, but no action that moves it.

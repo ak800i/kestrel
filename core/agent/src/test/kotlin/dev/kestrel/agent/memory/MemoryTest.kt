@@ -73,7 +73,7 @@ class MemoryTest {
         Locale.setDefault(locale)
     }
 
-    private fun noteTask(vararg notes: String): Harness = Harness(
+    private fun noteTask(vararg notes: String, signer: String? = null, verdict: String? = null): Harness = Harness(
         Screens.chats(),
         listOf(
             call("tap", "Ana Petrović", null, null, "reason" to "open the chat", "category" to "reading"),
@@ -82,7 +82,15 @@ class MemoryTest {
                 "evidence" to listOf(mapOf("target" to mapOf("label" to "Hi"))),
                 "notes" to notes.map { mapOf("app" to "Kestrel fixtures", "note" to it) },
             ),
-        ),
+        ) + if (verdict == null) {
+            emptyList()
+        } else {
+            listOf(
+                kotlinx.serialization.json.Json.parseToJsonElement("""{"audit":"$verdict","error":"Timeout","reason":"missing"}""") as kotlinx.serialization.json.JsonObject,
+                call("fail", null, null, null, "reason" to "Unable to verify."),
+            )
+        },
+        launcher = dev.kestrel.agent.testing.FakeApps.DEFAULT.map { it.copy(signer = signer) },
     ).apply { screen.onTap("Ana Petrović", Screens.chat("Ana Petrović", "Hi")) }
 
     // A pinned memory item of the owner's (plan 8E), as the store gives it.
@@ -91,6 +99,28 @@ class MemoryTest {
 
     // A draft's fields, which the tests compare, as RouteDraft has no equality of its own.
     private fun fields(draft: RouteDraft): List<String?> = listOf(draft.packageName, draft.appLabel, draft.path, draft.version, draft.language)
+
+    @Test
+    fun automaticRoutesAreAdviceAndOnlyAnAcceptedAuditWritesAdmittedNotes() = runTest {
+        val learned = mutableListOf<RouteDraft>()
+        val memory = object : dev.kestrel.agent.guidance.RouteMemory {
+            override suspend fun paths(app: String, signer: String) = listOf("tap \"New chat\"")
+            override suspend fun learn(signer: String, routes: List<RouteDraft>) { learned += routes }
+            override suspend fun miss(app: String, signer: String, paths: List<String>) = Unit
+        }
+        for (verdict in listOf("rejected", "error")) {
+            val refused = noteTask("tap \"Ana Petrović\"", signer = "signed", verdict = verdict)
+            refused.guidance.routes = memory
+            refused.run("Open Ana's chat")
+            assertTrue(learned.isEmpty())
+        }
+        val task = noteTask("tap \"Ana Petrović\"", "tap \"Settings\"", signer = "signed")
+        task.guidance.routes = memory
+        task.run("Open Ana's chat")
+        assertTrue("New chat" in task.requestText(0))
+        assertEquals(listOf("tap \"Ana Petrović\""), learned.map { it.path })
+        assertTrue(task.guidance.learning.proposed.isEmpty())
+    }
 
     @Test
     fun aRoutePathIsAPathOfFixedVerbsWithQuotedLabels() {
@@ -138,7 +168,7 @@ class MemoryTest {
         val shown = "Saved Messages · Bread and milk · Pinned"
         val chats = ScreenBuilder.screen(fixtures, "Kestrel fixtures") {
             text("Chats", 100, viewId = "chat_title")
-            namedRow(listOf("Saved Messages", "Bread and milk", "Pinned", "3"), 320, list("Chats", 300, 2200, viewId = "chat_list"), viewId = "chat_row")
+            namedRow(listOf("Saved Messages", "Bread and milk", "Pinned"), 320, list("Chats", 300, 2200, viewId = "chat_list"), viewId = "chat_row")
         }
         val harness = Harness(
             chats,
@@ -149,7 +179,7 @@ class MemoryTest {
                     "notes" to listOf(mapOf("app" to "Kestrel fixtures", "note" to "tap \"$shown\"")),
                 ),
             ),
-        ).apply { screen.onTap("Saved Messages Bread and milk Pinned 3", Screens.chat("Saved Messages", "Hi")) }
+        ).apply { screen.onTap("Saved Messages Bread and milk Pinned", Screens.chat("Saved Messages", "Hi")) }
 
         assertEquals(EndReason.FINISHED, harness.run("Open Saved Messages in Kestrel fixtures").end)
 

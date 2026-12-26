@@ -33,7 +33,7 @@ object RuleStatements {
     internal const val OCR_LINE = "An OCR line can only be tapped, at its centre, or looked at closer."
 
     // type_text and the placeholders.
-    internal const val EDITABLE = "Replace the whole text of an editable field with the given text."
+    internal const val EDITABLE = "Type into an editable field: replace its whole text, or add text at its start or its end."
     internal const val KNOWN_PLACEHOLDERS = "Use only the placeholders that Kestrel showed in this task, exactly as written."
 
     /**
@@ -46,8 +46,17 @@ object RuleStatements {
         Tools.LIST_EVENTS to "calendar",
     )
 
-    internal val PLACEHOLDER_PLACES: String =
-        PLACEHOLDER_ARGUMENTS.map { (tool, argument) -> "the $argument of $tool" }.let { "A placeholder may stand only in ${it.dropLast(1).joinToString(", ")} and ${it.last()}." }
+    internal val PLACEHOLDER_PLACES: String = places(PLACEHOLDER_ARGUMENTS)
+
+    /**
+     * [PLACEHOLDER_PLACES] as a round with [capabilities] states it: only the arguments of the tools that it offers, so that a
+     * round without data tools names no data tool (plan 9B, decision 20 and Task 9M).
+     */
+    internal fun placeholderPlaces(capabilities: Capabilities): String =
+        if (capabilities.dataTools) PLACEHOLDER_PLACES else places(PLACEHOLDER_ARGUMENTS.filterKeys { it !in Tools.DATA_AND_INTENT })
+
+    private fun places(arguments: Map<String, String>): String =
+        arguments.map { (tool, argument) -> "the $argument of $tool" }.let { "A placeholder may stand only in ${it.dropLast(1).joinToString(", ")} and ${it.last()}." }
 
     // set_slider, search_conversations and skill.
     internal const val SLIDER = "Put a slider of the newest observation at a percent of its range."
@@ -61,9 +70,13 @@ object RuleStatements {
     internal const val EVIDENCE_CHECKED = "Kestrel checks the evidence; a claim without it fails."
     internal const val OPEN_ITEMS = "Finishing fails while an item of the checklist is todo or doing."
     internal const val TARGET_OR_STEP = "Each item gives a target or a step, not both, and a command only with its step."
-    internal const val STILL_SHOWN = "Kestrel reads the screen again, and a cited element must still be on it."
+    internal const val STILL_SHOWN = "Kestrel reads the screen again, and a cited element must still be on it, unless it is a message of the last action's own result that went away."
     internal const val SENT_SHOWN = "When the task sent a message, cite the element that shows it; when it shared items, the chat that shows them."
-    internal const val EVIDENCE_STEP = "The step of a data tool's result or of a step that the owner did, which its result line names: Result (step 5) is step 5."
+    internal const val EVIDENCE_STEP = "The step of a data tool's result, of a list that repeat read or of a step that the owner did, which its result line names: Result (step 5) is step 5."
+
+    // The same two rules of a round without data tools (plan 9B, decision 20), whose evidence steps are list reads and the owner's.
+    internal const val TARGET_OR_STEP_OWNER = "Each item gives a target or a step, not both."
+    internal const val EVIDENCE_STEP_OWNER = "The step of a list that repeat read or of a step that the owner did, which its result line names: Result (step 5) is step 5."
     internal val EVIDENCE_COMMAND = "Only for an earlier command's data note in \"${TaskRequest.CONVERSATION_HEADER}\": that command, as " +
         "\"Data from list_sms at step 1\" below \"Command 1\" is command 1, step 1. Only when this task answered from it, without acting on the screen or sending."
 
@@ -77,14 +90,13 @@ object RuleStatements {
         "such as the name he chose when you asked which contact he meant."
 
     // update_checklist.
-    internal const val LEFT_OUT = "Send every step that is still todo or doing each time; a step that is done, skipped or failed may be left out and stays as it is."
     internal const val DONE_BY_STEP = "Mark a step done only with the number of the step that did it, which cannot come before the call that added the step."
     internal const val ONE_DOING = "At most one step is doing at a time."
-    internal const val NOT_TWICE = "Never call ${Tools.UPDATE_CHECKLIST} twice in a row: act on the screen or use another tool in between."
-    internal const val ITEMS = "The steps: 1 to ${ChecklistRules.MAX_ITEMS} in a call, each at most once."
+    internal const val ITEMS = "At most ${ChecklistRules.MAX_ITEMS} edits per call and ${ChecklistRules.MAX_ITEMS} open items. Conflicting edits to one id are rejected."
     internal const val ITEM_ID = "The item's id from the last checklist result, such as c3; leave it out for a new item."
     internal const val DONE_TEXT = "A done step's text cannot change."
-    internal const val DONE_STEPS = "It is a step that acted on the screen without failing, a data step with a result or a step that the owner did."
+    internal const val DONE_STEPS = "A successful screen action, a data or list result or a step the owner did; never wait or look_closer."
+    internal const val ANSWER = "Only ids marked answer at creation. Saved only if finish passes independent verification."
     internal const val WHY = "Required for skipped or failed: why; at most ${ChecklistRules.TEXT_LIMIT} characters."
 
     private fun stated(tool: String?, argument: String?, sentence: String) = Statement.Stated(tool, argument, sentence)
@@ -125,7 +137,7 @@ object RuleStatements {
         CallRule.CHECKLIST_SIZE to stated(Tools.UPDATE_CHECKLIST, "items", ITEMS),
         CallRule.CHECKLIST_NAMED_TWICE to stated(Tools.UPDATE_CHECKLIST, "items", ITEMS),
         CallRule.CHECKLIST_UNKNOWN_ID to stated(Tools.UPDATE_CHECKLIST, "items.id", ITEM_ID),
-        CallRule.CHECKLIST_LEFT_OUT to stated(Tools.UPDATE_CHECKLIST, null, LEFT_OUT),
+        CallRule.CHECKLIST_OPEN_LIMIT to stated(Tools.UPDATE_CHECKLIST, "items", ITEMS),
         CallRule.CHECKLIST_DOING to stated(Tools.UPDATE_CHECKLIST, null, ONE_DOING),
         // The range of Kestrel's own ids, an Int (ChecklistItem.MAX_NUMBER), which no run can reach: a limit of a type.
         CallRule.CHECKLIST_NO_IDS to Statement.FormOrType,
@@ -134,7 +146,7 @@ object RuleStatements {
         CallRule.CHECKLIST_DONE_EARLY to stated(Tools.UPDATE_CHECKLIST, null, DONE_BY_STEP),
         CallRule.CHECKLIST_DONE_NO_STEP to stated(Tools.UPDATE_CHECKLIST, null, DONE_BY_STEP),
         CallRule.CHECKLIST_NO_WHY to stated(Tools.UPDATE_CHECKLIST, "items.why", WHY),
-        CallRule.CHECKLIST_RIGHT_AFTER to stated(Tools.UPDATE_CHECKLIST, null, NOT_TWICE),
+        CallRule.CHECKLIST_ANSWER to stated(Tools.FINISH, "completes", ANSWER),
         CallRule.FINISH_OPEN_ITEMS to stated(Tools.FINISH, null, OPEN_ITEMS),
         CallRule.FINISH_NO_EVIDENCE to stated(Tools.FINISH, null, EVIDENCE_CHECKED),
         CallRule.FINISH_STEP to stated(Tools.FINISH, "evidence.step", EVIDENCE_STEP),

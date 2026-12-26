@@ -86,7 +86,35 @@ class TaskAllowanceTest {
         assertFalse(none.allows(Category.TYPING_SCREEN_TEXT))
         assertTrue(TaskAllowance(setOf(Category.SENDING)).allows(Category.TYPING_SCREEN_TEXT))
         assertFalse(TaskAllowance(setOf(Category.SENDING, Category.DELETING)).allows(Category.PAYMENTS))
-        assertEquals("This task may send messages and delete things after the owner confirms.", TaskAllowance(setOf(Category.SENDING, Category.DELETING)).describe())
-        assertEquals("This task may not send, call or delete anything without asking the owner.", none.describe())
+        assertEquals("This task may send messages and delete things after the owner confirms.", TaskAllowance(setOf(Category.SENDING, Category.DELETING)).describe(Mode.STANDARD))
+        assertEquals("This task may not send, call or delete anything without asking the owner.", none.describe(Mode.RELAXED))
+    }
+
+    // The owner's decision of 17 December 2026: the sentence follows the mode, and in Full-auto a send or a delete runs
+    // without asking, also when the task did not ask for it; a call stays the owner's.
+    @Test
+    fun theAllowancesSentenceFollowsTheMode() {
+        val delete = TaskAllowance(setOf(Category.DELETING))
+
+        assertEquals("This task may delete things after the owner confirms.", delete.describe(Mode.STANDARD))
+        assertEquals("This task may send messages and delete things without asking the owner.", delete.describe(Mode.FULL_AUTO))
+        assertEquals("This task may send messages and delete things without asking the owner.", TaskAllowance.NONE.describe(Mode.FULL_AUTO))
+        assertEquals(
+            "This task may send messages and delete things without asking the owner. It may open a call for the owner to place himself.",
+            TaskAllowance(setOf(Category.CALLS)).describe(Mode.FULL_AUTO),
+        )
+    }
+
+    // The owner's decision of 17 December 2026: an imperative verb grants its category wherever it stands in the goal.
+    @Test
+    fun anImperativeVerbGrantsItsCategoryWhereverItStands() {
+        assertEquals(setOf(Category.DELETING), allowed("In Simple Gallery, delete the photo of the cat"))
+        assertEquals(setOf(Category.SENDING), allowed("Open the note about the trip. Share it with Ana on Telegram."))
+        assertEquals(setOf(Category.DELETING), allowed("Go to my expenses and I want you to remove the duplicate ones"))
+        assertEquals(setOf(Category.SENDING), allowed("Resend the last message to Ana"))
+        assertEquals(setOf(Category.SENDING), allowed("Open Simple SMS Messenger and resend the message that failed"))
+        for (request in listOf("What did I delete yesterday?", "Don't delete anything", "Open the photo but never share it", "Which notes can I remove?", "Show my share of the bill")) {
+            assertEquals(request, emptySet<Category>(), allowed(request))
+        }
     }
 }

@@ -1,5 +1,6 @@
 package dev.kestrel.eval.run
 
+import dev.kestrel.eval.androidworld.AccessibilityServices
 import dev.kestrel.eval.device.Clock
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceCommandFailed
@@ -56,7 +57,7 @@ class KestrelRestart(private val device: Device, private val hooks: Hooks, priva
     // Kestrel's process ID, or null while none runs; pidof fails without one, so the command ends with true.
     private fun process(on: Device = device): String? = on.read("pidof dev.kestrel || true").joinToString(" ").trim().ifEmpty { null }
 
-    private fun bound(on: Device): Boolean = on.read("dumpsys activity services $SERVICE").any { "app=ProcessRecord" in it }
+    private fun bound(on: Device): Boolean = on.read("dumpsys activity services ${AccessibilityServices.KESTREL}").any { "app=ProcessRecord" in it }
 
     private fun crashDialogInFront(): Boolean = device.read("dumpsys window").any { "mCurrentFocus" in it && CRASH_DIALOG in it }
 
@@ -64,7 +65,6 @@ class KestrelRestart(private val device: Device, private val hooks: Hooks, priva
         const val CRASH_TEXT = "plan 7G restart check"
         val START = 90.seconds
         private val POLL = 2.seconds
-        private const val SERVICE = "dev.kestrel/.app.KestrelAccessibilityService"
         private const val CRASH_DIALOG = "Application Error: dev.kestrel"
     }
 }

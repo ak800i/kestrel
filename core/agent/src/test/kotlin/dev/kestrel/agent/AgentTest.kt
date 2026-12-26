@@ -24,7 +24,9 @@ import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.prompt.SystemPrompt
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.agent.tools.Tools
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.HandOverKind
@@ -155,7 +157,7 @@ class AgentTest {
         val report = harness.run("Send Ana a message that I'm late")
 
         assertEquals(EndReason.FINISHED, report.end)
-        assertEquals(SystemPrompt.MARKED, harness.model.requests.first().system)
+        assertEquals(SystemPrompt.of(Capabilities.ALL, marked = true), harness.model.requests.first().system)
         val first = harness.requestText(0)
         assertTrue(first, "Screen: \"Ana\u02C6Petrović\"" in first)
         assertTrue(first, "hint \"Type\u02C6a\u02C6message…\"" in first)
@@ -720,6 +722,12 @@ class AgentTest {
 
         assertTrue(thrown is IllegalStateException)
         assertEquals(EndReason.KESTREL_ERROR, harness.reports.single().end)
+        // Plan 9B's fix round 1: the report and the transcript keep where the failure was thrown, never its message.
+        val failure = harness.reports.single().failure!!
+        assertEquals(listOf("java.lang.IllegalStateException"), failure.exceptions)
+        assertEquals(thrown!!.stackTrace.take(ErrorTrace.MAX_FRAMES).map { "${it.className}.${it.methodName}(${it.fileName}:${it.lineNumber})" }, failure.frames)
+        assertFalse(failure.wire.contains("broken screen"))
+        assertEquals(failure, (harness.goal.events.last() as TurnEvent.RunEnded).failure)
         assertEquals(TaskLog.Kind.END, harness.log.entries.last().first)
         assertTrue(harness.data.forgotten)
     }

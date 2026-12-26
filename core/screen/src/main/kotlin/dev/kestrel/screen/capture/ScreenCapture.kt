@@ -63,30 +63,40 @@ class ScreenCapture internal constructor(
 
     /**
      * A screenshot of the window [windowId]. [wholeDisplay] chooses the capture of the whole display, which API 33 needs
-     * and which the device tests also run on later levels.
+     * and which the device tests also run on later levels. [refusal] checks the caller's window right before every attempt,
+     * after the wait for this capture's turn and for the attempt before ([attempts]), and its refusal ends the capture.
      */
-    suspend fun capture(windowId: Int, wholeDisplay: Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE): CaptureResult =
-        lock.withLock {
-            withContext(Dispatchers.Main) {
-                repeat(2) {
-                    val before = shapes()
-                    val target = before.firstOrNull { it.id == windowId } ?: return@withContext CaptureResult.NotNow(GONE)
-                    val wait = lastMillis + INTERVAL_MILLIS - SystemClock.uptimeMillis()
-                    if (wait > 0) delay(wait)
-                    val shot = if (wholeDisplay || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                        displayShot(target, before)
-                    } else {
-                        windowShot(target)
-                    }
-                    if (shot === CHANGED) return@repeat
-                    if (shot !is CaptureResult.Image) return@withContext shot
-                    // A window that came, went or moved during the capture, such as a notification, may be in it.
-                    if (shapes() == before) return@withContext shot
-                    shot.bitmap.recycle()
-                }
-                CaptureResult.NotNow(IN_THE_WAY)
-            }
+    suspend fun capture(
+        windowId: Int,
+        wholeDisplay: Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+        refusal: suspend () -> CaptureResult.NotNow? = { null },
+    ): CaptureResult = lock.withLock {
+        attempts(
+            throttle = {
+                val wait = lastMillis + INTERVAL_MILLIS - SystemClock.uptimeMillis()
+                if (wait > 0) delay(wait)
+            },
+            refusal = refusal,
+        ) {
+            withContext(Dispatchers.Main) { attempt(windowId, wholeDisplay) }
         }
+    }
+
+    // One screenshot of the window [windowId], or [CHANGED] when Android's window list changed during it.
+    private suspend fun attempt(windowId: Int, wholeDisplay: Boolean): CaptureResult {
+        val before = shapes()
+        val target = before.firstOrNull { it.id == windowId } ?: return CaptureResult.NotNow(GONE)
+        val shot = if (wholeDisplay || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            displayShot(target, before)
+        } else {
+            windowShot(target)
+        }
+        if (shot !is CaptureResult.Image) return shot
+        // A window that came, went or moved during the capture, such as a notification, may be in it.
+        if (shapes() == before) return shot
+        shot.bitmap.recycle()
+        return CHANGED
+    }
 
     private fun shapes(): List<Shape> = service.windows.map { window ->
         val bounds = Rect().also(window::getBoundsInScreen)
@@ -180,16 +190,8 @@ class ScreenCapture internal constructor(
         class Refused(val result: CaptureResult) : Shot
     }
 
-    // Android's error 3 (too soon after the last screenshot) is tried once more after 350 ms.
+    // Android's error 3 (too soon after the last screenshot) gives [TOO_SOON], which [attempts] tries once more.
     private suspend fun shoot(take: (Executor, TakeScreenshotCallback) -> Unit): Shot {
-        val first = shootOnce(take)
-        if (first !is Shot.Refused || first.result != TOO_SOON) return first
-        delay(RETRY_MILLIS)
-        val second = shootOnce(take)
-        return if (second is Shot.Refused && second.result == TOO_SOON) Shot.Refused(CaptureResult.NotNow(FAILED)) else second
-    }
-
-    private suspend fun shootOnce(take: (Executor, TakeScreenshotCallback) -> Unit): Shot {
         lastMillis = SystemClock.uptimeMillis()
         return suspendCancellableCoroutine { continuation ->
             take(
@@ -234,12 +236,12 @@ class ScreenCapture internal constructor(
 
     companion object {
         const val INTERVAL_MILLIS = 400L
-        const val RETRY_MILLIS = 350L
         const val FAILED = "The screenshot failed."
         const val IN_THE_WAY = "A notification is in the way; try again in a moment."
         const val GONE = "The app's window is gone."
-        private val TOO_SOON = CaptureResult.NotNow("too soon")
-        private val CHANGED = CaptureResult.NotNow("changed")
+        internal val TOO_SOON = CaptureResult.NotNow("too soon")
+        internal val CHANGED = CaptureResult.NotNow("changed")
+        internal const val ATTEMPTS = 2
         private const val BLACK = 0xFF000000.toInt()
 
         /** [area] without [holes], as rectangles that do not overlap. */
@@ -273,4 +275,21 @@ class ScreenCapture internal constructor(
             return all > 0 && black * 100 >= all * 99
         }
     }
+}
+
+/**
+ * Runs up to [ScreenCapture.ATTEMPTS] attempts of a capture: before each one, [throttle] waits for the capture's turn and [refusal] checks the
+ * caller's window, whose refusal ends the capture without an attempt; an attempt that gives [ScreenCapture.CHANGED] (the
+ * window list changed during it) or [ScreenCapture.TOO_SOON] (Android's error 3) is tried once more. A window that the
+ * check approved before one attempt is never captured in the next without being checked again.
+ */
+internal suspend fun attempts(throttle: suspend () -> Unit, refusal: suspend () -> CaptureResult.NotNow?, attempt: suspend () -> CaptureResult): CaptureResult {
+    var last: CaptureResult = ScreenCapture.CHANGED
+    repeat(ScreenCapture.ATTEMPTS) {
+        throttle()
+        refusal()?.let { return it }
+        last = attempt()
+        if (last !== ScreenCapture.CHANGED && last !== ScreenCapture.TOO_SOON) return last
+    }
+    return CaptureResult.NotNow(if (last === ScreenCapture.TOO_SOON) ScreenCapture.FAILED else ScreenCapture.IN_THE_WAY)
 }

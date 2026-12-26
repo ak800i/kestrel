@@ -34,3 +34,9 @@ captures/
 *.p12
 *.jks
 *.keystore
+# AndroidWorld's pinned toolchain, its virtual environment and its caches (plan 9B, decision 14): scripts\androidworld.ps1
+# -Command install makes them from tools\androidworld\toolchain.json and requirements.lock.
+/tools/androidworld/.runtime/
+/tools/androidworld/.venv/
+/tools/androidworld/.cache/
+__pycache__/

@@ -26,6 +26,7 @@ class ToolsTest {
                 "finish", "fail", "memory", "set_slider", "add_contact", "delete_contact", "update_checklist", "search_conversations",
                 "skill",
                 "list_alarms",
+                "repeat",
             ),
             Tools.ALL.map { it.name },
         )
@@ -42,7 +43,7 @@ class ToolsTest {
             assertEquals(tool.name, tool.name in Tools.WITH_CATEGORY, "category" in properties)
             assertEquals(tool.name, tool.name in Tools.WITH_CATEGORY, "category" in required)
             // set_slider acts on an element but comes last, because a new tool goes at the end of the list (spec 11.4).
-            assertEquals(tool.name, tool.name in screenTools || tool.name == Tools.FAIL || tool.name == Tools.SET_SLIDER, "reason" in required)
+            assertEquals(tool.name, tool.name in screenTools || tool.name in setOf(Tools.FAIL, Tools.SET_SLIDER, Tools.REPEAT), "reason" in required)
         }
     }
 
@@ -53,7 +54,7 @@ class ToolsTest {
         val example = notes.substringAfter("such as: ").substringBefore(". ")
 
         assertNotNull(example, RoutePath.parse(example))
-        assertTrue(SystemPrompt.TEXT.contains(example))
+        assertTrue(SystemPrompt.of(Capabilities.ALL, marked = false).contains(example))
     }
 
     @Test
@@ -67,6 +68,31 @@ class ToolsTest {
         }
         val golden = javaClass.getResourceAsStream("/golden/tools.jsonl")!!.bufferedReader().use { it.readText() }.trimEnd('\n')
 
+        assertEquals(golden, json)
+    }
+
+    // Plan 9B, decision 20 and R2-7: with "Use data tools" off the round offers every other tool in its order, described
+    // without a data tool, as its golden file fixes them; with it on, the tools are as today.
+    @Test
+    fun theScreenOnlyToolsLeaveOutTheDataAndIntentToolsAndMatchTheirGoldenFile() {
+        val screenOnly = Tools.offered(Capabilities(dataTools = false))
+        val json = screenOnly.joinToString("\n") { tool ->
+            buildJsonObject {
+                put("name", tool.name)
+                put("description", tool.description)
+                put("parameters", tool.parameters)
+            }.toString()
+        }
+        val golden = javaClass.getResourceAsStream("/golden/tools-screen-only.jsonl")!!.bufferedReader().use { it.readText() }.trimEnd('\n')
+
+        assertEquals(Tools.ALL.map { it.name }.filter { it !in Tools.DATA_AND_INTENT }, screenOnly.map { it.name })
+        // Plan 9A's list_alarms reads the clock's alarms as data, as list_events reads the calendar's (plan 9B, Task 9M).
+        assertFalse(Tools.LIST_ALARMS in screenOnly.map { it.name })
+        assertFalse(json.contains("data tool"))
+        // No description names a tool that the round does not offer, such as list_events in the placeholders' rule (Task 9M).
+        for (tool in Tools.DATA_AND_INTENT) assertFalse(tool, Regex("\\b$tool\\b").containsMatchIn(json))
+        assertTrue(Tools.OPEN_APP in screenOnly.map { it.name })
+        assertEquals(Tools.ALL, Tools.offered(Capabilities.ALL))
         assertEquals(golden, json)
     }
 

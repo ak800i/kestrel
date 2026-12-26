@@ -1,7 +1,7 @@
 package dev.kestrel.safety
 
 /**
- * The ten rows of spec 12.3's table, in their order (design D13 of sub-project 5): a later row is more restrictive, so
+ * The eleven rows of spec 12.3's table, in their order (design D13 of sub-project 5): a later row is more restrictive, so
  * the action's category is the highest that any source suggests. [wire] is the name in the tools' `category` enum and in
  * a record's allowance. [REMEMBERING] is no row of the table: no action has it, only the owner's command (plan 8H,
  * "Changes to the design" 21), so the tools name only [ACTIONS].
@@ -11,6 +11,9 @@ enum class Category(val wire: String) {
     TYPING_REQUEST("typing_request"),
     ORDINARY_SETTINGS("ordinary_settings"),
     TYPING_SCREEN_TEXT("typing_screen_text"),
+
+    /** Accepting an app's terms, licence agreement or privacy policy, which consents for the owner (spec 12.2 and 12.3). */
+    ACCEPTING_TERMS("accepting_terms"),
     SENDING("sending"),
     CALLS("calls"),
     DELETING("deleting"),
@@ -23,7 +26,7 @@ enum class Category(val wire: String) {
     ;
 
     companion object {
-        /** The categories that an action has: spec 12.3's ten rows, in their order. */
+        /** The categories that an action has: spec 12.3's eleven rows, in their order. */
         val ACTIONS: List<Category> = entries - REMEMBERING
 
         fun fromWire(name: String): Category? = entries.firstOrNull { it.wire == name }
@@ -81,6 +84,24 @@ enum class ActionKind {
 /** A point on the screen, in pixels. */
 data class Point(val x: Int, val y: Int)
 
+/**
+ * Where `type_text` puts its text in a field: in place of the field's whole text, or before or after the text that the field
+ * holds (plan 9B, fix round 2), so that adding a line to a note or a word to a message never retypes or loses the rest.
+ */
+enum class TextPlace(val wire: String) {
+    WHOLE("whole"),
+    START("start"),
+    END("end"),
+    ;
+
+    /** The field's text after [typed] went into a field that held [held]. */
+    fun result(held: String, typed: String): String = when (this) {
+        WHOLE -> typed
+        START -> typed + held
+        END -> held + typed
+    }
+}
+
 /** What `share_media` shares: how many photos and videos. */
 data class ShareCount(val photos: Int, val videos: Int)
 
@@ -112,8 +133,16 @@ data class Proposal(
     /** The contact that `add_contact` adds or `delete_contact` deletes, by its name and its (first) number. */
     val contactName: String? = null,
     val contactNumber: String? = null,
+    /** Where `type_text`'s [text] goes in its field. */
+    val place: TextPlace = TextPlace.WHOLE,
+    /**
+     * Whether [pointText] is content that a vision parse found, such as a text or a list item, rather than a control or an
+     * OCR line: its call words name what the record is about and place no call, as a record's title in the tree does
+     * (spec 12.2); its other words, such as Send, Delete or Pay, count as any press's words do.
+     */
+    val pointContent: Boolean = false,
 ) {
     override fun toString(): String =
         "Proposal(tool=$tool, kind=$kind, declared=$declared, target=${targetKey != null}, point=${point != null}, " +
-            "textLength=${text?.length ?: 0}, linkLength=${link?.length ?: 0}, percent=$percent, contact=${contactName != null})"
+            "textLength=${text?.length ?: 0}, place=$place, linkLength=${link?.length ?: 0}, percent=$percent, contact=${contactName != null})"
 }

@@ -1,6 +1,7 @@
 package dev.kestrel.app.agent
 
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import dev.kestrel.agent.port.ActionGate
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Badge
@@ -8,10 +9,12 @@ import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.ScreenPort
 import dev.kestrel.datatools.IntentSpecs
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.act.GesturePaths
@@ -33,7 +36,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * intent through `openIntent` after `IntentSpecs.toIntent`; Android lets Kestrel's accessibility service start both
  * from the background. After every action, also a failed one, [acted] tells the call backstop (D13). While the
  * confirmation card shows, the port waits until it has gone before it reads or acts (D8). The numbers of look_closer go
- * through [showBadges] and [hideBadges], which plan 5C sets.
+ * through [showBadges] and [hideBadges], which plan 5C sets. A debug build's benchmark session gives the port its [benchmark]
+ * gate, which checks each action right before it is dispatched and drops one that it refuses unperformed (plan 9B, R3-2).
  */
 internal class AppScreenPort private constructor(
     private val session: () -> ScreenSession?,
@@ -41,12 +45,15 @@ internal class AppScreenPort private constructor(
     private val showBadges: suspend (ScreenSession, List<Badge>) -> Unit,
     private val hideBadges: suspend (ScreenSession) -> Unit,
     private val acted: () -> Unit,
+    private val benchmark: BenchmarkActionGate?,
 ) : ScreenPort {
     override suspend fun snapshot(): ScreenSnapshot? {
         val screen = session() ?: return null
         afterCard(screen)
         return screen.snapshots.current().snapshot
     }
+
+    override suspend fun reread(): ScreenSnapshot? = session()?.snapshots?.reread()?.snapshot
 
     override suspend fun act(action: ScreenAction): ActionOutcome {
         val screen = session() ?: return ActionOutcome(done = false, reason = AgentTexts.NO_SERVICE)
@@ -72,9 +79,11 @@ internal class AppScreenPort private constructor(
     }
 
     private suspend fun run(screen: ScreenSession, action: ScreenAction, dispatch: PressDispatch?): ActionOutcome {
+        if (benchmark != null && !benchmark.allows(action)) return ActionOutcome(done = false, reason = AgentTexts.ACTION_DROPPED)
         val result = try {
             perform(screen, action, dispatch)
         } finally {
+            benchmark?.ended(action)
             acted()
         }
         return outcome(result)
@@ -103,10 +112,18 @@ internal class AppScreenPort private constructor(
         session()?.let { hideBadges(it) }
     }
 
-    override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean {
+    override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean =
+        waitFor(millis) { AgentScreenChecks.inFront(it, packageName, before) }
+
+    override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): LaunchShown {
+        val screen = session() ?: return LaunchShown.NOT_SHOWN
+        return AgentScreenChecks.awaitLaunch(packageName, millis, before, POLL_MILLIS, SystemClock::uptimeMillis) { screen.snapshots.current().snapshot }
+    }
+
+    private suspend fun waitFor(millis: Long, shown: (ScreenSnapshot) -> Boolean): Boolean {
         val screen = session() ?: return false
         return withTimeoutOrNull(millis) {
-            while (!AgentScreenChecks.inFront(screen.snapshots.current().snapshot, packageName, before)) delay(POLL_MILLIS)
+            while (!shown(screen.snapshots.current().snapshot)) delay(POLL_MILLIS)
             true
         } ?: false
     }
@@ -118,8 +135,13 @@ internal class AppScreenPort private constructor(
             is ScreenAction.LongPress -> actions.longPress(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard, dispatch)
             is ScreenAction.TapAt -> actions.tapAt(action.x, action.y)
             is ScreenAction.TapCell -> actions.tapCell(action.key, AgentScreenChecks.expected(action.expect), dispatch)
-            is ScreenAction.SetText -> actions.setText(action.key, action.text, AgentScreenChecks.expected(action.expect))
-            is ScreenAction.Scroll -> actions.scroll(direction(action.direction), action.key, action.expect?.let(AgentScreenChecks::expected))
+            is ScreenAction.SetText -> when (action.place) {
+                TextPlace.WHOLE -> actions.setText(action.key, action.text, AgentScreenChecks.expected(action.expect))
+                TextPlace.START, TextPlace.END -> withContext(Dispatchers.IO) {
+                    screen.text.insert(action.key, action.place == TextPlace.START, action.text, AgentScreenChecks.expected(action.expect))
+                }
+            }
+            is ScreenAction.Scroll -> actions.scroll(direction(action.direction), action.key, action.expect?.let(AgentScreenChecks::expected), action.measure, action.fling)
             is ScreenAction.Swipe -> swipe(screen, action)
             is ScreenAction.Slide -> slide(screen, action)
             is ScreenAction.SetSlider -> actions.setSlider(action.key, action.percent, AgentScreenChecks.expected(action.expect))
@@ -172,7 +194,8 @@ internal class AppScreenPort private constructor(
             showBadges: suspend (ScreenSession, List<Badge>) -> Unit,
             hideBadges: suspend (ScreenSession) -> Unit,
             acted: () -> Unit,
-        ): ScreenPort = QuietBudgetPort(AppScreenPort(session, packageManager, showBadges, hideBadges, acted))
+            benchmark: BenchmarkActionGate? = null,
+        ): ScreenPort = QuietBudgetPort(AppScreenPort(session, packageManager, showBadges, hideBadges, acted, benchmark))
 
         fun policy(press: Press): PressPolicy = when (press) {
             Press.ONCE -> PressPolicy.ONCE
@@ -192,7 +215,7 @@ internal class AppScreenPort private constructor(
          * press by the screen, and the next press of a send needs a new yes (design D32 item 29 of sub-project 5).
          */
         fun outcome(result: ActionResult): ActionOutcome = when (result) {
-            is ActionResult.Done -> ActionOutcome(done = true, method = result.method.name.lowercase())
+            is ActionResult.Done -> ActionOutcome(done = true, method = result.method.name.lowercase(), measured = result.measured)
             ActionResult.UNCERTAIN -> ActionOutcome(done = true, uncertain = true)
             is ActionResult.Failed -> ActionOutcome(done = false, reason = result.reason)
         }

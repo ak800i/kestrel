@@ -1,22 +1,14 @@
 package dev.kestrel.screen.act
 
+import dev.kestrel.screen.model.SliderPercent
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * A slider's value as a percent of its range, and the value of a percent (design D19 of sub-project 6): the snapshot
- * shows the first, and set_slider sets the second. Pure, for the JVM tests.
+ * The value of a slider's percent and the strokes that set it (design D19 of sub-project 6): set_slider sets it, and
+ * [SliderPercent] says what the snapshot shows and when it counts as set. Pure, for the JVM tests.
  */
 object SliderMath {
-    /** How many points away from the percent asked for a slider may stop and still count as set. */
-    const val TOLERANCE = 2
-
-    /** [current] as a whole percent of [min] to [max], from 0 to 100; null for a range without width. */
-    fun percent(min: Float, max: Float, current: Float): Int? {
-        if (!(max > min)) return null
-        return ((current - min) / (max - min) * 100f).roundToInt().coerceIn(0, 100)
-    }
-
     /** The value at [percent] (0 to 100) of [min] to [max], rounded to a whole number for a range of whole numbers. */
     fun value(min: Float, max: Float, percent: Int, integer: Boolean): Float {
         val value = min + percent.coerceIn(0, 100) / 100f * (max - min)
@@ -29,18 +21,18 @@ object SliderMath {
     /**
      * set_slider's answer from the slider read back after its action: [ActionResult.GONE] when the slider has left the
      * screen ([gone]), "It isn't a slider." without a range ([after]) that has width, and [ActionResult.Done] when it counts
-     * as set to [percent]: within [TOLERANCE] points of it, or, for a range of whole numbers, at the whole number nearest
-     * to it ([value]), as close as such a slider can come (Settings' Font size has 7 positions, 16.7 points apart).
+     * as set to [percent] ([SliderPercent.holds]), or, for a range of whole numbers, at the whole number nearest to it
+     * ([value]), as close as such a slider can come (Settings' Font size has 7 positions, 16.7 points apart).
      * Otherwise "The slider didn't move." when the action was refused ([moved] false; a View SeekBar and a Compose Slider
      * refuse set-progress to the value that they already hold, which counts as set above), else "The slider stopped at N %.".
      */
     fun readBack(gone: Boolean, after: Range?, percent: Int, moved: Boolean): ActionResult {
         if (gone) return ActionResult.GONE
-        val shown = after?.let { percent(it.min, it.max, it.current) } ?: return NOT_A_SLIDER
+        val shown = after?.let { SliderPercent.of(it.min, it.max, it.current) } ?: return NOT_A_SLIDER
         val asked = percent.coerceIn(0, 100)
         val nearest = after.integer && after.current == value(after.min, after.max, asked, integer = true)
         return when {
-            abs(shown - asked) <= TOLERANCE || nearest -> ActionResult.Done(ActionMethod.ACTION)
+            SliderPercent.holds(shown, asked) || nearest -> ActionResult.Done(ActionMethod.ACTION)
             !moved -> ActionResult.Failed("The slider didn't move.")
             else -> ActionResult.Failed("The slider stopped at $shown %.")
         }

@@ -345,7 +345,7 @@
     <string name="safety_mode_relaxed">Relaxed</string>
     <string name="safety_mode_relaxed_detail">Kestrel asks before it sends, shares or deletes anything; it types text from the screen by itself.</string>
     <string name="safety_mode_full_auto">Full-auto</string>
-    <string name="safety_mode_full_auto_detail">Kestrel sends, shares and deletes by itself what you asked for, and asks for anything else.</string>
+    <string name="safety_mode_full_auto_detail">Kestrel sends, shares and deletes by itself, also when a file, a screen or a notification tells it to and you did not. Full-auto has no protection against such instructions: only test mode\'s limits and the hand-overs of payments, permission dialogs and calls still stop them.</string>
     <string name="safety_floor">Payments, passwords and protected settings never run by themselves in any mode.</string>
     <string name="safety_test_names">Your own chats for test mode</string>
     <string name="safety_owner_emails">Your email addresses, separated by commas</string>

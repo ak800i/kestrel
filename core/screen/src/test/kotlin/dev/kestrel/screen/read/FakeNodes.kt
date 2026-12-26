@@ -35,6 +35,7 @@ class FakeNode(
     override val tooltip: String? = null,
     override val scrollAxis: ScrollAxis? = null,
     override val sliderPercent: Int? = null,
+    override val listRow: Int? = null,
     /** The box of the node's text that [textBox] gives, as an app's character locations would. */
     val characterBounds: IntRect? = null,
     /** How long [textBox] takes, as an app whose UI thread is stalled answers late. */

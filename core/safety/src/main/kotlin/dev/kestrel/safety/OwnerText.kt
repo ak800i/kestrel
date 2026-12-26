@@ -1,6 +1,7 @@
 package dev.kestrel.safety
 
 import dev.kestrel.commands.text.Normalizer
+import kotlinx.serialization.Serializable
 import java.net.IDN
 import java.util.Locale
 
@@ -52,6 +53,12 @@ class OwnerText private constructor(private val texts: List<Text>) {
         return texts.any { text -> text.hosts.any { it.size >= labels.size && it.takeLast(labels.size) == labels } }
     }
 
+    /** One of his texts as [TaskSafetyRecord] keeps it: its folded words, its host names' labels and its digits. */
+    @Serializable
+    data class Record(val words: List<String>, val hosts: List<List<String>>, val digits: String)
+
+    internal fun record(): List<Record> = texts.map { Record(it.words, it.hosts, it.digits) }
+
     override fun equals(other: Any?): Boolean = other is OwnerText && other.texts == texts
 
     override fun hashCode(): Int = texts.hashCode()
@@ -59,6 +66,8 @@ class OwnerText private constructor(private val texts: List<Text>) {
     override fun toString(): String = "OwnerText(texts=${texts.size})"
 
     companion object {
+        internal fun restore(records: List<Record>): OwnerText = OwnerText(records.map { Text(it.words, it.hosts, it.digits) })
+
         // A spoken dot between a host's labels, a word that can be no label, the dot that joins typed labels, and a word.
         private const val SPOKEN_DOT = "dot"
         private const val NO_LABEL = ""

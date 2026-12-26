@@ -9,7 +9,7 @@ import java.nio.file.Path
 /** The registry of the test AVDs (scripts\lib\test-avds.json), which the scripts read too. */
 class TestAvdsTest {
     @Test
-    fun theRepositorysRegistryNamesTheOwnersAvdAndItsCleanTwinAndLeavesOutTheDisposableOne() {
+    fun theRepositorysRegistryNamesTheOwnersAvdItsCleanTwinAndTheBenchmarkAvdsWithTheirGrpcPortsAndLeavesOutTheDisposableOne() {
         assertEquals(TestAvdFixtures.ALL, TestAvds.read(Path.of("../..")))
     }
 
@@ -31,5 +31,12 @@ class TestAvdsTest {
         assertThrows(Refusal::class.java) { TestAvds.parse("""{ "avds": [${entry("a", "owner", false)}, ${entry("a", "clean", false)}] }""") }
         assertThrows(Refusal::class.java) { TestAvds.parse("""{ "avds": [${entry("a", "shared", false)}] }""") }
         assertThrows(Refusal::class.java) { TestAvds.parse("""{ "avds": [{ "name": "a", "role": "owner", "locks": [] }] }""") }
+    }
+
+    @Test
+    fun readsTheBenchmarkAvdsGrpcPort() {
+        val owner = """{ "name": "o", "role": "owner", "port": null, "disposable": false, "locks": [] }"""
+        val benchmark = TestAvds.parse("""{ "avds": [$owner, { "name": "b", "role": "benchmark", "port": 5570, "disposable": false, "locks": [], "grpcPort": 8554 }] }""")
+        assertEquals(listOf(TestAvd("o", AvdRole.OWNER), TestAvd("b", AvdRole.BENCHMARK, grpcPort = 8554)), benchmark)
     }
 }

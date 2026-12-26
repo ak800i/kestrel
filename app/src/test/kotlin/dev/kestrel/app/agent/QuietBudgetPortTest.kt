@@ -4,6 +4,7 @@ import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.ScreenPort
 import dev.kestrel.screen.model.ScreenSnapshot
@@ -27,6 +28,8 @@ class QuietBudgetPortTest {
 
         override suspend fun snapshot(): ScreenSnapshot? = null.also { note("snapshot") }
 
+        override suspend fun reread(): ScreenSnapshot? = null.also { note("reread") }
+
         override suspend fun act(action: ScreenAction): ActionOutcome = ActionOutcome(done = true).also { note("act") }
 
         override suspend fun resolve(intent: IntentSpec): String? = null
@@ -38,6 +41,8 @@ class QuietBudgetPortTest {
         override suspend fun hideBadges() = Unit
 
         override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean = true.also { note("front") }
+
+        override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): LaunchShown = LaunchShown.OPENED.also { note("opened") }
     }
 
     @Test

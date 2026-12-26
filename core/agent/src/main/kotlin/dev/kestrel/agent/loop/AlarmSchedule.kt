@@ -111,7 +111,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
      */
     suspend fun list(launch: CheckedLaunch, front: String?, today: LocalDate): Result {
         if (registered == null || ClockCapability.READ !in registered.capabilities) return Result.NotSet(Outcome.Failed(NOT_READABLE))
-        val read = if (open(launch, front)) scan(today) else Read.Unread(ClockUnread.NO_LIST)
+        val read = if (open(launch)) scan(today) else Read.Unread(ClockUnread.NO_LIST)
         // After a pause the screen is the owner's: the next turn observes it, and nothing shows the task's app again.
         val shown = if (read == Read.Paused) null else putBack(front, launch.target)
         if (shown == null) return Result.NotSet(Outcome.Failed(notListed(PAUSED)))
@@ -153,7 +153,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             val shown = putBack(front, launch.target)
             return Result.NotSet(if (shown == null) Outcome.Failed(unread(PAUSED)) else Outcome.Failed(reason, cause))
         }
-        val listed = when (val read = read(front, now.toLocalDate())) {
+        val listed = when (val read = read(now.toLocalDate())) {
             is Read.Stop -> return Result.NotSet(read.outcome)
             Read.Paused -> return Result.NotSet(Outcome.Failed(unread(PAUSED)))
             is Read.Unread -> return notSet(unread(read.words), read.why.wire)
@@ -182,11 +182,12 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             operation = if (call.label == firing.label) policy.authorize(requested) else null
             if (operation == null) return notSet(EvaluationClockPolicy.REFUSAL)
         }
+        val shown = run.fresh()
         if (!run.launches.open(launch, operation).done) return notSet(DataSteps.NOT_OPENED)
         if (plan is AlarmPlan.Intent) {
             val result = if (app.verifyIntent) {
                 if (run.gate()) return Result.Set(line("Kestrel could not verify the alarm: $PAUSED."), null)
-                val after = read(front, at.toLocalDate())
+                val after = read(at.toLocalDate())
                 if (after == Read.Paused) return Result.Set(line("Kestrel could not verify the alarm: $PAUSED."), null)
                 val added = addedCards(listed.cards, after)?.singleOrNull()
                 if (added == null || !added.on || added.time != firing.time || added.label != firing.label ||
@@ -201,7 +202,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             }
             return finish(line(result), front, launch.target)
         }
-        run.ports.screen.waitForFront(launch.target, ScreenSteps.FRONT_WAIT_MILLIS)
+        run.ports.screen.waitForOpened(launch.target, ScreenSteps.FRONT_WAIT_MILLIS, shown)
         // The clock's screen shows the alarm for its next time as the intent fired; the move takes it to its date.
         val existed = listed.cards.filter { !it.repeats && it.time == asked.time }
         val alarm = ClockAlarm(asked.time, firing.label, checkNotNull(asked.date), firing.next, at.toLocalDate(), existed)
@@ -219,20 +220,21 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
     // The phone's time as the alarm intent fires.
     private fun firing(): LocalDateTime = run.ports.clock.now().toLocalDateTime()
 
-    private suspend fun read(front: String?, today: LocalDate): Read {
+    private suspend fun read(today: LocalDate): Read {
         val launch = when (val checked = run.launches.intent(run.ports.data.showAlarms())) {
             is Launches.Launch.Stop -> return Read.Stop(checked.outcome)
             is Launches.Launch.Go -> checked.launch
         }
         if (launch.target != target) return Read.Stop(Outcome.Failed(unread(ClockUnread.OTHER_APP.words), ClockUnread.OTHER_APP.wire))
-        if (!open(launch, front)) return Read.Unread(ClockUnread.NO_LIST)
+        if (!open(launch)) return Read.Unread(ClockUnread.NO_LIST)
         return scan(today)
     }
 
-    // Opens the clock's list through [launch] and waits until the clock is in front; false when it did not open.
-    private suspend fun open(launch: CheckedLaunch, front: String?): Boolean {
+    // Opens the clock's list through [launch] and waits for the screen that it opened; false when it did not open.
+    private suspend fun open(launch: CheckedLaunch): Boolean {
+        val shown = run.fresh()
         if (!run.launches.open(launch).done) return false
-        run.ports.screen.waitForFront(launch.target, ScreenSteps.FRONT_WAIT_MILLIS, before = front)
+        run.ports.screen.waitForOpened(launch.target, ScreenSteps.FRONT_WAIT_MILLIS, shown)
         return true
     }
 

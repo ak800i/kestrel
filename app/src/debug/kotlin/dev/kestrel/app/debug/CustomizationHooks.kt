@@ -7,6 +7,8 @@ import dev.kestrel.agent.port.AlarmIdentity
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.customization.RoomCustomizationRows
+import dev.kestrel.app.customization.RoundOverrides
+import dev.kestrel.app.customization.TestModeOverride
 import dev.kestrel.app.customization.transfer.PickReader
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.customization.store.ChangeResult
@@ -32,6 +34,11 @@ import java.time.LocalTime
  *   fixture that the script pushed to `files/customization-fixtures/<name>.zip` staged and approved in the session's own
  *   store; the zip goes. `learning` is the session's debug-only switch that lets its rounds learn routes (plan 8E; spec
  *   22.8.3's amendment), which only `scripts\eval.ps1 learning` sends.
+ *   Plan 9B: `--ez benchmark true` with `--es screenshots all`, `--es testMode off` and `--es dataTools off|on` opens a
+ *   benchmark session, only on a verified kestrel-aw (`BenchmarkDevice`), and with test mode off only after the device's
+ *   attestation of the open (`benchmark-attest --es session new --es bound open`); it answers its `overrides=` too.
+ * - `do=reopen --es session s` (plan 9B): reconnects to a benchmark session after a restart of Kestrel's process, with the
+ *   checks of its open and the attestation of the reopen, and answers `reopened=yes` and its stored `overrides=`.
  * - `do=state --es session s`: whether the session is open, and its items, pending candidates and unreadable rows.
  * - `do=close --es session s`: ends the session, idempotent: its folder's steps first (plan 8D), then its database and
  *   keys; `closed=yes` when its file was there, `closed=no` when it was not, which makes nothing, and
@@ -126,6 +133,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     suspend fun run(command: String, extras: Bundle): String = when (command) {
         "CUSTOMIZATION_EVAL" -> when (Eval.CHOICE.of(extras.getString(EXTRA_DO))) {
             Eval.OPEN -> open(extras)
+            Eval.REOPEN -> reopen(session(extras))
             Eval.CLOCK_POLICY -> clockPolicy(extras)
             Eval.STATE -> state(session(extras))
             Eval.CLOSE -> CustomizationHookAnswers.closed(sessions.close(session(extras)))
@@ -163,16 +171,43 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     }
 
     // A session that its fixture does not fill, by any failure or a cancellation, is closed again (EvaluationSessions.withNew).
+    // A benchmark session (plan 9B) opens only on a verified kestrel-aw, and one with test mode off only with the device's
+    // fresh attestation of the open, which it consumes.
     private suspend fun open(extras: Bundle): String {
         val fixture = CustomizationHookAnswers.fixture(extras.getString(EXTRA_FIXTURE))
+        val benchmark = extras.getBoolean(EXTRA_BENCHMARK, false)
+        val overrides = CustomizationHookAnswers.overrides(
+            extras.getString(EXTRA_MODE), extras.getString(EXTRA_AGENT_FREE), benchmark,
+            extras.getString(EXTRA_SCREENSHOTS), extras.getString(EXTRA_TEST_MODE), extras.getString(EXTRA_DATA_TOOLS),
+            extras.getString("routeLearning"),
+        )
+        if (benchmark) benchmarkAdmitted(overrides, BenchmarkAttestation.NEW, BenchmarkAttestation.OPEN)
         val bytes = fixture?.let { pushed(it) }
-        val overrides = CustomizationHookAnswers.overrides(extras.getString(EXTRA_MODE), extras.getString(EXTRA_AGENT_FREE))
         val learning = extras.getBoolean(EXTRA_LEARNING, false)
         return sessions.withNew(overrides, learning) { session ->
             val approved = if (fixture == null || bytes == null) 0 else load(session, fixture, bytes)
             val policy = if (sessions.clock.protects) " " + clock(session).status() else ""
-            "session=$session fixture=${fixture ?: "none"} approved=$approved$policy"
+            "session=$session fixture=${fixture ?: "none"} approved=$approved$policy" +
+                (if (benchmark) " " + CustomizationHookAnswers.overridesText(overrides) else "")
         }
+    }
+
+    // Plan 9B, decision 7: a benchmark session that a restart of Kestrel's process left, reconnected by its id, with the same
+    // checks as its open; its stored overrides are answered for the trial's manifest, which the caller compares (R2-8).
+    private suspend fun reopen(session: String): String {
+        val overrides = BenchmarkSessions.install(graph, context.filesDir).overrides(session)
+        benchmarkAdmitted(overrides, session, BenchmarkAttestation.REOPEN)
+        return "session=$session reopened=yes " + CustomizationHookAnswers.overridesText(overrides)
+    }
+
+    // The device must be kestrel-aw (BenchmarkDevice), and a session with test mode off needs the device's attestation of
+    // [operation] for [session], which this consumes (decision 6).
+    private fun benchmarkAdmitted(overrides: RoundOverrides, session: String, operation: String) {
+        BenchmarkDevice.refusal()?.let { throw HookError("a benchmark session runs only on kestrel-aw: $it") }
+        if (overrides.testMode == TestModeOverride.OFF && !BenchmarkAttestation.current.consume(session, operation)) {
+            throw HookError("a benchmark session with test mode off needs the device's fresh attestation of this $operation (benchmark-attest)")
+        }
+        BenchmarkSessions.install(graph, context.filesDir)
     }
 
     private suspend fun clock(session: String) =
@@ -401,6 +436,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
     /** customization-eval's `--es do`, by its words. */
     enum class Eval(val word: String) {
         OPEN("open"),
+        REOPEN("reopen"),
         CLOCK_POLICY("clock-policy"),
         STATE("state"),
         CLOSE("close"),
@@ -449,6 +485,10 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         private const val EXTRA_ITEM_PATH = "itemPath"
         private const val EXTRA_REMOVE = "remove"
         private const val EXTRA_LEARNING = "learning"
+        private const val EXTRA_BENCHMARK = "benchmark"
+        private const val EXTRA_SCREENSHOTS = "screenshots"
+        private const val EXTRA_TEST_MODE = "testMode"
+        private const val EXTRA_DATA_TOOLS = "dataTools"
         private const val EXTRA_RUN = "run"
 
         private val SETTINGS_KEYS = listOf(SettingKeys.SAFETY, SettingKeys.AGENT_FREE_APPS, SettingKeys.ADVANCED, SettingKeys.SCREENSHOT_APPROVALS)

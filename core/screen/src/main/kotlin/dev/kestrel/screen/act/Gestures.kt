@@ -9,6 +9,9 @@ import android.view.ViewConfiguration
 internal object Gestures {
     private const val TAP_MILLIS = 50L
     private const val SWIPE_MILLIS = 500L
+
+    // Fast enough that the list flings on after the finger lifts: a swipe of 0.4 of a list in 50 ms moves at 10,000 px/s and more.
+    private const val FLING_MILLIS = 50L
     private const val DRAG_MOVE_MILLIS = 600L
     private const val PINCH_MILLIS = 600L
     private const val SLIDE_MILLIS = 1_000L
@@ -23,6 +26,17 @@ internal object Gestures {
 
     fun swipe(from: ScreenPoint, to: ScreenPoint, durationMillis: Long = SWIPE_MILLIS): GestureDescription =
         gesture(StrokeDescription(line(from, to), 0, durationMillis))
+
+    /** A swipe that lifts at full speed, so that the list flings on by itself, many pages for one gesture. */
+    fun fling(from: ScreenPoint, to: ScreenPoint): GestureDescription = swipe(from, to, FLING_MILLIS)
+
+    // Finish at 17 px/s instead of releasing at swipe speed. A stationary continuation can end immediately.
+    fun readPage(from: ScreenPoint, to: ScreenPoint): Array<GestureDescription> {
+        val slow = ScreenPoint(to.x, to.y + 4)
+        val move = StrokeDescription(line(from, slow), 0, SWIPE_MILLIS, true)
+        val end = move.continueStroke(line(slow, to), 0, 240, false)
+        return arrayOf(gesture(move), gesture(end))
+    }
 
     /**
      * A drag is a long press that continues into a move, so it is dispatched in two parts. Android ends a

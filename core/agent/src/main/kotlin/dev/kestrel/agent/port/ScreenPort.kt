@@ -1,7 +1,10 @@
 package dev.kestrel.agent.port
 
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.screen.model.IntRect
+import dev.kestrel.screen.model.MeasuredScroll
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScrollMeasure
 
 /**
  * The screen as the agent sees and moves it (design D1 of sub-project 5). `:app`'s `AppScreenPort` (plan 5B) implements
@@ -10,6 +13,13 @@ import dev.kestrel.screen.model.ScreenSnapshot
 interface ScreenPort {
     /** A settled snapshot, or null when the accessibility service is not running. */
     suspend fun snapshot(): ScreenSnapshot?
+
+    /**
+     * The screen read now, past Kestrel's snapshot cache and Android's cached nodes, without a wait for quiet; null when
+     * the accessibility service is not running. A capture's check reads it (spec 11.6): [snapshot] may give the snapshot
+     * from before the capture while no event has reported a change yet.
+     */
+    suspend fun reread(): ScreenSnapshot?
 
     suspend fun act(action: ScreenAction): ActionOutcome
 
@@ -35,12 +45,46 @@ interface ScreenPort {
     suspend fun waitForFront(packageName: String?, millis: Long, before: String? = null): Boolean
 
     /**
+     * Waits up to [millis] for the screen that a launch from [before] opened (design D11), as [LaunchShown] tells: the app
+     * [packageName] (any app other than [before]'s when it is null) in front with an actionable element, in a window that
+     * was not in front before the launch or in the same window with other content. The same window unchanged, as when the
+     * launch reached a screen that was already in front, ends the wait after [LaunchShown.ALREADY_SHOWN]'s shorter limit.
+     */
+    suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): LaunchShown
+
+    /**
      * Runs [action] only as [gate] lets it (the review of plan 9C's round 5): after every wait of the port's own before the
      * action, such as for the confirmation card to close, [gate] decides and holds its decision while the action runs. A
      * press of the action asks [ActionGate.through]'s last check again right before Android gets it. [ActionGate.REFUSED]
      * when the gate refused it.
      */
     suspend fun act(action: ScreenAction, gate: ActionGate): ActionOutcome = gate.run { act(action) }
+}
+
+/** What a launch showed within its wait ([ScreenPort.waitForOpened]). */
+enum class LaunchShown {
+    /** The launch's app came to the front in a new window, or its window in front changed. */
+    OPENED,
+
+    /**
+     * The launch's app was already in front and its window stayed as it was, for [ALREADY_SHOWN_MILLIS] of the wait: an
+     * app that shows the launched screen already, such as one that is opened again, or one whose screen takes the launch
+     * without a change.
+     */
+    ALREADY_SHOWN,
+
+    /** The launch's app did not come to the front within the wait. */
+    NOT_SHOWN,
+    ;
+
+    companion object {
+        /**
+         * How long the launch's app must show its window unchanged before the launch counts as [ALREADY_SHOWN]: the
+         * launch's own wait has already waited up to 1.5 s for the screen's first reaction, and an app that is already
+         * running reacts within it.
+         */
+        const val ALREADY_SHOWN_MILLIS = 1_000L
+    }
 }
 
 /**
@@ -153,8 +197,10 @@ sealed interface IntentExtra {
 }
 
 /**
- * One action of the agent on the screen (design D1, D10). A press's [Tap.guard] is test mode's check, which `:app` runs
- * again on every snapshot that the press acts on, and the press does nothing when it says no (fix-5c-selfchats-review M1).
+ * One action of the agent on the screen (design D1, D10). A press's [Tap.guard] holds the checks that `:app` runs again on
+ * every snapshot that the press acts on, and the press does nothing when it says no: test mode's check
+ * (fix-5c-selfchats-review M1), and a loop's check that a row's control still belongs to its row and that the safety check
+ * still rates the press as a delete of that row alone, or as no delete (plan 9B, A79).
  */
 sealed interface ScreenAction {
     data class Tap(val key: String, val expect: Expect, val press: Press, val guard: ((ScreenSnapshot) -> Boolean)? = null) : ScreenAction {
@@ -176,13 +222,20 @@ sealed interface ScreenAction {
         override fun toString(): String = "TapCell(key=${key.length} chars)"
     }
 
-    /** Sets the whole field to [text], a vault value only after the owner's yes (design D17). */
-    data class SetText(val key: String, val expect: Expect, val text: String) : ScreenAction {
-        override fun toString(): String = "SetText(key=${key.length} chars, text=${text.length} chars)"
+    /**
+     * Sets the field's text to [text] at [place]: the whole field, or added before or after what it holds; a vault value only
+     * after the owner's yes (design D17).
+     */
+    data class SetText(val key: String, val expect: Expect, val text: String, val place: TextPlace = TextPlace.WHOLE) : ScreenAction {
+        override fun toString(): String = "SetText(key=${key.length} chars, text=${text.length} chars, place=$place)"
     }
 
-    data class Scroll(val key: String?, val direction: Direction, val expect: Expect?) : ScreenAction {
-        override fun toString(): String = "Scroll(key=${key?.length ?: 0} chars, direction=$direction)"
+    /**
+     * A scroll of the element with [key] towards [direction]; [measure] asks for a measured drag (spec 11.4), and [fling] for a
+     * fast swipe that the list carries on after the finger lifts, which moves a list many pages in one action (plan 9B, A77).
+     */
+    data class Scroll(val key: String?, val direction: Direction, val expect: Expect?, val measure: ScrollMeasure? = null, val fling: Boolean = false) : ScreenAction {
+        override fun toString(): String = "Scroll(key=${key?.length ?: 0} chars, direction=$direction, fling=$fling)"
     }
 
     data class Swipe(val key: String?, val direction: Direction, val expect: Expect?) : ScreenAction {
@@ -213,7 +266,7 @@ sealed interface ScreenAction {
  * What an action did: [done] when Android performed it, [uncertain] when a press may not have worked (design D32 item
  * 29), [method] the way that worked, and [reason] one of `:core:screen`'s fixed sentences when it failed.
  */
-data class ActionOutcome(val done: Boolean, val uncertain: Boolean = false, val method: String? = null, val reason: String? = null) {
+data class ActionOutcome(val done: Boolean, val uncertain: Boolean = false, val method: String? = null, val reason: String? = null, val measured: MeasuredScroll? = null) {
     override fun toString(): String = "ActionOutcome(done=$done, uncertain=$uncertain, method=$method, reason=${reason?.length ?: 0} chars)"
 }
 

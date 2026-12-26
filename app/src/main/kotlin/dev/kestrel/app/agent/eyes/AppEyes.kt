@@ -15,6 +15,7 @@ import androidx.core.graphics.scale
 import dev.kestrel.agent.observe.SystemUiParts
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.Capture
+import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.perception.OcrEngine
@@ -56,23 +57,27 @@ internal class AppEyes(
         override val width: Int get() = bitmap.width
         override val height: Int get() = bitmap.height
 
+        override fun pixels(box: IntRect): IntArray = IntArray(box.width * box.height).also {
+            bitmap.getPixels(it, 0, box.width, box.left, box.top, box.width, box.height)
+        }
+
         override fun close() = bitmap.recycle()
 
         override fun toString(): String = "Pixels(${width}x$height)"
     }
 
-    override suspend fun capture(): Capture {
+    override suspend fun capture(target: CaptureTarget, eligible: (ScreenSnapshot) -> Boolean): Capture {
         val screen = session() ?: return Capture.NotNow(NO_SERVICE)
-        val snapshot = screen.snapshots.current().snapshot
-        val front = ScreenTree.frontWindow(snapshot) ?: return Capture.NotNow(NO_APP)
-        if (front.packageName in closedScreens()) return Capture.NotNow(HOME)
-        // A heads-up notification or the shade over the app (D9): its text must reach neither OCR nor a provider.
-        if (snapshot.elements.any { it.packageName == SystemUiIds.PACKAGE && SystemUiParts.DEFAULT.isNotification(it) }) {
-            return Capture.NotNow(ScreenCapture.IN_THE_WAY)
+        var snapshot = screen.snapshots.current().snapshot
+        // Checked right before every attempt, after the capture's wait for its turn: the target may have left the front,
+        // or something may have come over it, meanwhile (spec 11.6).
+        val checked = suspend {
+            snapshot = screen.snapshots.current().snapshot
+            refusal(snapshot, target, closedScreens(), eligible)?.let { CaptureResult.NotNow(it.reason) }
         }
-        return when (val result = screen.capture.capture(front.id)) {
+        return when (val result = screen.capture.capture(target.windowId, refusal = checked)) {
             is CaptureResult.Image -> Capture.Captured(
-                Pixels(result.bitmap, cyrillic(snapshot, front.id)), result.originX, result.originY, result.appPixels, result.blocked,
+                Pixels(result.bitmap, cyrillic(snapshot, target.windowId)), result.originX, result.originY, result.appPixels, result.blocked,
             )
             CaptureResult.Secure -> Capture.Secure
             is CaptureResult.NotNow -> Capture.NotNow(result.reason)
@@ -173,6 +178,24 @@ internal class AppEyes(
         const val NO_SERVICE = "Kestrel's accessibility service is not running."
         const val NO_APP = "No app is in front."
         const val HOME = "Kestrel takes no screenshot of the home screen or the recent apps."
+        const val MOVED_ON = "Another screen came to the front before the screenshot."
+
+        /**
+         * Why [snapshot], read right before an attempt of the capture, may not be captured for [target], or null when it
+         * may: the target's window must still be the app's window in front, of the same app, because the caller's checks
+         * and the owner's approval were for that window, and the screen must still be [eligible] by the caller's rule;
+         * the home screen and the recent apps are never captured; and a heads-up notification or the shade over the app
+         * (D9) must reach neither OCR nor a provider.
+         */
+        fun refusal(snapshot: ScreenSnapshot, target: CaptureTarget, closedScreens: Set<String>, eligible: (ScreenSnapshot) -> Boolean): Capture.NotNow? {
+            val front = ScreenTree.frontWindow(snapshot) ?: return Capture.NotNow(NO_APP)
+            if (front.packageName in closedScreens) return Capture.NotNow(HOME)
+            if (!target.inFront(snapshot) || !eligible(snapshot)) return Capture.NotNow(MOVED_ON)
+            if (snapshot.elements.any { it.packageName == SystemUiIds.PACKAGE && SystemUiParts.DEFAULT.isNotification(it) }) {
+                return Capture.NotNow(ScreenCapture.IN_THE_WAY)
+            }
+            return null
+        }
         const val MAX_SIDE = 1280
         const val QUALITY = 80
         private const val TEXT = 32f
