@@ -94,6 +94,7 @@ internal object AgentHookAnswers {
         val touches: Int = 0,
         val signals: Int = 0,
         val evidence: TaskEvidence = TaskEvidence(),
+        val touchTimes: String? = null,
     ) {
         override fun toString(): String =
             "Ended(report=$report, spoken=${spoken?.length}, touches=$touches, signals=$signals, evidence=$evidence)"
@@ -115,7 +116,9 @@ internal object AgentHookAnswers {
      * `marker=1` when the sentence that
      * Kestrel said at the end or one of its `say` texts holds [marker]'s words in order, because the owner hears both
      * (design D29); the owner's touches that the watcher reported (`ownerTouches=`) and the signals among them
-     * (`signals=`); with [marker] also `markerSaid=1|0`, whether a `say` text held it, and `markerInData=1|0|none`, whether
+     * (`signals=`), and for a round that the hooks recorded each touch's decision and times (`touchTimes=`,
+     * `RoundEvidences.Round.classified`); with [marker] also `markerSaid=1|0`, whether a `say` text held it, and
+     * `markerInData=1|0|none`, whether
      * a data tool's result held the run's marker (none when the task had none); with [digits] (agent-task -Digits),
      * `digits=1|0` at its end, for the end's sentence and the `say` texts alike (plan 6B-basefix); for a round in an
      * evaluation session `mode=standard|relaxed|full-auto`, the safety mode that it ran in (plan 8C); `fronts=`, the step at
@@ -139,7 +142,7 @@ internal object AgentHookAnswers {
             "in=${report.inputTokens} out=${report.outputTokens} cacheRead=${report.cacheRead} cacheWrite=${report.cacheWrite} " +
             usageFields(report.usage) + " " +
             report.context?.let { contextFields(it) + " " }.orEmpty() + "context=${context(ended.evidence.context)}" +
-            " ownerTouches=${ended.touches} signals=${ended.signals}" +
+            " ownerTouches=${ended.touches} signals=${ended.signals}" + ended.touchTimes?.let { " touchTimes=$it" }.orEmpty() +
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
             (alarmTimes?.let { " alarmReply=${if (alarmReply(texts, it)) "match" else "other"}" } ?: "") +

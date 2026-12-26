@@ -18,6 +18,8 @@ Describe 'install.ps1' {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\install.ps1') -Destination (Join-Path $root 'scripts')
         . "$PSScriptRoot\ScriptLibrary.ps1"
         Copy-ScriptLibrary -Root $root -Library 'Session.ps1', 'Repository.ps1', 'DeviceGuard.ps1'
+        # A repository of its own, whose .superpowers\sdd holds the build jobs' lock (Get-LockFolder).
+        git -C $root init -q
         # This computer for the memory guard of every Gradle run (Wait-GradleMemory), from the files of Set-FakeHostRoom.
         Set-FakeHostRoom -Root $root
         $install = Join-Path $root 'scripts\install.ps1'
@@ -28,6 +30,9 @@ Describe 'install.ps1' {
         # in KESTREL_FAKE_APK_VERSION.
         Set-Content -LiteralPath (Join-Path $root 'fake-gradlew.ps1') -Value @(
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-call.txt''), "$((Get-Location).ProviderPath) $($args -join '' '')")'
+            # Who held the build jobs' lock while this Gradle run ran.
+            '$jobLock = Join-Path $PSScriptRoot ''.superpowers\sdd\gradle.lock'''
+            '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-lock.txt''), $(if (Test-Path -LiteralPath $jobLock) { [IO.File]::ReadAllText($jobLock) } else { ''none'' }))'
             '$apk = Join-Path $PSScriptRoot ''app\build\outputs\apk\debug\app-debug.apk'''
             'New-Item -ItemType Directory -Path (Split-Path $apk) -Force | Out-Null'
             'Remove-Item -LiteralPath $apk -ErrorAction SilentlyContinue'
@@ -111,6 +116,30 @@ Describe 'install.ps1' {
 
         $LASTEXITCODE | Should -Be 0
         (Get-Content -LiteralPath $gradleCall) | Should -BeExactly "$root --console=plain :app:assembleDebug kestrelAudit"
+        Get-FakeInstall | Should -BeExactly @("install -r $apk")
+    }
+
+    # Its build is a build job, as gradle.ps1's and connected-test.ps1's are: it holds the build jobs' lock (gradle.lock) while
+    # Gradle runs, so that another job's --stop cannot end it (Invoke-GradleJob).
+    It 'builds under the build jobs'' lock, and builds and installs nothing while another job holds it' {
+        $jobLock = Join-Path $root '.superpowers\sdd\gradle.lock'
+        $timeout = $env:KESTREL_LOCK_TIMEOUT_SECONDS
+        $env:KESTREL_LOCK_TIMEOUT_SECONDS = '1'
+        New-Item -ItemType File -Path $jobLock -Force -Value 'another, since yesterday' | Out-Null
+        try {
+            { & $install -Serial emulator-5554 } | Should -Throw -ExpectedMessage 'Timed out after 1 seconds waiting for gradle, held by another.'
+            $gradleCall | Should -Not -Exist
+            Get-FakeInstall | Should -BeNullOrEmpty
+        } finally {
+            Remove-Item -LiteralPath $jobLock
+            $env:KESTREL_LOCK_TIMEOUT_SECONDS = $timeout
+        }
+
+        & $install -Serial emulator-5554
+
+        $LASTEXITCODE | Should -Be 0
+        [IO.File]::ReadAllText((Join-Path $root 'gradlew-lock.txt')) | Should -Not -BeExactly 'none'
+        $jobLock | Should -Not -Exist
         Get-FakeInstall | Should -BeExactly @("install -r $apk")
     }
 

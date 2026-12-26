@@ -2,7 +2,7 @@
 # Android, so that the install is on the device's disk before the script ends (Install-DeviceApk in
 # scripts\lib\Kestrel.ps1).
 # It builds the repository that it belongs to, whatever the current folder is (Invoke-RepositoryGradle in
-# scripts\lib\Repository.ps1).
+# scripts\lib\Repository.ps1), as a build job under the build jobs' lock (Invoke-GradleJob in scripts\lib\Session.ps1).
 # The same Gradle call runs the privacy audit (section 13.2), so nothing is installed when the audit fails.
 # Before it installs Kestrel, it compares the database version that the APK carries with that of the Kestrel on the
 # device, and refuses an older one, which could not open the device's database (Install-KestrelApk in
@@ -65,16 +65,16 @@ if (-not $handover) { Assert-InstallOwnerFolder -Serial $Serial }
 $root = Get-RepositoryRoot
 if ($TestApp) {
     if ($null -ne $InstalledDatabaseVersion) { throw '-InstalledDatabaseVersion is for an install of Kestrel, not of the fixture app.' }
-    Invoke-RepositoryGradle @(':testapp:assembleDebug')
+    Invoke-GradleJob @(':testapp:assembleDebug')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     exit (Install-DeviceApk -Serial $Serial -Path (Join-Path $root 'testapp\build\outputs\apk\debug\testapp-debug.apk'))
 }
 if ($Release) {
-    Invoke-WithEnvironment (Get-DebugSigningEnvironment) { Invoke-RepositoryGradle @(':app:assembleRelease', 'kestrelAudit') }
+    Invoke-WithEnvironment (Get-DebugSigningEnvironment) { Invoke-GradleJob @(':app:assembleRelease', 'kestrelAudit') }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $apk = Join-Path $root 'app\build\outputs\apk\release\app-release.apk'
 } else {
-    Invoke-RepositoryGradle @(':app:assembleDebug', 'kestrelAudit')
+    Invoke-GradleJob @(':app:assembleDebug', 'kestrelAudit')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
 }

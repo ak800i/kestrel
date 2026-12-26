@@ -218,6 +218,25 @@ function Invoke-JobLock([string]$Name, [scriptblock]$Run, [string]$Job = $env:KE
     }
 }
 
+# Runs Gradle with $Arguments (Invoke-RepositoryGradle in scripts\lib\Repository.ps1) as one of the build jobs: a call that
+# names a task, and a --stop, hold the build jobs' lock (gradle.lock) for the whole run, so that no job's --stop ends
+# another job's build, and a call without either, such as --status, runs at once. Its output is Gradle's, and
+# $LASTEXITCODE is Gradle's exit code. scripts\gradle.ps1 and the Gradle runs of connected-test.ps1
+# (Invoke-ConnectedTestGradle in scripts\lib\DeviceGuard.ps1) run Gradle through it: on 24 and 25 December 2026, the
+# release's :app runs, which took no lock, ended twice when another job stopped Gradle.
+function Invoke-GradleJob([string[]]$Arguments) {
+    $result = @{ Code = 1 }
+    $run = {
+        Invoke-RepositoryGradle $Arguments
+        $result.Code = $LASTEXITCODE
+    }
+    if ((Test-GradleArgumentsNameTask -Arguments $Arguments) -or $Arguments -ccontains '--stop') {
+        Invoke-JobLock gradle $run
+    } else { & $run }
+    # The lock's release runs git (Get-LockFolder), which sets $LASTEXITCODE again.
+    $global:LASTEXITCODE = $result.Code
+}
+
 # The names of the lock files of the test AVD $AvdName, for a message, as '.superpowers\sdd\emulator-kestrel-api37.lock or
 # .superpowers\sdd\emulator.lock'.
 function Format-AvdLockNames([string]$AvdName) {

@@ -46,6 +46,7 @@ class PhoneAlarmRunTest {
             return if (complete) cards.toList() else null
         }
         override fun shown(): List<PhoneAlarm>? = if (complete) cards.toList() else null
+        override fun find(alarm: PhoneAlarm): List<PhoneAlarm>? = if (complete) cards.toList() else null
         override fun inFront() = front
         override fun create(alarm: PhoneAlarm, skipUi: Boolean) {
             states += store.read().operations.last().state

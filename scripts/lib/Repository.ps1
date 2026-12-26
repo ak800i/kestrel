@@ -3,8 +3,10 @@
 # scripts\install.ps1 by its full path from another worktree's folder built that folder's older Kestrel and installed it
 # on kestrel-api37, whose database that build could not open. Dot-source this file; Invoke-RepositoryGradle also needs
 # scripts\lib\Kestrel.ps1 (Wait-GradleMemory, and Invoke-TimedProcess for Get-GradleDaemonStatus) and
-# scripts\lib\DeviceGuard.ps1 (Test-GradleArgumentsNameTask, Assert-NoGradleConsoleArgument).
+# scripts\lib\DeviceGuard.ps1 (Test-GradleArgumentsNameTask, Assert-NoGradleConsoleArgument). It loads
+# scripts\lib\Session.ps1 itself, for Get-KestrelJdk's build job (Invoke-GradleJob).
 . "$PSScriptRoot/Host.ps1"
+. "$PSScriptRoot/Session.ps1"
 
 # Gradle's console mode in every run of the scripts, and the only place that sets it: the plain console, which writes its
 # output line by line, as CI's logs and the scripts' output files need. Gradle refuses a second --console option, even an
@@ -72,8 +74,9 @@ function Get-OwnerConfigFile { 'corpus\owner\a71-config.json' }
 function Get-CaptureKeysFile { 'eval\local\pcapdroid-keys.json' }
 
 # Runs the repository's Gradle wrapper with $GradleConsoleArgument and the arguments, in the repository's root folder, so
-# that Gradle builds this repository's project. It is the scripts' one way to Gradle (scripts\gradle.ps1, connected-test.ps1
-# and install.ps1 run Gradle only through it), so it is also where a caller's own --console option is refused, before
+# that Gradle builds this repository's project. It is the scripts' one way to Gradle (scripts\gradle.ps1, connected-test.ps1,
+# install.ps1 and Get-KestrelJdk run Gradle only through it, as build jobs under the build jobs' lock: Invoke-GradleJob in
+# scripts\lib\Session.ps1), so it is also where a caller's own --console option is refused, before
 # anything else and whatever the caller is: it throws without waiting for the room of a run and without starting Gradle
 # (Assert-NoGradleConsoleArgument). It stands in for the wrapper itself: Gradle's output is its output, and
 # $LASTEXITCODE is Gradle's exit code. The caller's current folder is put back afterwards. A call that names a task runs,
@@ -103,11 +106,13 @@ function Invoke-RepositoryWrapper([string[]]$Arguments) {
 
 # The home folder of the JDK that Gradle runs the build on: the build's one JDK, which gradle\gradle-daemon-jvm.properties
 # defines and Gradle provisions in every environment (docs\building.md, "The JDK"). Gradle's task jdkHome writes it into
-# build\jdk-home.txt; the run uses no daemon, so that none stays behind, holding memory, beside a device run. Throws when
-# Gradle fails or names a folder without java. The answer is kept in this process's environment (KESTREL_BUILD_JDK) with
-# the SHA-256 of that definition, and is used again while the definition is unchanged and the folder still has java, so
-# that a script that calls a Java tool many times, such as a benchmark trial's scripts\eval.ps1 calls, asks Gradle once
-# and never waits again for the room of a Gradle run beside the emulators.
+# build\jdk-home.txt; the run uses no daemon, so that none stays behind, holding memory, beside a device run. It is a build
+# job like every Gradle run of the scripts (Invoke-GradleJob in scripts\lib\Session.ps1), so that another job's --stop
+# cannot end it: on 25 December 2026 one did, and eval.ps1 did not start. Throws when Gradle fails or names a folder
+# without java. The answer is kept in this process's environment (KESTREL_BUILD_JDK) with the SHA-256 of that
+# definition, and is used again while the definition is unchanged and the folder still has java, so that a script that
+# calls a Java tool many times, such as a benchmark trial's scripts\eval.ps1 calls, asks Gradle once and never waits
+# again for the room of a Gradle run beside the emulators.
 function Get-KestrelJdk {
     $java = "bin/$(Get-HostProgramName 'java')"
     $definition = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path (Get-RepositoryRoot) 'gradle/gradle-daemon-jvm.properties') -ErrorAction SilentlyContinue).Hash
@@ -115,7 +120,7 @@ function Get-KestrelJdk {
         $known, $folder = $env:KESTREL_BUILD_JDK -split '\|', 2
         if ($known -ceq $definition -and (Test-Path -LiteralPath (Join-Path $folder $java) -PathType Leaf)) { return $folder }
     }
-    Invoke-RepositoryGradle @('--quiet', '--no-daemon', 'jdkHome') | Out-Host
+    Invoke-GradleJob @('--quiet', '--no-daemon', 'jdkHome') | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Gradle's task jdkHome, which names the build's JDK, failed with exit code $LASTEXITCODE." }
     $jdk = [IO.File]::ReadAllText((Join-Path (Get-RepositoryRoot) 'build/jdk-home.txt')).Trim()
     if (-not (Test-Path -LiteralPath (Join-Path $jdk $java) -PathType Leaf)) {

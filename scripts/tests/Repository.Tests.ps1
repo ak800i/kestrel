@@ -112,6 +112,55 @@ Describe 'Get-RepositoryRoot and Invoke-RepositoryGradle' {
     }
 }
 
+# Release 1.2.3, 25 December 2026: the assist line's first run did not start, because another job's Gradle --stop ended a
+# Gradle run of eval.ps1 that held no build lock: its task jdkHome (Get-KestrelJdk), which ran Gradle beside the locked
+# path. So every Gradle run of the scripts goes through the build jobs' lock (Invoke-GradleJob in scripts\lib\Session.ps1):
+# only Invoke-GradleJob calls Invoke-RepositoryGradle, only that calls the wrapper, and nothing else names it but
+# --status, which runs no build and stops no daemon.
+Describe 'Every Gradle run of the scripts' {
+    It 'goes through the build jobs'' lock' {
+        $allowed = @{
+            'Invoke-RepositoryGradle' = @('Invoke-GradleJob')
+            'Invoke-RepositoryWrapper' = @('Invoke-RepositoryGradle')
+            'Get-RepositoryWrapper' = @('Invoke-RepositoryWrapper', 'Get-GradleDaemonStatus')
+        }
+        $scripts = Join-Path $PSScriptRoot '..'
+        $files = @(Get-ChildItem -LiteralPath $scripts -Filter '*.ps1' -File) + @(Get-ChildItem -LiteralPath (Join-Path $scripts 'lib') -Filter '*.ps1' -File)
+        $outside = foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            $tree = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            # The function around a piece of code, or the script's name for code outside every function.
+            $around = {
+                param($Ast)
+                for ($node = $Ast.Parent; $node; $node = $node.Parent) {
+                    if ($node -is [System.Management.Automation.Language.FunctionDefinitionAst]) { return $node.Name }
+                }
+                $file.Name
+            }
+            foreach ($command in $tree.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+                $name = $command.GetCommandName()
+                if ($name -and $allowed.ContainsKey($name) -and (& $around $command) -cnotin $allowed[$name]) { "$($file.Name): $(& $around $command) calls $name" }
+            }
+            # The quick gate's list of the files that change the root build names the wrapper's files as paths of a diff;
+            # it runs nothing (scripts\lib\QuickGate.ps1).
+            $pathLists = @('QuickGateRootBuild')
+            $inPathList = {
+                param($Ast)
+                for ($node = $Ast.Parent; $node; $node = $node.Parent) {
+                    if ($node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                        $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -cin $pathLists) { return $true }
+                }
+                $false
+            }
+            foreach ($text in $tree.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -match '\bgradlew\b' }, $true)) {
+                if ((& $around $text) -cne 'Get-RepositoryWrapper' -and -not (& $inPathList $text)) { "$($file.Name): $(& $around $text) names the wrapper" }
+            }
+        }
+        @($outside) | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Get-RepositoryGradleProperty' {
     It 'reads a property of the repository''s gradle.properties as Gradle does, and nothing for one that it lacks' {
         $path = Join-Path $root 'gradle.properties'

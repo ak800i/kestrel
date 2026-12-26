@@ -105,6 +105,24 @@ class SamsungPhoneClockTest {
         assertEquals(emptyList<String>(), taps())
     }
 
+    // Release 1.2.3: a set alarm is confirmed in the window of the list that shows it, which the clock finds by scrolling
+    // from where the list stands, without a read of the whole list.
+    @Test
+    fun aSetAlarmIsFoundInTheWindowThatShowsItAndNowhereElse() {
+        fun scrolling(xml: String) = xml.replace(Regex("""(id/alarm_list" [^>]*)scrollable="false""""), "$1scrollable=\"true\"")
+        val first = scrolling(SamsungListXml.screen("Tomorrow", marker, "08:00"))
+        val second = scrolling(SamsungListXml.screen("Tomorrow", marker, "09:00"))
+        val set = checkNotNull(dev.kestrel.eval.task.PhoneAlarmPage.read(UiDump.parse(second), today)).cards.single()
+        screens += listOf(first, second)
+
+        assertEquals(listOf(set), clock.find(set))
+        assertEquals(1, fixture.adb.commands.count { it.startsWith("input swipe ") })
+
+        screens.clear()
+        screens += first
+        assertEquals(null, clock.find(set))
+    }
+
     private companion object {
         const val RUN = "unit-editor"
     }

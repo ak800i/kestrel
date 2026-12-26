@@ -22,7 +22,7 @@ Each line is a hard limit or a pointer to the one place that holds its details.
 
 ## Worktrees
 
-- Work only in the worktree that your task names, with absolute paths in every file call. Your shell starts in `H:\Code\kestrel`, so every shell command begins with `Set-Location -LiteralPath <your worktree>`; a relative path then never lands in the main worktree. Before you finish, `git -C H:\Code\kestrel status --short` is empty; the controller checks it with `scripts\after-agent-check.ps1` after every agent and restores a change there first. Device steps need a worktree of their own ([checks for agents](docs/testing.md#checks-for-agents)).
+- Work only in the worktree that your task names, with absolute paths in every file call. Your shell starts in `H:\Code\kestrel`, so every shell command begins with `Set-Location -LiteralPath <your worktree>`, and every .NET file call (`[IO.File]`, `[IO.Directory]`) takes an absolute path, because .NET resolves a relative path against the process folder, not against `Set-Location`. Before you finish, `git -C H:\Code\kestrel status --short` is empty; the controller checks it with `scripts\after-agent-check.ps1` after every agent and restores a change there first. Device steps need a worktree of their own ([checks for agents](docs/testing.md#checks-for-agents)).
 
 ## Tools
 

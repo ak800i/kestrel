@@ -16,7 +16,8 @@ class OwnActionsRulesTest {
     }
 
     // A touch of the owner's finger on the touchscreen, or an echo of Kestrel's click, which looks the same on Android 17.
-    private fun touch(own: OwnActions, flags: Int = 0) = own.classify(deviceId = 0, inputSource = 4098, toolType = 1, flags = flags, gestureRunning = false)
+    private fun touch(own: OwnActions, flags: Int = 0, at: Long = now) =
+        own.classify(deviceId = 0, inputSource = 4098, toolType = 1, flags = flags, gestureRunning = false, eventTime = at)
 
     @Test
     fun theDefaultRuleIsNoneOnAndroid13AndCreditsAboveIt() {
@@ -29,9 +30,9 @@ class OwnActionsRulesTest {
     fun theVirtualDevicesTouchDuringKestrelsGestureIsKestrelsByEveryRule() {
         for (rule in TouchRule.entries) {
             val own = own(rule = rule)
-            assertFalse(rule.name, own.classify(KeyCharacterMap.VIRTUAL_KEYBOARD, 4098, 1, 0, gestureRunning = true).owner)
-            assertTrue(rule.name, own.classify(KeyCharacterMap.VIRTUAL_KEYBOARD, 4098, 1, 0, gestureRunning = false).owner)
-            assertTrue(rule.name, own.classify(0, 4098, 1, 0, gestureRunning = true).owner)
+            assertFalse(rule.name, own.classify(KeyCharacterMap.VIRTUAL_KEYBOARD, 4098, 1, 0, gestureRunning = true, eventTime = now).owner)
+            assertTrue(rule.name, own.classify(KeyCharacterMap.VIRTUAL_KEYBOARD, 4098, 1, 0, gestureRunning = false, eventTime = now).owner)
+            assertTrue(rule.name, own.classify(0, 4098, 1, 0, gestureRunning = true, eventTime = now).owner)
         }
     }
 
@@ -72,6 +73,48 @@ class OwnActionsRulesTest {
         val late = touch(own)
         assertTrue(late.owner)
         assertEquals(OwnActions.CREDIT_MILLIS + 1, late.sinceNodeActionMillis)
+    }
+
+    // Release 1.2.3, 25 December 2026: twice under the PC's load a task ended by one "owner's touch" right after Kestrel's
+    // own tap. A click's action lasts until its settle wait has ended, so its echo is Kestrel's until then, however long
+    // the app takes; only after the whole action and the credit's time is a touch the owner's.
+    @Test
+    fun anEchoDuringTheClicksSettleWaitUsesItsCreditHoweverLongTheWaitLasts() {
+        val own = own()
+        own.node(OwnActions.Kind.CLICK) { true }
+        own.begin()
+        now += OwnActions.CREDIT_MILLIS * 4
+
+        val echo = touch(own)
+        assertFalse(echo.owner)
+        assertTrue(echo.credited)
+        assertEquals(OwnActions.CREDIT_MILLIS * 4, echo.afterReturnMillis)
+        own.end()
+        assertTrue("one credit per click", touch(own).owner)
+
+        own.node(OwnActions.Kind.CLICK) { true }
+        own.begin()
+        now += 1_000
+        own.end()
+        now += OwnActions.CREDIT_MILLIS + 1
+        assertTrue("after the action and the credit's time, a touch is the owner's", touch(own).owner)
+    }
+
+    @Test
+    fun aTouchIsJudgedByWhenItStartedNotByWhenTheWatcherGotIt() {
+        val own = own()
+        val beforeTheClick = now
+        now += 10
+        own.node(OwnActions.Kind.CLICK) { true }
+        now += 100
+        val echoed = now
+        now += 2_000
+
+        assertTrue("a touch that started before Kestrel's click is the owner's", touch(own, at = beforeTheClick).owner)
+        val echo = touch(own, at = echoed)
+        assertFalse("an echo that reached the watcher late is still Kestrel's", echo.owner)
+        assertEquals(2_000L, echo.lagMillis)
+        assertTrue(touch(own, at = echoed + 1).owner)
     }
 
     @Test

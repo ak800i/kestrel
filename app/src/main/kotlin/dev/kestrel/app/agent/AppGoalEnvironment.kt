@@ -164,7 +164,7 @@ internal class AppGoalEnvironment(
         if (!startWatcherOrStop(screen::startTouchWatcher, screen::stopTouchWatcher)) {
             return RoundCustomizations.Preparation.Refused(RoundSetup.Refused(AgentTexts.NO_WATCHER, EndReason.NO_SCREEN))
         }
-        val touches = screen.touches.filter { it.owner }
+        val touches = screen.touches.onEach { round?.classified(it) }.filter { it.owner }
             .onEach { touch ->
                 round?.touched(signal = touch.deviceId == OwnActions.SIGNAL_DEVICE)
                 touch.sinceNodeActionMillis?.takeIf { it <= OwnActions.LATE_ECHO_MILLIS }?.let {

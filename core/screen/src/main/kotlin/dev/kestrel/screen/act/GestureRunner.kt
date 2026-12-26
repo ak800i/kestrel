@@ -25,11 +25,10 @@ enum class GestureOutcome { COMPLETED, CANCELLED, REJECTED, TIMED_OUT }
 class GestureRunner(private val service: AccessibilityService) {
     private val mutex = Mutex()
 
-    @Volatile
-    private var busyUntil = 0L
+    private val times = GestureTimes(SystemClock::uptimeMillis)
 
-    /** Whether one of Kestrel's gestures is running, or ended less than [SETTLE_MILLIS] ago. */
-    fun isRunning(): Boolean = SystemClock.uptimeMillis() < busyUntil
+    /** Whether one of Kestrel's gestures ran at [time] ([SystemClock.uptimeMillis]), or had ended less than [SETTLE_MILLIS] before. */
+    fun ranAt(time: Long): Boolean = times.ranAt(time)
 
     /**
      * Runs the [parts] of one gesture in order, such as the hold and the move of a drag, and stops at a failed part.
@@ -43,14 +42,14 @@ class GestureRunner(private val service: AccessibilityService) {
      */
     suspend fun perform(vararg parts: GestureDescription, press: PressDispatch? = null): GestureOutcome = mutex.withLock {
         require(parts.isNotEmpty()) { "A gesture needs at least one part" }
-        busyUntil = Long.MAX_VALUE
+        times.started()
         var plannedEnd = 0L
         try {
             inOrder(parts.asList(), started = { plannedEnd = SystemClock.uptimeMillis() + it.durationMillis() }) { part ->
                 dispatch(part, press.takeIf { part === parts.first() })
             }
         } finally {
-            busyUntil = maxOf(SystemClock.uptimeMillis(), plannedEnd) + SETTLE_MILLIS
+            times.ended(plannedEnd)
         }
     }
 

@@ -265,7 +265,11 @@
 #                                           holds 2025550143, but "58 percent, about 7 hours" does not hold 587;
 #                                           ownerTouches= and signals= count the owner's touches that the touch watcher
 #                                           reported during the task and the signals among them without a finger (branch
-#                                           B's, a cancelled gesture). The marker and the digits count in the spoken
+#                                           B's, a cancelled gesture), then touchTimes= each touch that the watcher
+#                                           classified during the task, its decision (o owner, c credit, k Kestrel's, s
+#                                           signal) and times in ms: since Kestrel's last node action returned / from
+#                                           the touch's event to the watcher [@ from its click's return]. The marker
+#                                           and the digits count in the spoken
 #                                           reply and in what the task said with say; with -Marker also markerSaid=1
 #                                           when a say text held it, and markerInData=1 when a data tool's result held
 #                                           the marker that voice -Marker gave the task (none when it gave none); then

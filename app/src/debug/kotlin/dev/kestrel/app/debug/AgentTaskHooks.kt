@@ -63,7 +63,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         if (answering) benchmarkCommand(extras.getString(EXTRA_SESSION), tag)
         val outcome = graph.conversations.outcome(number) ?: return "state=running"
         val round = graph.goalEnvironment.evidences?.of(number) ?: RoundEvidences.Evidence()
-        val ended = AgentHookAnswers.Ended(outcome.report, outcome.answer, round.touches, round.signals, round.witness)
+        val ended = AgentHookAnswers.Ended(outcome.report, outcome.answer, round.touches, round.signals, round.witness, round.touchTimes)
         val line = AgentHookAnswers.result(ended, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_RECIPIENT), extras.getString(EXTRA_DIGITS), extras.getString("alarmTimes"))
         return if (answering) "$line ${BenchmarkAnswer.line(BenchmarkAnswer.of(outcome.report.said, outcome.report.summary))}" else line
     }
