@@ -6,10 +6,12 @@ import dev.kestrel.app.providers.CheckResult
 import dev.kestrel.app.providers.ProviderGraph
 import dev.kestrel.app.providers.SignInState
 import dev.kestrel.providers.catalog.Catalog
-import dev.kestrel.providers.catalog.ModelEntry
 import dev.kestrel.providers.client.LocalNetwork
+import dev.kestrel.providers.client.ModelOffer
+import dev.kestrel.providers.client.ModelRefresh
 import dev.kestrel.providers.client.OfferedModels
 import dev.kestrel.providers.copilot.CopilotQuota
+import dev.kestrel.providers.cost.PriceChoice
 import dev.kestrel.providers.cost.PriceTable
 import dev.kestrel.providers.cost.Spending
 import dev.kestrel.providers.credentials.Credential
@@ -102,15 +104,16 @@ interface ProviderData {
     /** An API key's last four characters ("…a1b2"), or null for another credential. */
     suspend fun maskedKey(profileId: String): String?
 
-    /** The rows that the profile offers, from its stored list and the catalog. */
-    suspend fun models(profileId: String): List<ModelEntry>
+    /** The rows that the profile offers, from its stored list and the catalog, and when the list was read. */
+    suspend fun models(profileId: String): ModelOffer
 
-    suspend fun refreshModels(profileId: String): List<ModelEntry>
+    /** "Refresh models": the provider's list read again, and what it changed (spec 10.6). A failure keeps the stored list. */
+    suspend fun refreshModels(profileId: String): ModelRefresh
 
     suspend fun allowance(profileId: String): List<CopilotQuota>
 
-    /** Whether Kestrel knows the price of [modelId] on [profile] today (design D14). */
-    fun priceKnown(profile: Profile, modelId: String): Boolean
+    /** The price that Kestrel counts for [modelId] on [profile] today, and whether it knows it (design D14). */
+    fun price(profile: Profile, modelId: String): PriceChoice
 }
 
 /**
@@ -179,17 +182,18 @@ internal class StoredProviderData(private val graph: ProviderGraph, private val 
         (profile.credentialId?.let { graph.credentials.read(it) } as? Credential.ApiKey)?.let { Entries.masked(it.key) }
     }
 
-    override suspend fun models(profileId: String): List<ModelEntry> = withContext(io) {
-        val profile = graph.stored.value?.profiles?.firstOrNull { it.id == profileId } ?: return@withContext emptyList()
-        OfferedModels.rows(graph.catalog, profile.providerId, profile.choiceId, graph.models(profileId).models)
+    override suspend fun models(profileId: String): ModelOffer = withContext(io) {
+        val profile = graph.stored.value?.profiles?.firstOrNull { it.id == profileId } ?: return@withContext ModelOffer(emptyList(), null)
+        val list = graph.models(profileId)
+        ModelOffer(OfferedModels.rows(graph.catalog, profile.providerId, profile.choiceId, list.models), list.refreshedAt)
     }
 
-    override suspend fun refreshModels(profileId: String): List<ModelEntry> = withContext(io) { graph.refreshModels(profileId) }
+    override suspend fun refreshModels(profileId: String): ModelRefresh = withContext(io) { graph.refreshModels(profileId) }
 
     override suspend fun allowance(profileId: String): List<CopilotQuota> = withContext(io) { graph.allowance(profileId) }
 
-    override fun priceKnown(profile: Profile, modelId: String): Boolean {
+    override fun price(profile: Profile, modelId: String): PriceChoice {
         val name = graph.catalog.provider(profile.providerId)?.models?.firstOrNull { it.id == modelId }?.name
-        return prices.priceFor(profile, modelId, name, LocalDate.now(ZoneOffset.UTC)).known
+        return prices.priceFor(profile, modelId, name, LocalDate.now(ZoneOffset.UTC))
     }
 }

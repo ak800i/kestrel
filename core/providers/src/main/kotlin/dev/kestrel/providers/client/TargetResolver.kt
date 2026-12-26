@@ -220,11 +220,12 @@ object OfferedModels {
      * The rows that a profile of [providerId] with [choiceId] offers: for the sign-ins whose list is the account's own
      * (Copilot, the ChatGPT plan and xAI's sign-in) only the listed rows, each with the catalog's price, capabilities and
      * compat where the catalog has it; for every other choice the catalog's rows (with those that `overrides.json` adds,
-     * such as Mantle's Claude rows) beside the listed ones. A row without tool support carries JSON actions.
+     * such as Mantle's Claude rows) beside the listed ones. A row without tool support carries JSON actions. A model that
+     * the list names twice is offered once, by its first row.
      */
     fun rows(catalog: Catalog, providerId: String, choiceId: String, discovered: List<DiscoveredModel>): List<ModelEntry> {
         val provider = catalog.provider(providerId)
-        val listed = discovered.map { ModelEntries.entryFor(provider, it.id, discovered) }
+        val listed = discovered.distinctBy { it.id }.map { ModelEntries.entryFor(provider, it.id, discovered) }
         if (SignInRegistry.kind(providerId, choiceId) in LISTED_ONLY) return listed
         return provider?.models.orEmpty().filter { row -> listed.none { it.id == row.id } } + listed
     }

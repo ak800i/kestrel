@@ -106,4 +106,19 @@ class ModelListsTest {
         assertEquals(fresh, lists.current(copilot).models)
         assertEquals(listOf(copilot.id, copilot.id), fetched)
     }
+
+    // "Refresh models" on the profile page (plan 2026-12-26): a failure, such as no network, keeps the list that Kestrel
+    // uses and reaches the page as the provider's error.
+    @Test
+    fun aRefreshThatFailsKeepsTheStoredListAndReportsTheError() = runTest {
+        val stored = ModelList(fresh, 1L)
+        settings.set(SettingKeys.providerModels(copilot.id), stored)
+        answer = { throw ProviderException(ProviderError.Unreachable) }
+
+        val error = runCatching { lists.refresh(copilot) }.exceptionOrNull()
+
+        assertEquals(ProviderError.Unreachable, (error as? ProviderException)?.error)
+        assertEquals(stored, settings.get(SettingKeys.providerModels(copilot.id)))
+        assertEquals(stored, lists.current(copilot))
+    }
 }

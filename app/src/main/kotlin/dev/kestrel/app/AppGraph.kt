@@ -122,6 +122,7 @@ import dev.kestrel.app.orchestrator.Mode
 import dev.kestrel.app.orchestrator.forVoice
 import dev.kestrel.app.phone.AndroidScreenSource
 import dev.kestrel.app.phone.PhoneSignals
+import dev.kestrel.app.providers.BundledCatalog
 import dev.kestrel.app.providers.ProviderAllowlist
 import dev.kestrel.app.providers.StoredCredentials
 import dev.kestrel.app.settings.AdvancedSettings
@@ -165,7 +166,6 @@ import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.privacy.network.TaskTag
 import dev.kestrel.privacy.settings.SettingKey
 import dev.kestrel.providers.catalog.Catalog
-import dev.kestrel.providers.catalog.CatalogLoader
 import dev.kestrel.providers.chat.CacheFields
 import dev.kestrel.providers.cost.Spending
 import dev.kestrel.providers.credentials.CredentialVault
@@ -398,10 +398,7 @@ class AppGraph(context: Context) {
     }
 
     /** The provider catalog that the app bundles (design spec, section 10.2), read from the assets on first use. */
-    val catalog: Catalog by lazy {
-        fun asset(name: String) = appContext.assets.open("catalog/$name").use { it.readBytes().decodeToString() }
-        CatalogLoader.load(asset("providers.json"), asset("overrides.json"))
-    }
+    val catalog: Catalog by lazy { BundledCatalog.read(appContext) }
 
     /** The providers' credentials, encrypted under their own key (design spec, section 10.7). */
     val credentialVault: CredentialVault by lazy { StoredCredentials(store.credentials) }
