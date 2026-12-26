@@ -21,10 +21,17 @@ android {
     buildFeatures {
         compose = true
     }
+    // Robolectric's Compose tests read the app's strings and the debug manifest's test activity.
+    testOptions.unitTests.isIncludeAndroidResources = true
     sourceSets {
         getByName("androidTest") {
             // Room's MigrationTestHelper reads each version's schema from the test APK's own assets (plan 8E).
             assets.directories.add(project(":core:privacy").layout.projectDirectory.dir("schemas").asFile.path)
+            kotlin.directories.add("src/sharedTest/kotlin")
+        }
+        // The Compose tests that run on a device and on Robolectric alike, with their fakes (plan 2026-12-26).
+        getByName("test") {
+            kotlin.directories.add("src/sharedTest/kotlin")
         }
     }
 }
@@ -78,6 +85,13 @@ dependencies {
     implementation(libs.jetbrains.markdown)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // The settings' Compose tests that need no device, such as the model picker's, run on Robolectric (plan 2026-12-26).
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.ext.junit)
+    // As for the device tests below: the Espresso that Compose's test library brings fails on Android 17.
+    testImplementation(libs.androidx.test.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     // Compose's test library brings Espresso 3.5, which fails on Android 17: it looks for InputManager.getInstance().
