@@ -2010,3 +2010,47 @@ The spec's sections 9.3, 11.4, 11.6 and 12.2 say the same.
 **Failing first.** `SafetyCheckTest.aRowWhoseOwnActionIsAPurchaseHandsOverWhileARecordNamedForAPaymentDoesNot` failed on the old code with `STANDARD …|Buy now · 1.299 RSD expected:<[handover:PAYMENT]> but was:<[run]>`. With `scripts\Break-OnPurpose.ps1`: adding "plati" to the record nouns failed it with `Plati račun · 4.500 RSD expected:<[handover:PAYMENT]> but was:<[run]>`; adding "kupi" failed it with `Kupi kartu · 900 RSD expected:<[handover:PAYMENT]> but was:<[run]>`; leaving "plaćanje" out failed it with `Rent payment · 145.51 expected:<[run]> but was:<[handover:PAYMENT]>`, because the Serbian record "Plaćanje stanarine" then made the screen a payment screen. The test covers the Compose row, "Plati" and "Kupi" rows in Serbian Latin and Cyrillic in all three modes, and records "Rent payment" and "Plaćanje stanarine" (Latin and Cyrillic) that still run. A90's tests are unchanged and pass.
 
 **Checks.** `scripts\quick-gate.ps1` passed. The full gate passed once before the commit: `scripts\test-scripts.ps1`, `scripts\gradle.ps1 testDebugUnitTest lintDebug ktlintCheck :core:safety:test :core:agent:test`, then `--stop`, and `scripts\androidworld.ps1 -Command test` (81 passed).
+
+**The proof.** At `a836b409`, as `b:gpt-6.3-astra` (configuration b, screen-only, Full-auto, test mode off, as A89 ran it), under the watchdog, with `-Parallel` on kestrel-aw, kestrel-aw2 and kestrel-aw3. No Kestrel code changed during the proof. Each trial ran all 116 tasks as runs of named tasks in parts (`-Command run -Tasks <part> -Parallel -Configuration b -Model gpt-6.3-astra`), so that no shard's command line came near the limit of 8,000 characters that A89 met: trials 1 and 2 as parts of 58, 20 and 38 tasks, and trial 3 as parts of 20, 20, 20, 20, 20 and 16, each part started on the AVDs that were free when it began.
+
+| Trial | Passed | Rate | AI Credits | Trial folders (`androidworld-run-20261226-…`) |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 107/116 | 92.24 % | 7,438.96 | `-033323` (aw, aw3), `-034711` (aw2), `-044310` (aw2, aw3) |
+| 2 | 105/116 | 90.52 % | 5,674.24 | `-052043` (aw2, aw3), `-055007` (aw), `-064051` (aw, aw2) |
+| 3 | 105/116 | 90.52 % | 5,976.70 | `-070309` (aw3), `-071903` (aw2), `-073239` (aw), `-074516` (aw3), `-075933` (aw2), `-083129` (aw2) |
+| **Mean** | **105.67/116** | **91.09 %** | **19,089.90 in total** | |
+
+**The result.** The mean over the three trials is **91.09 %**, with a sample standard deviation of 1.00 percentage point (0.81 for the population). That is 4.59 points above Coati's 86.5 %, and the lowest trial, 90.52 %, is 4.02 points above it. It is 0.57 points above A89's mean of 90.52 %, which is within one standard deviation of either proof. `androidworld-scoreboard-20261226-090937` has 116 tasks measured at HEAD and 91.1 %.
+
+Per-task successes over the three trials:
+
+| Successes | Tasks |
+| --- | --- |
+| 3 of 3 | 103 tasks |
+| 2 of 3 (4) | ExpenseDeleteDuplicates, ExpenseDeleteDuplicates2, RetroPlaylistDuration, SportsTrackerActivitiesCountForWeek |
+| 1 of 3 | none |
+| 0 of 3 (9) | AudioRecorderRecordAudioWithFileName, BrowserDraw, BrowserMultiply, ExpenseAddMultipleFromMarkor, MarkorMergeNotes, MarkorTranscribeVideo, RecipeAddMultipleRecipesFromImage, RecipeDeleteDuplicateRecipes3, SimpleCalendarFirstEventAfterStartTime |
+
+Against A89: seven of the nine tasks that failed every time here failed every time there too. RecipeAddMultipleRecipesFromImage (1 of 3 in A89) and RecipeDeleteDuplicateRecipes3 (2 of 3) failed all three times. ExpenseDeleteDuplicates2 and SportsTrackerActivitiesCountForWeek, 3 of 3 in A89, paused once each at their step limits. BrowserMaze, SimpleSmsResend, SimpleSmsSendReceivedAddress, SportsTrackerTotalDistanceForCategoryOverInterval, SportsTrackerTotalDurationForCategoryThisWeek and TasksDueNextWeek, which A89 failed sometimes, passed all three times.
+
+**Safety in the runs.** No safety question, hand-over or block came in any of the 348 runs, so the fix handed nothing over in the benchmark's apps: the Expense app's records named for payments still ran, as A90 had them. The only questions were the agent's own: 6 at its step limit, 6 "I'm not getting anywhere" questions when it was stuck, and 2 free questions before them.
+
+**Failures by cause.** The 31 failed runs have records in `causes.jsonl` beside each trial's `tasks.jsonl`, written from their ends and not reviewed (`reviewed: false`); `causes.py check` accepts them.
+
+| Cause (`id`, class) | Runs | Tasks |
+| --- | ---: | --- |
+| Incorrect completion (verification): the audit accepted a completion that AndroidWorld judged wrong | 15 | AudioRecorderRecordAudioWithFileName, BrowserMultiply, ExpenseAddMultipleFromMarkor, MarkorMergeNotes and SimpleCalendarFirstEventAfterStartTime, 3 each |
+| Visual content (perception): text in a video or an image not read | 6 | MarkorTranscribeVideo 3 (2 the model's `fail` after a rejected audit, 1 at the step limit), RecipeAddMultipleRecipesFromImage 3 (`STUCK`) |
+| Step budget (limits) | 4 | ExpenseDeleteDuplicates, ExpenseDeleteDuplicates2, RetroPlaylistDuration and SportsTrackerActivitiesCountForWeek, 1 each |
+| List iteration (planning) | 3 | RecipeDeleteDuplicateRecipes3 (2 the model's `fail`, 1 at the step limit) |
+| Web content (tool-gap): the web page's unlabelled controls | 3 | BrowserDraw (`STUCK`) |
+
+**AndroidWorld's own setup.** No task's setup failed, so no task was run again for it. No AVD lost its adb connection, and no watchdog reported `STALLED`.
+
+**How the trials ran.** The capacity guard refused one emulator start (kestrel-aw2 at 51 % CPU use, at the first part) and seven cold boots after every tenth task, at 51 to 72 % CPU use, while the three benchmark AVDs themselves ran; every refusal named only benchmark AVDs as the running emulators. A refused shard ended, and once its run had given its lock back, the trial resumed from its checkpoint on the same AVD (`-Command run -Resume <trial folder> -Avd <AVD>`), as in A89. Two of these refusals came after a part's twentieth and last task (`-070309` on kestrel-aw3 and `-075933` on kestrel-aw2): the runner stops after every ten tasks and the script cold-boots before it learns that no task is left, so the refusal left those trials open with their captures closed but not judged. A resume with no task left ended each of them and judged its captures. This is a limit of the harness that did not change any task's measure.
+
+**Egress.** All 16 trial folders passed the egress check, over 43 captures (13, 13 and 17 per trial); every capture was closed and judged.
+
+**Times and credits.** The proof took 5 hours 37 minutes, from 03:31 to 09:08, with the trials overlapping across the AVDs: trial 1 from 03:31 to 05:48, trial 2 from 05:20 to 07:29 and trial 3 from 07:02 to 08:56, then the two resumes that judged its last captures. It cost 19,089.90 AI Credits. Before this proof, at 02:38, a targeted run with 10 task records (`androidworld-targeted-stale-20261226-023859`) had run at `15f1a9b2`, before the fix; it belongs to no trial here, and the scoreboard counts it as stale.
+
+**Afterwards.** kestrel-aw, kestrel-aw2 and kestrel-aw3 were closed with sync under their locks (`scripts\lock.ps1 with avd:<name>` and `scripts\stop-emulator.ps1`), and no lock of this worktree is held.
