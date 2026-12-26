@@ -353,7 +353,7 @@ function New-BenchmarkTrialFolder([string]$Root, [string]$Name, [string]$Kind, [
 # The Kestrel part of a manifest in $Folder: this worktree's commit and its built debug APK's SHA-256, the configuration
 # with its overrides (decisions 2, 6 and 20), the model and the limits of decision 23.
 function Write-BenchmarkManifest([string]$Root, [string]$Folder, [string]$Kind, [string]$Configuration, [string]$Model) {
-    $apk = Join-Path $Root 'app\build\outputs\apk\debug\app-debug.apk'
+    $apk = Get-KestrelApk -BuildType debug -Root $Root
     if (-not (Test-Path -LiteralPath $apk)) { throw "$apk does not exist; install this worktree's build with scripts\install.ps1 -Serial $(Get-BenchmarkSerial) first." }
     $commit = (& git -C $Root rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw "git rev-parse HEAD failed in $Root." }

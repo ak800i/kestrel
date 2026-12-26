@@ -33,8 +33,8 @@ function Get-RepositoryRoot {
 # The app's universal APK of a build type, which the scripts install and the emulator and the device tests run. Gradle
 # names it (applyKestrelApks in build-logic\convention\src\main\kotlin\dev\kestrel\build\KestrelApks.kt); a release also
 # has an APK of each ABI of KestrelAbis.RELEASE_SPLITS, which no script installs.
-function Get-KestrelApk([Parameter(Mandatory = $true)][ValidateSet('debug', 'release')][string]$BuildType) {
-    Join-Path (Get-RepositoryRoot) "app/build/outputs/apk/$BuildType/app-universal-$BuildType.apk"
+function Get-KestrelApk([Parameter(Mandatory = $true)][ValidateSet('debug', 'release')][string]$BuildType, [string]$Root = (Get-RepositoryRoot)) {
+    Join-Path $Root "app/build/outputs/apk/$BuildType/app-universal-$BuildType.apk"
 }
 
 # The folder of the controller's locks (process rule 9): .superpowers\sdd of the repository's main worktree, which every
