@@ -283,8 +283,9 @@ object SafetyCheck {
 
     /**
      * The categories that the words of element [index]'s name suggest where it stands (spec 12.2; the owner's decision of
-     * 17 December 2026): a call word on a record, such as an event's or a task's text, places no call, and a payment word
-     * on a record of a list, such as an expense "Rent payment", pays nothing; "Discard" in a dialog that only dismisses
+     * 17 December 2026): a call word on a record, such as an event's or a task's text, places no call, and a payment noun
+     * on a record of a list, such as an expense "Rent payment", pays nothing, while a payment verb ("Buy now") pays there
+     * too; "Discard" in a dialog that only dismisses
      * unsaved changes deletes nothing; a search field's own "Submit query" sends nothing; and a control that only affirms
      * ("Confirm") also does what its window names, such as the delete that its dialog asks about, which then replaces its
      * send when it is above sending. [LabelWords] itself reads an "order" of sorting as no payment.
@@ -294,7 +295,7 @@ object SafetyCheck {
         val name = ScreenTree.name(element)
         var found = LabelWords.categoriesOf(name)
         if (Category.CALLS in found && ContextRules.isRecord(screen, index)) found = found - Category.CALLS
-        if (Category.PAYMENTS in found && ContextRules.isDataRow(screen, index)) found = found - Category.PAYMENTS
+        if (Category.PAYMENTS in found && ContextRules.namesPaymentRecord(screen, index)) found = found - Category.PAYMENTS
         if (Category.DELETING in found && ContextRules.dismissesEdits(screen, index)) found = found - Category.DELETING
         if (Category.SENDING in found && ContextRules.submitsSearch(screen, index)) return found - Category.SENDING
         if (LabelWords.onlyThese(name, Category.SENDING, LabelWords.AFFIRMING)) {

@@ -38,6 +38,13 @@ object LabelWords {
      */
     val AFFIRMING: Set<String> = setOf("confirm", "submit", "potvrdi", "potvrdite")
 
+    /**
+     * The payment words that are nouns, which can name a record of a list, such as an expense "Rent payment" (plan 9B,
+     * A91). Every other payment word is a verb or a call to action ("Pay", "Buy now", "Kupi", "Place order") and pays
+     * wherever it stands.
+     */
+    val PAYMENT_RECORDS: Set<String> = setOf("payment", "placanje")
+
     /** The word of deleting that throws away unsaved changes when its window speaks of them ("Discard your changes?"). */
     const val DISCARD: String = "discard"
 

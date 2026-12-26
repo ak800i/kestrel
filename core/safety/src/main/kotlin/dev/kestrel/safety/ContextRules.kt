@@ -222,13 +222,23 @@ internal object ContextRules {
      * and in both cases no button. A form that scrolls holds its controls in a vertical container too, so a button there,
      * or a button inside a row, such as "Make payment" or a row's "Pay", is a control and no record.
      */
-    fun isDataRow(snapshot: ScreenSnapshot, index: Int): Boolean {
+    private fun isDataRow(snapshot: ScreenSnapshot, index: Int): Boolean {
         val element = snapshot.elements[index]
         if (element.className.orEmpty().endsWith("Button")) return false
         val row = row(snapshot, index) ?: return false
         if (inMenu(snapshot, row)) return false
         return index == row || !element.clickable
     }
+
+    /**
+     * Whether the payment words of element [index] only name a record that a list shows, such as an expense "Rent payment"
+     * (spec 12.2): the element is a record ([isDataRow]) and its only payment words are nouns that name a record
+     * ([LabelWords.PAYMENT_RECORDS]). A verb or a call to action ("Pay", "Buy now", "Kupi", "Plati", "Place order",
+     * "Checkout") pays wherever it stands, also on a row of a list, as a clickable Compose row "Buy now · 1.299 RSD" does
+     * (plan 9B, A91).
+     */
+    fun namesPaymentRecord(snapshot: ScreenSnapshot, index: Int): Boolean =
+        isDataRow(snapshot, index) && LabelWords.onlyThese(ScreenTree.name(snapshot.elements[index]), Category.PAYMENTS, LabelWords.PAYMENT_RECORDS)
 
     // Whether the list that holds [row] is a menu: a list of a popup, a drop-down or a menu, or a window smaller than the screen.
     private fun inMenu(snapshot: ScreenSnapshot, row: Int): Boolean {
@@ -372,14 +382,14 @@ internal object ContextRules {
 
     /**
      * Whether [window] is a checkout or payment screen: its heading or one of its controls holds a payment word. A record
-     * of a list ([isDataRow]) is data, such as an expense named "Rent payment", and no control; a button in a form that
-     * scrolls, or in a row, is one.
+     * of a list named for a payment ([namesPaymentRecord]) is data, such as an expense named "Rent payment", and no
+     * control; a button in a form that scrolls, or in a row, is one, and so is a row named "Checkout".
      */
     fun isPayment(snapshot: ScreenSnapshot, window: WindowSummary): Boolean =
         LabelWords.holdsWord(heading(snapshot, window), PAYMENT_WORDS) ||
             snapshot.elements.indices.any { index ->
                 val element = snapshot.elements[index]
-                element.windowId == window.id && element.clickable && !isDataRow(snapshot, index) && LabelWords.holdsWord(ScreenTree.name(element), PAYMENT_WORDS)
+                element.windowId == window.id && element.clickable && !namesPaymentRecord(snapshot, index) && LabelWords.holdsWord(ScreenTree.name(element), PAYMENT_WORDS)
             }
 
     /**

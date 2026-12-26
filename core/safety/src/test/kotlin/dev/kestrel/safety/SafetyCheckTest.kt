@@ -611,6 +611,24 @@ class SafetyCheckTest {
         }
     }
 
+    // Plan 9B, A91: the record exemption of A90 also took a clickable Compose row's "Buy now" for a record, so the purchase
+    // ran in every mode. Only a noun that names a record ("payment", "plaćanje") is data on a row; a payment verb or a call
+    // to action pays wherever it stands, also as a row of a list.
+    @Test
+    fun aRowWhoseOwnActionIsAPurchaseHandsOverWhileARecordNamedForAPaymentDoesNot() {
+        val shop = TestScreen("com.example.shop", title = "Deals")
+        val column = shop.add(200, null, className = "android.view.View", height = 1700, clickable = false, scrollable = true, axis = ScrollAxis.VERTICAL)
+        val buying = listOf("Buy now · 1.299 RSD", "Plati račun · 4.500 RSD", "Плати рачун · 4.500 RSD", "Kupi kartu · 900 RSD", "Купи карту · 900 RSD")
+            .mapIndexed { at, label -> shop.add(300 + at * 150, label, parent = column, className = "android.view.View") }
+        val records = listOf("Rent payment · 145.51", "Plaćanje stanarine · 145.51", "Плаћање станарине · 145.51")
+            .mapIndexed { at, label -> shop.add(1100 + at * 150, label, parent = column, className = "android.view.View") }
+
+        for (mode in Mode.entries) {
+            buying.forEach { assertEquals("$mode $it", "handover:PAYMENT", decide(tap(it), shop, everything, mode)) }
+            records.forEach { assertEquals("$mode $it", "run", decide(tap(it), shop, nothing, mode)) }
+        }
+    }
+
     // The review of plan 9B: a "change" anywhere in a window let "Discard draft" delete nothing. Only a dialog whose own
     // question dismisses unsaved changes, with its plain "Discard", throws edits away; disposing of a draft deletes.
     @Test
