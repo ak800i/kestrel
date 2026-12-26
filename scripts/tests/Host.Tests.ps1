@@ -255,6 +255,8 @@ Describe 'A host that runs no device' {
     BeforeAll {
         . "$PSScriptRoot/ScriptLibrary.ps1"
         $refusal = '{0} runs only on a device host: use Windows or the hosted clean KVM gate (docs/testing.md, "Linux and cloud device runs").'
+        # A lock of the Gradle runs of these tests' own, never this computer's.
+        $GradleRunLockName = "Local\KestrelGradleRunTest-$([guid]::NewGuid().ToString('N'))"
     }
 
     BeforeEach {

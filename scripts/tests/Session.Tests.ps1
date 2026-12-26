@@ -800,3 +800,101 @@ Describe 'An item of the owner''s' {
         Should -Invoke Read-OwnerAnswer -Times 5 -Exactly -ParameterFilter { $Prompt -eq 'Your answer' }
     }
 }
+
+# Plan 9B, 26 December 2026: Gradle.Tests' lock test failed with "Timed out waiting to inspect gradle.", because every
+# lock folder shared this computer's one job-lock mutex, which a live benchmark run looked at while it waited for its
+# Gradle lock. No test may wait for, or take, a lock of this computer.
+Describe 'The locks of the tests' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\Repository.ps1"
+        . "$PSScriptRoot\..\lib\TestAvds.ps1"
+        . "$PSScriptRoot\..\lib\Session.ps1"
+        . "$PSScriptRoot\..\lib\EmulatorCapacity.ps1"
+        . "$PSScriptRoot\ScriptLibrary.ps1"
+        $machineWide = 'Global' + [char]92
+        $separator = [IO.Path]::DirectorySeparatorChar
+        # The test files, without the run logs that some tests leave.
+        $testFiles = @(Get-ChildItem -LiteralPath $PSScriptRoot -File -Include '*.ps1', '*.psd1', '*.cs' -Recurse |
+                Where-Object { $_.FullName -notlike "*${separator}run-logs${separator}*" })
+    }
+
+    It 'gives a lock folder a job-lock mutex of its own, so that a test''s folder never waits for another folder''s locks' {
+        $theirs = Join-Path $TestDrive 'their locks'
+        $ours = Join-Path $TestDrive 'our locks'
+        New-Item -ItemType Directory -Path $theirs, $ours -Force | Out-Null
+        $held = Join-Path $TestDrive 'held.txt'
+        $name = Get-JobLockMutexName -Folder $theirs
+        $command = "`$m = [Threading.Mutex]::new(`$false, '$name'); `$null = `$m.WaitOne(); [IO.File]::WriteAllText('$held', 'held'); Start-Sleep -Seconds 30"
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+        $holder = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-EncodedCommand', $encoded -PassThru
+        try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            while (-not (Test-Path -LiteralPath $held) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+            $held | Should -Exist
+            Mock Get-LockFolder { $ours }
+
+            Set-JobLock gradle 'test-job' -TimeoutSeconds 1 | Should -BeTrue
+            Set-JobLock gradle 'test-job' -Release
+        } finally {
+            Stop-Process -Id $holder.Id -ErrorAction SilentlyContinue
+            $holder.WaitForExit()
+            $holder.Dispose()
+        }
+        Get-JobLockMutexName -Folder $ours | Should -Not -Be $name
+        Get-JobLockMutexName -Folder "$ours$separator" | Should -BeExactly (Get-JobLockMutexName -Folder $ours)
+    }
+
+    It 'gives every copy of the library its own locks of the emulator starts and of the Gradle runs' {
+        $names = foreach ($copy in 'copy', 'again') {
+            Copy-ScriptLibrary -Root (Join-Path $TestDrive $copy)
+            & {
+                . (Join-Path $TestDrive "$copy\scripts\lib\EmulatorCapacity.ps1")
+                , @($EmulatorStartLockName, $GradleRunLockName)
+            }
+        }
+
+        $names[0][0] | Should -Not -BeIn @($EmulatorStartLockName, $names[1][0])
+        $names[0][1] | Should -Not -BeIn @($GradleRunLockName, $names[1][1])
+        @($names | ForEach-Object { $_ } | Where-Object { $_.StartsWith($machineWide) }) | Should -BeNullOrEmpty
+    }
+
+    It 'names no lock of this computer in any test' {
+        $production = @($EmulatorStartLockName, $GradleRunLockName, (Get-JobLockMutexName -Folder (Get-LockFolder)), $machineWide)
+        $found = foreach ($file in $testFiles) {
+            $text = [IO.File]::ReadAllText($file.FullName)
+            foreach ($name in $production) {
+                if ($text.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0) { "$($file.Name) names $name" }
+            }
+        }
+        @($found) | Should -BeNullOrEmpty
+    }
+
+    It 'takes every lock of the library in a place of the test''s own' {
+        $found = foreach ($file in @($testFiles | Where-Object Extension -eq '.ps1')) {
+            $tokens = $null
+            $errors = $null
+            $tree = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            $text = [IO.File]::ReadAllText($file.FullName)
+            $commands = @($tree.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+            $mocked = @($commands | Where-Object { $_.GetCommandName() -ceq 'Mock' -and $_.CommandElements.Count -gt 1 } | ForEach-Object { "$($_.CommandElements[1])" })
+            $called = @($commands | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+            $assigned = @($tree.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true) | ForEach-Object { "$($_.Left)" })
+            # The locks of this computer that the library names in a variable, which a test sets to a name of its own.
+            foreach ($lock in @(@{ Command = 'Use-EmulatorStartLock'; Name = '$EmulatorStartLockName' }, @{ Command = 'Invoke-GradleRunGuard'; Name = '$GradleRunLockName' })) {
+                if ($called -ccontains $lock.Command -and $mocked -cnotcontains $lock.Command -and $assigned -cnotcontains $lock.Name) {
+                    "$($file.Name) calls $($lock.Command) without a $($lock.Name) of its own"
+                }
+            }
+            # The job locks, in the lock folder (Get-LockFolder), which a test mocks or makes in a repository of its own.
+            $takesJobLock = @($called | Where-Object { $_ -cin 'Set-JobLock', 'Invoke-JobLock' }).Count -or $text -match 'lock\.ps1'
+            if ($takesJobLock -and $mocked -cnotcontains 'Get-LockFolder' -and $text -notmatch '\binit -q\b') {
+                "$($file.Name) takes a job lock outside a lock folder of its own"
+            }
+            # A copy of the library that Copy-ScriptLibrary did not make gets its own locks from Use-TestLockNames.
+            if ($file.Name -cne 'ScriptLibrary.ps1' -and $text -match 'Copy-Item\b[^\r\n]*[\\/]lib[''"]\)?\s+-Destination' -and $called -cnotcontains 'Use-TestLockNames') {
+                "$($file.Name) copies the library without locks of its own"
+            }
+        }
+        @($found) | Should -BeNullOrEmpty
+    }
+}

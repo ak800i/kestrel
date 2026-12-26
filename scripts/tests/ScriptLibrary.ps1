@@ -22,6 +22,18 @@ function Copy-ScriptLibrary([string]$Root, [string[]]$Library = @()) {
             if ($line -match '^\s*\.\s+"\$PSScriptRoot[\\/]([\w.-]+\.ps1)"') { $queue.Enqueue($Matches[1]) }
         }
     }
+    Use-TestLockNames -Folder $folder
+}
+
+# Gives the copy of the library in $Folder locks of its own for the emulator starts and the Gradle runs, which the library
+# names machine-wide ($EmulatorStartLockName and $GradleRunLockName in EmulatorCapacity.ps1), so that a test of a whole
+# script never waits for, or takes, a lock of this computer. The job locks are the copy's own already: their mutex
+# belongs to the copy's lock folder (Get-JobLockMutexName).
+function Use-TestLockNames([string]$Folder) {
+    Add-Content -LiteralPath (Join-Path $Folder 'EmulatorCapacity.ps1') -Value @(
+        "`$EmulatorStartLockName = 'Local\KestrelEmulatorStartTest-$([guid]::NewGuid().ToString('N'))'"
+        "`$GradleRunLockName = 'Local\KestrelGradleRunTest-$([guid]::NewGuid().ToString('N'))'"
+    )
 }
 
 # A native entry point for a PowerShell fixture, with the same argument and exit-code contract on both hosts.
@@ -57,7 +69,5 @@ function Set-FakeHostRoom([string]$Root) {
         'function Read-HostMemory { $lines = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot ''..\..\fake-memory.txt'')); [pscustomobject]@{ AvailableMB = [int]$lines[0]; CommitLimitMB = 73000; CommitHeadroomMB = [int]$lines[1] } }'
         'function Read-ReusableGradleRoom { $file = Join-Path $PSScriptRoot ''..\..\fake-gradle-room.txt''; $lines = if (Test-Path -LiteralPath $file) { @(Get-Content -LiteralPath $file) } else { @(0, 0) }; [pscustomobject]@{ MemoryMB = [int]$lines[0]; CommitMB = [int]$lines[1]; Daemons = $(if ([int]$lines[0]) { 2 } else { 0 }) } }'
         '$GradleMemoryWaitMinutes = 0'
-        # A lock of the copy's own, so that its runs never wait for a Gradle run of this computer.
-        "`$GradleRunLockName = 'Local\KestrelGradleRunTest-$([guid]::NewGuid().ToString('N'))'"
     )
 }
