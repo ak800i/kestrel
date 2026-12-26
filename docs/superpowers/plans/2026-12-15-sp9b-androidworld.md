@@ -2054,3 +2054,54 @@ Against A89: seven of the nine tasks that failed every time here failed every ti
 **Times and credits.** The proof took 5 hours 37 minutes, from 03:31 to 09:08, with the trials overlapping across the AVDs: trial 1 from 03:31 to 05:48, trial 2 from 05:20 to 07:29 and trial 3 from 07:02 to 08:56, then the two resumes that judged its last captures. It cost 19,089.90 AI Credits. Before this proof, at 02:38, a targeted run with 10 task records (`androidworld-targeted-stale-20261226-023859`) had run at `15f1a9b2`, before the fix; it belongs to no trial here, and the scoreboard counts it as stale.
 
 **Afterwards.** kestrel-aw, kestrel-aw2 and kestrel-aw3 were closed with sync under their locks (`scripts\lock.ps1 with avd:<name>` and `scripts\stop-emulator.ps1`), and no lock of this worktree is held.
+
+### A92. Three trials starting with Claude Opus 5.5, 26 December 2026
+
+**Result.** Kestrel passed **299 of 348 tasks (85.92 %)**, with a sample standard deviation of 1.00 percentage point (0.81 for the population). That is 5.17 points below A91's Astra mean of 91.09 % and 0.58 points below Coati's 86.5 %. Only trial 2 beat Coati. These trials measured **Opus 5.5 with escalation to Astra**, not Opus alone or Opus 5.6. They cost 9,075.81 AI Credits, against 19,089.90 in A91.
+
+**Model availability.** On kestrel-aw, `hook.ps1 agent-live -Model` reported `claude-opus-5.6` and `claude-opus-5-6` as unlisted. It confirmed `claude-opus-5.5`, `claude-sonnet-5.5` and `claude-haiku-5.5`. The controller chose Opus 5.5. The hook reads the profile's saved list. `CopilotModels` gets that list from the account's `GET /models`, filtering by picker visibility, policy, streaming, model type and a supported route. `ModelLists` saves it at setup or “Refresh models”. It also refreshes older lists that lack route or prompt-limit data, not simply because time has passed. Neither syncing the bundled catalog nor adding a price in `overrides.json` makes a model available. The read-only check did not refresh the profile. It cannot distinguish a stale saved list from a model that Copilot does not currently offer to this account or that the filters exclude.
+
+**Method.** All trials used A91's `a836b409` and the same APK across all three AVDs. Each ran all 116 tasks once under the watchdog with `-Parallel -Configuration b -Model claude-opus-5.5` (screen-only, Full-auto, test mode off). The run folders below share the prefix `androidworld-run-20261226-`. Times include waits and capture recovery.
+
+| Trial | Passed | Rate | AI Credits | Local time | Run folders |
+| --- | ---: | ---: | ---: | --- | --- |
+| 1 | 99/116 | 85.34 % | 3,243.77 | 09:25–11:52 | `093925`, `100323`, `105738`, `113856` |
+| 2 | 101/116 | 87.07 % | 2,724.01 | 11:52–13:32 | `115345`, `121243`, `123711`, `125635`, `131753` |
+| 3 | 99/116 | 85.34 % | 3,108.03 | 13:32–15:29 | `133317`, `135446`, `142113`, `144049`, `145701`, `150510` |
+
+**Which model answered.** The [benchmark override](../../evaluation.md#maps-and-model-comparisons) selects only the lightweight role. The benchmark has no option to pin both roles. No code or profile changed. In 325 of 348 attempts only Opus answered. The run lines name both models in the other 23. The request records show 4,724 Opus answers and 254 Astra answers. The table lists every `gpt-6.3-astra` step, inclusive. Every other answer, including parses and audits even on the listed steps, came from `claude-opus-5.5`.
+
+| Task | Trial 1 | Trial 2 | Trial 3 |
+| --- | --- | --- | --- |
+| BrowserDraw | 7–21 | 7–11 | 7–20 |
+| BrowserMaze | 8–19 | 8–20 | 8–20 |
+| BrowserMultiply | 8–18 | 8–17 | 8–21 |
+| ExpenseDeleteDuplicates2 | — | — | 18 |
+| MarkorTranscribeVideo | 8–13 | 8–13 | 8–11 |
+| OsmAndTrack | — | 33–38 | — |
+| RecipeAddMultipleRecipesFromImage | 16–59 | 10–12 | 10–44 |
+| RecipeDeleteDuplicateRecipes3 | — | — | 27–33 |
+| RecipeDeleteMultipleRecipesWithConstraint | — | 19–22, 30–37 | 26–31, 35, 39 |
+| RetroSavePlaylist | 18–24 | — | — |
+| SportsTrackerTotalDistanceForCategoryOverInterval | — | — | 16–20 |
+| VlcCreateTwoPlaylists | — | 39–41 | — |
+
+**Differences from A91.** The counts are passes out of three. The Opus runs passed two tasks that Astra never passed. Astra passed three tasks every time that the Opus runs never passed. These counts do not isolate the effect of model choice from variation between runs.
+
+| Opus start | Astra start | Tasks |
+| ---: | ---: | --- |
+| 2 | 0 | SimpleCalendarFirstEventAfterStartTime |
+| 1 | 0 | RecipeDeleteDuplicateRecipes3 |
+| 3 | 2 | ExpenseDeleteDuplicates2 |
+| 0 | 3 | RecipeDeleteDuplicateRecipes2, TasksDueNextWeek, TasksHighPriorityTasksDueOnDate |
+| 1 | 3 | SportsTrackerLongestDistanceActivity, SportsTrackerTotalDistanceForCategoryOverInterval, SportsTrackerTotalDurationForCategoryThisWeek |
+| 2 | 3 | AudioRecorderRecordAudio, BrowserMaze, OsmAndTrack, TasksCompletedTasksForDate, TurnOffWifiAndTurnOnBluetooth |
+| 1 | 2 | RetroPlaylistDuration, SportsTrackerActivitiesCountForWeek |
+
+Both configurations passed 92 tasks every time and ExpenseDeleteDuplicates twice. Neither passed AudioRecorderRecordAudioWithFileName, BrowserDraw, BrowserMultiply, ExpenseAddMultipleFromMarkor, MarkorMergeNotes, MarkorTranscribeVideo or RecipeAddMultipleRecipesFromImage.
+
+**Recovery and egress.** The trials took about 6 h 4 min in all. Trial 1's first start lacked the results directory. After two CPU refusals, the one remaining AVD's command exceeded the watchdog's command length limit (`092736`, no tasks). The runs then used named groups as in A91. On kestrel-aw2 the first download of the forwarder failed while replacing its shared partial file. No task had started. The downloaded APK matched the lock, and the same trial resumed with its original task list. CPU and memory refusals delayed starts and cold boots. The retries used ten-minute intervals and resumed from checkpoints.
+
+Trial 3's `145701` on kestrel-aw2 recorded “no attempt began” for VlcCreateTwoPlaylists. AndroidWorld could not read the accessibility tree, then tried to reinstall its forwarder from a temporary APK that no longer existed. The single retry (`150510`) passed. Both records remain. No other task needed a setup retry.
+
+The health check delayed closing two captures after the tasks ended (`125635` on kestrel-aw3 and `145701` on kestrel-aw2). On the latter the forwarder used about 62 % of a CPU. It was temporarily disconnected after the tasks, and the saved services were restored and the forwarder bound again. The watched `actions`, `close --end-trial` and `egress-check` commands completed both trials. All 44 captures (14, 14 and 16) closed and passed with zero egress failures. No watchdog reported `STALLED`. All three emulators closed with sync under their locks, and the locks were released.
