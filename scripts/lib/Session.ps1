@@ -163,6 +163,32 @@ function Get-JobLockMutexName([string]$Folder) {
     'Global\KestrelJobLocks-' + (-join ($hash[0..15] | ForEach-Object { $_.ToString('x2') }))
 }
 
+# The owner that the lock file $Path names, read while another job may hold the file open: $null when the file is gone,
+# and $LockBeingWritten when its writer shares it with no reader or has not written its line yet. A library from before
+# 26 December 2026 takes its locks under another mutex than Get-JobLockMutexName's, so its Enter-EmulatorLock can create
+# the file while this one reads it, and that read failed with "being used by another process".
+$LockBeingWritten = 'a job that is writing the lock'
+function Read-LockOwner([string]$Path) {
+    try {
+        $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+    } catch {
+        # PowerShell wraps the constructor's IOException in a MethodInvocationException.
+        $failure = $_.Exception
+        while ($failure -and $failure -isnot [IO.IOException]) { $failure = $failure.InnerException }
+        if ($failure -is [IO.FileNotFoundException] -or $failure -is [IO.DirectoryNotFoundException]) { return $null }
+        # A sharing violation is a plain IOException on every host (HResult 0x80070020 on Windows, the errno of flock's
+        # EWOULDBLOCK elsewhere); its subclasses name other failures.
+        if ($failure -and $failure.GetType() -eq [IO.IOException]) { return $LockBeingWritten }
+        throw
+    }
+    try {
+        $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false))
+        $line = $reader.ReadToEnd().Trim()
+    } finally { $stream.Dispose() }
+    if (!$line) { return $LockBeingWritten }
+    ($line -split ', since ', 2)[0]
+}
+
 function Set-JobLock(
     [string]$Name, [string]$Job, [switch]$Release, [switch]$Borrow,
     [ValidateRange(0, 2147483)][int]$TimeoutSeconds = (Get-JobLockTimeout)
@@ -189,7 +215,8 @@ function Set-JobLock(
             try {
                 $owners = @(foreach ($path in $paths) {
                     if (!(Test-Path -LiteralPath $path)) { continue }
-                    $owner = ([IO.File]::ReadAllText($path).Trim() -split ', since ', 2)[0]
+                    $owner = Read-LockOwner $path
+                    if ($null -eq $owner) { continue }
                     if (!$Release -and $owner -cmatch '^process-(\d+)-.+' -and !(Get-Process -Id $Matches[1] -ErrorAction SilentlyContinue)) {
                         Write-Warning "Reclaiming $path from dead owner $owner."
                         Remove-Item -LiteralPath $path -ErrorAction Stop

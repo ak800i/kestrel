@@ -2,9 +2,14 @@
 
 ## Installing from a release
 
-Kestrel's releases are on GitHub, at https://github.com/ak800i/kestrel/releases. Each release has the app, `kestrel-<version>.apk`, signed with Kestrel's release key, and the file `kestrel-<version>.apk.sha256` with the app's SHA-256 hash.
+Kestrel's releases are on GitHub, at https://github.com/ak800i/kestrel/releases. Each release has the app in two APKs, both signed with Kestrel's release key and with the same version, and for each APK a `.sha256` file with its SHA-256 hash:
 
-1. On the phone, open the latest release in the browser and download `kestrel-<version>.apk`. To check the file on a computer first, download both files, for example with `gh release download v1.0.0 --repo ak800i/kestrel`, and compare `(Get-FileHash kestrel-1.0.0.apk -Algorithm SHA256).Hash.ToLower()` with the first word of `kestrel-1.0.0.apk.sha256`.
+- `kestrel-<version>-arm64-v8a.apk` is for phones. Nearly every phone with Android 13 or later has a 64-bit ARM processor (arm64-v8a), and this APK is smaller because it holds only that processor's libraries.
+- `kestrel-<version>.apk` is for anything else, such as the Android emulator, and for when you are not sure: it also holds the libraries for x86_64.
+
+Either one installs over the other and keeps Kestrel's data.
+
+1. On the phone, open the latest release in the browser and download the APK that you picked. To check the file on a computer first, download it with its `.sha256` file, for example with `gh release download v<version> --repo ak800i/kestrel --pattern 'kestrel-<version>-arm64-v8a.apk*'`, and compare `(Get-FileHash kestrel-<version>-arm64-v8a.apk -Algorithm SHA256).Hash.ToLower()` with the first word of `kestrel-<version>-arm64-v8a.apk.sha256`. An older release may have only `kestrel-<version>.apk`.
 2. Open the downloaded file. Android asks you to let your browser install apps; allow it, and install Kestrel. On a Samsung phone, Auto Blocker blocks apps from a browser, so turn it off for the install (Settings > Security and privacy > Auto Blocker) and on again afterwards.
 3. Open Kestrel from the launcher, which opens its conversation screen, and tap the banner "Finish setting up Kestrel" there: it opens the setup checklist, below, which leads through the rest. In step 2, choose the voice and tap Download: Kestrel downloads about 780 MB of speech and OCR models, and about 354 MB more for Kokoro, from the models' own hosts, and checks each file against the hash that comes with the app. It downloads only on Wi-Fi unless you turn on "Use mobile data". The screen stays on while the step shows the download. If the download stops, tap Download again, and it goes on where it stopped.
 4. In step 3, Android may say that Kestrel's accessibility service is a restricted setting, because Kestrel came from a browser. Then open Settings > Apps > Kestrel, tap the menu (⋮) and "Allow restricted settings", and turn the service on again.

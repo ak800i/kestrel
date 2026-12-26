@@ -21,8 +21,6 @@ android {
     buildFeatures {
         compose = true
     }
-    // sherpa-onnx and onnxruntime-android both ship an x86 libonnxruntime.so; the ABI filter keeps x86 out of the APK, but the merge checks duplicates first.
-    packaging.jniLibs.excludes += "lib/x86/**"
     sourceSets {
         getByName("androidTest") {
             // Room's MigrationTestHelper reads each version's schema from the test APK's own assets (plan 8E).

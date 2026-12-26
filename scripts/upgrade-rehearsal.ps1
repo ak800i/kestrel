@@ -32,7 +32,7 @@ New-DebugSignedCopy -Apk $published -Destination $from
 Invoke-WithEnvironment (Get-DebugSigningEnvironment) { & "$PSScriptRoot\gradle.ps1" ':app:assembleRelease' ':testapp:assembleDebug' }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $to = Join-Path $folder 'kestrel-rehearsal.apk'
-Copy-Item -LiteralPath (Join-Path $root 'app\build\outputs\apk\release\app-release.apk') -Destination $to
+Copy-Item -LiteralPath (Get-KestrelApk -BuildType release) -Destination $to
 $fixture = Join-Path $folder 'testapp-debug.apk'
 Copy-Item -LiteralPath (Join-Path $root 'testapp\build\outputs\apk\debug\testapp-debug.apk') -Destination $fixture
 "from: $from"

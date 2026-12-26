@@ -54,7 +54,7 @@ Describe 'spike-s11.ps1' {
             . "$PSScriptRoot\..\lib\Picker.ps1"
             . "$PSScriptRoot\..\lib\Journal.ps1"
             $a71 = 'R58N66RVD7Z'
-            $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
+            $apk = Join-Path $root 'app\build\outputs\apk\debug\app-universal-debug.apk'
             New-Item -ItemType Directory -Force -Path (Split-Path $apk), (Join-Path $root 'build') | Out-Null
             Set-Content -LiteralPath $apk -Value 'apk'
             # The fakes' state, one object that the fakes reach from the spike's own scope too.

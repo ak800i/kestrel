@@ -7,6 +7,7 @@ import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.device.ShellResult
 import dev.kestrel.eval.run.AccountsChanged
 import dev.kestrel.eval.task.ClockApp
+import dev.kestrel.eval.task.RecoveryRoot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -16,7 +17,6 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
-import java.nio.file.Path
 import java.util.UUID
 
 class OwnerPhoneGuardTest {
@@ -78,7 +78,7 @@ class OwnerPhoneGuardTest {
 
     @Test fun theProbeDisablesItsOwnCardThenVerifiesSelectionAndRemoval() {
         val app = ClockApp.SAMSUNG
-        val root = Path.of("").toAbsolutePath().parent.parent
+        val root = RecoveryRoot.fresh()
         val run = "unit-${UUID.randomUUID()}"
         val record = root.resolve("eval/local/recovery/$run.json")
         val output = ByteArrayOutputStream()
@@ -133,17 +133,13 @@ class OwnerPhoneGuardTest {
         phone.on("^input tap 900 500$") { on = false; "" }
         phone.on("^input swipe 500 500 500 500 800$") { selected = true; "" }
         phone.on("^input tap 500 950$") { check(selected); label = null; selected = false; "" }
-        try {
-            val result = Cli(env).run(listOf("clock-alarms", "probe", "--device", phone.serial, "--run", run, "--time", "15:00", "--label", "distinct"))
-            assertEquals(0, result)
-            assertFalse(on)
-            assertEquals(null, label)
-            assertTrue(Files.notExists(record))
-            assertFalse(output.toString().contains("synthetic-private"))
-            assertTrue(phone.commands.none { "force-stop" in it || "pm clear" in it })
-        } finally {
-            Files.deleteIfExists(record)
-        }
+        val result = Cli(env).run(listOf("clock-alarms", "probe", "--device", phone.serial, "--run", run, "--time", "15:00", "--label", "distinct"))
+        assertEquals(0, result)
+        assertFalse(on)
+        assertEquals(null, label)
+        assertTrue(Files.notExists(record))
+        assertFalse(output.toString().contains("synthetic-private"))
+        assertTrue(phone.commands.none { "force-stop" in it || "pm clear" in it })
     }
 
     @Test fun recoveryOfAMissingRecordDoesNotEvenLaunchClock() {

@@ -9,9 +9,6 @@ internal fun CommonExtension.applyKestrelAndroidDefaults() {
     defaultConfig.apply {
         minSdk { version = release(KestrelSdk.MIN) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Kestrel runs on arm64 phones and on the x86_64 emulator. Each other ABI would add 16-27 MB of sherpa-onnx's
-        // native library, and the one for x86 comes with a separate copy of ONNX Runtime (design spec, section 8.2).
-        ndk.abiFilters += setOf("arm64-v8a", "x86_64")
     }
     compileOptions.apply {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -23,4 +20,12 @@ internal fun CommonExtension.applyKestrelAndroidDefaults() {
     // step depends on the NDK's version. The audit's release scan fails a library that carries debug information or a
     // path of the build machine (NativeLibraryRules.releaseLeaks).
     packaging.jniLibs.keepDebugSymbols += "**/*.so"
+}
+
+/**
+ * Builds and packages the native libraries of [KestrelAbis.SUPPORTED] alone, for the library modules and `:testapp`; the
+ * app gets the same ABIs through its APKs ([applyKestrelApks]).
+ */
+internal fun CommonExtension.applyKestrelAbiFilters() {
+    defaultConfig.ndk.abiFilters += KestrelAbis.SUPPORTED
 }

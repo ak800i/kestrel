@@ -302,7 +302,7 @@ try {
     }
     $installCode = Invoke-WatchedRun -Script (Join-Path $scripts 'install.ps1') -Parameters @{ Serial = $serial } -Serial $serial
     if ($installCode -ne 0) { throw "The watched install failed with exit $installCode." }
-    $apk = Join-Path $root 'app/build/outputs/apk/debug/app-debug.apk'
+    $apk = Get-KestrelApk -BuildType debug
     $stamp = & unzip -p $apk assets/build/commit.txt
     if ($LASTEXITCODE -or $stamp -cne "$pin 0") { throw "APK built from another commit or a dirty worktree: $stamp." }
     if ($Gate -in '9a-isolation-before', '9a-isolation-after') {

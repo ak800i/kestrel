@@ -72,6 +72,7 @@ These rules have a check, so the review only confirms that the check ran and pas
 - Kotlin style: `ktlintCheck`, in the gate and the commit hook.
 - PowerShell style and the scripts' tests: `scripts\test-scripts.ps1` (PSScriptAnalyzer and Pester).
 - The privacy audit and the hooks' absence from release builds: `kestrelAudit` and `kestrelCheckDebugClassesRelease`.
+- Which APKs the app builds, the ABIs of each one's native libraries and their one version code: `kestrelCheckApkAbis<variant>`, in `kestrelAudit` ([The APKs](docs/building.md#the-apks)).
 - Every long device script starts under the watchdog: `scripts\tests\Watchdog.Tests.ps1`.
 - Private prompts stay on the console: `Find-PromptWrite` in `scripts\tests\Watchdog.Tests.ps1`. The A71 instructions are checked by `scripts\tests\OwnerPrompts.Tests.ps1`.
 - Owner-only device tests carry `OwnerOnly`: `scripts\tests\OwnerOnly.Tests.ps1`.

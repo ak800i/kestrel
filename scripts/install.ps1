@@ -72,11 +72,11 @@ if ($TestApp) {
 if ($Release) {
     Invoke-WithEnvironment (Get-DebugSigningEnvironment) { Invoke-GradleJob @(':app:assembleRelease', 'kestrelAudit') }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    $apk = Join-Path $root 'app\build\outputs\apk\release\app-release.apk'
+    $apk = Get-KestrelApk -BuildType release
 } else {
     Invoke-GradleJob @(':app:assembleDebug', 'kestrelAudit')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
+    $apk = Get-KestrelApk -BuildType debug
 }
 if ($handover) { exit (Complete-InstallHandover -Serial $Serial -Path $apk -Handover $handover -StatedInstalledVersion $InstalledDatabaseVersion) }
 $code = if ($OnlyWhenChanged -and (Test-KestrelApkInstalled -Serial $Serial -Path $apk)) {

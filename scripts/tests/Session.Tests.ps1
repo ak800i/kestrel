@@ -801,6 +801,35 @@ Describe 'An item of the owner''s' {
     }
 }
 
+Describe 'A lock whose file another job holds open' {
+    BeforeAll {
+        . "$PSScriptRoot\..\lib\Repository.ps1"
+        . "$PSScriptRoot\..\lib\TestAvds.ps1"
+        . "$PSScriptRoot\..\lib\Session.ps1"
+    }
+    BeforeEach {
+        $folder = Join-Path $TestDrive "locks-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        Mock Get-LockFolder { $folder }
+        $path = Join-Path $folder 'gradle.lock'
+    }
+
+    It 'names the owner that a writer which shares the file wrote, and waits for it' {
+        [IO.File]::WriteAllText($path, "other-job, since 2026-12-26 10:00:00`n")
+        $held = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+        try {
+            { Set-JobLock gradle 'test-job' -TimeoutSeconds 1 } | Should -Throw 'Timed out after 1 seconds waiting for gradle, held by other-job.'
+        } finally { $held.Dispose() }
+    }
+
+    It 'waits for a writer that shares the file with no reader' {
+        $held = [IO.FileStream]::new($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try {
+            { Set-JobLock gradle 'test-job' -TimeoutSeconds 1 } | Should -Throw 'Timed out after 1 seconds waiting for gradle, held by a job that is writing the lock.'
+        } finally { $held.Dispose() }
+    }
+}
+
 # Plan 9B, 26 December 2026: Gradle.Tests' lock test failed with "Timed out waiting to inspect gradle.", because every
 # lock folder shared this computer's one job-lock mutex, which a live benchmark run looked at while it waited for its
 # Gradle lock. No test may wait for, or take, a lock of this computer.

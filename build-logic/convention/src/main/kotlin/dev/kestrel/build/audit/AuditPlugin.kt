@@ -5,6 +5,7 @@ import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.variant.AndroidComponentsExtension
 import com.android.build.api.variant.ApplicationVariant
 import com.android.build.api.variant.ScopedArtifacts
+import dev.kestrel.build.KestrelAbis
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.Task
@@ -18,7 +19,9 @@ import org.gradle.language.base.plugins.LifecycleBasePlugin
  * and makes `check` run it. Exceptions live in `audit/rules.txt`, each with a written justification.
  * The audit also checks that release builds contain no test hooks (section 16.1) and no class compiled from a debug source
  * set of any module ([DebugClasses]; plan 8E), and that their native libraries carry no debug information and no path of
- * the build machine (section 17).
+ * the build machine (section 17). For every variant of the app, it checks each of its APKs (the universal APK and, in a
+ * release, the APK of each ABI of [KestrelAbis.RELEASE_SPLITS]): the native-library scan and the ABI check read every APK,
+ * and the release's other checks read the merged manifest and the classes that every one of its APKs holds alike.
  */
 class AuditPlugin : Plugin<Project> {
     override fun apply(project: Project) {
@@ -85,7 +88,15 @@ class AuditPlugin : Plugin<Project> {
                     rulesFile.set(rules)
                     report.set(reports.map { it.file("native-libs-${variant.name}.txt") })
                 }
-                audit.configure { dependsOn(dependencies, native) }
+                // Which APKs the variant has, which ABIs each one's libraries are for, and their one versionCode (KestrelAbis).
+                val abis = project.tasks.register("kestrelCheckApkAbis$suffix", CheckApkAbisTask::class.java) {
+                    apkDirectory.set(variant.artifacts.get(SingleArtifact.APK))
+                    builtArtifactsLoader.set(variant.artifacts.getBuiltArtifactsLoader())
+                    splits.set(KestrelAbis.splits(variant.buildType))
+                    supported.set(KestrelAbis.SUPPORTED)
+                    report.set(reports.map { it.file("apk-abis-${variant.name}.txt") })
+                }
+                audit.configure { dependsOn(dependencies, native, abis) }
                 if (variant.buildType == "release") {
                     val manifestCheck = project.tasks.register("kestrelCheckManifest$suffix", CheckManifestTask::class.java) {
                         manifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))

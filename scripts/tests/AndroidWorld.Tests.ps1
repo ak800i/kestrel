@@ -109,7 +109,7 @@ Describe 'A live probe on kestrel-aw' {
         Mock Write-Host {}
         $root = Join-Path $TestDrive "repo-$([guid]::NewGuid().ToString('N'))"
         New-Item -ItemType Directory -Path (Join-Path $root 'app\build\outputs\apk\debug') -Force | Out-Null
-        [IO.File]::WriteAllText((Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'), 'apk')
+        [IO.File]::WriteAllText((Join-Path $root 'app\build\outputs\apk\debug\app-universal-debug.apk'), 'apk')
         & git init -q $root
         & git -C $root -c user.email=t@t -c user.name=t commit -q --allow-empty -m first
         $script:evals = [System.Collections.Generic.List[string]]::new()
@@ -121,7 +121,7 @@ Describe 'A live probe on kestrel-aw' {
         $manifest = Get-Content -LiteralPath (Join-Path $folder 'manifest.json') -Raw | ConvertFrom-Json
         $manifest.kind | Should -BeExactly 'probe'
         $manifest.kestrel.commit | Should -BeExactly ((& git -C $root rev-parse HEAD).Trim())
-        $manifest.kestrel.apkSha256 | Should -BeExactly ((Get-FileHash -LiteralPath (Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk')).Hash.ToLowerInvariant())
+        $manifest.kestrel.apkSha256 | Should -BeExactly ((Get-FileHash -LiteralPath (Join-Path $root 'app\build\outputs\apk\debug\app-universal-debug.apk')).Hash.ToLowerInvariant())
         $manifest.kestrel.overrides.testMode | Should -BeExactly 'off'
         $manifest.kestrel.limits.credits | Should -BeExactly 'none'
         $folder | Should -BeLike (Join-Path $root 'eval-results\androidworld-probe-stamp')
@@ -151,7 +151,7 @@ Describe 'A live probe on kestrel-aw' {
     }
 
     It 'refuses without this worktree''s build' {
-        Remove-Item -LiteralPath (Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk')
+        Remove-Item -LiteralPath (Join-Path $root 'app\build\outputs\apk\debug\app-universal-debug.apk')
         { New-BenchmarkProbeFolder -Root $root -Stamp 'stamp' } | Should -Throw '*does not exist; install this worktree''s build*'
     }
 }
