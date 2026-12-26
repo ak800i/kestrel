@@ -42,7 +42,7 @@ if (-not (Test-OwnerDevice $Serial)) { throw "Spike S11 runs on kestrel-api37 or
 # Plan 8D (review rounds 5 and 6, 1): the spike's first device action is the precondition that the owner's folder is
 # unchosen, also with -CleanOnly (Assert-NoOwnerFolder, the one rule); Kestrel's hook refuses its changes otherwise too.
 Assert-NoOwnerFolder -Serial $Serial
-$apk = Join-Path (Get-RepositoryRoot) 'app\build\outputs\apk\debug\app-debug.apk'
+$apk = Get-KestrelApk -BuildType debug
 if (-not (Test-Path $apk)) { throw "Build and install Kestrel with scripts\install.ps1 first; $apk is not there." }
 $sessions = 'Documents/KestrelEval'
 $root = "$sessions/" + [guid]::NewGuid().ToString('N')

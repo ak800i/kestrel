@@ -29,7 +29,7 @@ $adb = Get-Adb
 $app = '/sdcard/Android/data/dev.kestrel'
 $base = "$app/files"
 $name = 'spike-s7.bin'
-$apk = Join-Path (Get-RepositoryRoot) 'app\build\outputs\apk\debug\app-debug.apk'
+$apk = Get-KestrelApk -BuildType debug
 $local = Join-Path $env:TEMP "kestrel-$name"
 
 function Invoke-Shell([string]$Command) { (& $adb -s $Serial shell $Command) -join "`n" }

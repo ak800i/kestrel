@@ -12,7 +12,10 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) {
         with(target) {
             pluginManager.apply("com.android.library")
-            extensions.configure<LibraryExtension> { applyKestrelAndroidDefaults() }
+            extensions.configure<LibraryExtension> {
+                applyKestrelAndroidDefaults()
+                applyKestrelAbiFilters()
+            }
             checkBuildsDeviceTests()
             syncInstallsAtDeviceTestStart()
             pluginManager.apply(AuditPlugin::class.java)

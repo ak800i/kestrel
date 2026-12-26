@@ -23,7 +23,7 @@ Describe 'install.ps1' {
         # This computer for the memory guard of every Gradle run (Wait-GradleMemory), from the files of Set-FakeHostRoom.
         Set-FakeHostRoom -Root $root
         $install = Join-Path $root 'scripts\install.ps1'
-        $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
+        $apk = Join-Path $root 'app\build\outputs\apk\debug\app-universal-debug.apk'
         $gradleCall = Join-Path $root 'gradlew-call.txt'
         New-TestScriptLauncher -Path (Join-Path $root (Get-HostProgramName 'gradlew' '.bat')) -Script (Join-Path $root 'fake-gradlew.ps1')
         # The fake Gradle: it writes down its working folder and arguments, and makes the debug APK with the database version
@@ -33,7 +33,7 @@ Describe 'install.ps1' {
             # Who held the build jobs' lock while this Gradle run ran.
             '$jobLock = Join-Path $PSScriptRoot ''.superpowers\sdd\gradle.lock'''
             '[IO.File]::WriteAllText((Join-Path $PSScriptRoot ''gradlew-lock.txt''), $(if (Test-Path -LiteralPath $jobLock) { [IO.File]::ReadAllText($jobLock) } else { ''none'' }))'
-            '$apk = Join-Path $PSScriptRoot ''app\build\outputs\apk\debug\app-debug.apk'''
+            '$apk = Join-Path $PSScriptRoot ''app\build\outputs\apk\debug\app-universal-debug.apk'''
             'New-Item -ItemType Directory -Path (Split-Path $apk) -Force | Out-Null'
             'Remove-Item -LiteralPath $apk -ErrorAction SilentlyContinue'
             'Add-Type -AssemblyName System.IO.Compression.FileSystem'

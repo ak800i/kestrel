@@ -14,6 +14,7 @@ import org.gradle.kotlin.dsl.configure
 class AndroidApplicationConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) {
         target.applyKestrelApplicationDefaults()
+        target.applyKestrelApks()
         target.applyReleaseSigning()
         target.pluginManager.apply(AuditPlugin::class.java)
     }
