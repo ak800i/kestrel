@@ -504,7 +504,7 @@ Describe 'The scoreboard of plan 9B' {
         $out = Invoke-BenchmarkScoreboard -Root $root -Results 'H:\other\eval-results' -Configuration a -Model 'm1' -Head 'abc'
 
         $out | Should -BeLike (Join-Path $root 'eval-results\androidworld-scoreboard-*.json')
-        $script:arguments[0] | Should -BeLike '*tools\androidworld\scoreboard.py'
+        $script:arguments[0].Replace('\', '/') | Should -BeLike '*tools/androidworld/scoreboard.py'
         ($script:arguments -join ' ') | Should -BeLike "* --results H:\other\eval-results --out $out --configuration a --model m1 --head abc"
 
         Mock Invoke-AndroidWorldPython { 2 }
@@ -620,7 +620,7 @@ Describe 'Runs side by side on the benchmark AVDs' {
         @($script:started) | Should -Be @('kestrel-aw2 a,c,e', 'kestrel-aw3 b,d,f')
         @(Get-ChildItem -LiteralPath $folder -Name) | Should -Be @('emulator-kestrel-aw.lock')
         $run = @(Get-ChildItem -LiteralPath (Join-Path $root 'eval-results') -Directory)[0].FullName
-        $run | Should -BeLike '*\androidworld-run-*'
+        $run.Replace('\', '/') | Should -BeLike '*/androidworld-run-*'
         $merged = Get-Content -LiteralPath (Join-Path $run 'results.json') -Raw | ConvertFrom-Json
         @($merged).Count | Should -Be 6
     }
