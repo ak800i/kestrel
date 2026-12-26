@@ -107,6 +107,28 @@ class AgentToolsTest {
         assertTrue(refused.lastRequestText().contains("permission refused"))
     }
 
+    // Plan 9B's fix round 1: a later look at the same screen takes a fresh screenshot, because the picture can change while
+    // the tree stays the same, as a playing video does; the owner's "always" covers each one.
+    @Test
+    fun aLaterLookCloserOnTheSameScreenTakesAFreshScreenshot() = runTest {
+        val screen = ScreenBuilder.screen("com.example.video") {
+            button(null, 900, viewId = "player", suggestedName = "player")
+        }
+        val harness = Harness(screen, listOf(look, look, look, call("fail", null, null, null, "reason" to "Stop.")), model = withImages)
+        harness.eyes.lines = listOf(OcrLine("Slide 1", IntRect(40, 900, 1040, 1020), 0.95))
+        harness.owner.answers += Answer.Text("Always")
+
+        harness.run("Read the slide that the video shows")
+
+        // The first look reads text by OCR; the second and the third send a fresh screenshot each.
+        val requests = harness.model.requests
+        for (request in listOf(requests[2], requests[3])) {
+            assertTrue(request.messages.last() is ChatMessage.User && (request.messages.last() as ChatMessage.User).parts.single() is Part.Image)
+        }
+        assertEquals(1, harness.owner.asked.size)
+        assertTrue(harness.screen.badges.isEmpty())
+    }
+
     @Test
     fun lookCloserReadsTextThenAsksForAScreenshotThenShowsTheNumbers() = runTest {
         val screen = ScreenBuilder.screen("com.example.map") {
@@ -116,7 +138,8 @@ class AgentToolsTest {
         val look = call("look_closer", null, null, null, "reason" to "the button has no label")
         val harness = Harness(screen, listOf(look, look, look, call("fail", null, null, null, "reason" to "Stop.")), model = withImages)
         harness.eyes.lines = listOf(OcrLine("Pay now", IntRect(40, 900, 1040, 1020), 0.95), OcrLine("blur", IntRect(40, 1100, 1040, 1200), 0.4))
-        harness.owner.answers += listOf(Answer.Text("Yes, send it."), Answer.Number(1))
+        // The third look asks for a fresh screenshot, which the owner refuses, so the numbers come.
+        harness.owner.answers += listOf(Answer.Text("Yes, send it."), Answer.Text("No"), Answer.Number(1))
 
         harness.run("Pay the bill")
 
@@ -131,9 +154,216 @@ class AgentToolsTest {
         // Plan 7F: at most 4 numbers are the card's choices, each answering its own number, and the highest is the last.
         val numbers = harness.screen.badges.last().map { it.number.toString() }
         assertTrue(numbers.size <= OwnerPort.MAX_CHOICES)
-        assertEquals(listOf(emptyList(), numbers), harness.owner.choices)
-        assertEquals(listOf(0, numbers.size), harness.owner.highest)
+        assertEquals(listOf(emptyList(), emptyList(), numbers), harness.owner.choices)
+        assertEquals(listOf(0, 0, numbers.size), harness.owner.highest)
     }
+
+    // A78: look_closer on a field whose value the line cut reads the field's whole text in pages, before any OCR or picture:
+    // each page names its characters, a later call goes on with a small overlap, the last page says that it is the end, and
+    // each page is progress, so that reading a long text in four pages neither switches models nor ends as stuck.
+    @Test
+    fun lookCloserOnACutValueReadsItsWholeTextInPages() = runTest {
+        val note = (1..1600).joinToString(" ") { "word$it" }
+        val screen = ScreenBuilder.screen("com.example.notes") { field("Note", note, 300, viewId = "editor") }
+        val closer = call("look_closer", "Note", null, null, "reason" to "read the whole note")
+        val harness = Harness(screen, listOf(closer, closer, closer, closer, call("fail", null, null, null, "reason" to "Stop.")))
+
+        val report = harness.run("Read my note")
+
+        val first = harness.requestText(1)
+        assertTrue(first, "characters 1–4000 of ${note.length}" in first && "word1 word2" in first)
+        assertEquals(0, harness.eyes.captures)
+        assertTrue(harness.requestText(2), "characters 3901–7900 of ${note.length}" in harness.requestText(2))
+        val last = harness.requestText(4)
+        assertTrue(last, "characters 11701–${note.length} of ${note.length}" in last && "the end of the text" in last && "word1600" in last)
+        assertEquals(EndReason.FAILED_BY_MODEL, report.end)
+        assertEquals(null, report.modelSwitch)
+    }
+
+    // A79: a page of a text of lines ends at the end of a line and the next page begins with the next line, so that no line,
+    // such as a record of a table in a note, is split between two pages; the pages then need no overlap.
+    @Test
+    fun lookCloserEndsAPageOfLinesAtTheEndOfALine() = runTest {
+        val note = (1..60).joinToString("\n") { "Recipe $it|A dish for any day.|2 servings|10 mins|as needed|" + "Cook it well. ".repeat(4).trim() }
+        val screen = ScreenBuilder.screen("com.example.notes") { field("Note", note, 300, viewId = "editor") }
+        val closer = call("look_closer", "Note", null, null, "reason" to "read the whole note")
+        val harness = Harness(screen, listOf(closer, closer, call("fail", null, null, null, "reason" to "Stop.")))
+
+        harness.run("Read my note")
+
+        val first = harness.requestText(1).substringAfter("look_closer read characters ")
+        val second = harness.requestText(2).substringAfterLast("look_closer read characters ")
+        val end = first.substringAfter("–").substringBefore(" ").toInt()
+        assertEquals(first, '\n', note[end - 1])
+        assertTrue(first, end <= 4000)
+        assertTrue(second, second.startsWith("${end + 1}–"))
+    }
+
+    // The review of plan 9B: the last page of a text named its next character 100 before the text's end, so each later call
+    // read that end again and never went on to OCR or a screenshot.
+    @Test
+    fun lookCloserGoesOnToTheScreenOnceItReadTheTextToItsEnd() = runTest {
+        val note = (1..900).joinToString(" ") { "word$it" }
+        val screen = ScreenBuilder.screen("com.example.notes") { field("Note", note, 300, viewId = "editor") }
+        val closer = call("look_closer", "Note", null, null, "reason" to "read the whole note")
+        val harness = Harness(screen, listOf(closer, closer, closer, call("fail", null, null, null, "reason" to "Stop.")))
+
+        harness.run("Read my note")
+
+        assertTrue(harness.requestText(2), "the end of the text" in harness.requestText(2))
+        val third = harness.requestText(3).substringAfterLast("look_closer")
+        assertFalse(third, "read characters" in third)
+        assertEquals(1, harness.eyes.captures)
+    }
+
+    // A80: a one-time code whose groups a line break splits inside a note is redacted before the observation and before
+    // look_closer's pages, which page the redacted text, so neither shows its digits, also where a page would end between them.
+    @Test
+    fun aCodeSplitByALineBreakStaysRedactedInTheObservationAndLookClosersPages() = runTest {
+        // The code's first line ends just before a page's 4,000th character, so that a page of the unredacted text ended there.
+        val edge = 3975
+        val pad = "Plain words.\n"
+        val head = pad.repeat(edge / pad.length).let { it + "y".repeat(edge - it.length - 1) + "\n" }
+        val note = head + "Verification code: 731\n596\n" + pad.repeat(200)
+        val screen = ScreenBuilder.screen("com.example.notes") { field("Note", note, 300, viewId = "editor") }
+        val closer = call("look_closer", "Note", null, null, "reason" to "read the whole note")
+        val harness = Harness(screen, listOf(closer, closer, call("fail", null, null, null, "reason" to "Stop.")))
+
+        harness.run("Read my note")
+
+        val requests = (0..2).map(harness::requestText)
+        assertTrue(requests.none { "731" in it || "596" in it })
+        assertTrue(requests.last(), "[OTP_1]" in requests.last())
+    }
+
+    // A78: a tap on a key that shows one digit names the readout's digits before and after it, and says when they are not
+    // the digits before followed by that key, so that a wrong key or a doubled press shows at once.
+    @Test
+    fun aDigitKeyNamesTheReadoutsDigitsAndAPressThatDoesNotFollow() = runTest {
+        var readout = "00h 00m 01s"
+        var lap: String? = null
+        fun timer() = ScreenBuilder.screen("com.example.clock") {
+            text(readout, 300, viewId = "timer_time")
+            lap?.let { text(it, 450) }
+            for (digit in 0..9) button(digit.toString(), 600 + digit * 130, left = 40 + digit * 100, right = 130 + digit * 100)
+            button("Details", 2000)
+            button("Lap", 2150)
+        }
+        val harness = Harness(
+            timer(),
+            listOf(
+                call("tap", "2", null, null, "reason" to "enter the next digit", "category" to "reading"),
+                call("tap", "6", null, null, "reason" to "enter the next digit", "category" to "reading"),
+                call("tap", "Lap", null, null, "reason" to "mark a lap", "category" to "reading"),
+                call("tap", "Details", null, null, "reason" to "open the details", "category" to "reading"),
+                call("fail", null, null, null, "reason" to "Stop."),
+            ),
+        )
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "2" }) {
+            readout = "00h 00m 12s"
+            timer()
+        }
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "6" }) {
+            readout = "00h 01m 22s"
+            timer()
+        }
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "Lap" }) {
+            lap = "Lap 1 00:12"
+            timer()
+        }
+        harness.screen.on({ action, snapshot -> (action as? ScreenAction.Tap)?.key?.let(snapshot::element)?.label == "Details" }) {
+            ScreenBuilder.screen("com.example.clock", "Details") {
+                text("Started at 09:49", 300, viewId = "timer_time")
+                text("Sunday, October 8", 500)
+            }
+        }
+
+        harness.run("Set a timer for 16 seconds")
+
+        val first = harness.requestText(1)
+        assertTrue(first, "Readout: its digits went from \"1\" to \"12\" with the key \"2\"." in first)
+        val second = harness.requestText(2)
+        assertTrue(second, "Readout: its digits went from \"12\" to \"122\" with the key \"6\", which is not \"12\" followed by that key." in second)
+        // A text with digits that a tap added is no readout that it changed, and neither is another screen with digits on it.
+        val third = harness.requestText(3).substringAfter("Result (step 3)")
+        assertFalse(third, "Readout:" in third)
+        val fourth = harness.requestText(4).substringAfter("Result (step 4)")
+        assertFalse(fourth, "Readout:" in fourth)
+    }
+
+    // A79, finding 1: a readout comes from the screen's redaction pass, never from its digits alone. A verification code that a
+    // tap changes is a secret of the screen after the tap, so no readout names it, neither the code before nor the new one.
+    @Test
+    fun aCodeThatATapChangesNeverReachesTheModelAsAReadout() = runTest {
+        var code = "482913"
+        fun screen() = ScreenBuilder.screen("com.example.login") {
+            text("Your verification code is $code", 300, viewId = "message")
+            button("New code", 600)
+        }
+        val first = screen()
+        code = "731046"
+        val harness = Harness(
+            first,
+            listOf(call("tap", "New code", null, null, "reason" to "get another code", "category" to "reading"), call("fail", null, null, null, "reason" to "Stop.")),
+        )
+        harness.screen.onTap("New code", screen())
+
+        harness.run("Get a new code")
+
+        val sent = sent(harness)
+        assertFalse("the new code reached the model", "731046" in sent)
+        assertFalse("the old code reached the model", "482913" in sent)
+        assertFalse(harness.requestText(1), "Readout:" in harness.requestText(1))
+    }
+
+    // A79, finding 6: texts that share a view ID, as the rows of a list do, are no readout by their ID; a tap that changes
+    // none of them names no readout.
+    @Test
+    fun textsThatShareAViewIdMakeNoReadout() = runTest {
+        val screen = ScreenBuilder.screen("com.example.timers") {
+            text("10 min", 300, viewId = "time")
+            text("20 min", 450, viewId = "time")
+            button("Refresh", 600)
+        }
+        val harness = Harness(
+            screen,
+            listOf(call("tap", "Refresh", null, null, "reason" to "refresh", "category" to "reading"), call("fail", null, null, null, "reason" to "Stop.")),
+        )
+        harness.screen.onTap("Refresh", screen)
+
+        harness.run("Refresh the timers")
+
+        val result = harness.requestText(1).substringAfter("Result (step 1)")
+        assertFalse(result, "Readout:" in result)
+    }
+
+    // A79, finding 2: a data-sensitive text, or a row that one holds, is never read in pages: its whole text stays on the phone.
+    @Test
+    fun lookCloserNeverPagesADataSensitiveText() = runTest {
+        val secret = "a".repeat(400) + " ZQXSUFFIX"
+        for (inRow in listOf(false, true)) {
+            val built = ScreenBuilder.screen("com.example.vault") {
+                if (inRow) {
+                    val row = button(null, 300, viewId = "entry")
+                    text(secret, 310, parent = row)
+                } else {
+                    text(secret, 300, viewId = "entry")
+                }
+            }
+            val screen = built.copy(elements = built.elements.map { if (it.text == secret) it.copy(dataSensitive = true) else it })
+            val harness = Harness(
+                screen,
+                listOf(call("look_closer", null, null, null, "target" to mapOf("contains" to "aaaa"), "reason" to "read it all"), call("fail", null, null, null, "reason" to "Stop.")),
+            )
+
+            harness.run("Read the entry")
+
+            assertFalse("the text past the cut reached the model (row: $inRow)", "ZQXSUFFIX" in sent(harness))
+        }
+    }
+
+    // Every text that went to a model in the run: its requests, its audits and its vision parses.
+    private fun sent(harness: Harness): String = (harness.model.requests + harness.model.audits + harness.model.parses).joinToString("\n") { harness.text(it) }
 
     // Plan 7F: with more than 4 numbers on the screen, the card offers none; the owner gives the number on its keypad,
     // which keeps to the highest number.
@@ -144,7 +374,7 @@ class AgentToolsTest {
         }
         val harness = Harness(screen, listOf(look, look, look, call("fail", null, null, null, "reason" to "Stop.")), model = withImages)
         harness.eyes.lines = listOf(OcrLine("Pay now", IntRect(40, 300, 1040, 420), 0.95))
-        harness.owner.answers += listOf(Answer.Text("Yes."), Answer.Number(1))
+        harness.owner.answers += listOf(Answer.Text("Yes."), Answer.Text("No"), Answer.Number(1))
 
         harness.run("Pay the bill")
 

@@ -44,6 +44,7 @@ import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.CalendarInfo
 import dev.kestrel.agent.port.Capture
+import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataPort
@@ -52,6 +53,7 @@ import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
@@ -71,8 +73,10 @@ import dev.kestrel.providers.chat.ImageType
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenSnapshot
+import dev.kestrel.screen.model.ScreenTree
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -129,6 +133,17 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
         return current
     }
 
+    /**
+     * What a read past every cache shows when the screen changed without an event that Kestrel has handled yet: [snapshot]
+     * still gives [current], and [reread] gives this. Null: the screen is [current].
+     */
+    var unreported: ScreenSnapshot? = null
+
+    override suspend fun reread(): ScreenSnapshot? {
+        onSnapshot()
+        return unreported ?: current
+    }
+
     override suspend fun act(action: ScreenAction): ActionOutcome {
         beforeAct(action)
         return perform(action)
@@ -147,7 +162,7 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
         val rule = rules.firstOrNull { it.matches(action, screen) }
         current = when {
             rule != null -> rule.next(screen)
-            action is ScreenAction.SetText -> typed(screen, action.key, action.text)
+            action is ScreenAction.SetText -> typed(screen, action.key, action.text, action.place)
             action is ScreenAction.SetSlider -> screen.copy(elements = screen.elements.map { if (it.key == action.key) it.copy(sliderPercent = action.percent) else it })
             else -> screen
         }
@@ -182,12 +197,32 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
 
     override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean = inFront(packageName)
 
+    /**
+     * How long the waits for a launch's screen took, as the app's wait takes them: no time for a new window, or for the
+     * window in front with other elements; [LaunchShown.ALREADY_SHOWN_MILLIS] for the window in front unchanged; the whole
+     * wait when [inFront] says that the app did not come.
+     */
+    var launchWaitMillis = 0L
+
+    override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): LaunchShown {
+        if (!inFront(packageName)) return LaunchShown.NOT_SHOWN.also { launchWaitMillis += millis }
+        val window = current?.let(ScreenTree::frontWindow)?.id
+        val shown = { screen: ScreenSnapshot? -> screen?.elements?.filter { it.windowId == window } }
+        if (window == null || window != ScreenTree.frontWindow(before)?.id || shown(current) != shown(before)) return LaunchShown.OPENED
+        launchWaitMillis += LaunchShown.ALREADY_SHOWN_MILLIS
+        return LaunchShown.ALREADY_SHOWN
+    }
+
     override fun toString(): String = "FakeScreen(actions=${actions.size})"
 
     companion object {
         /** [screen] with [text] in the field with [key], as Android shows a typed field. */
-        fun typed(screen: ScreenSnapshot, key: String, text: String): ScreenSnapshot = screen.copy(
-            elements = screen.elements.map { if (it.key == key) it.copy(text = text, label = text.ifEmpty { it.hint }) else it },
+        fun typed(screen: ScreenSnapshot, key: String, text: String, place: TextPlace = TextPlace.WHOLE): ScreenSnapshot = screen.copy(
+            elements = screen.elements.map { field ->
+                if (field.key != key) return@map field
+                val whole = place.result(field.text.orEmpty(), text)
+                field.copy(text = whole, label = whole.ifEmpty { field.hint })
+            },
         )
     }
 }
@@ -408,35 +443,60 @@ class FakeClock(var step: Long = 0) : AgentClock {
 
 /**
  * Kestrel's eyes in the tests: a capture of [width] × [height], the given OCR lines, and a fixed JPEG. [captures] counts
- * the captures; [onRead] runs on every OCR pass, before its lines: a test may change the screen here.
+ * the captures and [targets] holds the window that each one asked for; [front], when a test sets it, gives the screen at
+ * the moment of a capture, which then refuses a target that is no longer in front, as the app's eyes do. Each box that
+ * the default image's `pixels` was asked for is in [pixelBoxes], in screen coordinates. [onRead] runs on every OCR pass,
+ * before its lines: a test may change the screen here.
  */
 class FakeEyes(var lines: List<OcrLine>? = emptyList(), var capture: Capture? = null) : EyesPort {
     var closed = 0
     var captures = 0
     var onRead: suspend () -> Unit = {}
+    var front: (suspend () -> ScreenSnapshot?)? = null
+    val targets = mutableListOf<CaptureTarget>()
+    val pixelBoxes = mutableListOf<IntRect>()
+
+    /** The areas that the default capture blacked out, as parts that other windows cover. */
+    var blocked: List<IntRect> = emptyList()
     val encoded = mutableListOf<Pair<List<IntRect>, List<Badge>>>()
+
+    /** The pixels of a box of the default image, in its coordinates; plain white unless a test draws on them. */
+    var draw: (IntRect) -> IntArray = { box -> IntArray(box.width * box.height) { WHITE } }
 
     /** The area of each call of [encode], null for the whole capture. */
     val areas = mutableListOf<IntRect?>()
 
-    override suspend fun capture(): Capture = (
-        capture ?: Capture.Captured(
-            image = object : Capture.Image {
-                override val width = 1080
-                override val height = 2400
+    override suspend fun capture(target: CaptureTarget, eligible: (ScreenSnapshot) -> Boolean): Capture {
+        targets += target
+        front?.invoke()?.let { if (!target.inFront(it) || !eligible(it)) return Capture.NotNow("moved on") }
+        return (
+            capture ?: Capture.Captured(
+                image = object : Capture.Image {
+                    override val width = 1080
+                    override val height = 2400
 
-                override fun close() {
-                    closed++
-                }
-            },
-            originX = 0,
-            originY = 0,
-            appPixels = listOf(IntRect(0, 0, 1080, 2400)),
-            blocked = emptyList(),
-        )
-        ).also { captures++ }
+                    override fun pixels(box: IntRect): IntArray {
+                        pixelBoxes += box
+                        return draw(box)
+                    }
+
+                    override fun close() {
+                        closed++
+                    }
+                },
+                originX = 0,
+                originY = 0,
+                appPixels = listOf(IntRect(0, 0, 1080, 2400)),
+                blocked = blocked,
+            )
+            ).also { captures++ }
+    }
+
+    /** The regions of each call of [read], in order. */
+    val regions = mutableListOf<List<IntRect>>()
 
     override suspend fun read(capture: Capture.Captured, regions: List<IntRect>, exclude: List<IntRect>): List<OcrLine>? {
+        this.regions += regions
         onRead()
         return lines
     }
@@ -457,6 +517,10 @@ class FakeEyes(var lines: List<OcrLine>? = emptyList(), var capture: Capture? = 
     }
 
     override fun toString(): String = "FakeEyes"
+
+    private companion object {
+        const val WHITE = 0xFFFFFFFF.toInt()
+    }
 }
 
 /**
@@ -559,6 +623,7 @@ class FakeGuidance(
     var skillTexts: Map<String, String> = emptyMap(),
     override val routineWrites: FakeRoutineWrites = FakeRoutineWrites(),
     override val uses: FakeUses = FakeUses(),
+    override var routes: dev.kestrel.agent.guidance.RouteMemory? = null,
 ) : GuidancePort {
     var reads = 0
         private set

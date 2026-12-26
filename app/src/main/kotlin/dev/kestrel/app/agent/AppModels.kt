@@ -160,7 +160,11 @@ internal class AndroidApps(private val context: Context) : AppsPort {
         packages.queryIntentActivities(launcher, PackageManager.ResolveInfoFlags.of(0))
             .map { info ->
                 val app = info.activityInfo.packageName
-                LauncherApp(info.loadLabel(packages).toString(), app, version(packages, app))
+                val installed = packageInfo(packages, app)
+                val signer = installed?.signingInfo?.apkContentsSigners?.singleOrNull()?.let {
+                    java.security.MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).toHexString()
+                }
+                LauncherApp(info.loadLabel(packages).toString(), app, installed?.versionName, signer)
             }
             .distinctBy { it.packageName }
     }
@@ -174,8 +178,8 @@ internal class AndroidApps(private val context: Context) : AppsPort {
         }
     }
 
-    private fun version(packages: PackageManager, app: String): String? = try {
-        packages.getPackageInfo(app, PackageManager.PackageInfoFlags.of(0)).versionName
+    private fun packageInfo(packages: PackageManager, app: String) = try {
+        packages.getPackageInfo(app, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
     } catch (e: PackageManager.NameNotFoundException) {
         null
     }

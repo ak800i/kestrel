@@ -110,13 +110,14 @@ object ConfirmationBuilder {
             return ask("Send to $title on $app: '$shown'?", shown, listOf(title))
         }
         if (category == Category.DELETING) {
-            // Only the selected rows of a list count, never a checked switch beside it (review 2 M8).
-            val selected = window?.let { ContextRules.checkedRows(screen, it.id).size } ?: 0
             val title = window?.let { ScreenTitle.of(screen, it, label, withRule3 = false) }
                 ?.takeIf { !sameName(it, label) }
                 ?.let { Placeholders.forConfirmation(task.hide(it)) }
+            val scope = DeleteScope.of(screen, pressed, window)
+            if (scope is DeleteScope.Selection) return ask("Delete ${scope.count} ${if (scope.count == 1) "item" else "items"} in $app?", "${scope.count}")
+            val row = (scope as? DeleteScope.Row)?.let { rowShown(screen, it.row, task) }
             return when {
-                selected > 0 -> ask("Delete $selected ${if (selected == 1) "item" else "items"} in $app?", "$selected")
+                row != null -> ask("Delete '$row' in $app?", row)
                 title != null -> ask("Delete '$title' in $app?", title)
                 else -> Decision.HandOver(
                     HandOver(HandOverKind.RECIPIENT, "I can't see what this deletes. Please check it and do it yourself, then say 'Kestrel, continue'."),
@@ -124,6 +125,7 @@ object ConfirmationBuilder {
             }
         }
         val target = name ?: proposal.pointText ?: "this"
+        if (category == Category.ACCEPTING_TERMS) return ask("Accept the terms in $app with '$target'?", null)
         return ask("Tap '$target' in $app?", null)
     }
 
@@ -185,6 +187,13 @@ object ConfirmationBuilder {
     /** The app's launcher label, or the last part of its package. */
     fun appName(label: String?, packageName: String?): String =
         label?.takeIf { it.isNotBlank() } ?: packageName?.substringAfterLast('.') ?: "this app"
+
+    /**
+     * A row of a list as a delete's question names it: its name as the screen shows it, with the task's secrets hidden and
+     * a placeholder named by its kind; null for a row without a name. A loop's question names its rows by the same rule.
+     */
+    fun rowShown(screen: ScreenSnapshot, row: Int, task: TaskSafety): String? =
+        ContextRules.rowName(screen, row)?.let { Placeholders.forConfirmation(task.hide(it)) }
 
     /**
      * An e-mail's question: every address and name in the full texts and descriptions of To, Cc and Bcc, also text that

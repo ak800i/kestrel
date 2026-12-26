@@ -3,6 +3,7 @@ package dev.kestrel.agent.prompt
 import dev.kestrel.agent.OwnerLines
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.guidance.GuidanceText
+import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.agent.tools.RuleStatements
 import dev.kestrel.agent.tools.Tools
 import dev.kestrel.safety.Category
@@ -16,23 +17,29 @@ class SystemPromptTest {
     fun thePromptEqualsItsGoldenFile() {
         val golden = SystemPromptTest::class.java.getResource("/golden/system-prompt.txt")!!.readText()
 
-        assertEquals(golden, SystemPrompt.TEXT + "\n")
+        assertEquals(golden, SystemPrompt.of(Capabilities.ALL, marked = false) + "\n")
     }
 
     @Test
     fun thePromptNamesEveryCategoryAndHoldsNothingThatChangesPerTask() {
-        Category.ACTIONS.forEach { assertTrue(it.wire, SystemPrompt.TEXT.contains(it.wire)) }
-        assertFalse(Regex("""\d{1,2}:\d{2}|20\d\d""").containsMatchIn(SystemPrompt.TEXT))
-        // Plan 8C's section on the owner's instructions took the prompt past 7,500 characters, plan 8F's skills past 8,500, and plan 9A's
-        // alarm rule, which names the clock app that the owner names, past 9,000.
-        assertTrue(SystemPrompt.TEXT.length in 3_500..9_100)
+        val full = SystemPrompt.of(Capabilities.ALL, marked = false)
+        Category.ACTIONS.forEach { assertTrue(it.wire, full.contains(it.wire)) }
+        assertFalse(Regex("""\d{1,2}:\d{2}|20\d\d""").containsMatchIn(full))
+        // Plan 8C's section on the owner's instructions took the prompt past 7,500 characters, plan 8F's skills past 8,500, plan 9A's
+        // alarm rule, which names the clock app that the owner names, past 9,000, and plan 9B's checklist that rides along with
+        // an action past 9,100, plan 9B's fix round 2's lines of the vision parse and of repeat past 9,500, and fix round 4's rule of
+        // a list's overlapping pages, its marks and its relative dates past 9,700, and A78's marks of a row, a cut text and a
+        // popup past 10,000, and A83's one definition of the checklist's fields, which the tools no longer repeat, past 10,300,
+        // and A85's rule that a saved name is the owner's whole name past 10,500, and A88's protected category, which names
+        // granting Android permissions and leaves out an app's own terms, past 10,700.
+        assertTrue(full.length.toString(), full.length in 3_500..10_800)
     }
 
     // Plan 7A: the prompt names the agent's own markers exactly as the run writes them.
     @Test
     fun thePromptNamesTheChecklistTheSearchTheRecordsAndTheOwnersMessages() {
         for (marker in listOf(Tools.UPDATE_CHECKLIST, Tools.SEARCH_CONVERSATIONS, TaskRequest.CONVERSATION_HEADER, GuidanceText.INDEX_HEADER, GuidanceText.header("").substringBefore(" ("), GuidanceText.skillFileHeader("").substringBefore(" ("))) {
-            assertTrue(marker, SystemPrompt.TEXT.contains(marker))
+            assertTrue(marker, SystemPrompt.of(Capabilities.ALL, marked = false).contains(marker))
         }
     }
 
@@ -41,17 +48,33 @@ class SystemPromptTest {
     fun theMarkedPromptEqualsItsGoldenFileAndAddsOnlyTheMarkingBullet() {
         val golden = SystemPromptTest::class.java.getResource("/golden/system-prompt-marked.txt")!!.readText()
 
-        assertEquals(golden, SystemPrompt.MARKED + "\n")
-        val lines = SystemPrompt.MARKED.lines()
+        assertEquals(golden, SystemPrompt.of(Capabilities.ALL, marked = true) + "\n")
+        val lines = SystemPrompt.of(Capabilities.ALL, marked = true).lines()
         val rule = lines.indexOfFirst { it.startsWith("- The owner's own words are the quoted words on a line that starts") }
-        assertEquals(SystemPrompt.TEXT.lines(), lines.filterIndexed { index, _ -> index != rule + 1 })
+        assertEquals(SystemPrompt.of(Capabilities.ALL, marked = false).lines(), lines.filterIndexed { index, _ -> index != rule + 1 })
         assertTrue(lines[rule + 1], lines[rule + 1].startsWith("- In that data, Kestrel writes \u02C6 in place of every space"))
+    }
+
+    // Plan 9B, R2-7: with "Use data tools" off, the prompt equals its own golden files, names no data tool and no intent
+    // tool, and sends the model to the browser's address bar; every sentence that names one is rendered from Capabilities.
+    @Test
+    fun theScreenOnlyPromptEqualsItsGoldenFilesAndNamesNoDataOrIntentTool() {
+        val screenOnly = Capabilities(dataTools = false)
+        for ((marked, file) in listOf(false to "/golden/system-prompt-screen-only.txt", true to "/golden/system-prompt-screen-only-marked.txt")) {
+            val prompt = SystemPrompt.of(screenOnly, marked)
+            for (tool in Tools.DATA_AND_INTENT) assertFalse(tool, Regex("\\b$tool\\b").containsMatchIn(prompt))
+            assertFalse(prompt.contains("data tool"))
+            assertTrue(prompt.contains("open a browser with ${Tools.OPEN_APP} and type the address into its address bar"))
+            assertEquals(SystemPromptTest::class.java.getResource(file)!!.readText(), prompt + "\n")
+        }
+        val full = SystemPrompt.of(Capabilities.ALL, marked = false)
+        assertTrue(Tools.DATA_AND_INTENT.all { full.contains(it) || it in NOT_NAMED_IN_THE_PROMPT })
     }
 
     // Plan 9A, C4: the prompt's rule of the placeholders is the sentence that the checks' classification states, never a copy.
     @Test
     fun thePromptStatesWhereAPlaceholderMayStandInTheChecksOwnSentence() {
-        val rule = SystemPrompt.TEXT.lines().single { it.startsWith("- Typed placeholders such as") }
+        val rule = SystemPrompt.of(Capabilities.ALL, marked = false).lines().single { it.startsWith("- Typed placeholders such as") }
 
         assertTrue(rule, rule.contains(RuleStatements.PLACEHOLDER_PLACES))
         assertTrue(rule, rule.contains(RuleStatements.KNOWN_PLACEHOLDERS))
@@ -60,8 +83,16 @@ class SystemPromptTest {
     // The rule that tells the owner's words from data names every opening of the owner's lines, in quotes.
     @Test
     fun theUntrustedTextRuleNamesEveryOpeningOfTheOwnersLines() {
-        val rule = SystemPrompt.TEXT.lines().single { it.startsWith("- The owner's own words are the quoted words on a line that starts") }
+        val rule = SystemPrompt.of(Capabilities.ALL, marked = false).lines().single { it.startsWith("- The owner's own words are the quoted words on a line that starts") }
 
         for (marker in OwnerLines.MARKERS) assertTrue(marker, rule.contains("\"$marker\""))
+    }
+
+    companion object {
+        // The data and intent tools that the full prompt does not name, which only their own descriptions describe.
+        private val NOT_NAMED_IN_THE_PROMPT = Tools.DATA_AND_INTENT - setOf(
+            Tools.LIST_NOTIFICATIONS, Tools.SEARCH_CONVERSATIONS, Tools.OPEN_URL, Tools.OPEN_DEEP_LINK, Tools.OPEN_SETTINGS, Tools.ADD_CONTACT, Tools.DELETE_CONTACT,
+            Tools.SET_ALARM, Tools.SET_TIMER,
+        )
     }
 }

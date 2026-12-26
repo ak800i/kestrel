@@ -9,10 +9,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.kestrel.screen.act.ScrollActions
-import dev.kestrel.screen.act.SliderMath
 import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScrollAxis
+import dev.kestrel.screen.model.SliderPercent
 import dev.kestrel.screen.model.WindowKind
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -45,7 +45,7 @@ internal class AccessibilityNodeData(val info: AccessibilityNodeInfo) : NodeData
     override val slider: Boolean
         get() = info.isEnabled && hasRange && info.actionList.any { it.id in SLIDER_ACTIONS }
     override val sliderPercent: Int?
-        get() = if (!slider) null else info.rangeInfo?.let { SliderMath.percent(it.min, it.max, it.current) }
+        get() = if (!slider) null else info.rangeInfo?.let { SliderPercent.of(it.min, it.max, it.current) }
     override val actions: Set<ElementAction> get() = info.actionList.mapNotNullTo(mutableSetOf()) { STANDARD_ACTIONS[it.id] }
     override val tooltip: String? get() = info.tooltipText?.toString()
     override val scrollAxis: ScrollAxis?
@@ -54,6 +54,17 @@ internal class AccessibilityNodeData(val info: AccessibilityNodeInfo) : NodeData
         } else {
             val offered = info.actionList.mapTo(HashSet()) { it.id }
             ScrollActions.elementAxis(ScrollActions.axis(offered, className, info.collectionInfo?.rowCount, info.collectionInfo?.columnCount))
+        }
+    override val listRow: Int? get() = info.collectionItemInfo?.rowIndex
+
+    // A list of one column or one row counts its items in the other dimension; a grid's rows are no count of items.
+    override val listCount: Int?
+        get() = info.collectionInfo?.let { collection ->
+            when {
+                collection.columnCount == 1 && collection.rowCount >= 0 -> collection.rowCount
+                collection.rowCount == 1 && collection.columnCount >= 0 -> collection.columnCount
+                else -> null
+            }
         }
     override val childCount: Int get() = info.childCount
 

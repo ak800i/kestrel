@@ -12,6 +12,16 @@ class AppNamesTest {
     private val apps = listOf(calendar, maps, LauncherApp("Settings", "com.android.settings", "17"))
 
     @Test
+    fun splitAndJoinedProductNamesStillRequireTheRightMakerAndRespectAmbiguity() {
+        val editor = LauncherApp("PhotoBook", "org.acme.photobook.pro", "1")
+        val other = LauncherApp("Photo Book", "org.other.photobook.pro", "1")
+        assertEquals(AppPick.One(editor), AppNames.resolve("Acme Photo Book Pro", listOf(editor, other)))
+        assertEquals(AppPick.One(other), AppNames.resolve("Other PhotoBook Pro", listOf(editor, other)))
+        assertEquals(AppPick.Several(listOf(editor, other)), AppNames.resolve("Photo Book Pro", listOf(editor, other)))
+        assertEquals(AppPick.None, AppNames.resolve("Acme Photo Book Pro", listOf(editor, other), setOf(other.packageName)))
+    }
+
+    @Test
     fun aPackageThatIsNotInstalledIsNoMatchAndANearLabelStillGoesThroughTheMatcher() {
         // Google Calendar is not installed: its package names no app, and never comes near Samsung's "Calendar".
         assertEquals(AppPick.None, AppNames.resolve("com.google.android.calendar", apps))
@@ -24,6 +34,22 @@ class AppNamesTest {
         assertEquals(AppPick.None, AppNames.resolve("Calender", apps, among = setOf(maps.packageName)))
         assertEquals(AppPick.None, AppNames.resolve(calendar.packageName, apps, among = setOf(maps.packageName)))
         assertEquals(AppPick.One(calendar), AppNames.resolve("Calender", apps, among = setOf(calendar.packageName)))
+    }
+
+    // Plan 9B's fix round 1: an app's fuller name, its maker's words or its edition with its launcher name, finds it, and
+    // tells it from another app of the same launcher name.
+    @Test
+    fun aFullerNameWithWordsOfThePackageFindsTheAppAndTellsItFromOneOfTheSameName() {
+        val acme = LauncherApp("Calendar", "com.acmesoft.calendar.pro", "6.22")
+        val sms = LauncherApp("SMS Messenger", "com.acmesoft.smsmessenger", "5.18")
+        val installed = apps + acme + sms
+
+        assertEquals(AppPick.One(acme), AppNames.resolve("Acme Calendar Pro", installed))
+        assertEquals(AppPick.One(sms), AppNames.resolve("Acme SMS Messenger", installed))
+        assertEquals(AppPick.One(calendar), AppNames.resolve("Samsung Calendar", installed))
+        assertEquals(AppPick.Several(listOf(calendar, acme)), AppNames.resolve("Calendar", installed))
+        // A word that neither the launcher name nor the package holds names no app this way.
+        assertEquals(AppPick.None, AppNames.resolve("Outlook Calendar", installed, among = setOf(sms.packageName)))
     }
 
     @Test

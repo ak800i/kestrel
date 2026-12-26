@@ -4,6 +4,7 @@ import dev.kestrel.agent.AgentPorts
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.TaskReport
+import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.GuidancePin
 import dev.kestrel.agent.port.ModelChoice
@@ -62,6 +63,10 @@ class FakeGoalEnvironment(
     var refusal: RoundSetup.Refused? = null
     var knownNames: Set<String> = emptySet()
     var asksAfterReport = true
+
+    /** Whether each round is readied with test mode lifted, and the command's own limits that it is readied with (plan 9B). */
+    var testModeLifted = false
+    var limits: GoalLimits? = null
     var released = 0
     var beforeCall: suspend (Int) -> Unit = {}
     var afterCall: (Int) -> Unit = {}
@@ -102,7 +107,7 @@ class FakeGoalEnvironment(
             is RoundGuidance.Pinned -> guidance.pin.context to guidance.pin
             is RoundGuidance.Routine -> guidance.context to null
         }
-        return RoundSetup.Ready(ports, settings, "task-${starts.size}-0a1b2c3d", knownNames, touches, asksAfterReport, context, roundPin) { released++ }
+        return RoundSetup.Ready(ports, settings, "task-${starts.size}-0a1b2c3d", knownNames, touches, asksAfterReport, context, roundPin, testModeLifted, limits) { released++ }
     }
 
     override fun sentence(report: TaskReport): String = sentenceOf(report)
@@ -124,7 +129,10 @@ class FakeGoalEnvironment(
         override val model: ModelInfo
             get() = scripted.model.let { it.copy(choice = choice, lightweight = it.lightweight.copy(takesImages = it.lightweight.takesImages || images)) }
 
+        // The hooks number the requests as [ScriptedModel.requests] does: a step's or a draft's; an audit or a parse beside the
+        // run's steps calls neither hook, so that a test's numbers stay those of its script (plan 9B, A81).
         override suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse {
+            if (scripted.aside(request)) return scripted.call(role, request, step)
             before(scripted.requests.size + 1)
             return scripted.call(role, request, step).also { after(scripted.requests.size) }
         }

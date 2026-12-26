@@ -1,5 +1,6 @@
 package dev.kestrel.screen.read
 
+import android.view.accessibility.AccessibilityEvent
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.WindowKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -44,8 +45,87 @@ class SnapshotCacheTest {
             tracker.onScreenChanged()
         }
 
-        assertTrue(cache.awaitAfterAction())
+        assertTrue(cache.awaitAfterAction(cache.now()))
         assertEquals("detail", cache.current())
+    }
+
+    // Plan 9B, ContactsAddContact: the activity that a tap started in another app's process, which started cold, sent its
+    // first event about a second after the tap; the snapshot after the action must show it, not the screen before. The
+    // tapped view's own click event came first, about 200 ms after the tap, as on kestrel-api37 and kestrel-aw.
+    @Test
+    fun theSnapshotAfterAnActionShowsTheActivityThatItStartedInAColdProcess() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val cache = SnapshotCache(tracker) { if (tracker.now() < 1_900) "dialer" else "editor" }
+        assertEquals("dialer", cache.current())
+        delay(1_000)
+        val tapped = cache.now()
+        launch {
+            delay(200)
+            tracker.onScreenChanged(reaction = ScreenEvents.reacts(AccessibilityEvent.TYPE_VIEW_CLICKED))
+            delay(700)
+            tracker.onScreenChanged(window = 7)
+        }
+
+        assertTrue(cache.awaitAfterAction(tapped))
+        assertEquals("editor", cache.current())
+        assertEquals(tapped + 900 + ScreenChangeTracker.ACTION_QUIET_MILLIS, tracker.now())
+    }
+
+    // A swipe's list scrolled while the finger was still on the screen, and its events ended before the gesture did: the
+    // wait after it counts that reaction and does not wait for another one until the limit.
+    @Test
+    fun aReactionDuringTheActionCountsForTheWaitAfterIt() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        val cache = SnapshotCache(tracker) { "list" }
+        delay(1_000)
+        val dispatched = cache.now()
+        launch {
+            delay(100)
+            tracker.onScreenChanged()
+        }
+        // The gesture ends 300 ms after its dispatch.
+        delay(300)
+
+        assertTrue(cache.awaitAfterAction(dispatched))
+        assertEquals(dispatched + 300 + ScreenChangeTracker.ACTION_QUIET_MILLIS, tracker.now())
+    }
+
+    // Plan 9B, A88: a notes editor enabled its Save and its Undo 500 ms after the last change of its text, without an event
+    // that Kestrel waited for, and the snapshot 200 ms after Kestrel typed still showed both disabled, so the agent and the
+    // completion audit took the edit as saved.
+    @Test
+    fun theSnapshotAfterTypingShowsWhatTheAppChangedAfterAPauseInTheTyping() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        delay(1_000)
+        val typed = tracker.now()
+        val cache = SnapshotCache(tracker) { if (tracker.now() < typed + 50 + 500) "save disabled" else "save enabled" }
+        launch {
+            delay(50)
+            tracker.onScreenChanged()
+        }
+        // Kestrel reads the field back before it waits.
+        delay(100)
+
+        assertTrue(cache.awaitAfterEdit(typed, Editor.AGENT))
+        assertEquals("save enabled", cache.current())
+    }
+
+    // The review of plan 9B: the agent's wait after typing also slowed the owner's dictation, which edits the field once for
+    // each piece of speech. The owner's edits keep the usual wait after an action.
+    @Test
+    fun theOwnersEditKeepsTheUsualWaitAfterAnAction() = runTest {
+        val tracker = ScreenChangeTracker { testScheduler.currentTime }
+        delay(1_000)
+        val typed = tracker.now()
+        val cache = SnapshotCache(tracker) { "field" }
+        launch {
+            delay(50)
+            tracker.onScreenChanged()
+        }
+        delay(100)
+
+        assertTrue(cache.awaitAfterEdit(typed, Editor.OWNER))
+        assertEquals(typed + 100 + ScreenChangeTracker.ACTION_QUIET_MILLIS, tracker.now())
     }
 
     @Test
@@ -54,7 +134,7 @@ class SnapshotCacheTest {
         val cache = SnapshotCache(tracker, loading = { frame: String -> frame == "loading" }) { "loading" }
         val budget = QuietBudget(800)
         withContext(budget) {
-            assertFalse(cache.awaitAfterAction())
+            assertFalse(cache.awaitAfterAction(cache.now()))
             assertEquals(800, tracker.now())
             assertEquals(ScreenChangeTracker.ACTION_QUIET_MILLIS, budget.remainingMillis)
             assertEquals("loading", cache.current())

@@ -150,8 +150,9 @@ data class ModelUsage(
  * its memory entries' first, then its routes', then its skill offer (plans 8E and 8H). [context] counts what entered the
  * run's sent requests (spec 22.9.4; plan 8I): present means measured, so only the run's own `TaskRun` gives it, and a
  * report built anywhere else (a refusal, a local end, a cancelled or failed round, a held goal's end) holds none rather
- * than zeros that nothing measured. [modelId] is the model that the run started with, the profile's lightweight model,
- * and [usage] each model that answered the run, in the order of their first answers, with its own credits and tokens
+ * than zeros that nothing measured. [claim] is the run's final claim ([Claim]; plan 9B, decision 25), and [said] holds the
+ * texts of its `say` calls as the owner heard them, which only a debug build's benchmark session hands on
+ * (`BenchmarkAnswer`). [failure] is where Kestrel's own failure ended an [EndReason.KESTREL_ERROR] run. [modelId] is the model that the run started with, the profile's lightweight model, and [usage] each model that answered the run, in the order of their first answers, with its own credits and tokens
  * (spec 11.7; plan 8I's fix round, F1): the run's [credits] and tokens are their sums, so that every reader of the report,
  * the debug hook and the evaluation's budget alike, reads one record. toString prints only kinds and counts (D25).
  */
@@ -188,6 +189,15 @@ data class TaskReport(
     val modelSwitch: ModelSwitch? = null,
     /** What the run's working memory did (plan 9A, Task 7), which the measurements of decision 2 read. */
     val memory: MemoryCounts = MemoryCounts(),
+    val claim: Claim = Claim.NONE,
+    val said: List<String> = emptyList(),
+    val failure: ErrorTrace? = null,
+    /** The completion audit's outcome (plan 9B, Task 11; decision 25), kept apart from the end and the claim. */
+    val audit: AuditOutcome = AuditOutcome.NotRun,
+    /** The vision parses of the run (plan 9B, Task 10), by their outcomes. */
+    val vision: VisionCounts = VisionCounts(),
+    /** The run's readings of a list's formatting (spec 11.6), by counts and time. */
+    val formatting: FormattingCounts = FormattingCounts(),
 ) {
     init {
         require((end == EndReason.INTERRUPTED) == (interruption != null)) { "An interruption has a cause, and only it has one." }
@@ -207,5 +217,59 @@ data class TaskReport(
             "sends=${sends.size}, recipients=${recipients.size}, steps=$steps, workMillis=$workMillis, credits=$credits, " +
             "tokens=${inputTokens + outputTokens}, cacheRead=$cacheRead, models=${usage.size}, confirmed=$confirmed, unconfirmed=$unconfirmed, " +
             "beforeTestMode=$beforeTestMode, shareItems=$shareItems, recording=${recording != null}, " +
-            "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size}, context=$context, switches=$switches, memory=$memory)"
+            "suggestions=${suggestions.size}, checklist=$checklist, interruption=$interruption, path=${path.size}, context=$context, " +
+            "switches=$switches, memory=$memory, claim=$claim, audit=${audit.wire}, said=${said.size}, failure=${failure?.exceptions?.firstOrNull()})"
+}
+
+/**
+ * A run's final claim (plan 9B, decision 25), kept apart from its end: [COMPLETE] for a `finish` that the host's check
+ * accepted, or that it could not verify ([EndReason.UNVERIFIED]); [IMPOSSIBLE] for `fail`, the model's report that the
+ * task cannot be done; [NONE] for every other end, such as a limit or a provider's error.
+ */
+enum class Claim(val wire: String) {
+    COMPLETE("complete"),
+    IMPOSSIBLE("impossible"),
+    NONE("none"),
+}
+
+/**
+ * A run's audit outcome as its report and its line name it (plan 9B, decision 25): `not-run` when no claim reached the
+ * audit, `accepted`, `rejected:<n>` after n rejections without an accepted claim, or `unavailable`.
+ */
+sealed interface AuditOutcome {
+    val wire: String
+
+    data object NotRun : AuditOutcome {
+        override val wire: String get() = "not-run"
+    }
+
+    data object Accepted : AuditOutcome {
+        override val wire: String get() = "accepted"
+    }
+
+    data class Rejected(val times: Int) : AuditOutcome {
+        override val wire: String get() = "rejected:$times"
+    }
+
+    data object Unavailable : AuditOutcome {
+        override val wire: String get() = "unavailable"
+    }
+}
+
+/**
+ * How a run's vision parses went (plan 9B, Task 10): how many were [asked], and of those how many [failed] (a provider's
+ * error or a timeout), were [malformed], [disagreed] with OCR, or gave lines that an observation [shown]; [wire] is
+ * `asked/failed/malformed/disagreed/shown`, which a run's line names.
+ */
+data class VisionCounts(val asked: Int = 0, val failed: Int = 0, val malformed: Int = 0, val disagreed: Int = 0, val shown: Int = 0) {
+    val wire: String get() = "$asked/$failed/$malformed/$disagreed/$shown"
+}
+
+/**
+ * How a run's readings of a list's formatting went (spec 11.6): of the [screens] that it read, at how many it [looked],
+ * how many eligible [texts] those had, how many of them it [checked] and found [marked], and the [millis] that the
+ * captures and readings took in all; [wire] is `screens/looked/texts/checked/marked/millis`, which a run's line names.
+ */
+data class FormattingCounts(val screens: Int = 0, val looked: Int = 0, val texts: Int = 0, val checked: Int = 0, val marked: Int = 0, val millis: Long = 0) {
+    val wire: String get() = "$screens/$looked/$texts/$checked/$marked/$millis"
 }

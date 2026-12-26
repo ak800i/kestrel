@@ -260,6 +260,26 @@ class CommandTagsTest {
         assertNull(tags.typed("typed", typed.copy(id = 12), "command"))
     }
 
+    // Plan 9B: a command's number counts across the process's conversations, while the transcript keeps a command's events
+    // under its record, which counts within its conversation, so the tag names the conversation and the record of its work.
+    @Test
+    fun aTagNamesTheConversationAndTheRecordUnderWhichTheTranscriptKeepsItsWork() {
+        val first = ConversationId("0123456789abcdef0123456789abcdef")
+        val second = ConversationId("fedcba9876543210fedcba9876543210")
+        val one = checkNotNull(tags.typed("one", OwnerInput(41, InputChannel.TEXT, InputIntent.Command("turn wifi off"), 0), "command"))
+        tags.onConversationStep(ConversationEvent.Input(one), ConversationState(), MachineStep(ConversationState(id = first, command = 1), listOf(ConversationEffect.StartGoal(1, 1, one, "turn wifi off"))))
+        val two = checkNotNull(tags.typed("two", OwnerInput(42, InputChannel.TEXT, InputIntent.Command("record a clip"), 0), "command"))
+        val opened = ConversationState(id = second, command = 2, goal = GoalState(record = 1, phase = GoalPhase.ACTING, changedAtWall = 0, command = 2))
+        tags.onConversationStep(ConversationEvent.Input(two), ConversationState(command = 1), MachineStep(opened, listOf(ConversationEffect.StartGoal(2, 1, two, "record a clip"))))
+        val go = checkNotNull(tags.typed("go-on", OwnerInput(43, InputChannel.TEXT, InputIntent.Continue, 0), "continue"))
+        tags.onConversationStep(ConversationEvent.Input(go), opened, MachineStep(opened.copy(command = 3), listOf(ConversationEffect.ResumeGoal(3, ResumeCause.LIMIT, null, go))))
+
+        assertEquals(CommandTags.Place(first, 1), tags.tagged("one")?.place)
+        assertEquals(2, tags.tagged("two")?.task)
+        assertEquals(CommandTags.Place(second, 1), tags.tagged("two")?.place)
+        assertEquals(CommandTags.Place(second, 1), tags.tagged("go-on")?.place)
+    }
+
     // Plan 7G's review N1: only the conversation that a tagged input's work opened is the hooks' own: never one that a switch
     // moved into, which may be the owner's past conversation, nor one that a tagged follow-up continues there, nor one
     // that an input without a tag opened.
@@ -695,7 +715,10 @@ class CommandTagsTest {
         for (input in untagged + stop) tags.onConversationStep(ConversationEvent.Input(input), marked, MachineStep(marked, emptyList()))
         tags.onConversationStep(ConversationEvent.Input(command), marked, MachineStep(marked, listOf(ConversationEffect.StartGoal(6, 2, command, "open the maps."))))
         assertEquals(emptyList<ConversationId>(), gone)
-        assertEquals(CommandTags.Tagged(CommandTags.Role.TASK, 0, VoiceHooks.readOf(tagged.text, named = true), task = 6), tags.tagged("stop-first"))
+        assertEquals(
+            CommandTags.Tagged(CommandTags.Role.TASK, 0, VoiceHooks.readOf(tagged.text, named = true), task = 6, place = CommandTags.Place(marked.id!!, 2)),
+            tags.tagged("stop-first"),
+        )
     }
 
     // Re-check of round 11, Minor 4: a session that listens through the hooks' clip microphone hears only their clips

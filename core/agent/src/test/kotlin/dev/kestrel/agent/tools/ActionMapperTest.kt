@@ -23,6 +23,7 @@ import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Point
 import dev.kestrel.safety.Redactor
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.safety.Vault
 import dev.kestrel.screen.model.ElementAction
 import dev.kestrel.screen.model.IntRect
@@ -65,18 +66,44 @@ class ActionMapperTest {
         assertEquals(listOf(ActionKind.TAP_AT, Point(200, 2050), "Pay"), listOf(ocr.kind, ocr.point, ocr.pointText))
     }
 
+    // Plan 9B, fix round 2: a vision parse's text or list item is content, whose words name no action; its button is not.
+    @Test
+    fun aParsedTextIsTappedAsContentAndAParsedButtonAsAControl() {
+        val parsed = builder.build(
+            ObservationInput(
+                1, tree.snapshot(), "Chat",
+                ocr = listOf(
+                    OcrLine("Call with Ana", IntRect(100, 2000, 300, 2100), 1.0, vision = "text"),
+                    OcrLine("Call", IntRect(400, 2000, 600, 2100), 1.0, vision = "button"),
+                    OcrLine("Call", IntRect(700, 2000, 900, 2100), 0.9),
+                ),
+            ),
+        ).table
+
+        val content = (6..8).map { ActionMapper.proposal(AgentCall.Tap(it, "open", Category.READING), parsed, "Chat").pointContent }
+
+        assertEquals(listOf(true, false, false), content)
+    }
+
     @Test
     fun typingUsesTheRevealedTextAndAScrollWithoutATargetTakesTheLargestList() {
         val typed = ActionMapper.screenAction(AgentCall.TypeText(4, "Code [OTP_1]", "type", Category.TYPING_SCREEN_TEXT), table, "Code 483920", Press.ONCE)
         assertEquals("Code 483920", (typed as ScreenAction.SetText).text)
         assertEquals(tree.key(3), typed.key)
         assertEquals("Code [OTP_1]", ActionMapper.proposal(AgentCall.TypeText(4, "Code [OTP_1]", "type", Category.TYPING_SCREEN_TEXT), table, "Chat").text)
+        // Plan 9B, fix round 2: the place of an added text reaches the screen and the safety check.
+        val added = AgentCall.TypeText(4, " later", "add", Category.TYPING_REQUEST, TextPlace.END)
+        assertEquals(TextPlace.END, (ActionMapper.screenAction(added, table, null, Press.ONCE) as ScreenAction.SetText).place)
+        assertEquals(TextPlace.END, ActionMapper.proposal(added, table, "Chat").place)
 
         val scroll = ActionMapper.screenAction(AgentCall.Scroll(Direction.DOWN, null, "more", Category.READING), table, press = Press.VERIFIED)
         assertEquals(tree.key(1), (scroll as ScreenAction.Scroll).key)
         assertEquals("Chats", scroll.expect?.label)
         val empty = builder.build(ObservationInput(1, TestTree().snapshot(), "Chat")).table
         assertEquals(ScreenAction.Scroll(null, Direction.DOWN, null), ActionMapper.screenAction(AgentCall.Scroll(Direction.DOWN, null, "more", Category.READING), empty, press = Press.VERIFIED))
+        // Plan 9B, A77: a far scroll reaches the screen as a fling.
+        val far = ActionMapper.screenAction(AgentCall.Scroll(Direction.UP, null, "top", Category.READING, far = true), empty, press = Press.VERIFIED)
+        assertEquals(ScreenAction.Scroll(null, Direction.UP, null, fling = true), far)
         assertNull(ActionMapper.screenAction(AgentCall.Wait(2, "load"), table, press = Press.VERIFIED))
     }
 

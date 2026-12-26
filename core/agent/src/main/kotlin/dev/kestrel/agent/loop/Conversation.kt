@@ -442,7 +442,11 @@ class Conversation(
     override fun toString(): String = "Conversation(steps=${entries.size - 1}, leftOut=${leftOutSteps.size}, growsOnly=$growing)"
 
     companion object {
-        /** Both roles' limit; the limit includes reasoning on most styles, and unused tokens cost nothing (D3). */
+        /**
+         * The output limit of every request of a run to its models, the steps', the completion audit's and the vision
+         * parse's, for both roles: the limit includes reasoning on most styles, so a smaller one leaves a reasoning model no
+         * room for its answer, and unused tokens cost nothing (D3).
+         */
         const val MAX_OUTPUT_TOKENS = 4_096
 
         /** `prompt_cache_key` for OpenAI's own API: one key for every task, so that tasks share the cached prefix (D5). */

@@ -1,0 +1,34 @@
+{
+  "comment": "The pinned toolchain of plan 9B's AndroidWorld runs (decisions 14 and 22), one version for every environment: scripts\\androidworld.ps1 -Command install downloads each archive, checks its SHA-256 before it extracts anything, and installs requirements.lock with --require-hashes.",
+  "python": {
+    "version": "3.11.9",
+    "url": "https://www.nuget.org/api/v2/package/python/3.11.9",
+    "file": "python.3.11.9.nupkg",
+    "sha256": "9283876d58c017e0e846f95b490da3bca0fc0a6ee1134b2870677cfb7eec3c67"
+  },
+  "ffmpeg": {
+    "version": "7.1.1",
+    "url": "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip",
+    "file": "ffmpeg-7.1.1-essentials_build.zip",
+    "sha256": "04861d3339c5ebe38b56c19a15cf2c0cc97f5de4fa8910e4d47e5e6404e4a2d4"
+  },
+  "androidWorld": {
+    "repository": "https://github.com/google-research/android_world",
+    "commit": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+    "url": "https://github.com/google-research/android_world/archive/55ddaf5edc6f6c25673aed343907d5b9dca66f84.zip",
+    "file": "android_world-55ddaf5e.zip",
+    "sha256": "17b9342b0a46e9b28176977e01ff394e5398fa8d03f42a9845ffca4c6178d044"
+  },
+  "forwarder": {
+    "url": "https://storage.googleapis.com/android_env-tasks/2024.05.13-accessibility_forwarder.apk",
+    "file": "accessibility_forwarder.apk"
+  },
+  "wsl": {
+    "comment": "The approved fallback of decision 22, used only when the native platform gate fails; its archives are pinned when that happens, and install -Platform wsl refuses until they are.",
+    "distribution": "kestrel-aw-runner",
+    "rootfs": null,
+    "python": null,
+    "ffmpeg": null,
+    "adb": null
+  }
+}

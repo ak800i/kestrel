@@ -1,0 +1,6 @@
+{
+  "comment": "The parameters of AndroidWorld's tasks at the pin that the seed does not fix (plan 9B, decision 21, R2-5), found by creating the suite (seed 30, all 116 tasks) in two processes and listing every parameter that differs (instances.find_nonces). A nonce's value must match its pattern; across trials it is compared by its kind only.",
+  "nonces": [
+    {"task": "MarkorCreateFolder", "path": "folder_name", "kind": "time-to-the-second", "pattern": "folder_\\d{8}_\\d{6}"}
+  ]
+}

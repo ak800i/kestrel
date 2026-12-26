@@ -18,9 +18,9 @@ import dev.kestrel.commands.text.Normalizer
  * value and a table IBAN cross any; a card and a JMBG cross one only between plain texts inside one line, or on lines
  * that stand right after one another on a visual line and are not interactive, or between fields' values on lines that
  * stand right after one another on a visual line ([Joined.joins]), with groups of a card's sizes; a token crosses only
- * the joint of a wrapped paragraph; a code crosses none, but a row of fields or texts that show one character each is
- * read as one code ([codeRows]). There is no second rule for a single text: [redact] is the pass over one line of one
- * text.
+ * the joint of a wrapped paragraph; a code crosses none, and a line break inside a text only in a text that holds its
+ * keyword ([codes]), but a row of fields or texts that show one character each is read as one code ([codeRows]). There is
+ * no second rule for a single text: [redact] is the pass over one line of one text.
  */
 class Redactor(val vault: Vault) {
     // A secret's range in the joined plain form, its kind, and the value that the vault keeps when the rule knows it.
@@ -51,7 +51,7 @@ class Redactor(val vault: Vault) {
         )
         val masked = masked(plain, blocks)
         val scope = KeywordScope(joined, keywordRanges(masked), nearby)
-        val codes = codes(masked, scope) + codeRows(masked, joined, scope)
+        val codes = codes(masked, joined, scope) + codeRows(masked, joined, scope)
         val placed = (blocks + codes).sortedBy { it.range.first }.map { hit ->
             hit.range to vault.placeholderFor(hit.kind, hit.value ?: joined.value(hit.range))
         }
@@ -181,12 +181,35 @@ class Redactor(val vault: Vault) {
         Gaps.checkedRuns(joined.plain, joined::textAt, joined::joins, rule).map { Hit(it, kind) }
 
     /**
-     * One-time codes in [masked] (the joined plain form with the other secrets masked): 4 to 8 digits, also in up to three
-     * groups split by one space or dash ([Gaps.CODE_GAP]), never across a line break, where a keyword counts ([scope]).
+     * One-time codes in [masked] (the joined plain form with the other secrets masked) of [joined]: 4 to 8 digits, also in up
+     * to three groups split by one space or dash ([Gaps.CODE_GAP]), where a keyword counts ([scope]). Inside one text that
+     * holds a code keyword, one line break also splits a code ([Gaps.CODE_LINE_GAP]; plan 9B, A80), so that a code whose
+     * groups the text's lines split is found, but only where its groups are no code alone: a code that a line shows alone
+     * stays that line's code, and the numbers on the lines beside it stay.
      */
-    private fun codes(masked: String, scope: KeywordScope): List<Hit> =
-        CODE.findAll(masked).filter { it.value.count(Char::isDigit) in CODE_DIGITS && !inNumber(masked, it.range) && scope.covers(it.range) }
-            .map { Hit(it.range, SecretKind.OTP) }.toList()
+    private fun codes(masked: String, joined: Joined, scope: KeywordScope): List<Hit> {
+        fun code(range: IntRange, digits: Int) = digits in CODE_DIGITS && !inNumber(masked, range) && scope.covers(range)
+        val alone = CODE.findAll(masked).filter { code(it.range, it.value.count(Char::isDigit)) }.map { it.range }.toList()
+        val split = mutableListOf<IntRange>()
+        var from = 0
+        while (true) {
+            val match = CODE_LINES.find(masked, from) ?: break
+            val range = match.range
+            val text = joined.textAt(range.first)
+            val found = '\n' in match.value && joined.textAt(range.last) == text && scope.holds(text) &&
+                code(range, match.value.count(Char::isDigit)) && alone.none { it.first <= range.last && range.first <= it.last }
+            if (found) split += range
+            // A match that is no code goes on at its next group, which may start one.
+            from = if (found) range.last + 1 else nextGroup(match.value)?.let { range.first + it } ?: (range.last + 1)
+        }
+        return (alone + split).sortedBy { it.first }.map { Hit(it, SecretKind.OTP) }
+    }
+
+    // Where the second group of a code's [match] starts in it, or null for a match of one group.
+    private fun nextGroup(match: String): Int? {
+        val gap = match.indexOfFirst { it !in '0'..'9' }.takeIf { it >= 0 } ?: return null
+        return gap + 1
+    }
 
     /**
      * One-time codes that a screen shows one character per field or box: a row of 4 to 8 adjacent texts on one visual
@@ -304,6 +327,9 @@ class Redactor(val vault: Vault) {
         /** Whether a keyword counts for a row of cells in [lines], whose texts hold no keyword themselves. */
         fun coversRow(lines: List<Int>): Boolean = lines.any { line -> keyedTexts[joined.visualLine(line)] > 0 || around(line) }
 
+        /** Whether the text [text] holds a keyword itself. */
+        fun holds(text: Int): Boolean = withKeyword[text]
+
         private fun around(line: Int): Boolean {
             val visual = joined.visualLine(line)
             return nearby || keyed(visual - 1) || keyed(visual + 1) || joined.context(line).any { keyedLines[it] }
@@ -340,6 +366,9 @@ class Redactor(val vault: Vault) {
 
         // Up to three groups ("12 34 56"); a longer number, such as a phone number, has more than 8 digits (review 2-2 New 3).
         val CODE = Regex("(?<![0-9A-Za-z])[0-9]{1,8}(?:${Gaps.CODE_GAP}[0-9]{1,8}){0,2}(?![0-9A-Za-z])")
+
+        // The same, with one line break as a gap too, for a code inside one text that holds a keyword (plan 9B, A80).
+        val CODE_LINES = Regex("(?<![0-9A-Za-z])[0-9]{1,8}(?:${Gaps.CODE_LINE_GAP}[0-9]{1,8}){0,2}(?![0-9A-Za-z])")
         val IBAN_START = Regex("(?<![A-Za-z0-9])[A-Za-z]{2}[0-9]{2}")
         val IBAN = Regex("[A-Za-z]{2}[0-9]{2}(?:[A-Za-z0-9]{11,30}|(?:${Gaps.RUN}[A-Za-z0-9]{4}){2,8}(?:${Gaps.RUN}[A-Za-z0-9]{1,3})?)(?![A-Za-z0-9])")
         val LONG_RUN = Regex("(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])")

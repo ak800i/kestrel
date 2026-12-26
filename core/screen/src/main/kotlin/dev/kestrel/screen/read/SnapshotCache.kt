@@ -78,8 +78,33 @@ class SnapshotCache<T : Any>(
     // Counts the calls of invalidate(), so that a snapshot whose build was already running is not kept.
     private val invalidations = AtomicLong()
 
-    /** The shared post-action wait: silence in the event stream is not readiness while the app shows a loading frame. */
-    suspend fun awaitAfterAction(): Boolean = tracker.awaitQuiet(ScreenChangeTracker.ACTION_QUIET_MILLIS, since = tracker.now()) {
+    /** The tracker's time now, for [awaitAfterAction]'s `dispatchedAt`. */
+    fun now(): Long = tracker.now()
+
+    /**
+     * The shared post-action wait for an action that went to Android at [dispatchedAt] ([ScreenChangeTracker.now], taken
+     * right before the dispatch) and has completed now: silence in the event stream is not readiness while the app shows
+     * a loading frame, and a screen that has not reacted to the action yet is not quiet, for up to
+     * [ScreenChangeTracker.SETTLE_MAX_MILLIS] after the dispatch: an activity that the action starts in another app's
+     * process, which starts cold, sends its first event that late. The quiet time counts from now at the earliest.
+     */
+    suspend fun awaitAfterAction(dispatchedAt: Long): Boolean = awaitAfter(dispatchedAt, atLeastMillis = 0)
+
+    /**
+     * [awaitAfterAction]'s wait after an edit of a field's text by [by]. The agent reads the screen right after its own
+     * typing, so its wait also lasts at least [ScreenChangeTracker.TYPED_SETTLE_MILLIS] from now: an app reacts to typed text
+     * once the typing has paused. The owner's dictation and text commands keep the usual wait, because he sees the screen
+     * himself and each piece of his dictation is an edit of its own.
+     */
+    suspend fun awaitAfterEdit(dispatchedAt: Long, by: Editor): Boolean =
+        awaitAfter(dispatchedAt, if (by == Editor.AGENT) ScreenChangeTracker.TYPED_SETTLE_MILLIS else 0)
+
+    private suspend fun awaitAfter(dispatchedAt: Long, atLeastMillis: Long): Boolean = tracker.awaitQuiet(
+        ScreenChangeTracker.ACTION_QUIET_MILLIS,
+        since = tracker.now(),
+        reaction = ScreenChangeTracker.Reaction(dispatchedAt, ScreenChangeTracker.SETTLE_MAX_MILLIS),
+        atLeastMillis = atLeastMillis,
+    ) {
         !loading(afterQuiet())
     }
 
@@ -158,6 +183,16 @@ class SnapshotCache<T : Any>(
     fun latest(): T? = entry?.value
 
     /**
+     * A snapshot built now, past this cache and past what earlier reads cached ([PlaceCheck.forget]), without a wait for
+     * quiet and without keeping it: for a check that must see the screen as it is, also when no event has told the tracker
+     * of a change yet, such as the tree after a capture (design spec, section 11.6).
+     */
+    suspend fun reread(): T = mutex.withLock {
+        places?.forget()
+        build()
+    }
+
+    /**
      * Makes the next [current] call build a new snapshot, for example before an action is retried. This also holds
      * when another caller is building a snapshot at the same moment.
      */
@@ -177,3 +212,6 @@ class SnapshotCache<T : Any>(
     private fun fresh(): T? =
         entry?.takeIf { it.version == tracker.version.value && it.invalidations == invalidations.get() && !loading(it.value) }?.value
 }
+
+/** Who made an edit of a field's text, which decides the wait after it ([SnapshotCache.awaitAfterEdit]). */
+enum class Editor { AGENT, OWNER }

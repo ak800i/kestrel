@@ -16,7 +16,7 @@ Each line is a hard limit or a pointer to the one place that holds its details.
 
 ## Devices and the owner's data
 
-- Use only `kestrel-api37`, `kestrel-api37b` (the clean twin) and the Galaxy A71 within its limits; never `zoran` or the Galaxy S23+ ([which devices](docs/testing.md#the-devices-and-the-owners-data)).
+- Use only `kestrel-api37`, `kestrel-api37b` (the clean twin), `kestrel-aw`, `kestrel-aw2` and `kestrel-aw3` (AndroidWorld only) and the Galaxy A71 within its limits; never `zoran` or the Galaxy S23+ ([which devices](docs/testing.md#the-devices-and-the-owners-data)).
 - On kestrel-api37 the owner's Google account, Copilot profile, store and unchosen folder stay as he left them, and only builds that [may go there](docs/testing.md#builds-for-kestrel-api37-and-the-a71) are installed; kestrel-api37b never holds an account or a profile ([the owner's data](docs/testing.md#the-owners-data-on-kestrel-api37)).
 - The owner's values (prompts, replies, screen text, heard words) stay on the console, out of every file, log and report.
 
@@ -29,4 +29,4 @@ Each line is a hard limit or a pointer to the one place that holds its details.
 - Worktrees: `scripts\new-worktree.ps1`. Locks: `scripts\lock.ps1`. Proofs: `scripts\Break-OnPurpose.ps1`.
 - Gradle: `scripts\gradle.ps1`, then `scripts\gradle.ps1 --stop`. Install: `scripts\install.ps1`.
 - Device runs, hooks (`scripts\hook.ps1`) and screen reads (`scripts\screen.ps1`) only through their scripts ([testing](docs/testing.md)); evaluation through `scripts\eval.ps1` ([evaluation](docs/evaluation.md)). On `STALLED` (exit code 20), find the root cause before any rerun ([the watchdog](docs/testing.md#the-watchdog-of-long-runs)).
-- After a script change and before each commit: `scripts\test-scripts.ps1`.
+- After a change and before each commit: `scripts\quick-gate.ps1`; the full gate runs in CI on every push and locally before a merge to main or a release ([the quick gate](docs/testing.md#the-quick-gate)).

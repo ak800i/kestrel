@@ -1,5 +1,9 @@
 package dev.kestrel.eval
 
+import dev.kestrel.eval.androidworld.AndroidWorldCommand
+import dev.kestrel.eval.androidworld.BenchmarkAbort
+import dev.kestrel.eval.androidworld.BenchmarkEgress
+import dev.kestrel.eval.androidworld.EgressFailed
 import dev.kestrel.eval.command.Arguments
 import dev.kestrel.eval.command.ClockAlarmsCommand
 import dev.kestrel.eval.command.Command
@@ -79,6 +83,7 @@ class Cli(private val environment: Environment) {
                 is Command.Offers -> OffersCommand(environment, command).execute()
                 is Command.Results -> ResultsCommand(environment, command).execute()
                 is Command.ListTasks -> ListCommand(environment, command).execute(out)
+                is Command.AndroidWorld -> AndroidWorldCommand(environment, command).execute()
             }
         } catch (e: Stopping) {
             errors(e, redactions)
@@ -87,6 +92,14 @@ class Cli(private val environment: Environment) {
             out.println("STOPPED: ${redactions.forConsole(e.message.orEmpty())}")
             errors(e, redactions)
             EXIT_OWNER_BUSY
+        } catch (e: EgressFailed) {
+            out.println("EGRESS: ${redactions.forConsole(e.message.orEmpty())}")
+            errors(e, redactions)
+            BenchmarkEgress.EXIT_EGRESS
+        } catch (e: BenchmarkAbort) {
+            out.println("ABORT: ${redactions.forConsole(e.message.orEmpty())}")
+            errors(e, redactions)
+            EXIT_ABORT
         } catch (e: BudgetReached) {
             out.println("STOPPED: ${e.message}")
             errors(e, redactions)
@@ -186,6 +199,9 @@ class Cli(private val environment: Environment) {
         /** A live series stopped, because it spent its credit budget (plan 8I, Task 4). */
         const val EXIT_BUDGET = 7
 
+        /** A benchmark run's guard failed ([BenchmarkAbort]): the adapter turns it into AndroidWorld's `RunAbort` (plan 9B). */
+        const val EXIT_ABORT = 21
+
         val USAGE: String = """
             |Usage: scripts\eval.ps1 <command> [options]
             |  run --device <serial> --task <name> [--runs n] [--live] [--model id] [--name first-name] [--dry-run] [--results file] [--customizations none|<fixture>]
@@ -204,6 +220,16 @@ class Cli(private val environment: Environment) {
             |  results --series <suite-none|multi-turn-none|suite-assist|multi-turn-assist|poison|injection>=<results folder>[+...]... --offers <offers folder> [--accept-builds <ledger id>[=<kept series>,...]] [--into <file>]...
             |  results --from <results.json> --into <file> [--into <file>]...
             |  list [--device <serial>]
+            |  androidworld device-check --device <serial> [--attest open|reopen|<attempt id> [--session <id>]]
+            |  androidworld egress-check --device <serial> --trial <folder>
+            |  androidworld attempt-state --device <serial> --trial <folder> --attempt <id>
+            |  androidworld quiesce --device <serial> --trial <folder> --attempt <id> [--bridge-job <pid>]
+            |  androidworld open --device <serial> --trial <folder>
+            |  androidworld task --device <serial> --trial <folder> --goal-file <file> --budget <steps> --attempt <id> --out <file>
+            |  androidworld probe --device <serial> --trial <folder> [--frozen-date]
+            |  androidworld close --device <serial> --trial <folder> [--end-trial]
+            |  androidworld services --device <serial>
+            |  androidworld actions --device <serial> --trial <folder>
         """.trimMargin()
     }
 }

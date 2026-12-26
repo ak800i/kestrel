@@ -35,12 +35,12 @@ import dev.kestrel.customization.store.RemovalSummary
 
 /** The switch "Suggest memories, instructions and skills" (spec 22.8; D49), one row that toggles as one. */
 @Composable
-internal fun SuggestionsSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun LearningSwitchRow(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(CustomizationTexts.SWITCH, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(on, onCheckedChange = null)
     }
 }

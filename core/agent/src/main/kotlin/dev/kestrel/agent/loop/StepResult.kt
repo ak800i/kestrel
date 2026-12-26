@@ -167,8 +167,9 @@ object Changes {
     // opening them all from the shade's quick row is a change (plan 9C, Task 22).
     private fun states(snapshot: ScreenSnapshot, hidden: (String?) -> Boolean): Map<String, State> {
         val windows = appWindows(snapshot, hidden)
+        val tiles = SystemUiParts.DEFAULT.tiles(snapshot)
         return snapshot.elements.withIndex()
-            .filter { (index, element) -> element.windowId in windows || SystemUiParts.DEFAULT.isTile(snapshot, index) }
+            .filter { (index, element) -> element.windowId in windows || index in tiles }
             .associate { (_, element) -> element.key to state(element) }
     }
 

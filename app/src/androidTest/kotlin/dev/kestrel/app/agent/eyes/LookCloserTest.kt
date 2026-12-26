@@ -17,6 +17,7 @@ import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.port.ScreenPort
 import dev.kestrel.agent.testing.FakeApps
@@ -63,6 +64,8 @@ class LookCloserTest {
     private class SessionScreen(private val session: ScreenSession) : ScreenPort {
         override suspend fun snapshot(): ScreenSnapshot = session.snapshots.current().snapshot
 
+        override suspend fun reread(): ScreenSnapshot = session.snapshots.reread().snapshot
+
         override suspend fun act(action: ScreenAction): ActionOutcome = when (action) {
             is ScreenAction.TapAt -> when (val result = session.actions.tapAt(action.x, action.y)) {
                 is ActionResult.Done -> ActionOutcome(done = true, method = result.method.name)
@@ -81,6 +84,8 @@ class LookCloserTest {
         override suspend fun hideBadges() = session.hideBadges()
 
         override suspend fun waitForFront(packageName: String?, millis: Long, before: String?): Boolean = true
+
+        override suspend fun waitForOpened(packageName: String?, millis: Long, before: ScreenSnapshot): LaunchShown = LaunchShown.OPENED
     }
 
     @Test

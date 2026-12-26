@@ -23,9 +23,11 @@ class EvaluationClockProtectionTest {
     private val clock = TestPolicyClock(LocalDate.of(2031, 2, 2).atTime(8, 0).atZone(ZoneId.of("UTC")))
 
     @Test fun onlyARegisteredTestAvdIsUnprotected() {
-        assertEquals(setOf("kestrel-api37", "kestrel-api37b", "kestrel-release-test"), registered)
+        assertEquals(setOf("kestrel-api37", "kestrel-api37b", "kestrel-aw", "kestrel-aw2", "kestrel-aw3", "kestrel-release-test"), registered)
         assertFalse(EvaluationClockProtection.of("ranchu", "kestrel-api37", registered, clock).protects)
         assertFalse(EvaluationClockProtection.of("ranchu", "kestrel-api37b", registered, clock).protects)
+        // The benchmark AVDs hold no owner's data, and AndroidWorld's clock tasks use their clocks (plan 9B).
+        assertFalse(EvaluationClockProtection.of("ranchu", "kestrel-aw", registered, clock).protects)
         // A phone (the A71's hardware is qcom), also one whose property claims a test AVD's name, an emulator that is not
         // registered, such as the owner's zoran, and an emulator whose AVD name cannot be read are protected.
         for ((hardware, avd) in listOf("qcom" to "", "qcom" to "kestrel-api37", "ranchu" to "zoran", "ranchu" to "", "ranchu" to null, "goldfish" to null)) {

@@ -25,6 +25,19 @@ class ObservationBuilderTest {
         javaClass.getResourceAsStream("/golden/$name.txt")!!.bufferedReader().use { it.readText() }.trimEnd('\n')
 
     @Test
+    fun aPrefilledValueCanEqualTheHint() {
+        val tree = TestTree()
+        tree.add(600, hint = ".txt", editable = true, className = "android.widget.EditText")
+        tree.add(800, ".txt", hint = ".txt", editable = true, className = "android.widget.EditText")
+
+        val observation = builder.build(ObservationInput(1, tree.snapshot(), "Files"))
+
+        val fields = observation.text.lines().filter { "EditText" in it }
+        assertTrue(observation.text, "hint \".txt\" value \"\"" in fields.first())
+        assertTrue(observation.text, "hint \".txt\" value \".txt\"" in fields.last())
+    }
+
+    @Test
     fun aChatScreenMatchesItsGoldenFile() {
         val observation = builder.build(ObservationInput(4, Fixtures.screen("viber-chat"), "Viber", last = "tapped \"Ana Petrović\" (ViewGroup) → another screen"))
 
@@ -324,7 +337,7 @@ class ObservationBuilderTest {
         for (hint in listOf(null, "0")) {
             val tree = TestTree()
             tree.add(600, "Enter the verification code")
-            "482193".forEachIndexed { index, digit ->
+            "482103".forEachIndexed { index, digit ->
                 tree.add(800, digit.toString(), hint = hint, left = index * 150, right = index * 150 + 120, editable = true, className = "android.widget.EditText")
             }
 
@@ -335,7 +348,7 @@ class ObservationBuilderTest {
         }
         val empty = TestTree()
         empty.add(600, "Enter the verification code")
-        repeat(6) { index -> empty.add(800, "0", hint = "0", left = index * 150, right = index * 150 + 120, editable = true, className = "android.widget.EditText") }
+        repeat(6) { index -> empty.add(800, hint = "0", left = index * 150, right = index * 150 + 120, editable = true, className = "android.widget.EditText") }
 
         val text = builder.build(ObservationInput(1, empty.snapshot(), "Bank")).text
 
@@ -446,14 +459,85 @@ class ObservationBuilderTest {
 
         val lines = builder.build(ObservationInput(1, tree.snapshot(), "Chat")).text.lines().drop(1)
 
+        // A row shows every text inside it, not only its first three, so that a row's time, count or distance stays with it (A78).
         assertEquals(
             listOf(
-                "[1] ViewGroup \"Ana Petrović · See you tomorrow! · 10:20\" @top",
+                "[1] ViewGroup \"Ana Petrović · See you tomorrow! · 10:20 · 4\" @top",
                 "[2] EditText \"Message\" value \"I'm late\" @bottom",
                 "[3] EditText hint \"Password\" password @bottom",
             ),
             lines,
         )
+    }
+
+    // A78: a control inside a list's row names its row, so that a row's own date or checkbox is never read as the next row's,
+    // also where the reading order puts it apart from its row.
+    @Test
+    fun aControlInsideAListsRowNamesItsRow() {
+        val tree = TestTree()
+        // The list sits in a scrolling coordinator, which is no row of a list itself, so its list is no row either.
+        val coordinator = tree.add(100, className = "android.widget.ScrollView", scrollable = true, height = 2200, actions = setOf(ElementAction.SCROLL_FORWARD))
+        val list = tree.add(200, className = "androidx.recyclerview.widget.RecyclerView", scrollable = true, height = 2000, actions = setOf(ElementAction.SCROLL_FORWARD), parent = coordinator)
+        for ((index, title) in listOf("Grocery Shopping", "Reply to Emails").withIndex()) {
+            val top = 200 + index * 200
+            val row = tree.add(top, clickable = true, className = "android.widget.RelativeLayout", height = 150, parent = list)
+            tree.add(top, id = "complete_box", suggested = "complete box", parent = row, clickable = true, className = "android.widget.ImageView", right = 140)
+            tree.add(top, title, parent = row, left = 150, right = 900)
+            tree.add(top, if (index == 0) "Yest" else "Thu", parent = row, clickable = true, left = 920)
+        }
+
+        val lines = builder.build(ObservationInput(1, tree.snapshot(), "Tasks")).text.lines().drop(1)
+
+        assertEquals(
+            listOf(
+                "[1] ScrollView scroll @middle",
+                "[2] List scroll @middle",
+                "[3] RelativeLayout \"Grocery Shopping\" @top",
+                "[4] Image id \"complete box\" in row [3] @top-left",
+                "[5] Text \"Yest\" in row [3] @top-right",
+                "[6] RelativeLayout \"Reply to Emails\" @top",
+                "[7] Image id \"complete box\" in row [6] @top-left",
+                "[8] Text \"Thu\" in row [6] @top-right",
+            ),
+            lines,
+        )
+    }
+
+    // A78: a value or a label that the line cuts says so, with its whole length, and the table keeps the whole text, so that
+    // look_closer can read the rest.
+    @Test
+    fun aCutValueSaysThatItWasCutAndTheTableKeepsItsWholeText() {
+        val tree = TestTree()
+        val note = (1..60).joinToString(" ") { "word$it" }
+        tree.add(300, note, editable = true, className = "android.widget.EditText", height = 1500)
+        tree.add(1900, "Short", clickable = true, className = "android.widget.Button")
+
+        val observation = builder.build(ObservationInput(1, tree.snapshot(), "Notes"))
+
+        val field = observation.text.lines().single { "EditText" in it }
+        assertTrue(field, field.endsWith("…\" (cut from ${note.length} characters) @middle"))
+        assertEquals(note, observation.table.entries.single { it.editable }.fullText)
+        assertEquals(null, observation.table.entries.single { it.label == "Short" }.fullText)
+    }
+
+    // A78: a smaller app window above the app's own is a popup in front of it, and a clickable element without a label that
+    // covers its whole window is a scrim; the observation says both, so that a tap on the app behind the popup or on the scrim
+    // is not taken for the way to dismiss it.
+    @Test
+    fun aPopupInFrontOfTheAppAndAScrimAreNamed() {
+        val tree = TestTree("com.example.contacts")
+        tree.add(0, id = "tooltip_scrim", suggested = "tooltip scrim", clickable = true, className = "android.view.View", height = 2400)
+        tree.add(150, "Search contacts", clickable = true, className = "android.widget.EditText", editable = true)
+        tree.window(2, "com.example.contacts", IntRect(160, 250, 1050, 540))
+        val tip = tree.add(300, clickable = true, className = "android.view.ViewGroup", left = 220, right = 1030, height = 200, window = 2)
+        tree.add(340, "Now you can find Settings here", parent = tip, left = 260, right = 990, window = 2)
+
+        val text = builder.build(ObservationInput(1, tree.snapshot(), "Contacts")).text
+
+        val lines = text.lines()
+        assertTrue(text, "Popup" in lines.first())
+        assertTrue(text, lines.any { "ViewGroup \"Now you can find Settings here\" popup" in it })
+        assertTrue(text, lines.any { "View id \"tooltip scrim\" covers the window" in it })
     }
 
     @Test
@@ -566,8 +650,8 @@ class ObservationBuilderTest {
         assertEquals(
             listOf(
                 "[1] Text \"Pager\" scroll right (more right) @top",
-                "[2] Text \"Chats\" scroll up/down (more above and below) @middle",
-                "[3] Text \"Grid\" scroll down (more below) @middle",
+                "[2] Text \"Chats\" scroll up/down (more above and below) repeat: read pages @middle",
+                "[3] Text \"Grid\" scroll down (more below) repeat: read pages @middle",
                 "[4] Text \"Web\" scroll @bottom",
             ),
             lines,
@@ -615,7 +699,62 @@ class ObservationBuilderTest {
             ),
             observation.text.lines().drop(1),
         )
-        assertFalse(SystemUiParts.DEFAULT.isTile(tree.snapshot(), tile))
+        assertFalse(tile in SystemUiParts.DEFAULT.tiles(tree.snapshot()))
+    }
+
+    // Plan 9B's fix round 1: Android 13's SystemUI gives a tile no view ID of its own, only its label inside it, so a tile is
+    // the element that holds a tile's part too, and the shade's tiles on kestrel-aw are read from the default parts.
+    @Test
+    fun aTileWhosePartsAloneHaveATileIdStaysWithItsLabels() {
+        val tree = TestTree()
+        tree.window(5, SystemUiIds.PACKAGE, IntRect(0, 0, 1080, 2400), kind = WindowKind.SYSTEM, active = true)
+        val tile = tree.add(100, "On", description = "Bluetooth.", clickable = true, className = "android.widget.Switch", checkable = true, checked = true, window = 5)
+        tree.add(150, "Bluetooth", id = "tile_label", parent = tile, window = 5)
+        tree.add(800, "Clear all", id = "dismiss_text", clickable = true, className = "android.widget.Button", window = 5)
+
+        val observation = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Chat"))
+
+        val lines = observation.text.lines().drop(1)
+        assertEquals(1, lines.size)
+        assertTrue(lines.single(), lines.single().startsWith("[1] Switch ") && "Bluetooth" in lines.single() && " checked" in lines.single())
+    }
+
+    // Plan 9B's fix round 1: an icon font's glyph (a character of Unicode's private use area, as a notes app draws its icons)
+    // is a label that the screen text's cleaning removes whole; the line then has no label, and the observation is built.
+    @Test
+    fun aLabelThatTheCleaningEmptiesIsNoLabel() {
+        val tree = TestTree()
+        val icon = tree.add(100, "\uE900", clickable = true, className = "android.view.ViewGroup")
+        tree.add(300, "\u200B", parent = null)
+        val row = tree.add(500, clickable = true, className = "android.view.ViewGroup")
+        tree.add(500, "\uE901", parent = row)
+        tree.add(550, "Shopping list", parent = row)
+
+        val observation = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Joplin"))
+
+        val lines = observation.text.lines().drop(1)
+        assertEquals(listOf("[1] ViewGroup @top", "[2] ViewGroup \"Shopping list\" @top"), lines.filter { it.startsWith("[") })
+        assertEquals(icon, observation.table.entry(1)?.let { tree.snapshot().elements.indexOfFirst { e -> e.key == it.key } })
+    }
+
+    // Plan 9B's fix round 2: a SystemUI panel, a window of SystemUI with the focus that holds no tile and no notification,
+    // such as the Internet panel that Android 13's Internet tile opens, shows its controls as an app does; the status bar,
+    // which never has the focus, stays dropped.
+    @Test
+    fun aSystemUiPanelShowsItsControlsAsAnAppDoes() {
+        val tree = TestTree()
+        tree.window(4, SystemUiIds.PACKAGE, IntRect(0, 0, 1080, 120), kind = WindowKind.SYSTEM)
+        tree.add(20, "13:37", id = "clock", window = 4, height = 80)
+        tree.window(5, SystemUiIds.PACKAGE, IntRect(0, 0, 1080, 2400), kind = WindowKind.SYSTEM, active = true)
+        tree.add(470, "Internet", id = "internet_dialog_title", window = 5)
+        tree.add(980, description = "Wi-Fi", id = "wifi_toggle", clickable = true, className = "android.widget.Switch", checkable = true, checked = true, window = 5)
+        tree.add(1900, "Done", id = "done_button", clickable = true, className = "android.widget.Button", window = 5)
+
+        val lines = ObservationBuilder(Redactor(Vault()), AgentFreeApps(), Quoting.OFF).build(ObservationInput(1, tree.snapshot(), "Chat")).text.lines().drop(1)
+
+        assertTrue(lines.joinToString("\n"), lines.any { it.contains("Switch") && it.contains("Wi-Fi") && it.contains(" checked") })
+        assertTrue(lines.joinToString("\n"), lines.any { it.contains("Button") && it.contains("Done") })
+        assertTrue(lines.joinToString("\n"), lines.none { it.contains("13:37") })
     }
 
     @Test

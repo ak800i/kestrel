@@ -111,6 +111,10 @@ class ReadText private constructor(
     /** Whether [digits] occur in a row among the digits of one untrusted text. */
     fun holdsDigits(digits: String): Boolean = numbers.any { digits in it }
 
+    internal fun recordWords(): Set<String> = words
+
+    internal fun recordNumbers(): Set<String> = numbers
+
     override fun equals(other: Any?): Boolean = other is ReadText && other.words == words && other.numbers == numbers
 
     override fun hashCode(): Int = words.hashCode() * 31 + numbers.hashCode()
@@ -120,5 +124,7 @@ class ReadText private constructor(
     companion object {
         /** No text went to the model yet. */
         val NONE = ReadText(emptySet(), emptySet())
+
+        internal fun restore(words: Set<String>, numbers: Set<String>): ReadText = ReadText(words, numbers)
     }
 }

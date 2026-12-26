@@ -1,5 +1,7 @@
 package dev.kestrel.agent.observe
 
+import dev.kestrel.agent.loop.ListRows
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.LabelWords
 import dev.kestrel.safety.Redactor
@@ -13,7 +15,6 @@ import dev.kestrel.screen.model.ScreenSignature
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTitle
 import dev.kestrel.screen.model.ScreenTree
-import dev.kestrel.screen.model.ScrollAxis
 import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
@@ -69,7 +70,14 @@ class ObservationBuilder(
         var list: Int? = null
         var leftOutAfter = 0
         var ocrText: String? = null
+        var content = false
         var redacted = false
+
+        /** The row of a list that holds this line's element, when that row has a line of its own (plan 9B, A78). */
+        var row: Line? = null
+
+        /** The line's whole text, redacted, when the line cut it ([TableEntry.fullText]). */
+        var fullText: String? = null
 
         // The one choice between the line's full and short form, which its text, its shown label and its unredacted label
         // all read, so that the label that a route's admission matches is the one that the model saw (plan 8E).
@@ -92,6 +100,12 @@ class ObservationBuilder(
         val split = snapshot.windows.any { it.kind == WindowKind.SPLIT_SCREEN_DIVIDER }
         val dialogs = windows.filter { it.kind != WindowKind.SPLIT_SCREEN_DIVIDER && !isSystemUi(it) && !split && area(it.bounds) < largest * 0.9 }
             .map { it.id }.toSet()
+        // A smaller app window that floats in front of the app's own and has no focus, such as a tip, takes the taps where it
+        // shows while the app behind it may not (plan 9B, A78); an active one is the header's dialog.
+        val activeId = snapshot.windows.firstOrNull { it.active }?.id
+        val mainLayer = ScreenTree.appWindows(snapshot).maxByOrNull { area(it.bounds) }?.layer
+        val popups = windows.filter { it.id in dialogs && it.id != activeId && it.kind == WindowKind.APPLICATION && mainLayer != null && it.layer > mainLayer }
+            .map { it.id }.toSet()
         val keyboard = snapshot.windows.any { it.kind == WindowKind.INPUT_METHOD }
         // The focus counts where typing goes: a text field's, or any element's while the keyboard shows. Outside touch mode
         // Android focuses an app's first focusable view, which only keys move, and a model reads that as the one to press
@@ -99,14 +113,19 @@ class ObservationBuilder(
         val typingFocus = { element: ScreenElement -> element.focused && (element.editable || keyboard) }
 
         val visible = BooleanArray(elements.size)
+        // A tile whose own view has no ID is known by a part inside it, such as Android 13's tile_label (plan 9B); a SystemUI
+        // panel, such as Android 13's Internet panel, shows its controls as an app does (plan 9B's fix round 2).
+        val tiles = parts.tiles(snapshot)
+        val panels = parts.panels(snapshot)
         var notifications = 0
         for ((index, element) in elements.withIndex()) {
             val window = snapshot.windows.firstOrNull { it.id == element.windowId }
             if (window == null || window.id !in shownIds || hidden(element.packageName)) continue
-            if (isSystemUi(window)) {
+            if (isSystemUi(window) && window.id !in panels) {
                 val chain = listOf(index) + ScreenTree.ancestors(snapshot, index)
                 if (parts.isNotification(element) && ScreenTree.ancestors(snapshot, index).none { parts.isNotification(elements[it]) }) notifications++
-                if (chain.any { parts.isTile(snapshot, it) } && chain.none { parts.isNotification(elements[it]) }) visible[index] = true
+                val tile = chain.any { it in tiles }
+                if (tile && chain.none { parts.isNotification(elements[it]) }) visible[index] = true
                 // SystemUI's sliders, such as the brightness dialog's and the shade's, stay too (design D19 of sub-project 6).
                 if (element.slider && element.enabled && chain.none { parts.isNotification(elements[it]) }) visible[index] = true
                 continue
@@ -126,10 +145,14 @@ class ObservationBuilder(
             }
         }
         val pieces = HashMap<Int, MutableList<String>>()
+        val held = HashMap<Int, MutableList<Int>>()
         for (index in ReadingOrder.of(elements.indices.filter { owner[it] >= 0 }) { elements[it].bounds }) {
             pieces.getOrPut(owner[index]) { mutableListOf() } += ownLabel(elements[index])!!
+            held.getOrPut(owner[index]) { mutableListOf() } += index
         }
 
+        // Whether each element holds another, so that only a leaf that covers its window counts as a scrim, not a screen's root.
+        val parents = BooleanArray(elements.size).also { holds -> elements.forEach { element -> element.parent?.let { holds[it] = true } } }
         val signature = ScreenSignature.of(snapshot)
         val previous = input.previous
         // Within one step a new window is another screen, so the stars compare the window too (review 1-2 N1).
@@ -190,7 +213,11 @@ class ObservationBuilder(
                 )
                 val position = pass.elementLine(index)
                 line.redacted = redaction.changed(position)
-                describe(line, element, texts.with(redaction.lines[position]), texts, typingFocus(element))
+                val secret = (listOf(index) + held[index].orEmpty()).any { elements[it].password || elements[it].dataSensitive }
+                describe(
+                    line, element, texts.with(redaction.lines[position]), texts, covers = !parents[index] && screenSized(snapshot, element), popup = window.id in popups,
+                    secret = secret, focused = typingFocus(element),
+                )
                 line.isProtected = typingFocus(element) || element.editable || window.id in dialogs || element.key == input.lastTargetKey ||
                     LabelWords.categoryOf(raw) != null
                 line.decoration = !line.actionable && (ScreenText.shortClass(element.className) == "Image" || (raw?.trim()?.length ?: 0) <= 1)
@@ -199,9 +226,19 @@ class ObservationBuilder(
                 lineOf[index] = line
             }
         }
+        // A line inside a list's row names that row's line, so that a row's own date or checkbox is never read as another row's;
+        // a list inside a scrolling container is no row of it.
+        for ((index, line) in lineOf) {
+            val row = ScreenTree.ancestors(snapshot, index).firstOrNull { ancestor ->
+                lineOf[ancestor] != null && !ListRows.isList(elements[ancestor]) && elements[ancestor].parent?.let { ListRows.isList(elements[it]) } == true
+            }
+            line.row = row?.let(lineOf::get)
+        }
         val ocrArea = front?.let { ScreenTree.visibleArea(snapshot, it) } ?: snapshot.windows.firstOrNull()?.bounds ?: IntRect(0, 0, 1, 1)
         // The bounds of the OCR lines that the observation leaves out but whose text the pass changed, for the masks (D20).
         val maskedBounds = mutableListOf<IntRect>()
+        // The texts that the pass read and left unchanged: each element's line and the texts that a row took from inside it.
+        val plain = lineOf.entries.filter { !it.value.redacted }.flatMap { (index, _) -> listOf(elements[index].key) + held[index].orEmpty().map { elements[it].key } }.toSet()
         for ((ocrIndex, ocrEntry) in ocr.withIndex()) {
             val (ocrLine, shown) = ocrEntry
             val position = pass.ocrLine(ocrIndex)
@@ -211,9 +248,10 @@ class ObservationBuilder(
             }
             lines += Line(null, front?.id ?: -1, ocrLine.bounds, true, ocrLine.text, ocrLine.text, Region.of(ocrLine.bounds, ocrArea), false, lines.size).apply {
                 val quoted = quoting.quote(redaction.lines[position].single(), ScreenText.LABEL_LIMIT)
-                body = "OCR $quoted"
+                body = ocrLine.vision?.let { role -> if (ocrLine.text.isEmpty()) "VISION $role" else "VISION $role $quoted" } ?: "OCR $quoted"
                 this.shown = quoted
                 ocrText = ocrLine.text
+                content = ocrLine.content
                 redacted = redaction.changed(position)
             }
         }
@@ -237,6 +275,7 @@ class ObservationBuilder(
                 "Keyboard: " + if (keyboard) "shown" else "hidden",
                 focus?.let { numbers[it] }?.let { "Focus: [$it]" },
                 "Dialog".takeIf { snapshot.windows.firstOrNull { it.active }?.id in dialogs },
+                "Popup".takeIf { popups.isNotEmpty() },
             ).joinToString(" · ")
         }
         var dropped = 0
@@ -245,7 +284,7 @@ class ObservationBuilder(
             val out = mutableListOf(header(numbers))
             input.last?.let { out += Observation.LAST + it }
             for (line in lines) {
-                out += "[${numbers[line]}]" + (if (line.star) "*" else "") + " " + line.text() + " @" + line.region.label
+                out += "[${numbers[line]}]" + (if (line.star) "*" else "") + " " + line.text() + line.row?.let(numbers::get)?.let { " in row [$it]" }.orEmpty() + " @" + line.region.label
                 if (line.leftOutAfter > 0) out += "(${line.leftOutAfter} lines left out)"
             }
             if (notifications > 0) out += "Notifications: hidden ($notifications showing; use list_notifications)"
@@ -317,15 +356,17 @@ class ObservationBuilder(
                 scrollable = element?.scrollable ?: false,
                 scrollAxis = element?.scrollAxis,
                 ocr = element == null,
+                content = line.content,
                 redacted = line.redacted,
                 slider = element?.slider ?: false,
                 sliderPercent = element?.sliderPercent,
+                fullText = line.fullText,
             )
         }
         return Observation(
             step = input.step,
             text = text,
-            table = ObservationTable(entries, redactedBounds, front?.id),
+            table = ObservationTable(entries, redactedBounds, front?.id, plain),
             packageName = front?.packageName,
             appLabel = input.appLabel,
             title = title,
@@ -352,7 +393,8 @@ class ObservationBuilder(
         // The Quick Settings tiles that the observation keeps of SystemUI's shade (D9) are what the run sees there, so that
         // opening them all from the shade's quick row is something new (plan 9C, Task 22).
         val at = snapshot.elements.withIndex().associate { it.value.key to it.index }
-        val tiles = lines.filter { line -> line.element?.let { at[it.key] }?.let { parts.isTile(snapshot, it) } == true }
+        val kept = parts.tiles(snapshot)
+        val tiles = lines.filter { line -> line.element?.let { at[it.key] }?.let { it in kept } == true }
         if (apps.isEmpty() && tiles.isEmpty()) return null
         val rows = lines.groupBy { line ->
             line.element?.windowId ?: snapshot.windows.firstOrNull { it.bounds.intersect(line.bounds) != null }
@@ -427,8 +469,8 @@ class ObservationBuilder(
             return LineTexts(editable, take(name), hint, take(value), take(own), control, pieces.map { next.next() }, take(suggested), take(state))
         }
 
-        /** The row's labels as the observation shows them: the first three, joined by " · ". */
-        fun shownLabels(): String? = labels.take(3).joinToString(" · ").ifEmpty { null }
+        /** The row's labels as the observation shows them: all of them, joined by " · ", so that a row's every text stays with it (plan 9B, A78). */
+        fun shownLabels(): String? = labels.joinToString(" · ").ifEmpty { null }
 
         /**
          * What names the line in the observation, the one rule that [describe] renders and that a route's admission matches
@@ -437,7 +479,7 @@ class ObservationBuilder(
          */
         fun viewLabel(): String? = if (editable) name else shownLabels() ?: suggested
 
-        /** The line's raw text: a field's name and value, or the first three of its labels. */
+        /** The line's raw text: a field's name and value, or its labels. */
         fun raw(): String? = if (editable) listOfNotNull(name, value).joinToString(" ") else shownLabels()
     }
 
@@ -445,7 +487,7 @@ class ObservationBuilder(
         val state = element.stateDescription?.trim()?.takeIf { it.isNotEmpty() }
         if (element.editable) {
             val name = fieldName(element)
-            val value = fieldValue(element).takeUnless { element.password }
+            val value = element.text.orEmpty().takeUnless { element.password }
             return LineTexts(true, name?.first, name?.second == true, value, null, false, emptyList(), null, state)
         }
         val own = ownLabel(element)
@@ -455,11 +497,28 @@ class ObservationBuilder(
 
     /**
      * Fills the line's text after its number and before its region, and the label that the table keeps, from its redacted
-     * [texts]; [unredacted] gives the short form's label as the model sees it, unredacted, beside its shown form.
+     * [texts]; [unredacted] gives the short form's label as the model sees it, unredacted, beside its shown form. A [secret]
+     * line, a password or data-sensitive element or a row that holds one, keeps no whole text past its cut (plan 9B, A79).
      */
-    private fun describe(line: Line, element: ScreenElement, texts: LineTexts, unredacted: LineTexts, focused: Boolean) {
+    private fun describe(
+        line: Line,
+        element: ScreenElement,
+        texts: LineTexts,
+        unredacted: LineTexts,
+        covers: Boolean,
+        popup: Boolean,
+        secret: Boolean,
+        focused: Boolean,
+    ) {
         val kind = ScreenText.shortClass(element.className)
         val words = mutableListOf(kind)
+
+        // A text that the line cuts says so with its whole length, and the table keeps it for look_closer (plan 9B, A78).
+        fun cut(whole: String?, limit: Int) {
+            if (secret || whole == null || whole.length <= limit) return
+            line.fullText = whole
+            words += "(cut from ${whole.length} characters)"
+        }
         if (element.editable) {
             if (texts.name != null) {
                 val quoted = quoting.quote(texts.name, ScreenText.LABEL_LIMIT)
@@ -470,6 +529,7 @@ class ObservationBuilder(
                 words += "password"
             } else {
                 words += "value " + quoting.quote(texts.value.orEmpty(), ScreenText.VALUE_LIMIT)
+                cut(texts.value, ScreenText.VALUE_LIMIT)
             }
         } else {
             when {
@@ -481,6 +541,7 @@ class ObservationBuilder(
                     }
                     line.shown = quoting.quote(texts.shownLabels()!!, limit)
                     words += line.shown
+                    cut(texts.shownLabels(), limit)
                     if (texts.labels.size > 1) {
                         line.shortShown = quoting.quote(texts.labels.first(), ScreenText.LABEL_LIMIT)
                         line.shortView = unredacted.labels.first()
@@ -492,7 +553,8 @@ class ObservationBuilder(
                 }
             }
         }
-        val states = states(element, texts.state, focused)
+        val states = states(element, texts.state, focused) +
+            listOfNotNull(SCRIM.takeIf { covers && texts.labels.isEmpty() && (element.clickable || element.longClickable) }, POPUP.takeIf { popup })
         line.body = (words + states).joinToString(" ")
         line.shortShown?.let { line.shortBody = (listOf(kind, it) + states).joinToString(" ") }
     }
@@ -512,23 +574,13 @@ class ObservationBuilder(
         if (element.scrollable) add(scroll(element))
     }
 
-    /** The directions in which [element] scrolls, from its actions and its axis; "scroll" alone when they are unknown. */
+    /** The directions in which [element] scrolls ([ScrollDirections]); "scroll" alone when they are unknown. */
     private fun scroll(element: ScreenElement): String {
-        val actions = element.actions
-        val directions = linkedSetOf<String>()
-        val axis = element.scrollAxis
-        for (direction in listOf("up", "down", "left", "right")) {
-            val explicit = when (direction) {
-                "up" -> ElementAction.SCROLL_UP in actions || (axis == ScrollAxis.VERTICAL && ElementAction.SCROLL_BACKWARD in actions)
-                "down" -> ElementAction.SCROLL_DOWN in actions || (axis == ScrollAxis.VERTICAL && ElementAction.SCROLL_FORWARD in actions)
-                "left" -> ElementAction.SCROLL_LEFT in actions || (axis == ScrollAxis.HORIZONTAL && ElementAction.SCROLL_BACKWARD in actions)
-                else -> ElementAction.SCROLL_RIGHT in actions || (axis == ScrollAxis.HORIZONTAL && ElementAction.SCROLL_FORWARD in actions)
-            }
-            if (explicit) directions += direction
-        }
+        val directions = ScrollDirections.offered(element).map { it.name.lowercase() }
         if (directions.isEmpty()) return "scroll"
         val more = directions.map { MORE.getValue(it) }
-        return "scroll ${directions.joinToString("/")} (more ${more.joinToString(" and ")})"
+        val repeat = if ("down" in directions) " repeat: read pages" else ""
+        return "scroll ${directions.joinToString("/")} (more ${more.joinToString(" and ")})$repeat"
     }
 
     private fun shown(window: WindowSummary): Boolean =
@@ -577,30 +629,34 @@ class ObservationBuilder(
         /** An observation's cap in tokens (spec 11.3), which the history budget's floor counts twice (D54). */
         const val TOKEN_CAP = 2500
         private const val NO_LABEL = "(no label)"
+
+        // The states of plan 9B, A78: a clickable element without a label that covers its window, as a scrim behind a popup
+        // does, and an element of a popup in front of the app.
+        const val SCRIM = "covers the window"
+        const val POPUP = "popup"
         private val MORE = mapOf("up" to "above", "down" to "below", "left" to "left", "right" to "right")
 
         private fun actionable(element: ScreenElement): Boolean =
             element.clickable || element.longClickable || element.editable || element.checkable || element.scrollable || element.slider
 
-        /** The label's sources in spec 9.2's order, with the tooltip last. */
+        /**
+         * The label's sources in spec 9.2's order, with the tooltip last. A text that shows nothing once the screen text's
+         * cleaning removed its hidden characters ([Normalizer.visible]), such as an icon font's glyph or a zero-width space,
+         * is no label (plan 9B's fix round 1: a notes app's icons made every observation of it fail).
+         */
         private fun ownLabel(element: ScreenElement): String? =
             listOf(element.text, element.contentDescription, element.supplementalDescription, element.hint, element.tooltip)
-                .firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
+                .firstNotNullOfOrNull { it?.trim()?.takeIf(::named) }
+
+        // Whether [text] shows anything once the screen text's cleaning removed its hidden characters.
+        private fun named(text: String): Boolean = Normalizer.visible(text).isNotBlank()
 
         /** A field's name and whether it is its hint: its own description, supplemental description, else its hint. */
         private fun fieldName(element: ScreenElement): Pair<String, Boolean>? {
-            listOf(element.contentDescription, element.supplementalDescription).firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
+            listOf(element.contentDescription, element.supplementalDescription).firstNotNullOfOrNull { it?.trim()?.takeIf(::named) }
                 ?.let { return it to false }
-            element.hint?.trim()?.takeIf { it.isNotEmpty() }?.let { return it to true }
-            return element.tooltip?.trim()?.takeIf { it.isNotEmpty() }?.let { it to false }
-        }
-
-        /** A field's value apart from its hint: a field that shows only its hint is empty (spec 9.2). */
-        private fun fieldValue(element: ScreenElement): String? {
-            if (element.password) return null
-            val text = element.text ?: return ""
-            val hint = element.hint?.trim()
-            return if (hint != null && text.trim() == hint) "" else text
+            element.hint?.trim()?.takeIf(::named)?.let { return it to true }
+            return element.tooltip?.trim()?.takeIf(::named)?.let { it to false }
         }
 
         private fun area(bounds: IntRect): Long = bounds.width.toLong() * bounds.height

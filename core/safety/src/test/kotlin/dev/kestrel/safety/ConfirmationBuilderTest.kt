@@ -224,6 +224,24 @@ class ConfirmationBuilderTest {
         )
     }
 
+    // Plan 9B, fix round 2: a delete button inside a row of a list deletes that row, so the question names the row, as a
+    // loop over the list's rows asks; before, a list under a title that is the app's own name was handed over.
+    @Test
+    fun aDeleteInsideARowOfAListNamesTheRow() {
+        val notes = TestScreen("com.example.notes")
+        val list = notes.add(200, null, id = "notes", className = "androidx.recyclerview.widget.RecyclerView", clickable = false, scrollable = true, height = 1800)
+        val first = notes.add(200, null, parent = list, className = "android.view.ViewGroup", clickable = false, height = 200)
+        notes.add(210, "Old receipts", parent = first, className = "android.widget.TextView", clickable = false)
+        val delete = notes.add(210, null, parent = first, className = "android.widget.ImageButton", description = "Delete", left = 900)
+        val second = notes.add(400, null, parent = list, className = "android.view.ViewGroup", clickable = false, height = 200)
+        notes.add(410, "Keep this", parent = second, className = "android.widget.TextView", clickable = false)
+
+        assertEquals(
+            "Delete 'Old receipts' in Notes? Say confirm or cancel.",
+            confirmation(ConfirmationBuilder.build(send(delete, "Notes"), notes.snapshot(), Category.DELETING, task)).question,
+        )
+    }
+
     @Test
     fun anEmailNamesEveryRecipientTheSubjectAndTheBody() {
         val screen = TestScreen(SelfChats.GMAIL)

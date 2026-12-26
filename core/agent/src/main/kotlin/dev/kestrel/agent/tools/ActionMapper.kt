@@ -48,13 +48,13 @@ object ActionMapper {
             is AgentCall.Tap -> {
                 val entry = table.entry(call.target)
                 if (entry != null && entry.ocr) {
-                    Proposal(call.tool, ActionKind.TAP_AT, call.category, point = Point(entry.bounds.centerX, entry.bounds.centerY), pointText = entry.label, frontAppLabel = frontAppLabel)
+                    Proposal(call.tool, ActionKind.TAP_AT, call.category, point = Point(entry.bounds.centerX, entry.bounds.centerY), pointText = entry.label, pointContent = entry.content, frontAppLabel = frontAppLabel)
                 } else {
                     of(ActionKind.TAP, call.category, entry)
                 }
             }
             is AgentCall.LongPress -> of(ActionKind.LONG_PRESS, call.category, table.entry(call.target))
-            is AgentCall.TypeText -> of(ActionKind.TYPE, call.category, table.entry(call.target), call.text)
+            is AgentCall.TypeText -> of(ActionKind.TYPE, call.category, table.entry(call.target), call.text).copy(place = call.at)
             is AgentCall.Scroll -> of(ActionKind.SCROLL, call.category, call.target?.let(table::entry) ?: largestScrollable(table))
             is AgentCall.Swipe -> of(ActionKind.SWIPE, call.category, call.target?.let(table::entry))
             is AgentCall.SetSlider -> of(ActionKind.SET_SLIDER, call.category, table.entry(call.target)).copy(percent = call.percent)
@@ -68,6 +68,8 @@ object ActionMapper {
             is AgentCall.OpenDeepLink -> of(ActionKind.OPEN_DEEP_LINK)
                 .copy(link = call.uri, linkTargetPackage = linkTargetPackage, receivingAppLabel = receivingAppLabel)
             is AgentCall.OpenSettings -> of(ActionKind.OPEN_SETTINGS)
+            // Plan 9B, Task 15: the loop itself acts on nothing; each of its actions is a tap that the safety check decides.
+            is AgentCall.Repeat -> of(ActionKind.KESTREL_RECORDS)
             is AgentCall.FindContact, is AgentCall.FindMedia, is AgentCall.ListEvents, AgentCall.ListNotifications,
             is AgentCall.ListSms, is AgentCall.ListCalls, AgentCall.GetLocation, AgentCall.ListAlarms,
             -> of(ActionKind.READ_DATA)
@@ -95,10 +97,10 @@ object ActionMapper {
             if (entry.ocr || entry.key == null) ScreenAction.TapAt(entry.bounds.centerX, entry.bounds.centerY) else ScreenAction.Tap(entry.key, entry.expect, press)
         }
         is AgentCall.LongPress -> table.entry(call.target)?.let { entry -> entry.key?.let { ScreenAction.LongPress(it, entry.expect, press) } }
-        is AgentCall.TypeText -> table.entry(call.target)?.let { entry -> entry.key?.let { ScreenAction.SetText(it, entry.expect, text ?: call.text) } }
+        is AgentCall.TypeText -> table.entry(call.target)?.let { entry -> entry.key?.let { ScreenAction.SetText(it, entry.expect, text ?: call.text, call.at) } }
         is AgentCall.Scroll -> {
             val entry = call.target?.let(table::entry) ?: largestScrollable(table)
-            ScreenAction.Scroll(entry?.key, call.direction, entry?.expect)
+            ScreenAction.Scroll(entry?.key, call.direction, entry?.expect, fling = call.far)
         }
         is AgentCall.Swipe -> {
             val entry = call.target?.let(table::entry)

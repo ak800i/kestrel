@@ -150,6 +150,33 @@ class Device private constructor(
         transfer(listOf("pull", remote, local.toString()))
     }
 
+    /** Makes the device's loopback port [port] reach this computer's loopback port [port] (`adb reverse`), after the guard's check; it may run twice. */
+    fun reverse(port: Int) {
+        read("true")
+        val result = adb.host(listOf("reverse", "tcp:$port", "tcp:$port"), hostTime(TIMEOUT, "reverse"))
+        if (result.exitCode != 0) throw DeviceCommandFailed("adb reverse tcp:$port failed on $serial: ${complaint(result)}")
+    }
+
+    /**
+     * Makes adbd run as root (`adb root`) when it does not, and waits for the device again, after the guard's check: for the
+     * benchmark AVD, whose AndroidWorld needs root and otherwise restarts adbd itself, which ends every `adb reverse`.
+     */
+    fun root() {
+        if (read("whoami").joinToString("").trim() == ROOT) return
+        val result = adb.host(listOf("root"), hostTime(TIMEOUT, "root"))
+        if (result.exitCode != 0) throw DeviceCommandFailed("adb root failed on $serial: ${complaint(result)}")
+        adb.host(listOf("wait-for-device"), hostTime(TIMEOUT, "wait-for-device"))
+        val user = read("whoami").joinToString("").trim()
+        if (user != ROOT) throw DeviceCommandFailed("adbd on $serial did not run as root after adb root (whoami: $user).")
+    }
+
+    /** Ends the device's `adb reverse` of [port]; one that is gone already, as after a reboot, is no failure. */
+    fun removeReverse(port: Int) {
+        read("true")
+        val result = adb.host(listOf("reverse", "--remove", "tcp:$port"), hostTime(TIMEOUT, "reverse --remove"))
+        if (result.exitCode != 0 && "not found" !in (result.out + result.err)) throw DeviceCommandFailed("adb reverse --remove tcp:$port failed on $serial: ${complaint(result)}")
+    }
+
     /** The command inside the guard's check, as `Format-TestDeviceCommand` writes it. */
     fun guarded(command: String): String = "case \$(getprop $property) in $pattern) $command && echo && echo $END;; *) echo $REFUSED;; esac"
 
@@ -292,6 +319,7 @@ class Device private constructor(
     companion object {
         const val END = "kestrel-end"
         const val REFUSED = "kestrel-refused"
+        private const val ROOT = "root"
         private const val OUT_OF_TIME = "the wait's time ran out"
         val TIMEOUT = 60.seconds
         private val PUSH_TIMEOUT = 2.minutes

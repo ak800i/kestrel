@@ -61,10 +61,18 @@ data class TableEntry(
     val scrollable: Boolean,
     val scrollAxis: ScrollAxis?,
     val ocr: Boolean,
+    /** Whether the element is content that a vision parse found, whose words name no action (plan 9B, fix round 2). */
+    val content: Boolean = false,
     val redacted: Boolean = false,
     /** Whether the element is a slider, which set_slider may move, and its value in percent (design D19 of sub-project 6). */
     val slider: Boolean = false,
     val sliderPercent: Int? = null,
+    /**
+     * The element's whole text, redacted, when its line cut it (plan 9B, A78): a field's value, or a label or a row's texts
+     * joined by " · ". `look_closer` on the element reads it in pages. Null when the line shows the whole text, and for a
+     * password or data-sensitive element or a row that holds one, whose text past the cut never leaves the phone (A79).
+     */
+    val fullText: String? = null,
 ) {
     /** What the element must still look like when the agent acts on it (design D32 item 27). */
     val expect: Expect get() = Expect(label, className, packageName, editable, password, checkable)
@@ -83,6 +91,12 @@ class ObservationTable(
     val entries: List<TableEntry>,
     val redactedBounds: List<IntRect> = entries.filter { it.redacted }.map { it.bounds },
     val frontWindowId: Int? = null,
+    /**
+     * The keys of the elements whose texts the observation's redaction pass read and left unchanged: an element's own line,
+     * and the elements inside a row whose line it left unchanged (spec 12.6). Only these texts may reach the model outside
+     * their lines, as a tap's readout of digits does (plan 9B, A79).
+     */
+    val plainKeys: Set<String> = emptySet(),
 ) {
     private val byNumber = entries.associateBy { it.number }
     private val byKeys = entries.filter { it.key != null }.associateBy { it.key!! }
@@ -124,15 +138,29 @@ class Observation(
     val screen: Signature? get() = signature.takeUnless { betweenScreens }
 
     /**
-     * The text once a newer observation exists (design D3): the first line starts "Earlier screen (step N); its numbers
-     * are no longer valid.", and the numbers at the start of each line, in "Focus:" and in the "Last:" line become `(n)`,
-     * while a `[n]` inside quoted screen text stays.
+     * This observation with a note at the end of each line that [notes] names by its number, such as the formatting that
+     * Kestrel read of a list's texts (spec 11.3); the same observation when there are none.
      */
-    fun earlier(): String {
+    fun withNotes(notes: Map<Int, String>): Observation {
+        if (notes.isEmpty()) return this
+        val noted = Normalizer.lines(text).joinToString("\n") { line ->
+            LINE_NUMBER.find(line)?.let { notes[it.groupValues[1].toInt()] }?.let { "$line $it" } ?: line
+        }
+        return Observation(
+            step, noted, table, packageName, appLabel, title, signature, keys, notifications, shownAppLabel, quoting, betweenScreens, fingerprint,
+        )
+    }
+
+    /**
+     * The text once a newer observation exists (design D3): the first line starts with [heading], "Earlier screen (step N)"
+     * unless a caller names the screen otherwise, and "; its numbers are no longer valid.", and the numbers at the start of
+     * each line, in "Focus:" and in the "Last:" line become `(n)`, while a `[n]` inside quoted screen text stays.
+     */
+    fun earlier(heading: String = "Earlier screen (step $step)"): String {
         val lines = Normalizer.lines(text)
         return lines.mapIndexed { index, line ->
             when {
-                index == 0 -> relabel(line.replaceFirst(HEADER_NUMBER, "Earlier screen (step $step); its numbers are no longer valid."))
+                index == 0 -> relabel(line.replaceFirst(HEADER_NUMBER, "$heading; its numbers are no longer valid."))
                 line.startsWith(LAST) -> relabel(line)
                 else -> LINE_NUMBER.replace(line) { "(${it.groupValues[1]})${it.groupValues[2]}" }
             }

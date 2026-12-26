@@ -5,6 +5,7 @@ import dev.kestrel.agent.CallRule
 import dev.kestrel.agent.StepNote
 import dev.kestrel.agent.goal.ChecklistDraft
 import dev.kestrel.agent.goal.ItemState
+import dev.kestrel.agent.loop.LoopStart
 import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
 import dev.kestrel.agent.observe.ObservationTable
@@ -14,6 +15,7 @@ import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Redactor
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.safety.Vault
 import dev.kestrel.screen.model.IntRect
 import kotlinx.serialization.json.Json
@@ -54,6 +56,8 @@ class ToolArgumentsTest {
 
     private fun valid(name: String, json: String): AgentCall = (parse(name, json) as ParsedCall.Valid).call
 
+    private fun checklistError(json: String) = (valid("update_checklist", json) as AgentCall.UpdateChecklist).errors.single()
+
     private fun invalid(name: String, json: String): String = (parse(name, json) as ParsedCall.Invalid).reason
 
     private fun fault(name: String, json: String): CallFault = (parse(name, json) as ParsedCall.Invalid).fault
@@ -66,6 +70,7 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.NOT_INTEGER, "target"), fault("tap", """{"target": "1", "reason": "r", "category": "reading"}"""))
         assertEquals(CallFault(CallRule.NOT_IN_LIST, "category"), fault("tap", """{"target": 1, "reason": "r", "category": "harmless"}"""))
         assertEquals(CallFault(CallRule.NOT_STRING, "text"), fault("type_text", """{"target": 2, "text": 5, "reason": "r", "category": "typing_request"}"""))
+        assertEquals(CallFault(CallRule.NOT_IN_LIST, "at"), fault("type_text", """{"target": 2, "text": "x", "at": "middle", "reason": "r", "category": "typing_request"}"""))
         assertEquals(CallFault(CallRule.EMPTY, "question"), fault("ask_user", """{"question": " "}"""))
         assertEquals(CallFault(CallRule.TOO_LONG, "reason"), fault("back", """{"reason": "${"x".repeat(121)}"}"""))
         assertEquals(CallFault(CallRule.OUT_OF_RANGE, "seconds"), fault("wait", """{"seconds": 11, "reason": "r"}"""))
@@ -74,7 +79,7 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.NOT_OBJECT, "notes"), fault("finish", """{"summary": "Done.", "evidence": [{"target": 1}], "notes": ["Viber"]}"""))
         assertEquals(CallFault(CallRule.BAD_FORMAT, "day"), fault("find_media", """{"day": "last week"}"""))
         assertEquals(CallFault(CallRule.BAD_FORMAT, "number"), fault("add_contact", """{"name": "Ana", "number": "call me"}"""))
-        assertEquals(CallFault(CallRule.BAD_FORMAT, "items.id"), fault("update_checklist", """{"items": [{"id": "x1", "text": "Open", "state": "todo"}]}"""))
+        assertEquals(CallFault(CallRule.BAD_FORMAT, "items.id"), checklistError("""{"items": [{"id": "x1", "text": "Open", "state": "todo"}]}""").fault)
         assertEquals(CallFault(CallRule.NOT_IN_LIST, "days"), fault("set_alarm", """{"hour": 7, "minute": 0, "days": ["someday"]}"""))
         assertEquals(CallFault(CallRule.NO_SUCH_TARGET, "target"), fault("tap", """{"target": 9, "reason": "r", "category": "reading"}"""))
         assertEquals(CallFault(CallRule.NO_SUCH_TARGET, "evidence.target"), fault("finish", """{"summary": "Done.", "evidence": [{"target": 9}]}"""))
@@ -124,6 +129,26 @@ class ToolArgumentsTest {
             AgentCall.TypeText(2, "", "clear it", Category.TYPING_REQUEST),
             valid("type_text", """{"target": 2, "text": "", "reason": "clear it", "category": "typing_request"}"""),
         )
+        // Plan 9B, fix round 2: where the text goes is said explicitly; left out, it is the whole field.
+        assertEquals(
+            AgentCall.TypeText(2, "\nMilk", "add a line", Category.TYPING_REQUEST, TextPlace.END),
+            valid("type_text", """{"target": 2, "text": "\nMilk", "at": "end", "reason": "add a line", "category": "typing_request"}"""),
+        )
+        assertEquals(
+            AgentCall.TypeText(2, "Title\n\n", "add a header", Category.TYPING_REQUEST, TextPlace.START),
+            valid("type_text", """{"target": 2, "text": "Title\n\n", "at": "start", "reason": "add a header", "category": "typing_request"}"""),
+        )
+        assertEquals(
+            AgentCall.TypeText(2, "Hi", "type", Category.TYPING_REQUEST, TextPlace.WHOLE),
+            valid("type_text", """{"target": 2, "text": "Hi", "at": "whole", "reason": "type", "category": "typing_request"}"""),
+        )
+        // Plan 9B, A76: an action on rows begins at the list's top unless from says here.
+        assertEquals(LoopStart.HERE, (valid("repeat", """{"list": 1, "effect": "remove", "from": "here", "reason": "r", "category": "deleting"}""") as AgentCall.Repeat).from)
+        assertEquals(LoopStart.TOP, (valid("repeat", """{"list": 1, "effect": "remove", "reason": "r", "category": "deleting"}""") as AgentCall.Repeat).from)
+        assertEquals(CallFault(CallRule.NOT_IN_LIST, "from"), fault("repeat", """{"list": 1, "effect": "remove", "from": "bottom", "reason": "r", "category": "deleting"}"""))
+        // Plan 9B, A77: a scroll flings many pages only when far says so.
+        assertEquals(true, (valid("scroll", """{"direction": "up", "target": 1, "far": true, "reason": "r", "category": "reading"}""") as AgentCall.Scroll).far)
+        assertEquals(false, (valid("scroll", """{"direction": "up", "target": 1, "reason": "r", "category": "reading"}""") as AgentCall.Scroll).far)
         assertEquals(AgentCall.OpenUrl("https://example.com", Browser.DEFAULT, "read"), valid("open_url", """{"url": "https://example.com", "reason": "read"}"""))
         assertEquals(
             AgentCall.OpenDeepLink("geo:0,0?q=Kalemegdan", "show it", "Google Maps"),
@@ -151,7 +176,7 @@ class ToolArgumentsTest {
         assertEquals("The argument target must be an integer.", invalid("tap", """{"target": "1", "reason": "r", "category": "reading"}"""))
         assertEquals("The argument target must be an integer.", invalid("tap", """{"target": 1.5, "reason": "r", "category": "reading"}"""))
         assertEquals(
-            "The argument category must be one of: reading, typing_request, ordinary_settings, typing_screen_text, sending, calls, deleting, payments, credentials, protected.",
+            "The argument category must be one of: reading, typing_request, ordinary_settings, typing_screen_text, accepting_terms, sending, calls, deleting, payments, credentials, protected.",
             invalid("tap", """{"target": 1, "reason": "r", "category": "harmless"}"""),
         )
         assertEquals("The argument text must be a string.", invalid("type_text", """{"target": 2, "text": 5, "reason": "r", "category": "typing_request"}"""))
@@ -270,18 +295,18 @@ class ToolArgumentsTest {
     @Test
     fun aChecklistsItemsAreReadAndTheirIdsChecked() {
         assertEquals(
-            AgentCall.UpdateChecklist(listOf(ChecklistDraft("c1", "Open Viber", ItemState.DONE, 3), ChecklistDraft(null, "Reply", ItemState.SKIPPED, why = "No reply needed"))),
+            AgentCall.UpdateChecklist(listOf(ChecklistDraft("c1", "Open Viber", ItemState.DONE, 3, entry = 1), ChecklistDraft(null, "Reply", ItemState.SKIPPED, why = "No reply needed", entry = 2))),
             valid("update_checklist", """{"items": [{"id": "c1", "text": "Open Viber", "state": "done", "step": 3}, {"text": "Reply", "state": "skipped", "why": "No reply needed"}]}"""),
         )
-        assertEquals("An item's id must be an id from the last checklist result, such as c3.", invalid("update_checklist", """{"items": [{"id": "x1", "text": "A", "state": "todo"}]}"""))
-        assertEquals("An item's id must be an id from the last checklist result, such as c3.", invalid("update_checklist", """{"items": [{"id": "c07", "text": "A", "state": "todo"}]}"""))
+        assertEquals("An item's id must be an id from the last checklist result, such as c3.", checklistError("""{"items": [{"id": "x1", "text": "A", "state": "todo"}]}""").reason)
+        assertEquals("An item's id must be an id from the last checklist result, such as c3.", checklistError("""{"items": [{"id": "c07", "text": "A", "state": "todo"}]}""").reason)
         // A long goal's ids have no upper limit.
         assertEquals(
-            AgentCall.UpdateChecklist(listOf(ChecklistDraft("c1234567", "Reply to Mila", ItemState.DOING))),
+            AgentCall.UpdateChecklist(listOf(ChecklistDraft("c1234567", "Reply to Mila", ItemState.DOING, entry = 1))),
             valid("update_checklist", """{"items": [{"id": "c1234567", "text": "Reply to Mila", "state": "doing"}]}"""),
         )
-        assertEquals("The argument state is missing; give one of: todo, doing, done, skipped, failed.", invalid("update_checklist", """{"items": [{"text": "A"}]}"""))
-        assertEquals("The argument text is longer than 120 characters.", invalid("update_checklist", """{"items": [{"text": "${"a".repeat(121)}", "state": "todo"}]}"""))
+        assertEquals("The argument state is missing; give one of: todo, done, skipped, failed.", checklistError("""{"items": [{"text": "A"}]}""").reason)
+        assertEquals("The argument text is longer than 120 characters.", checklistError("""{"items": [{"text": "${"a".repeat(121)}", "state": "todo"}]}""").reason)
     }
 
     // Spec 11.4 (plan 9A, C4): an action on an element without its category stays an invalid call, which names the categories.
@@ -312,8 +337,13 @@ class ToolArgumentsTest {
             "media_control" to "action" to parse("media_control", "{}"),
             "memory" to "action" to parse("memory", "{}"),
             "navigate" to "app" to parse("navigate", """{"to": "home"}"""),
-            "update_checklist" to "items.state" to parse("update_checklist", """{"items": [{"text": "A"}]}"""),
-        )
+            "update_checklist" to "items.state" to checklistError("""{"items": [{"text": "A"}]}"""),
+            "repeat" to "effect" to parse("repeat", """{"list": 1, "reason": "r", "category": "deleting"}"""),
+            "repeat" to "category" to parse("repeat", """{"list": 1, "effect": "remove", "reason": "r"}"""),
+        ) + RIDING.map { (tool, arguments) ->
+            val parsed = parse(tool, """{$arguments, "checklist": [{"text": "A"}]}""", if (tool == "set_slider") sliders else table)
+            tool to "checklist.state" to (parsed as ParsedCall.Valid).ride!!.errors.single()
+        }
         val required = Tools.ALL.flatMap { tool -> requiredLists(tool.parameters).map { (path, values) -> (tool.name to path) to values } }.toMap()
         assertEquals(required.keys, withoutIt.keys)
         for ((case, parsed) in withoutIt) {
@@ -375,5 +405,43 @@ class ToolArgumentsTest {
             valid("finish", """{"summary": "It is maple.", "evidence": [{"command": 1, "step": 1}]}"""),
         )
         assertEquals(CallFault(CallRule.TARGET_OR_STEP, "evidence"), fault("finish", """{"summary": "Done.", "evidence": [{"command": 1, "target": 1}]}"""))
+    }
+
+    private companion object {
+        // A valid call of each tool that carries a checklist's update ([Tools.RIDES]; plan 9B's fix round 1), without the update.
+        val RIDING = mapOf(
+            "tap" to """"target": 1, "reason": "r", "category": "reading"""",
+            "long_press" to """"target": 1, "reason": "r", "category": "reading"""",
+            "type_text" to """"target": 2, "text": "Hi", "reason": "r", "category": "typing_request"""",
+            "scroll" to """"direction": "down", "reason": "r", "category": "reading"""",
+            "swipe" to """"direction": "left", "reason": "r", "category": "reading"""",
+            "back" to """"reason": "r"""",
+            "home" to """"reason": "r"""",
+            "open_app" to """"name": "Viber", "reason": "r"""",
+            "open_url" to """"url": "https://example.com", "reason": "r"""",
+            "open_deep_link" to """"uri": "geo:0,0?q=Belgrade", "reason": "r"""",
+            "open_settings" to """"page": "wifi", "reason": "r"""",
+            "set_slider" to """"target": 2, "percent": 30, "reason": "r", "category": "ordinary_settings"""",
+            "finish" to """"summary": "Done.", "evidence": [{"target": 1}]""",
+            "repeat" to """"list": 1, "effect": "remove", "reason": "r", "category": "deleting"""",
+            "find_contact" to """"name": "Ana"""",
+            "find_media" to """"day": "2026-12-22"""",
+            "share_media" to """"items": ["m1"], "app": "Chat"""",
+            "list_events" to """"from": "2026-12-22", "to": "2026-12-23"""",
+            "create_event" to """"title": "Lunch", "start": "2026-12-22T13:00", "end": "2026-12-22T14:00"""",
+            "set_alarm" to """"hour": 7, "minute": 10""",
+            "set_timer" to """"seconds": 30""",
+            "list_notifications" to """"limit": 1""",
+            "list_sms" to """"limit": 1""",
+            "compose_sms" to """"number": "1234", "text": "Hi"""",
+            "list_calls" to """"limit": 1""",
+            "get_location" to """"unused": 1""",
+            "media_control" to """"action": "play"""",
+            "navigate" to """"app": "waze", "to": "home"""",
+            "add_contact" to """"name": "Ana", "number": "1234"""",
+            "delete_contact" to """"contact": 1""",
+            "search_conversations" to """"query": "Ana"""",
+            "list_alarms" to """"unused": 1""",
+        )
     }
 }

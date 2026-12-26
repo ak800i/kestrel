@@ -102,7 +102,9 @@ internal object AgentHookAnswers {
 
     /**
      * agent-task -Result's answer for a task that [ended]: its report's end, right after it the kind of the provider's error
-     * that ended it (`error=<kind>`, [RequestFailure]'s fixed word, never the error's text; plan 8I's fix round), and its
+     * that ended it (`error=<kind>`, [RequestFailure]'s fixed word, never the error's text; plan 8I's fix round), for an end
+     * by Kestrel's own failure where it was thrown (`failure=`, [dev.kestrel.agent.ErrorTrace.wire], classes and frames only;
+     * plan 9B's fix round 1), and its
      * counts, with right after its steps the times that it switched models (`switches=`; plan 9A, Task 4) and right after
      * them what its working memory did (`compactions= factsShrunk= factsReread= reopenedShrunk=`; plan 9A, Task 7), with
      * after its tokens the models that
@@ -131,6 +133,7 @@ internal object AgentHookAnswers {
         val texts = said + listOfNotNull(ended.spoken)
         val inData = ended.evidence.markerInData?.let { seen -> if (seen) "1" else "0" } ?: "none"
         return "state=done end=${report.end} " + report.error?.let { "error=${RequestFailure.of(it).wire} " }.orEmpty() +
+            report.failure?.let { "failure=${it.wire} " }.orEmpty() +
             "steps=${report.steps} switches=${report.switches} " + report.modelSwitch?.let { "${it.fields()} " }.orEmpty() +
             "${memoryFields(report.memory)} workMs=${report.workMillis} " +
             "credits=${String.format(Locale.ROOT, "%.2f", report.credits)} confirmed=${report.confirmed} " +
@@ -144,7 +147,7 @@ internal object AgentHookAnswers {
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
             (alarmTimes?.let { " alarmReply=${if (alarmReply(texts, it)) "match" else "other"}" } ?: "") +
             (ended.evidence.mode?.let { " mode=$it" } ?: "") +
-            " fronts=${StepNote.fronts(report.path)} path=${StepNote.wire(report.path)}"
+            " claim=${report.claim.wire} audit=${report.audit.wire} vision=${report.vision.wire} formatting=${report.formatting.wire} fronts=${StepNote.fronts(report.path)} path=${StepNote.wire(report.path)}"
     }
 
     // 1 when one of [texts] gives 1, else 0; each text is compared alone, so that no match spans two of them.

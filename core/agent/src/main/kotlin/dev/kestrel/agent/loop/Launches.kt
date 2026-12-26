@@ -1,10 +1,10 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.loop.clock.ClockApps
-import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.safety.ActionKind
 import dev.kestrel.safety.LinkCheck
@@ -67,8 +67,13 @@ internal class Launches(private val run: TaskRun) {
      */
     suspend fun returnTo(front: String): Boolean {
         if (run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS)) return true
-        (app(front) as? Launch.Go)?.let { open(it.launch) }
-        return run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS)
+        val before = run.fresh()
+        val opened = (app(front) as? Launch.Go)?.let { open(it.launch).done } == true
+        return if (opened) {
+            run.ports.screen.waitForOpened(front, ScreenSteps.FRONT_WAIT_MILLIS, before) != LaunchShown.NOT_SHOWN
+        } else {
+            run.ports.screen.waitForFront(front, ScreenSteps.FRONT_WAIT_MILLIS)
+        }
     }
 
     private suspend fun launch(judgement: CheckedLaunch.Judgement): Launch = when (judgement) {
@@ -84,7 +89,7 @@ internal class Launches(private val run: TaskRun) {
         is CheckedLaunch.Judgement.LinkRefused -> Launch.Stop(Outcome.Refused(judgement.reason, judgement.rule, judgement.app))
     }
 
-    private fun quoted(text: String): String = run.quoting.untrusted(text, ScreenText.LABEL_LIMIT) { run.redactor.redact(it) }
+    private fun quoted(text: String): String = run.quoted(text)
 
     override fun toString(): String = "Launches"
 

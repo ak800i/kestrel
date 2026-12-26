@@ -29,26 +29,44 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What an evaluation session changes of the owner's safety settings, for its own rounds only (spec 22.9.3; plan 8C):
- * the safety mode, by its fixed word in [MODES], and the apps that it adds to the agent-free apps. The owner's rounds
- * use [NONE]. A session stores it in its own settings (Task 12), so its words are fixed.
+ * the safety mode, by its fixed word in [MODES], and the apps that it adds to the agent-free apps. A benchmark session
+ * ([benchmark], plan 9B, which only a verified kestrel-aw opens) may also take screenshots of every app that the code
+ * allows at all ([screenshots]), lift test mode's recipient rule for its own rounds ([testMode]; decision 6, which a round
+ * applies only with the device's fresh attestation) and turn the data tools off ([dataTools]; decision 20); no other
+ * session may. The owner's rounds use [NONE]. A session stores it in its own settings (Task 12), so its words are fixed.
  */
 @Serializable
-internal data class RoundOverrides(val mode: String? = null, val agentFreeAdded: List<String> = emptyList()) {
+internal data class RoundOverrides(
+    val mode: String? = null,
+    val agentFreeAdded: List<String> = emptyList(),
+    val benchmark: Boolean = false,
+    val screenshots: ScreenshotScope = ScreenshotScope.ASKED,
+    val testMode: TestModeOverride = TestModeOverride.KEEP,
+    val dataTools: Boolean? = null,
+    val routeLearning: RouteLearning? = null,
+) {
     init {
         require(mode == null || mode in MODES) { "A mode is one of ${MODES.keys}" }
+        require(benchmark || (screenshots == ScreenshotScope.ASKED && testMode == TestModeOverride.KEEP && dataTools == null && routeLearning == null)) {
+            "Only a benchmark session changes screenshots, test mode or the data tools"
+        }
     }
 
+    /** [settings] with this session's mode, agent-free apps and data tools; test mode stays as [settings] say (decision 6). */
     fun applied(settings: AgentSettings): AgentSettings = settings.copy(
         safety = mode?.let { settings.safety.copy(mode = MODES.getValue(it)) } ?: settings.safety,
         agentFree = AgentFreeApps(settings.agentFree.added + agentFreeAdded, settings.agentFree.removed - agentFreeAdded.toSet()),
+        dataTools = dataTools ?: settings.dataTools,
     )
 
-    override fun toString(): String = "RoundOverrides(mode=$mode, agentFreeAdded=${agentFreeAdded.size})"
+    override fun toString(): String =
+        "RoundOverrides(mode=$mode, agentFreeAdded=${agentFreeAdded.size}, benchmark=$benchmark, screenshots=$screenshots, testMode=$testMode, dataTools=$dataTools)"
 
     companion object {
         val NONE = RoundOverrides()
@@ -59,12 +77,33 @@ internal data class RoundOverrides(val mode: String? = null, val agentFreeAdded:
     }
 }
 
+/** Which apps a session's screenshots may show without asking (plan 9B, decision 2): those that the owner approved, or every app. */
+@Serializable
+internal enum class ScreenshotScope {
+    @SerialName("asked")
+    ASKED,
+
+    @SerialName("all")
+    ALL_APPS,
+}
+
+/** Whether a session keeps the owner's test mode, or lifts its recipient rule on a verified kestrel-aw (plan 9B, decision 6). */
+@Serializable
+internal enum class TestModeOverride {
+    @SerialName("keep")
+    KEEP,
+
+    @SerialName("off")
+    OFF,
+}
+
 /**
  * The owner's switch "Suggest memories, instructions and skills" (spec 22.8 and 22.3.2; D49; plan 8H, "Changes to the
  * design" 17), his setting [SettingKeys.LEARNING_SUGGESTIONS] in [settings]: his rounds read it at each start, and the
  * Review tab shows and changes it.
  */
 internal class LearningSwitch(private val settings: SettingsStore) {
+    val routes = LearnedRoutes(settings)
     suspend fun on(): Boolean = settings.get(SettingKeys.LEARNING_SUGGESTIONS)
 
     suspend fun set(on: Boolean) = settings.set(SettingKeys.LEARNING_SUGGESTIONS, on)
@@ -91,9 +130,15 @@ internal class CustomizationSpace(
      * build's `EvaluationSessions` for a session opened with it, for a session's.
      */
     private val learningSwitch: suspend () -> Boolean,
+    private val routes: LearnedRoutes? = null,
     val clockPolicy: dev.kestrel.agent.port.EvaluationClockPolicy? = null,
     val overrides: suspend () -> RoundOverrides,
 ) {
+    suspend fun automaticRoutes(): LearnedRoutes? {
+        val mode = if (context == CustomizationContext.Owner) routes?.mode() else overrides().routeLearning
+        return routes.takeIf { mode == RouteLearning.AUTO }
+    }
+
     /** A debug script has the lifetime and identity of the space for which it was installed. */
     @Volatile
     internal var scriptedModel: ModelPort? = null
@@ -179,7 +224,7 @@ internal class RoundCustomizations(
             val roundPin = pin ?: firstPin(space).also { made = it }
             // The pin's write is never cancelled half-way, so a cancellation that came during it ends the round here.
             currentCoroutineContext().ensureActive()
-            return pending.ready(roundPin, StoreGuidance(space.store, roundPin, space.scope()))
+            return pending.ready(roundPin, StoreGuidance(space.store, roundPin, space.scope(), space.automaticRoutes()))
         } catch (e: Throwable) {
             made?.let(::ended)
             withContext(NonCancellable) { pending.release() }

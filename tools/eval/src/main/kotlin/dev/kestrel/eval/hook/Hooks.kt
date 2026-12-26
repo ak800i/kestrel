@@ -36,6 +36,82 @@ class Hooks(
             Extra.Flag("learning", true).takeIf { learning },
         )
 
+    /**
+     * benchmark-attest (plan 9B, decision 6 and R2-4): the host's attestation of kestrel-aw for [session] (`new` for an open)
+     * and [bound] (`open`, `reopen` or an attempt's id), with the [bootId] and the [uptimeMillis] that the check read in the
+     * same check. It acts: Kestrel keeps the attestation for one use.
+     */
+    fun benchmarkAttest(session: String, bound: String, bootId: String, uptimeMillis: Long): HookAnswer =
+        act(
+            "benchmark-attest", Extra.Text("session", session), Extra.Text("bound", bound), Extra.Text("bootId", bootId),
+            Extra.LongNumber("uptimeMs", uptimeMillis), Extra.Text("result", "pass"),
+        )
+
+    /**
+     * customization-eval do=reopen (plan 9B, decision 7): reconnects to the benchmark session [session] after a restart of
+     * Kestrel's process, with the checks of its open and the attestation of the reopen; `reopened=yes` and its stored
+     * `overrides=`. It acts once.
+     */
+    fun benchmarkReopen(session: String): HookAnswer = act("customization-eval", Extra.Text("do", "reopen"), Extra.Text("session", session))
+
+    /**
+     * customization-eval do=open with `--ez benchmark true` (plan 9B, decisions 2, 6 and 20): a new benchmark session with
+     * the trial manifest's [overrides] (`mode`, `screenshots`, `testMode`, `dataTools`), which Kestrel opens only on a verified
+     * kestrel-aw and, with test mode off, only with the attestation of the open; `session=<id>` and its stored `overrides=`.
+     * It acts once.
+     */
+    fun benchmarkOpen(overrides: Map<String, String>): HookAnswer =
+        act(
+            "customization-eval", Extra.Text("do", "open"), Extra.Text("fixture", "none"), Extra.Flag("benchmark", true),
+            *overrides.map { (name, value) -> Extra.Text(name, value) }.toTypedArray(),
+        )
+
+    /**
+     * conversation-type of a benchmark session's command (plan 9B, R2-1 and decision 23): [text] typed into these hooks'
+     * session with [tag], the [attempt]'s id and the command's own [limits] (`replies=<n>,minutes=<m>,credits=<c|none>`),
+     * live. It answers `typed accepted=<attempt>` once Kestrel stored the acceptance, or `refused=<why>`. It acts once.
+     */
+    fun benchmarkType(text: String, tag: String, attempt: String, limits: String, model: String? = null): HookAnswer =
+        act(
+            "conversation-type", Extra.Text("text", text), Extra.Text("tag", tag), Extra.Flag("live", true), model?.let { Extra.Text("model", it) },
+            sessionExtra() ?: throw IllegalStateException("These hooks have no session."), Extra.Text("attempt", attempt), Extra.Text("limits", limits),
+        )
+
+    /** agent-task -Result of a benchmark session's command [tag] with the run's answer (plan 9B, decision 3): `answerFrom=` and `answer=<base64>`. */
+    fun benchmarkResult(tag: String): HookAnswer =
+        read("agent-task", Extra.Flag("result", true), Extra.Text("tag", tag), Extra.Flag("answer", true), sessionOrFail())
+
+    /** benchmark-transcript (plan 9B): writes the run of [tag] into Kestrel's `files/benchmark-transcripts/<into>.jsonl`; `transcript=<path> lines=<n>`. */
+    fun benchmarkTranscript(tag: String, into: String): HookAnswer =
+        read("benchmark-transcript", sessionOrFail(), Extra.Text("tag", tag), Extra.Text("into", into))
+
+    /** benchmark-replay (plan 9B's fast loop): starts the replay of Kestrel's `files/benchmark-replays/<record>.jsonl` with [samples] replies. */
+    fun benchmarkReplay(record: String, samples: Int): HookAnswer =
+        act("benchmark-replay", Extra.Text("record", record), Extra.Number("samples", samples))
+
+    /** benchmark-replay's poll: `replay=running`, or `replay=done result=<path>`. */
+    fun benchmarkReplayState(record: String): HookAnswer = read("benchmark-replay", Extra.Text("record", record), Extra.Flag("poll", true))
+
+    /**
+     * benchmark-clock (plan 9B, decision 8): with [utc], sets Kestrel's network time on kestrel-aw to the PC's UTC time at
+     * the call, `clock=set skewMs=<device minus network time>`; with [clear], unsets it, `clock=device`; it sets the same
+     * clock however often it is sent, so a lost answer is asked again.
+     */
+    fun benchmarkClock(utc: Long? = null, clear: Boolean = false): HookAnswer =
+        read("benchmark-clock", utc?.let { Extra.LongNumber("utc", it) }, Extra.Flag("clear", true).takeIf { clear })
+
+    /** benchmark-actions (plan 9B, R3-2): the session's action record, `actions=<n> <attempt>:<kind>:<uptime>:<performed|dropped>,…`. */
+    fun benchmarkActions(session: String): HookAnswer = read("benchmark-actions", Extra.Text("session", session))
+
+    /** benchmark-attempt (plan 9B, R2-1): `accepted tag=<t>` or `not-accepted commands-since=<n>`, from the session's own record. */
+    fun benchmarkAttempt(session: String, attempt: String): HookAnswer = read("benchmark-attempt", Extra.Text("session", session), Extra.Text("attempt", attempt))
+
+    /** benchmark-fence (plan 9B, R3-2): records [attempt] as fenced; `fenced=<id>`. Fencing twice is fencing once, so a lost answer is asked again. */
+    fun benchmarkFence(session: String, attempt: String): HookAnswer = read("benchmark-fence", Extra.Text("session", session), Extra.Text("attempt", attempt))
+
+    /** benchmark-quiesce (plan 9B, R3-2): `quiet=yes|no run= queued= pendingActions= openQuestion= uptimeMs=`. */
+    fun benchmarkQuiesce(session: String, attempt: String): HookAnswer = read("benchmark-quiesce", Extra.Text("session", session), Extra.Text("attempt", attempt))
+
     fun clockPolicy(action: String, run: String, fields: Map<String, String> = emptyMap()): HookAnswer {
         val bound = checkNotNull(sessionExtra()) { "A clock policy requires an evaluation session." }
         val extras = listOf(Extra.Text("do", "clock-policy"), bound, Extra.Text("action", action), Extra.Text("run", run)) +

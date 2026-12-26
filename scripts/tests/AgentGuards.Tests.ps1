@@ -52,6 +52,8 @@ Describe 'Agent guardrails' {
         $bin = Join-Path $root 'scripts'
         New-Item -ItemType Directory -Path $bin | Out-Null
         Copy-Item -LiteralPath "$scripts\lib" -Destination (Join-Path $bin 'lib') -Recurse -Force
+        . "$PSScriptRoot\ScriptLibrary.ps1"
+        Use-TestLockNames -Folder (Join-Path $bin 'lib')
         Get-ChildItem -LiteralPath $scripts -Filter '*.ps1' | Copy-Item -Destination $bin
         Copy-Item -LiteralPath "$scripts\PSScriptAnalyzerSettings.psd1" -Destination $bin
         $locks = Join-Path $root '.superpowers\sdd'

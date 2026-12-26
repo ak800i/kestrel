@@ -37,6 +37,42 @@ class DeviceGuardTest {
     }
 
     @Test
+    fun acceptsTheBenchmarkAvdOnlyForABenchmarkCommandAndRefusesItAtOnceForEveryOther() {
+        val adb = FakeAdb(serial = "emulator-5570", avd = "kestrel-aw", sdk = 33)
+
+        assertEquals(TestDevice("emulator-5570", DeviceKind.EMULATOR, 33, TestAvdFixtures.BENCHMARK), guard.accept(adb, AvdRole.BENCHMARK))
+        for (needs in listOf(AvdRole.OWNER, AvdRole.CLEAN)) {
+            val refusal = assertThrows(Refusal::class.java) { guard.accept(adb, needs) }
+            assertEquals("Refusing emulator-5570 (kestrel-aw): kestrel-aw runs only AndroidWorld (docs/testing.md, the test AVDs).", refusal.message)
+        }
+        assertTrue(clock.sleeps.isEmpty())
+
+        for (avd in listOf("kestrel-api37", "kestrel-api37b")) {
+            val refusal = assertThrows(Refusal::class.java) { guard.accept(FakeAdb(avd = avd), AvdRole.BENCHMARK) }
+            assertEquals(
+                "Refusing emulator-5554 ($avd): this command needs a benchmark AVD (kestrel-aw, kestrel-aw2, kestrel-aw3), which only AndroidWorld uses (docs/testing.md, the test AVDs).",
+                refusal.message,
+            )
+        }
+        val a71 = assertThrows(Refusal::class.java) { guard.accept(FakeAdb(serial = "R58N66RVD7Z", model = "SM-A715F", avd = "", sdk = 33), AvdRole.BENCHMARK) }
+        assertEquals("Refusing R58N66RVD7Z (model 'SM-A715F', AVD ''). This command of :tools:eval runs only on the benchmark AVDs kestrel-aw, kestrel-aw2, kestrel-aw3.", a71.message)
+        val clone = FakeAdb(serial = "emulator-5574", avd = "kestrel-aw3", sdk = 33)
+        assertEquals(TestDevice("emulator-5574", DeviceKind.EMULATOR, 33, TestAvdFixtures.BENCHMARK_3), guard.accept(clone, AvdRole.BENCHMARK))
+    }
+
+    // Plan 9B, decision 6: egress-setup installs PCAPdroid on the owner's AVD, the A71 and the benchmark AVD.
+    @Test
+    fun aCommandThatServesSeveralRolesAcceptsEachOfThemAndRefusesTheOthers() {
+        val needs = setOf(AvdRole.OWNER, AvdRole.BENCHMARK)
+
+        assertEquals(TestAvdFixtures.BENCHMARK, guard.accept(FakeAdb(serial = "emulator-5570", avd = "kestrel-aw", sdk = 33), needs).avd)
+        assertEquals(TestAvdFixtures.OWNER, guard.accept(FakeAdb(avd = "kestrel-api37"), needs).avd)
+        assertEquals(DeviceKind.A71, guard.accept(FakeAdb(serial = "R58N66RVD7Z", model = "SM-A715F", avd = "", sdk = 33), needs).kind)
+        val clean = assertThrows(Refusal::class.java) { guard.accept(FakeAdb(serial = "emulator-5560", avd = "kestrel-api37b"), needs) }
+        assertTrue(clean.message, clean.message!!.startsWith("Refusing emulator-5560 (kestrel-api37b): this command needs the owner's AVD kestrel-api37"))
+    }
+
+    @Test
     fun refusesAnAvdThatTheRegistryDoesNotShareAsTheDisposableReleaseTest() {
         val adb = FakeAdb(serial = "emulator-5580", avd = "kestrel-release-test")
 

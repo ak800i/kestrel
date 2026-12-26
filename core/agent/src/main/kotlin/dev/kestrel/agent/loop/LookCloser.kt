@@ -1,13 +1,17 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.observe.TableEntry
+import dev.kestrel.agent.observe.TreeQuality
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.Capture
+import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.OwnerPort
+import dev.kestrel.agent.port.RoleModel
 import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.agent.tools.Tools
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.screen.model.IntRect
@@ -15,12 +19,13 @@ import dev.kestrel.screen.model.ScreenSignature
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import dev.kestrel.screen.model.Signature
-import kotlinx.coroutines.delay
 
 /**
- * `look_closer`'s three steps (design D20; spec 11.6), one per call on the same area of the same screen, the whole screen
- * or one element (plan 9C, B20: a look at one control must not use up the whole screen's OCR): OCR where the tree has no text,
- * then a screenshot for the model after the owner's yes, then the numbers for the owner to pick from. A call with a
+ * `look_closer`'s steps (design D20; spec 11.6), one per call on the same area of the same screen, the whole screen or one
+ * element (plan 9C, B20: a look at one control must not use up the whole screen's OCR): OCR where the tree has no text,
+ * then a screenshot for the model after the owner's yes, and at every later call a fresh screenshot, because the picture
+ * can change while the tree stays the same, as a playing video or a slide does (plan 9B's fix round 1); the numbers for
+ * the owner to pick from come only when no screenshot can be taken. A call with a
  * target limits OCR and the screenshot to that element. When a step cannot run here (no OCR files, a model without
  * images, the owner's no or no answer), the next one runs in the same call. Both questions go through the run's
  * [OwnerTalk], so an interrupted one is asked again. Captures stay in memory and are closed at once.
@@ -30,19 +35,64 @@ internal class LookCloser(private val run: TaskRun) {
     private val calls = mutableMapOf<Pair<Signature, IntRect?>, Int>()
     private var ocrMissing = false
 
+    // How far look_closer read each cut text, by the element's key: the text that it read and where its next page starts.
+    private class Reading(val text: String, val next: Int)
+
+    private val readings = mutableMapOf<String, Reading>()
+
+    /**
+     * The text step (plan 9B, A78): on a target whose line cut its text ([TableEntry.fullText]), the text that the tree holds,
+     * redacted, in pages of [PAGE] characters, before any OCR or picture; each page reads new characters, so it is progress, as a
+     * list read's page is. A page of a text of lines ends at the end of its last whole line, and the next page begins with the
+     * next line, so that no line, such as a record of a table, is split (plan 9B, A79); a page that holds no line break goes on
+     * where the last page ended, [OVERLAP] characters back, so that the model can join the pages. A text that changed since
+     * starts again at its first character, and says so. Null when the target's line cut nothing, or its text was read to its end.
+     */
+    private suspend fun text(call: AgentCall.LookCloser, target: TableEntry): Done? {
+        val whole = target.fullText ?: return null
+        val key = target.key ?: return null
+        val before = readings[key]
+        val changed = before != null && before.text != whole
+        val from = if (before == null || changed) 0 else before.next
+        if (from >= whole.length) return null
+        val limit = safe(whole, minOf(whole.length, from + PAGE))
+        val lineEnd = whole.lastIndexOf('\n', limit - 1).takeIf { limit < whole.length && it >= from }
+        val end = lineEnd?.plus(1) ?: limit
+        // Only a page before the last goes on before its end, so that the model can join the pages; the last page ends the text.
+        val following = when {
+            end >= whole.length -> whole.length
+            lineEnd != null -> end
+            else -> safe(whole, end - OVERLAP)
+        }
+        readings[key] = Reading(whole, following)
+        val again = if (changed) " The text changed since the last read, so this starts again at its first character." else ""
+        val next = if (end >= whole.length) "This is the end of the text." else "look_closer on [${target.number}] again reads on from character ${following + 1}."
+        val line = "look_closer read characters ${from + 1}–$end of ${whole.length} of [${target.number}]'s text.$again $next\n" +
+            run.quoting.quoteWhole(whole.substring(from, end))
+        run.auditNote(Tools.LOOK_CLOSER, line)
+        return Done(
+            call.tool, target = target, result = line, after = run.fresh(), read = true, progress = true,
+            summary = "Step ${run.replies}: look_closer read characters ${from + 1} to $end of a text.",
+            last = "look_closer read characters ${from + 1}–$end of a text",
+        )
+    }
+
+    // [index] moved back off the second half of a surrogate pair, so that a page never splits a character.
+    private fun safe(text: String, index: Int): Int = if (index in 1 until text.length && text[index].isLowSurrogate()) index - 1 else index
+
     /** Why a capture gave no picture: a secure window, or Kestrel's fixed sentence of `Capture.NotNow`. */
     private class NoCapture(val secure: Boolean, val reason: String) : Exception(null, null, false, false)
 
     suspend fun step(call: AgentCall.LookCloser): Done {
         val target = call.target?.let(run.observation.table::entry)
+        target?.let { text(call, it) }?.let { return it }
         val area = run.observation.signature to target?.bounds
         val count = calls.getOrDefault(area, 0)
         calls[area] = count + 1
         return try {
             when (count) {
                 0 -> ocr(call, target) ?: screenshot(call, target) ?: numbers(call)
-                1 -> screenshot(call, target) ?: numbers(call)
-                else -> numbers(call)
+                else -> screenshot(call, target) ?: numbers(call)
             }
         } catch (e: NoCapture) {
             // A secure screen goes on with the numbers next time; anything else may be tried again.
@@ -60,7 +110,8 @@ internal class LookCloser(private val run: TaskRun) {
     private suspend fun ocr(call: AgentCall.LookCloser, target: TableEntry?): Done? {
         val snapshot = run.fresh()
         if (!run.frontCheck.capturable(snapshot)) return null
-        val lines = withCapture { capture -> read(capture, snapshot, target) } ?: return null
+        val window = CaptureTarget.of(snapshot) ?: return null
+        val lines = withCapture(window) { capture -> read(capture, snapshot, target) } ?: return null
         val sorted = sorted(lines, snapshot)
         val kept = sorted.kept
         return Done(
@@ -69,6 +120,49 @@ internal class LookCloser(private val run: TaskRun) {
             summary = "Step ${run.replies}: look_closer read ${kept.size} lines.",
             last = "look_closer read ${kept.size} lines",
         )
+    }
+
+    /** A picture for the vision parse, its OCR lines (null when the phone has no OCR) and its place on the screen (plan 9B, Task 10). */
+    class ParseShot(val image: Part.Image, val ocr: List<OcrLine>?, val area: IntRect)
+
+    /**
+     * A screenshot of [now] for the vision parse (plan 9B, Task 10), prepared as step 2 prepares one, with the OCR lines of
+     * the regions that the tree does not read, only where Kestrel may take it without asking ([FrontCheck.approvedTarget]).
+     */
+    suspend fun parseShot(model: RoleModel, now: ScreenSnapshot): ParseShot? {
+        if (!model.takesImages) return null
+        val window = run.frontCheck.approvedTarget(now) ?: return null
+        return try {
+            withCapture(window) { capture ->
+                val capturedAt = run.ports.clock.elapsedMillis()
+                // OCR reads the whole window that the parse reads, so that their texts can agree (plan 9B's fix round 2).
+                val bounds = ScreenTree.frontWindow(now)?.bounds ?: return@withCapture null
+                val lines = run.ports.eyes.read(capture, listOf(bounds), secrets(now))
+                val masks = masks(now, lines.orEmpty())
+                // As for step 2's picture: a secret that moved after the capture would show beside its black box.
+                if (!masksHold(capturedAt, masks, lines.orEmpty())) return@withCapture null
+                val area = IntRect(capture.originX, capture.originY, capture.originX + capture.image.width, capture.originY + capture.image.height)
+                ParseShot(run.ports.eyes.encode(capture, masks, emptyList()), lines, area)
+            }
+        } catch (e: NoCapture) {
+            null
+        }
+    }
+
+    /**
+     * A screenshot of the newest screen for the completion audit (plan 9B, Task 11), prepared as step 2 prepares one, only
+     * where Kestrel may take it without asking: [model] takes images, and [FrontCheck.approvedTarget] names the screen's
+     * window. Null otherwise, or when the capture fails.
+     */
+    suspend fun approvedShot(model: RoleModel): Part.Image? {
+        if (!model.takesImages) return null
+        val now = run.fresh()
+        val window = run.frontCheck.approvedTarget(now) ?: return null
+        return try {
+            (withCapture(window) { capture -> shot(capture, now, null) } as? Shot.Sent)?.image
+        } catch (e: NoCapture) {
+            null
+        }
     }
 
     // Step 2 (D20): a screenshot for a model that takes images, after the owner's yes, with every secret masked. The
@@ -93,13 +187,14 @@ internal class LookCloser(private val run: TaskRun) {
         repeat(CAPTURES) {
             val now = run.fresh()
             val same = ScreenTree.frontWindow(now)?.packageName == front && ScreenSignature.of(now).sameScreen(ScreenSignature.of(asked))
-            if (!same || !run.frontCheck.capturable(now)) {
+            val window = CaptureTarget.of(now)
+            if (!same || window == null || !run.frontCheck.capturable(now)) {
                 return Done(
                     call.tool, result = CHANGED, summary = "Step ${run.replies}: look_closer took no screenshot; the screen changed.",
                     last = "look_closer took no screenshot; the screen changed", after = now, progress = false,
                 )
             }
-            val shot = withCapture { capture -> shot(capture, now, target) } ?: return Done(call.tool, Outcome.Failed(NO_SCREENSHOT), target)
+            val shot = withCapture(window) { capture -> shot(capture, now, target) } ?: return Done(call.tool, Outcome.Failed(NO_SCREENSHOT), target)
             val image = (shot as? Shot.Sent)?.image ?: return@repeat
             return Done(
                 call.tool, target = target, screenshot = image, progress = false,
@@ -120,21 +215,24 @@ internal class LookCloser(private val run: TaskRun) {
         data object Moved : Shot
     }
 
-    // The masks come from [now], read before the capture; when the masked parts are elsewhere after the capture and OCR,
-    // such as a chat row that a new message pushed up, the picture may show a secret beside its black box (review 5C-A M2).
-    // With a target, the picture holds only the target (D20), where OCR read every line for the masks. The tree shows a
-    // move only some time after it (review 5C M1), so the tree is read again no sooner than MOVE_SEEN_MILLIS after the
-    // capture; OCR usually takes longer than that.
+    // The masks come from [now], read before the capture. With a target, the picture holds only the target (D20), where
+    // OCR read every line for the masks.
     private suspend fun shot(capture: Capture.Captured, now: ScreenSnapshot, target: TableEntry?): Shot? {
         val capturedAt = run.ports.clock.elapsedMillis()
         val captured = IntRect(capture.originX, capture.originY, capture.originX + capture.image.width, capture.originY + capture.image.height)
         val area = target?.let { it.bounds.intersect(captured) ?: return null }
         val lines = read(capture, now, target).orEmpty()
         val masks = masks(now, lines)
-        val left = MOVE_SEEN_MILLIS - (run.ports.clock.elapsedMillis() - capturedAt)
-        if (left > 0) delay(left)
-        if (masks(run.fresh(), lines).toSet() != masks.toSet()) return Shot.Moved
+        if (!masksHold(capturedAt, masks, lines)) return Shot.Moved
         return Shot.Sent(run.ports.eyes.encode(capture, masks, badges(), area))
+    }
+
+    // Whether the parts that [masks] black out are still where they were, by the tree after the capture
+    // ([FrontCheck.afterCapture]): when they are elsewhere, such as a chat row that a new message pushed up, the picture
+    // may show a secret beside its black box (review 5C-A M2). A tree that cannot be read counts as moved.
+    private suspend fun masksHold(capturedAt: Long, masks: List<IntRect>, lines: List<OcrLine>): Boolean {
+        val after = run.frontCheck.afterCapture(capturedAt) ?: return false
+        return masks(after, lines).toSet() == masks.toSet()
     }
 
     // Step 3 (D20): the owner picks a number on the screen; at most four numbers are also the card's buttons (plan 7F).
@@ -150,8 +248,8 @@ internal class LookCloser(private val run: TaskRun) {
         }
     }
 
-    private suspend fun <T> withCapture(block: suspend (Capture.Captured) -> T?): T? =
-        when (val capture = run.ports.eyes.capture()) {
+    private suspend fun <T> withCapture(window: CaptureTarget, block: suspend (Capture.Captured) -> T?): T? =
+        when (val capture = run.frontCheck.capture(window)) {
             is Capture.Captured -> capture.image.use { block(capture) }
             Capture.Secure -> throw NoCapture(secure = true, reason = SECURE)
             is Capture.NotNow -> throw NoCapture(secure = false, reason = capture.reason)
@@ -159,26 +257,14 @@ internal class LookCloser(private val run: TaskRun) {
 
     private suspend fun read(capture: Capture.Captured, snapshot: ScreenSnapshot, target: TableEntry?): List<OcrLine>? {
         val window = ScreenTree.frontWindow(snapshot) ?: return emptyList()
-        val regions = if (target != null) listOf(target.bounds) else textless(snapshot, window.id, window.bounds)
-        val exclude = snapshot.elements.filter { it.password || it.dataSensitive }.map { it.bounds }
-        val lines = run.ports.eyes.read(capture, regions, exclude)
+        val regions = if (target != null) listOf(target.bounds) else TreeQuality.textless(snapshot, window.id, window.bounds)
+        val lines = run.ports.eyes.read(capture, regions, secrets(snapshot))
         if (lines == null) ocrMissing = true
         return lines
     }
 
-    // Actionable elements without a label, and large elements (1/16 of the window) whose subtree has no text (D20).
-    private fun textless(snapshot: ScreenSnapshot, windowId: Int, area: IntRect): List<IntRect> {
-        val elements = snapshot.elements
-        val large = area.width.toLong() * area.height / LARGE_SHARE
-        return elements.indices.filter { index ->
-            val element = elements[index]
-            if (element.windowId != windowId || element.password || element.dataSensitive) return@filter false
-            val subtreeText = elements.indices.any { other ->
-                !elements[other].label.isNullOrBlank() && (other == index || index in ScreenTree.ancestors(snapshot, other))
-            }
-            (element.isActionable && element.label.isNullOrBlank()) || (element.bounds.width.toLong() * element.bounds.height >= large && !subtreeText)
-        }.map { elements[it].bounds }
-    }
+    // Password fields and data-sensitive elements, which OCR never reads.
+    private fun secrets(snapshot: ScreenSnapshot): List<IntRect> = snapshot.elements.filter { it.password || it.dataSensitive }.map { it.bounds }
 
     // A line whose centre lies in an element with text, or that covers more than half of its area with it, is dropped.
     private fun overlapsText(line: OcrLine, snapshot: ScreenSnapshot): Boolean = snapshot.elements.any { element ->
@@ -254,12 +340,13 @@ internal class LookCloser(private val run: TaskRun) {
         const val MOVED = "The screen moved while Kestrel captured it, so Kestrel took no screenshot."
         private const val CAPTURES = 2
 
+        // A page of a cut text and the characters that the next page repeats of it (plan 9B, A78).
+        const val PAGE = 4_000
+        const val OVERLAP = 100
+
         // Kestrel learns of a move about 150 ms after it: an app's content-change events come at most every 100 ms, and
         // Android delivers them 50 ms later (the service's notificationTimeout). Once the event is in, the snapshot cache
         // itself waits for a quiet screen before it builds the next tree.
-        private const val MOVE_SEEN_MILLIS = 250L
-
-        private const val LARGE_SHARE = 16
         private val YES = setOf("yes", "yes send it", "ok", "yes please", "sure")
         private val ALWAYS = setOf("always", "always for this app", "yes always")
         private val REFUSALS = setOf("no", "not", "never", "dont", "ne")

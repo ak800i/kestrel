@@ -1,7 +1,6 @@
 package dev.kestrel.screen.act
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** A slider's percent and the value of a percent (design D19 of sub-project 6). */
@@ -45,17 +44,22 @@ class SliderMathTest {
     }
 
     @Test
-    fun aPercentIsAWholeShareOfTheRangeAndAValueIsRoundedOnlyForWholeNumbers() {
-        assertEquals(30, SliderMath.percent(0f, 100f, 30f))
-        assertEquals(50, SliderMath.percent(0f, 1f, 0.5f))
-        assertEquals(80, SliderMath.percent(0f, 65535f, 52428f))
-        assertEquals(100, SliderMath.percent(0f, 10f, 12f))
-        assertNull(SliderMath.percent(5f, 5f, 5f))
+    fun aValueIsRoundedOnlyForWholeNumbers() {
         assertEquals(30f, SliderMath.value(0f, 100f, 30, integer = true), 0f)
         assertEquals(19661f, SliderMath.value(0f, 65535f, 30, integer = true), 0f)
         assertEquals(0.3f, SliderMath.value(0f, 1f, 30, integer = false), 0.0001f)
         assertEquals(1f, SliderMath.value(0f, 1f, 140, integer = false), 0f)
-        assertEquals(2, SliderMath.TOLERANCE)
+    }
+
+    // Plan 9B, A85: a press near the end of the brightness slider (0 to 65,535) read back as 100 %, so set_slider took it as
+    // set, and the brightness stayed below its maximum. A press short of an end is not yet set, and set-progress goes on.
+    @Test
+    fun aSliderAskedForAnEndIsSetOnlyAtThatEnd() {
+        val done = ActionResult.Done(ActionMethod.ACTION)
+        assertEquals(ActionResult.Failed("The slider stopped at 99 %."), SliderMath.readBack(gone = false, after = SliderMath.Range(0f, 65535f, 65300f, integer = true), percent = 100, moved = true))
+        assertEquals(ActionResult.Failed("The slider stopped at 1 %."), SliderMath.readBack(gone = false, after = SliderMath.Range(0f, 65535f, 300f, integer = true), percent = 0, moved = true))
+        assertEquals(done, SliderMath.readBack(gone = false, after = SliderMath.Range(0f, 65535f, 65535f, integer = true), percent = 100, moved = true))
+        assertEquals(done, SliderMath.readBack(gone = false, after = SliderMath.Range(0f, 65535f, 0f, integer = true), percent = 0, moved = true))
     }
 
     @Test

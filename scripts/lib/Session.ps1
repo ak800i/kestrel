@@ -150,6 +150,19 @@ function Get-JobLockTimeout {
     [int]$env:KESTREL_LOCK_TIMEOUT_SECONDS
 }
 
+# The name of the mutex under which Set-JobLock reads and writes the lock files of the lock folder $Folder: one for each
+# folder, from the SHA-256 of its full path (in upper case on Windows, whose paths ignore case), so that every worktree of
+# a repository, which share its lock folder (Get-LockFolder), shares one, and a test's lock folder has its own and never
+# waits for this computer's locks (plan 9B: a live run's lock waits made a lock test time out). Global\ makes it one for
+# every session of this computer.
+function Get-JobLockMutexName([string]$Folder) {
+    $path = [IO.Path]::GetFullPath($Folder).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $path = $path.ToUpperInvariant() }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash([Text.UTF8Encoding]::new($false).GetBytes($path)) } finally { $sha.Dispose() }
+    'Global\KestrelJobLocks-' + (-join ($hash[0..15] | ForEach-Object { $_.ToString('x2') }))
+}
+
 function Set-JobLock(
     [string]$Name, [string]$Job, [switch]$Release, [switch]$Borrow,
     [ValidateRange(0, 2147483)][int]$TimeoutSeconds = (Get-JobLockTimeout)
@@ -166,7 +179,7 @@ function Set-JobLock(
     } else { throw "Unknown lock: $Name. Use gradle, a71 or avd:<name>." }
 
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    $mutex = [Threading.Mutex]::new($false, 'Global\KestrelJobLocks')
+    $mutex = [Threading.Mutex]::new($false, (Get-JobLockMutexName $folder))
     try {
         while ($true) {
             $remaining = [Math]::Max([long]0, $TimeoutSeconds * 1000 - $timer.ElapsedMilliseconds)

@@ -86,7 +86,7 @@ class SkillStartDeviceTest {
             putString("tag", "8f4-" + UUID.randomUUID().toString().take(8))
             putString("session", session)
         }
-        runBlocking { ConversationHooks(graph).run("CONVERSATION_TYPE", extras) }
+        runBlocking { ConversationHooks(graph, context).run("CONVERSATION_TYPE", extras) }
         check(VoiceTests.waitUntil(5_000) { conversations.view.value.command > before }) { "The typed words started no command" }
         conversations.view.value.id?.let(TypedTests::own)
         return conversations.view.value.command

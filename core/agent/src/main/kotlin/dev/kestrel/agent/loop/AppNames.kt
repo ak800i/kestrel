@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.commands.text.LabelMatcher
 import dev.kestrel.commands.text.NamePick
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.commands.text.Pick
 
 /** What a name of an installed app names (spec 11.4, plan 9A): one app, several for the model to choose from, or none. */
@@ -22,7 +23,10 @@ sealed interface AppPick {
  *    count the same, because an app's author chooses both: "Google Maps" finds Google Maps, whose label is "Maps", and an
  *    app labelled "Google Maps" too;
  * 3. else a name in the form of a package names no app: it is no app's name, so it never comes near a label;
- * 4. else the launcher's matcher of the instant command "open <app>" ([NamePick]) looks among the launcher names; package
+ * 4. else the apps whose launcher name holds a word of the name, and whose launcher name and package together hold all of
+ *    its words, each as a word of the name or inside a part of the package ([namedWithItsMaker]), count the same: "Samsung
+ *    Calendar" finds the app "Calendar" of com.samsung.android.calendar, whose maker's name the package holds;
+ * 5. else the launcher's matcher of the instant command "open <app>" ([NamePick]) looks among the launcher names; package
  *    words never match near.
  * Android keeps no publisher of an app on the phone, so the package, whose words name its maker, is what tells two apps of
  * the same name apart.
@@ -40,6 +44,8 @@ object AppNames {
         val exact = apps.filter { app -> LabelMatcher.exact(wanted, app.label) || packageWords(app.packageName)?.let { LabelMatcher.exact(wanted, it) } == true }
         if (exact.isNotEmpty()) return pickOf(exact.filter(inside))
         if (isPackageName(wanted)) return AppPick.None
+        val withMaker = apps.filter { namedWithItsMaker(wanted, it) }
+        if (withMaker.isNotEmpty()) return pickOf(withMaker.filter(inside))
         return when (val pick = NamePick.pick(wanted, apps.filter(inside), { it.label }, { false })) {
             is Pick.One -> AppPick.One(pick.item)
             is Pick.Several -> AppPick.Several(pick.items)
@@ -67,6 +73,27 @@ object AppNames {
      */
     internal fun packageWords(packageName: String): String? =
         packageName.split('.').filter { it.isNotEmpty() && it.lowercase() !in GENERIC_PACKAGE_PARTS }.joinToString(" ").ifEmpty { null }
+
+    /**
+     * Whether [name] names [app] by its launcher name with words of its package, such as its maker's name or its edition:
+     * at least two words, one of them a word of the launcher name, and each of them a word of the launcher name or, at three
+     * letters or more, inside a part of the package that is not a generic one.
+     */
+    internal fun namedWithItsMaker(name: String, app: LauncherApp): Boolean {
+        val words = Normalizer.words(name)
+        if (words.size < 2) return false
+        val label = Normalizer.words(app.label)
+        val parts = app.packageName.split('.').map(Normalizer::normalize).filter { it.isNotEmpty() && it !in GENERIC_PACKAGE_PARTS }
+        fun inPackage(word: String) = parts.any { part -> part == word || (word.length >= 3 && word in part) }
+        if (words.any { it in label } && words.all { it in label || inPackage(it) }) return true
+        // A product can be styled as one word or several. Match the entire label, never a fragment of it.
+        val product = label.joinToString("")
+        return words.indices.any { start ->
+            val end = (start + 1..words.size).firstOrNull { words.subList(start, it).joinToString("").length >= product.length }
+            end != null && words.subList(start, end).joinToString("") == product &&
+                words.take(start).all(::inPackage) && words.drop(end).all(::inPackage)
+        }
+    }
 
     private fun pickOf(apps: List<LauncherApp>): AppPick = when (apps.size) {
         0 -> AppPick.None

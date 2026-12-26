@@ -2,12 +2,15 @@ package dev.kestrel.agent.tools
 
 import dev.kestrel.agent.CallFault
 import dev.kestrel.agent.goal.ChecklistDraft
+import dev.kestrel.agent.loop.LoopStart
+import dev.kestrel.agent.loop.RowEffect
 import dev.kestrel.agent.port.Direction
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
 import dev.kestrel.agent.port.TravelMode
 import dev.kestrel.safety.Category
+import dev.kestrel.safety.TextPlace
 import java.time.DayOfWeek
 import java.time.LocalDate
 
@@ -33,16 +36,37 @@ sealed interface AgentCall {
         override fun toString(): String = "LongPress(target=$target, category=$category, reason=${reason.length} chars)"
     }
 
-    data class TypeText(val target: Int, val text: String, override val reason: String, val category: Category) : AgentCall {
-        override val tool: String get() = Tools.TYPE_TEXT
+    /** `repeat` (plan 9B, Task 15): one action over the rows of the list [list]. */
+    data class Repeat(
+        val list: Int,
+        val effect: RowEffect,
+        val control: String?,
+        val match: String?,
+        val count: Int?,
+        val stopText: String?,
+        override val reason: String,
+        val category: Category,
+        val from: LoopStart = LoopStart.TOP,
+        /** Whether a read also reads the formatting of the list's texts, which costs a capture per page (spec 11.6). */
+        val formatting: Boolean = false,
+    ) : AgentCall {
+        override val tool: String get() = Tools.REPEAT
 
-        override fun toString(): String = "TypeText(target=$target, text=${text.length} chars, category=$category, reason=${reason.length} chars)"
+        override fun toString(): String =
+            "Repeat(list=$list, effect=$effect, control=${control != null}, match=${match != null}, count=$count, stop=${stopText != null}, category=$category, from=$from, formatting=$formatting)"
     }
 
-    data class Scroll(val direction: Direction, val target: Int?, override val reason: String, val category: Category) : AgentCall {
+    data class TypeText(val target: Int, val text: String, override val reason: String, val category: Category, val at: TextPlace = TextPlace.WHOLE) : AgentCall {
+        override val tool: String get() = Tools.TYPE_TEXT
+
+        override fun toString(): String = "TypeText(target=$target, text=${text.length} chars, at=$at, category=$category, reason=${reason.length} chars)"
+    }
+
+    /** A scroll of one page, or with [far] a fling that moves the element many pages in one action (plan 9B, A77). */
+    data class Scroll(val direction: Direction, val target: Int?, override val reason: String, val category: Category, val far: Boolean = false) : AgentCall {
         override val tool: String get() = Tools.SCROLL
 
-        override fun toString(): String = "Scroll(direction=$direction, target=$target, category=$category, reason=${reason.length} chars)"
+        override fun toString(): String = "Scroll(direction=$direction, target=$target, far=$far, category=$category, reason=${reason.length} chars)"
     }
 
     data class Swipe(val direction: Direction, val target: Int?, override val reason: String, val category: Category) : AgentCall {
@@ -247,8 +271,16 @@ sealed interface AgentCall {
         }
     }
 
-    /** The checklist's [items] as they were read, before `ChecklistRules` checks the list (design 7.2 of sub-project 7). */
-    data class UpdateChecklist(val items: List<ChecklistDraft>) : AgentCall {
+    /**
+     * The checklist's [items] as they were read, before `ChecklistRules` checks the list (design 7.2 of sub-project 7); [errors]
+     * are the entries that the decoder refused, and [rejected] the ids that those entries named.
+     */
+    data class UpdateChecklist(
+        val items: List<ChecklistDraft>,
+        val focus: String? = null,
+        val errors: List<ParsedCall.Invalid> = emptyList(),
+        val rejected: Set<String> = emptySet(),
+    ) : AgentCall {
         override val tool: String get() = Tools.UPDATE_CHECKLIST
 
         override fun toString(): String = "UpdateChecklist(items=${items.size})"
@@ -294,7 +326,8 @@ data class NoteDraft(val app: String, val note: String) {
  * [Invalid.fault] the rule that the call broke.
  */
 sealed interface ParsedCall {
-    data class Valid(val call: AgentCall) : ParsedCall
+    /** [ride] is the checklist's update that rides along with [call] ([Tools.RIDE]), or null. */
+    data class Valid(val call: AgentCall, val ride: AgentCall.UpdateChecklist? = null) : ParsedCall
 
     data class Invalid(val reason: String, val fault: CallFault) : ParsedCall
 }

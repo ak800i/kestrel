@@ -11,9 +11,13 @@
   },
   "hardware": { "cpus": 6, "ramMB": 4096, "keyboard": "yes", "dataPartition": "16G", "sdCard": "512M" },
   "launch": { "gpu": "swiftshader", "crashReportMode": "disabled", "coldStartOptions": ["-no-snapshot-load", "-no-snapshot-save"] },
+  "connectedTests": { "benchmark": ["dev.kestrel.app.screen.OwnActionsTest"] },
   "avds": [
     { "name": "kestrel-api37", "role": "owner", "port": null, "disposable": false, "locks": ["emulator-kestrel-api37.lock", "emulator.lock"] },
     { "name": "kestrel-api37b", "role": "clean", "port": 5560, "disposable": false, "locks": ["emulator-kestrel-api37b.lock"] },
+    { "name": "kestrel-aw", "role": "benchmark", "port": 5570, "disposable": false, "locks": ["emulator-kestrel-aw.lock"], "image": "system-images;android-33;google_apis;x86_64", "profile": "pixel_6", "grpcPort": 8554, "hardware": { "audioInput": "no" } },
+    { "name": "kestrel-aw2", "role": "benchmark", "port": 5572, "disposable": false, "locks": ["emulator-kestrel-aw2.lock"], "cloneOf": "kestrel-aw", "grpcPort": 8556 },
+    { "name": "kestrel-aw3", "role": "benchmark", "port": 5574, "disposable": false, "locks": ["emulator-kestrel-aw3.lock"], "cloneOf": "kestrel-aw", "grpcPort": 8558 },
     { "name": "kestrel-release-test", "role": "clean", "port": 5580, "disposable": true, "locks": [] }
   ]
 }

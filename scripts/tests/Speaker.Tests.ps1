@@ -81,6 +81,8 @@ Describe 'Owner audio' {
         New-Item -ItemType Directory -Path $tests | Out-Null
         Copy-Item -LiteralPath "$PSScriptRoot\..\test-scripts.ps1" -Destination $fixture
         Copy-Item -LiteralPath "$PSScriptRoot\..\lib" -Destination $fixture -Recurse
+        . "$PSScriptRoot\ScriptLibrary.ps1"
+        Use-TestLockNames -Folder (Join-Path $fixture 'lib')
         Copy-Item -LiteralPath "$PSScriptRoot\WindowsNative.ps1","$PSScriptRoot\WindowsNative.psd1" -Destination $tests
         Set-Content -LiteralPath (Join-Path $tests 'Trip.Tests.ps1') -Value @'
 Describe 'Sound tripwire' {

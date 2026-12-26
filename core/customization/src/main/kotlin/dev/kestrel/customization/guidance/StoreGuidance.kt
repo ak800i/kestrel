@@ -46,6 +46,7 @@ class StoreGuidance(
      * caller's space says it, by its one rule.
      */
     scope: LearningScope,
+    override val routes: dev.kestrel.agent.guidance.RouteMemory? = null,
 ) : GuidancePort {
     override suspend fun instructions(): List<InstructionFile> {
         val pinned = store.pinned(pin)

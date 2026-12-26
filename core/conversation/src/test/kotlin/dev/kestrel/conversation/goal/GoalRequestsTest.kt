@@ -4,6 +4,7 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.ChecklistItem
+import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.agent.goal.GoalLimits
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.goal.ResumeCause
@@ -35,7 +36,7 @@ import org.junit.Test
 /** A round's request (design 7.1, 7.6, 8.4 and 12.1 of sub-project 7; plan 7A's "Interfaces for 7B"). */
 class GoalRequestsTest {
     private val id = ConversationId("0123456789abcdef0123456789abcdef")
-    private val limits = GoalLimits(replies = 50, workMinutes = 5, credits = 10)
+    private val limits = GoalLimits(replies = 50, workMinutes = 5, credits = CreditLimit.Credits(10))
     private val earlier = CommandRecord(
         number = 1,
         atWall = ManualConversationClock.BASE,

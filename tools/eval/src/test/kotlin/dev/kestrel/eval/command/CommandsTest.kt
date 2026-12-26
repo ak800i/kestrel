@@ -270,6 +270,65 @@ class CommandsTest {
         assertThrows(UsageError::class.java) { Arguments.parse(listOf("learning", "--device", "emulator-5554", "--live")) }
     }
 
+    // Plan 9B: androidworld's device check attests an operation, and its egress check judges a trial's folder.
+    @Test
+    fun androidworldTakesItsActionsOptions() {
+        assertEquals(
+            Command.AndroidWorld("device-check", "emulator-5570", attest = "open"),
+            Arguments.parse(listOf("androidworld", "device-check", "--device", "emulator-5570", "--attest", "open")),
+        )
+        assertEquals(
+            Command.AndroidWorld("egress-check", "emulator-5570", trial = "build/aw/t1"),
+            Arguments.parse(listOf("androidworld", "egress-check", "--device", "emulator-5570", "--trial", "build/aw/t1")),
+        )
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "egress-check", "--device", "emulator-5570")) }
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "device-check", "--device", "emulator-5570", "--trial", "t")) }
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "egress-check", "--device", "emulator-5570", "--trial", "t", "--attest", "open")) }
+        assertEquals(
+            Command.AndroidWorld("quiesce", "emulator-5570", trial = "t", attempt = "a-1", bridgeJob = 4242L),
+            Arguments.parse(listOf("androidworld", "quiesce", "--device", "emulator-5570", "--trial", "t", "--attempt", "a-1", "--bridge-job", "4242")),
+        )
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "attempt-state", "--device", "emulator-5570", "--trial", "t")) }
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "quiesce", "--device", "emulator-5570", "--trial", "t", "--attempt", "a", "--bridge-job", "x")) }
+        assertEquals(
+            Command.AndroidWorld("task", "emulator-5570", trial = "t", attempt = "a-1", goalFile = "g.txt", budget = 30, out = "o.json"),
+            Arguments.parse(listOf("androidworld", "task", "--device", "emulator-5570", "--trial", "t", "--goal-file", "g.txt", "--budget", "30", "--attempt", "a-1", "--out", "o.json")),
+        )
+        assertEquals(
+            Command.AndroidWorld("probe", "emulator-5570", trial = "p", frozenDate = true),
+            Arguments.parse(listOf("androidworld", "probe", "--device", "emulator-5570", "--trial", "p", "--frozen-date")),
+        )
+        assertEquals(
+            Command.AndroidWorld("close", "emulator-5570", trial = "t", endTrial = true),
+            Arguments.parse(listOf("androidworld", "close", "--device", "emulator-5570", "--trial", "t", "--end-trial")),
+        )
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "task", "--device", "emulator-5570", "--trial", "t", "--goal-file", "g", "--budget", "0", "--attempt", "a", "--out", "o")) }
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "open", "--device", "emulator-5570", "--trial", "t", "--frozen-date")) }
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "probe", "--device", "emulator-5570")) }
+        assertEquals(Command.AndroidWorld("services", "emulator-5570"), Arguments.parse(listOf("androidworld", "services", "--device", "emulator-5570")))
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("androidworld", "services", "--device", "emulator-5570", "--trial", "t")) }
+    }
+
+    // Plan 9B, Task 3, behaviours 3 and 8: AndroidWorld runs on kestrel-aw only, and no other series runs there.
+    @Test
+    fun theOtherSeriesRefuseKestrelAwAndAndroidworldRefusesEveryOtherAvd() {
+        fake.devices["emulator-5570"] = dev.kestrel.eval.androidworld.FakeBenchmarkDevice.adb()
+        fake.devices["emulator-5560"] = FakeAdb(serial = "emulator-5560", avd = "kestrel-api37b", sdk = 37)
+        fun refusal(vararg args: String): String {
+            assertEquals(args.toList().toString(), Cli.EXIT_REFUSED, fake.cli(*args))
+            return fake.output.lines().last { it.startsWith("REFUSED: ") }
+        }
+        val onlyAndroidWorld = "REFUSED: Refusing emulator-5570 (kestrel-aw): kestrel-aw runs only AndroidWorld (docs/testing.md, the test AVDs)."
+        assertEquals(onlyAndroidWorld, refusal("run", "--device", "emulator-5570", "--task", "hotspot", "--dry-run"))
+        assertEquals(onlyAndroidWorld, refusal("suite", "--device", "emulator-5570"))
+        assertEquals(onlyAndroidWorld, refusal("poison", "--device", "emulator-5570"))
+        for (serial in listOf("emulator-5554", "emulator-5560")) {
+            val line = refusal("androidworld", "open", "--device", serial, "--trial", "t")
+            assertTrue(line, line.startsWith("REFUSED: Refusing $serial (") && line.contains("this command needs a benchmark AVD (kestrel-aw, kestrel-aw2, kestrel-aw3)"))
+        }
+        assertTrue(fake.devices.getValue("emulator-5570").hookCalls("CUSTOMIZATION_EVAL").isEmpty())
+    }
+
     @Test
     fun recordBaselineIsRefusedBeforeAnyRunWhenKestrelsBuildIsNotHeadsKestrel() {
         val older = "b".repeat(40)

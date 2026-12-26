@@ -24,6 +24,7 @@ import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.transcript.MessageKind
 import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.safety.Mode
 import dev.kestrel.safety.TaskAllowance
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -112,7 +113,7 @@ class MemoryToolTest {
         assertEquals(listOf(MemorySource.MODEL_PROPOSED), sources(forged))
         // Remembering changes nothing that the allowance's sentence says, so the steering's message repeats none.
         val steering = steered.goal.events.filterIsInstance<TurnEvent.MessageSent>().single { it.kind == MessageKind.STEERING }
-        assertFalse(steering.text.contains(TaskAllowance.NONE.describe()))
+        assertFalse(steering.text.contains(TaskAllowance.NONE.describe(Mode.STANDARD)))
     }
 
     // Spec 22.5.5: Kestrel's code checks the entry, asks the owner, and only his yes makes Kestrel's own revision.

@@ -1537,6 +1537,28 @@ class ConversationEngineTest {
         assertTrue(resumed.contains("The owner added (typed) before the first step: \"Also check Ana's\""))
     }
 
+    // Plan 9B: the hook's "timeout" ends a question's wait at once, as the end of that wait does: a limit's "Continue?"
+    // pauses the goal, and nothing waits afterwards.
+    @Test
+    fun endingTheWaitOfALimitsQuestionPausesTheGoalAsItsTimerWould() = scope.runTest {
+        settings.value = ConversationSettings(limits = GoalLimits(workMinutes = 5))
+        val environment = environment(listSms, fail)
+        environment.afterCall = { calls -> if (calls == 1) environment.clock.elapsed += 6 * 60_000L }
+        val engine = engine(environment)
+        engine.restore()
+
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        assertEquals(QuestionKind.LIMIT, text.asked.single().kind)
+        assertEquals(GoalPhase.ASKING, engine.view.value.goal)
+
+        assertEquals(Timer.QUESTION, engine.endWait())
+        runCurrent()
+
+        assertEquals(GoalPhase.PAUSED_AT_LIMIT, engine.view.value.goal)
+        assertNull(engine.endWait())
+    }
+
     @Test
     fun continuingAPastConversationMakesItTheCurrentOneWithItsRecords() = scope.runTest {
         val engine = engine(environment(listSms, finish(1)))

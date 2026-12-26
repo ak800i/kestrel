@@ -3,6 +3,8 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Interruption
 import dev.kestrel.agent.guidance.RunCourse
+import dev.kestrel.agent.port.Capture
+import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.safety.AgentFreeApps
@@ -11,6 +13,7 @@ import dev.kestrel.safety.HandOverKind
 import dev.kestrel.safety.PlayServices
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
+import kotlinx.coroutines.delay
 
 /**
  * What may be in front when the run looks at the screen (design D16, D20 and D24; design 10.2 of sub-project 7): Kestrel's
@@ -33,6 +36,38 @@ internal class FrontCheck(private val run: TaskRun) {
         if (snapshot.windows.any { it.packageName == AgentFreeApps.PLAY_SERVICES }) return false
         val front = ScreenTree.frontWindow(snapshot)?.packageName ?: return false
         return !run.settings.agentFree.isAgentFree(front)
+    }
+
+    /**
+     * The window that Kestrel may capture in [snapshot] without asking the owner (spec 11.6): the app's window in front of a
+     * screen that may be captured ([capturable]), when the owner has already approved that app's screenshots for the
+     * profile's provider; null otherwise. Only `look_closer` asks for an approval.
+     */
+    suspend fun approvedTarget(snapshot: ScreenSnapshot): CaptureTarget? {
+        if (!capturable(snapshot)) return null
+        val target = CaptureTarget.of(snapshot) ?: return null
+        val approved = run.recalled(false) { run.ports.screenshots.approved(target.packageName, run.ports.model.model.providerId) }
+        return target.takeIf { approved }
+    }
+
+    /**
+     * A capture of [target], the one way the run captures (spec 11.6): the eyes check right before every attempt that
+     * [target]'s window is still the app's window in front and that the screen is still [capturable], so that nothing that
+     * came to the front while the capture waited for its turn is captured.
+     */
+    suspend fun capture(target: CaptureTarget): Capture = run.ports.eyes.capture(target, ::capturable)
+
+    /**
+     * The tree after a capture that ended at [capturedAt] (the run's clock), for the one check after every capture whose
+     * pixels Kestrel reads or sends (spec 11.6): read past every cache ([dev.kestrel.agent.port.ScreenPort.reread]), no
+     * sooner than [MOVE_SEEN_MILLIS] after the capture, because the tree shows a move only some time after it (review 5C
+     * M1). Null when it cannot be read; the caller then uses nothing of the capture, as when this tree differs from the one
+     * that it captured for in what the caller depends on.
+     */
+    suspend fun afterCapture(capturedAt: Long): ScreenSnapshot? {
+        val left = MOVE_SEEN_MILLIS - (run.ports.clock.elapsedMillis() - capturedAt)
+        if (left > 0) delay(left)
+        return run.ports.screen.reread()
     }
 
     /**
@@ -103,6 +138,7 @@ internal class FrontCheck(private val run: TaskRun) {
 
     private companion object {
         const val CHECKS = 3
+        const val MOVE_SEEN_MILLIS = 250L
         const val ANDROID = "android"
         val CRASHED = Regex("""(isn't responding|keeps stopping)$""")
     }

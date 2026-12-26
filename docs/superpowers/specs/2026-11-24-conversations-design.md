@@ -709,39 +709,7 @@ Every effect that starts work under a new command number (`StartGoal`, `ResumeGo
 
 ### 7.2 The checklist tool
 
-The tool goes at the end of `Tools.ALL`, as spec 11.4 requires for a new tool.
-
-```text
-update_checklist — "Write the goal's checklist before you work on it: the steps to reach the owner's goal and the state
-of each. Send every step that is still todo or doing each time; a step that is done, skipped or failed may be left out
-and stays as it is. Mark a step done only with the number of the step that did it, which cannot come before the call
-that added the step."
-  items (array, required) "The steps: 1 to 20 in a call. New steps go at the end, in the order given."; each an object:
-    id     string   "The item's id from the last checklist result, such as c3; leave it out for a new item."
-    text   string   "One step, in a few words; at most 120 characters."                       (required)
-    state  string   "The step's state: todo, doing, done, skipped or failed." (an enum of the five) (required)
-    step   integer  "For done: the number of the step that did it."
-    why    string   "For skipped or failed: why; at most 120 characters."
-```
-
-```kotlin
-@Serializable data class Checklist(val items: List<ChecklistItem>) { val done: Int; val open: List<ChecklistItem> } // open: todo or doing
-@Serializable data class ChecklistItem(val id: String, val text: String, val state: ItemState, val step: Int? = null, val why: String? = null)
-@Serializable enum class ItemState(val wire: String) { TODO("todo"), DOING("doing"), DONE("done"), SKIPPED("skipped"), FAILED("failed") }
-```
-
-`ChecklistRules` (in `dev.kestrel.agent.goal`) checks each call by code:
-- 1 to 20 items in a call, every item that is still todo or doing among them, at most one `doing`, and the texts and reasons within their limits; a placeholder becomes its kind's words, as in `say`. A call with more than 20 items is refused with "A call holds 1 to 20 items; leave out items that are done, skipped or failed.";
-- a `done` item needs `step`: a step of this task run that acted on the screen and did not fail (one of `Tools.ACTING`: the tools with a category, `back`, `home`, `open_app`, `open_url`, `open_deep_link` and `open_settings`), a data step with a result (`okDataSteps`), or a step that the owner finished after a hand-over (`ownerSteps`). A `say`, an `ask_user`, a `wait` or a `look_closer` never marks an item done. That step may not come before the step at which the item came into the checklist (for a new item, the step of the call itself), so no work from before an item was added can mark it done. The run keeps the step at which it added each item in its own state (`ChecklistState.added`), not in the stored checklist, because step numbers start again in each task run; an item of the checklist that the run started with came in before the run's first step. An item that is done already, also one that was done in the checklist that the run started with, may stay done without a step and keeps its step;
-- an item named by `id` keeps its id and its place, and its text may not change once it is done; a new item gets the next id (`c` and a number, with no upper limit) and goes at the end;
-- an item that the call leaves out keeps its stored state, which must be `done`, `skipped` or `failed`, so the 20-item bound applies only to the items that a call sends, and a long goal's checklist has no limit on its length;
-- a `skipped` or `failed` item needs `why`.
-
-A valid call returns "Result: checklist saved, 3 of 7 done (c3, c4, c7)." and calls `GoalPort.checklistChanged`; the ids in brackets are those of the items that the call sent, in the call's order, so that the model learns the ids of the items that it just added and the line stays short in a long goal. An invalid call returns its reason, a fixed sentence of Kestrel's with ids and step numbers, never the model's text, and counts as an invalid tool call (spec 11.7). The system prompt tells the model to keep a checklist for a goal of more than two steps; a short task may finish without one.
-
-`update_checklist` neither makes progress nor counts as a step without progress, so it can neither hide being stuck nor cause it. It counts as a model reply for the limits. An update that comes right after a saved one, with no other tool between them, counts as an invalid tool call ("it came right after the last update; act on the screen or with another tool before you update the checklist again"). A refused update does not count as saved, so the model may correct it at once.
-
-`finish` gains one rule, which it checks before anything else, also before its pause gate and its fresh snapshot, so that a pause cannot end a goal with open items as unverified: it fails while an item is `todo` or `doing` ("finish failed: the checklist has open items c4 and c5; mark them done, skipped or failed", or "an open item c4; mark it …" for one). The completion check (spec 11.8) itself does not change.
+The checklist keeps unfinished work visible across replies and restarts without asking the model to repeat the plan. The goal stores each change from `GoalPort.checklistChanged`. The [main design, section 11.4](2026-11-12-kestrel-design.md#114-tools) defines the edits and their evidence. See also [how replies count](2026-11-12-kestrel-design.md#117-escalation-and-limits) and [the finish check](2026-11-12-kestrel-design.md#118-completion-check).
 
 ### 7.3 Steering
 
@@ -1328,7 +1296,7 @@ All the hooks answer through one transport (plan 7G's amendment "The hooks' tran
 - `RulesTest` (voice): the window opens only after a spoken final reply; everything in it goes to the conversation, an instant command's words too; its end on each event; no window after a mid-goal `say`; steering needs the name; "continue the conversation about X" read as `ContinuePast`.
 - `RequestsTest`: the typed reading of Kestrel's own requests without the name; `ContinuePast` with and without a topic; "Kestrel, continue" alone stays `Continue`.
 - `ChecklistRulesTest`: every rule of 7.2.
-- `TaskRun` with `ScriptedModel`: steering drained at the next turn, never inside a step; steering words as the owner's words and in the allowance; the limit question's text and its three answers; `nextRound()` giving the same again; `finish` refused with open items; `update_checklist` neutral for progress; an update right after a saved one invalid; an interruption's report with its cause; Kestrel's own screen waited for through `OwnerPort.leaveKestrel`, also before `finish`'s check.
+- `TaskRun` with `ScriptedModel`: steering drained at the next turn, never inside a step; steering words as the owner's words and in the allowance; the limit question's text and its three answers; `nextRound()` giving the same again; the checklist checks of section 7.2; an interruption's report with its cause; Kestrel's own screen waited for through `OwnerPort.leaveKestrel`, also before `finish`'s check.
 - `ContextBlockTest`: the caps, the open items and the line of counts of the newest record's checklist, the fill order, which never passes the budget, also with the largest records and in Cyrillic, condensing once and staying condensed after a continue, the left-out lines, the Ollama budget, no placeholder in any record, the context's order, the continued conversation's note, and a first command's request equal to today's except for the documented changes.
 - `ArchivedConversationStoreTest` with a fake archive: the round trip, a tag failure, retention by the table's times with a future date, `reopen` as one transaction, delete and delete all; the shards written in the same transaction as every change of the closed conversations and never by a save of the open one; a restore and every change that go on while the index is read, and a process that ends before the index took them; a body read only when it is asked for; the rebuild of a missing, unreadable, unknown or out-of-step index (also one whose stamp differs only in its newest change or its sum), in pages, with saves, changes, a purge and a switch while it runs, a change that fails during it, its own write that fails, a row that fails during it unless a change rewrote it, no index left that a start could trust, and "delete history" during it; a failure noted once and tried again after a minute and then later, not at each call, also when a change fails meanwhile; the load's failures ("delete history" while the index is read, a change that fails then, the load's own write that fails, a stamp that cannot be read, a scope that ends); a row whose id is not a conversation's; a deletion that did not complete made again before anything shows. The fake archive checks, after every write of shards, that their stamp is the table's and that the open conversation is not in them.
 - `HistorySearchTest`: folding of both scripts, near-miss names, the half-of-words rule, ranking, the date range, the caps, deletes and a `reopen`, the search while the index is rebuilt or cannot be read, only the best matches' bodies read, and "delete history" that overtakes a search of the open conversation. `HistoryRankingTest`: the near misses worked out once per word give what scoring every record gives, and only the words that pass `LabelMatcher.mayAccept` are scored. `LabelMatcherTest`: over a corpus of names and their misspellings, every pair that `mayAccept` refuses scores below `ACCEPT`, and "Нѐбо" passes for "nebo". `NormalizerTest`: every folded word of the Latin and Cyrillic letters and of texts in both scripts folds to itself. `SearchIndexTest` and `PastIndexTest`: the index's words and positions, its shards, the builder against the changes one at a time, its format, its round trip, damaged bytes, and its size for 30 heavy days.

@@ -128,10 +128,16 @@ class SnapshotBuilder(
             node.viewId?.let { read.clipped += ClippedNode(it, out.size) }
             return emptyList()
         }
-        val text = if (node.password) null else Labels.clean(node.text)
+        // The text keeps its line breaks, and a field's value also those at its ends; a label, which names the element and
+        // builds its key, is one line.
+        val text = when {
+            node.password -> null
+            node.editable -> Labels.value(node.text)
+            else -> Labels.text(node.text)
+        }
         val name = Labels.clean(node.contentDescription) ?: Labels.clean(node.supplementalDescription) ?: Labels.clean(node.hint)
         // A text field is named by its description, supplemental description or hint, never by what was typed into it.
-        val ownLabel = if (node.editable) name else text ?: name
+        val ownLabel = if (node.editable) name else Labels.clean(text) ?: name
         val bounds = node.bounds.intersect(read.window.bounds)
         if (bounds != null) read.visible(node, depth, bounds) else node.viewId?.let { read.clipped += ClippedNode(it, out.size) }
         // A slider counts as actionable, so that it gets a number, also without a name of its own.
@@ -204,6 +210,8 @@ class SnapshotBuilder(
             tooltip = Labels.clean(node.tooltip),
             scrollAxis = node.scrollAxis,
             sliderPercent = if (node.slider) node.sliderPercent else null,
+            listRow = node.listRow,
+            listCount = node.listCount,
         )
     }
 

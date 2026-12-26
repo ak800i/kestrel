@@ -13,14 +13,14 @@ fun interface Processes {
     fun run(command: List<String>, timeout: Duration): ShellResult
 }
 
-/** [Processes] through [ProcessBuilder]. A program that runs past its time is ended with its whole process tree. */
+/** [Processes] through [ProcessBuilder], with each argument as the program reads it ([WindowsCommandLine]). A program that runs past its time is ended with its whole process tree. */
 object LocalProcesses : Processes {
     private const val READER_MILLIS = 5_000L
 
     override fun run(command: List<String>, timeout: Duration): ShellResult {
         val program = File(command.first()).name
         val process = try {
-            ProcessBuilder(command).start()
+            ProcessBuilder(WindowsCommandLine.arguments(command)).start()
         } catch (e: IOException) {
             throw AdbException("$program could not start (${e.javaClass.simpleName}).")
         }
@@ -47,12 +47,8 @@ class ProcessAdb(
     override val serial: String,
     private val processes: Processes = LocalProcesses,
 ) : Adb {
-    override fun shell(command: String, timeout: Duration): ShellResult {
-        // Windows hands a double quote inside an argument to adb in a form that the device's shell reads differently, so
-        // every device command quotes with single quotes only, as the commands of scripts\lib\Kestrel.ps1 do.
-        require('"' !in command) { "A device command may not hold a double quote." }
-        return processes.run(listOf(program, "-s", serial, "shell", command), timeout)
-    }
+    override fun shell(command: String, timeout: Duration): ShellResult =
+        processes.run(listOf(program, "-s", serial, "shell", command), timeout)
 
     override fun host(args: List<String>, timeout: Duration): ShellResult = processes.run(listOf(program, "-s", serial) + args, timeout)
 }

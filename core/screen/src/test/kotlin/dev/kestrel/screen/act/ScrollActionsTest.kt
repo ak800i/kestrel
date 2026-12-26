@@ -78,4 +78,18 @@ class ScrollActionsTest {
         assertEquals(null, FirefoxPages.rootAction(ScrollDirection.DOWN, inRegion = true))
         assertEquals(null, FirefoxPages.rootAction(ScrollDirection.RIGHT, inRegion = false))
     }
+
+    // A78: a fling resolves its target as a scroll does. Left on a list that moves up and down, whose rows a sideways swipe can
+    // archive, nothing scrolls, so no gesture is sent; a sideways pager around the list takes the fling instead, and up on the
+    // list itself scrolls the list.
+    @Test
+    fun aSidewaysFlingOnAVerticalListResolvesToNothingButItsPager() {
+        val list = ScrollActions.Candidate(enabled = true, scrollable = true, offered = setOf(forward, backward), axis = ScrollAxis.VERTICAL)
+        val pager = ScrollActions.Candidate(enabled = true, scrollable = true, offered = setOf(forward, backward), axis = ScrollAxis.HORIZONTAL)
+        val plain = ScrollActions.Candidate(enabled = true, scrollable = false, offered = emptySet(), axis = ScrollAxis.UNKNOWN)
+
+        assertEquals(null, ScrollActions.resolve(listOf(list, plain), ScrollDirection.LEFT))
+        assertEquals(ScrollActions.Resolved(2, backward), ScrollActions.resolve(listOf(list, plain, pager), ScrollDirection.LEFT))
+        assertEquals(ScrollActions.Resolved(0, backward), ScrollActions.resolve(listOf(list, plain, pager), ScrollDirection.UP))
+    }
 }

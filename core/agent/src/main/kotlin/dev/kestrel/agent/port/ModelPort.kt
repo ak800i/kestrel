@@ -57,7 +57,8 @@ data class ModelInfo(
  * One role's model: [promptLimit] the most tokens that a request may hold by the provider's list, apart from the
  * [contextWindow], or null when it reports none; [signedThinking] for the Claude models that keep their signed thinking
  * outside Copilot (design D32 item 9), and [unusable] the sentence of design D32 items 36 and 37 when the profile check
- * refuses the role.
+ * refuses the role. [reasonsUnasked] says that the model reasons when a request asks for no level
+ * (`DefaultReasoning.reasonsUnasked`), so that asking it for the least reasoning lowers its reasoning (plan 9B, A77).
  */
 data class RoleModel(
     val name: String,
@@ -68,6 +69,7 @@ data class RoleModel(
     val takesImages: Boolean,
     val signedThinking: Boolean,
     val unusable: String? = null,
+    val reasonsUnasked: Boolean = false,
 )
 
 /** The launcher apps of the owner's profile (design D11). */
@@ -77,7 +79,7 @@ interface AppsPort {
     suspend fun label(packageName: String): String?
 }
 
-data class LauncherApp(val label: String, val packageName: String, val versionName: String?) {
+data class LauncherApp(val label: String, val packageName: String, val versionName: String?, val signer: String? = null) {
     override fun toString(): String = "LauncherApp(label=${label.length} chars, package=${packageName.length} chars)"
 }
 

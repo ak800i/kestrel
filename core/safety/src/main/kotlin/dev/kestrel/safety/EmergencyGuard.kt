@@ -25,13 +25,16 @@ fun interface EmergencyNumbers {
  * rules of a phone app's number field. `:app`'s guard calls these.
  */
 object EmergencyGuard {
-    /** The phone apps and Android's call services; `:app` adds the default phone app. */
-    val PHONE_PACKAGES: Set<String> = setOf(
-        "com.android.phone", "com.android.dialer", "com.google.android.dialer", "com.samsung.android.dialer",
-        "com.samsung.android.incallui", "com.android.server.telecom",
-        // One UI's emergency dialer.
-        "com.samsung.android.app.telephonyui",
+    /**
+     * The screens of a call itself and Android's telephony, where every acting step is a call (spec 12.2): the in-call
+     * screens, Telecom, the phone process, which shows the emergency dialer, and One UI's emergency dialer.
+     */
+    val CALL_SURFACES: Set<String> = setOf(
+        "com.android.phone", "com.samsung.android.incallui", "com.android.server.telecom", "com.samsung.android.app.telephonyui",
     )
+
+    /** The phone apps and Android's call services; `:app` adds the default phone app. */
+    val PHONE_PACKAGES: Set<String> = setOf("com.android.dialer", "com.google.android.dialer", "com.samsung.android.dialer") + CALL_SURFACES
 
     /** The contacts apps, where a tap on a number row places a call (design D13 of sub-project 5). */
     val CONTACTS_PACKAGES: Set<String> = setOf("com.android.contacts", "com.google.android.contacts", "com.samsung.android.app.contacts")

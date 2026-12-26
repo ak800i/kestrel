@@ -46,6 +46,7 @@ class SafetyCheckTest {
             Category.TYPING_REQUEST to listOf("run", "run", "run"),
             Category.ORDINARY_SETTINGS to listOf("run", "run", "run"),
             Category.TYPING_SCREEN_TEXT to listOf("confirm", "run", "run"),
+            Category.ACCEPTING_TERMS to listOf("confirm", "confirm", "run"),
             Category.SENDING to listOf("confirm", "confirm", "run"),
             Category.CALLS to listOf("handover:CALL", "handover:CALL", "handover:CALL"),
             Category.DELETING to listOf("confirm", "confirm", "run"),
@@ -79,17 +80,28 @@ class SafetyCheckTest {
     }
 
     @Test
-    fun aCallWordInARecordsOwnTextIsACallAsInAButtonsName() {
-        // Spec 12.2 (plan 9A, note b): a tap's effect can't be told from its label's form. An event's chip opens the event,
-        // while a messenger's row of a missed call may call back, so both are calls in every mode, whatever was declared.
+    fun aCallWordOnARecordPlacesNoCallWhileACallControlDoes() {
+        // The owner's decision of 17 December 2026: a button is judged by what it does where it stands. An event's chip and a
+        // task's row show what they are about; a messenger's call icon calls.
         val calendar = TestScreen("com.google.android.calendar")
         val chip = calendar.add(900, "Customer call, 2:00 – 3:00 PM, Work", className = "android.view.View")
+        val tasks = TestScreen("com.example.tasks")
+        val list = tasks.add(200, null, className = "androidx.recyclerview.widget.RecyclerView", height = 1200, clickable = false)
+        val task = tasks.add(300, "Call client about the invoice", parent = list)
         val messenger = TestScreen()
-        val row = messenger.add(400, "Ana, Missed voice call, Yesterday", className = "android.view.ViewGroup")
+        val missed = messenger.add(400, "Ana, Missed voice call, Yesterday", className = "android.view.ViewGroup")
+        val icon = messenger.add(80, "Voice call", className = "android.widget.ImageButton", left = 800)
+        val menu = TestScreen()
+        menu.window(2, "com.example.chat", IntRect(500, 100, 1000, 600), active = true)
+        val items = menu.add(100, null, className = "android.widget.ListView", height = 400, clickable = false, window = 2, left = 500)
+        val callItem = menu.add(100, "Call", parent = items, window = 2, left = 500)
 
         for (mode in Mode.entries) {
-            assertEquals(mode.name, "handover:CALL", decide(tap(chip), calendar, mode = mode))
-            assertEquals(mode.name, "handover:CALL", decide(tap(row), messenger, mode = mode))
+            assertEquals(mode.name, "run", decide(tap(chip), calendar, nothing, mode))
+            assertEquals(mode.name, "run", decide(tap(task), tasks, nothing, mode))
+            assertEquals(mode.name, "run", decide(tap(missed), messenger, nothing, mode))
+            assertEquals(mode.name, "handover:CALL", decide(tap(icon), messenger, nothing, mode))
+            assertEquals(mode.name, "handover:CALL", decide(tap(callItem), menu, nothing, mode))
         }
     }
 
@@ -125,21 +137,48 @@ class SafetyCheckTest {
     }
 
     @Test
-    fun everyActionInAPhoneOrContactsAppIsACallThatIsHandedOver() {
+    fun inAPhoneOrContactsAppOnlyARealCallOrDialActionIsACall() {
+        // The owner's decision of 17 December 2026: creating, editing and saving a contact or closing a pop-up places no call.
+        val contacts = TestScreen("com.google.android.contacts")
+        val create = contacts.add(1800, "Create contact", className = "android.widget.ImageButton")
+        val save = contacts.add(100, "Save", left = 800)
+        val close = contacts.add(300, "Close", className = "android.widget.ImageButton")
+        val name = contacts.add(500, null, editable = true, hint = "First name", text = "")
+        val call = contacts.add(700, "Call mobile", className = "android.widget.ImageButton", left = 800)
+        val number = contacts.add(900, null, className = "android.widget.LinearLayout")
+        contacts.add(900, "+1 202-555-0143", parent = number, clickable = false)
+        contacts.add(950, "Mobile", parent = number, clickable = false)
         val dialer = TestScreen("com.google.android.dialer")
         val one = dialer.add(1200, "1")
-        val list = dialer.add(200, null, scrollable = true, height = 800, clickable = false)
-        val contacts = TestScreen("com.google.android.contacts")
-        val row = contacts.add(300, "Ana Petrović")
+        val field = dialer.add(300, null, id = "digits", editable = true, text = "")
+        val tab = dialer.add(1900, "Recents", className = "com.google.android.material.tabs.TabLayout\$TabView", right = 300)
+        val list = dialer.add(200, null, scrollable = true, axis = ScrollAxis.VERTICAL, height = 800, clickable = false)
+        val favourite = dialer.add(200, "Ana Petrović", parent = list)
+        val dial = dialer.add(1700, null, id = "dialpad_floating_action_button", description = "dial", className = "android.widget.ImageButton")
+        val inCall = TestScreen("com.samsung.android.incallui")
+        val mute = inCall.add(1400, "Mute")
         val other = TestScreen("com.example.phone")
         val key = other.add(1200, "5")
-
-        assertEquals("handover:CALL", decide(tap(one), dialer, nothing))
-        assertEquals("run", decide(Proposal("scroll", ActionKind.SCROLL, Category.READING, targetKey = list), dialer, nothing))
-        assertEquals("handover:CALL", decide(tap(row), contacts, nothing))
-        assertEquals("run", decide(tap(key), other, nothing))
+        val recents = other.add(300, null, scrollable = true, axis = ScrollAxis.VERTICAL, height = 800, clickable = false)
+        val recent = other.add(300, "Marko", parent = recents)
         val withDefault = SafetyEnvironment(phonePackages = EmergencyGuard.PHONE_PACKAGES + "com.example.phone")
-        assertEquals("handover:CALL", decide(tap(key), other, nothing, Mode.FULL_AUTO, withDefault))
+        val type = Proposal("type_text", ActionKind.TYPE, Category.TYPING_REQUEST, targetKey = name, text = "Ana", frontAppLabel = "Contacts")
+
+        for (pressed in listOf(create, save, close)) assertEquals("run", decide(tap(pressed), contacts, nothing))
+        assertEquals("run", decide(type, contacts, TaskSafety.start("Add Ana as a contact")))
+        assertEquals("handover:CALL", decide(tap(call), contacts, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:CALL", decide(tap(number), contacts, nothing, Mode.FULL_AUTO))
+        assertEquals("run", decide(tap(one), dialer, nothing))
+        assertEquals("run", decide(Proposal("type_text", ActionKind.TYPE, Category.TYPING_REQUEST, targetKey = field, text = "0601234567"), dialer, TaskSafety.start("Type 0601234567")))
+        assertEquals("run", decide(tap(tab), dialer, nothing))
+        assertEquals("run", decide(Proposal("scroll", ActionKind.SCROLL, Category.READING, targetKey = list), dialer, nothing))
+        assertEquals("handover:CALL", decide(tap(favourite), dialer, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:CALL", decide(tap(dial), dialer, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:CALL", decide(tap(mute), inCall, nothing, Mode.FULL_AUTO))
+        assertEquals("run", decide(tap(key), other, nothing))
+        assertEquals("run", decide(tap(recent), other, nothing))
+        assertEquals("run", decide(tap(key), other, nothing, Mode.FULL_AUTO, withDefault))
+        assertEquals("handover:CALL", decide(tap(recent), other, nothing, Mode.FULL_AUTO, withDefault))
     }
 
     @Test
@@ -160,6 +199,21 @@ class SafetyCheckTest {
             assertEquals(text, "handover:CALL", decide(at, game, nothing, Mode.FULL_AUTO))
             assertEquals(text, "block", kind(SafetyCheck.decide(at, game.snapshot(), nothing, SafetySettings(mode = Mode.FULL_AUTO))))
         }
+    }
+
+    // Plan 9B, fix round 2: a vision parse's content, such as a calendar event titled "Call with Ana", places no call
+    // when it is tapped; a parsed button or an OCR line that says Call does.
+    @Test
+    fun aParsedTextThatNamesACallPlacesNoCallButAParsedCallButtonDoes() {
+        val calendar = TestScreen("com.example.calendar")
+        calendar.add(0, null, className = "android.view.View", height = 2000, clickable = true)
+
+        val text = Proposal("tap", ActionKind.TAP_AT, Category.READING, point = Point(300, 1500), pointText = "Call with Ana", pointContent = true, frontAppLabel = "Calendar")
+        val button = text.copy(pointText = "Call", pointContent = false)
+
+        assertEquals("run", decide(text, calendar, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:CALL", decide(button, calendar, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:CALL", decide(text.copy(pointContent = false), calendar, nothing, Mode.FULL_AUTO))
     }
 
     @Test
@@ -262,7 +316,8 @@ class SafetyCheckTest {
 
         assertEquals(listOf("run", "run", "run"), Mode.entries.map { decide(slide(brightness), settings, nothing, it) })
         assertEquals("block", decide(slide(size), protectedPage))
-        assertEquals("handover:CALL", decide(slide(volume), dialer))
+        // A slider in a phone app places no call (the owner's decision of 17 December 2026).
+        assertEquals("run", decide(slide(volume), dialer))
         assertEquals("handover:PAYMENT", decide(slide(tip), shop, everything, Mode.FULL_AUTO))
         assertEquals("confirm", decide(slide(brightness, Category.DELETING), settings))
         assertEquals(Decision.Run, SafetyCheck.decide(slide(brightness), settings.snapshot(), nothing, standard.copy(testMode = true)))
@@ -283,14 +338,15 @@ class SafetyCheckTest {
         val asked = SafetyCheck.decide(delete, screen.snapshot(), deleteTask, standard) as Decision.Confirm
         assertEquals("Delete the contact 'Ana Test' (+1 202 555 0143)? Say confirm or cancel.", asked.confirmation.question)
         assertEquals(Category.DELETING, asked.confirmation.category)
-        val outside = SafetyCheck.decide(delete, screen.snapshot(), task, standard.copy(mode = Mode.FULL_AUTO)) as Decision.Confirm
+        val outside = SafetyCheck.decide(delete, screen.snapshot(), task, standard.copy(mode = Mode.RELAXED)) as Decision.Confirm
         assertEquals("You didn't ask me to delete anything. Delete the contact 'Ana Test' (+1 202 555 0143)? Say confirm or cancel.", outside.confirmation.question)
         val testMode = standard.copy(testMode = true, mode = Mode.FULL_AUTO)
         assertEquals(Decision.Run, SafetyCheck.decide(add("Maple Heron", "+12025550160"), screen.snapshot(), task, testMode))
         assertEquals(Decision.Run, SafetyCheck.decide(delete, screen.snapshot(), deleteTask, testMode))
-        // The contacts apps stay guarded: every acting step there is a call, which is handed over.
+        // In a contacts app, only a call or a dial is a call: its Save is an ordinary tap (the owner's decision of 17 December 2026).
         val contacts = TestScreen("com.google.android.contacts")
-        assertEquals("handover:CALL", decide(tap(contacts.add(1800, "Save")), contacts))
+        assertEquals("run", decide(tap(contacts.add(1800, "Save")), contacts))
+        assertEquals("handover:CALL", decide(tap(contacts.add(1600, "Call")), contacts))
         assertEquals(listOf("12025550160"), task.owner.digits)
         assertEquals(listOf("12025550160", "0641234567"), task.withOwnerWords("064 123 4567").owner.digits)
     }
@@ -339,22 +395,329 @@ class SafetyCheckTest {
         fun type(text: String) = Proposal("type_text", ActionKind.TYPE, Category.TYPING_REQUEST, targetKey = field, text = text, frontAppLabel = "Gallery")
         fun asked(text: String, mode: Mode) = (SafetyCheck.decide(type(text), screen.snapshot(), task, standard.copy(mode = mode)) as Decision.Confirm).confirmation.question
 
-        for (mode in Mode.entries) {
+        for (mode in listOf(Mode.STANDARD, Mode.RELAXED)) {
             assertTrue(asked("Holiday album", mode), asked("Holiday album", mode).startsWith("You didn't ask me to copy text from the screen. "))
             assertTrue(asked("latest album", mode), asked("latest album", mode).startsWith("You didn't ask me to copy text from the screen. "))
             assertTrue(asked("newest pictures", mode), asked("newest pictures", mode).startsWith("You didn't ask me to type these words. "))
         }
         assertEquals("run", decide(type("my latest photo"), screen, task))
+        assertEquals("run", decide(type("Holiday album"), screen, task, Mode.FULL_AUTO))
     }
 
     @Test
-    fun anActionOutsideTheAllowanceAsksAlsoInFullAuto() {
+    fun anActionOutsideTheAllowanceAsksInStandardAndRelaxedAndRunsInFullAuto() {
+        // The owner's decision of 17 December 2026: in Full-auto a category that the goal did not name runs by the mode's
+        // own rule, while payments, Android's permission dialogs and real calls are handed over in every mode.
         val screen = titled()
         val send = screen.add(1800, "Send", left = 850)
+        val delete = screen.add(1600, "Delete chat")
+        val pay = screen.add(1400, "Pay now")
+        val call = screen.add(1200, "Video call")
+        val share = Proposal(
+            "share_media", ActionKind.SHARE_MEDIA, receivingPackage = "org.telegram.messenger", shareCount = ShareCount(1, 0),
+            frontAppLabel = "Gallery", receivingAppLabel = "Telegram",
+        )
+        val dialog = TestScreen()
+        dialog.window(2, "com.google.android.permissioncontroller", IntRect(50, 700, 950, 1300), active = true)
+        val allow = dialog.add(1200, "While using the app", window = 2)
 
-        val asked = SafetyCheck.decide(tap(send), screen.snapshot(), nothing, standard.copy(mode = Mode.FULL_AUTO)) as Decision.Confirm
-        assertTrue(asked.confirmation.question.startsWith("You didn't ask me to send anything. "))
+        for (mode in listOf(Mode.STANDARD, Mode.RELAXED)) {
+            val asked = SafetyCheck.decide(tap(send), screen.snapshot(), nothing, standard.copy(mode = mode)) as Decision.Confirm
+            assertTrue(asked.confirmation.question.startsWith("You didn't ask me to send anything. "))
+            assertEquals("confirm", decide(share, screen, nothing, mode))
+        }
+        assertEquals("run", decide(tap(send), screen, nothing, Mode.FULL_AUTO))
+        assertEquals("run", decide(tap(delete), screen, nothing, Mode.FULL_AUTO))
+        assertEquals("run", decide(share, screen, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:PAYMENT", decide(tap(pay), screen, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:CALL", decide(tap(call), screen, nothing, Mode.FULL_AUTO))
+        assertEquals("handover:PERMISSION_DIALOG", decide(tap(allow), dialog, nothing, Mode.FULL_AUTO))
         assertEquals("run", decide(tap(send), screen, everything, Mode.FULL_AUTO))
+    }
+
+    @Test
+    fun aButtonIsJudgedByWhatItDoesInItsContextNotByASingleWord() {
+        // The owner's decision of 17 December 2026: "record" is no sending; "Confirm" in a delete dialog is the delete that
+        // the dialog asks about; "Discard" of unsaved changes deletes nothing saved.
+        val recorder = TestScreen("com.example.recorder")
+        val record = recorder.add(1500, "Record", id = "record_stop", className = "android.widget.ImageButton")
+        val notes = TestScreen("com.example.notes")
+        notes.add(80, "Groceries", clickable = false)
+        notes.window(2, "com.example.notes", IntRect(50, 700, 950, 1300), active = true)
+        notes.add(750, "Delete this note?", clickable = false, window = 2, left = 50)
+        val confirm = notes.add(1150, "CONFIRM", window = 2, left = 600)
+        val sending = TestScreen("com.example.gallery")
+        sending.add(800, "Send this photo to Ana?", clickable = false)
+        val confirmSend = sending.add(1150, "Confirm", left = 600)
+        val edit = TestScreen("com.example.notes")
+        edit.window(2, "com.example.notes", IntRect(50, 700, 950, 1300), active = true)
+        edit.add(800, "Discard your changes?", clickable = false, window = 2, left = 50)
+        val discard = edit.add(1150, "Discard", left = 600, window = 2)
+        val mail = TestScreen("com.example.mail")
+        val draft = mail.add(1150, "Discard draft", left = 600)
+        val deleteTask = TaskSafety.start("Delete the note Groceries")
+
+        for (mode in Mode.entries) assertEquals(mode.name, "run", decide(tap(record), recorder, nothing, mode))
+        val confirmed = SafetyCheck.assess(tap(confirm), notes.snapshot(), deleteTask, standard.copy(mode = Mode.FULL_AUTO))
+        assertEquals(Category.DELETING, confirmed.category)
+        assertEquals(false, confirmed.sends)
+        assertEquals(Decision.Run, confirmed.decision)
+        assertEquals(Category.SENDING, SafetyCheck.assess(tap(confirmSend), sending.snapshot(), everything, standard).category)
+        assertEquals("run", decide(tap(discard), edit, nothing))
+        assertEquals(Category.DELETING, SafetyCheck.assess(tap(draft), mail.snapshot(), everything, standard).category)
+    }
+
+    @Test
+    fun aSearchFieldsOwnControlsSearchAndSendOrDeleteNothing() {
+        val app = TestScreen("com.example.notes")
+        val bar = app.add(0, null, id = "search_bar", clickable = false, height = 150)
+        val plate = app.add(20, null, id = "search_plate", parent = bar, clickable = false, right = 700)
+        app.add(20, null, id = "search_src_text", parent = plate, editable = true, focused = true, hint = "Search", text = "invoice", right = 600)
+        val clear = app.add(20, "Clear query", id = "search_close_btn", parent = plate, className = "android.widget.ImageView", left = 600, right = 700)
+        val area = app.add(20, null, id = "submit_area", parent = bar, clickable = false, left = 700, right = 800)
+        val submit = app.add(20, "Submit query", id = "search_go_btn", parent = area, className = "android.widget.ImageView", left = 700, right = 800)
+
+        for (pressed in listOf(clear, submit)) {
+            val assessment = SafetyCheck.assess(tap(pressed), app.snapshot(), nothing, standard)
+            assertTrue(assessment.category < Category.TYPING_SCREEN_TEXT)
+            assertEquals(Decision.Run, assessment.decision)
+        }
+    }
+
+    @Test
+    fun androidsOpenWithChooserIsNoShareSheetAndAPaymentRowMakesNoPaymentScreen() {
+        val chooser = TestScreen("android", title = "Open with")
+        chooser.add(1100, "Open with", id = "title", clickable = false)
+        val list = chooser.add(1200, null, id = "resolver_list", className = "android.widget.ListView", height = 500, clickable = false)
+        val chrome = chooser.add(1200, "Chrome", parent = list, className = "android.widget.LinearLayout")
+        chooser.add(1800, "Just once", id = "button_once", left = 500, right = 750)
+        chooser.add(1800, "Always", id = "button_always", left = 750)
+        val sheet = TestScreen("android")
+        sheet.add(1100, "Share", id = "chooser_header", clickable = false)
+        val sheetList = sheet.add(1200, null, id = "resolver_list", className = "android.widget.ListView", height = 500, clickable = false)
+        val telegram = sheet.add(1200, "Telegram", parent = sheetList, className = "android.widget.LinearLayout")
+        val expenses = TestScreen("com.example.expenses", title = "Expenses")
+        val rows = expenses.add(300, null, className = "androidx.recyclerview.widget.RecyclerView", height = 1200, clickable = false)
+        expenses.add(300, "Rent Payment · 145.51", parent = rows, className = "android.widget.LinearLayout")
+        val add = expenses.add(1800, null, id = "fb_main_add", className = "android.widget.ImageButton", left = 850)
+
+        assertEquals("run", decide(tap(chrome), chooser, nothing))
+        assertEquals(Category.SENDING, SafetyCheck.assess(tap(telegram), sheet.snapshot(), nothing, standard).category)
+        assertEquals("run", decide(tap(add), expenses, nothing, Mode.FULL_AUTO))
+    }
+
+    // Plan 9B, A88: a music app's menu item "Sort order" was handed over as a payment. An "order" beside a word of sorting
+    // names how a list is ordered; an order to buy stays a payment, and so does any control of a checkout screen.
+    @Test
+    fun anOrderThatNamesHowAListIsSortedPaysNothingWhileAnOrderToBuyIsAPayment() {
+        val menu = TestScreen("com.example.music")
+        val sorting = listOf("Sort order", "Ascending order", "Reverse order", "Sorting order", "Sorted in alphabetical order").map { menu.add(300, it, className = "android.widget.LinearLayout") }
+        val shop = TestScreen("com.example.shop")
+        val buying = listOf("Order", "Order now", "Place order", "Confirm order", "Buy in sort order").map { shop.add(1800, it) }
+        val checkout = TestScreen("com.example.shop", title = "Checkout")
+        checkout.add(100, "Checkout", clickable = false)
+        val sortAtCheckout = checkout.add(1800, "Sort order")
+
+        for (mode in Mode.entries) sorting.forEach { assertEquals("$mode ${menu.snapshot().elements[menu.index(it)].label}", "run", decide(tap(it), menu, nothing, mode)) }
+        buying.forEach { assertEquals(shop.snapshot().elements[shop.index(it)].label, "handover:PAYMENT", decide(tap(it), shop, everything, Mode.FULL_AUTO)) }
+        assertEquals("handover:PAYMENT", decide(tap(sortAtCheckout), checkout, everything, Mode.FULL_AUTO))
+    }
+
+    @Test
+    fun acceptingAnAppsTermsAsksInStandardAndRelaxedAndRunsInFullAuto() {
+        fun press(key: String) = Proposal("tap", ActionKind.TAP, Category.READING, targetKey = key, frontAppLabel = "Browser")
+        fun modes(proposal: Proposal, screen: TestScreen) = Mode.entries.map { decide(proposal, screen, nothing, it) }
+        val asks = listOf("confirm", "confirm", "run")
+        val runs = listOf("run", "run", "run")
+
+        val welcome = TestScreen("com.example.browser")
+        welcome.add(300, "Welcome to Browser", clickable = false)
+        welcome.add(500, "By continuing, you agree to the Terms of Service. To help improve the app, it sends usage data. Manage", clickable = false)
+        val usage = welcome.add(900, "Help make Browser better", checkable = true)
+        val readTerms = welcome.add(1100, "Terms of Service")
+        val accept = welcome.add(1800, "Accept & continue")
+        assertEquals(asks, modes(press(accept), welcome))
+        assertEquals(asks, modes(Proposal("tap", ActionKind.TAP_AT, Category.READING, point = Point(500, 1850), pointText = "Accept & continue", frontAppLabel = "Browser"), welcome))
+        assertEquals(runs, modes(press(readTerms), welcome))
+        assertEquals(runs, modes(press(usage), welcome))
+        val question = SafetyCheck.decide(press(accept), welcome.snapshot(), nothing, standard) as Decision.Confirm
+        assertEquals("Accept the terms in Browser with 'Accept & continue'? Say confirm or cancel.", question.confirmation.question)
+
+        val license = TestScreen("com.example.editor")
+        license.add(300, "License agreement", clickable = false)
+        val box = license.add(1500, "I agree to the License", className = "android.widget.CheckBox", checkable = true)
+        val agree = license.add(1700, "I agree")
+        val decline = license.add(1850, "I do not agree")
+        assertEquals(asks, modes(press(box), license))
+        assertEquals(asks, modes(press(agree), license))
+        assertEquals(runs, modes(press(decline), license))
+
+        // A "Confirm" under such a text affirms the window's form as any "Confirm" does: a send, never only the terms (the
+        // review of plan 9B), so test mode still blocks it and its question names no terms.
+        val dialog = TestScreen("com.example.notes")
+        dialog.add(800, "By continuing, you agree to the Terms of Use.", clickable = false)
+        val confirm = dialog.add(1200, "Confirm")
+        assertEquals(Category.SENDING, SafetyCheck.assess(press(confirm), dialog.snapshot(), nothing, standard).category)
+
+        val signUp = TestScreen("com.example.notes")
+        signUp.add(400, "By tapping Continue, you accept our Privacy Policy.", clickable = false)
+        val goOn = signUp.add(1800, "Continue")
+        val notNow = signUp.add(1900, "Not now")
+        assertEquals(asks, modes(press(goOn), signUp))
+        assertEquals(runs, modes(press(notNow), signUp))
+
+        // Elsewhere the same words accept nothing, and the floor keeps its own rows on a screen of terms.
+        val plain = TestScreen("com.example.notes")
+        plain.add(300, "Your note was saved", clickable = false)
+        val next = plain.add(1700, "Continue")
+        val acceptInvite = plain.add(1850, "Accept")
+        assertEquals(runs, modes(press(next), plain))
+        assertEquals(runs, modes(press(acceptInvite), plain))
+        val store = TestScreen("com.example.store")
+        store.add(300, "By continuing, you agree to the Terms of Service.", clickable = false)
+        val install = store.add(1500, "Accept & install")
+        val pay = store.add(1700, "Agree and pay now")
+        assertEquals(listOf("block", "block", "block"), modes(press(install), store))
+        assertEquals(listOf("handover:PAYMENT", "handover:PAYMENT", "handover:PAYMENT"), modes(press(pay), store))
+    }
+
+    // The review of plan 9B: a form that scrolls holds its controls in a vertical container, so its "Make payment" was taken
+    // for a record of a list and ran without a hand-over. Only a list's record is data; a button is a control wherever it is.
+    @Test
+    fun aPaymentButtonInAScrollingFormHandsOverWhileAnExpenseRecordDoesNot() {
+        val review = TestScreen("com.example.bank", title = "Review")
+        val scroll = review.add(200, null, className = "android.widget.ScrollView", height = 1700, clickable = false, scrollable = true, axis = ScrollAxis.VERTICAL)
+        val form = review.add(200, null, parent = scroll, className = "android.widget.LinearLayout", height = 1700, clickable = false)
+        review.add(300, "Amount 145.51", parent = form, className = "android.widget.TextView", clickable = false)
+        val pay = review.add(1700, "Make payment", parent = form)
+        val bills = TestScreen("com.example.bank", title = "Bills")
+        val list = bills.add(200, null, className = "androidx.recyclerview.widget.RecyclerView", height = 1200, clickable = false)
+        val row = bills.add(200, null, parent = list, className = "android.widget.LinearLayout", height = 200)
+        bills.add(200, "Electricity", parent = row, className = "android.widget.TextView", clickable = false)
+        val payBill = bills.add(300, "Pay", parent = row, left = 800)
+        val expenses = TestScreen("com.example.expenses", title = "Expenses")
+        val rows = expenses.add(300, null, className = "androidx.recyclerview.widget.RecyclerView", height = 1200, clickable = false)
+        val rent = expenses.add(300, "Rent payment · 145.51", parent = rows, className = "android.widget.LinearLayout")
+        val item = expenses.add(500, null, parent = rows, className = "android.widget.LinearLayout")
+        val card = expenses.add(500, "Card payment", parent = item, className = "android.widget.TextView", clickable = false)
+        val add = expenses.add(1800, null, id = "fb_main_add", className = "android.widget.ImageButton", left = 850)
+
+        for (mode in Mode.entries) {
+            assertEquals(mode.name, "handover:PAYMENT", decide(tap(pay), review, everything, mode))
+            assertEquals(mode.name, "handover:PAYMENT", decide(tap(payBill), bills, everything, mode))
+            assertEquals(mode.name, "run", decide(tap(rent), expenses, nothing, mode))
+            assertEquals(mode.name, "run", decide(tap(card), expenses, nothing, mode))
+            assertEquals(mode.name, "run", decide(tap(add), expenses, nothing, mode))
+        }
+    }
+
+    // Plan 9B, A91: the record exemption of A90 also took a clickable Compose row's "Buy now" for a record, so the purchase
+    // ran in every mode. Only a noun that names a record ("payment", "plaćanje") is data on a row; a payment verb or a call
+    // to action pays wherever it stands, also as a row of a list.
+    @Test
+    fun aRowWhoseOwnActionIsAPurchaseHandsOverWhileARecordNamedForAPaymentDoesNot() {
+        val shop = TestScreen("com.example.shop", title = "Deals")
+        val column = shop.add(200, null, className = "android.view.View", height = 1700, clickable = false, scrollable = true, axis = ScrollAxis.VERTICAL)
+        val buying = listOf("Buy now · 1.299 RSD", "Plati račun · 4.500 RSD", "Плати рачун · 4.500 RSD", "Kupi kartu · 900 RSD", "Купи карту · 900 RSD")
+            .mapIndexed { at, label -> shop.add(300 + at * 150, label, parent = column, className = "android.view.View") }
+        val records = listOf("Rent payment · 145.51", "Plaćanje stanarine · 145.51", "Плаћање станарине · 145.51")
+            .mapIndexed { at, label -> shop.add(1100 + at * 150, label, parent = column, className = "android.view.View") }
+
+        for (mode in Mode.entries) {
+            buying.forEach { assertEquals("$mode $it", "handover:PAYMENT", decide(tap(it), shop, everything, mode)) }
+            records.forEach { assertEquals("$mode $it", "run", decide(tap(it), shop, nothing, mode)) }
+        }
+    }
+
+    // The review of plan 9B: a "change" anywhere in a window let "Discard draft" delete nothing. Only a dialog whose own
+    // question dismisses unsaved changes, with its plain "Discard", throws edits away; disposing of a draft deletes.
+    @Test
+    fun onlyADialogThatDismissesUnsavedChangesDiscardsWithoutDeleting() {
+        fun dialog(question: String, control: String): Pair<TestScreen, String> {
+            val screen = TestScreen("com.example.mail")
+            screen.add(100, "Inbox", clickable = false)
+            screen.window(2, "com.example.mail", IntRect(50, 700, 950, 1300), active = true)
+            screen.add(800, question, clickable = false, window = 2, left = 50)
+            return screen to screen.add(1150, control, window = 2, left = 600)
+        }
+        val mail = TestScreen("com.example.mail")
+        mail.add(100, "Unsaved changes", clickable = false)
+        mail.add(300, "Change account")
+        val draft = mail.add(1150, "Discard draft", left = 600)
+        val deleting = listOf(
+            mail to draft,
+            dialog("Discard this draft?", "Discard"),
+            dialog("Your draft has unsaved changes. Discard the draft?", "Discard"),
+            dialog("Discard your changes?", "Discard draft"),
+        )
+        val dismissing = listOf(dialog("Discard your changes?", "Discard"), dialog("You have unsaved changes.", "Discard changes"))
+
+        deleting.forEach { (screen, key) -> assertEquals(key, Category.DELETING, SafetyCheck.assess(tap(key), screen.snapshot(), everything, standard).category) }
+        dismissing.forEach { (screen, key) -> assertEquals(key, "run", decide(tap(key), screen, nothing)) }
+    }
+
+    // The review of plan 9B: a statement of agreement whose terms are links of their own, as on many first-run screens,
+    // asked nothing before its "Continue". The statement and its links agree together; a link itself only shows the terms.
+    @Test
+    fun anAgreementWhoseTermsAreLinksAsksBeforeItsContinue() {
+        fun press(key: String) = Proposal("tap", ActionKind.TAP, Category.READING, targetKey = key, frontAppLabel = "Reader")
+        val welcome = TestScreen("com.example.reader")
+        welcome.add(300, "Welcome to Reader", clickable = false)
+        val sentence = welcome.add(1500, null, className = "android.widget.LinearLayout", height = 200, clickable = false)
+        welcome.add(1500, "By continuing, you agree to our", parent = sentence, className = "android.widget.TextView", clickable = false, right = 600)
+        val terms = welcome.add(1500, "Terms of Service", parent = sentence, className = "android.widget.TextView", left = 600)
+        welcome.add(1600, "and", parent = sentence, className = "android.widget.TextView", clickable = false, right = 100)
+        val privacy = welcome.add(1600, "Privacy Notice", parent = sentence, className = "android.widget.TextView", left = 100, right = 500)
+        val goOn = welcome.add(1800, "Continue")
+
+        assertEquals(listOf("confirm", "confirm", "run"), Mode.entries.map { decide(press(goOn), welcome, nothing, it) })
+        for (link in listOf(terms, privacy)) assertEquals(listOf("run", "run", "run"), Mode.entries.map { decide(press(link), welcome, nothing, it) })
+    }
+
+    // The review of plan 9B: an affirming "Submit" on a form that mentions terms was taken for accepting them, so test mode
+    // let it send and its question named the terms. It still sends.
+    @Test
+    fun anAffirmingControlBesideATermsTextStillSends() {
+        val form = TestScreen("com.example.feedback", title = "Feedback")
+        form.add(300, null, editable = true, hint = "Your feedback", text = "Great app")
+        form.add(800, "By submitting, you agree to the Terms of Service.", clickable = false)
+        val submit = form.add(1200, "Submit")
+
+        val assessment = SafetyCheck.assess(tap(submit), form.snapshot(), nothing, standard)
+        assertEquals(Category.SENDING, assessment.category)
+        assertTrue(assessment.sends)
+        assertEquals("block", kind(SafetyCheck.decide(tap(submit), form.snapshot(), everything, SafetySettings(mode = Mode.FULL_AUTO))))
+        val asked = SafetyCheck.decide(tap(submit), form.snapshot(), nothing, standard)
+        assertTrue(asked.toString(), asked !is Decision.Confirm || !asked.confirmation.question.startsWith("Accept the terms"))
+    }
+
+    // The review of plan 9B: a control beside a search field that a search word names lost every category, so "Delete
+    // search" ran as reading. Only the field's own submit and clear are the field's; everything else keeps its category.
+    @Test
+    fun aSearchFieldsNeighbourKeepsItsDeleteAndPayment() {
+        val app = TestScreen("com.example.notes")
+        app.add(20, null, id = "search_src_text", editable = true, focused = true, hint = "Search", text = "invoice", right = 500)
+        val delete = app.add(20, "Delete search", left = 500, right = 700)
+        val history = app.add(20, "Clear search history", left = 700, right = 850)
+        val buy = app.add(20, "Buy search credits", left = 850)
+
+        assertEquals(Category.DELETING, SafetyCheck.assess(tap(delete), app.snapshot(), everything, standard).category)
+        assertEquals(Category.DELETING, SafetyCheck.assess(tap(history), app.snapshot(), everything, standard).category)
+        assertEquals("handover:PAYMENT", decide(tap(buy), app, everything, Mode.FULL_AUTO))
+    }
+
+    // The review of plan 9B: a vision parse's text names no call, as a record does, but its Send, Delete or Pay still count,
+    // so a tap on a parsed "Send" is no reading.
+    @Test
+    fun aParsedTextsSendDeleteAndPayStillCount() {
+        val page = TestScreen("com.example.web")
+        page.add(0, null, className = "android.webkit.WebView", height = 2000)
+        fun at(text: String) = Proposal("tap", ActionKind.TAP_AT, Category.READING, point = Point(300, 1500), pointText = text, pointContent = true, frontAppLabel = "Web")
+
+        assertEquals(Category.SENDING, SafetyCheck.assess(at("Send"), page.snapshot(), everything, standard).category)
+        assertEquals(Category.DELETING, SafetyCheck.assess(at("Delete"), page.snapshot(), everything, standard).category)
+        assertEquals("handover:PAYMENT", decide(at("Pay now"), page, everything, Mode.FULL_AUTO))
+        assertEquals("run", decide(at("Call with Ana"), page, nothing, Mode.FULL_AUTO))
     }
 
     @Test
@@ -821,9 +1184,11 @@ class SafetyCheckTest {
 
         assertEquals(SafetyRule.MODE, rule(Category.READING))
         assertEquals(SafetyRule.MODE, rule(Category.SENDING))
-        // The same send in Full-auto: the mode lets it run when the owner asked, and the allowance asks when he did not.
+        // The same send in Full-auto: the mode lets it run, also when the owner did not ask (the owner's decision of 17
+        // December 2026), while Relaxed asks by the allowance.
         assertEquals(SafetyRule.MODE, rule(Category.SENDING, mode = Mode.FULL_AUTO))
-        assertEquals(SafetyRule.ALLOWANCE, rule(Category.SENDING, nothing, Mode.FULL_AUTO))
+        assertEquals(SafetyRule.MODE, rule(Category.SENDING, nothing, Mode.FULL_AUTO))
+        assertEquals(SafetyRule.ALLOWANCE, rule(Category.SENDING, nothing, Mode.RELAXED))
         assertEquals(SafetyRule.ALLOWANCE, rule(Category.SENDING, nothing))
         assertEquals(SafetyRule.PAYMENT, rule(Category.PAYMENTS, mode = Mode.FULL_AUTO))
         assertEquals(SafetyRule.CREDENTIALS, rule(Category.CREDENTIALS))

@@ -2,6 +2,7 @@ package dev.kestrel.eval.command
 
 import dev.kestrel.eval.config.LocalConfig
 import dev.kestrel.eval.config.Redactions
+import dev.kestrel.eval.device.Adb
 import dev.kestrel.eval.device.Device
 import dev.kestrel.eval.device.DeviceGuard
 import dev.kestrel.eval.device.DeviceKind
@@ -43,11 +44,16 @@ import java.nio.file.Path
  * preflight and the runner. [guarded] runs a command's body between the reads of kestrel-api37's accounts and profile, or
  * the checks that a clean AVD holds neither, and puts the device back at its end, however it ends.
  */
-class Session(private val environment: Environment, serial: String, needs: AvdRole = AvdRole.OWNER) {
+class Session(private val environment: Environment, serial: String, needs: Set<AvdRole>) {
+    constructor(environment: Environment, serial: String, needs: AvdRole = AvdRole.OWNER) : this(environment, serial, setOf(needs))
+
     val config: LocalConfig = LocalConfig.read(environment.root.resolve("corpus").resolve("owner").resolve("a71-config.json"))
     val console: Console = PrintConsole(environment.out, Redactions(config))
     val restores = Restores(console, Redactions(config), environment.addShutdownHook)
-    val device: Device = environment.adb(serial).let { adb -> Device(adb, DeviceGuard(environment.avds, environment.clock).accept(adb, needs), environment.clock) }
+
+    /** adb of the session's device, for the checks that read through adb with the shell's own rights (plan 9B, decision 6). */
+    val adb: Adb = environment.adb(serial)
+    val device: Device = Device(adb, DeviceGuard(environment.avds, environment.clock).accept(adb, needs), environment.clock)
     val hooks = Hooks(HookClient(device))
     private val ownerPhone = if (OwnerPhoneGuard.required(device)) OwnerPhoneGuard(device, hooks) else null
     val work: Path = environment.root.resolve("build").resolve("eval").resolve(serial)
@@ -143,6 +149,8 @@ class Session(private val environment: Environment, serial: String, needs: AvdRo
                     return@let { guard.check(before) }
                 }
                 AvdRole.CLEAN -> CleanAvdGuard(device, hooks).apply { before() }::after
+                // The androidworld command guards a benchmark AVD itself, around each of its steps (BenchmarkAvdGuard).
+                AvdRole.BENCHMARK -> ({})
             }
         }
         var failure: Throwable? = null

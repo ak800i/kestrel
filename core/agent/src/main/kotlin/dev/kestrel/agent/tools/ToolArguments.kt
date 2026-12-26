@@ -7,6 +7,9 @@ import dev.kestrel.agent.goal.ChecklistItem
 import dev.kestrel.agent.goal.ChecklistRules
 import dev.kestrel.agent.goal.ItemState
 import dev.kestrel.agent.guidance.MemoryChange
+import dev.kestrel.agent.loop.LoopSpec
+import dev.kestrel.agent.loop.LoopStart
+import dev.kestrel.agent.loop.RowEffect
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Direction
@@ -15,6 +18,7 @@ import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
 import dev.kestrel.agent.port.TravelMode
 import dev.kestrel.safety.Category
+import dev.kestrel.safety.TextPlace
 import dev.kestrel.safety.Vault
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -123,6 +127,9 @@ object ToolArguments {
     private val CATEGORIES = Category.ACTIONS.associateBy { it.wire }
     private val DIRECTIONS = mapOf("up" to Direction.UP, "down" to Direction.DOWN, "left" to Direction.LEFT, "right" to Direction.RIGHT)
     private val BROWSERS = Browser.entries.associateBy { it.wire }
+    private val PLACES = TextPlace.entries.associateBy { it.wire }
+    private val EFFECTS = RowEffect.entries.associateBy { it.wire }
+    private val STARTS = LoopStart.entries.associateBy { it.wire }
     private val PAGES = SettingsPage.entries.associateBy { it.wire }
     private val KINDS = mapOf("photos" to MediaKinds.PHOTOS, "videos" to MediaKinds.VIDEOS, "both" to MediaKinds.BOTH)
     private val MEDIA = mapOf("play" to MediaAction.PLAY, "pause" to MediaAction.PAUSE, "next" to MediaAction.NEXT, "previous" to MediaAction.PREVIOUS)
@@ -131,13 +138,19 @@ object ToolArguments {
     private val DAYS = Tools.DAYS.zip(DayOfWeek.values()).toMap()
     private val ITEM = Regex("m[0-9]+")
     private val ANY_DAY = LocalDate.of(2000, 1, 1)
-    private val ITEM_STATES = ItemState.entries.associateBy { it.wire }
 
-    fun parse(name: String, arguments: JsonObject, table: ObservationTable, vault: Vault): ParsedCall {
-        if (Tools.spec(name) == null) return ParsedCall.Invalid(NO_SUCH_TOOL, CallFault(CallRule.UNKNOWN_TOOL))
+    fun parse(name: String, arguments: JsonObject, table: ObservationTable, vault: Vault, capabilities: Capabilities = Capabilities.ALL): ParsedCall {
+        // A tool that the round does not offer is no tool of the round (plan 9B, decision 20).
+        if (Tools.offered(capabilities).none { it.name == name }) return ParsedCall.Invalid(NO_SUCH_TOOL, CallFault(CallRule.UNKNOWN_TOOL))
         return try {
-            placeholder(name, arguments, vault)
-            ParsedCall.Valid(read(name, Reader(arguments, table)))
+            if (name == Tools.UPDATE_CHECKLIST) return ParsedCall.Valid(checklist(Reader(arguments, table), vault, "items"))
+            val metadata = if (name in Tools.RIDES) arguments.filterKeys { it in Tools.CHECKLIST_FIELDS } else emptyMap()
+            val own = if (metadata.isEmpty()) arguments else JsonObject(arguments - metadata.keys)
+            placeholder(name, own, vault)
+            val reader = Reader(own, table)
+            val call = read(name, reader)
+            val ride = if (metadata.isEmpty()) null else checklist(Reader(JsonObject(metadata), table), vault, Tools.RIDE)
+            ParsedCall.Valid(call, ride)
         } catch (bad: Bad) {
             // A key that the schema does not have is the model's own text, which no fault names (spec 16.5).
             ParsedCall.Invalid(bad.reason, bad.fault.within(Tools.argumentNames(name)))
@@ -169,8 +182,8 @@ object ToolArguments {
     private fun read(name: String, r: Reader): AgentCall = when (name) {
         Tools.TAP -> AgentCall.Tap(r.target(), reason(r), category(r))
         Tools.LONG_PRESS -> AgentCall.LongPress(r.target(pressed = true), reason(r), category(r))
-        Tools.TYPE_TEXT -> AgentCall.TypeText(r.target(typed = true), textOf(r), reason(r), category(r))
-        Tools.SCROLL -> AgentCall.Scroll(r.choice("direction", DIRECTIONS), r.optionalTarget(pressed = true), reason(r), category(r))
+        Tools.TYPE_TEXT -> AgentCall.TypeText(r.target(typed = true), textOf(r), reason(r), category(r), r.optionalChoice("at", PLACES) ?: TextPlace.WHOLE)
+        Tools.SCROLL -> AgentCall.Scroll(r.choice("direction", DIRECTIONS), r.optionalTarget(pressed = true), reason(r), category(r), r.optionalBoolean("far") == true)
         Tools.SWIPE -> AgentCall.Swipe(r.choice("direction", DIRECTIONS), r.optionalTarget(pressed = true), reason(r), category(r))
         Tools.BACK -> AgentCall.Back(reason(r))
         Tools.HOME -> AgentCall.Home(reason(r))
@@ -193,6 +206,11 @@ object ToolArguments {
         Tools.LIST_CALLS -> AgentCall.ListCalls(r.optionalInt("limit", 1..Tools.LIST_MAX) ?: Tools.LIST_MAX)
         Tools.GET_LOCATION -> AgentCall.GetLocation
         Tools.LIST_ALARMS -> AgentCall.ListAlarms
+        Tools.REPEAT -> AgentCall.Repeat(
+            r.target("list"), r.choice("effect", EFFECTS), r.optionalString("control"), r.optionalString("match"),
+            r.optionalInt("count", 1..LoopSpec.MAX_ACTIONS), r.optionalString("stop_text"), reason(r), category(r),
+            r.optionalChoice("from", STARTS) ?: LoopStart.TOP, r.optionalBoolean("formatting") == true,
+        )
         Tools.MEDIA_CONTROL -> AgentCall.MediaControl(r.choice("action", MEDIA))
         Tools.NAVIGATE -> AgentCall.Navigate(r.choice("app", NAVIGATION), r.string("to"), r.optionalChoice("mode", MODES))
         Tools.ASK_USER -> AgentCall.AskUser(r.string("question", Tools.QUESTION_LIMIT))
@@ -203,7 +221,6 @@ object ToolArguments {
         Tools.SET_SLIDER -> AgentCall.SetSlider(r.target(slider = true), r.int("percent", 0..100), reason(r), category(r))
         Tools.ADD_CONTACT -> AgentCall.AddContact(r.string("name", Tools.NAME_LIMIT), number(r))
         Tools.DELETE_CONTACT -> AgentCall.DeleteContact(r.int("contact", 1..Tools.LIST_MAX))
-        Tools.UPDATE_CHECKLIST -> AgentCall.UpdateChecklist(checklist(r))
         Tools.SEARCH_CONVERSATIONS -> search(r)
         Tools.SKILL -> skill(r)
         else -> throw Bad(NO_SUCH_TOOL, CallRule.UNKNOWN_TOOL)
@@ -292,23 +309,59 @@ object ToolArguments {
     }
 
     /**
-     * update_checklist's items (design 7.2 of sub-project 7): each with a text, a state and the limits of its description,
-     * and an id only in the form that Kestrel gives; `ChecklistRules` checks the list itself.
+     * update_checklist's items (design 7.2 of sub-project 7), in its argument [name] or in another call's [Tools.RIDE]:
+     * each with a text, a state and the limits of its description, and an id only in the form that Kestrel gives;
+     * `ChecklistRules` checks the list itself.
      */
-    private fun checklist(r: Reader): List<ChecklistDraft> {
-        val items = r.array("items") ?: r.missing("items")
-        return items.map { item ->
-            val fields = Reader(item as? JsonObject ?: r.bad("Each item of items must be an object.", CallRule.NOT_OBJECT, "items"), r.table, "items")
-            val id = fields.optionalString("id")
-            if (id != null && !ChecklistItem.isId(id)) fields.bad("An item's id must be an id from the last checklist result, such as c3.", CallRule.BAD_FORMAT, "id")
-            ChecklistDraft(
-                id = id,
-                text = fields.string("text", ChecklistRules.TEXT_LIMIT),
-                state = fields.choice("state", ITEM_STATES),
-                step = fields.optionalInt("step", 1..Int.MAX_VALUE),
-                why = fields.optionalString("why", ChecklistRules.TEXT_LIMIT),
-            )
+    private fun checklist(r: Reader, vault: Vault, name: String): AgentCall.UpdateChecklist {
+        val errors = mutableListOf<ParsedCall.Invalid>()
+        fun <T> readField(block: () -> T): T? = try {
+            block()
+        } catch (bad: Bad) {
+            errors += ParsedCall.Invalid(bad.reason, bad.fault)
+            null
         }
+        fun id(value: String, field: String): String {
+            if (!ChecklistItem.isId(value)) r.bad("An item's id must be an id from the last checklist result, such as c3.", CallRule.BAD_FORMAT, field)
+            return value
+        }
+        val focus = readField {
+            r.optionalString(Tools.FOCUS)?.also {
+                if (!ChecklistItem.isId(it)) r.bad("${Tools.FOCUS} needs an open id such as c2; omit it until ids are assigned.", CallRule.BAD_FORMAT, Tools.FOCUS)
+            }
+        }
+        val items = readField { r.array(name) }.orEmpty()
+        val completes = if (name == Tools.RIDE) readField { r.array("completes") }.orEmpty() else emptyList()
+        if (items.size + completes.size > ChecklistRules.MAX_ITEMS) {
+            return AgentCall.UpdateChecklist(emptyList(), errors = listOf(ParsedCall.Invalid("Too many checklist edits.", CallFault(CallRule.CHECKLIST_SIZE))))
+        }
+        val rejected = mutableSetOf<String>()
+        val drafts = items.mapIndexedNotNull { index, item ->
+            val draft = readField {
+                val fields = Reader(item as? JsonObject ?: r.bad("Each item of $name must be an object.", CallRule.NOT_OBJECT, name), r.table, name)
+                placeholder(Tools.UPDATE_CHECKLIST, JsonObject(mapOf("items" to item)), vault)
+                val key = fields.optionalString("id")?.let { id(it, "$name.id") }
+                ChecklistDraft(
+                    id = key,
+                    text = if (key == null) fields.string("text", ChecklistRules.TEXT_LIMIT) else fields.optionalString("text", ChecklistRules.TEXT_LIMIT),
+                    state = if (fields.optionalString("state") == ItemState.DOING.wire) ItemState.DOING else fields.choice("state", Tools.itemStates),
+                    step = fields.optionalInt("step", 1..Int.MAX_VALUE),
+                    why = fields.optionalString("why", ChecklistRules.TEXT_LIMIT),
+                    answer = fields.optionalBoolean("answer"),
+                    entry = index + 1,
+                )
+            }
+            // A refused entry's id still names the item that it edits, so that its other edits in this call are left out.
+            if (draft == null) ((item as? JsonObject)?.get("id") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(ChecklistItem::isId)?.let(rejected::add)
+            draft
+        }
+        val results = completes.mapNotNull { value ->
+            readField {
+                val key = (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: r.bad("Each completion needs an id.", CallRule.BAD_FORMAT, "completes")
+                ChecklistDraft(id(key, "completes"), null, ItemState.DONE, onSuccess = true)
+            }
+        }
+        return AgentCall.UpdateChecklist(drafts + results, focus, errors, rejected)
     }
 
     /** search_conversations' words and days (design 9.4 of sub-project 7): the last day is never before the first. */
