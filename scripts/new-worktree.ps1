@@ -11,9 +11,15 @@ foreach ($tree in Get-KestrelWorktrees) {
     $owner = Join-Path $tree (Get-OwnerConfigFile)
     $local = Join-Path $tree 'eval\local'
     Assert-TreePath $tree $local
+    # A run's recovery records hold the owner's alarm inventory and belong to the worktree whose run wrote them; a copy
+    # would spread his data and block every later run in the new worktree as an outstanding record.
+    $recovery = Join-Path $local 'recovery'
     $files = @(
         if (Test-Path -LiteralPath $owner -PathType Leaf) { Get-Item -LiteralPath $owner }
-        if (Test-Path -LiteralPath $local) { Get-ChildItem -LiteralPath $local -File -Force -Recurse }
+        if (Test-Path -LiteralPath $local) {
+            Get-ChildItem -LiteralPath $local -File -Force -Recurse |
+                Where-Object { !$_.FullName.StartsWith($recovery + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) }
+        }
     )
     foreach ($file in $files) {
         Assert-TreePath $tree $file.FullName
