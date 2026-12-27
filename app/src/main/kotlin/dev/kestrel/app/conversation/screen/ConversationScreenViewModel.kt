@@ -252,10 +252,15 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
         pages.value = PastPagesState()
     }
 
-    /** The tap on an outcome's notification (spec 14.6): its conversation's page, unless the screen shows that conversation. */
-    fun openOutcome() {
-        val id = graph.outcomes.take() ?: return
-        pages.value = if (id == view.value.id) null else PastPagesRules.opened(PastPagesState(), id)
+    /**
+     * The tap on an outcome's notification (spec 14.6): conversation [id]'s page, unless the screen shows that conversation,
+     * which it knows once the conversation has been restored, as after a tap that started Kestrel's process.
+     */
+    fun openOutcome(id: ConversationId) {
+        viewModelScope.launch {
+            graph.conversations.awaitRestored()
+            pages.value = if (id == view.value.id) null else PastPagesRules.opened(PastPagesState(), id)
+        }
     }
 
     fun closePast() {

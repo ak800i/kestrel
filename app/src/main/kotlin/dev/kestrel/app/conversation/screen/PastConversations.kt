@@ -14,6 +14,7 @@ import dev.kestrel.conversation.store.PastUnavailableException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /**
@@ -62,7 +63,7 @@ internal sealed interface PastListing {
  * engine, which never deletes the open one. The list and the search read plan 7B's index of past conversations and no
  * body; a transcript reads its one body. The store decodes and encodes on its caller's thread, so every read runs on
  * [background], never on the main thread. A failure of the archive is reported to [report] by its class, as the other
- * parts report theirs.
+ * parts report theirs. [deleted] learns of each conversation that the owner deleted, whose notification goes with it.
  */
 internal class PastConversations(
     private val store: ConversationStore,
@@ -71,6 +72,7 @@ internal class PastConversations(
     private val keptDays: () -> Int,
     private val clock: ConversationClock,
     private val report: (String, Throwable) -> Unit,
+    private val deleted: (ConversationId) -> Unit = {},
     private val background: CoroutineDispatcher = Dispatchers.Default,
 ) {
     /**
@@ -120,7 +122,10 @@ internal class PastConversations(
         }
     }
 
-    suspend fun delete(id: ConversationId): PastDeletion = engine.deletePast(id)
+    // Also when the screen that asked goes meanwhile: the engine deletes the conversation then too.
+    suspend fun delete(id: ConversationId): PastDeletion = withContext(NonCancellable) {
+        engine.deletePast(id).also { if (it == PastDeletion.DELETED) deleted(id) }
+    }
 
     private fun sinceWall(): Long = clock.wallMillis() - keptDays() * ArchivedConversationStore.DAY_MILLIS
 

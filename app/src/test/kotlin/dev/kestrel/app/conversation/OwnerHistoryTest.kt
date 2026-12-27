@@ -14,6 +14,7 @@ import java.io.IOException
 /** "Delete history" as the conversations' archive runs it (spec 13.5 and D17; plan 8F), over settings in memory. */
 class OwnerHistoryTest {
     private val reported = mutableListOf<String>()
+    private var forgotten = 0
 
     // Behaviour 11 of plan 8F's Task 6: the found contacts go with the history, and only once the history went.
     @Test
@@ -27,6 +28,7 @@ class OwnerHistoryTest {
                 KeyErasure.ERASED
             },
             foundContacts = contacts,
+            forgetOutcome = { forgotten++ },
             report = { what, _ -> reported += what },
         )
 
@@ -34,6 +36,8 @@ class OwnerHistoryTest {
 
         assertEquals(listOf("Ana Petrović"), contactsWhileTheHistoryWent)
         assertEquals(emptyList<String>(), contacts.names())
+        // The outcome's notification names a conversation that is gone.
+        assertEquals(1, forgotten)
         assertEquals(emptyList<String>(), reported)
     }
 
@@ -41,12 +45,13 @@ class OwnerHistoryTest {
     fun aDeletionThatIsCancelledOrFailsLeavesTheFoundContacts() = runTest {
         val contacts = RecentContactsStore(MemorySettings.store())
         contacts.add(listOf("Ana Petrović"))
-        fun history(failure: Exception) = OwnerHistory(deleteStored = { throw failure }, foundContacts = contacts, report = { what, _ -> reported += what })
+        fun history(failure: Exception) = OwnerHistory(deleteStored = { throw failure }, foundContacts = contacts, forgetOutcome = { forgotten++ }, report = { what, _ -> reported += what })
 
         assertThrows(CancellationException::class.java) { runBlocking { history(CancellationException("the deletion was cancelled")).delete() } }
         assertThrows(IOException::class.java) { runBlocking { history(IOException("nothing was deleted")).delete() } }
 
         assertEquals(listOf("Ana Petrović"), contacts.names())
+        assertEquals(0, forgotten)
         assertEquals(emptyList<String>(), reported)
     }
 
@@ -57,10 +62,11 @@ class OwnerHistoryTest {
         val contacts = RecentContactsStore(MemorySettings.store(beforePut = { if (failing) throw IOException("the settings are not writable") }))
         contacts.add(listOf("Ana Petrović"))
         failing = true
-        val history = OwnerHistory(deleteStored = { KeyErasure.KEPT }, foundContacts = contacts, report = { what, _ -> reported += what })
+        val history = OwnerHistory(deleteStored = { KeyErasure.KEPT }, foundContacts = contacts, forgetOutcome = { forgotten++ }, report = { what, _ -> reported += what })
 
         assertEquals(KeyErasure.KEPT, history.delete())
 
+        assertEquals(1, forgotten)
         assertEquals(listOf(OwnerHistory.CLEARING_CONTACTS), reported)
         assertEquals(listOf("Ana Petrović"), contacts.names())
     }

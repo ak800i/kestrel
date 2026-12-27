@@ -3,6 +3,7 @@ package dev.kestrel.app.conversation.screen
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
@@ -26,6 +27,7 @@ import dev.kestrel.app.settings.SetupChecklist
 import dev.kestrel.app.settings.SetupState
 import dev.kestrel.app.settings.SetupStep
 import dev.kestrel.app.settings.stepTitle
+import dev.kestrel.conversation.model.ConversationId
 import kotlinx.coroutines.launch
 
 /**
@@ -34,8 +36,8 @@ import kotlinx.coroutines.launch
  * text channel the owner's typed words and buttons. Typed words count as the owner's only from here (design 12.2): the
  * window drops a touch that passed through another app's window, from Android 14 only accessibility tools may act on it,
  * and no intent carries words: "Reply…" names only a question's number ([EXTRA_QUESTION]), which puts the keyboard on the
- * field once, and only while that question is open, the outcome notification's tap names nothing ([outcome]), and the Skills tab's "Run" hands its `/name ` over inside Kestrel's
- * process ([ComposerHandoff]; [showOffer]). The screen takes that number from a later intent and keeps the intent
+ * field once, and only while that question is open, the outcome notification's tap names only its conversation's random id
+ * ([outcome]), and the Skills tab's "Run" hands its `/name ` over inside Kestrel's process ([ComposerHandoff]; [showOffer]). The screen takes that number from a later intent and keeps the intent
  * that started it as its own, so that no other app's intent, with its words and data, becomes the screen's.
  */
 class ConversationActivity : ComponentActivity() {
@@ -70,7 +72,7 @@ class ConversationActivity : ComponentActivity() {
 
     private fun opened(intent: Intent) {
         question(intent)?.let(screen::reply)
-        if (intent.action == ACTION_OUTCOME) screen.openOutcome()
+        outcomeOf(intent)?.let(screen::openOutcome)
     }
 
     // Spec 22.4.3: "N changes to review" counts the candidates that wait now, also after a scan while the screen was away.
@@ -135,12 +137,25 @@ class ConversationActivity : ComponentActivity() {
 
         private const val ACTION_OUTCOME = "dev.kestrel.app.action.OUTCOME"
 
+        private const val OUTCOME_SCHEME = "kestrel-outcome"
+
         /**
-         * The tap on an outcome's notification (spec 14.6): the screen in front, at the conversation that the notification
-         * was about, which Kestrel's process keeps; the intent names no conversation.
+         * The tap on an outcome's notification (spec 14.6): the screen in front, at [conversation], also when Kestrel's process
+         * ended meanwhile. The intent's data holds the conversation's id, which is random and says nothing of its words, so that
+         * Android gives each conversation's notification a PendingIntent of its own; a conversation that was deleted since then
+         * opens as one that is no longer kept.
          */
-        internal fun outcome(context: Context): PendingIntent =
-            PendingIntent.getActivity(context, 0, Intent(context, ConversationActivity::class.java).setAction(ACTION_OUTCOME), PendingIntent.FLAG_IMMUTABLE)
+        internal fun outcome(context: Context, conversation: ConversationId): PendingIntent {
+            val intent = Intent(context, ConversationActivity::class.java)
+                .setAction(ACTION_OUTCOME)
+                .setData(Uri.fromParts(OUTCOME_SCHEME, conversation.value, null))
+            return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        }
+
+        /** The conversation that [outcome]'s [intent] names; null for any other intent. */
+        internal fun outcomeOf(intent: Intent): ConversationId? = intent.data
+            ?.takeIf { intent.action == ACTION_OUTCOME && it.scheme == OUTCOME_SCHEME }
+            ?.schemeSpecificPart?.let { id -> runCatching { ConversationId(id) }.getOrNull() }
 
         /** "Reply…" on the overlay's card: the screen in front, with question [question] in focus and the keyboard up. */
         internal fun reply(context: Context, question: Int) {

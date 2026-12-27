@@ -129,8 +129,10 @@ import dev.kestrel.app.providers.BundledCatalog
 import dev.kestrel.app.providers.ProviderAllowlist
 import dev.kestrel.app.providers.StoredCredentials
 import dev.kestrel.app.settings.AdvancedSettings
+import dev.kestrel.conversation.engine.AllPastDeletion
 import dev.kestrel.conversation.engine.ConversationEngine
 import dev.kestrel.conversation.engine.ConversationView
+import dev.kestrel.conversation.engine.PastDeletion
 import dev.kestrel.conversation.engine.TimerSource
 import dev.kestrel.conversation.goal.GoalRunner
 import dev.kestrel.conversation.local.LocalRequests
@@ -421,6 +423,7 @@ class AppGraph(context: Context) {
                 table = store.conversations,
                 deleteStored = store::deleteHistory,
                 foundContacts = recentContacts,
+                forgetOutcome = outcomes::deleted,
                 report = reportFailure,
             ),
             scope = scope,
@@ -736,7 +739,7 @@ class AppGraph(context: Context) {
 
     /** The conversation screen's past conversations (design 9.5 of sub-project 7; plan 7F), within the owner's retention. */
     internal val pastConversations: PastConversations by lazy {
-        PastConversations(conversationStore, conversationSearch, conversations, { conversationSettings.value.keptDays }, AndroidConversationClock, reportFailure)
+        PastConversations(conversationStore, conversationSearch, conversations, { conversationSettings.value.keptDays }, AndroidConversationClock, reportFailure, outcomes::deleted)
     }
 
     /**
@@ -940,6 +943,8 @@ class AppGraph(context: Context) {
         // Design 10.5 of sub-project 7: the bar shows a goal's progress, and that it is held, for both channels, through its
         // one writer.
         scope.launch { GoalBar.follow(engine.view) { text -> feedbackBar.progress(text) } }
+        // "Delete all past conversations" runs in the engine's scope, so its end comes from there and not from the page that asked.
+        scope.launch { engine.allPastDeletion.collect { if (it == AllPastDeletion.Ended(PastDeletion.DELETED)) outcomes.deleted() } }
     }
 
     /**

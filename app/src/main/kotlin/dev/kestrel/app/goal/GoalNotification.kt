@@ -84,8 +84,7 @@ internal object GoalNotification {
 
     /**
      * Posts the task's outcome (spec 14.6), quietly as the channel is: its tap opens Kestrel's screen at the task's
-     * conversation ([ConversationActivity.outcome]). The lock screen shows only that a task ended, because the answer may
-     * hold names.
+     * conversation ([ConversationActivity.outcome]). It shows the outcome's label and never the answer, on every screen.
      */
     fun postOutcome(context: Context, notice: OutcomeNotice) {
         createChannel(context)
@@ -97,9 +96,8 @@ internal object GoalNotification {
         return Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_tile)
             .setContentTitle(notice.title)
-            .setContentText(notice.text)
-            .setStyle(Notification.BigTextStyle().bigText(notice.whole))
-            .setContentIntent(ConversationActivity.outcome(context))
+            .setContentText(GoalTexts.OUTCOME)
+            .setContentIntent(ConversationActivity.outcome(context, notice.conversation))
             .setAutoCancel(true)
             .setGroup(NotificationGroups.alone(KestrelNotification.GOAL_OUTCOME.id))
             .setVisibility(Notification.VISIBILITY_PRIVATE)
