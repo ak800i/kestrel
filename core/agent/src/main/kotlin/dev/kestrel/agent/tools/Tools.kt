@@ -134,7 +134,10 @@ object Tools {
 
     private val target = "target" to integer("${RuleStatements.TARGET} ${RuleStatements.OCR_LINE}")
     private val optionalTarget = "target" to integer("${RuleStatements.TARGET} ${RuleStatements.OCR_LINE} Leave it out for the whole screen.")
-    private val reason = "reason" to string("Why this action, in a few words; at most $REASON_LIMIT characters. Logged, never spoken.")
+    private val reason = "reason" to string(
+        "What you are doing, as the owner would hear it: a short phrase that starts with a verb ending in -ing and names the thing and the " +
+            "app, such as 'Pasting the copied text into Keep'; at most $REASON_LIMIT characters.",
+    )
 
     // The system prompt says what each category covers, once for every tool that declares one.
     private val category = "category" to string("${RuleStatements.CATEGORY} Kestrel's code checks it.", Category.ACTIONS.map { it.wire })
@@ -365,7 +368,11 @@ object Tools {
             FINISH,
             "End the task as done. ${RuleStatements.EVIDENCE_CHECKED} ${RuleStatements.OPEN_ITEMS}",
             listOf(
-                "summary" to string("What was done; at most $SUMMARY_LIMIT characters."),
+                "summary" to string(
+                    "What was done and the key result, as the owner will hear it without seeing the screen: one or two sentences, at most " +
+                        "$SUMMARY_LIMIT characters. No element or step numbers, IDs, links, lists or Markdown, unless he asked for them. Leave out a " +
+                        "send that he confirmed, because Kestrel names it itself.",
+                ),
                 "evidence" to array(
                     if (capabilities.dataTools) {
                         "What shows that the task is done: elements of the newest observation, or the steps of data tools. ${RuleStatements.TARGET_OR_STEP} " +
