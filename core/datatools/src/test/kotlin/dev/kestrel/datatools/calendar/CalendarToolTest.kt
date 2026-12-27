@@ -9,6 +9,7 @@ import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -64,18 +65,20 @@ class CalendarToolTest {
         val first = tool.list(day, day, zone, null, 1) as DataResult.Ok
         assertEquals(bothCalendars, first.lines.first())
         assertEquals((1..20).map { "Event %02d".format(it) }, titles(first))
-        assertEquals(DataLine("Events 1–20 of 51; page 2 gives the next 20.", emptyList()), first.lines.last())
-        assertEquals(22, first.lines.size)
+        // The next page's note is the list's footer, which counts no item: the calendars' line and 20 events.
+        assertEquals("Events 1–20 of 51; page 2 gives the next 20.", first.footer)
+        assertEquals(21, first.lines.size)
 
         val second = tool.list(day, day, zone, null, 2) as DataResult.Ok
         assertEquals(bothCalendars, second.lines.first())
         assertEquals((21..40).map { "Event %02d".format(it) }, titles(second))
-        assertEquals(DataLine("Events 21–40 of 51; page 3 gives the rest.", emptyList()), second.lines.last())
+        assertEquals("Events 21–40 of 51; page 3 gives the rest.", second.footer)
 
         val last = tool.list(day, day, zone, null, 3) as DataResult.Ok
         assertEquals(bothCalendars, last.lines.first())
         assertEquals((41..51).map { "Event %02d".format(it) }, titles(last))
         assertEquals(12, last.lines.size)
+        assertNull(last.footer)
 
         assertEquals(DataResult.Failed("Page 4 is past the end: 51 events on 3 pages."), tool.list(day, day, zone, null, 4))
         assertEquals(4, source.instanceQueries)
@@ -94,7 +97,7 @@ class CalendarToolTest {
         assertEquals(1, source.instanceQueries)
         assertEquals(bothCalendars, first.lines.first())
         assertEquals((1..39 step 2).map { "Event %02d".format(it) }, titles(first))
-        assertEquals(DataLine("Events 1–20 of 26; page 2 gives the rest.", emptyList()), first.lines.last())
+        assertEquals("Events 1–20 of 26; page 2 gives the rest.", first.footer)
         assertEquals((41..51 step 2).map { "Event %02d".format(it) }, titles(tool.list(day, day, zone, work, 2)))
 
         // A filter that picks none fails with the calendars' line of that read, which names the choices.

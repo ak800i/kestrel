@@ -18,6 +18,8 @@ import dev.kestrel.agent.port.OperationState
 import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.providers.chat.Part
 import dev.kestrel.screen.model.ScreenJson
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
@@ -341,6 +343,27 @@ class AlarmDateTest {
         assertEquals(EndReason.FINISHED, report.end)
     }
 
+    // The live alarm-date runs of 26 and 27 December 2026: the completion audit rejected every first claim of a correct
+    // alarm, because nothing in its evidence named the alarm's label ("no evidence shows that it was labelled …", 5 of 5
+    // replayed samples). set_alarm's result names the label that the clock's list shows, so the audit reads it.
+    @Test
+    fun theMovedAlarmsResultNamesItsLabelForTheAudit() = runTest {
+        val finish = call("finish", null, null, null, "summary" to "Set for tomorrow, labelled Probe.", "evidence" to listOf(mapOf("step" to 1)))
+        val harness = harness(calls = listOf(tomorrow, finish, stop))
+        harness.clockScreens(
+            "alarm_card" to "editor",
+            "schedule_alarm_action" to "calendar",
+            "Thursday, December 17" to "calendar-picked",
+            "confirm_button" to "editor-scheduled",
+            "save_button" to "list-tomorrow",
+        )
+
+        harness.run("Set an alarm for 10:45 on 2026-12-17, labelled Probe.")
+
+        val audit = harness.model.audits.single().messages.filterIsInstance<ChatMessage.User>().flatMap { it.parts }.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
+        assertTrue(audit, "Kestrel set an alarm for 10:45 that rings once, tomorrow; the clock's alarm list shows it there. · label: \"Probe\"" in audit)
+    }
+
     private fun listing(clock: String = GoogleClock.PACKAGE): Harness =
         Harness(HOME, listOf(call("list_alarms", null, null, null), stop)).apply {
             this.clock.time = ZonedDateTime.of(2026, 12, 16, 17, 40, 0, 0, ZoneId.of("Europe/Belgrade"))
@@ -372,6 +395,21 @@ class AlarmDateTest {
         )) {
             assertTrue(line, text.contains(line))
         }
+    }
+
+    // The live list-alarms runs of 26 and 27 December 2026: the step's result line counted list_alarms' closing sentence as
+    // an item ("5 items" over 4 alarms), and the completion audit rejected correct answers for a "missing" alarm (7 of 10
+    // replayed samples). The closing sentence is the list's footer, which counts no item.
+    @Test
+    fun listAlarmsCountsItsAlarmsAndNotItsClosingSentence() = runTest {
+        val harness = listing()
+        harness.clockScreens(before = "list-two-labels")
+
+        harness.run("which alarms do I have")
+
+        val text = harness.lastRequestText()
+        assertTrue(text, "list_alarms → ok (4 items)" in text)
+        assertTrue(text, "4 alarms. Set a missing alarm with set_alarm." in text)
     }
 
     // Review of plan 9B's settle fix: Back from the clock's list shows the window that was in front before the tool, with
