@@ -48,8 +48,8 @@ import kotlin.math.max
 
 /**
  * `look_closer`'s three steps on the device with the scripted model (design D20 of sub-project 5): OCR reads
- * `:testapp`'s canvas, the screenshot goes to the model after the owner's yes, the owner picks a number from the
- * numbers on the screen, and a tap on an OCR line taps its centre. The model and the owner are the test fixtures of
+ * `:testapp`'s canvas, the screenshot goes to the model after the owner's yes, and once he refuses the next one, he
+ * picks a number from the numbers on the screen, and a tap on an OCR line taps its centre. The model and the owner are the test fixtures of
  * `:core:agent`; the eyes are Kestrel's own, with the OCR models that `scripts\push-models.ps1` copied.
  */
 @RunWith(AndroidJUnit4::class)
@@ -102,7 +102,8 @@ class LookCloserTest {
             ScriptedModel.INFO.copy(lightweight = ScriptedModel.INFO.lightweight.copy(takesImages = true)),
         )
         val owner = FakeOwner()
-        owner.answers += listOf(Answer.Text("yes"), Answer.Number(1))
+        // The third look asks for a fresh screenshot (plan 9B's fix round 1), which the owner refuses, so the numbers come.
+        owner.answers += listOf(Answer.Text("yes"), Answer.Text("no"), Answer.Number(1))
         var numbersShown = 0
         owner.onAsk = { question -> if (question == "Which number should I use?") numbersShown = session.numberBadges.size }
         val eyes = AppEyes({ session }, { VoiceTests.graph.models }, { emptySet() }) { _, _ -> }

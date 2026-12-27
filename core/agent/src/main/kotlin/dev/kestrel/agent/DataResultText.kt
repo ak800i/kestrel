@@ -13,7 +13,7 @@ import dev.kestrel.safety.Redactor
  * other values of its line as its neighbours (an SMS's sender and body, a notification's title and messages), and only
  * then quoted and escaped like screen text, so that a line break inside an SMS is still a line break when the redactor
  * reads it. With datamarking, [Quoting] removes the mark from each value and its neighbours before the redaction and
- * marks the value after it (design D13 of sub-project 6). The line's fixed part and the note are Kestrel's own words.
+ * marks the value after it (design D13 of sub-project 6). The line's fixed part, the footer and the note are Kestrel's own words.
  */
 object DataResultText {
     const val NO_ITEMS = "No items."
@@ -23,7 +23,7 @@ object DataResultText {
             val fields = values(line, redactor, quoting).mapIndexed { index, value -> "${line.fields[index].name}: ${quoting.quote(value, ScreenText.VALUE_LIMIT)}" }
             (listOf(line.fixed).filter { it.isNotBlank() } + fields).joinToString(" · ")
         }
-        val body = lines.ifEmpty { listOf(NO_ITEMS) } + listOfNotNull(result.note)
+        val body = lines.ifEmpty { listOf(NO_ITEMS) } + listOfNotNull(result.footer, result.note)
         return Redacted.kestrel(body.joinToString("\n"))
     }
 

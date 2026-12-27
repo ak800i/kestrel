@@ -230,12 +230,15 @@ class CustomizationsScreenTest {
     }
 
     // Plan 8D, the fix round after Task 9, D: with the font at twice its size and no folder chosen, the folder's one line
-    // leaves the room for the list, and the review's "Approve" is on the screen once the page scrolls to it.
+    // leaves the room for the list, and the review's "Approve" is on the screen once the page scrolls to it. The learned
+    // app routes and their switch (plan 9B, Task 13) come after the review list, so its first file is on the screen too.
     @Test
     fun withTheFontAtTwiceItsSizeTheListAndApproveAreReachable() {
         runBlocking { store.save(OwnEdit(null, TRAVEL, A, base = null)) }
         runBlocking { store.stage("b.zip", listOf(StagedFile(TRAVEL, B.encodeToByteArray()))) }
-        val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, LearningSwitch(settings), ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
+        val learning = LearningSwitch(settings)
+        runBlocking { learning.routes.learn("signer", listOf(RouteDraft("example.notes", "Notes", "tap \"Archive\"", "1", "en"))) }
+        val model = CustomizationsModel(store, SuggestionDesk(store), SkillDrafter { null }, learning, ShareCache(shareFolder, System::currentTimeMillis, scope), log, CustomizationsFolder.NONE, ComposerHandoff())
         runBlocking { model.refresh() }
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
@@ -248,10 +251,11 @@ class CustomizationsScreenTest {
 
         compose.onAllNodesWithText(TRAVEL).onFirst().assertIsDisplayed()
         compose.onNodeWithText(text(R.string.customizations_review, 1)).performClick()
-        compose.onNodeWithText(TRAVEL).performClick()
+        compose.onNodeWithText(TRAVEL).assertIsDisplayed().performClick()
         compose.waitUntil(5_000) { model.state.value.open is OpenPart.Candidate }
         compose.onNodeWithText(text(R.string.customizations_approve)).performScrollTo().assertIsDisplayed().performClick()
         compose.waitUntil(5_000) { model.state.value.open == null }
+        compose.onNodeWithText(text(R.string.customizations_route_forget)).performScrollTo().assertIsDisplayed()
 
         assertEquals(B, runBlocking { store.itemDetail(store.view().items.single().id) }?.text)
         assertEquals(emptyList<String>(), failures)

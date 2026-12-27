@@ -140,7 +140,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 is AlarmPlan.Passed -> Result.NotSet(Outcome.Failed(AlarmPlan.passed(call, plan, at.toLocalDate())))
                 is AlarmPlan.OnDate -> Result.NotSet(Outcome.Failed(notOnDate(ClockAlarm(asked.time, call.label, plan.date, plan.next, at.toLocalDate()))))
                 is AlarmPlan.Intent ->
-                    if (run.launches.open(launch).done) Result.Set(line(asked.line(plan, at)), front = null) else Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED))
+                    if (run.launches.open(launch).done) Result.Set(line(asked.line(plan, at), call.label), front = null) else Result.NotSet(Outcome.Failed(DataSteps.NOT_OPENED))
             }
         }
         if (!registered.canCheck) {
@@ -193,14 +193,14 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 if (added == null || !added.on || added.time != firing.time || added.label != firing.label ||
                     added.days != firing.days || added.rings != plan.rings
                 ) {
-                    "Kestrel could not verify the alarm after the intent. Check the clock's alarm list before trying again."
+                    line("Kestrel could not verify the alarm after the intent. Check the clock's alarm list before trying again.")
                 } else {
-                    asked.line(plan, at)
+                    line(asked.line(plan, at), firing.label)
                 }
             } else {
-                asked.line(plan, at)
+                line(asked.line(plan, at), firing.label)
             }
-            return finish(line(result), front, launch.target)
+            return finish(result, front, launch.target)
         }
         run.ports.screen.waitForOpened(launch.target, ScreenSteps.FRONT_WAIT_MILLIS, shown)
         // The clock's screen shows the alarm for its next time as the intent fired; the move takes it to its date.
@@ -212,7 +212,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
     }
 
     private suspend fun finish(result: DataResult.Ok, front: String?, clock: String?, stop: String? = null): Result.Set {
-        val shown = putBack(front, clock) ?: return Result.Set(result.copy(lines = result.lines + DataLine("While returning, $PAUSED.", emptyList())), null, stop)
+        val shown = putBack(front, clock) ?: return Result.Set(result.copy(footer = "While returning, $PAUSED."), null, stop)
         advance(OperationState.DONE)
         return Result.Set(result, shown.front, stop)
     }
@@ -425,8 +425,10 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
         return null
     }
 
-    private fun moved(alarm: ClockAlarm): DataResult.Ok =
-        line("Kestrel set an alarm for %s that rings once, %s; the clock's alarm list shows it there.".format(Locale.ROOT, hhmm(alarm.time), AlarmDay.words(alarm.date, alarm.today)))
+    private fun moved(alarm: ClockAlarm): DataResult.Ok = line(
+        "Kestrel set an alarm for %s that rings once, %s; the clock's alarm list shows it there.".format(Locale.ROOT, hhmm(alarm.time), AlarmDay.words(alarm.date, alarm.today)),
+        alarm.label,
+    )
 
     private fun stopped(alarm: ClockAlarm, why: String): DataResult.Ok = line(
         "Kestrel set an alarm for %s that rings once, %s, and could not move it to %s on the clock's screen: %s. Ask the owner whether to keep it.".format(
@@ -436,6 +438,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
             AlarmDay.words(alarm.date, alarm.today).removePrefix("on "),
             why,
         ),
+        alarm.label,
     )
 
     private fun reason(why: String) = if (why == PAUSED) why else "the list is incomplete: $why"
@@ -445,7 +448,10 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
 
     private fun notListed(why: String): String = "Kestrel could not read the clock's alarms: ${reason(why)}"
 
-    private fun line(text: String) = DataResult.Ok(listOf(DataLine(text, emptyList())))
+    // A set alarm's line names its label as a field (the screen's text, untrusted), so that the completion audit reads it (the
+    // live alarm-date runs of 26 and 27 December 2026: without it, the audit rejected every correct claim).
+    private fun line(text: String, label: String? = null) =
+        DataResult.Ok(listOf(DataLine(text, listOfNotNull(label?.takeIf { it.isNotEmpty() }?.let { DataField(LABEL_FIELD, it) }))))
 
     // The front window's elements as the move reads them, to tell whether a step changed the screen.
     private fun fingerprint(screen: ScreenSnapshot): List<String> {
@@ -503,7 +509,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
 
         /**
          * `list_alarms`' result: one line per alarm of [cards], by its time, with its state, when it rings from [today] and
-         * its label, which is the screen's text; then [SET_WITH_TOOL].
+         * its label, which is the screen's text; then the count and [SET_WITH_TOOL] as the footer, which counts no alarm.
          */
         fun listed(cards: List<ClockCard>, today: LocalDate): DataResult.Ok {
             val lines = cards.sortedWith(compareBy({ it.time }, { it.label.orEmpty() })).map { card ->
@@ -517,7 +523,7 @@ internal class AlarmSchedule(private val run: TaskRun, private val tool: String,
                 DataLine(fixed, listOfNotNull(card.label?.takeIf { it.isNotEmpty() }?.let { DataField(LABEL_FIELD, it) }))
             }
             val count = if (cards.isEmpty()) "The clock has no alarms." else "${cards.size} ${if (cards.size == 1) "alarm" else "alarms"}."
-            return DataResult.Ok(lines + DataLine("$count $SET_WITH_TOOL", emptyList()))
+            return DataResult.Ok(lines, footer = "$count $SET_WITH_TOOL")
         }
 
         private const val LABEL_FIELD = "label"

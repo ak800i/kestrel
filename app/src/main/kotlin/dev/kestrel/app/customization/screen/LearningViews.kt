@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
+import dev.kestrel.app.customization.LearnedRoute
 import dev.kestrel.customization.format.Layout
 import dev.kestrel.customization.learning.OutOfDate
 import dev.kestrel.customization.learning.StoppedRoutine
@@ -42,6 +43,17 @@ internal fun LearningSwitchRow(label: String, on: Boolean, onChange: (Boolean) -
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(on, onCheckedChange = null)
+    }
+}
+
+/** The app routes that Kestrel learns without asking (plan 9B, Task 13): the owner's switch and each learned route with "Forget route". */
+@Composable
+internal fun LearnedRoutesSection(auto: Boolean, routes: List<LearnedRoute>, actions: CustomizationsActions) {
+    Text(stringResource(R.string.customizations_routes_title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
+    LearningSwitchRow(stringResource(R.string.customizations_routes_auto), auto, actions.autoRoutes)
+    for (route in routes) {
+        Text(stringResource(R.string.customizations_route, route.app, route.path), style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = { actions.forgetRoute(route) }) { Text(stringResource(R.string.customizations_route_forget)) }
     }
 }
 

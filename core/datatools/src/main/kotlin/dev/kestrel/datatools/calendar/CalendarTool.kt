@@ -28,8 +28,8 @@ class CalendarTool(private val source: CalendarSource, private val granted: (Str
     /**
      * Page [page] (from 1) of the events that cover the days, from one read of the instances: the first line names every
      * calendar with events in those days, also when [calendars] narrows the events to the calendars that it picks from
-     * them; a filter that picks none fails with [CalendarFilter.failed], and a last line tells which page comes next while
-     * more follow. A page past the end fails with the count.
+     * them; a filter that picks none fails with [CalendarFilter.failed], and a footer, which counts no event, tells which
+     * page comes next while more follow. A page past the end fails with the count.
      */
     suspend fun list(from: LocalDate, to: LocalDate, zone: ZoneId, calendars: CalendarFilter?, page: Int): DataResult {
         if (!granted(Manifest.permission.READ_CALENDAR)) return NEEDS_READ
@@ -42,10 +42,8 @@ class CalendarTool(private val source: CalendarSource, private val granted: (Str
         val first = (page - 1) * PAGE
         val shown = events.subList(first, minOf(events.size, first + PAGE))
         val reminders = if (shown.isEmpty()) emptyMap() else withContext(Dispatchers.IO) { source.reminders(shown.map { it.eventId }.toSet()) }.groupBy { it.eventId }
-        val lines = listOfNotNull(CalendarInfo.line(found)) +
-            shown.map { DataLines.event(it, reminders[it.eventId].orEmpty(), zone) } +
-            listOfNotNull(next(first, shown.size, events.size, page, pages))
-        return DataResult.Ok(lines)
+        val lines = listOfNotNull(CalendarInfo.line(found)) + shown.map { DataLines.event(it, reminders[it.eventId].orEmpty(), zone) }
+        return DataResult.Ok(lines, footer = next(first, shown.size, events.size, page, pages))
     }
 
     /** The provider's instances that cover the days ([covers]), in time order. */
@@ -68,11 +66,14 @@ class CalendarTool(private val source: CalendarSource, private val granted: (Str
             events.groupBy { it.calendarId }.map { (id, rows) -> CalendarInfo(id, rows.first().calendar.orEmpty(), rows.first().account.orEmpty(), rows.size) }
                 .sortedWith(compareBy({ it.name }, { it.account }, { it.id }))
 
-        /** "Events 1–20 of 51; page 2 gives the next 20.", or "… gives the rest." before the last page; null on the last. */
-        private fun next(first: Int, shown: Int, total: Int, page: Int, pages: Int): DataLine? {
+        /**
+         * The page's footer, which counts no event: "Events 1–20 of 51; page 2 gives the next 20.", or "… gives the rest."
+         * before the last page; null on the last.
+         */
+        private fun next(first: Int, shown: Int, total: Int, page: Int, pages: Int): String? {
             if (page >= pages) return null
             val then = if (page + 1 == pages) "the rest" else "the next $PAGE"
-            return DataLine("Events ${first + 1}–${first + shown} of $total; page ${page + 1} gives $then.", emptyList())
+            return "Events ${first + 1}–${first + shown} of $total; page ${page + 1} gives $then."
         }
 
         private fun count(n: Int, word: String = "event"): String = if (n == 1) "1 $word" else "$n ${word}s"
