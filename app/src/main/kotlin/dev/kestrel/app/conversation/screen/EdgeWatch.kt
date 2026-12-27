@@ -12,8 +12,10 @@ internal data class ListView(val first: Int, val last: Int, val count: Int)
  * does when the item that the owner was reading stays in sight. So reaching the top loads one page, never every page
  * before it in a cascade. The edge before is armed only once the list has been away from it, because a list opens at its
  * top before it follows its newest item; a list that shows all its items at once asks at once. A page that came and gave
- * the list no new item, because all its steps stand in an ended command's one row, asks for the next one. Not
- * thread-safe: the list's one coroutine calls [seen].
+ * the list no new item, because all its steps stand in an ended command's one row, asks for the next one. The edge before
+ * never asks while the list shows its last item and the next page would let the newest events go, so that the answer on the
+ * screen stays; it asks once the owner has scrolled away from that item. Not thread-safe: the list's one coroutine calls
+ * [seen].
  */
 internal class EdgeWatch {
     private var startArmed = false
@@ -28,9 +30,9 @@ internal class EdgeWatch {
 
     /**
      * The edge whose page to load for [view], or null; [before] and [after] are the window's first and last event's seqs
-     * where the window has an edge there.
+     * where the window has an edge there. [full]: the window holds the newest events and has no room for another page.
      */
-    fun seen(view: ListView, before: Long?, after: Long?): WindowEdge? {
+    fun seen(view: ListView, before: Long?, after: Long?, full: Boolean = false): WindowEdge? {
         val nearStart = view.first <= NEAR
         val nearEnd = view.last >= view.count - 1 - NEAR
         val whole = view.count > 0 && view.first == 0 && view.last == view.count - 1
@@ -39,7 +41,7 @@ internal class EdgeWatch {
         if (before != null && startAsked?.gaveNothing(before, view.count) == true) startArmed = true
         if (after != null && endAsked?.gaveNothing(after, view.count) == true) endArmed = true
         return when {
-            before != null && nearStart && startArmed -> {
+            before != null && nearStart && startArmed && !(full && view.last == view.count - 1) -> {
                 startArmed = false
                 startAsked = Asked(before, view.count)
                 WindowEdge.START

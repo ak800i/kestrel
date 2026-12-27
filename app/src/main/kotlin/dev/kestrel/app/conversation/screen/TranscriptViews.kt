@@ -199,7 +199,7 @@ private fun OpenTranscriptList(
         Box(modifier, contentAlignment = Alignment.Center) { Text(words, style = MaterialTheme.typography.bodyMedium) }
         return false
     }
-    return TranscriptList(page.items, window.atEnd, zone, actions, cardRow, modifier)
+    return TranscriptList(page.items, window.atEnd, zone, actions, cardRow, modifier, full = window.full)
 }
 
 /**
@@ -207,7 +207,7 @@ private fun OpenTranscriptList(
  * and its state while new items arrive and pages come and go. The list follows the newest item while the owner is at the
  * conversation's end ([atConversationEnd] for the items before these), never when a page after the window arrives: the
  * item that he was reading stays where it is. The owner's scroll near an edge of the window asks for one page there
- * ([EdgeWatch]), and a page that comes before the window keeps the item that he was reading in sight. The open card's
+ * ([EdgeWatch]; [full] when the window has no room for it beside the newest events), and a page that comes before the window keeps the item that he was reading in sight. The open card's
  * item draws the card only while it is wholly on the screen, and otherwise keeps its place empty, so that the list never
  * shows a cut card or two cards; the list returns whether it draws the card, and the pane puts the card below the list
  * when it does not. A link asks "Open <address> in your browser?" first, and only the owner's "Open" opens it (spec
@@ -222,11 +222,13 @@ internal fun TranscriptList(
     actions: TranscriptActions,
     cardRow: @Composable (OwnerCard) -> Unit,
     modifier: Modifier = Modifier,
+    full: Boolean = false,
 ): Boolean {
     val list = rememberLazyListState()
     var asking by remember { mutableStateOf<String?>(null) }
     val current by rememberUpdatedState(items)
     val acts by rememberUpdatedState(actions)
+    val fullNow by rememberUpdatedState(full)
     // Whether the open card's item is wholly between the list's edges.
     val cardInView by remember {
         derivedStateOf {
@@ -254,7 +256,7 @@ internal fun TranscriptList(
             .collect { (view, shown) ->
                 // New items that the list has not laid out yet: their layout comes next.
                 if (view.count != shown.size) return@collect
-                when (edges.seen(view, edge(shown.firstOrNull(), TranscriptItems.EDGE_BEFORE), edge(shown.lastOrNull(), TranscriptItems.EDGE_AFTER))) {
+                when (edges.seen(view, edge(shown.firstOrNull(), TranscriptItems.EDGE_BEFORE), edge(shown.lastOrNull(), TranscriptItems.EDGE_AFTER), fullNow)) {
                     WindowEdge.START -> {
                         anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key != TranscriptItems.EDGE_BEFORE }
                             ?.let { ListAnchor(it.key as String, it.index, maxOf(0, -it.offset)) }

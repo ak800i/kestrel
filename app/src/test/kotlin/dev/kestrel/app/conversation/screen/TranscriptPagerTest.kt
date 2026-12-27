@@ -160,6 +160,28 @@ class TranscriptPagerTest {
         assertEquals(listOf("Reading a transcript", "Reading a transcript"), failures)
     }
 
+    // An ended command of more steps than the window holds stands in one row, so the list shows all its items at once and each
+    // page gives it no new one: loading on by itself must stop before the window would let the newest answer go.
+    @Test
+    fun aListThatShowsTheNewestAnswerNeverLoadsItOutOfTheWindow() = runTest {
+        val reads = Reads(TranscriptPager.MAX_EVENTS + TranscriptPager.PAGE)
+        val pager = pager(reads)
+        val watch = EdgeWatch()
+
+        repeat(20) {
+            val window = pager.window.value
+            val whole = ListView(first = 0, last = 3, count = 4)
+            if (watch.seen(whole, window.events.first().seq.takeUnless { window.atStart }, after = null, window.full) == WindowEdge.START) pager.nearStart()
+            testScheduler.runCurrent()
+        }
+
+        val window = pager.window.value
+        assertTrue(window.atEnd)
+        assertEquals(reads.events.last().seq, window.events.last().seq)
+        // Once he opens the command's row and scrolls up in it, the newest answer is out of sight, and the older page comes.
+        assertEquals(WindowEdge.START, watch.seen(ListView(first = 0, last = 9, count = 500), window.events.first().seq, after = null, window.full))
+    }
+
     // While the owner reads older pages, the newest events wait in the store; the runs' ends, which the footers and the
     // total read, still follow.
     @Test
