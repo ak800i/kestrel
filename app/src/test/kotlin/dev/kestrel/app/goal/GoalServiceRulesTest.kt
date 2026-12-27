@@ -9,7 +9,7 @@ import org.junit.Test
 /** When the goal service runs, what it shows and with which types (design 10.6 and D19 of sub-project 7; plan 7E). */
 class GoalServiceRulesTest {
     private val working = GoalNotice(NoticeKind.WORKING, GoalTexts.WORKING, null, null, listOf(GoalAction.STOP, GoalAction.OPEN))
-    private val held = GoalNotice(NoticeKind.HELD, "Continue the goal?", null, null, listOf(GoalAction.CANCEL, GoalAction.CONTINUE))
+    private val held = GoalNotice(NoticeKind.HELD, "Continue the task?", null, null, listOf(GoalAction.CANCEL, GoalAction.CONTINUE))
 
     private fun viewed(state: GoalServiceState, goal: GoalPhase?, command: Int = 1, replying: Boolean = false, stopping: Boolean = false): GoalServiceStep {
         val notice = when (goal) {
@@ -41,7 +41,7 @@ class GoalServiceRulesTest {
         assertEquals(ServiceState.RUNNING, resumed.state.service)
         assertEquals(2, resumed.state.starts)
 
-        // Design 6.7: a goal that a restart restored is held, and its notification asks "Continue the goal?"; a goal that
+        // Design 6.7: a goal that a restart restored is held, and its notification asks "Continue the task?"; a goal that
         // the restore ends after the owner's stop in "Active apps" starts nothing (plan 7B).
         assertEquals(listOf(GoalServiceCommand.Start), viewed(GoalServiceState(), GoalPhase.INTERRUPTED, command = 0).commands)
         assertTrue(viewed(GoalServiceState(), GoalPhase.INTERRUPTED, command = 0, stopping = true).commands.isEmpty())

@@ -4,6 +4,7 @@ import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.app.listen.SessionPhase
 import dev.kestrel.app.listen.VoicePath
+import dev.kestrel.conversation.channel.AnswerWay
 import dev.kestrel.conversation.channel.CardAnswer
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.ChannelQuestion
@@ -74,14 +75,13 @@ internal class VoiceChannel(
         return OutputSlot { output -> shown(output, marks) }
     }
 
-    // Speech and the bar read the output's words, the Markdown without its marks (spec 22.2.5).
+    // Speech reads the output in its form for the ear (spec 8.4), and a text that is only shown as its words (spec 22.2.5).
     private suspend fun shown(output: ChannelOutput, marks: Marks) {
-        val words = output.words
         when (output) {
-            is ChannelOutput.Said -> said(output, words, marks)
+            is ChannelOutput.Said -> said(output, marks)
             // A spoken final reply's end opens the follow-up window (design 6.6 of sub-project 7).
-            is ChannelOutput.Report -> inTurn { voice.say(words, marks.arrival, final = true) }
-            is ChannelOutput.Shown -> voice.show(words)
+            is ChannelOutput.Report -> inTurn { voice.say(output.aloud(AnswerWay.VOICE), marks.arrival, final = true) }
+            is ChannelOutput.Shown -> voice.show(output.words)
         }
     }
 
@@ -90,18 +90,34 @@ internal class VoiceChannel(
     // question's spoken copy ends with the question (plan 7F): the conversation cancels it once the owner answered on
     // another channel, and the question's withdrawal stops Kestrel's speech of it, while the other words go on. Kestrel's
     // own voice stops a cancelled reply itself.
-    private suspend fun said(output: ChannelOutput.Said, words: String, marks: Marks) {
+    private suspend fun said(output: ChannelOutput.Said, marks: Marks) {
         try {
             inTurn {
                 // The own voice's mark before the mode: a switch of voice between the two keeps the words from the own voice,
                 // which then gives them back for the voice session.
                 val own = offVoice.mark(marks.ownStops)
-                val ownVoiceTook = output.typedCopy && !voice.kestrelOn && offVoice.speak(words, own)
-                if (!ownVoiceTook) voice.say(words, marks.arrival, question = output.question)
+                // A question's copy names the ways of answering that work with the voice that speaks it (spec 12.4).
+                val ownVoiceTook = output.typedCopy && !voice.kestrelOn && offVoice.speak(output.aloud(AnswerWay.CARD_OR_SPEAK), own)
+                if (!ownVoiceTook) voice.say(output.aloud(AnswerWay.VOICE), marks.arrival, question = output.question)
             }
         } catch (e: CancellationException) {
             output.question?.let(voice::withdraw)
             throw e
+        }
+    }
+
+    // Spec 8.9: progress is old by the time that another sentence has ended, so it takes the voice only when it is free. In a
+    // spoken conversation it needs a voice session, because words that Kestrel can't speak would only cover the bar's line.
+    override suspend fun narrate(text: String, typed: Boolean) {
+        val marks = Marks(voice.came(), offVoice.stops)
+        if (!speaking.tryLock()) return
+        try {
+            when {
+                voice.kestrelOn -> if (voice.phase.value == SessionPhase.READY) voice.say(text, marks.arrival)
+                typed -> offVoice.speak(text, offVoice.mark(marks.ownStops))
+            }
+        } finally {
+            speaking.unlock()
         }
     }
 
@@ -124,7 +140,7 @@ internal class VoiceChannel(
         when (asked.kind) {
             QuestionKind.CONFIRM -> confirm(asked)
             QuestionKind.SCREENSHOT -> screenshot(asked)
-            else -> spoken(asked, asked.spoken, voiceAnswers = true)
+            else -> spoken(asked, voiceAnswers = true)
         }
     } finally {
         // The voice's answer wait ends, and a withdrawn question still lets the bar go (D32 item 1 of sub-project 5).
@@ -160,29 +176,31 @@ internal class VoiceChannel(
         val guarded = question.confirmation?.category.let { it == Category.SENDING || it == Category.DELETING }
         val playing = guarded && audio.playing()
         val voiced = !guarded || voiceAllowed()
-        val spoken = if (playing && voiced) "$AUDIO_PAUSED ${question.spoken}" else question.spoken
-        return withCard(question, spoken, voiced)
+        return withCard(question, voiced, paused = playing && voiced)
     }
 
     private suspend fun screenshot(question: ChannelQuestion): CardAnswer {
-        if (!audio.playing()) return spoken(question, question.spoken, voiceAnswers = true)
-        if (voiceAllowed()) return spoken(question, "$AUDIO_PAUSED ${question.spoken}", voiceAnswers = true)
-        return withCard(question, question.spoken, voiceAnswers = false)
+        if (!audio.playing()) return spoken(question, voiceAnswers = true)
+        if (voiceAllowed()) return spoken(question, voiceAnswers = true, paused = true)
+        return withCard(question, voiceAnswers = false)
     }
 
     // The card through the desk, which shares it with the text channel's copy of the question (design 10.3 of sub-project
     // 7); without a screen session there is no card, and only the voice answers. The voice's card has no Reply…, so the
     // desk gives it only answers.
-    private suspend fun withCard(question: ChannelQuestion, spoken: String, voiceAnswers: Boolean): CardAnswer = coroutineScope {
-        val asking = launch { spoken(question, spoken, voiceAnswers) }
+    private suspend fun withCard(question: ChannelQuestion, voiceAnswers: Boolean, paused: Boolean = false): CardAnswer = coroutineScope {
+        val asking = launch { spoken(question, voiceAnswers, paused) }
         val tapped = cards.ask(OwnerCard.of(question, reply = false))
         asking.cancel()
         CardAnswer(checkNotNull(tapped.choice.answer) { "The voice's card has no Reply…" }, tapped.act)
     }
 
     // Asks the question each time a voice session's engines have all loaded, from now on, until the conversation
-    // withdraws it.
-    private suspend fun spoken(question: ChannelQuestion, text: String, voiceAnswers: Boolean): Nothing {
+    // withdraws it, with the ending for the ways of answering that count (spec 12.4), and after [AUDIO_PAUSED] when Kestrel
+    // [paused] the other app's audio for it.
+    private suspend fun spoken(question: ChannelQuestion, voiceAnswers: Boolean, paused: Boolean = false): Nothing {
+        val words = question.kind.aloud(question.spoken, if (voiceAnswers) AnswerWay.VOICE else AnswerWay.CARD)
+        val text = if (paused) "$AUDIO_PAUSED $words" else words
         var asked = false
         voice.phase.collect { phase ->
             val ready = phase == SessionPhase.READY

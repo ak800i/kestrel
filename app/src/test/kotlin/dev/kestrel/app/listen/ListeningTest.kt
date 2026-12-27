@@ -299,15 +299,15 @@ class ListeningTest {
     }
 
     @Test
-    fun aSampleUsesTheSessionsVoiceOnlyWhenItSpeaksWithTheChosenOptions() = runTest {
+    fun aSampleUsesTheSessionsVoiceOnlyWhenItIsTheChosenVoice() = runTest {
         val listening = listeningWithSession()
         val session = sessions.opened.single()
         val kokoro = VoiceOptions(speed = 1.2f, voice = VoiceChoice.KOKORO)
         session.voice = kokoro
 
-        // Another speed or voice needs a voice of its own.
-        assertNull(listening.speakWithSessionVoice(kokoro.copy(speed = 1f), "A sample."))
-        val spoken = async { listening.speakWithSessionVoice(kokoro, "A sample.") }
+        // Another voice needs a load of its own; another speed counts at the next reply of the voice that speaks.
+        assertNull(listening.speakWithSessionVoice(VoiceOptions(speed = 1.2f), "A sample."))
+        val spoken = async { listening.speakWithSessionVoice(kokoro.copy(speed = 1f), "A sample.") }
         runCurrent()
         assertEquals(listOf("A sample."), session.said)
         session.replies.single().complete(Spoke.FINISHED)

@@ -29,4 +29,7 @@ data class VoiceOptions(val speed: Float = 1f, val variation: Float = 1f, val vo
         // With a speed of 0 or less, sherpa-onnx returns no samples and says why only in its log.
         require(speed > 0f) { "The speed must be above 0" }
     }
+
+    /** Whether [other] needs the same loaded voice: the speed counts at each reply, so it needs no other load. */
+    fun sameVoice(other: VoiceOptions): Boolean = copy(speed = other.speed) == other
 }

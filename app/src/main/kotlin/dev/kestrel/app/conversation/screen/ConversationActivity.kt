@@ -1,5 +1,6 @@
 package dev.kestrel.app.conversation.screen
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -48,7 +49,7 @@ class ConversationActivity : ComponentActivity() {
         ScreenGuard.guard(window.decorView)
         // After a rotation the view model keeps a "Reply…" that the screen has not acted on yet. Reopened from the recent
         // apps, Android gives the screen the task's first intent again, which may be an old "Reply…".
-        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) question(intent)?.let(screen::reply)
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) opened(intent)
         // A leave that the model asked for while no activity was there, as during a rotation, waits for this one.
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { screen.leaves.collect { moveTaskToBack(true) } } }
         setKestrelContent {
@@ -62,7 +63,12 @@ class ConversationActivity : ComponentActivity() {
     // singleTask: the launcher, the notifications and "Reply…" bring this screen back with their intent.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        opened(intent)
+    }
+
+    private fun opened(intent: Intent) {
         question(intent)?.let(screen::reply)
+        if (intent.action == ACTION_OUTCOME) screen.openOutcome()
     }
 
     // Spec 22.4.3: "N changes to review" counts the candidates that wait now, also after a scan while the screen was away.
@@ -124,6 +130,15 @@ class ConversationActivity : ComponentActivity() {
     companion object {
         /** The number of the question that "Reply…" opened the screen for (design 10.3); the only extra that the screen reads. */
         const val EXTRA_QUESTION = "dev.kestrel.app.extra.QUESTION"
+
+        private const val ACTION_OUTCOME = "dev.kestrel.app.action.OUTCOME"
+
+        /**
+         * The tap on an outcome's notification (spec 14.6): the screen in front, at the conversation that the notification
+         * was about, which Kestrel's process keeps; the intent names no conversation.
+         */
+        internal fun outcome(context: Context): PendingIntent =
+            PendingIntent.getActivity(context, 0, Intent(context, ConversationActivity::class.java).setAction(ACTION_OUTCOME), PendingIntent.FLAG_IMMUTABLE)
 
         /** "Reply…" on the overlay's card: the screen in front, with question [question] in focus and the keyboard up. */
         internal fun reply(context: Context, question: Int) {

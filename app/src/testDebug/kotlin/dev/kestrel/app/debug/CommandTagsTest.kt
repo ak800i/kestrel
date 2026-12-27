@@ -186,7 +186,7 @@ class CommandTagsTest {
         assertEquals(CommandTags.Role.NONE, tags.tagged("go-on")?.role)
     }
 
-    // Plan 7G's resume-after-death task: after a restart, "Kestrel, continue" answers the open "Continue the goal?" with
+    // Plan 7G's resume-after-death task: after a restart, "Kestrel, continue" answers the open "Continue the task?" with
     // yes. The machine holds that answer (continueAnswer) and resumes the goal's round for it in the step of the question's
     // own answer, one step later, so its tag waits for the round's command.
     private fun continueAnswered(tag: String): Pair<OwnerInput, ConversationState> {
@@ -449,7 +449,7 @@ class CommandTagsTest {
         assertEquals(emptyList<ConversationId>(), gone)
     }
 
-    // Plan 7G's re-check of round 9 (Important 1): the owner's tap on the card of "Continue the goal?" in a marked
+    // Plan 7G's re-check of round 9 (Important 1): the owner's tap on the card of "Continue the task?" in a marked
     // conversation takes its mark, as his spoken "yes" does. The tap reaches the conversation in one step, the dialogue's
     // answer, which resumes the goal (the second re-check's F1).
     @Test
@@ -463,7 +463,7 @@ class CommandTagsTest {
         assertEquals(listOf(continueAsked.id), gone)
     }
 
-    // Plan 7G's whole-plan review, re-checks R1 and F1: the hooks' tap on "Continue the goal?"'s card is theirs in the one
+    // Plan 7G's whole-plan review, re-checks R1 and F1: the hooks' tap on "Continue the task?"'s card is theirs in the one
     // step that it reaches the conversation, also when a lock comes right after it, where the engine once posted a second
     // event with the same number, or right before it, when the lock withdrew the question and the late answer changes
     // nothing. Neither order takes the mark, and a yes without a tap takes nothing either.
@@ -492,7 +492,7 @@ class CommandTagsTest {
         assertEquals(emptyList<ConversationId>(), gone)
     }
 
-    // A marked conversation whose goal the lock paused, and which now asks "Continue the goal?" as question 1.
+    // A marked conversation whose goal the lock paused, and which now asks "Continue the task?" as question 1.
     private val continueAsked = ConversationState(
         id = ConversationId("0123456789abcdef0123456789abcdef"),
         command = 5,
@@ -625,7 +625,7 @@ class CommandTagsTest {
         tags.ownerConversation = { gone += it }
         val marked = ConversationState(id = ConversationId("0123456789abcdef0123456789abcdef"))
         val goal = NoticeGoal(checkNotNull(marked.id), 1)
-        val held = GoalNotice(NoticeKind.HELD, "Continue the goal?", null, null, listOf(GoalAction.CANCEL, GoalAction.CONTINUE), goal)
+        val held = GoalNotice(NoticeKind.HELD, "Continue the task?", null, null, listOf(GoalAction.CANCEL, GoalAction.CONTINUE), goal)
         val buttons = ButtonClaims(folder.root.resolve(ButtonClaims.FILE), tags::claim, clock = { 0L }, boot = 1)
         val number = buttons.take(GoalAction.CONTINUE, goal)
         val notification = checkNotNull(GoalButtons.input(GoalAction.CONTINUE.broadcast, goal, held, InputChannel.VOICE, number, 0))
@@ -644,7 +644,7 @@ class CommandTagsTest {
 
     // Plan 7G: an act is the owner's unless the hooks claimed its number before the act, on every channel and whatever it
     // means: a command, an answer, a stop, a continue or a new conversation, spoken or typed, a tap that answered a question
-    // or "Continue the goal?", and a tap that ended a hand-over. The end of a wait, a withdrawn question and a hand-over that
+    // or "Continue the task?", and a tap that ended a hand-over. The end of a wait, a withdrawn question and a hand-over that
     // ended by itself are no acts.
     @Test
     fun anActIsTheOwnersUnlessTheHooksClaimedItsNumberWhateverItsChannelAndMeaning() {

@@ -214,6 +214,7 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
         front = inFront
         feed.inFront(inFront)
         graph.cardDesk.screenInFront(inFront)
+        graph.outcomes.screenInFront(inFront)
         graph.textChannel.composing(words && front)
     }
 
@@ -227,6 +228,12 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
 
     fun openPast() {
         pages.value = PastPagesState()
+    }
+
+    /** The tap on an outcome's notification (spec 14.6): its conversation's page, unless the screen shows that conversation. */
+    fun openOutcome() {
+        val id = graph.outcomes.take() ?: return
+        pages.value = if (id == view.value.id) null else PastPagesRules.opened(PastPagesState(), id)
     }
 
     fun closePast() {

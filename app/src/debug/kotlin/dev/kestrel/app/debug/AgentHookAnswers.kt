@@ -268,7 +268,7 @@ internal object AgentHookAnswers {
      * agent-state's `asking=`: the open question's kind in sub-project 5's words, which :tools:eval reads (design 14.4 of
      * sub-project 7): `yes-no` (also a memory question in every round, a limit's "Continue?", the switch to a past conversation and "Delete the history?"),
      * `confirm`, `free` (also
-     * look_closer's screenshot question), `pick-number` and `continue` ("Continue the goal?").
+     * look_closer's screenshot question), `pick-number` and `continue` ("Continue the task?").
      */
     fun asking(kind: QuestionKind): String = when (kind) {
         QuestionKind.YES_NO, QuestionKind.MEMORY, QuestionKind.MEMORY_FINAL, QuestionKind.LIMIT, QuestionKind.SWITCH, QuestionKind.DELETE_HISTORY -> "yes-no"

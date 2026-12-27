@@ -17,7 +17,7 @@ class OwnerCardTest {
     // Plan 8E: a memory question has Yes and No, and on the text channel "Edit…", which opens the field as "Reply…" does.
     @Test
     fun aMemoryQuestionHasYesNoAndEdit() {
-        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Edit), card(QuestionKind.MEMORY).choices)
+        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Edit, CardChoice.Speak), card(QuestionKind.MEMORY).choices)
         assertTrue(CardChoice.Edit.opensField && CardChoice.Reply.opensField && !CardChoice.Yes.opensField)
         assertNull(CardChoice.Edit.answer)
     }
@@ -25,21 +25,21 @@ class OwnerCardTest {
     // Plan 8E: the last round of a memory question, after the owner's last edit, has Yes and No only.
     @Test
     fun aMemoryQuestionsLastRoundHasNoEdit() {
-        assertEquals(listOf(CardChoice.Yes, CardChoice.No), card(QuestionKind.MEMORY_FINAL).choices)
+        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Speak), card(QuestionKind.MEMORY_FINAL).choices)
     }
 
     @Test
     fun eachKindHasItsButtonsAndOnlyTheKindsThatTakeWordsHaveReply() {
-        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply), card(QuestionKind.YES_NO).choices)
-        assertEquals(listOf(CardChoice.Confirm, CardChoice.Cancel), card(QuestionKind.CONFIRM).choices)
-        assertEquals(listOf(CardChoice.Reply, CardChoice.Cancel), card(QuestionKind.FREE).choices)
-        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply), card(QuestionKind.SCREENSHOT).choices)
+        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply, CardChoice.Speak), card(QuestionKind.YES_NO).choices)
+        assertEquals(listOf(CardChoice.Confirm, CardChoice.Cancel, CardChoice.Speak), card(QuestionKind.CONFIRM).choices)
+        assertEquals(listOf(CardChoice.Reply, CardChoice.Speak, CardChoice.Cancel), card(QuestionKind.FREE).choices)
+        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply, CardChoice.Speak), card(QuestionKind.SCREENSHOT).choices)
         // A resuming button comes last, as on the goal notification (plan 7E).
-        assertEquals(listOf(CardChoice.Stop, CardChoice.Continue), card(QuestionKind.CONTINUE_GOAL).choices)
-        assertEquals(listOf(CardChoice.Stop, CardChoice.Continue), card(QuestionKind.LIMIT).choices)
-        assertEquals(listOf(CardChoice.Yes, CardChoice.No), card(QuestionKind.SWITCH).choices)
-        assertEquals(listOf(CardChoice.Yes, CardChoice.No), card(QuestionKind.DELETE_HISTORY).choices)
-        // The voice's cards have no Reply…: a confirmation's and the screenshot question's.
+        assertEquals(listOf(CardChoice.Speak, CardChoice.Stop, CardChoice.Continue), card(QuestionKind.CONTINUE_GOAL).choices)
+        assertEquals(listOf(CardChoice.Speak, CardChoice.Stop, CardChoice.Continue), card(QuestionKind.LIMIT).choices)
+        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Speak), card(QuestionKind.SWITCH).choices)
+        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Speak), card(QuestionKind.DELETE_HISTORY).choices)
+        // The voice's cards have no Reply… and no Speak, because the voice asks already: a confirmation's and the screenshot question's.
         assertEquals(listOf(CardChoice.Yes, CardChoice.No), card(QuestionKind.SCREENSHOT, reply = false).choices)
         // Only the overlay answers a confirmation and a pick, over the app and its numbers (design 12.2 and 10.3).
         assertFalse(card(QuestionKind.CONFIRM).answersOnScreen)
@@ -52,13 +52,13 @@ class OwnerCardTest {
         val choices = OwnerCard.of(ChannelQuestion(3, "Which number should I use?", QuestionKind.PICK, choices = listOf("1", "2", "3", "4", "5")), reply = true)
 
         assertEquals(listOf("1", "2", "3", "4"), choices.picks)
-        assertEquals(listOf(CardChoice.Pick(1), CardChoice.Pick(2), CardChoice.Pick(3), CardChoice.Pick(4), CardChoice.Cancel), choices.choices)
+        assertEquals(listOf(CardChoice.Pick(1), CardChoice.Pick(2), CardChoice.Pick(3), CardChoice.Pick(4), CardChoice.Speak, CardChoice.Cancel), choices.choices)
         assertFalse(choices.numberPad)
         assertEquals(3, choices.key)
         assertEquals(3, choices.question)
 
         val numbers = OwnerCard.of(ChannelQuestion(8, "Which number should I use?", QuestionKind.PICK, highest = 20), reply = true)
-        assertEquals(listOf(CardChoice.Cancel), numbers.choices)
+        assertEquals(listOf(CardChoice.Speak, CardChoice.Cancel), numbers.choices)
         assertTrue(numbers.numberPad)
         assertEquals(20, numbers.highest)
 

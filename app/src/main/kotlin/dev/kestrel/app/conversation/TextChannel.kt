@@ -33,6 +33,9 @@ internal interface TypedConversation {
     /** The owner tapped "Reply…" on question [question]'s card (design 10.3). */
     fun replyOpened(question: Int)
 
+    /** The owner tapped "Speak" on question [question]'s card: Kestrel listens for his answer (spec 12.4). */
+    fun answerAloud(question: Int)
+
     /** The screen's field holds words while the screen is in front (design 6.2). */
     fun composing(active: Boolean)
 }
@@ -87,18 +90,24 @@ internal class TextChannel(
 
     /**
      * The owner tapped [choice] on the screen's copy of the open card [key] (design 10.3): its answer reaches the
-     * conversation as his input, so that the goal looks afresh; "Reply…" holds the question while he types. A card that
+     * conversation as his input, so that the goal looks afresh; "Reply…" holds the question while he types, and "Speak" makes
+     * Kestrel ask it aloud. A card that
      * only the overlay answers (a confirmation, a hand-over or a pick), a card that is no longer open, and a choice that the
      * card does not have take nothing, and no tap is kept for a later card (design 12.2).
      */
     fun choose(key: Int, choice: CardChoice) {
         val card = taking(key, choice) ?: return
-        if (choice.answer == null) conversation.replyOpened(checkNotNull(card.question)) else submit(answerOf(card, choice))
+        val question = checkNotNull(card.question)
+        when {
+            choice.opensField -> conversation.replyOpened(question)
+            choice == CardChoice.Speak -> conversation.answerAloud(question)
+            else -> submit(answerOf(card, choice))
+        }
     }
 
     /**
      * The input that the owner's tap on [choice] of the screen's copy of the open card [key] gives, as [choose] submits it;
-     * null when the card does not take it, or for "Reply…", which gives none. The debug hook agent-answer notes it as the
+     * null when the card does not take it, or for "Reply…" and "Speak", which give none. The debug hook agent-answer notes it as the
      * hooks' before it submits it.
      */
     fun answer(key: Int, choice: CardChoice): OwnerInput? =
@@ -138,11 +147,11 @@ internal class TextChannel(
     // for the owner's words, which come as an input. The card shows the question's words, without the model's Markdown
     // marks (spec 22.2.5), and a memory question's literally (plan 8E).
     override suspend fun ask(question: ChannelQuestion): CardAnswer {
-        val tapped = cards.ask(OwnerCard.of(question.words, reply = true)) {
+        val tapped = cards.ask(OwnerCard.of(question.words, reply = true), onSpeak = { conversation.answerAloud(question.number) }) {
             conversation.replyOpened(question.number)
             replies.open(question.number)
         }
-        return CardAnswer(checkNotNull(tapped.choice.answer) { "Reply… is no answer" }, tapped.act)
+        return CardAnswer(checkNotNull(tapped.choice.answer) { "Reply… and Speak are no answers" }, tapped.act)
     }
 
     // A tap on the card's Continue or Cancel carries the number that the desk took at the tap, so that the round that goes on

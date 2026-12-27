@@ -1532,22 +1532,22 @@ class RulesTest {
         assertEquals(Work.IDLE, continued.state.work)
     }
 
-    // Design 6.5 of sub-project 7: a goal that the lock paused, and "Continue the goal?" after the unlock, spoken.
+    // Design 6.5 of sub-project 7: a goal that the lock paused, and "Continue the task?" after the unlock, spoken.
     private val pausedGoal = goal(GoalPhase.PAUSED).copy(screenOn = false)
 
     private fun continueAsked(): State = asked(QuestionKind.CONTINUE_GOAL, goal(GoalPhase.PAUSED))
 
     @Test
     fun kestrelOverContinueTheGoalLeavesTheQuestionOpen() {
-        // The spotter hears "Kestrel" while Kestrel still speaks "Continue the goal?".
+        // The spotter hears "Kestrel" while Kestrel still speaks "Continue the task?".
         val paused = goal(GoalPhase.PAUSED)
         val view = paused.conversation.copy(asking = QuestionKind.CONTINUE_GOAL, question = 4)
-        val speaking = Rules.next(paused.copy(conversation = view), Event.ChannelAsks(4, "Continue the goal?", QuestionKind.CONTINUE_GOAL)).state
+        val speaking = Rules.next(paused.copy(conversation = view), Event.ChannelAsks(4, "Continue the task?", QuestionKind.CONTINUE_GOAL)).state
 
         val spotted = Rules.next(speaking, Event.Spotted(Keyword.KESTREL)).state
         assertEquals(VoiceQuestion(4, QuestionKind.CONTINUE_GOAL), spotted.openQuestion)
         assertEquals(Work.IDLE, spotted.work)
-        val yes = heard(Rules.next(spotted, Event.SpeechEnded(Reply.Question(4, "Continue the goal?"), spoken = true)).state, "Kestrel, continue.", named = true)
+        val yes = heard(Rules.next(spotted, Event.SpeechEnded(Reply.Question(4, "Continue the task?"), spoken = true)).state, "Kestrel, continue.", named = true)
         assertEquals(InputIntent.Answer(ChannelAnswer.Yes, question = 4), (yes.effects.last() as Effect.Converse).intent)
     }
 
@@ -1563,7 +1563,7 @@ class RulesTest {
             ),
             Rules.next(asked, replacing).effects,
         )
-        // A command after the name answers "Continue the goal?" as steering (design 6.5 of sub-project 7).
+        // A command after the name answers "Continue the task?" as steering (design 6.5 of sub-project 7).
         val steering = Event.Heard("Kestrel, open Viber.", named = true)
         assertEquals(Effect.Converse(InputIntent.Command("open Viber."), steering), Rules.next(asked, steering).effects.last())
         // Without the question, as during a call with the phone unlocked, an instant command runs.
@@ -1685,7 +1685,7 @@ class RulesTest {
 
     // The controller's decision of 2026-11-25: an answer needs no screen, so while an instant command runs without a
     // question of its own, the owner's answer to the conversation's open question reaches it with its number, and the
-    // command goes on, also for "Continue the goal?". While the command asks, its own question takes the words.
+    // command goes on, also for "Continue the task?". While the command asks, its own question takes the words.
     @Test
     fun anAnswerToTheConversationsQuestionWhileAnInstantCommandRunsLeavesTheCommandRunning() {
         fun asking(kind: QuestionKind, from: State = runningCommand, voice: Boolean = true): State {
@@ -1712,7 +1712,7 @@ class RulesTest {
         val both = Rules.next(question, Event.CommandAsks(1, "Which one?")).state.copy(speeches = 0)
         assertTrue(heard(both, "Yes.").effects.last() is Effect.AnswerCommand)
 
-        // A paused goal's "Continue the goal?" is answered as any question, and the command goes on: the resumed round
+        // A paused goal's "Continue the task?" is answered as any question, and the command goes on: the resumed round
         // takes the screen's turn itself (ScreenWanted; whole-plan re-review of plan 7D, N1).
         val paused = asking(QuestionKind.CONTINUE_GOAL, runningCommand.copy(conversation = VoiceView(open = true, goal = GoalPhase.PAUSED)))
         assertEquals(Work.RUNNING_COMMAND, heard(paused, "No.").state.work)
@@ -1763,7 +1763,7 @@ class RulesTest {
             ),
             Rules.next(acting, forget).effects,
         )
-        // In every phase: while the goal asks, while it is paused, during "Continue the goal?" and during a hand-over.
+        // In every phase: while the goal asks, while it is paused, during "Continue the task?" and during a hand-over.
         val remember = Event.Heard("Stop. Kestrel, remember that the gate code is blue.", named = true)
         for (state in listOf(asked(QuestionKind.CONFIRM), goal(GoalPhase.PAUSED), continueAsked(), handedOver())) {
             val step = Rules.next(state, remember)

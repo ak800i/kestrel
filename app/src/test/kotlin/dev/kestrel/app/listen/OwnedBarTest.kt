@@ -1,5 +1,6 @@
 package dev.kestrel.app.listen
 
+import dev.kestrel.screen.overlay.BarTime
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -54,17 +55,17 @@ class OwnedBarTest {
     @Test
     fun anotherTextKeepsTheBarForItsTimeAndThenTheNewestProgressShowsByItself() = runTest {
         val bar = bar()
-        bar.show("I stopped because you touched the screen.")
+        bar.show(TOUCHED)
         advanceTimeBy(1_000)
         bar.progress("Step 12")
         bar.progress("On hold")
-        advanceTimeBy(OwnedBar.OTHERS_MILLIS - 1_001)
+        advanceTimeBy(BarTime.millis(TOUCHED) - 1_001)
         runCurrent()
-        assertEquals(listOf("I stopped because you touched the screen." to false), shown)
+        assertEquals(listOf(TOUCHED to false), shown)
 
         advanceTimeBy(1)
         runCurrent()
-        assertEquals(listOf("I stopped because you touched the screen." to false, "On hold" to false), shown)
+        assertEquals(listOf(TOUCHED to false, "On hold" to false), shown)
     }
 
     // Review A-M5 of plan 7F: a final reply holds the bar against a goal's progress until its follow-up window's countdown
@@ -74,11 +75,11 @@ class OwnedBarTest {
         val bar = bar()
         bar.show("Done.", owner = BarOwner.FinalReply(3))
         bar.progress("On hold")
-        advanceTimeBy(OwnedBar.OTHERS_MILLIS * 2)
+        advanceTimeBy(BarTime.LONGEST_MILLIS)
         runCurrent()
         assertTrue(bar.takeOver("Go on… 5", BarOwner.FollowUp, over = BarOwner.FinalReply(3)))
         bar.release(BarOwner.FollowUp)
-        advanceTimeBy(OwnedBar.OTHERS_MILLIS)
+        advanceTimeBy(BarTime.LONGEST_MILLIS)
         runCurrent()
 
         assertEquals(listOf("Done." to false, "Go on… 5" to true, "On hold" to false), shown)
@@ -91,7 +92,7 @@ class OwnedBarTest {
         val bar = bar()
         bar.show("Done.", owner = BarOwner.FinalReply(3))
         bar.progress("Step 1")
-        advanceTimeBy(OwnedBar.OTHERS_MILLIS * 2)
+        advanceTimeBy(BarTime.LONGEST_MILLIS)
         runCurrent()
         assertEquals(listOf("Done." to false), shown)
 
@@ -132,9 +133,13 @@ class OwnedBarTest {
         bar.show("Done.")
         bar.progress("Step 1")
         bar.progress(null)
-        advanceTimeBy(OwnedBar.OTHERS_MILLIS * 2)
+        advanceTimeBy(BarTime.LONGEST_MILLIS)
         runCurrent()
 
         assertEquals(listOf("Which account?" to true, "Done." to false), shown)
+    }
+
+    private companion object {
+        const val TOUCHED = "I stopped because you touched the screen."
     }
 }

@@ -5,15 +5,15 @@ import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import dev.kestrel.voice.Synthesizer
-import dev.kestrel.voice.VoiceOptions
 import java.io.File
 
 /**
  * A Piper voice through sherpa-onnx, which gets its phonemes from espeak-ng's data in [espeakData] (B38). A call to
  * [synthesize] after [close] throws [IllegalStateException]; [close] waits for a call that is going on. Close the voice
- * only after the last call has returned. [sampleRate] is stored when the voice loads, so it can be read at any time.
+ * only after the last call has returned. [variation] is `VoiceOptions`' own, and [speed] is read at each text. [sampleRate] is stored when the voice loads, so it can be read at any time.
  */
-internal class SherpaSynthesizer(model: File, tokens: File, espeakData: File, private val options: VoiceOptions) : Synthesizer {
+internal class SherpaSynthesizer(model: File, tokens: File, espeakData: File, variation: Float, private val speed: () -> Float) :
+    Synthesizer {
     private val tts = OfflineTts(
         config = OfflineTtsConfig(
             model = OfflineTtsModelConfig(
@@ -21,8 +21,8 @@ internal class SherpaSynthesizer(model: File, tokens: File, espeakData: File, pr
                     model = model.path,
                     tokens = tokens.path,
                     dataDir = espeakData.path,
-                    noiseScale = NOISE_SCALE * options.variation,
-                    noiseScaleW = NOISE_SCALE_W * options.variation,
+                    noiseScale = NOISE_SCALE * variation,
+                    noiseScaleW = NOISE_SCALE_W * variation,
                 ),
                 numThreads = THREADS,
             ),
@@ -35,7 +35,7 @@ internal class SherpaSynthesizer(model: File, tokens: File, espeakData: File, pr
 
     override fun synthesize(text: String): FloatArray = synchronized(this) {
         check(!closed) { "The voice is closed" }
-        tts.generate(text, sid = 0, speed = options.speed).samples
+        tts.generate(text, sid = 0, speed = speed()).samples
     }
 
     override fun close() {

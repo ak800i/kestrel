@@ -390,7 +390,7 @@ sealed interface Event {
      * the channel learns when it has been spoken, or that it was only shown ([Effect.EndReply]). [final]: it is a command's
      * or a local request's final reply, whose end opens the follow-up window (design 6.6). [question]: the words are the
      * spoken copy of the conversation's question with this number, as a typed question's with "Speak replies to typed
-     * commands" on, so that the question's end also ends them ([ChannelWithdraws]; plan 7F). [arrival]: the number that the words
+     * requests" on, so that the question's end also ends them ([ChannelWithdraws]; plan 7F). [arrival]: the number that the words
      * got when they came to the voice channel ([ChannelCame]); a stop after that keeps them unspoken (plan 7F).
      */
     data class ChannelSays(
@@ -931,7 +931,7 @@ object Rules {
     // otherwise only the answer that it asked for counts. "Stop listening" and "turn off" change only the mode (plan 7B's
     // decision 10), and "Kestrel" on its own waits for a command; these withdraw Kestrel's own question, as they end an
     // instant command's question, while a goal's question stays. While only the card may answer (D32 item 17 of sub-project
-    // 5), no spoken answer counts. A command after the name answers "Continue the goal?" as steering (design 6.5 of
+    // 5), no spoken answer counts. A command after the name answers "Continue the task?" as steering (design 6.5 of
     // sub-project 7).
     private fun answering(state: State, question: VoiceQuestion, request: Request, event: Event.Heard, shown: Effect): Step {
         if (request is Request.Stop || (request is Request.Other && startsWithStop(event.text))) return stopWork(state, event, shown)
@@ -947,13 +947,13 @@ object Rules {
 
     // The one answer rule (design 11 of sub-project 7): the answer to [question] in a transcript, as VoiceAnswers reads it
     // for the question's kind, or null when the words are no answer: while only the card may answer, and for a command
-    // after the name, which answers "Continue the goal?" as steering. Idle and while an instant command runs alike.
+    // after the name, which answers "Continue the task?" as steering. Idle and while an instant command runs alike.
     private fun spokenAnswer(state: State, question: VoiceQuestion, request: Request, event: Event.Heard): ChannelAnswer? = when {
         !state.voiceAnswers || steers(question, request) -> null
         else -> VoiceAnswers.read(question.kind, event.text, event.named, request)
     }
 
-    // A command after the name answers "Continue the goal?" as steering (design 6.5 of sub-project 7).
+    // A command after the name answers "Continue the task?" as steering (design 6.5 of sub-project 7).
     private fun steers(question: VoiceQuestion, request: Request): Boolean = question.kind == QuestionKind.CONTINUE_GOAL && request is Request.Task
 
     // The controller's decision of 2026-11-25 (design 6.5 and 11 of sub-project 7): while an instant command runs without
@@ -1313,7 +1313,7 @@ object Rules {
                 } else {
                     Step(state.copy(work = Work.IDLE, spottedStop = true), listOf(Effect.StopSaying))
                 }
-            // Kestrel does not wait for a command while a goal works or asks "Continue the goal?", or the screen is off.
+            // Kestrel does not wait for a command while a goal works or asks "Continue the task?", or the screen is off.
             Keyword.KESTREL ->
                 if (state.goalWorks || (state.goal != null && state.openQuestion != null) || !state.screenOn) {
                     Step(state, listOf(Effect.StopSaying))
@@ -1547,7 +1547,7 @@ object Rules {
         return when (state.onWakeUp) {
             WakeUpMode.RESUME -> Step(changed)
             WakeUpMode.LISTEN -> changeMode(changed, Mode.LISTENING)
-            // "Stay off" waits until the goal has ended, so that it never drops "Continue the goal?" or the final reply.
+            // "Stay off" waits until the goal has ended, so that it never drops "Continue the task?" or the final reply.
             WakeUpMode.STAY_OFF -> if (waitsForOwner(changed)) Step(changed.copy(offAfterGoal = true)) else turnOff(changed)
         }
     }
@@ -1638,7 +1638,7 @@ object Rules {
     }
 
     // Kestrel stops speaking at once, because Android refuses its audio focus during a call (prototype P3). The call ends
-    // the wait for a command; the conversation pauses its goal and asks "Continue the goal?" after the call itself (design
+    // the wait for a command; the conversation pauses its goal and asks "Continue the task?" after the call itself (design
     // 6.5 of sub-project 7).
     private fun enterCall(state: State, mode: Mode): Step = switch(
         state.copy(beforeCall = state.mode, work = Work.IDLE),

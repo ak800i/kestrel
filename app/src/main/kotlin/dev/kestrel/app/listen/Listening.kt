@@ -190,7 +190,7 @@ internal object ListeningTexts {
     const val BUSY = "Still busy with the last command."
 
     /** A goal's round holds the screen, so an instant command or the settings did not start (design 6.5 of sub-project 7). */
-    const val GOAL_BUSY = "Busy with the goal. Say \"stop\" to end it."
+    const val GOAL_BUSY = "Busy with the task. Say \"stop\" to end it."
     const val NOTHING_TO_REPEAT = "There's no command to repeat."
     const val QUESTION_ENDED = "The question ended. Say the command again."
     const val PRIVATE_INPUT = "Typing in a password field."
@@ -681,7 +681,7 @@ class Listening internal constructor(
     }
 
     /**
-     * Speaks [text] with the open voice session's voice when that voice speaks with [options], for "Try it" on the page
+     * Speaks [text] with the open voice session's voice when that is the voice of [options], for "Try it" on the page
      * "Voice and speech" (section 15), so that no second copy of the voice is loaded beside the session's, and the echo
      * filter knows the text. The session's voice is known only once its engines have loaded (section 8.5), so a sample
      * while they load waits for them. Returns how the reply ended, or null when no session is open, its voice differs,
@@ -700,7 +700,7 @@ class Listening internal constructor(
             // The failed load turns Kestrel off (watchEngines), and the page speaks with a voice of its own.
             return null
         }
-        val spoken = withContext(thread) { session?.takeIf { it === current && it.voice == options }?.speak(text) } ?: return null
+        val spoken = withContext(thread) { session?.takeIf { it === current && it.voice?.sameVoice(options) == true }?.speak(text) } ?: return null
         try {
             return spoken.await()
         } catch (e: CancellationException) {

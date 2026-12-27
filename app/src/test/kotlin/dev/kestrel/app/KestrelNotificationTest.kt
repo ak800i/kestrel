@@ -20,6 +20,7 @@ class KestrelNotificationTest {
             SignInService.NOTIFICATION_ID,
             NoticePlace.SERVICE.id,
             NoticePlace.POSTED.id,
+            KestrelNotification.GOAL_OUTCOME.id,
         )
 
         assertEquals(ids.size, ids.toSet().size)

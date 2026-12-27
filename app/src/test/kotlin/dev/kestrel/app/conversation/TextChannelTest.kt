@@ -105,7 +105,7 @@ class TextChannelTest {
         runCurrent()
 
         assertEquals(MEMORY_QUESTION, support.cards.single().text)
-        assertEquals(listOf(CardChoice.Yes, CardChoice.No), support.cards.single().choices)
+        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Speak), support.cards.single().choices)
         asking.cancel()
     }
 
@@ -114,7 +114,7 @@ class TextChannelTest {
         val channel = channel()
         val asking = async { channel.ask(ChannelQuestion(3, "Which account?", QuestionKind.YES_NO)) }
         runCurrent()
-        val card = OwnerCard(3, "Which account?", listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply), question = 3, kind = QuestionKind.YES_NO)
+        val card = OwnerCard(3, "Which account?", listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply, CardChoice.Speak), question = 3, kind = QuestionKind.YES_NO)
         assertEquals(listOf(card), support.cards)
         assertEquals(card, desk.open.value)
 
@@ -189,6 +189,27 @@ class TextChannelTest {
         asking.cancel()
         runCurrent()
         assertNull(desk.open.value)
+    }
+
+    // Spec 12.4: "Speak" makes Kestrel listen for the answer; the card shows again, on the overlay and on the screen alike.
+    @Test
+    fun speakOnACardAsksForASpokenAnswerAndTheCardStays() = runTest {
+        val channel = channel()
+        val asking = async { channel.ask(ChannelQuestion(6, "Which time?", QuestionKind.FREE)) }
+        runCurrent()
+
+        support.tap(CardChoice.Speak)
+        runCurrent()
+        assertEquals(listOf(6), conversation.aloud)
+        assertEquals(2, support.cards.size)
+        assertFalse(asking.isCompleted)
+
+        desk.screenInFront(true)
+        runCurrent()
+        channel.choose(6, CardChoice.Speak)
+        assertEquals(listOf(6, 6), conversation.aloud)
+        assertTrue(conversation.replies.isEmpty() && conversation.submitted.isEmpty())
+        asking.cancel()
     }
 
     @Test
@@ -294,6 +315,12 @@ class TextChannelTest {
 
         override fun replyOpened(question: Int) {
             replies += question
+        }
+
+        val aloud = mutableListOf<Int>()
+
+        override fun answerAloud(question: Int) {
+            aloud += question
         }
 
         override fun composing(active: Boolean) {

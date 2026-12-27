@@ -38,7 +38,7 @@ class ButtonClaimsTest {
     private val gone = mutableListOf<ConversationId>()
     private val marked = ConversationState(id = ConversationId("0123456789abcdef0123456789abcdef"))
     private val goal = NoticeGoal(checkNotNull(marked.id), 1)
-    private val held = GoalNotice(NoticeKind.HELD, "Continue the goal?", null, null, listOf(GoalAction.CANCEL, GoalAction.CONTINUE), goal)
+    private val held = GoalNotice(NoticeKind.HELD, "Continue the task?", null, null, listOf(GoalAction.CANCEL, GoalAction.CONTINUE), goal)
     private val working = GoalNotice(NoticeKind.WORKING, "Kestrel is working", null, null, listOf(GoalAction.STOP, GoalAction.OPEN), goal)
     private var now = 1_000L
     private var numbers = 0L

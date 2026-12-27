@@ -20,7 +20,7 @@ class CardOffersTest {
         val answer = CompletableDeferred<CardTap>()
         var withdrawn = 0
 
-        override suspend fun ask(card: OwnerCard, onReply: () -> Unit): CardTap {
+        override suspend fun ask(card: OwnerCard, onSpeak: () -> Unit, onReply: () -> Unit): CardTap {
             asked += card
             try {
                 return answer.await()

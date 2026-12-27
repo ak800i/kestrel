@@ -26,7 +26,7 @@ internal enum class ExitReason {
     /**
      * On Android 13, a stop within [UPDATE_MARGIN_MILLIS] of Kestrel's last install or update, before or after it, which
      * Android 13 records with the same reason as an update (plan 7E). Listening stays off, as after the owner's stop, and a
-     * restored goal is held and asks "Continue the goal?".
+     * restored goal is held and asks "Continue the task?".
      */
     UNCLEAR_STOP,
 

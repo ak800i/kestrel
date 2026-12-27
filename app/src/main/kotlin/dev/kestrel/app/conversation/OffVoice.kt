@@ -65,9 +65,9 @@ internal interface LoadedVoice {
     suspend fun close()
 }
 
-/** Loads Kestrel's voice with the owner's [VoiceOptions] from [engines], and plays it on the assistant stream. */
-internal fun playerVoices(context: Context, engines: VoiceEngines): suspend (VoiceOptions) -> LoadedVoice = { options ->
-    val synthesizer = withContext(Dispatchers.Default) { engines.synthesizer(options) }
+/** Loads Kestrel's voice with the owner's [VoiceOptions] from [engines], at his [speed] of each reply, and plays it on the assistant stream. */
+internal fun playerVoices(context: Context, engines: VoiceEngines, speed: () -> Float): suspend (VoiceOptions) -> LoadedVoice = { options ->
+    val synthesizer = withContext(Dispatchers.Default) { engines.synthesizer(options, speed = speed) }
     try {
         PlayerVoice(VoicePlayer(context, synthesizer), synthesizer)
     } catch (e: Exception) {
@@ -89,7 +89,7 @@ private class PlayerVoice(private val player: VoicePlayer, private val synthesiz
 }
 
 /**
- * Kestrel's voice with listening off (design 10.6 and 11 of sub-project 7; plan 7F). With "Speak replies to typed commands"
+ * Kestrel's voice with listening off (design 10.6 and 11 of sub-project 7; plan 7F). With "Speak replies to typed requests"
  * on, a typed conversation's words reach the voice channel while Kestrel is off, and this speaks them with the owner's voice
  * and speed ([options]), on the assistant stream as Kestrel always speaks (spec 8.4), inside [foreground], which adds
  * mediaPlayback to the goal's service as Android 17 asks of audio in the background (plan 7E). The voice loads ([load]) for
@@ -103,8 +103,8 @@ private class PlayerVoice(private val player: VoicePlayer, private val synthesiz
  * does not start: it goes back to the voice channel for the voice session.
  *
  * Each reply plays on [playback] of the loaded voice, which is the voice itself outside the device tests, and its stops go
- * to that voice too. After each unload that closes the voice, 30 s after its last reply or before it loads a voice with
- * other options, also when its close fails, and after a load that failed, [voiceClosed] lets the native allocator return
+ * to that voice too. After each unload that closes the voice, 30 s after its last reply or before it loads another
+ * voice, also when its close fails, and after a load that failed, [voiceClosed] lets the native allocator return
  * its memory to the system (design spec, section 8.5).
  */
 internal class AppOffVoice(
@@ -213,7 +213,7 @@ internal class AppOffVoice(
         }
     }
     private suspend fun voiceFor(wanted: VoiceOptions): LoadedVoice {
-        loaded?.takeIf { it.options == wanted }?.let { return it.voice }
+        loaded?.takeIf { it.options.sameVoice(wanted) }?.let { return it.voice }
         unload()
         // A voice that loaded is always kept, also when the caller is cancelled meanwhile, so that it closes with the idle
         // unload and never leaves its native memory behind. A load that failed ends its engines too: it may have loaded

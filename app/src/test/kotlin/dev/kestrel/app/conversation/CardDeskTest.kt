@@ -135,7 +135,7 @@ class CardDeskTest {
         older.cancel()
     }
 
-    // A lock meets the cards that stay open across it: a hand-over's, and a limit's "Continue?" ("Continue the goal?"
+    // A lock meets the cards that stay open across it: a hand-over's, and a limit's "Continue?" ("Continue the task?"
     // is withdrawn by the lock).
     private val handOver = OwnerCard.handOver(-1, "Sign in yourself, then tap Continue.")
 

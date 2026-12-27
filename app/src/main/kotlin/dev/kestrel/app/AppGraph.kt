@@ -33,6 +33,7 @@ import dev.kestrel.app.commands.LauncherCatalog
 import dev.kestrel.app.commands.ScreenTargets
 import dev.kestrel.app.conversation.AndroidConversationClock
 import dev.kestrel.app.conversation.AndroidOwnerSupport
+import dev.kestrel.app.conversation.AndroidPhoneSound
 import dev.kestrel.app.conversation.AppOffVoice
 import dev.kestrel.app.conversation.CardDesk
 import dev.kestrel.app.conversation.CardOffers
@@ -44,6 +45,7 @@ import dev.kestrel.app.conversation.OwnerHistory
 import dev.kestrel.app.conversation.PermissionDialog
 import dev.kestrel.app.conversation.ReplyScreen
 import dev.kestrel.app.conversation.RoomTranscriptArchive
+import dev.kestrel.app.conversation.TalkBack
 import dev.kestrel.app.conversation.TextChannel
 import dev.kestrel.app.conversation.TypedConversation
 import dev.kestrel.app.conversation.VoiceChannel
@@ -81,6 +83,7 @@ import dev.kestrel.app.goal.ButtonActs
 import dev.kestrel.app.goal.GoalForeground
 import dev.kestrel.app.goal.GoalNotification
 import dev.kestrel.app.goal.GoalService
+import dev.kestrel.app.goal.OutcomeBoard
 import dev.kestrel.app.listen.AndroidCallApi
 import dev.kestrel.app.listen.AndroidCallMonitor
 import dev.kestrel.app.listen.AndroidCallScreen
@@ -182,6 +185,7 @@ import dev.kestrel.screen.act.TouchSource
 import dev.kestrel.voice.NativeMemory
 import dev.kestrel.voice.Synthesizer
 import dev.kestrel.voice.VoiceEngines
+import dev.kestrel.voice.VoiceOptions
 import dev.kestrel.voice.listen.MicCapture
 import dev.kestrel.voice.listen.Microphone
 import dev.kestrel.voice.models.DownloadProgress
@@ -785,7 +789,7 @@ class AppGraph(context: Context) {
      */
     internal val offVoice: AppOffVoice by lazy {
         AppOffVoice(
-            load = playerVoices(appContext, voice),
+            load = playerVoices(appContext, voice, voiceSpeed::value),
             options = { settings.get(SettingKeys.VOICE).options() },
             foreground = { block -> goalForeground.whileSpeaking(block) },
             scope = scope,
@@ -809,6 +813,20 @@ class AppGraph(context: Context) {
     internal val phoneStateGrant: PhoneStateGrant by lazy {
         PhoneStateGrant({ appContext.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED }, listening::watchCalls)
     }
+
+    /** The newest task's outcome as a notification, for an owner who looks elsewhere (spec 14.6). */
+    internal val outcomes: OutcomeBoard by lazy {
+        OutcomeBoard({ notice -> GoalNotification.postOutcome(appContext, notice) }, { GoalNotification.clearOutcome(appContext) })
+    }
+
+    /** The owner's speed of Kestrel's voice, which a loaded voice reads at each reply (spec 8.4). */
+    private val voiceSpeed: StateFlow<Float> by lazy {
+        settings.observe(SettingKeys.VOICE).map { it.options().speed }.catch { error -> report("Reading the voice's speed", error) }
+            .stateIn(scope, SharingStarted.Eagerly, VoiceOptions().speed)
+    }
+
+    /** The phone's own silence, which decides whether Kestrel speaks when the owner did not (spec 8.4). */
+    private val phoneSound: AndroidPhoneSound by lazy { AndroidPhoneSound(appContext) }
 
     /** The conversation's voice (design 11 of sub-project 7), over the Orchestrator, with its own voice while Kestrel is off. */
     private val voiceChannel: VoiceChannel by lazy {
@@ -834,6 +852,12 @@ class AppGraph(context: Context) {
                 override fun submit(input: OwnerInput) = conversations.submit(input)
 
                 override fun replyOpened(question: Int) = conversations.replyOpened(question)
+
+                // Kestrel turns on first, as with the tile; the voice asks once its engines have loaded (spec 12.4).
+                override fun answerAloud(question: Int) {
+                    listening.send(Event.Start())
+                    conversations.answerAloud(question)
+                }
 
                 override fun composing(active: Boolean) = conversations.composing(active)
             },
@@ -894,9 +918,11 @@ class AppGraph(context: Context) {
                 // Plan 7F: the owner's Stop, however it came (spoken, typed, on the screen or on the notification), stops
                 // the voice session's speech and Kestrel's own voice, and the words that came before it go unspoken.
                 if (event is ConversationEvent.Input && event.input.intent == InputIntent.Stop) voiceChannel.stopSpeech()
+                outcomes.stepped(state, step)
                 conversationSteps?.invoke(event, state, step)
             },
             timers = { timer, millis -> conversationTimers.start(timer, millis) },
+            mayTalk = { TalkBack.may(phoneSound.read()) },
         ).also(::followConversation)
     }
 
@@ -1125,7 +1151,8 @@ class AppGraph(context: Context) {
                         boostWords = names::words,
                         // The labels on the screen before each utterance, from the newest snapshot (section 8.3).
                         screenWords = { screenLabels.words() },
-                        // The owner's voice and speed, read at each start, so that a change counts from the next one.
+                        // The owner's voice, read at each start, so that a change counts from the next one, and his speed at
+                        // each reply.
                         // The page "Voice and speech" says when Kokoro did not load or was too slow.
                         // With the session's one check of the models (section 8.10). Kokoro's one-time
                         // measure of its speed waits for the recogniser's load, so that the two never share the A71's
@@ -1139,7 +1166,7 @@ class AppGraph(context: Context) {
                                     recognizer.join()
                                     kokoroTooSlow(kokoro)
                                 },
-                            ) { voice.synthesizer(it, checked) }.also {
+                            ) { voice.synthesizer(it, checked, voiceSpeed::value) }.also {
                                 kokoroFallback.value = it.fellBack
                                 kokoroSlowSession.value = it.slow
                             }

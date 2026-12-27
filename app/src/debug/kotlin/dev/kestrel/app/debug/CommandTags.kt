@@ -29,7 +29,7 @@ import java.util.IdentityHashMap
  * identity, so that no other transcript with the same words takes its tag. A tagged transcript that gave the conversation
  * an input gets the hook's options (`model`, `live`, `marker`) on that input ([input]), and [onConversationStep] then
  * notes the number of the conversation's command that the input started: a goal's round, Kestrel's own request or a
- * switch, also when its work came in a later step: it waited for an earlier one, or it answered "Continue the goal?" and
+ * switch, also when its work came in a later step: it waited for an earlier one, or it answered "Continue the task?" and
  * the goal's round resumed for it. It also counts the words of the newest goal ([lastGoalWords]) for the
  * A71 session. It keeps the newest [MAX_TAGS] tags and [MAX_COMMANDS] commands, in memory only, and holds tags, numbers,
  * kinds, options and hashes, never words.
@@ -301,7 +301,7 @@ internal class CommandTags {
     /**
      * Notes which of the conversation's commands an input of a tagged transcript started (design 14.4 of sub-project 7),
      * in its own step or in a later one while its work was still to come ([ConversationState.pendingInputs]): a command
-     * that waited for the goal's end, or the answer to "Continue the goal?", whose round resumes with the question's own answer. An
+     * that waited for the goal's end, or the answer to "Continue the task?", whose round resumes with the question's own answer. An
      * input whose work neither started nor is still to come, as steering, a stop or an answer to another question, did
      * nothing that the tag counts, and neither did a held input once the machine dropped it.
      */
@@ -366,7 +366,7 @@ internal class CommandTags {
     // unless the act's work is still to come (pendingInputs after the step) or it started Kestrel's own request that still
     // runs. Only then does its claim go, so a hook's input that waits is never the owner's. Every other act reaches the
     // conversation in one step only: a tap on a card answers its question in the dialogue's answer, also the tap that
-    // answers "Continue the goal?", whose goal resumes in that step (its re-checks' R1 and F1).
+    // answers "Continue the task?", whose goal resumes in that step (its re-checks' R1 and F1).
     private fun release(event: ConversationEvent, before: ConversationState, step: MachineStep) {
         val live = step.state.pendingInputs.mapTo(HashSet()) { it.id } + listOfNotNull(step.state.local?.input?.id)
         val settled = numbers(event, step) + before.pendingInputs.map { it.id } + listOfNotNull(before.local?.input?.id)
@@ -407,7 +407,7 @@ internal class CommandTags {
     // stops, steers, switches or asks something else of Kestrel. They are the input of [event], spoken, typed, a tap on the
     // conversation screen or a button of the goal notification, the inputs that the step's work starts for, and a tap on a
     // card over the app, which reaches the conversation with its number and never as an input: the answer of a question
-    // (the dialogue's answer, also to "Continue the goal?") or the Continue or Cancel that ended a hand-over. The
+    // (the dialogue's answer, also to "Continue the task?") or the Continue or Cancel that ended a hand-over. The
     // end of a wait (Silence) and a withdrawn question (Interrupted) answer nothing, so they are no acts.
     private fun acts(event: ConversationEvent, step: MachineStep): List<Long> =
         inputsOf(event, step).filter(::isAct).map { it.id } + listOfNotNull(tapOf(event)?.takeIf { it.answered }?.number)

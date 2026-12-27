@@ -1,5 +1,6 @@
 package dev.kestrel.app.listen
 
+import dev.kestrel.screen.overlay.BarTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -27,7 +28,7 @@ internal sealed interface BarOwner {
     data class Offer(val offer: Int) : BarOwner
 
     /**
-     * A goal's progress, design 10.5's "Step 12 · 3 of 7 · …" or "On hold", which only ever replaces progress (plan
+     * A goal's progress, design 10.5's "Pasting the copied text into Keep · 3 of 7" or "On hold", which only ever replaces progress (plan
      * 7F).
      */
     data object Progress : BarOwner
@@ -39,7 +40,7 @@ internal sealed interface BarOwner {
  * the order of the calls, and it knows whose text the bar shows last, so that a text is taken over only from the owner
  * that it follows and released only by its own owner. The bar is free once its text was released. A goal's [progress]
  * never hides another owner's text: while a kept text or a final reply, which its follow-up countdown takes over, holds
- * the bar, or another text showed less than [OTHERS_MILLIS] ago on [clock], the bar's own time before it fades, the
+ * the bar, or another text showed less than its [BarTime] ago on [clock], the bar's own time before it fades, the
  * newest progress waits, and it shows once the kept text is released or that time has passed, in [scope]. So "On hold"
  * shows after the held goal's own sentence, and a progress replaces only progress (plan 7F). Any thread may call it.
  */
@@ -53,7 +54,7 @@ internal class OwnedBar(
     // Guarded by lock. The owner is null while the bar is free.
     private var owner: BarOwner? = null
     private var kept = false
-    private var shownAt: Long? = null
+    private var shownUntil: Long? = null
     private var pending: String? = null
     private var waiting: Job? = null
 
@@ -96,7 +97,7 @@ internal class OwnedBar(
             if (this.owner != owner) return
             this.owner = null
             kept = false
-            shownAt = null
+            shownUntil = null
             bar.hide()
             flush()
         }
@@ -124,7 +125,7 @@ internal class OwnedBar(
     private fun put(text: String, keep: Boolean, owner: BarOwner) {
         this.owner = owner
         kept = keep
-        shownAt = clock()
+        shownUntil = clock() + BarTime.millis(text)
         bar.show(text, keep)
     }
 
@@ -136,7 +137,7 @@ internal class OwnedBar(
     private fun flush() {
         val text = pending ?: return
         if (kept || owner is BarOwner.FinalReply) return
-        val left = if (owner == BarOwner.Progress) 0L else shownAt?.let { OTHERS_MILLIS - (clock() - it) } ?: 0L
+        val left = if (owner == BarOwner.Progress) 0L else shownUntil?.let { it - clock() } ?: 0L
         if (left <= 0) {
             pending = null
             put(text, keep = false, BarOwner.Progress)
@@ -149,13 +150,5 @@ internal class OwnedBar(
                 }
             }
         }
-    }
-
-    companion object {
-        /**
-         * How long the bar shows a text that is not kept before it fades (`FeedbackBar.FADE_AFTER_MILLIS` of
-         * `:core:screen`).
-         */
-        const val OTHERS_MILLIS = 4_000L
     }
 }

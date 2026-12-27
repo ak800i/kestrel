@@ -21,6 +21,7 @@ import org.junit.Test
 class AppOffVoiceTest {
     private val voice = FakeVoice()
     private var loads = 0
+    private var speed = 1f
     private var loading: CompletableDeferred<Unit>? = null
     private var loadFailure: Exception? = null
     private var applying: CompletableDeferred<Unit>? = null
@@ -36,7 +37,7 @@ class AppOffVoiceTest {
             loadFailure?.let { throw it }
             voice
         },
-        options = { VoiceOptions() },
+        options = { VoiceOptions(speed = speed) },
         foreground = { block ->
             applying?.await()
             block()
@@ -65,6 +66,19 @@ class AppOffVoiceTest {
 
         // Design spec, section 8.5: the closed voice's memory goes back to the system, after the close.
         assertEquals(listOf(1), released)
+    }
+
+    // Spec 8.4: the loaded voice reads the speed at each reply, so a new speed needs no new load.
+    @Test
+    fun aNewSpeedKeepsTheLoadedVoice() = runTest {
+        val offVoice = offVoice()
+        voice.finishes = true
+        offVoice.speak("Done.", offVoice.mark(offVoice.stops))
+        speed = 1.3f
+        offVoice.speak("Saved.", offVoice.mark(offVoice.stops))
+
+        assertEquals(1, loads)
+        assertEquals(listOf("Done.", "Saved."), voice.spoken)
     }
 
     @Test
