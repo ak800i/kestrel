@@ -140,6 +140,8 @@ class TalkBackTest {
     fun aBluetoothSpeakerOrACarIsNoHeadsetAlsoWithThePermission() {
         allowBluetooth()
         val others = listOf(
+            // A car's hands-free kit.
+            BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE,
             BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO, BluetoothClass.Device.AUDIO_VIDEO_LOUDSPEAKER, BluetoothClass.Device.AUDIO_VIDEO_HIFI_AUDIO,
             BluetoothClass.Device.AUDIO_VIDEO_PORTABLE_AUDIO, BluetoothClass.Device.AUDIO_VIDEO_UNCATEGORIZED, BluetoothClass.Device.PHONE_SMART, null,
         )
@@ -169,8 +171,6 @@ class TalkBackTest {
     private companion object {
         const val ADDRESS = "00:11:22:33:44:55"
         val CLASSIC = listOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
-        val EARBUDS = listOf(
-            BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES, BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET, BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE,
-        )
+        val EARBUDS = listOf(BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES, BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET)
     }
 }

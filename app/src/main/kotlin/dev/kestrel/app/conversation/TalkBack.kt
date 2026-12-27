@@ -73,10 +73,7 @@ internal class AndroidPhoneSound(private val context: Context) {
         // The types of classic Bluetooth earbuds, which a Bluetooth speaker and a car's hands-free kit have too.
         val CLASSIC_BLUETOOTH = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
 
-        val HEADSET_CLASSES = setOf(
-            BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES,
-            BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET,
-            BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE,
-        )
+        // Not AUDIO_VIDEO_HANDSFREE, which a car's kit reports.
+        val HEADSET_CLASSES = setOf(BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES, BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET)
     }
 }
