@@ -299,17 +299,17 @@ internal class LookCloser(private val run: TaskRun) {
 
     private enum class Approval { ALWAYS, ONCE, NO }
 
-    // D20: only "always" and "always for this app" approve for good, and only the yes words send once; an answer with a
+    // D20: only the card's button approves for good (spec 12.4); the yes words, "always" too, send once, and an answer with a
     // word of refusal is a no ("No, always ask me first.").
     private fun approval(answer: Answer): Approval {
         val text = when (answer) {
+            Answer.Always -> return Approval.ALWAYS
             is Answer.Text -> Normalizer.normalize(answer.text)
             Answer.Yes -> "yes"
             else -> return Approval.NO
         }
         return when {
             Normalizer.words(text).any { it in REFUSALS } -> Approval.NO
-            text in ALWAYS -> Approval.ALWAYS
             text in YES -> Approval.ONCE
             else -> Approval.NO
         }
@@ -347,8 +347,7 @@ internal class LookCloser(private val run: TaskRun) {
         // Kestrel learns of a move about 150 ms after it: an app's content-change events come at most every 100 ms, and
         // Android delivers them 50 ms later (the service's notificationTimeout). Once the event is in, the snapshot cache
         // itself waits for a quiet screen before it builds the next tree.
-        private val YES = setOf("yes", "yes send it", "ok", "yes please", "sure")
-        private val ALWAYS = setOf("always", "always for this app", "yes always")
+        private val YES = setOf("yes", "yes send it", "ok", "yes please", "sure", "always", "always for this app", "yes always")
         private val REFUSALS = setOf("no", "not", "never", "dont", "ne")
     }
 }

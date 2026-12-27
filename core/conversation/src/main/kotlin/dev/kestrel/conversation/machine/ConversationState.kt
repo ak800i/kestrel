@@ -15,14 +15,14 @@ import dev.kestrel.conversation.model.RecordRef
  * the next command opens one. [testMode] was fixed when it opened or was continued, from [safetyTestMode], the Safety
  * page's value now (design 12.4). [commands] counts its records; [command] numbers, in this process, each input that
  * started or resumed a goal or ran a local request. [question] waits for the owner; [continueAsk] is the number of the ask
- * of "Continue the goal?" that runs or is about to ([asksContinue]), so that only that ask's question opens and is
+ * of "Continue the task?" that runs or is about to ([asksContinue]), so that only that ask's question opens and is
  * answered, never an older ask's that a lock or a call cancelled. [replying] is the command whose final reply is being spoken or shown;
  * until the owner is there ([PhoneState.present]), [heldReports] are the goals' final replies, oldest first, and
  * [heldWords] a held goal's round report with how to go on, each waiting for him (design 6.4). [local] is a local request
  * or a switch that runs; [waiting] are the commands and Kestrel's own requests, oldest first, that wait for the goal that
  * "stop" ended or for the local request, and each runs in its turn; [closeAfterWork] closes the conversation once its
  * goal or its local request has ended and its record holds the end, after a change of test mode. [continueAnswer] is the owner's input
- * that answered "Continue the goal?", for the round that the question's answer resumes; it goes with the question
+ * that answered "Continue the task?", for the round that the question's answer resumes; it goes with the question
  * ([withoutContinue]). [voiceOn] is whether Kestrel is on (its listening
  * mode is not `OFF`, so the voice can speak a question and hear its answer, also in the paused mode); while it is off, a
  * spoken conversation's questions wait as typed ones do (decision 10 of plan 7B). The engine sets it before it restores.
@@ -61,16 +61,16 @@ data class ConversationState(
 ) {
     /**
      * The owner's inputs whose work is still to come: the commands and Kestrel's own requests that wait ([waiting]), and the
-     * answer to "Continue the goal?" ([continueAnswer]), whose round resumes when the question's own answer comes. A later
+     * answer to "Continue the task?" ([continueAnswer]), whose round resumes when the question's own answer comes. A later
      * step starts each one's work, as the `StartGoal`, `ResumeGoal`, `RunLocal` or `SwitchTo` that names it, or drops it.
      */
     val pendingInputs: List<OwnerInput> get() = waiting + listOfNotNull(continueAnswer)
 
-    /** Whether "Continue the goal?" is asked or about to be. */
+    /** Whether "Continue the task?" is asked or about to be. */
     val asksContinue: Boolean get() = continueAsk != null
 
     /**
-     * The state without "Continue the goal?": not asked, with no open question of an ask, and no answer held for the round
+     * The state without "Continue the task?": not asked, with no open question of an ask, and no answer held for the round
      * that it would resume. It is the one way in which an ask ends, so the late answer of an ended ask names no open question.
      */
     internal fun withoutContinue(): ConversationState =
@@ -105,7 +105,7 @@ data class PhoneState(val locked: Boolean = false, val ringing: Boolean = false,
 
 /**
  * Each timer's newest number, so that the end of an older timer changes nothing, as the Orchestrator's timers do, and the
- * newest ask of "Continue the goal?" ([continueAsk]), so that an older ask's question changes nothing either.
+ * newest ask of "Continue the task?" ([continueAsk]), so that an older ask's question changes nothing either.
  */
 data class Timers(val quiet: Int = 0, val hold: Int = 0, val handOver: Int = 0, val question: Int = 0, val continueAsk: Int = 0)
 

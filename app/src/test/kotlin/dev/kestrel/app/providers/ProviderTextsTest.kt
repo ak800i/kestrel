@@ -27,7 +27,7 @@ class ProviderTextsTest {
             ProviderTexts.check(ProviderError.BadRequest(404, null), "Copilot", signIn = true),
         )
         assertEquals(
-            "Copilot does not offer a usable route for the selected model. Refresh models or choose another model.",
+            "Copilot has no working connection for the selected model. Refresh models or choose another model.",
             ProviderTexts.check(ProviderError.ModelUnavailable, "Copilot", signIn = true),
         )
     }

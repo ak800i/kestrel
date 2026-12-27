@@ -102,7 +102,7 @@ function Get-UpgradeFactLines {
     @("upgradefactstart colour = blue, $filler", "the second line, $filler upgradefactend")
 }
 
-# The customizations that the test makes in a 1.2.x release, which a later release keeps as they are (design spec, 18.8's
+# The customizations that the test makes in a 1.2.x or 1.3.x release, which a later release keeps as they are (design spec, 18.8's
 # plan R4): a memory file of the Customizations screen (Get-UpgradeMemoryFileName) with the alias and a fact of one line
 # with an '=', which the memory's one entry rule (EntryText, spec 22.3.5) writes as a JSON string; the route line of the
 # two verified runs, which the old release suggests and the test accepts; and the routine that "Save that as" saves.
@@ -481,11 +481,10 @@ function Get-UpgradeRequestChange($Before, $Read, $RefreshBase, $Refresh) {
     if ($Refresh.Authorized -le $RefreshBase.Authorized) { 'key: the refresh after the update did not carry the profile''s key' }
 }
 
-# Test mode as the home page in a 'uiautomator dump' shows it: 'on', 'off', or 'unknown' when it shows neither.
+# Test mode as the home page in a 'uiautomator dump' shows it: 'on', 'off', or 'unknown' when it shows neither. Since 1.3.2
+# the page's Safety entry reads 'Standard, test mode on'; an older release's reads 'Test mode is on'.
 function Get-UpgradeTestMode([string]$Dump) {
-    if (Get-UiNodeCentre -Dump $Dump -Text 'Test mode is on') { 'on' }
-    elseif (Get-UiNodeCentre -Dump $Dump -Text 'Test mode is off') { 'off' }
-    else { 'unknown' }
+    if ($Dump -cmatch 'text="(?:Test mode is|(?:Standard|Relaxed|Full-auto), test mode) (on|off)"') { $Matches[1] } else { 'unknown' }
 }
 
 # Runs one step of the test's cleanup, such as the AVD's deletion: what the step returns is passed on, and its error is
@@ -556,9 +555,13 @@ function New-DebugSignedCopy([string]$Apk, [string]$Destination) {
     if (-not $call.Completed -or $call.ExitCode -ne 0) { throw "apksigner could not sign a copy of $Apk with the debug key." }
 }
 
-# The line of the Providers page that names the test profile's two models. The page shows it as one line of the
-# profile's summary, a text of several lines, so the script finds it with Test-UiTextLine.
-function Get-UpgradeModelsText { "Lightweight: $UpgradeTestModel. Versatile: $UpgradeTestModel." }
+# Whether a 'uiautomator dump' of the Providers page names the test profile's two models. The page shows them as one line
+# of the profile's summary, a text of several lines (Test-UiTextLine). Since 1.3.2 the line calls them everyday and stronger;
+# an older release's says lightweight and versatile.
+function Test-UpgradeModelsShown([string]$Dump) {
+    (Test-UiTextLine -Dump $Dump -Line "Everyday: $UpgradeTestModel. Stronger: $UpgradeTestModel.") -or
+        (Test-UiTextLine -Dump $Dump -Line "Lightweight: $UpgradeTestModel. Versatile: $UpgradeTestModel.")
+}
 
 # The test profile's title on the Providers page: its name, which is the provider's label, and the default mark, as
 # ProvidersPage writes the title of the default profile in v1.0.0 and in 1.1.0.
@@ -728,7 +731,7 @@ function Get-UpgradeDataChange($Before, $After) {
 
 # The data that the test makes in the old release $From for the new release $To (version names), by the old release's
 # version: 'memory', 1.1.x's memory, which 1.2.0 and every later release convert at their first start (plan R3); or
-# 'customizations', 1.2.x's customizations, which every later release keeps as they are (plan R4). $null for any other
+# 'customizations', the customizations of 1.2.x and 1.3.x, which every later release keeps as they are (plan R4). $null for any other
 # pair, and when $To is not newer than $From: a release that follows another version first teaches the test the data of
 # that version.
 function Get-UpgradeScenario([string]$From, [string]$To) {
@@ -737,7 +740,7 @@ function Get-UpgradeScenario([string]$From, [string]$To) {
     $new = & $parse $To
     if ($null -eq $old -or $null -eq $new -or $new -le $old -or $old.Major -ne 1) { return $null }
     if ($old.Minor -eq 1 -and $new -ge [version]'1.2.0') { return 'memory' }
-    if ($old.Minor -eq 2) { return 'customizations' }
+    if ($old.Minor -in 2, 3) { return 'customizations' }
     $null
 }
 

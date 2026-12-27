@@ -37,11 +37,14 @@ class VoiceEngines(private val models: ModelFiles, private val workFolder: File)
      */
     suspend fun check(): CheckedModels = CheckedModels(models.check()).also { newestCheck = it }
 
-    /** The voice of [options]: each voice needs only its own models and espeak-ng's data (section 8.2). */
-    suspend fun synthesizer(options: VoiceOptions = VoiceOptions(), checked: CheckedModels? = null): Synthesizer =
+    /**
+     * The voice of [options]: each voice needs only its own models and espeak-ng's data (section 8.2). It reads its [speed]
+     * at each text, so that the owner's new speed counts from the next reply.
+     */
+    suspend fun synthesizer(options: VoiceOptions = VoiceOptions(), checked: CheckedModels? = null, speed: () -> Float = { options.speed }): Synthesizer =
         when (options.voice) {
             VoiceChoice.PIPER -> load(Engine.TTS, PIPER_MODELS, checked) {
-                SherpaSynthesizer(models.file(TTS_MODEL), models.file(TTS_TOKENS), models.file(ESPEAK_DATA), options)
+                SherpaSynthesizer(models.file(TTS_MODEL), models.file(TTS_TOKENS), models.file(ESPEAK_DATA), options.variation, speed)
             }
             VoiceChoice.KOKORO -> load(Engine.TTS, KOKORO_MODELS, checked) {
                 SherpaKokoroSynthesizer(
@@ -49,7 +52,7 @@ class VoiceEngines(private val models: ModelFiles, private val workFolder: File)
                     models.file(KOKORO_VOICES),
                     models.file(KOKORO_TOKENS),
                     models.file(ESPEAK_DATA),
-                    options,
+                    speed,
                 )
             }
         }
@@ -78,8 +81,8 @@ class VoiceEngines(private val models: ModelFiles, private val workFolder: File)
                 models.file(KOKORO_VOICES),
                 models.file(KOKORO_TOKENS),
                 models.file(ESPEAK_DATA),
-                VoiceOptions(voice = VoiceChoice.KOKORO),
-                threads,
+                speed = { 1f },
+                threads = threads,
             )
         }
     }

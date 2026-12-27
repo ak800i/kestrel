@@ -118,7 +118,7 @@ class ConversationScreenRulesTest {
     @Test
     fun aContinueOrLimitCardReplacesTheGoalsButtons() {
         val going = ConversationView(id = id, goal = GoalPhase.ACTING, asking = QuestionKind.CONTINUE_GOAL)
-        val goOn = OwnerCard(5, "Continue the goal?", listOf(CardChoice.Stop, CardChoice.Continue), question = 5, kind = QuestionKind.CONTINUE_GOAL)
+        val goOn = OwnerCard(5, "Continue the task?", listOf(CardChoice.Stop, CardChoice.Continue), question = 5, kind = QuestionKind.CONTINUE_GOAL)
         assertEquals(GoalControls.None, ConversationScreenRules.ui(ScreenState(), going, goOn).goal)
         val atLimit = ConversationView(id = id, goal = GoalPhase.PAUSED_AT_LIMIT, hold = GoalHold.LIMIT, asking = QuestionKind.LIMIT)
         val limit = goOn.copy(key = 6, question = 6, kind = QuestionKind.LIMIT)

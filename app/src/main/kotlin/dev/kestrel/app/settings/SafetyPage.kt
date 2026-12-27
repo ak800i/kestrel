@@ -56,7 +56,7 @@ internal fun SafetyPage(data: SettingsData, onBack: () -> Unit) {
 private fun ScreenshotApprovalsSection(data: SettingsData) {
     val approvals by data.screenshotApprovals.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
-    Text(stringResource(R.string.safety_screenshots_title), Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(stringResource(R.string.safety_screenshots_title))
     if (approvals.isEmpty()) {
         Text(stringResource(R.string.safety_screenshots_none), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
     }

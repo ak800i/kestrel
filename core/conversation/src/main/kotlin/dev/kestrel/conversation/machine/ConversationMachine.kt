@@ -8,6 +8,7 @@ import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.local.LocalOutcome
 import dev.kestrel.conversation.local.LocalRequest
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.ConversationSnapshot
@@ -42,10 +43,11 @@ class ConversationMachine(private val ids: () -> ConversationId) {
             is ConversationEvent.ReplyShown -> MachineStep(if (state.replying == event.command) state.copy(replying = null) else state)
             is ConversationEvent.TimerEnded ->
                 if (event.timer == Timer.QUIET) quietEnded(state, event.number) else GoalRules.timerEnded(state, event.timer, event.number)
-            is ConversationEvent.Composing -> MachineStep(state.copy(composing = event.active))
+            is ConversationEvent.Composing -> GoalRules.composing(state.copy(composing = event.active))
             is ConversationEvent.Awaiting -> MachineStep(state.copy(awaiting = event.active))
             is ConversationEvent.Voice -> GoalRules.voice(state, event.on)
             is ConversationEvent.ReplyOpened -> GoalRules.replyOpened(state, event.question)
+            is ConversationEvent.AnswerAloud -> GoalRules.answerAloud(state, event.question)
             is ConversationEvent.Signal -> GoalRules.signal(state, event.signal, now)
             is ConversationEvent.SettingsChanged -> settingsChanged(state, event, now)
             is ConversationEvent.Restored -> restored(state, event.snapshot, event.previous, now)
@@ -84,13 +86,14 @@ class ConversationMachine(private val ids: () -> ConversationId) {
         }
     }
 
-    // The owner's answer, or a command's words, answer the open question; "Kestrel, continue" answers "Continue the goal?"
-    // with yes and is ignored by the other questions. A command while "Continue the goal?" waits stays a command.
-    // The input that answers "Continue the goal?" is kept for the round that the answer resumes.
+    // The owner's answer, or a command's words, answer the open question; "Kestrel, continue" answers "Continue the task?"
+    // with yes and is ignored by the other questions. A command while "Continue the task?" waits stays a command.
+    // The input that answers "Continue the task?" is kept for the round that the answer resumes.
     private fun answer(state: ConversationState, open: OpenQuestion, input: OwnerInput): MachineStep? {
         val continuing = open.kind == QuestionKind.CONTINUE_GOAL
         val answering = if (continuing) state.copy(continueAnswer = input) else state
         val typed = input.channel == InputChannel.TEXT
+        val words = if (typed) AnswerSource.TYPED else AnswerSource.SPOKEN
         return when (val intent = input.intent) {
             // An answer that names another question came late: the question that it answered has gone (the voice's answers,
             // the typed words' answers and the screen's buttons all name theirs; plan 7F).
@@ -98,16 +101,16 @@ class ConversationMachine(private val ids: () -> ConversationId) {
                 if (intent.question != null && intent.question != open.number) {
                     lateAnswer(state, input)
                 } else {
-                    MachineStep(answering, listOf(ConversationEffect.AnswerQuestion(open.number, intent.answer, leftScreen = typed)))
+                    MachineStep(answering, listOf(ConversationEffect.AnswerQuestion(open.number, intent.answer, leftScreen = typed, source = intent.source ?: words)))
                 }
             is InputIntent.Command ->
                 if (continuing) {
                     null
                 } else {
-                    MachineStep(state, listOf(ConversationEffect.AnswerQuestion(open.number, ChannelAnswer.Text(intent.text), leftScreen = typed)))
+                    MachineStep(state, listOf(ConversationEffect.AnswerQuestion(open.number, ChannelAnswer.Text(intent.text), leftScreen = typed, source = words)))
                 }
             InputIntent.Continue ->
-                if (continuing) MachineStep(answering, listOf(ConversationEffect.AnswerQuestion(open.number, ChannelAnswer.Yes, leftScreen = typed))) else MachineStep(state)
+                if (continuing) MachineStep(answering, listOf(ConversationEffect.AnswerQuestion(open.number, ChannelAnswer.Yes, leftScreen = typed, source = words))) else MachineStep(state)
             else -> null
         }
     }

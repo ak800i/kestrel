@@ -59,12 +59,14 @@ internal class TracingOwner(private val owner: OwnerPort, private val trace: Run
     private companion object {
         const val YES = "yes"
         const val NO = "no"
+        const val ALWAYS = "always for this app"
 
         fun words(answer: Answer): String? = when (answer) {
             Answer.Yes -> YES
             Answer.No -> NO
             is Answer.Text -> answer.text
             is Answer.Number -> answer.n.toString()
+            Answer.Always -> ALWAYS
             Answer.Silence, Answer.Interrupted -> null
         }
     }

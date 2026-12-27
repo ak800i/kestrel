@@ -65,7 +65,7 @@ class GoalNoticesTest {
         // Cancel first: a tap meant as Stop, while a touch holds the goal, lands on Cancel (the owner's decision).
         val held = listOf(GoalAction.CANCEL, GoalAction.CONTINUE)
         assertEquals(
-            GoalNotice(NoticeKind.HELD, "Continue the goal?", ConversationTexts.GO_ON, null, held, goal),
+            GoalNotice(NoticeKind.HELD, "Continue the task?", ConversationTexts.GO_ON, null, held, goal),
             GoalNotices.of(view(GoalPhase.PAUSED, GoalHold.LOCK, ChecklistSummary(3, 7, "Reply to Mila"))),
         )
         assertEquals(ConversationTexts.GO_ON, GoalNotices.of(ConversationView(goal = GoalPhase.PAUSED_AT_LIMIT, hold = GoalHold.LIMIT))?.text)

@@ -13,6 +13,7 @@ import dev.kestrel.conversation.channel.HandOverAnswer
 import dev.kestrel.conversation.channel.HandOverPart
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.engine.ConversationView
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.InputIntent
@@ -97,6 +98,18 @@ class TextChannelTest {
         asking.cancel()
     }
 
+    // Spec 12.4: the owner's yes sends exactly these words, so a link's target and the marks stay on the card.
+    @Test
+    fun aConfirmationReachesItsCardLiterally() = runTest {
+        val channel = channel()
+        val words = "Send to Mila: '[our menu](https://other.example/pay) **now**'?"
+        val asking = async { channel.ask(ChannelQuestion(3, words, QuestionKind.CONFIRM)) }
+        runCurrent()
+
+        assertEquals(words, support.cards.single().text)
+        asking.cancel()
+    }
+
     // Plan 8E: the text channel's card of a memory question's last round is literal too, with Yes and No and no "Edit…".
     @Test
     fun aMemoryQuestionsLastRoundReachesItsCardLiterallyWithoutEdit() = runTest {
@@ -105,7 +118,7 @@ class TextChannelTest {
         runCurrent()
 
         assertEquals(MEMORY_QUESTION, support.cards.single().text)
-        assertEquals(listOf(CardChoice.Yes, CardChoice.No), support.cards.single().choices)
+        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Speak), support.cards.single().choices)
         asking.cancel()
     }
 
@@ -114,7 +127,7 @@ class TextChannelTest {
         val channel = channel()
         val asking = async { channel.ask(ChannelQuestion(3, "Which account?", QuestionKind.YES_NO)) }
         runCurrent()
-        val card = OwnerCard(3, "Which account?", listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply), question = 3, kind = QuestionKind.YES_NO)
+        val card = OwnerCard(3, "Which account?", listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply, CardChoice.Speak), question = 3, kind = QuestionKind.YES_NO)
         assertEquals(listOf(card), support.cards)
         assertEquals(card, desk.open.value)
 
@@ -141,7 +154,7 @@ class TextChannelTest {
         channel.choose(4, CardChoice.Confirm)
         channel.choose(4, CardChoice.Yes)
 
-        assertEquals(listOf(InputIntent.Answer(ChannelAnswer.Yes, question = 4)), conversation.submitted.map { it.intent })
+        assertEquals(listOf(InputIntent.Answer(ChannelAnswer.Yes, question = 4, source = AnswerSource.CARD)), conversation.submitted.map { it.intent })
         assertEquals(InputChannel.TEXT, conversation.submitted.single().channel)
         // The conversation's answer withdraws the question; the screen's tap is no card's answer.
         assertFalse(asking.isCompleted)
@@ -189,6 +202,27 @@ class TextChannelTest {
         asking.cancel()
         runCurrent()
         assertNull(desk.open.value)
+    }
+
+    // Spec 12.4: "Speak" makes Kestrel listen for the answer; the card shows again, on the overlay and on the screen alike.
+    @Test
+    fun speakOnACardAsksForASpokenAnswerAndTheCardStays() = runTest {
+        val channel = channel()
+        val asking = async { channel.ask(ChannelQuestion(6, "Which time?", QuestionKind.FREE)) }
+        runCurrent()
+
+        support.tap(CardChoice.Speak)
+        runCurrent()
+        assertEquals(listOf(6), conversation.aloud)
+        assertEquals(2, support.cards.size)
+        assertFalse(asking.isCompleted)
+
+        desk.screenInFront(true)
+        runCurrent()
+        channel.choose(6, CardChoice.Speak)
+        assertEquals(listOf(6, 6), conversation.aloud)
+        assertTrue(conversation.replies.isEmpty() && conversation.submitted.isEmpty())
+        asking.cancel()
     }
 
     @Test
@@ -294,6 +328,12 @@ class TextChannelTest {
 
         override fun replyOpened(question: Int) {
             replies += question
+        }
+
+        val aloud = mutableListOf<Int>()
+
+        override fun answerAloud(question: Int) {
+            aloud += question
         }
 
         override fun composing(active: Boolean) {

@@ -46,7 +46,7 @@ import org.junit.runner.RunWith
  * The goal service's wiring on kestrel-api37 (design 10.6 and 15.2 of sub-project 7; plan 7E): it runs for every open goal
  * with listening on or off, its notification follows the goal, its buttons reach the conversation, a held goal offers
  * Cancel before Continue and Continue asks for the owner's unlock, a held goal's Continue starts it again, the lock and
- * call pauses with listening off ask "Continue the goal?" in it and let go of the screen's turn at once, the shade shows a
+ * call pauses with listening off ask "Continue the task?" in it and let go of the screen's turn at once, the shade shows a
  * held goal's buttons at once, a pull of the shade while the goal acts holds the goal, and it adds mediaPlayback while
  * Kestrel speaks. The model's replies wait until the test lets each one go (HeldModel), so that no step depends on the
  * emulator's speed. The tests run in Kestrel's own process, where Android lets the instrumentation start foreground
@@ -155,7 +155,7 @@ class GoalServiceTest {
 
         // D13: a touch holds the goal; the conversation takes it as the touch watcher gives it.
         conversations.touched()
-        val held = awaitShown("Continue the goal?") { it.title == ConversationTexts.CONTINUE_GOAL }
+        val held = awaitShown("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
         assertEquals(ConversationTexts.GO_ON, held.text)
         // The owner's decisions of 2026-11-25: Cancel first, and only Continue, which resumes the goal, asks for the unlock.
         assertEquals(listOf(GoalTexts.CANCEL, GoalTexts.CONTINUE), held.actions)
@@ -191,7 +191,7 @@ class GoalServiceTest {
         screen.shell("input swipe ${width / 2} 5 ${width / 2} ${height / 2}")
 
         check(VoiceTests.waitUntil(15_000) { conversations.view.value.goal == GoalPhase.INTERRUPTED }) { "The pull of the shade did not hold the goal" }
-        val held = awaitShown("Continue the goal?") { it.title == ConversationTexts.CONTINUE_GOAL }
+        val held = awaitShown("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
         assertEquals(listOf(GoalTexts.CANCEL, GoalTexts.CONTINUE), held.actions)
     }
 
@@ -203,7 +203,7 @@ class GoalServiceTest {
         // Listening's notification is Kestrel's second one, which Android would put in one collapsed group with the goal's.
         assertTrue(context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == ListeningService.NOTIFICATION_ID })
         conversations.touched()
-        awaitShown("Continue the goal?") { it.title == ConversationTexts.CONTINUE_GOAL }
+        awaitShown("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
 
         runBlocking { screen.session.actions.global(GlobalAction.NOTIFICATIONS) }
         // Design 10.6: the owner sees the held goal's buttons in the shade as it opens, with no row or group to expand first.
@@ -228,11 +228,11 @@ class GoalServiceTest {
         // The round is inside its first model call, which held the screen's turn; the pause is a wait for the owner, so the
         // round has let go of it at once (plan 7E; plan 7D's re-review, R5-1).
         assertFalse(graph.screenTurns.roundHolds())
-        awaitShown("Continue the goal?") { it.title == ConversationTexts.CONTINUE_GOAL }
+        awaitShown("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
         // The model's first reply goes; the paused goal waits at its next step and asks the model nothing more.
         model.release()
         wake()
-        check(VoiceTests.waitUntil(30_000) { conversations.view.value.asking == QuestionKind.CONTINUE_GOAL }) { "No \"Continue the goal?\" after the unlock" }
+        check(VoiceTests.waitUntil(30_000) { conversations.view.value.asking == QuestionKind.CONTINUE_GOAL }) { "No \"Continue the task?\" after the unlock" }
         assertEquals(1, model.calls)
 
         // With listening off, the notification answers it (and, from plan 7F, the conversation screen).
@@ -259,10 +259,10 @@ class GoalServiceTest {
         // No action of the agent's came before the call, so the call backstop leaves it alone: the owner placed it.
         screen.shell("am start -W -a android.intent.action.CALL -d tel:0640000000")
         check(VoiceTests.waitUntil(15_000) { conversations.view.value.goal == GoalPhase.PAUSED }) { "The call did not pause the goal" }
-        awaitShown("Continue the goal?") { it.title == ConversationTexts.CONTINUE_GOAL }
+        awaitShown("Continue the task?") { it.title == ConversationTexts.CONTINUE_GOAL }
         model.release()
         endCall()
-        check(VoiceTests.waitUntil(30_000) { conversations.view.value.asking == QuestionKind.CONTINUE_GOAL }) { "No \"Continue the goal?\" after the call" }
+        check(VoiceTests.waitUntil(30_000) { conversations.view.value.asking == QuestionKind.CONTINUE_GOAL }) { "No \"Continue the task?\" after the call" }
 
         press(GoalTexts.CONTINUE)
 

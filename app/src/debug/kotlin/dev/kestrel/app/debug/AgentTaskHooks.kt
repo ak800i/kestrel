@@ -36,7 +36,9 @@ import dev.kestrel.screen.act.TouchSource
 import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTree
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -108,10 +110,26 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
                 else -> throw HookError("a hand-over takes only continue or cancel")
             }
         } else {
+            if (words !in AgentHookAnswers.STOPPING && !voiceTakesAnswer()) {
+                throw HookError("no spoken answer counts for this question now; answer again in a second, or with --es channel card")
+            }
             Event.Heard(words, named = false)
         }
         graph.listening.send(VoiceHooks.untagged(graph, event))
         return "answered tag=$tag asking=${asking?.let(AgentHookAnswers::asking) ?: "hand-over"}"
+    }
+
+    // Spec 12.4: Kestrel hears no answer while it still speaks, and a guarded question takes a spoken one only once it was
+    // spoken whole. The guard's wait comes before the speech, so a question that nobody speaks yet gets a moment.
+    private suspend fun voiceTakesAnswer(): Boolean {
+        var quiet = 0L
+        withTimeoutOrNull(VOICE_WAIT_MILLIS) {
+            while (quiet < VOICE_QUIET_MILLIS && !graph.listening.state.value.takesSpokenYes) {
+                delay(VOICE_POLL_MILLIS)
+                quiet = if (graph.listening.state.value.speaking) 0L else quiet + VOICE_POLL_MILLIS
+            }
+        }
+        return graph.listening.state.value.takesSpokenYes
     }
 
     // Plan 9B: in an evaluation session only, the tagged task's open question or hand-over ends at once as the end of its
@@ -476,6 +494,9 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         private const val VIBER_DEFAULT = "My Notes"
         private const val LIMIT = 20
         private val MEDIA_ITEM = Regex("^m\\d+\\b")
+        private const val VOICE_WAIT_MILLIS = 12_000L
+        private const val VOICE_QUIET_MILLIS = 2_000L
+        private const val VOICE_POLL_MILLIS = 100L
         private const val EXTRA_TAG = "tag"
         private const val EXTRA_RESULT = "result"
         private const val EXTRA_MARKER = "marker"

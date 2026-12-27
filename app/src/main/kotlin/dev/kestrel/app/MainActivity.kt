@@ -3,7 +3,6 @@ package dev.kestrel.app
 import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -11,7 +10,6 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
-import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -44,18 +42,7 @@ class MainActivity : ComponentActivity() {
 
     private val exportLogs = registerForActivityResult(CreateDocument("application/json")) { uri -> uri?.let(::export) }
 
-    /** The permissions that were missing when the request started, and for which Android would show no explanation. */
-    private var missingWithoutRationale = emptySet<String>()
-
-    // After two refusals Android no longer shows its dialog. If a missing permission had no explanation both before and
-    // after the request, Android showed no dialog for it, and the owner allows it in the app's settings instead.
-    private val permissions = registerForActivityResult(RequestMultiplePermissions()) { results ->
-        refresh()
-        val noDialog = results.any { (permission, granted) ->
-            !granted && permission in missingWithoutRationale && !shouldShowRequestPermissionRationale(permission)
-        }
-        if (noDialog) openAppSettings()
-    }
+    private val permissions = PermissionRequests(this, ::refresh, ::openAppSettings)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,7 +73,7 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_PAGE)
             ?.let { name -> SettingsPage.entries.firstOrNull { it.name == name } }
             ?.let { pageRequest = PageRequest(it, resumeAdd = intent.getBooleanExtra(EXTRA_RESUME_ADD, false)) }
-        intent.getStringExtra(EXTRA_ASK_PERMISSION)?.takeIf { it in ASKABLE }?.let { askForPermissions(it) }
+        intent.getStringExtra(EXTRA_ASK_PERMISSION)?.takeIf { it in ASKABLE }?.let { permissions.ask(it) }
     }
 
     // The owner may have changed a setting in another app, such as Android's accessibility settings.
@@ -135,10 +122,10 @@ class MainActivity : ComponentActivity() {
     private fun perform(action: SetupAction) {
         when (action) {
             SetupAction.ACCESSIBILITY_SETTINGS -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            SetupAction.PERMISSIONS -> askForPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+            SetupAction.PERMISSIONS -> permissions.ask(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
             // Section 8.7: the call state and the call commands.
             SetupAction.CALL_PERMISSIONS ->
-                askForPermissions(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS)
+                permissions.ask(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS)
             SetupAction.APP_SETTINGS -> openAppSettings()
             // Android does not let an app ask for the assistant role, so the owner picks Kestrel there (research r6).
             SetupAction.DEFAULT_APPS -> startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
@@ -146,14 +133,10 @@ class MainActivity : ComponentActivity() {
             SetupAction.NOTIFICATION_ACCESS -> startActivity(KestrelNotificationListener.accessSettings(this))
             // Spec 22.4.1: the setup step opens the one picker of Kestrel's folder, on the Customizations screen.
             SetupAction.CHOOSE_FOLDER -> CustomizationsActivity.open(this, choose = true)
+            // Spec 8.4: the class of a Bluetooth device tells earbuds from a speaker or a car.
+            SetupAction.EARBUDS_PERMISSION -> permissions.ask(Manifest.permission.BLUETOOTH_CONNECT)
+            SetupAction.EARBUDS_PERMISSION_ONCE -> permissions.askOnce(Manifest.permission.BLUETOOTH_CONNECT)
         }
-    }
-
-    private fun askForPermissions(vararg wanted: String) {
-        missingWithoutRationale = wanted
-            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED && !shouldShowRequestPermissionRationale(it) }
-            .toSet()
-        permissions.launch(arrayOf(*wanted))
     }
 
     /** Writes both logs to the file that the owner chose. The logs leave the phone only this way (design spec, 13.5). */

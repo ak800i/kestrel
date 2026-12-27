@@ -18,11 +18,14 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class GoalBarTest {
     @Test
-    fun aWorkingGoalShowsItsStepItsChecklistAndItsCurrentItem() {
-        val view = ConversationView(goal = GoalPhase.ACTING, step = 12, checklist = ChecklistSummary(3, 7, "Reply to Mila"))
+    fun aWorkingGoalShowsWhatItDoesAndHowFarItIsAndNeverAStepsNumber() {
+        val checklist = ChecklistSummary(3, 7, "Reply to Mila")
+        val doing = ConversationView(goal = GoalPhase.ACTING, step = 12, checklist = checklist, doing = "Opening the chat with Mila")
 
-        assertEquals("Step 12 · 3 of 7 · Reply to Mila", GoalBar.text(view))
-        assertEquals("Step 2", GoalBar.text(ConversationView(goal = GoalPhase.ACTING, step = 2)))
+        assertEquals("Opening the chat with Mila · 3 of 7", GoalBar.text(doing))
+        assertEquals("Opening the chat with Mila", GoalBar.text(doing.copy(checklist = null)))
+        assertEquals("Reply to Mila · 3 of 7", GoalBar.text(doing.copy(doing = null)))
+        assertEquals(GoalBar.WORKING, GoalBar.text(ConversationView(goal = GoalPhase.ACTING, step = 2)))
         assertNull(GoalBar.text(ConversationView(goal = GoalPhase.ACTING)))
     }
 
@@ -36,7 +39,7 @@ class GoalBarTest {
     }
 
     @Test
-    fun theBarShowsEachNewLineOnce() = runTest {
+    fun theBarShowsItsLineAgainAtEachStepSoThatItStaysWhileTheGoalWorks() = runTest {
         val views = MutableStateFlow(ConversationView())
         val shown = mutableListOf<String?>()
         val following = launch(UnconfinedTestDispatcher(testScheduler)) { GoalBar.follow(views) { shown += it } }
@@ -48,7 +51,7 @@ class GoalBarTest {
         views.value = ConversationView()
 
         // The goal's end passes null on, so that a line that still waits for the bar never shows (review L1).
-        assertEquals(listOf(null, "Step 1", "Step 2", GoalBar.ON_HOLD, null), shown)
+        assertEquals(listOf(null, GoalBar.WORKING, GoalBar.WORKING, GoalBar.ON_HOLD, null), shown)
         following.cancel()
     }
 }

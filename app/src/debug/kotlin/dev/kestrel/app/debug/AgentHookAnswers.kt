@@ -268,7 +268,7 @@ internal object AgentHookAnswers {
      * agent-state's `asking=`: the open question's kind in sub-project 5's words, which :tools:eval reads (design 14.4 of
      * sub-project 7): `yes-no` (also a memory question in every round, a limit's "Continue?", the switch to a past conversation and "Delete the history?"),
      * `confirm`, `free` (also
-     * look_closer's screenshot question), `pick-number` and `continue` ("Continue the goal?").
+     * look_closer's screenshot question), `pick-number` and `continue` ("Continue the task?").
      */
     fun asking(kind: QuestionKind): String = when (kind) {
         QuestionKind.YES_NO, QuestionKind.MEMORY, QuestionKind.MEMORY_FINAL, QuestionKind.LIMIT, QuestionKind.SWITCH, QuestionKind.DELETE_HISTORY -> "yes-no"
@@ -358,7 +358,7 @@ internal object AgentHookAnswers {
 
     /**
      * The button of a card with [choices] that agent-answer's [words] press, as the owner's tap on it (design 10.3 of
-     * sub-project 7): yes, no, confirm, cancel, continue, stop or a pick's number; null when the card has no such button.
+     * sub-project 7): yes, always for this app, no, confirm, cancel, continue, stop or a pick's number; null when the card has no such button.
      */
     fun cardChoice(words: String, choices: List<CardChoice>): CardChoice? = named(words)?.takeIf { it in choices }
 
@@ -374,6 +374,7 @@ internal object AgentHookAnswers {
 
     private fun named(words: String): CardChoice? = when (words) {
         "yes" -> CardChoice.Yes
+        "always for this app" -> CardChoice.Always
         "no" -> CardChoice.No
         "confirm" -> CardChoice.Confirm
         "cancel" -> CardChoice.Cancel
@@ -495,6 +496,9 @@ internal object AgentHookAnswers {
 
     private val SPOKEN = setOf("yes", "no", "confirm", "cancel", "continue")
     private val DECLINING = setOf("no", "cancel")
+
+    /** The answers that stop whatever asks, which need no question that takes them. */
+    val STOPPING = setOf("cancel")
     private val PACKAGE = Regex("[A-Za-z0-9_.]{1,128}")
 
     private fun word(text: String?): String = text?.trim()?.replace(Regex("\\s+"), "_")?.ifEmpty { null } ?: "none"

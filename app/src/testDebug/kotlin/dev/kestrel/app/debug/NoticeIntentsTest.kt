@@ -19,7 +19,7 @@ import org.junit.Test
 class NoticeIntentsTest {
     @Test
     fun theIntentIsTheButtonsOnTheNotificationThatShowsItNow() {
-        val held = GoalNotice(NoticeKind.HELD, "Continue the goal?", "Tap Continue in Kestrel's notification.", null, listOf(GoalAction.CANCEL, GoalAction.CONTINUE))
+        val held = GoalNotice(NoticeKind.HELD, "Continue the task?", "Tap Continue in Kestrel's notification.", null, listOf(GoalAction.CANCEL, GoalAction.CONTINUE))
         val working = GoalNotice(NoticeKind.WORKING, "Kestrel is working", "Reply to Mila", null, listOf(GoalAction.STOP, GoalAction.OPEN))
         val posted = GoalServiceStatus(ServiceState.STOPPED, null, held, null, null, 1, 1)
         val running = GoalServiceStatus(ServiceState.RUNNING, working, null, setOf(ForegroundType.SPECIAL_USE), setOf(ForegroundType.SPECIAL_USE), 1, 0)

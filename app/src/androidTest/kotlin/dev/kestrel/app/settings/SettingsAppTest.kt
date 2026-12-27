@@ -89,15 +89,15 @@ class SettingsAppTest {
 
     private fun openChecklist() {
         compose.onNodeWithText(text(R.string.settings_checklist)).performClick()
-        compose.onNodeWithText(text(R.string.setup_service_title)).assertExists()
+        compose.onNodeWithText(text(R.string.setup_service_title), substring = true).assertExists()
     }
 
     @Test
     fun theHomePageCountsTheStepsDone() {
         show(NOTHING_SET_UP.copy(serviceOn = true))
 
-        // Installing, the service, Voice Access being off, and Kestrel's folder, which the fake data has chosen.
-        compose.onNodeWithText(progress(4)).assertIsDisplayed()
+        // The service, Voice Access being off, and Kestrel's folder, which the fake data has chosen.
+        compose.onNodeWithText(progress(3)).assertIsDisplayed()
     }
 
     @Test
@@ -166,7 +166,7 @@ class SettingsAppTest {
     @Test
     fun theBackButtonAndAndroidsBackReturnHome() {
         show(NOTHING_SET_UP)
-        val progress = progress(3)
+        val progress = progress(2)
 
         openChecklist()
         compose.onNodeWithText(text(R.string.settings_back)).performClick()
@@ -180,7 +180,7 @@ class SettingsAppTest {
     @Test
     fun theSafetyPageSwitchesTestMode() {
         show(NOTHING_SET_UP)
-        compose.onNodeWithText(text(R.string.settings_test_mode_on)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.settings_test_mode_on, text(R.string.safety_mode_standard))).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.settings_safety)).performClick()
 
         compose.onNodeWithText(text(R.string.safety_test_mode)).assertIsOn().performClick()
@@ -419,20 +419,18 @@ class SettingsAppTest {
 
     // Design 13 of sub-project 7: each choice counts at once.
     @Test
-    fun theConversationsPageChangesTheTimesTheSpokenRepliesAndTheRetention() {
+    fun theConversationsPageChangesTheTimesAndTheRetention() {
         show(NOTHING_SET_UP)
         openConversations()
 
         choice(ConversationsTags.QUIET, R.plurals.conversations_minutes, 1).assertIsSelected()
         choice(ConversationsTags.QUIET, R.plurals.conversations_minutes, 2).performScrollTo().performClick()
         choice(ConversationsTags.FOLLOW_UP, R.plurals.conversations_seconds, 20).performScrollTo().performClick()
-        compose.onNodeWithText(text(R.string.conversations_speak_typed)).performScrollTo().assertIsOff().performClick()
         choice(ConversationsTags.RETENTION, R.plurals.conversations_days, 90).performScrollTo().performClick()
 
-        compose.onNodeWithText(text(R.string.conversations_speak_typed)).assertIsOn()
         choice(ConversationsTags.QUIET, R.plurals.conversations_minutes, 2).assertIsSelected()
         assertEquals(
-            ConversationSettings(quietSeconds = 120, followUpSeconds = 20, speakTypedReplies = true, retentionDays = 90),
+            ConversationSettings(quietSeconds = 120, followUpSeconds = 20, retentionDays = 90),
             data.conversations.value,
         )
     }
@@ -688,6 +686,7 @@ class SettingsAppTest {
     fun theChecklistDoesNotNameTheFilesOfAnOptionalModelThatIsNotOnThePhone() {
         show(NOTHING_SET_UP.copy(models = ModelCheck.Done(listOf(READY_VOICE, ABSENT_KOKORO))))
         openChecklist()
+        openModelStep()
 
         compose.onAllNodesWithText(text(R.string.setup_models_missing, "tts-kokoro/model.onnx")).assertCountEquals(0)
     }
@@ -874,12 +873,16 @@ class SettingsAppTest {
         assertEquals(before + 1, checks)
     }
 
+    // A done step is one line, which a tap opens.
+    private fun openModelStep() = compose.onNodeWithText("✓ " + text(R.string.setup_models_title)).performScrollTo().performClick()
+
     @Test
     fun aVoiceChosenInTheDoneModelStepCountsAtOnceWhenItsFilesAreThere() {
         data.choice.value = DownloadChoice(VoiceChoice.KOKORO, VoiceChoice.KOKORO, mobileData = false)
         data.voiceOptions.value = VoiceOptionsSetting(voice = VoiceChoice.KOKORO)
         show(NOTHING_SET_UP.copy(models = ModelCheck.Done(listOf(READY_VOICE, READY_KOKORO))))
         openChecklist()
+        openModelStep()
 
         compose.onNodeWithText(text(R.string.voice_piper)).performScrollTo().performClick()
         compose.waitForIdle()
@@ -896,6 +899,7 @@ class SettingsAppTest {
     fun kokoroChosenInTheDoneModelStepWaitsForItsDownload() {
         show(NOTHING_SET_UP.copy(models = ModelCheck.Done(listOf(READY_VOICE, ABSENT_KOKORO))))
         openChecklist()
+        openModelStep()
         compose.onAllNodesWithText(text(R.string.setup_models_download)).assertCountEquals(0)
 
         compose.onNodeWithText(text(R.string.voice_kokoro)).performScrollTo().performClick()

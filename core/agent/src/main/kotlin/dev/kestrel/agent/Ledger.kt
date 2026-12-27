@@ -23,6 +23,14 @@ class Ledger {
     override fun toString(): String = "Ledger(lines=${entries.size})"
 
     companion object {
+        const val NOTHING_CHANGED = "I didn't change anything."
+
+        /** In place of [NOTHING_CHANGED] after a run that acted and has no words for what it did. */
+        const val UNNAMED = "I did something that I can't name, so please check the app."
+
+        /** The sentence of a run without a ledger line: only one that never [acted] may say that it changed nothing (spec 14.5). */
+        fun nothing(acted: Boolean): String = if (acted) UNNAMED else NOTHING_CHANGED
+
         /** The owner's sentence for [lines]: "I opened Viber, typed the message and scrolled down."; null for none (D24). */
         fun sentence(lines: List<String>): String? = lines.takeIf { it.isNotEmpty() }?.let { "I ${SpokenList.of(it)}." }
 

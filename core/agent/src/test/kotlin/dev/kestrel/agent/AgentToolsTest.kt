@@ -116,7 +116,7 @@ class AgentToolsTest {
         }
         val harness = Harness(screen, listOf(look, look, look, call("fail", null, null, null, "reason" to "Stop.")), model = withImages)
         harness.eyes.lines = listOf(OcrLine("Slide 1", IntRect(40, 900, 1040, 1020), 0.95))
-        harness.owner.answers += Answer.Text("Always")
+        harness.owner.answers += Answer.Always
 
         harness.run("Read the slide that the video shows")
 
@@ -1323,22 +1323,23 @@ class AgentToolsTest {
     }
 
     @Test
-    fun onlyAnAlwaysAnswerApprovesScreenshotsForGood() = runTest {
+    fun onlyTheCardsAlwaysApprovesScreenshotsForGood() = runTest {
         val screen = ScreenBuilder.screen("com.example.map") { button(null, 900, viewId = "pay", suggestedName = "pay") }
         for ((answer, approved, sent) in listOf(
-            Triple("No, always ask me first.", false, false),
-            Triple("Not always.", false, false),
-            Triple("Yes.", false, true),
-            Triple("Always for this app.", true, true),
+            Triple(Answer.Text("No, always ask me first."), false, false),
+            Triple(Answer.Text("Not always."), false, false),
+            Triple(Answer.Text("Yes."), false, true),
+            Triple(Answer.Text("Always for this app."), false, true),
+            Triple(Answer.Always, true, true),
         )) {
             val harness = Harness(screen, listOf(look, look, call("fail", null, null, null, "reason" to "Stop.")), model = withImages)
             harness.eyes.lines = null
-            harness.owner.answers += listOf(Answer.Text(answer), Answer.Silence)
+            harness.owner.answers += listOf(answer, Answer.Silence)
 
             harness.run("Pay the bill")
 
-            assertEquals(answer, approved, harness.screenshots.approvals.isNotEmpty())
-            assertEquals(answer, sent, harness.eyes.encoded.isNotEmpty())
+            assertEquals("$answer", approved, harness.screenshots.approvals.isNotEmpty())
+            assertEquals("$answer", sent, harness.eyes.encoded.isNotEmpty())
         }
     }
 

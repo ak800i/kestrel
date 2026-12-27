@@ -22,6 +22,7 @@ import dev.kestrel.commands.InstalledApps
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
 import dev.kestrel.commands.WorkProfile
+import dev.kestrel.conversation.channel.QuestionEnding
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.InputIntent
@@ -299,15 +300,15 @@ class ListeningTest {
     }
 
     @Test
-    fun aSampleUsesTheSessionsVoiceOnlyWhenItSpeaksWithTheChosenOptions() = runTest {
+    fun aSampleUsesTheSessionsVoiceOnlyWhenItIsTheChosenVoice() = runTest {
         val listening = listeningWithSession()
         val session = sessions.opened.single()
         val kokoro = VoiceOptions(speed = 1.2f, voice = VoiceChoice.KOKORO)
         session.voice = kokoro
 
-        // Another speed or voice needs a voice of its own.
-        assertNull(listening.speakWithSessionVoice(kokoro.copy(speed = 1f), "A sample."))
-        val spoken = async { listening.speakWithSessionVoice(kokoro, "A sample.") }
+        // Another voice needs a load of its own; another speed counts at the next reply of the voice that speaks.
+        assertNull(listening.speakWithSessionVoice(VoiceOptions(speed = 1.2f), "A sample."))
+        val spoken = async { listening.speakWithSessionVoice(kokoro.copy(speed = 1f), "A sample.") }
         runCurrent()
         assertEquals(listOf("A sample."), session.said)
         session.replies.single().complete(Spoke.FINISHED)
@@ -474,7 +475,7 @@ class ListeningTest {
         val copy = async { listening.voicePath.say("Which one?", listening.voicePath.came(), question = 5) }
         val later = async { listening.voicePath.say("Done.", listening.voicePath.came()) }
         runCurrent()
-        listening.voicePath.ask(6, "Shall I send it?", QuestionKind.CONFIRM, voice = true)
+        listening.voicePath.ask(6, "Shall I send it?", QuestionKind.CONFIRM)
         runCurrent()
         assertEquals(listOf("Which one?", "Done.", "Shall I send it?"), session.said)
         log.clear()
@@ -493,6 +494,49 @@ class ListeningTest {
         session.replies[1].complete(Spoke.FINISHED)
         runCurrent()
         assertTrue(later.isCompleted)
+    }
+
+    // Spec 12.4: what the player leaves out reaches the rules and the voice channel, so that a yes to it does not count.
+    @Test
+    fun aQuestionThatThePlayerSpokeOnlyPartlyTakesNoSpokenYes() = runTest {
+        for ((spoke, counts) in listOf(Spoke.FINISHED to true, Spoke.PARTLY to false)) {
+            val listening = listeningWithSession()
+            val session = sessions.opened.last()
+            listening.send(Event.ChannelCleared(4))
+            listening.send(Event.ChannelAsks(4, "Send it?", QuestionKind.CONFIRM))
+            runCurrent()
+            session.replies.last().complete(spoke)
+            runCurrent()
+
+            assertEquals("$spoke", counts, listening.state.value.takesSpokenYes)
+            assertEquals("$spoke", if (counts) "Send it?" else QuestionEnding.PART_UNSAID, session.said.last())
+        }
+        val listening = listeningWithSession()
+        val copy = async { listening.voicePath.say("Send it?", listening.voicePath.came(), question = 5) }
+        runCurrent()
+        sessions.opened.last().replies.last().complete(Spoke.PARTLY)
+        assertTrue(copy.await())
+    }
+
+    // Spec 8.9: progress is dropped while Kestrel speaks, and its cancelled call ends its speech alone.
+    @Test
+    fun progressIsDroppedBehindASpeechAndItsCancelledCallEndsItsOwnSpeech() = runTest {
+        val listening = listeningWithSession()
+        val session = sessions.opened.single()
+        val narration = launch { listening.voicePath.narrate("Opening Keep", listening.voicePath.came()) { false } }
+        runCurrent()
+        val second = launch { listening.voicePath.narrate("Opening the note", listening.voicePath.came()) { false } }
+        runCurrent()
+        assertTrue(second.isCompleted)
+        assertEquals(listOf("Opening Keep"), session.said)
+        // Spec 8.4: the channel's own rule of the sound goes with the speech to the player.
+        assertFalse(session.sayingRules.single()())
+
+        narration.cancel()
+        runCurrent()
+
+        assertTrue(session.replies.single().isCancelled)
+        assertFalse(listening.state.value.speaking)
     }
 
     @Test
@@ -3951,6 +3995,7 @@ class ListeningTest {
         engines: CompletableDeferred<Unit>? = null,
     ) : Session {
         val said = mutableListOf<String>()
+        val sayingRules = mutableListOf<() -> Boolean>()
         val replies = mutableListOf<CompletableDeferred<Spoke>>()
         var closing: CompletableDeferred<Unit>? = null
         var closeFailure: Throwable? = null
@@ -3989,8 +4034,9 @@ class ListeningTest {
             log += "microphone off"
         }
 
-        override fun speak(text: String): Deferred<Spoke> {
+        override fun speak(text: String, may: () -> Boolean): Deferred<Spoke> {
             said += text
+            sayingRules += may
             speakFailure?.let { throw it }
             return CompletableDeferred<Spoke>().also { replies += it }
         }

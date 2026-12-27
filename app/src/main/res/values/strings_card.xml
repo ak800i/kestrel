@@ -2,6 +2,7 @@
 <!-- The buttons of Kestrel's question card (design 10.3 of sub-project 7; plan 7F). -->
 <resources>
     <string name="card_yes">Yes</string>
+    <string name="card_always">Always for this app</string>
     <string name="card_no">No</string>
     <string name="card_confirm">Confirm</string>
     <string name="card_cancel">Cancel</string>
@@ -9,6 +10,7 @@
     <string name="card_stop">Stop</string>
     <string name="card_reply">Reply…</string>
     <string name="card_edit">Edit…</string>
+    <string name="card_speak">Speak</string>
     <string name="card_ask">Ask</string>
     <string name="card_dismiss">Dismiss</string>
     <string name="card_delete_digit">Delete digit</string>

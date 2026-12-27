@@ -81,7 +81,7 @@ internal data class GoalNotice(
  * The goal notification for the conversation's view (design 10.6 of sub-project 7; plan 7E). While the goal works (it
  * acts, asks or has handed a step over): "Kestrel is working", the current checklist item, or "Waiting for your command
  * to finish" while its round waits behind the owner's instant command, the checklist's progress, Stop and Open. While it
- * is held: "Continue the goal?", how to go on for its hold (the sentence that Kestrel says), Cancel and then Continue, so
+ * is held: "Continue the task?", how to go on for its hold (the sentence that Kestrel says), Cancel and then Continue, so
  * that the first button always ends the goal. Without a goal: none. Buttons need the goal's name ([NoticeGoal]), which an
  * open goal always has; a goal without it gets no buttons, because none of them could ever count.
  */

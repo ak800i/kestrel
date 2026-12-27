@@ -5,16 +5,15 @@ import dev.kestrel.voice.models.ModelDownloader
 import dev.kestrel.voice.models.ModelStatus
 import kotlinx.coroutines.CancellationException
 
-/** The steps of the setup checklist, in order (design spec, section 15). */
+/** The steps of the setup checklist, in order: what Kestrel needs first, and then what is optional (design spec, section 15). */
 enum class SetupStep {
-    INSTALL,
     COPY_MODELS,
     ACCESSIBILITY_SERVICE,
     MICROPHONE_AND_NOTIFICATIONS,
     BATTERY,
+    PROVIDER,
     DEFAULT_ASSISTANT,
     CALLS,
-    PROVIDER,
     NOTIFICATION_ACCESS,
     AGENT_FREE_APPS,
     VOICE_ACCESS,
@@ -60,7 +59,8 @@ sealed interface ModelCheck {
  * [notificationAccess]: Kestrel's notification listener has Android's notification access, and [agentFreeReviewed]: the
  * owner has reviewed the suggested agent-free apps once (design D26 of sub-project 5). [kokoroWanted]: the owner chose
  * Kokoro for the download of the models, so its files must be on the phone too (release plan). [folderChosen]: the owner has
- * chosen Kestrel's folder (spec 22.4.1).
+ * chosen Kestrel's folder (spec 22.4.1). [bluetoothAllowed]: Kestrel may read a Bluetooth device's class (BLUETOOTH_CONNECT),
+ * which tells earbuds from a speaker or a car (spec 8.4).
  */
 data class SetupStatus(
     val serviceOn: Boolean,
@@ -81,14 +81,13 @@ data class SetupStatus(
     val agentFreeReviewed: Boolean = false,
     val kokoroWanted: Boolean = false,
     val folderChosen: Boolean = false,
+    val bluetoothAllowed: Boolean = false,
 )
 
 /** Decides the state of each step of the setup checklist (design spec, section 15). */
 object SetupChecklist {
     fun states(status: SetupStatus): Map<SetupStep, StepState> = SetupStep.entries.associateWith { step ->
         when (step) {
-            // Kestrel is running, so it is installed.
-            SetupStep.INSTALL -> StepState.DONE
             SetupStep.COPY_MODELS -> doneIf(modelsReady(status))
             SetupStep.PROVIDER -> doneIf(status.providerReady)
             // Design D26 of sub-project 5: optional, because the agent asks for notification access at its first use and the
@@ -121,8 +120,12 @@ object SetupChecklist {
         }
     }
 
-    /** Whether a step is still to do or needs attention: the conversation screen's banner (design 10.1 of sub-project 7). */
-    fun needsSetup(states: Map<SetupStep, StepState>): Boolean = states.values.any { it == StepState.TO_DO || it == StepState.WARNING }
+    /**
+     * The first step that is still to do or needs attention, or null: the conversation screen's banner names it (design 10.1
+     * of sub-project 7).
+     */
+    fun next(states: Map<SetupStep, StepState>): SetupStep? =
+        SetupStep.entries.firstOrNull { states[it] == StepState.TO_DO || states[it] == StepState.WARNING }
 
     private fun doneIf(done: Boolean) = if (done) StepState.DONE else StepState.TO_DO
 

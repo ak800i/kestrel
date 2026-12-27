@@ -1,5 +1,6 @@
 package dev.kestrel.conversation
 
+import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.conversation.context.RecordText
 import dev.kestrel.conversation.context.SteeringMessage
@@ -17,21 +18,24 @@ import java.util.Locale
  */
 object ConversationTexts {
     const val GOT_IT = "Got it."
-    const val STOP_GOAL_FIRST = "Stop the goal first."
+
+    /** What Kestrel says at once when a spoken command starts a task (spec 8.9), so that silence never means "not heard". */
+    const val ON_IT = "On it."
+    const val STOP_GOAL_FIRST = "Stop the task first."
     const val NOTHING_TO_CONTINUE = "There's nothing to continue."
-    const val ANSWER_CONTINUE_FIRST = "Answer 'Continue the goal?' first, or say cancel."
+    const val ANSWER_CONTINUE_FIRST = "Answer 'Continue the task?' first, or say cancel."
     const val FINISH_HAND_OVER_TYPED = "Finish the step first, then tap Continue, or Cancel."
     const val FINISH_HAND_OVER_SPOKEN = "Say 'Kestrel, continue' or 'cancel' first."
 
     /** A typed answer came after its question had ended (plan 7F). */
     const val ANSWER_ENDED = "That question had ended, so I didn't use your answer."
-    const val CONTINUE_GOAL = "Continue the goal?"
+    const val CONTINUE_GOAL = "Continue the task?"
 
     /** The owner's word in a record's line when he continued a goal. */
     const val CONTINUE_WORD = "continue"
     const val NEW_CONVERSATION = "Okay, a new conversation."
     const val CALL_STARTED = "I stopped the task because a call started right after my last action."
-    const val NOTHING_CHANGED = "I didn't change anything."
+    const val NOTHING_CHANGED = Ledger.NOTHING_CHANGED
 
     /** A command or a request whose evaluation session is no longer open (main spec 22.9.1; plan 8C). */
     const val SESSION_ENDED = "The evaluation's session has ended."
@@ -53,7 +57,6 @@ object ConversationTexts {
     const val REBUILDING_PAST = "I'm still rebuilding the index of your past conversations and can't search them yet."
     const val PAST_UNAVAILABLE = "I can't read your past conversations right now. I'll try again later."
     const val DELETE_HISTORY_QUESTION = "Delete the activity log, the network log, the past conversations and the names of contacts that recent tasks found?"
-    const val SAY_YES_OR_NO = "Say yes or no."
     const val HISTORY_DELETED = "I deleted the history."
     const val HISTORY_NOT_DELETED = "I couldn't delete the history."
     const val REMEMBERED = "I'll remember that."

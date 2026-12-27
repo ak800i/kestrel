@@ -115,7 +115,7 @@ class GoalRunner(
      * goal's inbox and gives what waited in it as [pending], which the answer names as too late.
      */
     fun endHeld(command: Int, record: CommandRecord, pending: List<SteeringMessage>, reason: EndReason, sentence: String?): RoundEnd {
-        val result = TaskReport(end = reason, ledger = record.ledger, checklist = record.checklist)
+        val result = TaskReport(end = reason, ledger = record.ledger, acted = record.acted, checklist = record.checklist)
         val answer = (if (sentence == null) environment.sentence(result) else stopped(sentence, result)) + ConversationTexts.tooLate(pending)
         return RoundEnd(command, result, answer, answer)
     }
@@ -306,7 +306,7 @@ class GoalRunner(
 
     // A stop's own sentence replaces the report's reason; what the goal did follows it.
     private fun stopped(sentence: String, result: TaskReport): String =
-        "$sentence ${Ledger.sentence(result.ledger) ?: ConversationTexts.NOTHING_CHANGED}"
+        "$sentence ${Ledger.sentence(result.ledger) ?: Ledger.nothing(result.acted)}"
 
     // Spec 22.8.1: one suggestion asked after the report; yes accepts it, no rejects it, and no answer leaves it on the Review
     // tab; the answer's words are its kind's (plan 8H).

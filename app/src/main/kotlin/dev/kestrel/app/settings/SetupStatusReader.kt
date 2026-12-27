@@ -33,6 +33,7 @@ class SetupStatusReader(private val context: Context) {
             buttonTarget = AccessibilitySettings.names(context, BUTTON_TARGETS, kestrel) ||
                 AccessibilitySettings.names(context, GESTURE_TARGETS, kestrel),
             notificationAccess = KestrelNotificationListener.hasAccess(context),
+            bluetoothAllowed = granted(Manifest.permission.BLUETOOTH_CONNECT),
         )
     }
 

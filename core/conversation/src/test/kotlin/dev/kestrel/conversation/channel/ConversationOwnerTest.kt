@@ -7,6 +7,7 @@ import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.conversation.ConversationTexts
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.testing.FakeChannel
@@ -37,7 +38,7 @@ class ConversationOwnerTest {
 
     private val confirmation = Confirmation(
         question = "Send \"I'm late\" to Ana on Viber?",
-        spoken = "Send it to Ana on Viber? Say confirm or cancel.",
+        spoken = "Send \"I'm late\" to Ana on Viber?",
         category = Category.SENDING,
         recipients = listOf("Ana"),
         appLabel = "Viber",
@@ -71,8 +72,140 @@ class ConversationOwnerTest {
 
         assertEquals(Answer.Text("The first"), answer.await())
         assertEquals(listOf(ChannelOutput.Said("Looking.")), text.shown)
-        assertEquals(listOf(ChannelOutput.Said("Looking.", typedCopy = true), ChannelOutput.Said("Which one?", typedCopy = true, question = text.asked.single().number)), voice.shown)
+        assertEquals(listOf(ChannelOutput.Said("Looking.", typedCopy = true), ChannelOutput.Said("Which one?", typedCopy = true, question = text.asked.single().number, questionKind = QuestionKind.FREE)), voice.shown)
         assertTrue(voice.asked.isEmpty())
+    }
+
+    // Spec 12.4: "Speak" on a typed question's card hands it to the voice, whose own rules then hear the answer.
+    @Test
+    fun speakOnATypedQuestionsCardAsksItByVoiceOnceAndTheCardStays() = runTest {
+        typed(speak = true)
+        voice.onShow = { kotlinx.coroutines.awaitCancellation() }
+        val answer = async { owner.confirm(confirmation) }
+        runCurrent()
+        val number = text.asked.single().number
+        assertTrue(voice.asked.isEmpty())
+
+        owner.askAloud(number, aloud = true)
+        owner.askAloud(number, aloud = true)
+        runCurrent()
+
+        assertEquals(listOf(number), voice.asked.map { it.number })
+        assertEquals(1, text.asked.size)
+        assertFalse(answer.isCompleted)
+        owner.answer(number, ChannelAnswer.Yes, source = AnswerSource.CLEARED)
+        assertEquals(ConfirmEnd.YES, answer.await())
+    }
+
+    @Test
+    fun speakOnAQuestionThatEndedOrThatTheVoiceAsksAsksNothing() = runTest {
+        val spoken = async { owner.ask("Which one?", AnswerKind.FREE) }
+        runCurrent()
+        owner.askAloud(1, aloud = true)
+        runCurrent()
+        assertEquals(1, voice.asked.size)
+        owner.answer(1, ChannelAnswer.Text("The first"))
+        spoken.await()
+
+        typed()
+        val next = async { owner.ask("And now?", AnswerKind.FREE) }
+        runCurrent()
+        owner.askAloud(1, aloud = true)
+        runCurrent()
+        assertEquals(1, voice.asked.size)
+        next.cancel()
+    }
+
+    // Spec 12.4: while the owner types, the voice's own wait must not end the question, which keeps a card in a spoken
+    // conversation too; "Speak" gives it to the voice again.
+    @Test
+    fun aQuestionThatTheOwnerTypesHisAnswerToIsNoLongerAskedByTheVoice() = runTest {
+        val answer = async { owner.ask("Which one?", AnswerKind.FREE) }
+        runCurrent()
+        assertTrue(text.asked.isEmpty())
+
+        owner.askAloud(1, aloud = false)
+        runCurrent()
+        assertEquals(listOf(1), voice.withdrawn)
+        assertEquals(listOf(1), text.asked.map { it.number })
+        assertFalse(answer.isCompleted)
+
+        owner.askAloud(1, aloud = true)
+        runCurrent()
+        assertEquals(2, voice.asked.size)
+        assertEquals(1, text.asked.size)
+        owner.answer(1, ChannelAnswer.Text("The first"))
+        assertEquals(Answer.Text("The first"), answer.await())
+    }
+
+    // Spec 12.4: the voice says of the spoken copy, too, that only the card counts once it leaves something out.
+    @Test
+    fun aTypedQuestionsSpokenCopySaysWhetherItLeavesSomethingOut() = runTest {
+        typed(speak = true)
+        val forms = listOf(
+            confirmation to null,
+            confirmation.copy(spoken = "Send \"I'm\" and more to Ana?") to AnswerWay.CARD_TOO_LONG,
+            confirmation.copy(omits = true) to AnswerWay.CARD,
+        )
+        for ((form, way) in forms) {
+            val asking = async { owner.confirm(form) }
+            runCurrent()
+            assertEquals(way, (voice.shown.last() as ChannelOutput.Said).cardOnly)
+            asking.cancel()
+            runCurrent()
+        }
+    }
+
+    // Spec 12.4: the one gate, as an answer arrives: words that the voice did not clear approve nothing that is guarded, and
+    // the question stays open for its card.
+    @Test
+    fun aSpokenAnswerThatWasNotClearedAnswersNoGuardedQuestion() = runTest {
+        val questions: List<suspend () -> Any> = listOf(
+            { owner.confirm(confirmation) },
+            { owner.ask("May I send a screenshot?", AnswerKind.SCREENSHOT) },
+            { owner.question("Delete the history?", RequestQuestion.DELETE_HISTORY) },
+        )
+        for ((index, question) in questions.withIndex()) {
+            val asking = async { question() }
+            runCurrent()
+            val number = voice.asked.last().number
+            owner.answer(number, ChannelAnswer.Yes)
+            owner.answer(number, ChannelAnswer.Text("Yes"), source = AnswerSource.SPOKEN)
+            runCurrent()
+            assertFalse("question $index", asking.isCompleted)
+
+            owner.answer(number, ChannelAnswer.Yes, source = AnswerSource.CLEARED)
+            runCurrent()
+            assertTrue("question $index", asking.isCompleted)
+        }
+    }
+
+    // Spec 12.4: "always for this app" that the owner typed, also while a video plays, sends this one and is never the
+    // permanent approval, which only the card's button gives.
+    @Test
+    fun onlyTheCardsButtonAnswersAlways() = runTest {
+        typed()
+        for (source in listOf(AnswerSource.TYPED, AnswerSource.SPOKEN, AnswerSource.CLEARED)) {
+            val asking = async { owner.ask("May I send a screenshot?", AnswerKind.SCREENSHOT) }
+            runCurrent()
+            owner.answer(text.asked.last().number, ChannelAnswer.Always, source = source)
+            runCurrent()
+            assertFalse("$source", asking.isCompleted)
+            owner.answer(text.asked.last().number, ChannelAnswer.Text("always for this app"), source = AnswerSource.TYPED)
+            assertEquals(Answer.Text("always for this app"), asking.await())
+        }
+        text.answers += ChannelAnswer.Always
+        assertEquals(Answer.Always, owner.ask("May I send a screenshot?", AnswerKind.SCREENSHOT))
+    }
+
+    @Test
+    fun progressGoesToTheVoiceOnlyWithTheChannelOfTheRequest() = runTest {
+        owner.narrate("Opening Keep")
+        typed(speak = true)
+        owner.narrate("Pasting the text into Keep")
+
+        assertEquals(listOf("Opening Keep" to false, "Pasting the text into Keep" to true), voice.narrated)
+        assertTrue(text.narrated.isEmpty())
     }
 
     @Test
@@ -158,7 +291,7 @@ class ConversationOwnerTest {
 
         val typed = async { owner.question("Delete the history?", RequestQuestion.DELETE_HISTORY) }
         runCurrent()
-        owner.answer(2, ChannelAnswer.No)
+        owner.answer(2, ChannelAnswer.No, source = AnswerSource.TYPED)
         assertEquals(ChannelAnswer.No, typed.await())
         assertEquals(DialogueEvent.Answered(2, ChannelAnswer.No, tap = null), events.last())
 
@@ -312,7 +445,7 @@ class ConversationOwnerTest {
         assertTrue(DialogueEvent.Answered(continueGoal, ChannelAnswer.Yes, tap = null) in events)
         runCurrent()
         assertEquals(Category.SENDING, owner.confirming)
-        owner.answer(voice.asked.last().number, ChannelAnswer.No)
+        owner.answer(voice.asked.last().number, ChannelAnswer.No, source = AnswerSource.CLEARED)
         assertEquals(ConfirmEnd.NO, pending.await())
         assertNull(owner.confirming)
     }

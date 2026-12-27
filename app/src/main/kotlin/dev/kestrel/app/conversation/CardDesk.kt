@@ -40,10 +40,10 @@ internal enum class TapEnd { ANSWERED, HELD, DROPPED_BY_SCREEN_OFF, REFUSED_UNFO
 internal interface OwnerCards {
     /**
      * Shows [card] until the owner taps one of its own choices, and returns that choice with his tap's number. "Reply…" is
-     * no answer: it calls [onReply], and the question waits for the owner's typed words. Cancelling the call withdraws this
-     * caller's card.
+     * no answer: it calls [onReply], and the question waits for the owner's typed words; nor is "Speak", which calls [onSpeak]
+     * and leaves the card. Cancelling the call withdraws this caller's card.
      */
-    suspend fun ask(card: OwnerCard, onReply: () -> Unit = {}): CardTap
+    suspend fun ask(card: OwnerCard, onSpeak: () -> Unit = {}, onReply: () -> Unit = {}): CardTap
 }
 
 /** The cards as the text channel uses them: each question's card, and the open card, which the screen shows (plan 7F). */
@@ -99,7 +99,7 @@ internal class CardDesk(
     private val inputIds: () -> Long = InputIds::next,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : SharedCards, OverlayCards {
-    private class Caller(val card: OwnerCard, val onReply: () -> Unit) {
+    private class Caller(val card: OwnerCard, val onSpeak: () -> Unit, val onReply: () -> Unit) {
         val tapped = CompletableDeferred<CardTap>()
     }
 
@@ -205,8 +205,8 @@ internal class CardDesk(
             }
         }
 
-    override suspend fun ask(card: OwnerCard, onReply: () -> Unit): CardTap {
-        val caller = Caller(card, onReply)
+    override suspend fun ask(card: OwnerCard, onSpeak: () -> Unit, onReply: () -> Unit): CardTap {
+        val caller = Caller(card, onSpeak, onReply)
         synchronized(lock) {
             callers += caller
             publish()
@@ -258,10 +258,14 @@ internal class CardDesk(
     // The one entry for a tap on the card, the owner's or the debug hook's, with the screen source's status at the tap
     // ([at]). It stamps the tap that answers with its number among the inputs ([act]) as it reaches the desk: the owner's
     // next number, or the one that the debug hook took for its press (plan 7F; plan 7G). "Reply…" and "Edit…" answer
-    // nothing and take none (CardChoice.opensField).
+    // nothing and take none (CardChoice.opensField), and neither does "Speak", whose card shows again.
     private fun tapped(key: Int, choice: CardChoice, at: ScreenStatus, act: () -> Long): TapEnd = when {
         choice.opensField -> {
             replyOpened(key)
+            TapEnd.ANSWERED
+        }
+        choice == CardChoice.Speak -> {
+            speakTapped(key)
             TapEnd.ANSWERED
         }
         choice == CardChoice.Continue -> continueTapped(key, CardTap(choice, act()), at)
@@ -337,6 +341,14 @@ internal class CardDesk(
         for (caller in answered) caller.tapped.complete(tap)
         round++
         publish()
+    }
+
+    private fun speakTapped(key: Int) {
+        val asked = synchronized(lock) {
+            showAgain()
+            callers.filter { it.card.key == key && CardChoice.Speak in it.card.choices }
+        }
+        for (caller in asked) caller.onSpeak()
     }
 
     private fun replyOpened(key: Int) {

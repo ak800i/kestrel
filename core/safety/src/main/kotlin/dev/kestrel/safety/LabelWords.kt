@@ -51,6 +51,22 @@ object LabelWords {
     /** A tap on these starts a share flow (design D13). */
     val SHARE_START_WORDS: Set<String> = setOf("share", "forward", "podeli", "podijeli", "prosledi")
 
+    // Action words that suggest no category.
+    private val NEUTRAL: Set<String> = setOf(
+        "add", "archive", "back", "cancel", "close", "copy", "create", "download", "edit", "filter", "insert", "menu", "more options",
+        "navigate up", "new", "next", "open", "paste", "play", "print", "redo", "refresh", "rename", "retry", "search", "select all",
+        "settings", "skip", "sort", "undo", "upload", "dodaj", "izmeni", "nazad", "otkazi", "otvori", "pretrazi", "zatvori",
+    )
+
+    /**
+     * Whether the whole of [text] is a known action word, such as "Save", "Send" or "Delete", which names a control and can
+     * hold no message. A label with any other word can show one, as a suggested reply's chip does.
+     */
+    fun isAction(text: String?): Boolean {
+        val label = Normalizer.words(text ?: return false).joinToString(" ")
+        return label in SAVE_WORDS || label in NEUTRAL || WORDS.values.any { label in it }
+    }
+
     /** The most restrictive category whose words occur in [text], or null. */
     fun categoryOf(text: String?): Category? {
         val words = Normalizer.words(text ?: return null)

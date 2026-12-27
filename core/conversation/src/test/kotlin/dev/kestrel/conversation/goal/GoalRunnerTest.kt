@@ -101,6 +101,8 @@ class GoalRunnerTest {
         /** Runs as the round's pin comes, before the listener keeps it as a trace. */
         var onPinned: (GuidancePin) -> Unit = {}
 
+        override fun doing(text: String) = Unit
+
         override fun stepStarted(step: Int) {
             steps += step
         }
@@ -585,6 +587,11 @@ class GoalRunnerTest {
         assertEquals(EndReason.CANCELLED, end.report.end)
         assertEquals("${ConversationTexts.CALL_STARTED} ${Ledger.sentence(listOf("opened Viber"))}", end.answer)
         assertEquals(end.answer, end.reply)
+
+        // Spec 14.5: an earlier round acted, and the ledger has no words for it.
+        val acted = runner(environment()).endHeld(3, record().copy(acted = true), emptyList(), EndReason.CANCELLED, ConversationTexts.CALL_STARTED)
+        assertEquals("${ConversationTexts.CALL_STARTED} ${Ledger.UNNAMED}", acted.answer)
+        assertTrue(acted.report.acted)
     }
 
     // A goal that ended for good has given its final words, which named what waited: its inbox takes no later message, so
@@ -947,7 +954,7 @@ class GoalRunnerTest {
     }
 
     // Whole-plan re-review of plan 7D, N1, and its rounds 2 and 3: a round takes the screen's turn at its start and as every
-    // wait for the owner ends, also a pause ("Continue the goal?"), so it waits for an instant command that holds the screen; the turn names the owner's input that lets the round act, once: the input that started it at its
+    // wait for the owner ends, also a pause ("Continue the task?"), so it waits for an instant command that holds the screen; the turn names the owner's input that lets the round act, once: the input that started it at its
     // start, and the input that resumed it at the first turn after the resume. Every other turn names none, because the
     // round goes on by itself then. A turn that waited counts as a resume, so the run looks at the screen again.
     @Test

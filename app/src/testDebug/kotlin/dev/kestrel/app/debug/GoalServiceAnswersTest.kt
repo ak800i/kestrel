@@ -38,7 +38,7 @@ class GoalServiceAnswersTest {
         assertFalse(answer.contains("Mila"))
         // After a refusal: no service, the held goal posted without it, and its buttons; a control request without a service;
         // a refusal armed for the next start.
-        val held = GoalNotice(NoticeKind.HELD, "Continue the goal?", "Tap Continue in Kestrel's notification.", null, listOf(GoalAction.CANCEL, GoalAction.CONTINUE))
+        val held = GoalNotice(NoticeKind.HELD, "Continue the task?", "Tap Continue in Kestrel's notification.", null, listOf(GoalAction.CANCEL, GoalAction.CONTINUE))
         assertEquals(
             "service=stopped notice=none posted=held actions=cancel,continue progress=none types=none applied=none android=none " +
                 "androidTypes=none starts=1 refusals=1 refuse=armed focus=failed focusBy=focus focusTypes=none focusRequests=1 focusAnswered=1",

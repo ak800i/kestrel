@@ -6,6 +6,7 @@ import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.conversation.markdown.Block
 import dev.kestrel.app.conversation.markdown.MarkdownBlocks
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.TaskOutcome
 
 /** The owner's kinds of line in a transcript. */
 internal enum class OwnerLine { COMMAND, ANSWER, STEERING, TOO_LATE, CONTINUE }
@@ -45,8 +46,8 @@ internal enum class RowStatus { DONE, FAILED, REFUSED, NOT_RUN, INVALID, CANCELL
 internal sealed interface TranscriptItem {
     val key: String
 
-    /** Where the window of pages ends and the store holds more ([TranscriptPager]): before the first or after the last. */
-    data class Edge(override val key: String) : TranscriptItem
+    /** Where the window of pages ends and the store holds more ([TranscriptPager]): before the first or after the last. [beside] is the seq of the window's event there. */
+    data class Edge(override val key: String, val beside: Long? = null) : TranscriptItem
 
     /** The conversation was continued here (design 9.6 of sub-project 7). */
     data class Continued(override val key: String, val atWall: Long) : TranscriptItem
@@ -69,10 +70,16 @@ internal sealed interface TranscriptItem {
         override fun toString(): String = "KestrelQuestion(key=$key, text=${text.length} chars)"
     }
 
-    /** A command's final answer, drawn as Markdown (spec 22.2.5). */
-    data class Answer(override val key: String, val words: MarkdownText) : TranscriptItem {
-        override fun toString(): String = "Answer(key=$key, words=$words)"
+    /**
+     * A command's final answer, drawn as Markdown (spec 22.2.5): a task's in a card under its [outcome], and an answer without
+     * a run, such as to "remember", without one. [newest] for the conversation's last answer, which TalkBack reads out.
+     */
+    data class Answer(override val key: String, val words: MarkdownText, val outcome: TaskOutcome? = null, val newest: Boolean = false) : TranscriptItem {
+        override fun toString(): String = "Answer(key=$key, words=$words, outcome=$outcome)"
     }
+
+    /** A task's [outcome] above an answer that is too long for its card. */
+    data class Outcome(override val key: String, val outcome: TaskOutcome) : TranscriptItem
 
     /** A note in the record. */
     data class Note(override val key: String, val text: String) : TranscriptItem {

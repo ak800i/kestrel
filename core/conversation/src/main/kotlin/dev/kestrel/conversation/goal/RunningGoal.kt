@@ -25,6 +25,9 @@ interface GoalListener {
     /** Step [step] of the running round starts (1, 2, …); for the bar's step (design 10.5). Must not block. */
     fun stepStarted(step: Int)
 
+    /** What the running step does, as it acts (spec 8.9). Must not block. */
+    fun doing(text: String)
+
     /** Something that the goal's record needs; returns once the record holds it and is saved. */
     suspend fun traced(entry: TraceEntry)
 
@@ -136,6 +139,8 @@ class RunningGoal(
     override fun takeSteering(): List<Steer> = inbox.drain().map { it.steer }
 
     override fun stepStarted(step: Int) = listener.stepStarted(step)
+
+    override fun doing(text: String) = listener.doing(text)
 
     override suspend fun checklistChanged(checklist: Checklist) = listener.checklist(checklist)
 

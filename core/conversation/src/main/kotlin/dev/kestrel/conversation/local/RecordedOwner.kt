@@ -48,6 +48,7 @@ class RecordedOwner(private val owner: OwnerPort, private val traced: suspend (T
             Answer.No -> "no"
             is Answer.Text -> answer.text
             is Answer.Number -> answer.n.toString()
+            Answer.Always -> "always for this app"
             Answer.Silence, Answer.Interrupted -> null
         }
     }

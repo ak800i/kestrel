@@ -406,7 +406,7 @@ function Invoke-InstallStep {
     }
 }
 
-# After the owner's approval: waits until Kestrel's page shows the models (its title "Lightweight model", which only that
+# After the owner's approval: waits until Kestrel's page shows the models (its title "Everyday model", which only that
 # page shows; "Save" is below the lists of models, out of view), up to 5 minutes, turns on "Make default", scrolls to
 # "Save" and taps it itself, and checks that the default profile is a Copilot profile. On the A71 ($CustomTab), where Chrome is in front
 # until the sign-in ends, it records whether Kestrel's page came back to the front by itself (design D20, step 5; map
@@ -426,13 +426,13 @@ function Complete-SignIn([string]$StepName, [string]$Device, [switch]$CustomTab)
     $watch = [Diagnostics.Stopwatch]::StartNew()
     do {
         if ($CustomTab -and (Get-ResumedPackage @(Invoke-SettingsCommand -Serial $Device -Command 'dumpsys activity activities')) -eq 'dev.kestrel') { $back = $true }
-        $saved = [int](ConvertFrom-HookPairs (Invoke-Hook $Device screen-has @{ Package = 'dev.kestrel'; Label = 'Lightweight model' }))['count'] -gt 0
+        $saved = [int](ConvertFrom-HookPairs (Invoke-Hook $Device screen-has @{ Package = 'dev.kestrel'; Label = 'Everyday model' }))['count'] -gt 0
         if (-not $saved) { Start-Sleep -Seconds 2 }
     } while (-not $saved -and $watch.Elapsed.TotalMinutes -lt $limit)
     if (-not $saved -and $CustomTab -and -not $back) {
         # The Custom Tab opened in Kestrel's task, so the page comes back only with the tab cleared off it.
         Invoke-SettingsCommand -Serial $Device -Command 'am start -n dev.kestrel/.app.MainActivity --activity-clear-top --activity-single-top' | Out-Null
-        $saved = Wait-Label $Device 'Lightweight model' 120
+        $saved = Wait-Label $Device 'Everyday model' 120
     }
     if (-not $saved) {
         Add-Result $StepName 'failed: Kestrel''s page did not show the models after the code'

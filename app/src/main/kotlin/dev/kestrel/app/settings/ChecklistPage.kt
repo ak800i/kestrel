@@ -1,6 +1,7 @@
 package dev.kestrel.app.settings
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -8,9 +9,18 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
 
@@ -19,7 +29,7 @@ import dev.kestrel.app.R
  * battery step also names Samsung's "Never sleeping apps". [onOpenProviders] opens the page "Providers and profiles"
  * from the provider step (design D18 of sub-project 4). [onOpenSafety] opens the Safety page, whose suggestions the step
  * of the agent-free apps reviews (design D26 of sub-project 5). The model step downloads the models with [data], and
- * [onCheckModels] checks them again when a download ends (release plan).
+ * [onCheckModels] checks them again when a download ends (release plan). A done step is one line.
  */
 @Composable
 internal fun ChecklistPage(
@@ -38,6 +48,7 @@ internal fun ChecklistPage(
         val state = states.getValue(step)
         StepCard(step, state, samsung, onAction) {
             if (step == SetupStep.COPY_MODELS) {
+                Details(R.string.setup_models_details)
                 ModelDownloadStep(data, models, state in NEEDS_ACTION, onCheckModels)
                 ModelProblems(models)
             }
@@ -56,7 +67,7 @@ internal fun ChecklistPage(
 }
 
 @Composable
-private fun StepCard(
+internal fun StepCard(
     step: SetupStep,
     state: StepState,
     samsung: Boolean,
@@ -64,9 +75,23 @@ private fun StepCard(
     details: @Composable () -> Unit,
 ) {
     val texts = texts(step, samsung)
+    // A done step is one line, which a tap opens, as to choose the other voice.
+    var open by rememberSaveable(step, state) { mutableStateOf(state != StepState.DONE) }
+    if (!open) {
+        val described = "${stringResource(texts.title)}, ${stringResource(stateLabel(state))}"
+        Text(
+            "✓ ${stringResource(texts.title)}",
+            Modifier.fillMaxWidth()
+                .clickable(role = Role.Button) { open = true }
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .semantics { contentDescription = described },
+            style = MaterialTheme.typography.titleMedium,
+        )
+        return
+    }
     Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column(Modifier.padding(16.dp)) {
-            Text(stringResource(texts.title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(texts.title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
             Text(stringResource(stateLabel(state)), style = MaterialTheme.typography.labelLarge)
             val warning = texts.warning.takeIf { state == StepState.WARNING }
             Text(stringResource(warning ?: texts.detail), style = MaterialTheme.typography.bodyMedium)
@@ -81,6 +106,21 @@ private fun StepCard(
         }
     }
 }
+
+/** "Details", which a tap opens into [text]. */
+@Composable
+private fun Details(@StringRes text: Int) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    if (open) {
+        Text(stringResource(text), style = MaterialTheme.typography.bodySmall)
+    } else {
+        TextButton(onClick = { open = true }) { Text(stringResource(R.string.setup_details)) }
+    }
+}
+
+/** The title of [step], on the page and on the conversation screen's banner. */
+@StringRes
+internal fun stepTitle(step: SetupStep): Int = texts(step, samsung = false).title
 
 /** Names each missing or damaged model file, or says that Kestrel is checking them or could not (section 8.10). */
 @Composable
@@ -107,7 +147,6 @@ private class StepTexts(
 )
 
 private fun texts(step: SetupStep, samsung: Boolean): StepTexts = when (step) {
-    SetupStep.INSTALL -> StepTexts(R.string.setup_install_title, R.string.setup_install_detail)
     SetupStep.COPY_MODELS -> StepTexts(R.string.setup_models_title, R.string.setup_models_detail)
     SetupStep.ACCESSIBILITY_SERVICE -> StepTexts(
         R.string.setup_service_title,

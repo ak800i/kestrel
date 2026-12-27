@@ -8,7 +8,10 @@ import dev.kestrel.commands.GlobalCommand
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
 import dev.kestrel.commands.Target
+import dev.kestrel.conversation.channel.AnswerGate
+import dev.kestrel.conversation.channel.QuestionEnding
 import dev.kestrel.conversation.channel.QuestionKind
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.conversation.model.InputIntent
@@ -35,7 +38,8 @@ class RulesTest {
     private fun asked(kind: QuestionKind, from: State = acting, voice: Boolean = true): State {
         val phase = if (from.goal == GoalPhase.ACTING) GoalPhase.ASKING else from.goal
         val view = from.conversation.copy(goal = phase, asking = kind, question = 4)
-        return Rules.next(from.copy(conversation = view), Event.ChannelAsks(4, "Shall I?", kind, voice)).state.copy(speeches = 0)
+        return Rules.next(from.copy(conversation = view), Event.ChannelAsks(4, "Shall I?", kind)).state
+            .copy(speeches = 0, clearance = Clearance(4, spoken = true).takeIf { voice && AnswerGate.guarded(kind) })
     }
 
     @Test
@@ -1532,22 +1536,126 @@ class RulesTest {
         assertEquals(Work.IDLE, continued.state.work)
     }
 
-    // Design 6.5 of sub-project 7: a goal that the lock paused, and "Continue the goal?" after the unlock, spoken.
+    // Design 6.5 of sub-project 7: a goal that the lock paused, and "Continue the task?" after the unlock, spoken.
     private val pausedGoal = goal(GoalPhase.PAUSED).copy(screenOn = false)
+
+    // The spoken copy of the shown question number 4, after the voice channel's guard passed for question [cleared].
+    private fun spokenCopy(shown: State, cleared: Int?): State {
+        val guarded = if (cleared == null) shown else Rules.next(shown, Event.ChannelCleared(cleared)).state
+        val said = Rules.next(guarded, Event.ChannelSays(1, "Shall I?", arrival = 1, question = 4)).state
+        return Rules.next(said, Event.SpeechEnded(Reply.Channel(1, "Shall I?", question = 4), spoken = true)).state
+    }
+
+    // The voice asked guarded question number 4 of [kind] after its guard passed; [then] happens while it speaks.
+    private fun clearedQuestion(kind: QuestionKind, spoken: Boolean = true, vararg then: Event): State {
+        val view = VoiceView(open = true, goal = GoalPhase.ASKING, asking = kind, question = 4)
+        val asked = replay(listening.copy(conversation = view), Event.ChannelCleared(4), Event.ChannelAsks(4, "Shall I?", kind), *then)
+        return Rules.next(asked, Event.SpeechEnded(Reply.Question(4, "Shall I?"), spoken)).state
+    }
+
+    private val guardedKinds = listOf(QuestionKind.CONFIRM, QuestionKind.SCREENSHOT, QuestionKind.DELETE_HISTORY)
+
+    private fun approves(state: State): Boolean = heard(state, "Yes.").effects.any { it is Effect.Converse }
+
+    // Spec 12.4: the guard passed, and then a video started, whose "yes" the microphone hears.
+    @Test
+    fun audioThatStartsAfterTheGuardTakesTheSpokenAnswerBackUntilTheGuardPassesAgain() {
+        for (kind in guardedKinds) {
+            val question = clearedQuestion(kind)
+            assertTrue("$kind", approves(question))
+
+            val playing = Rules.next(question, Event.OtherAudio(playing = true)).state
+            assertEquals("$kind", Step(playing, listOf(Effect.Show(Feedback.Heard("Yes.")))), heard(playing, "Yes."))
+            // A short sound is over before its words are read.
+            assertFalse("$kind", approves(Rules.next(playing, Event.OtherAudio(playing = false)).state))
+            assertFalse("$kind while Kestrel spoke", approves(clearedQuestion(kind, then = arrayOf(Event.OtherAudio(playing = true), Event.OtherAudio(playing = false)))))
+
+            val again = replay(playing, Event.OtherAudio(playing = false), Event.ChannelCleared(4), Event.ChannelAsks(4, "Shall I?", kind))
+            assertTrue("$kind", approves(Rules.next(again, Event.SpeechEnded(Reply.Question(4, "Shall I?"), spoken = true)).state))
+        }
+        // Audio that stops takes nothing back, and an unguarded question needs no guard.
+        assertTrue(approves(Rules.next(clearedQuestion(QuestionKind.CONFIRM), Event.OtherAudio(playing = false)).state))
+        assertTrue(approves(Rules.next(asked(QuestionKind.YES_NO, voice = false), Event.OtherAudio(playing = true)).state))
+    }
+
+    // Spec 12.4: the voice left a part of the question out, such as a name that it can't say: Kestrel says so, and the card answers.
+    @Test
+    fun aGuardedQuestionThatWasSpokenOnlyPartlyIsAnsweredOnItsCard() {
+        for (kind in guardedKinds) {
+            val view = VoiceView(open = true, goal = GoalPhase.ASKING, asking = kind, question = 4)
+            val asked = replay(listening.copy(conversation = view), Event.ChannelCleared(4), Event.ChannelAsks(4, "Shall I?", kind))
+            val partly = Rules.next(asked, Event.SpeechEnded(Reply.Question(4, "Shall I?"), spoken = true, whole = false))
+
+            val told = Reply.Text(QuestionEnding.PART_UNSAID, kept = true)
+            assertFalse("$kind", approves(partly.state.copy(speeches = 0)))
+            assertEquals("$kind", listOf(Effect.Say(told)), partly.effects)
+            // The wait for the card's answer starts once Kestrel has said it.
+            val ended = Rules.next(partly.state, Event.SpeechEnded(told, spoken = true))
+            assertEquals("$kind", listOf(Effect.WaitForAnswer()), ended.effects)
+            assertFalse("$kind", approves(ended.state))
+        }
+    }
+
+    // Spec 12.4: a yes to words that Kestrel did not say to their end approves nothing.
+    @Test
+    fun aGuardedQuestionThatWasNotSpokenWholeTakesNoSpokenYes() {
+        for (kind in guardedKinds) {
+            assertFalse("$kind", approves(clearedQuestion(kind, spoken = false)))
+            assertFalse("$kind without the guard", approves(asked(kind, voice = false)))
+        }
+    }
+
+    // Spec 12.4: the conversation shows a typed send, delete or screenshot question while Kestrel listens, and another app's
+    // "yes" must not approve it.
+    @Test
+    fun aQuestionThatTheVoiceDidNotAskTakesNoSpokenYesForASendOrAScreenshot() {
+        for ((kind, words) in listOf(QuestionKind.CONFIRM to "Confirm.", QuestionKind.CONFIRM to "Yes.", QuestionKind.SCREENSHOT to "Yes.")) {
+            for (state in listOf(listening, runningCommand)) {
+                val shown = state.copy(conversation = VoiceView(open = true, goal = GoalPhase.ASKING, asking = kind, question = 4))
+                assertTrue("$kind", heard(shown, words).effects.none { it is Effect.Converse })
+
+                // Its spoken copy passed the voice channel's guard against another app's audio: its answer counts from then on.
+                val copied = spokenCopy(shown, cleared = 4)
+                val answer = (heard(copied, words).effects.single { it is Effect.Converse } as Effect.Converse).intent as InputIntent.Answer
+                assertEquals("$kind", 4 to AnswerSource.CLEARED, answer.question to answer.source)
+
+                // Not after a copy that did not pass, for another question, or once the voice gave the question back.
+                val guarded = spokenCopy(shown, cleared = null)
+                val other = spokenCopy(shown, cleared = 3)
+                val withdrawn = Rules.next(copied, Event.ChannelWithdraws(4)).state
+                for (closed in listOf(guarded, other, withdrawn)) assertTrue("$kind", heard(closed, words).effects.none { it is Effect.Converse })
+            }
+        }
+    }
+
+    // Spec 8.9: progress plays only into silence, and while nothing waits for the owner's words.
+    @Test
+    fun progressIsSpokenOnlyWhileNothingElseIsSaidOrAsked() {
+        val progress = Event.ChannelNarrates(7, "Opening Keep", arrival = 1)
+        assertEquals(listOf(Effect.Say(Reply.Channel(7, "Opening Keep"))), Rules.next(acting, progress).effects)
+
+        val busy = listOf(
+            acting.copy(speeches = 1), acting.copy(work = Work.AWAITING_TASK), acting.copy(work = Work.RUNNING_COMMAND), asked(QuestionKind.YES_NO),
+            acting.copy(conversation = acting.conversation.copy(asking = QuestionKind.CONFIRM, question = 4)), acting.copy(stoppedThrough = 1),
+            acting.copy(mode = Mode.OFF), acting.copy(mode = Mode.IN_CALL),
+        )
+        for (state in busy) assertEquals(Step(state, listOf(Effect.EndReply(7))), Rules.next(state, progress))
+        assertEquals(listOf(Effect.StopReply(7)), Rules.next(acting.copy(speeches = 1), Event.ChannelEnds(7)).effects)
+    }
 
     private fun continueAsked(): State = asked(QuestionKind.CONTINUE_GOAL, goal(GoalPhase.PAUSED))
 
     @Test
     fun kestrelOverContinueTheGoalLeavesTheQuestionOpen() {
-        // The spotter hears "Kestrel" while Kestrel still speaks "Continue the goal?".
+        // The spotter hears "Kestrel" while Kestrel still speaks "Continue the task?".
         val paused = goal(GoalPhase.PAUSED)
         val view = paused.conversation.copy(asking = QuestionKind.CONTINUE_GOAL, question = 4)
-        val speaking = Rules.next(paused.copy(conversation = view), Event.ChannelAsks(4, "Continue the goal?", QuestionKind.CONTINUE_GOAL)).state
+        val speaking = Rules.next(paused.copy(conversation = view), Event.ChannelAsks(4, "Continue the task?", QuestionKind.CONTINUE_GOAL)).state
 
         val spotted = Rules.next(speaking, Event.Spotted(Keyword.KESTREL)).state
         assertEquals(VoiceQuestion(4, QuestionKind.CONTINUE_GOAL), spotted.openQuestion)
         assertEquals(Work.IDLE, spotted.work)
-        val yes = heard(Rules.next(spotted, Event.SpeechEnded(Reply.Question(4, "Continue the goal?"), spoken = true)).state, "Kestrel, continue.", named = true)
+        val yes = heard(Rules.next(spotted, Event.SpeechEnded(Reply.Question(4, "Continue the task?"), spoken = true)).state, "Kestrel, continue.", named = true)
         assertEquals(InputIntent.Answer(ChannelAnswer.Yes, question = 4), (yes.effects.last() as Effect.Converse).intent)
     }
 
@@ -1563,7 +1671,7 @@ class RulesTest {
             ),
             Rules.next(asked, replacing).effects,
         )
-        // A command after the name answers "Continue the goal?" as steering (design 6.5 of sub-project 7).
+        // A command after the name answers "Continue the task?" as steering (design 6.5 of sub-project 7).
         val steering = Event.Heard("Kestrel, open Viber.", named = true)
         assertEquals(Effect.Converse(InputIntent.Command("open Viber."), steering), Rules.next(asked, steering).effects.last())
         // Without the question, as during a call with the phone unlocked, an instant command runs.
@@ -1685,12 +1793,12 @@ class RulesTest {
 
     // The controller's decision of 2026-11-25: an answer needs no screen, so while an instant command runs without a
     // question of its own, the owner's answer to the conversation's open question reaches it with its number, and the
-    // command goes on, also for "Continue the goal?". While the command asks, its own question takes the words.
+    // command goes on, also for "Continue the task?". While the command asks, its own question takes the words.
     @Test
     fun anAnswerToTheConversationsQuestionWhileAnInstantCommandRunsLeavesTheCommandRunning() {
-        fun asking(kind: QuestionKind, from: State = runningCommand, voice: Boolean = true): State {
+        fun asking(kind: QuestionKind, from: State = runningCommand): State {
             val view = from.conversation.copy(open = true, asking = kind, question = 4)
-            val asked = Rules.next(from.copy(conversation = view), Event.ChannelAsks(4, "Remember that?", kind, voice)).state
+            val asked = Rules.next(from.copy(conversation = view), Event.ChannelAsks(4, "Remember that?", kind)).state
             return Rules.next(asked, Event.SpeechEnded(Reply.Question(4, "Remember that?"), spoken = true)).state
         }
         val question = asking(QuestionKind.YES_NO)
@@ -1707,12 +1815,12 @@ class RulesTest {
         }
         // Words that are no answer keep today's path, and so do the answers that only the card may give.
         assertTrue(heard(question, "Scroll up").effects.none { it is Effect.Converse || it == Effect.CancelCommand })
-        assertTrue(heard(asking(QuestionKind.YES_NO, voice = false), "Yes.").effects.none { it is Effect.Converse })
+        assertTrue(heard(asking(QuestionKind.CONFIRM), "Yes.").effects.none { it is Effect.Converse })
         // While the command asks, its own question takes the words.
         val both = Rules.next(question, Event.CommandAsks(1, "Which one?")).state.copy(speeches = 0)
         assertTrue(heard(both, "Yes.").effects.last() is Effect.AnswerCommand)
 
-        // A paused goal's "Continue the goal?" is answered as any question, and the command goes on: the resumed round
+        // A paused goal's "Continue the task?" is answered as any question, and the command goes on: the resumed round
         // takes the screen's turn itself (ScreenWanted; whole-plan re-review of plan 7D, N1).
         val paused = asking(QuestionKind.CONTINUE_GOAL, runningCommand.copy(conversation = VoiceView(open = true, goal = GoalPhase.PAUSED)))
         assertEquals(Work.RUNNING_COMMAND, heard(paused, "No.").state.work)
@@ -1763,7 +1871,7 @@ class RulesTest {
             ),
             Rules.next(acting, forget).effects,
         )
-        // In every phase: while the goal asks, while it is paused, during "Continue the goal?" and during a hand-over.
+        // In every phase: while the goal asks, while it is paused, during "Continue the task?" and during a hand-over.
         val remember = Event.Heard("Stop. Kestrel, remember that the gate code is blue.", named = true)
         for (state in listOf(asked(QuestionKind.CONFIRM), goal(GoalPhase.PAUSED), continueAsked(), handedOver())) {
             val step = Rules.next(state, remember)

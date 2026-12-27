@@ -22,11 +22,11 @@ import java.net.URISyntaxException
  * yes names its host and the app that opens it, both read from the link and the activity that `:app` resolved for it,
  * never from the model's words. When the code cannot fill a
  * question (no title, a title that is the app's name, a field that it cannot read, a recipient that it cannot parse), it
- * hands over instead of asking.
+ * hands over instead of asking. A question says nothing of how to answer it: the channel that speaks it adds the ending that
+ * fits what listens then (`QuestionEnding`), and the card has its buttons.
  */
 object ConfirmationBuilder {
     private const val SPOKEN_LIMIT = 200
-    private const val TAIL = " Say confirm or cancel."
     private const val LINK_UNKNOWN = "I can't tell where this link goes. Please open it yourself if you want it, then say 'Kestrel, continue'."
 
     fun build(proposal: Proposal, screen: ScreenSnapshot, category: Category, task: TaskSafety, why: String? = null): Decision {
@@ -46,16 +46,16 @@ object ConfirmationBuilder {
         val pressed = ContextRules.pressed(screen, index, point)
         val targetKey = proposal.targetKey ?: pressed?.let { screen.elements[it].key }
         val targetBounds = (element ?: pressed?.let { screen.elements[it] })?.bounds
-        fun ask(body: String, content: String?, recipients: List<String> = emptyList()): Decision {
-            val question = prefix + body + TAIL
+        fun ask(body: String, content: String?, recipients: List<String> = emptyList(), omits: Boolean = false): Decision {
+            val question = prefix + body
             return Decision.Confirm(
-                Confirmation(question, spoken(prefix, body, content), category, recipients, app, content, targetKey, targetBounds),
+                Confirmation(question, spoken(prefix, body, content), category, recipients, app, content, targetKey, targetBounds, omits),
             )
         }
         when (proposal.kind) {
             ActionKind.SHARE_MEDIA -> {
                 val receiver = appName(proposal.receivingAppLabel, proposal.receivingPackage)
-                return ask("Open $receiver's share screen with ${items(proposal.shareCount)}?", null)
+                return ask("Open $receiver's share screen with ${items(proposal.shareCount)}?", null, omits = true)
             }
             ActionKind.COMPOSE_SMS -> return ask("Open the messages app with a text message?", null)
             ActionKind.ADD_CONTACT -> {
@@ -86,7 +86,7 @@ object ConfirmationBuilder {
             val chat = window?.takeIf { ContextRules.messageField(screen, it.id) != null }
                 ?.let { ScreenTitle.of(screen, it, label, withRule3 = false) }
                 ?.takeIf { !sameName(it, label) }
-            if (chat != null) return ask("Share this from $app? It may go to $chat at once.", null, listOf(chat))
+            if (chat != null) return ask("Share this from $app? It may go to $chat at once.", null, listOf(chat), omits = true)
             return ask("Share this from $app? You'll choose the chat next.", null)
         }
         if (category == Category.SENDING && window != null) {
@@ -98,9 +98,9 @@ object ConfirmationBuilder {
                 val recipients = flowRecipients(screen, pressed, window, flow, proposal.receivingAppLabel ?: label) ?: return handOver
                 val what = flow.count?.let { items(it) } ?: "this"
                 // A target of Android's share sheet is an app or a direct-share chat (review 2 M9).
-                if (ContextRules.isShareSheet(screen, window)) return ask("Share $what with ${recipients.joinToString(" and ")}?", what, recipients)
+                if (ContextRules.isShareSheet(screen, window)) return ask("Share $what with ${recipients.joinToString(" and ")}?", what, recipients, omits = true)
                 val receiver = appName(proposal.receivingAppLabel ?: label, flow.receivingPackage)
-                return ask("Send $what to ${recipients.joinToString(" and ")} on $receiver?", what, recipients)
+                return ask("Send $what to ${recipients.joinToString(" and ")} on $receiver?", what, recipients, omits = true)
             }
             val title = ScreenTitle.of(screen, window, label, withRule3 = false)
                 ?.takeIf { !sameName(it, label) } ?: return handOver
@@ -114,7 +114,7 @@ object ConfirmationBuilder {
                 ?.takeIf { !sameName(it, label) }
                 ?.let { Placeholders.forConfirmation(task.hide(it)) }
             val scope = DeleteScope.of(screen, pressed, window)
-            if (scope is DeleteScope.Selection) return ask("Delete ${scope.count} ${if (scope.count == 1) "item" else "items"} in $app?", "${scope.count}")
+            if (scope is DeleteScope.Selection) return ask("Delete ${scope.count} ${if (scope.count == 1) "item" else "items"} in $app?", "${scope.count}", omits = true)
             val row = (scope as? DeleteScope.Row)?.let { rowShown(screen, it.row, task) }
             return when {
                 row != null -> ask("Delete '$row' in $app?", row)
@@ -142,7 +142,7 @@ object ConfirmationBuilder {
         if (target == null || place == null) return Decision.HandOver(HandOver(HandOverKind.RECIPIENT, LINK_UNKNOWN))
         val app = appName(proposal.receivingAppLabel, target)
         val body = "Open $place in $app? It sends what the link holds."
-        return Decision.Confirm(Confirmation(prefix + body + TAIL, spoken(prefix, body, null), category, listOf(place), app, link, null, null))
+        return Decision.Confirm(Confirmation(prefix + body, spoken(prefix, body, null), category, listOf(place), app, link, null, null, omits = true))
     }
 
     /** An https link's host; for another scheme "a <scheme> link", because `whatsapp://send` names an action, not a host. */
@@ -240,7 +240,7 @@ object ConfirmationBuilder {
         val shown = Placeholders.forConfirmation(body)
         val sentence = "Send an e-mail to ${main.joinToString(" and ")}$copyText, subject '$subject'$extra: '$shown'?"
         return Decision.Confirm(
-            Confirmation(prefix + sentence + TAIL, spoken(prefix, sentence, shown), category, recipients, app, shown, targetKey, targetBounds),
+            Confirmation(prefix + sentence, spoken(prefix, sentence, shown), category, recipients, app, shown, targetKey, targetBounds, omits = extra.isNotEmpty()),
         )
     }
 
@@ -262,9 +262,9 @@ object ConfirmationBuilder {
 
     /** The spoken question: a content over 200 characters is cut at its last word before 200, with how much is left. */
     fun spoken(prefix: String, body: String, content: String?): String {
-        if (content == null || content.length <= SPOKEN_LIMIT) return prefix + body + TAIL
+        if (content == null || content.length <= SPOKEN_LIMIT) return prefix + body
         val cut = content.substring(0, SPOKEN_LIMIT).substringBeforeLast(' ').ifEmpty { content.substring(0, SPOKEN_LIMIT) }
         val left = content.length - cut.length
-        return prefix + body.replace(content, "$cut… and $left more characters") + TAIL
+        return prefix + body.replace(content, "$cut… and $left more characters")
     }
 }

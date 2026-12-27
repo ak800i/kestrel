@@ -4,23 +4,31 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.AppGraph
+import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.conversation.AndroidConversationClock
 import dev.kestrel.app.conversation.CardChoice
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.customization.SkillDrafting
+import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.customization.skills.SkillChoice
 import dev.kestrel.providers.chat.Part
+import dev.kestrel.safety.SafetySettings
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.ZoneId
@@ -139,6 +147,20 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
      */
     val suggestions = SuggestionReads(viewModelScope, graph.suggestions, graph.skillDrafting, graph.skillDrafts.states, graph.ownerFolder::changed, graph::report)
 
+    private val safety = graph.settings.observe(SettingKeys.SAFETY).map<SafetySettings, SafetySettings?> { it }
+        .catch { error ->
+            graph.report("Reading the safety mode for the conversation screen", error)
+            emit(null)
+        }
+        .onStart { emit(null) }
+
+    /** Whether Kestrel listens, what Speak does now, and the safety mode, for the status line and the Speak button. */
+    val talk: StateFlow<TalkStatus> = combine(graph.listening.state, graph.listening.sessionPhase, safety, TalkStatus::of)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, TalkStatus())
+
+    /** The status line's tap: starts, pauses or resumes listening, as the Quick Settings tile does (spec 8.6). */
+    fun toggleListening() = graph.listening.send(Event.Toggle)
+
     /** The wall clock of the conversation's times, which the transcript's seconds count on. */
     val nowWall: () -> Long = AndroidConversationClock::wallMillis
 
@@ -214,6 +236,7 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
         front = inFront
         feed.inFront(inFront)
         graph.cardDesk.screenInFront(inFront)
+        graph.outcomes.screenInFront(inFront)
         graph.textChannel.composing(words && front)
     }
 
@@ -227,6 +250,17 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
 
     fun openPast() {
         pages.value = PastPagesState()
+    }
+
+    /**
+     * The tap on an outcome's notification (spec 14.6): conversation [id]'s page, unless the screen shows that conversation,
+     * which it knows once the conversation has been restored, as after a tap that started Kestrel's process.
+     */
+    fun openOutcome(id: ConversationId) {
+        viewModelScope.launch {
+            graph.conversations.awaitRestored()
+            pages.value = if (id == view.value.id) null else PastPagesRules.opened(PastPagesState(), id)
+        }
     }
 
     fun closePast() {

@@ -14,8 +14,8 @@ class HistoryBudgetFieldTest {
         val windows = ModelWindows(lightweight = ModelWindow(128_000), versatile = ModelWindow(1_000_000), localOllama = false)
         assertEquals(
             listOf(
-                "Lightweight model's window: 128,000 tokens.",
-                "Versatile model's window: 1,000,000 tokens.",
+                "Everyday model's window: 128,000 tokens.",
+                "Stronger model's window: 1,000,000 tokens.",
                 "Automatic keeps as much of a long task as the model accepts. A chosen number can only be lower: each step costs less, but Kestrel remembers less of a long task.",
             ),
             HistoryBudgetField.lines(windows),
@@ -51,8 +51,8 @@ class HistoryBudgetFieldTest {
         val neither = ModelWindows(lightweight = ModelWindow(null), versatile = ModelWindow(null), localOllama = false)
         assertEquals(
             listOf(
-                "Lightweight model's window: unknown.",
-                "Versatile model's window: unknown.",
+                "Everyday model's window: unknown.",
+                "Stronger model's window: unknown.",
                 "Automatic keeps as much of a long task as the model accepts. A chosen number can only be lower: each step costs less, but Kestrel remembers less of a long task.",
                 note,
             ),
@@ -78,8 +78,8 @@ class HistoryBudgetFieldTest {
         val copilot = ModelWindows(lightweight = ModelWindow(400_000, promptLimit = 272_000), versatile = ModelWindow(200_000), localOllama = false)
         assertEquals(
             listOf(
-                "Lightweight model's window: 400,000 tokens; a request may hold up to 272,000 tokens.",
-                "Versatile model's window: 200,000 tokens.",
+                "Everyday model's window: 400,000 tokens; a request may hold up to 272,000 tokens.",
+                "Stronger model's window: 200,000 tokens.",
                 "Automatic keeps as much of a long task as the model accepts. A chosen number can only be lower: each step costs less, but Kestrel remembers less of a long task.",
             ),
             HistoryBudgetField.lines(copilot),
@@ -89,7 +89,7 @@ class HistoryBudgetFieldTest {
         assertNull(HistoryBudgetField.save(automatic = false, "272,000", copilot, saved::add))
         assertEquals("Type a number of tokens from 16,000 to 272,000.", HistoryBudgetField.save(automatic = false, "272,001", copilot, saved::add))
         val promptOnly = ModelWindows(lightweight = ModelWindow(null, promptLimit = 100_000), versatile = ModelWindow(null, promptLimit = 90_000), localOllama = false)
-        assertEquals("Lightweight model's window: unknown; a request may hold up to 100,000 tokens.", HistoryBudgetField.lines(promptOnly).first())
+        assertEquals("Everyday model's window: unknown; a request may hold up to 100,000 tokens.", HistoryBudgetField.lines(promptOnly).first())
         assertEquals(HistoryBudgetField.COST, HistoryBudgetField.lines(promptOnly).last())
         assertEquals("Type a number of tokens from 16,000 to 100,000.", HistoryBudgetField.save(automatic = false, "100,001", promptOnly, saved::add))
 
@@ -104,10 +104,10 @@ class HistoryBudgetFieldTest {
         val large = ModelWindows(lightweight = ModelWindow(8_192), versatile = ModelWindow(128_000), localOllama = true)
         assertEquals(
             listOf(
-                "Lightweight model's window: 8,192 tokens.",
-                "Versatile model's window: 128,000 tokens.",
+                "Everyday model's window: 8,192 tokens.",
+                "Stronger model's window: 128,000 tokens.",
                 "Automatic keeps as much of a long task as the model accepts. A chosen number can only be lower: each step costs less, but Kestrel remembers less of a long task.",
-                "On a local Ollama server, a chosen number applies in full only up to 3,276 tokens for the lightweight model and 25,395 for the versatile model.",
+                "On a local Ollama server, a chosen number applies in full only up to 3,276 tokens for the everyday model and 25,395 for the stronger model.",
             ),
             HistoryBudgetField.lines(large),
         )
@@ -117,7 +117,7 @@ class HistoryBudgetFieldTest {
         assertEquals("Type a number of tokens from 16,000 to 25,395.", HistoryBudgetField.save(automatic = false, "25,396", large, saved::add))
         val unknown = ModelWindows(lightweight = ModelWindow(null), versatile = ModelWindow(null), localOllama = true)
         assertEquals(
-            "On a local Ollama server, a chosen number applies in full only up to 25,395 tokens for the lightweight model and 25,395 for the versatile model.",
+            "On a local Ollama server, a chosen number applies in full only up to 25,395 tokens for the everyday model and 25,395 for the stronger model.",
             HistoryBudgetField.lines(unknown).last(),
         )
         assertEquals("Type a number of tokens from 16,000 to 25,395.", HistoryBudgetField.save(automatic = false, "1,000,000", unknown, saved::add))

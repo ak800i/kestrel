@@ -47,6 +47,9 @@ import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.providers.catalog.ModelEntry
+import dev.kestrel.providers.cost.Price
+import dev.kestrel.providers.cost.PriceChoice
 import dev.kestrel.screen.overlay.CARD_ARMING_MILLIS
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -103,7 +106,7 @@ class ConversationViewsTest {
     private fun show(
         ui: MutableState<ScreenUi>,
         items: List<TranscriptItem> = emptyList(),
-        setupNeeded: Boolean = false,
+        nextStep: Int? = null,
         visit: MutableState<Int> = mutableStateOf(0),
         total: String? = null,
         choices: PickerChoices = PickerChoices(),
@@ -112,7 +115,7 @@ class ConversationViewsTest {
             var words by remember { mutableStateOf("") }
             CompositionLocalProvider(LocalScreenVisit provides visit.value) {
                 MaterialTheme {
-                    ConversationScreen(ui.value, words, { words = it }, setupNeeded, 0, total, choices, actions, reply = null, onReplied = {}) { modifier, raiseKeyboard ->
+                    ConversationScreen(ui.value, words, { words = it }, nextStep, 0, total, choices, actions, reply = null, onReplied = {}) { modifier, raiseKeyboard ->
                         TranscriptList(items, atConversationEnd = true, zone, transcriptActions, { card -> CardRow(card, onReply = raiseKeyboard, actions = actions) }, modifier)
                     }
                 }
@@ -260,7 +263,7 @@ class ConversationViewsTest {
     @Test
     fun theModelPickerShowsTheChoiceAndOffersAutoAndEachProfilesModels() {
         val luna = ModelChoice.Pinned("profile-1", "gpt-6-luna")
-        val choices = listOf(PickerProfile("profile-1", "Copilot", listOf(PickerModel(luna, "GPT-6 Luna"))))
+        val choices = listOf(PickerProfile("profile-1", "Copilot", listOf(PickerModel(luna, ModelEntry("gpt-6-luna", "GPT-6 Luna"), PriceChoice(Price.FREE, known = true)))))
         show(mutableStateOf(ui()), choices = PickerChoices(choices))
 
         compose.onNodeWithTag(MODEL_PICKER_TAG).assertIsDisplayed().performClick()
@@ -275,7 +278,7 @@ class ConversationViewsTest {
     @Test
     fun thePickerSaysWhenItsNewestReadFailedAndKeepsTheLastModels() {
         val luna = ModelChoice.Pinned("profile-1", "gpt-6-luna")
-        val choices = listOf(PickerProfile("profile-1", "Copilot", listOf(PickerModel(luna, "GPT-6 Luna"))))
+        val choices = listOf(PickerProfile("profile-1", "Copilot", listOf(PickerModel(luna, ModelEntry("gpt-6-luna", "GPT-6 Luna"), PriceChoice(Price.FREE, known = true)))))
         show(mutableStateOf(ui()), choices = PickerChoices(choices, failed = true))
 
         compose.onNodeWithTag(MODEL_PICKER_TAG).performClick()
@@ -348,7 +351,7 @@ class ConversationViewsTest {
 
     @Test
     fun aHeldGoalsCardHasStopThenContinue() {
-        val card = OwnerCard(5, "Continue the goal?", listOf(CardChoice.Stop, CardChoice.Continue), question = 5, kind = QuestionKind.CONTINUE_GOAL)
+        val card = OwnerCard(5, "Continue the task?", listOf(CardChoice.Stop, CardChoice.Continue), question = 5, kind = QuestionKind.CONTINUE_GOAL)
         val view = ConversationView(goal = GoalPhase.ACTING, asking = QuestionKind.CONTINUE_GOAL)
         show(mutableStateOf(ConversationScreenRules.ui(ScreenState(), view, card)), inline(card))
         compose.mainClock.advanceTimeBy(CARD_ARMING_MILLIS)
@@ -381,14 +384,15 @@ class ConversationViewsTest {
 
     @Test
     fun sendWaitsForWordsAndTheBannerOpensTheChecklist() {
-        show(mutableStateOf(ui()), setupNeeded = true)
+        show(mutableStateOf(ui()), nextStep = R.string.setup_provider_title)
 
         compose.onNodeWithText(text(R.string.conversation_empty)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.conversation_send)).assertIsNotEnabled()
         compose.onNodeWithTag(FIELD_TAG).performTextInput("Open Viber")
         compose.onNodeWithText(text(R.string.conversation_send)).assertIsEnabled().performClick()
         compose.onNodeWithText(text(R.string.conversation_speak)).performClick()
-        compose.onNodeWithText(text(R.string.conversation_setup)).performClick()
+        compose.onNodeWithText(text(R.string.conversation_setup, text(R.string.setup_provider_title))).performClick()
+        compose.onNodeWithText(text(R.string.conversation_more)).performClick()
         compose.onNodeWithText(text(R.string.conversation_settings)).performClick()
 
         assertEquals(listOf("send", "speak", "setup", "settings"), done)

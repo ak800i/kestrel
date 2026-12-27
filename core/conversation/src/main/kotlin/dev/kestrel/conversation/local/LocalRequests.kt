@@ -101,7 +101,7 @@ class LocalRequests(
 
     private suspend fun deleteHistory(dialogue: Dialogue, stored: suspend () -> Unit): LocalOutcome {
         val question = ConversationTexts.DELETE_HISTORY_QUESTION
-        if (dialogue.question(question, RequestQuestion.DELETE_HISTORY, "$question ${ConversationTexts.SAY_YES_OR_NO}") != ChannelAnswer.Yes) return LocalOutcome.Quiet
+        if (dialogue.question(question, RequestQuestion.DELETE_HISTORY) != ChannelAnswer.Yes) return LocalOutcome.Quiet
         return if (deleteAll(stored)) LocalOutcome.Deleted(ConversationTexts.HISTORY_DELETED) else LocalOutcome.Reply(ConversationTexts.HISTORY_NOT_DELETED)
     }
 

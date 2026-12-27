@@ -147,7 +147,7 @@ internal object VoiceTests {
         val listening = graph.listening
         check(listening.state.value.mode == Mode.OFF) { "Listening is already on" }
         // The conversation that the device keeps, also from an earlier suite, must not take a transcript: through the
-        // follow-up window, "Continue the goal?" or a report kept for the owner. A test that needs a conversation opens it.
+        // follow-up window, "Continue the task?" or a report kept for the owner. A test that needs a conversation opens it.
         ConversationTests.close()
         useMicrophone(microphone)
         listening.send(Event.Toggle)

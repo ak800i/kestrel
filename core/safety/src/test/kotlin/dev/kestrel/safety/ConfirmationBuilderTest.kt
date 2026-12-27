@@ -3,6 +3,7 @@ package dev.kestrel.safety
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScrollAxis
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,7 +28,7 @@ class ConfirmationBuilderTest {
 
         val asked = confirmation(ConfirmationBuilder.build(send(button), screen.snapshot(), Category.SENDING, task))
 
-        assertEquals("Send to Ana Petrović on Telegram: 'I'm 10 minutes late'? Say confirm or cancel.", asked.question)
+        assertEquals("Send to Ana Petrović on Telegram: 'I'm 10 minutes late'?", asked.question)
         assertEquals(listOf("Ana Petrović"), asked.recipients)
         assertTrue(asked.sameAs(confirmation(ConfirmationBuilder.build(send(button), screen.snapshot(), Category.SENDING, task))))
         val changed = chat("Ana Petrović", "I'm 20 minutes late")
@@ -64,14 +65,58 @@ class ConfirmationBuilderTest {
 
         val asked = confirmation(ConfirmationBuilder.build(send(school), screen.snapshot(), Category.SENDING, flow))
 
-        assertEquals("Send 3 photos to Back to school and Close friends on Telegram? Say confirm or cancel.", asked.question)
+        assertEquals("Send 3 photos to Back to school and Close friends on Telegram?", asked.question)
         assertEquals(listOf("Back to school", "Close friends"), asked.recipients)
         assertEquals(Decision.HandOver(HandOver.of(HandOverKind.RECIPIENT)), ConfirmationBuilder.build(send(nameless), screen.snapshot(), Category.SENDING, flow))
         // Android's share sheet: its target is an app or a direct-share chat.
         val sheet = TestScreen("com.android.intentresolver")
         val grid = sheet.add(1200, null, className = "androidx.recyclerview.widget.RecyclerView", height = 600, clickable = false)
         val telegram = sheet.add(1200, "Telegram", parent = grid, right = 250)
-        assertEquals("Share 3 photos with Telegram? Say confirm or cancel.", confirmation(ConfirmationBuilder.build(send(telegram), sheet.snapshot(), Category.SENDING, flow)).question)
+        assertEquals("Share 3 photos with Telegram?", confirmation(ConfirmationBuilder.build(send(telegram), sheet.snapshot(), Category.SENDING, flow)).question)
+    }
+
+    // Spec 12.4: a question that counts media, or says "this", describes nothing of what goes out.
+    @Test
+    fun aShareOfMediaLeavesOutWhatTheMediaShow() {
+        val open = Proposal("share_media", ActionKind.SHARE_MEDIA, Category.SENDING, shareCount = ShareCount(3, 0), receivingAppLabel = "Telegram")
+        val screen = TestScreen(SelfChats.TELEGRAM)
+        val list = screen.add(300, null, className = "androidx.recyclerview.widget.RecyclerView", height = 600, clickable = false)
+        val ana = screen.add(300, "Ana", parent = list, height = 140)
+        val sheet = TestScreen("com.android.intentresolver")
+        val grid = sheet.add(1200, null, className = "androidx.recyclerview.widget.RecyclerView", height = 600, clickable = false)
+        val telegram = sheet.add(1200, "Telegram", parent = grid, right = 250)
+        val (stranger, _) = chat("Stranger", "Hi")
+        val share = stranger.add(200, "Share my phone number")
+        val uncounted = task.copy(shareFlow = ShareFlow(SelfChats.TELEGRAM, emptyList(), null, serial = 1))
+
+        val asked = listOf(
+            "Open Telegram's share screen with 3 photos?" to ConfirmationBuilder.build(open, screen.snapshot(), Category.SENDING, task),
+            "Send 3 photos to Ana on Telegram?" to ConfirmationBuilder.build(send(ana), screen.snapshot(), Category.SENDING, flow),
+            "Send this to Ana on Telegram?" to ConfirmationBuilder.build(send(ana), screen.snapshot(), Category.SENDING, uncounted),
+            "Share 3 photos with Telegram?" to ConfirmationBuilder.build(send(telegram), sheet.snapshot(), Category.SENDING, flow),
+            "Share this from Telegram? It may go to Stranger at once." to ConfirmationBuilder.build(send(share), stranger.snapshot(), Category.SENDING, task),
+        )
+
+        assertEquals(asked.map { it.first to false }, asked.map { (_, decision) -> confirmation(decision).let { it.question to it.saidWhole } })
+    }
+
+    // Spec 12.4: a selection's question counts its items and names none, so nobody hears what a yes deletes.
+    @Test
+    fun aSelectionsDeleteCountsItsItemsAndLeavesOutWhichTheyAre() {
+        val screen = TestScreen("com.google.android.keep")
+        val list = screen.add(300, null, className = "androidx.recyclerview.widget.RecyclerView", height = 900, clickable = false)
+        for ((index, name) in listOf("Milk", "Rent", "Keys").withIndex()) {
+            val top = 300 + index * 150
+            val row = screen.add(top, null, parent = list, height = 140)
+            screen.add(top + 10, name, parent = row, clickable = false, height = 40)
+            screen.add(top + 10, null, parent = row, className = "android.widget.CheckBox", checkable = true, checked = true, left = 900, height = 40)
+        }
+        val delete = screen.add(80, "Delete", left = 850)
+
+        val asked = confirmation(ConfirmationBuilder.build(send(delete, "Keep"), screen.snapshot(), Category.DELETING, task))
+
+        assertEquals("Delete 3 items in Keep?", asked.question)
+        assertFalse(asked.saidWhole)
     }
 
     @Test
@@ -85,7 +130,7 @@ class ConfirmationBuilderTest {
 
         val asked = confirmation(ConfirmationBuilder.build(atMarko, screen.snapshot(), Category.SENDING, flow))
 
-        assertEquals("Send 3 photos to Marko and Close friends on Telegram? Say confirm or cancel.", asked.question)
+        assertEquals("Send 3 photos to Marko and Close friends on Telegram?", asked.question)
         assertEquals(listOf("Marko", "Close friends"), asked.recipients)
     }
 
@@ -101,7 +146,7 @@ class ConfirmationBuilderTest {
 
         // A chat that the flow did not select: Kestrel cannot tell where the tap sends (review 2 C1).
         assertEquals(Decision.HandOver(HandOver.of(HandOverKind.RECIPIENT)), ConfirmationBuilder.build(send(markoSend), marko.snapshot(), Category.SENDING, flow))
-        assertEquals("Send 3 photos to Ana on Telegram? Say confirm or cancel.", confirmation(ConfirmationBuilder.build(send(anaSend), ana.snapshot(), Category.SENDING, flow)).question)
+        assertEquals("Send 3 photos to Ana on Telegram?", confirmation(ConfirmationBuilder.build(send(anaSend), ana.snapshot(), Category.SENDING, flow)).question)
         assertEquals(listOf("Ana"), confirmation(ConfirmationBuilder.build(send(dialogSend), dialog.snapshot(), Category.SENDING, flow)).recipients)
         assertEquals(Decision.HandOver(HandOver.of(HandOverKind.RECIPIENT)), ConfirmationBuilder.build(send(silentSend), silent.snapshot(), Category.SENDING, flow))
         // A chat whose message field is empty is still a chat: a message in its list never names a recipient (review 2-2 New 1).
@@ -111,7 +156,7 @@ class ConfirmationBuilderTest {
         val bar = empty.add(1700, "Share my phone number")
         assertEquals(Decision.HandOver(HandOver.of(HandOverKind.RECIPIENT)), ConfirmationBuilder.build(send(bar), empty.snapshot(), Category.SENDING, flow))
         assertEquals(
-            "Share this from Telegram? It may go to Marko at once. Say confirm or cancel.",
+            "Share this from Telegram? It may go to Marko at once.",
             confirmation(ConfirmationBuilder.build(send(bar), empty.snapshot(), Category.SENDING, task)).question,
         )
     }
@@ -123,7 +168,7 @@ class ConfirmationBuilderTest {
 
         val asked = confirmation(ConfirmationBuilder.build(send(button), screen.snapshot(), Category.SENDING, typed))
 
-        assertEquals("Send to Ana Petrović on Telegram: 'My code is your one-time code'? Say confirm or cancel.", asked.question)
+        assertEquals("Send to Ana Petrović on Telegram: 'My code is your one-time code'?", asked.question)
         assertTrue(asked.spoken, "483" !in asked.spoken)
     }
 
@@ -135,7 +180,7 @@ class ConfirmationBuilderTest {
         val asked = confirmation(ConfirmationBuilder.build(send(button), screen.snapshot(), Category.SENDING, typed))
 
         assertEquals(
-            "Send to Ana Petrović on Telegram: 'A your one-time code B your one-time code C your one-time code D your one-time code'? Say confirm or cancel.",
+            "Send to Ana Petrović on Telegram: 'A your one-time code B your one-time code C your one-time code D your one-time code'?",
             asked.question,
         )
         val (card, cardButton) = chat("Ana Petrović", "4111\u00A01111\u00A01111\u00A01111")
@@ -181,7 +226,7 @@ class ConfirmationBuilderTest {
         // The other window's title is never read as a recipient by the front app's label.
         assertEquals(Decision.HandOver(HandOver.of(HandOverKind.RECIPIENT)), ConfirmationBuilder.build(send(untitledSend, "Chrome"), untitled, Category.SENDING, task))
         assertEquals(
-            "Send to Ana on whatsapp: 'I'm late'? Say confirm or cancel.",
+            "Send to Ana on whatsapp: 'I'm late'?",
             confirmation(ConfirmationBuilder.build(send(titledSend, "Chrome"), titled, Category.SENDING, task)).question,
         )
     }
@@ -197,10 +242,10 @@ class ConfirmationBuilderTest {
         val inFlow = task.copy(shareFlow = ShareFlow(SelfChats.GMAIL, emptyList(), null, serial = 1))
 
         for (state in listOf(task, inFlow)) {
-            assertEquals(
-                "Send an e-mail to marko@example.com, subject 'Fwd: Plan' with the forwarded message: 'See below.'? Say confirm or cancel.",
-                confirmation(ConfirmationBuilder.build(send(button, "Gmail"), compose.snapshot(), Category.SENDING, state)).question,
-            )
+            val asked = confirmation(ConfirmationBuilder.build(send(button, "Gmail"), compose.snapshot(), Category.SENDING, state))
+            assertEquals("Send an e-mail to marko@example.com, subject 'Fwd: Plan' with the forwarded message: 'See below.'?", asked.question)
+            // Spec 12.4: nobody reads the forwarded message out.
+            assertFalse(asked.saidWhole)
         }
     }
 
@@ -209,7 +254,7 @@ class ConfirmationBuilderTest {
         val (stranger, _) = chat("Stranger", "Hi")
         val share = stranger.add(200, "Share my phone number")
         assertEquals(
-            "Share this from Telegram? It may go to Stranger at once. Say confirm or cancel.",
+            "Share this from Telegram? It may go to Stranger at once.",
             confirmation(ConfirmationBuilder.build(send(share), stranger.snapshot(), Category.SENDING, task)).question,
         )
 
@@ -219,7 +264,7 @@ class ConfirmationBuilderTest {
         note.add(1700, "Keep me signed in", className = "android.widget.Switch", checkable = true, checked = true)
         val delete = note.add(1800, "Delete")
         assertEquals(
-            "Delete 'Shopping list' in Keep? Say confirm or cancel.",
+            "Delete 'Shopping list' in Keep?",
             confirmation(ConfirmationBuilder.build(send(delete, "Keep"), note.snapshot(), Category.DELETING, task)).question,
         )
     }
@@ -237,7 +282,7 @@ class ConfirmationBuilderTest {
         notes.add(410, "Keep this", parent = second, className = "android.widget.TextView", clickable = false)
 
         assertEquals(
-            "Delete 'Old receipts' in Notes? Say confirm or cancel.",
+            "Delete 'Old receipts' in Notes?",
             confirmation(ConfirmationBuilder.build(send(delete, "Notes"), notes.snapshot(), Category.DELETING, task)).question,
         )
     }
@@ -254,9 +299,10 @@ class ConfirmationBuilderTest {
         val asked = confirmation(ConfirmationBuilder.build(send(sendKey, "Gmail"), screen.snapshot(), Category.SENDING, task))
 
         assertEquals(
-            "Send an e-mail to ana@example.com and, as a copy, marko@example.com, subject 'Plan': 'See you at five.'? Say confirm or cancel.",
+            "Send an e-mail to ana@example.com and, as a copy, marko@example.com, subject 'Plan': 'See you at five.'?",
             asked.question,
         )
+        assertTrue(asked.saidWhole)
         val unread = TestScreen(SelfChats.GMAIL)
         unread.add(200, null, id = "to", editable = true, text = "ana@example.com, Marko")
         val button = unread.add(80, "Send", left = 850)
@@ -274,13 +320,13 @@ class ConfirmationBuilderTest {
         screen.add(700, null, id = "attach\u02C6ment_chip", clickable = false)
         val sendKey = screen.add(80, "Send", left = 850)
 
-        assertEquals(
-            "Send an e-mail to ana@example.com and, as a copy, marko@example.com, subject 'Plan' with 1 attachment: 'See you.'? Say confirm or cancel.",
-            confirmation(ConfirmationBuilder.build(send(sendKey, "Gmail"), screen.snapshot(), Category.SENDING, task)).question,
-        )
+        val attached = confirmation(ConfirmationBuilder.build(send(sendKey, "Gmail"), screen.snapshot(), Category.SENDING, task))
+        assertEquals("Send an e-mail to ana@example.com and, as a copy, marko@example.com, subject 'Plan' with 1 attachment: 'See you.'?", attached.question)
+        // Spec 12.4: the question does not say what is attached.
+        assertFalse(attached.saidWhole)
         screen.add(800, "Fwd: For\u02C6warded message", clickable = false)
         assertEquals(
-            "Send an e-mail to ana@example.com and, as a copy, marko@example.com, subject 'Plan' with the forwarded message: 'See you.'? Say confirm or cancel.",
+            "Send an e-mail to ana@example.com and, as a copy, marko@example.com, subject 'Plan' with the forwarded message: 'See you.'?",
             confirmation(ConfirmationBuilder.build(send(sendKey, "Gmail"), screen.snapshot(), Category.SENDING, task)).question,
         )
     }
@@ -310,7 +356,7 @@ class ConfirmationBuilderTest {
 
             val asked = confirmation(ConfirmationBuilder.build(send(button), screen.snapshot(), Category.SENDING, typed))
 
-            assertEquals(shown, "Send to Ana on Telegram: 'Code your one-time code'? Say confirm or cancel.", asked.question)
+            assertEquals(shown, "Send to Ana on Telegram: 'Code your one-time code'?", asked.question)
         }
     }
 
@@ -322,7 +368,7 @@ class ConfirmationBuilderTest {
 
         val asked = confirmation(ConfirmationBuilder.build(send(button), screen.snapshot(), Category.SENDING, typed))
 
-        assertEquals("Send to Ana on Telegram: 'It is your password'? Say confirm or cancel.", asked.question)
+        assertEquals("Send to Ana on Telegram: 'It is your password'?", asked.question)
     }
 
     // Review of plan 6C Task 1, M3: a chat's title names the selected contact as the fold reads both.
@@ -333,7 +379,7 @@ class ConfirmationBuilderTest {
 
         val asked = confirmation(ConfirmationBuilder.build(send(button), screen.snapshot(), Category.SENDING, selected))
 
-        assertEquals("Send 3 photos to Ana Pe\u02C6trović on Telegram? Say confirm or cancel.", asked.question)
+        assertEquals("Send 3 photos to Ana Pe\u02C6trović on Telegram?", asked.question)
     }
 
     @Test
@@ -346,6 +392,10 @@ class ConfirmationBuilderTest {
         assertTrue(asked.question.contains(text))
         assertTrue(asked.spoken, asked.spoken.contains("… and 100 more characters"))
         assertTrue(asked.spoken.length < asked.question.length)
+        assertFalse(asked.saidWhole)
+
+        val (shortScreen, shortSend) = chat("Ana", "Hi")
+        assertTrue(confirmation(ConfirmationBuilder.build(send(shortSend), shortScreen.snapshot(), Category.SENDING, task)).saidWhole)
     }
 
     private fun link(kind: ActionKind, link: String, target: String?, label: String?) =
@@ -358,11 +408,13 @@ class ConfirmationBuilderTest {
 
         val asked = confirmation(SafetyCheck.decide(link(ActionKind.OPEN_URL, url, "org.mozilla.firefox", "Firefox"), TestScreen().snapshot(), task, settings))
 
-        assertEquals("Open tracker.example.net in Firefox? It sends what the link holds. Say confirm or cancel.", asked.question)
+        assertEquals("Open tracker.example.net in Firefox? It sends what the link holds.", asked.question)
+        // Nobody reads out what the link holds.
+        assertFalse(asked.saidWhole)
         assertEquals(listOf("tracker.example.net"), asked.recipients)
         assertEquals(url, asked.content)
         val unlabelled = confirmation(ConfirmationBuilder.build(link(ActionKind.OPEN_URL, url, "org.mozilla.firefox", null), TestScreen().snapshot(), Category.SENDING, task))
-        assertEquals("Open tracker.example.net in firefox? It sends what the link holds. Say confirm or cancel.", unlabelled.question)
+        assertEquals("Open tracker.example.net in firefox? It sends what the link holds.", unlabelled.question)
     }
 
     @Test
@@ -370,7 +422,7 @@ class ConfirmationBuilderTest {
         val mail = link(ActionKind.OPEN_DEEP_LINK, "mailto:ana@example.com?body=hello", "com.google.android.gm", "Gmail")
 
         assertEquals(
-            "Open a mailto link in Gmail? It sends what the link holds. Say confirm or cancel.",
+            "Open a mailto link in Gmail? It sends what the link holds.",
             confirmation(ConfirmationBuilder.build(mail, TestScreen().snapshot(), Category.SENDING, task)).question,
         )
         val nowhere = ConfirmationBuilder.build(mail.copy(linkTargetPackage = null), TestScreen().snapshot(), Category.SENDING, task)
@@ -386,6 +438,6 @@ class ConfirmationBuilderTest {
 
         val decision = ConfirmationBuilder.build(proposal, screen.snapshot(), Category.DELETING, task) as Decision.Confirm
 
-        assertEquals("Set 'Display brightness' to 30% in Settings? Say confirm or cancel.", decision.confirmation.question)
+        assertEquals("Set 'Display brightness' to 30% in Settings?", decision.confirmation.question)
     }
 }

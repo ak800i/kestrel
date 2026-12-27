@@ -50,7 +50,7 @@ class NoticeButtonsTest {
         elements = listOfNotNull(
             row("group", null, group),
             row("row-kestrel", 0, kestrel),
-            element("kestrel-title", 1, text = "Continue the goal?"),
+            element("kestrel-title", 1, text = "Continue the task?"),
             row("row-listening", 0, ElementAction.EXPAND),
             element("listening-title", 3, text = "Kestrel is listening"),
             element("kestrel-continue", 1, text = "Continue", clickable = true)
@@ -64,7 +64,7 @@ class NoticeButtonsTest {
         val looks = shown.iterator()
         val asked = mutableListOf<String>()
         val tapped = buttons.findAndPress(
-            "Continue the goal?",
+            "Continue the task?",
             "Continue",
             tries = 5,
             look = { looks.next() },
@@ -90,14 +90,14 @@ class NoticeButtonsTest {
                 element("other-title", 1, text = "Download paused"),
                 element("other-continue", 1, text = "Continue", clickable = true),
                 row("row-kestrel", 0, ElementAction.COLLAPSE),
-                element("kestrel-title", 4, text = "Continue the goal?"),
+                element("kestrel-title", 4, text = "Continue the task?"),
                 // Some phones write a notification's buttons in capitals.
                 element("kestrel-continue", 4, text = "CONTINUE", clickable = true),
             ),
         )
 
-        assertEquals("kestrel-continue", buttons.button(snapshot, "Continue the goal?", "Continue"))
-        assertNull(buttons.collapsedRow(snapshot, "Continue the goal?"))
+        assertEquals("kestrel-continue", buttons.button(snapshot, "Continue the task?", "Continue"))
+        assertNull(buttons.collapsedRow(snapshot, "Continue the task?"))
         assertNull(buttons.button(snapshot, "Kestrel is working", "Stop"))
         // The press checks the element again: SystemUI's clickable element with the label, nothing else.
         assertTrue(buttons.isButton(snapshot.elements[6], "Continue"))
@@ -125,19 +125,19 @@ class NoticeButtonsTest {
     fun aCollapsedGroupOfKestrelsNotificationsIsExpandedBeforeTheNotificationsOwnRow() {
         // While Android's group is collapsed, its rows show one line each, and an expanded row in it still shows no buttons.
         val closed = grouped(ElementAction.EXPAND, ElementAction.EXPAND)
-        assertNull(buttons.button(closed, "Continue the goal?", "Continue"))
-        assertEquals(NoticeButtons.Collapsed("group", ShadeExpansion.GROUP), buttons.collapsedRow(closed, "Continue the goal?"))
+        assertNull(buttons.button(closed, "Continue the task?", "Continue"))
+        assertEquals(NoticeButtons.Collapsed("group", ShadeExpansion.GROUP), buttons.collapsedRow(closed, "Continue the task?"))
         assertEquals(
             NoticeButtons.Collapsed("group", ShadeExpansion.GROUP),
-            buttons.collapsedRow(grouped(ElementAction.EXPAND, ElementAction.COLLAPSE), "Continue the goal?"),
+            buttons.collapsedRow(grouped(ElementAction.EXPAND, ElementAction.COLLAPSE), "Continue the task?"),
         )
         assertEquals(
             NoticeButtons.Collapsed("row-kestrel", ShadeExpansion.ROW),
-            buttons.collapsedRow(grouped(ElementAction.COLLAPSE, ElementAction.EXPAND), "Continue the goal?"),
+            buttons.collapsedRow(grouped(ElementAction.COLLAPSE, ElementAction.EXPAND), "Continue the task?"),
         )
         val open = grouped(ElementAction.COLLAPSE, ElementAction.COLLAPSE)
-        assertNull(buttons.collapsedRow(open, "Continue the goal?"))
-        assertEquals("kestrel-continue", buttons.button(open, "Continue the goal?", "Continue"))
+        assertNull(buttons.collapsedRow(open, "Continue the task?"))
+        assertEquals("kestrel-continue", buttons.button(open, "Continue the task?", "Continue"))
     }
 
     @Test
@@ -205,13 +205,13 @@ class NoticeButtonsTest {
                 // Such as the panel or Quick Settings, which may offer expand on some phones.
                 element("panel", null, actions = setOf(ElementAction.EXPAND)),
                 row("row-kestrel", 0, ElementAction.COLLAPSE),
-                element("kestrel-title", 1, text = "Continue the goal?"),
+                element("kestrel-title", 1, text = "Continue the task?"),
                 element("kestrel-continue", 1, text = "Continue", clickable = true),
             ),
         )
 
-        assertNull(buttons.collapsedRow(snapshot, "Continue the goal?"))
-        assertEquals("kestrel-continue", buttons.button(snapshot, "Continue the goal?", "Continue"))
+        assertNull(buttons.collapsedRow(snapshot, "Continue the task?"))
+        assertEquals("kestrel-continue", buttons.button(snapshot, "Continue the task?", "Continue"))
     }
 
     @Test

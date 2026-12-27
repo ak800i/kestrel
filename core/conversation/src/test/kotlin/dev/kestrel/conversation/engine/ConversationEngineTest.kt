@@ -47,6 +47,7 @@ import dev.kestrel.conversation.goal.ScreenTurn
 import dev.kestrel.conversation.local.LocalRequests
 import dev.kestrel.conversation.machine.ConversationEvent
 import dev.kestrel.conversation.machine.ConversationState
+import dev.kestrel.conversation.machine.GoalRules
 import dev.kestrel.conversation.machine.HoldReason
 import dev.kestrel.conversation.machine.MachineStep
 import dev.kestrel.conversation.machine.QuietClock
@@ -149,16 +150,17 @@ class ConversationEngineTest {
         screen: ScreenTurn = FakeScreenTurn { false },
         timers: TimerSource = TimerSource.REAL,
         engineScope: CoroutineScope = backgroundScope,
+        mayTalk: () -> Boolean = { true },
     ): ConversationEngine {
         val search = HistorySearch(store, { settings.value.keptDays }, clock)
         val goals = GoalRunner(environment, screen, search, clock, { _, error -> throw error }, SkillDrafts(backgroundScope, { FakeLog() }, {}) { _, error -> throw error }, UseRecordings(Dispatchers.Unconfined))
         val local = LocalRequests({ environment.guidance.writes }, store, search, goals::saveRoutine, clock) { _, error -> throw error }
         val engine = ConversationEngine(
             engineScope, store, transcript, goals, local, mapOf(InputChannel.VOICE to voice, InputChannel.TEXT to text), { PermissionEnd.GRANTED },
-            settings, testMode, kestrelOn, clock, report, onStep = onStep, timers = timers,
+            settings, testMode, kestrelOn, clock, report, onStep = onStep, timers = timers, mayTalk = mayTalk,
         )
         // The phone is unlocked with no call, as plan 7D's PhoneSignals says when it starts. The engine handles the signal
-        // right after restore(), so the owner is there: a restored goal asks "Continue the goal?" and final replies are given.
+        // right after restore(), so the owner is there: a restored goal asks "Continue the task?" and final replies are given.
         engine.signal(PhoneSignal.UNLOCKED)
         return engine
     }
@@ -193,10 +195,232 @@ class ConversationEngineTest {
         assertEquals(EndReason.FINISHED, record.end)
         assertEquals(1, record.data.size)
         val outcome = engine.outcome(1)!!
-        assertEquals(ChannelOutput.Report(1, FakeGoalEnvironment.sentenceOf(outcome.report)), text.shown.last())
-        assertTrue(voice.shown.isEmpty())
+        val reply = FakeGoalEnvironment.sentenceOf(outcome.report)
+        assertEquals(ChannelOutput.Report(1, reply), text.shown.last())
+        // Spec 8.4: the phone talks back to a typed request too, unless the owner turned that off.
+        assertEquals(listOf(ChannelOutput.Said(reply, typedCopy = true)), voice.shown)
         assertNull(view.goal)
         assertTrue(view.quiet is QuietClock.Running)
+    }
+
+    // Spec 8.9: silence after a spoken command would read as "not heard", so Kestrel answers before its model does.
+    @Test
+    fun aSpokenCommandThatStartsATaskIsAcknowledgedBeforeTheModelAnswersAndATypedOneIsNot() = scope.runTest {
+        val environment = environment(listSms, finish(1), listSms, finish(1))
+        var before: List<String>? = null
+        environment.afterCall = { if (before == null) before = voice.texts() }
+        val engine = engine(environment)
+        engine.restore()
+
+        engine.submit(spoken("Read my latest SMS"))
+        runCurrent()
+        assertEquals(listOf(ConversationTexts.ON_IT), before)
+        assertEquals(1, voice.texts().count { it == ConversationTexts.ON_IT })
+
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        assertFalse(ConversationTexts.ON_IT in text.texts())
+        assertEquals(1, voice.texts().count { it == ConversationTexts.ON_IT })
+    }
+
+    @Test
+    fun aCommandThatCannotStartIsNotAcknowledged() = scope.runTest {
+        val environment = environment().apply { refusal = RoundSetup.Refused("No provider profile is set up.", EndReason.NO_PROFILE) }
+        val engine = engine(environment)
+        engine.restore()
+
+        engine.submit(spoken("Read my latest SMS"))
+        runCurrent()
+
+        assertEquals(listOf("No provider profile is set up."), voice.texts())
+    }
+
+    // Spec 8.4: the phone's silence, as `:app` reads it, keeps a typed request's reply to the screen; a spoken one is answered.
+    @Test
+    fun aTypedReplyIsSpokenOnlyWhileKestrelMayTalkAndASpokenOneAlways() = scope.runTest {
+        var may = false
+        val engine = engine(environment(fail, fail, fail), mayTalk = { may })
+        engine.restore()
+
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        assertEquals(1, text.shown.size)
+        assertTrue(voice.shown.isEmpty())
+
+        may = true
+        engine.submit(typed("Read my latest SMS"))
+        runCurrent()
+        assertEquals(1, voice.shown.size)
+
+        may = false
+        engine.submit(spoken("Read my latest SMS"))
+        runCurrent()
+        assertTrue(voice.shown.last() is ChannelOutput.Report)
+    }
+
+    private val openApp = ScriptedModel.call("open_app", null, null, null, "name" to "Kestrel fixtures", "reason" to "Opening the fixtures")
+
+    // Spec 8.9: progress is said with "Speak progress" on, while Kestrel may talk, and the bar's view has it in any case.
+    @Test
+    fun aTasksStepIsInTheViewAndIsSaidOnlyWithSpeakProgressWhileKestrelMayTalk() = scope.runTest {
+        var may = true
+        val environment = environment(openApp, fail, openApp, fail, openApp, fail)
+        val seen = mutableListOf<String?>()
+        lateinit var engine: ConversationEngine
+        environment.beforeCall = { call -> if (call % 2 == 0) seen += engine.view.value.doing }
+        engine = engine(environment, mayTalk = { may })
+        engine.restore()
+        val shown = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.view.collect { view -> view.doing?.let(shown::add) } }
+
+        engine.submit(typed("Open the fixtures"))
+        runCurrent()
+        assertEquals("Opening Kestrel fixtures", shown.distinct().single())
+        // The next step has begun, which does something else, so the bar no longer shows the last one.
+        assertEquals(listOf<String?>(null), seen)
+        assertTrue(voice.narrated.isEmpty())
+        assertNull(engine.view.value.doing)
+
+        settings.value = ConversationSettings(speakProgress = true)
+        runCurrent()
+        engine.submit(typed("Open the fixtures"))
+        runCurrent()
+        assertEquals(listOf("Opening Kestrel fixtures" to true), voice.narrated)
+
+        may = false
+        advanceTimeBy(20_000)
+        engine.submit(spoken("Open the fixtures"))
+        runCurrent()
+        assertEquals(1, voice.narrated.size)
+    }
+
+    private var narrationsEnded = 0
+
+    // An engine whose task's first step is being said, and whose voice speaks on until its narration is cancelled.
+    private suspend fun TestScope.narrating(vararg then: JsonObject): ConversationEngine {
+        settings.value = ConversationSettings(speakProgress = true)
+        voice.onNarrate = {
+            try {
+                awaitCancellation()
+            } finally {
+                narrationsEnded++
+            }
+        }
+        val environment = environment(openApp, *then)
+        val asked = CompletableDeferred<Unit>()
+        environment.beforeCall = { call -> if (call == 2) asked.await() }
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(typed("Open the fixtures"))
+        runCurrent()
+        assertEquals(1, voice.narrated.size)
+        assertEquals(0, narrationsEnded)
+        next = { asked.complete(Unit) }
+        return engine
+    }
+
+    private var next: () -> Unit = {}
+
+    // Spec 8.9: progress belongs to a round that acts, so whatever ends or stops the round's acting also ends its words, and a
+    // question's spoken copy never waits behind them.
+    @Test
+    fun aNarrationEndsWithAQuestion() = scope.runTest {
+        val question = ScriptedModel.call("ask_user", null, null, null, "question" to "Which one?")
+        narrating(question)
+        next()
+        runCurrent()
+        assertEquals(1, narrationsEnded)
+        assertEquals("Which one?", (voice.shown.last() as ChannelOutput.Said).text)
+    }
+
+    @Test
+    fun aNarrationEndsWithAPause() = scope.runTest {
+        val engine = narrating(fail)
+        engine.signal(PhoneSignal.LOCKED)
+        runCurrent()
+        assertEquals(1, narrationsEnded)
+    }
+
+    @Test
+    fun aNarrationEndsWithAStop() = scope.runTest {
+        val engine = narrating(fail)
+        engine.submit(input(InputChannel.TEXT, InputIntent.Stop))
+        runCurrent()
+        assertEquals(1, narrationsEnded)
+    }
+
+    @Test
+    fun aNarrationEndsWithTheTasksReport() = scope.runTest {
+        narrating(fail)
+        next()
+        runCurrent()
+        assertEquals(1, narrationsEnded)
+        assertTrue(voice.texts().last().startsWith("Ended failed_by_model"))
+    }
+
+    // The stop is handled between the step's message and the narration's first run: nothing is said of a task that stopped.
+    @Test
+    fun aNarrationWhoseTaskStoppedBeforeItBeganIsNeverSaid() = scope.runTest {
+        settings.value = ConversationSettings(speakProgress = true)
+        val environment = environment(openApp, fail)
+        val engine = engine(environment)
+        // The first look at the screen after the app opened comes right after the step's message, before the loop runs again.
+        environment.screen.onSnapshot = { if (environment.screen.actions.isNotEmpty()) engine.submit(input(InputChannel.TEXT, InputIntent.Stop)) }
+        engine.restore()
+        engine.submit(typed("Open the fixtures"))
+        runCurrent()
+        assertTrue(voice.narrated.isEmpty())
+    }
+
+    // Spec 8.9: "On it." answers a command whose task works; a stop that came first has ended it.
+    @Test
+    fun aStoppedCommandIsNotAcknowledged() = scope.runTest {
+        lateinit var engine: ConversationEngine
+        // The round takes the screen's turn as it starts and again right before its first step's message, so the loop reads the
+        // stop before that message.
+        var turns = 0
+        val turn = FakeScreenTurn {
+            if (++turns == 2) engine.submit(input(InputChannel.VOICE, InputIntent.Stop))
+            false
+        }
+        engine = engine(environment(fail), screen = turn)
+        engine.restore()
+
+        engine.submit(spoken("Open the fixtures"))
+        runCurrent()
+
+        assertFalse(ConversationTexts.ON_IT in voice.texts())
+    }
+
+    // Spec 12.4: the voice's own wait for an answer is 15 s, after which silence closes the question, so it must not run while
+    // the owner types: "Reply…" or his first words take the question back from the voice, and the card stays.
+    @Test
+    fun typingTakesAQuestionBackFromTheVoice() = scope.runTest {
+        val question = ScriptedModel.call("ask_user", null, null, null, "question" to "Which one?")
+        val types = listOf<(ConversationEngine) -> Unit>({ it.replyOpened(it.view.value.question!!) }, { it.composing(true) })
+        val engine = engine(environment(question, question, fail))
+        engine.restore()
+        engine.submit(typed("Ask me"))
+        runCurrent()
+        for ((index, type) in types.withIndex()) {
+            val number = engine.view.value.question!!
+            engine.answerAloud(number)
+            runCurrent()
+            assertEquals(number, voice.asked.last().number)
+
+            type(engine)
+            runCurrent()
+
+            assertEquals(index + 1, voice.withdrawn.size)
+            assertEquals(number, engine.view.value.question)
+            assertTrue(number !in text.withdrawn)
+            // Beyond the voice's wait and the card's 2 minutes, he still types.
+            advanceTimeBy(GoalRules.QUESTION_MILLIS + 1_000)
+            assertEquals(number, engine.view.value.question)
+            engine.submit(input(InputChannel.TEXT, InputIntent.Answer(ChannelAnswer.Text("The first"), number)))
+            runCurrent()
+            engine.composing(false)
+        }
     }
 
     // Spec 22.2.6: the model chosen before the first command is the conversation's: its rounds get it, its view shows it,
@@ -384,7 +608,7 @@ class ConversationEngineTest {
 
         val id = engine.view.value.id!!
         val events = transcript.page(id)
-        val report = voice.texts().first()
+        val report = voice.texts().first { it != ConversationTexts.ON_IT }
         assertEquals(MemoryTexts.suggestion(route), voice.asked.single().text)
         assertEquals(listOf(EventKind.KESTREL_LINE, EventKind.SUGGESTED), events.takeLast(2).map { it.kind })
         assertEquals(KestrelLineKind.ANSWER, lineOf(id, events[events.lastIndex - 1].seq))
@@ -807,7 +1031,7 @@ class ConversationEngineTest {
         assertEquals(2, engine.view.value.records.size)
     }
 
-    // Plan 7F: a yes on the card of "Continue the goal?" is the owner's act of the moment of his tap, whose number `:app`
+    // Plan 7F: a yes on the card of "Continue the task?" is the owner's act of the moment of his tap, whose number `:app`
     // takes as the tap reaches Kestrel. An input that he gives after the tap, such as the start of an instant command,
     // before the engine's loop takes the answer, is newer than the round's act, so the round never cancels that command.
     @Test
@@ -852,7 +1076,7 @@ class ConversationEngineTest {
         assertEquals(RestoreResult.GOAL_ENDED, engine.restore(ProcessEnd.OwnerStopped(now - 10_000)))
         runCurrent()
 
-        // Plan 7E: no round runs, nothing asks "Continue the goal?", and the record ends as "stop" ends it.
+        // Plan 7E: no round runs, nothing asks "Continue the task?", and the record ends as "stop" ends it.
         assertNull(engine.view.value.goal)
         assertTrue(voice.asked.isEmpty() && text.asked.isEmpty())
         assertTrue(environment.starts.isEmpty())
@@ -2039,7 +2263,7 @@ class ConversationEngineTest {
         assertEquals(EndReason.CANCELLED, store.open()!!.records.single().end)
     }
 
-    // A lock pauses the round at its gate; the unlock asks "Continue the goal?", and a yes lets the same round go on. The
+    // A lock pauses the round at its gate; the unlock asks "Continue the task?", and a yes lets the same round go on. The
     // step that met the gate did nothing, so the model asks for the SMS again.
     @Test
     fun aLockPausesTheGoalAndAfterTheUnlockAYesLetsItGoOn() = scope.runTest {

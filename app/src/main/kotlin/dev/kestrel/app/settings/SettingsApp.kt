@@ -24,9 +24,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
 import dev.kestrel.app.listen.VoiceOptionsSetting
+import dev.kestrel.safety.Mode
+import dev.kestrel.safety.SafetySettings
 import dev.kestrel.voice.VoiceChoice
 
 /** The pages of the settings app (design spec, section 15). Later sub-projects add their own pages. */
@@ -40,8 +44,21 @@ enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, A
  */
 class PageRequest(val page: SettingsPage, val resumeAdd: Boolean = false)
 
-/** What the button of a checklist step does. */
-enum class SetupAction { ACCESSIBILITY_SETTINGS, PERMISSIONS, APP_SETTINGS, CALL_PERMISSIONS, DEFAULT_APPS, NOTIFICATION_ACCESS, CHOOSE_FOLDER }
+/**
+ * What a control of a settings page asks the activity to do, such as the button of a checklist step. EARBUDS_PERMISSION is
+ * the button of the earbuds' hint, and EARBUDS_PERMISSION_ONCE the switch above it, which asks no second time (spec 8.4).
+ */
+enum class SetupAction {
+    ACCESSIBILITY_SETTINGS,
+    PERMISSIONS,
+    APP_SETTINGS,
+    CALL_PERMISSIONS,
+    DEFAULT_APPS,
+    NOTIFICATION_ACCESS,
+    CHOOSE_FOLDER,
+    EARBUDS_PERMISSION,
+    EARBUDS_PERMISSION_ONCE,
+}
 
 /**
  * Kestrel's settings app. Every page has a Back button, because a voice user cannot easily use the back gesture.
@@ -117,7 +134,7 @@ fun SettingsApp(
                 if (providers != null) ProvidersPage(providers, home) else PageHeader(stringResource(R.string.providers_title), home)
             }
             SettingsPage.LISTENING -> ScrollingPage { ListeningPage(data, status, onAction, home) }
-            SettingsPage.VOICE -> ScrollingPage { VoicePage(data, status.models, home) }
+            SettingsPage.VOICE -> ScrollingPage { VoicePage(data, status, onAction, home) }
             SettingsPage.COMMANDS -> ScrollingPage { CommandsPage(data, home) }
             SettingsPage.SAFETY -> ScrollingPage { SafetyPage(data, home) }
             SettingsPage.CONVERSATIONS -> ScrollingPage { ConversationsPage(data, home) }
@@ -145,10 +162,10 @@ private fun ScrollingPage(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun HomePage(states: Map<SetupStep, StepState>, data: SettingsData, onOpen: (SettingsPage) -> Unit) {
     val done = states.values.count { it == StepState.DONE }
-    val testMode by data.testMode.collectAsState(initial = null)
+    val safety by data.safety.collectAsState(initial = null)
     val voice by data.voiceOptions.collectAsState(initial = null)
     val logsSummary = stringResource(R.string.settings_logs_summary)
-    Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium)
+    Text(stringResource(R.string.settings_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
     PageEntry(
         stringResource(R.string.settings_checklist),
         pluralStringResource(R.plurals.settings_checklist_progress, states.size, done, states.size),
@@ -163,7 +180,7 @@ private fun HomePage(states: Map<SetupStep, StepState>, data: SettingsData, onOp
     PageEntry(stringResource(R.string.providers_title), stringResource(R.string.providers_summary)) {
         onOpen(SettingsPage.PROVIDERS)
     }
-    PageEntry(stringResource(R.string.settings_safety), testModeSummary(testMode)) { onOpen(SettingsPage.SAFETY) }
+    PageEntry(stringResource(R.string.settings_safety), safetySummary(safety)) { onOpen(SettingsPage.SAFETY) }
     PageEntry(stringResource(R.string.settings_conversations), stringResource(R.string.settings_conversations_summary)) {
         onOpen(SettingsPage.CONVERSATIONS)
     }
@@ -183,10 +200,14 @@ private fun voiceSummary(options: VoiceOptionsSetting?): String {
 }
 
 @Composable
-private fun testModeSummary(on: Boolean?): String = when (on) {
-    true -> stringResource(R.string.settings_test_mode_on)
-    false -> stringResource(R.string.settings_test_mode_off)
-    null -> ""
+private fun safetySummary(safety: SafetySettings?): String {
+    if (safety == null) return ""
+    val mode = when (safety.mode) {
+        Mode.STANDARD -> R.string.safety_mode_standard
+        Mode.RELAXED -> R.string.safety_mode_relaxed
+        Mode.FULL_AUTO -> R.string.safety_mode_full_auto
+    }
+    return stringResource(if (safety.testMode) R.string.settings_test_mode_on else R.string.settings_test_mode_off, stringResource(mode))
 }
 
 @Composable
@@ -204,6 +225,11 @@ internal fun PageEntry(title: String, summary: String, onClick: () -> Unit) {
 internal fun PageHeader(title: String, onBack: () -> Unit) {
     Column {
         TextButton(onClick = onBack) { Text(stringResource(R.string.settings_back)) }
-        Text(title, style = MaterialTheme.typography.headlineSmall)
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
     }
 }
+
+/** The title of a section of a page, a heading for TalkBack. */
+@Composable
+internal fun SectionTitle(title: String) =
+    Text(title, Modifier.padding(top = 16.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)

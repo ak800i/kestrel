@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,7 +26,6 @@ class SetupChecklistTest {
     fun aNewInstallStillHasTheAndroidStepsToDo() {
         assertEquals(
             mapOf(
-                SetupStep.INSTALL to StepState.DONE,
                 SetupStep.COPY_MODELS to StepState.TO_DO,
                 SetupStep.ACCESSIBILITY_SERVICE to StepState.TO_DO,
                 SetupStep.MICROPHONE_AND_NOTIFICATIONS to StepState.TO_DO,
@@ -237,12 +237,14 @@ class SetupChecklistTest {
         assertEquals(StepState.DONE, SetupChecklist.states(status).getValue(SetupStep.COPY_MODELS))
     }
 
-    // Design 10.1 of sub-project 7: the conversation screen's banner shows while a step is to do or needs attention.
+    // Design 10.1 of sub-project 7: the conversation screen's banner names the first step that is to do or needs attention, and
+    // what Kestrel needs comes before what is optional.
     @Test
-    fun theSetupIsNeededWhileAStepIsToDoOrNeedsAttention() {
-        assertTrue(SetupChecklist.needsSetup(SetupChecklist.states(nothingSetUp)))
+    fun theNextStepIsTheFirstThatIsToDoOrNeedsAttention() {
+        assertEquals(SetupStep.COPY_MODELS, SetupChecklist.next(SetupChecklist.states(nothingSetUp)))
         val optionalOnly = SetupStep.entries.associateWith { if (it == SetupStep.CALLS) StepState.OPTIONAL else StepState.DONE }
-        assertFalse(SetupChecklist.needsSetup(optionalOnly))
-        assertTrue(SetupChecklist.needsSetup(optionalOnly + (SetupStep.VOICE_ACCESS to StepState.WARNING)))
+        assertNull(SetupChecklist.next(optionalOnly))
+        assertEquals(SetupStep.VOICE_ACCESS, SetupChecklist.next(optionalOnly + (SetupStep.VOICE_ACCESS to StepState.WARNING)))
+        assertEquals(SetupStep.PROVIDER, SetupChecklist.next(optionalOnly + (SetupStep.PROVIDER to StepState.TO_DO) + (SetupStep.VOICE_ACCESS to StepState.WARNING)))
     }
 }

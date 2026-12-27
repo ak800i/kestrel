@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
 private const val MB = 1_000_000L
 
 /**
- * The download of step 2 of the setup checklist (design spec, sections 8.10 and 15; release plan): the voice, Kokoro or
+ * The download of the setup checklist's model step (design spec, sections 8.10 and 15; release plan): the voice, Kokoro or
  * Piper, with the one that suits this phone chosen first; whether the download may use mobile data; Download while
  * [needsAction], the progress with Cancel while a download runs, and why the last download stopped. The screen stays on
  * while the step shows a running download, and [onCheckModels] checks the model files again when a download ends. A voice

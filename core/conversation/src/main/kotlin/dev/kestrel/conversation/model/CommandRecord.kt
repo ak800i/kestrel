@@ -20,7 +20,9 @@ import kotlinx.serialization.Serializable
  * 22.6.2; plan 8F), which a resumed round's task message names. [skill] names the skill that the owner started the
  * command with by its `/` (spec 22.6.3; plan 8F), which every round of the command holds in its context. [skillStarted] is
  * set once a run of the command held that skill in its context; a `/name` of no skill that the owner could start never sets
- * it, and a record stored before the field (an earlier plan 8F build) reads as not started. toString prints only counts.
+ * it, and a record stored before the field (an earlier plan 8F build) reads as not started. [acted] is set once a round did
+ * something that can change the phone, also when no line of the [ledger] names it, so that the goal's end never says that
+ * Kestrel changed nothing (spec 14.5). toString prints only counts.
  */
 @Serializable
 data class CommandRecord(
@@ -44,6 +46,7 @@ data class CommandRecord(
     val loaded: List<String> = emptyList(),
     val skill: String? = null,
     val skillStarted: Boolean = false,
+    val acted: Boolean = false,
 ) {
     /**
      * The command as the owner typed it, for the screens and the search only (spec 22.6.3; plan 8F, fix 93): `/<skill>`
@@ -56,7 +59,7 @@ data class CommandRecord(
         "CommandRecord(number=$number, channel=$channel, request=${request.length} chars, lines=${lines.size}, " +
             "answer=${answer?.length}, end=$end, data=${data.size}, apps=${apps.size}, ledger=${ledger.size}, " +
             "checklist=$checklist, allowance=${allowance.sorted()}, dropped=$droppedLines/$droppedData, condensed=$condensed, pin=$pin, secretTyped=$secretTyped, loaded=${loaded.size}, " +
-            "skill=${skill?.length}, skillStarted=$skillStarted)"
+            "skill=${skill?.length}, skillStarted=$skillStarted, acted=$acted)"
 }
 
 /**

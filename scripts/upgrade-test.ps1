@@ -18,7 +18,7 @@
 # the Customizations screen's private facts, the fixture app's instructions, the routine's skill and no folder; that a
 # task that names the app, the alias and the fact sends them in its first request; and that the routine's phrasing
 # replays it without a request.
-# From 1.2.x to a later release, the test makes 1.2.x's customizations instead (design spec 18.8, plan R4), which the
+# From 1.2.x or 1.3.x to a later release, the test makes customizations instead (design spec 18.8, plan R4), which the
 # new release keeps as they are, with no conversion: on the Customizations screen's Memory tab, a memory file with the
 # alias and a fact of one line with an '=', typed in Kestrel's editor; with the agent, which the stub drives as above, two
 # verified runs of the fixture task, whose second makes the route line's suggestion, which the test accepts on the
@@ -94,7 +94,7 @@ if ((ConvertFrom-Badging "$(& (Get-UpgradeBuildTool 'aapt2.exe') dump badging $f
 if ($versions[1].VersionCode -le $versions[0].VersionCode) { throw 'The new APK must have a higher version code than the old one.' }
 $scenario = Get-UpgradeScenario -From $versions[0].VersionName -To $versions[1].VersionName
 if (-not $scenario) {
-    throw "The test makes the memory of 1.1.x and the customizations of 1.2.x; it has none to make in $($versions[0].VersionName) for $($versions[1].VersionName)."
+    throw "The test makes the memory of 1.1.x and the customizations of 1.2.x and 1.3.x; it has none to make in $($versions[0].VersionName) for $($versions[1].VersionName)."
 }
 "old data: $scenario"
 $existing = @(Get-UpgradeTestAvdLeft $avdHome)
@@ -248,14 +248,14 @@ function Switch-TestMode([string]$From) {
 function Read-TestData {
     $testMode = Get-TestMode
     Open-Page 'PROVIDERS'
-    $providers = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text (Get-UpgradeProfileTitle)) -and (Test-UiTextLine -Dump $screen -Line (Get-UpgradeModelsText)) }
+    $providers = Read-ScreenUntil { param($screen) [bool](Get-UiNodeCentre -Dump $screen -Text (Get-UpgradeProfileTitle)) -and (Test-UpgradeModelsShown $screen) }
     # The whole log (Test-UpgradeLogEntry), whose newest entries come first.
     $log = Wait-UpgradeValue { Open-Page 'NETWORK_LOG'; , @(Read-ScrolledPage) } { param($dumps) Test-UpgradeLogEntry $dumps } 20
     [pscustomobject]@{
         TestMode = $testMode
         Profile = ([bool](Get-UiNodeCentre -Dump $providers -Text 'vLLM') -or [bool](Get-UiNodeCentre -Dump $providers -Text (Get-UpgradeProfileTitle)))
         Default = [bool](Get-UiNodeCentre -Dump $providers -Text (Get-UpgradeProfileTitle))
-        Models = (Test-UiTextLine -Dump $providers -Line (Get-UpgradeModelsText))
+        Models = Test-UpgradeModelsShown $providers
         Request = Test-UpgradeLogEntry $log
     }
 }
@@ -517,7 +517,7 @@ function Approve-RouteSuggestion {
     Invoke-Tap 'Accept'
 }
 
-# Makes 1.2.x's customizations in the old release (Get-UpgradeScenario): the memory file, two verified runs of the fixture
+# Makes the customizations of 1.2.x and 1.3.x in the old release (Get-UpgradeScenario): the memory file, two verified runs of the fixture
 # task, the routine that "Save that as" saves from the second, and the route line's suggestion accepted. Returns what its
 # Customizations screen shows once it shows all of them, or after 60 s (Customizations), with the tools of the steps that
 # the old release recorded for the routine (RecordedSteps).
@@ -691,7 +691,7 @@ try {
     $stub = Start-ModelStub
     $default = Get-TestMode
     "test mode by default: $default"
-    if ($default -eq 'unknown') { throw "The home page shows neither 'Test mode is on' nor 'Test mode is off'." }
+    if ($default -eq 'unknown') { throw "The home page does not say whether test mode is on." }
     Switch-TestMode $default
     Open-Page 'PROVIDERS'
     Invoke-Tap 'Add a profile'
@@ -714,8 +714,8 @@ try {
     $switch = Read-ScreenUntil { param($screen) (Get-UiSwitchState $screen 'Make default') -eq 'on' } 10
     if ((Get-UiSwitchState $switch 'Make default') -ne 'on') { throw "The switch 'Make default' did not turn on." }
     Invoke-Tap 'Save'
-    $saved = Read-ScreenUntil { param($screen) Test-UiTextLine -Dump $screen -Line (Get-UpgradeModelsText) } 30
-    if (-not (Test-UiTextLine -Dump $saved -Line (Get-UpgradeModelsText))) { throw "The profile's models did not show within 30 s of the save." }
+    $saved = Read-ScreenUntil { param($screen) Test-UpgradeModelsShown $screen } 30
+    if (-not (Test-UpgradeModelsShown $saved)) { throw "The profile's models did not show within 30 s of the save." }
     $before = Read-TestData
     "before: $(Format-TestData $before)"
     if ($before.TestMode -eq $default) { throw 'Test mode did not change from its default.' }

@@ -3,6 +3,8 @@ package dev.kestrel.app.agent
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.providers.catalog.AuthMethod
 import dev.kestrel.providers.catalog.CatalogLoader
+import dev.kestrel.providers.cost.Price
+import dev.kestrel.providers.cost.PriceChoice
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileModel
 import dev.kestrel.providers.profiles.ProvidersSetting
@@ -37,19 +39,22 @@ class PinnedModelsTest {
         assertEquals(listOf("a"), PinnedModels.models(jsonB, catalog, emptyList()).map { it.id })
     }
 
+    private val price = PriceChoice(Price(0.1, 0.5), known = true)
+
     // The picker lists the profiles that can be used now, the default first, each with its models by their names.
     @Test
     fun thePickerListsTheUsableProfilesWithTheirModelsAndTheDefaultFirst() {
         val setting = ProvidersSetting(profiles = listOf(profile("p1"), profile("gone", providerId = "gone"), profile("p2")), defaultProfileId = "p2")
 
-        val choices = PinnedModels.choices(setting, catalog) { emptyList() }
+        val choices = PinnedModels.choices(setting, catalog, { _, _ -> price }) { emptyList() }
 
         assertEquals(listOf("p2", "p1"), choices.map { it.profileId })
         assertEquals(
             listOf(ModelChoice.Pinned("p2", "a") to "Acme A", ModelChoice.Pinned("p2", "b") to "Acme B"),
             choices.first().models.map { it.choice to it.name },
         )
-        assertTrue(PinnedModels.choices(null, catalog) { emptyList() }.isEmpty())
+        assertTrue(choices.flatMap { it.models }.all { it.price == price })
+        assertTrue(PinnedModels.choices(null, catalog, { _, _ -> price }) { emptyList() }.isEmpty())
     }
 
     // A pin's profile has both roles holding its model, with the owner's switches when one of the profile's roles is it.

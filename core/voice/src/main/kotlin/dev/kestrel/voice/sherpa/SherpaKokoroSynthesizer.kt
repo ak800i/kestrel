@@ -5,21 +5,20 @@ import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import dev.kestrel.voice.Synthesizer
-import dev.kestrel.voice.VoiceOptions
 import java.io.File
 
 /**
  * Kokoro v1.0's voice `af_heart` through sherpa-onnx (design spec, section 8.2; research r11), which gets the phonemes of
  * English text from espeak-ng's data in [espeakData], as Piper does. A call to [synthesize] after [close] throws
  * [IllegalStateException]; [close] waits for a call that is going on. Close the voice only after the last call has
- * returned. [sampleRate] is stored when the voice loads, so it can be read at any time.
+ * returned. [sampleRate] is stored when the voice loads, so it can be read at any time. [speed] is read at each text.
  */
 internal class SherpaKokoroSynthesizer(
     model: File,
     voices: File,
     tokens: File,
     espeakData: File,
-    private val options: VoiceOptions,
+    private val speed: () -> Float,
     threads: Int = THREADS,
 ) : Synthesizer {
     private val tts = OfflineTts(
@@ -46,7 +45,7 @@ internal class SherpaKokoroSynthesizer(
     override fun synthesize(text: String): FloatArray = synchronized(this) {
         check(!closed) { "The voice is closed" }
         if (!kokoroCanSay(text)) return FloatArray(0)
-        tts.generate(text, sid = SPEAKER, speed = options.speed).samples
+        tts.generate(text, sid = SPEAKER, speed = speed()).samples
     }
 
     override fun close() {

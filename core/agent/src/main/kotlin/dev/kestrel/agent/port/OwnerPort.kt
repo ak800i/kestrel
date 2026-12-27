@@ -84,6 +84,9 @@ sealed interface Answer {
 
     data class Number(val n: Int) : Answer
 
+    /** Yes, and always for this app: only the button of the screenshot question's card gives it (spec 12.4). */
+    data object Always : Answer
+
     data object Silence : Answer
 
     data object Interrupted : Answer

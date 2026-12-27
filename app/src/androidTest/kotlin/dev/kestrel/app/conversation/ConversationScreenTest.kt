@@ -15,6 +15,7 @@ import dev.kestrel.agent.TaskRequest
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.app.R
+import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.agent.AgentTests
 import dev.kestrel.app.conversation.screen.ConversationActivity
 import dev.kestrel.app.conversation.screen.FIELD_TAG
@@ -76,6 +77,7 @@ class ConversationScreenTest {
         val launcher = checkNotNull(context.packageManager.getLaunchIntentForPackage(KESTREL)) { "Kestrel has no launcher activity" }
         assertEquals(ConversationActivity::class.java.name, launcher.component?.className)
 
+        compose.onNodeWithText(TypedTests.text(R.string.conversation_more)).performClick()
         compose.onNodeWithText(TypedTests.text(R.string.conversation_settings)).performClick()
 
         val settings = Regex("""(?:topResumedActivity=|\bResumedActivity: )ActivityRecord\{[^}]* dev\.kestrel/\.app\.MainActivity""")
@@ -93,7 +95,9 @@ class ConversationScreenTest {
         // The one count of what Kestrel's own voice spoke (the whole-plan review's M4).
         val watch = OwnVoiceWatch { false }
         graph.ownVoicePlayback = watch::wrap
+        val stored = runBlocking { graph.settings.get(SettingKeys.CONVERSATIONS) }
         try {
+            runBlocking { graph.settings.set(SettingKeys.CONVERSATIONS, stored.copy(speakTypedReplies = false)) }
             val ended = AgentTests.ended(TypedTests.send(compose, "Look at the fixture"))
 
             assertEquals(EndReason.FAILED_BY_MODEL, ended.report.end)
@@ -108,6 +112,7 @@ class ConversationScreenTest {
             assertEquals(0, Spoke.entries.sumOf { watch.ended(it) })
         } finally {
             graph.ownVoicePlayback = null
+            runBlocking { graph.settings.set(SettingKeys.CONVERSATIONS, stored) }
         }
     }
 

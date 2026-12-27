@@ -167,7 +167,7 @@ class AgentTest {
         assertEquals("I'm late", harness.screen.actions.filterIsInstance<ScreenAction.SetText>().single().text)
         assertEquals("Sent to Ana.", report.summary)
         assertEquals(listOf("Sent to Ana Petrović on Kestrel fixtures."), report.sends)
-        assertTrue(report.ledger.toString(), "typed into \"Type a message…\"" in report.ledger)
+        assertTrue(report.ledger.toString(), "typed into \"Type a message…\" in Kestrel fixtures" in report.ledger)
         // The command's record keeps the data note without marks; a later command marks it by its own setting.
         assertEquals("SMS 1 · from: \"Ana Test\" · body: \"Running late\"", harness.goal.traces.filterIsInstance<TraceEntry.Data>().single().text)
         val typed = report.recording!!.steps.single { it.tool == Tools.TYPE_TEXT }
@@ -554,6 +554,24 @@ class AgentTest {
         val send = harness.owner.confirmations[1]
         assertTrue(send.question, send.question.startsWith("Send an e-mail to marko@example.com, subject 'Fwd: Plan' with the forwarded message"))
         assertEquals(listOf("marko@example.com"), send.recipients)
+    }
+
+    // Spec 14.5: "opened another screen" tells the owner nothing, so the report's sentence leaves it out.
+    @Test
+    fun aScreenWithoutATitleIsNoLineOfTheLedger() = runTest {
+        val harness = Harness(
+            Screens.chat("Ana Petrović", "Hi"),
+            listOf(
+                call("tap", "Navigate up", null, null, "reason" to "Opening the camera", "category" to "reading"),
+                call("fail", null, null, null, "reason" to "There is no such note."),
+            ),
+        )
+        harness.screen.onTap("Navigate up", ScreenBuilder.screen(Screens.MESSENGER) { icon("Camera", 1200) })
+
+        val report = harness.run("Open the note about the camera")
+
+        assertEquals(EndReason.FAILED_BY_MODEL, report.end)
+        assertTrue(report.ledger.toString(), report.ledger.none { "another screen" in it })
     }
 
     @Test

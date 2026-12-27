@@ -975,7 +975,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // stops the goal, and no answer pauses it. The question is built by code, never by the model.
     private suspend fun checkLimits() {
         val limit = limits.reached(taskSteps) ?: return
-        val question = LimitQuestion.text(limit, taskSteps, limits.workMillis, limits.credits, checklists.checklist, ledger.lines.map(vault::spoken))
+        val question = LimitQuestion.text(limit, taskSteps, limits.workMillis, limits.credits, checklists.checklist, ledger.lines.map(vault::spoken), acted)
         // The third interruption in a row counts as no answer, which keeps a goal open.
         when (talk.ask(question, AnswerKind.LIMIT)) {
             Answer.Yes -> limits.nextRound(taskSteps)
@@ -1174,10 +1174,29 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * press ([EvaluationClockPolicy.press]), so that a revocation or the grant's end while the action waits cannot let it
      * change the clock (the review of plan 9C's round 5).
      */
-    suspend fun act(proposal: Proposal, screen: ScreenSnapshot, operation: String?, action: ScreenAction): ActionOutcome {
+    suspend fun act(proposal: Proposal, screen: ScreenSnapshot, operation: String?, action: ScreenAction): ActionOutcome = acting(changes = true) {
         val policy = ports.clockPolicy
-        if (policy == null || operation == null || policy.allowsScreenAction(proposal, screen, clocks())) return ports.screen.act(action)
-        return ports.screen.act(action) { act -> policy.press(operation, act) }
+        if (policy == null || operation == null || policy.allowsScreenAction(proposal, screen, clocks())) {
+            ports.screen.act(action)
+        } else {
+            ports.screen.act(action) { act -> policy.press(operation, act) }
+        }
+    }
+
+    // Whether a step did something that can change the phone, also when the ledger has no words for it (spec 14.5).
+    private var acted = false
+
+    /**
+     * Runs [act], an action that can change something when [changes], and keeps that the run [acted], for its report and its
+     * goal's record. A stop can cancel the wait for the app's reaction to an action that Android already has, so the action
+     * counts from its start until its outcome says that Android did not take it.
+     */
+    suspend fun acting(changes: Boolean, act: suspend () -> ActionOutcome): ActionOutcome {
+        if (!changes || acted) return act()
+        acted = true
+        val outcome = act()
+        if (outcome.done) trace.changed() else acted = false
+        return outcome
     }
 
     // The clock apps: every registered one and the one that the alarm intent resolves to.
@@ -1397,9 +1416,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     "turned ${if (now) "on" else "off"} $label"
                 }
             }
-            outcome == Outcome.TargetChanged && done.tool == Tools.TYPE_TEXT -> "typed into $label"
+            outcome == Outcome.TargetChanged && done.tool == Tools.TYPE_TEXT -> "typed into $label${label(done.target?.packageName)?.let { " in $it" }.orEmpty()}"
             outcome is Outcome.SliderAt -> outcome.percent?.let { "set $label to $it %" }
-            outcome is Outcome.AnotherScreen && done.tool == Tools.TAP -> outcome.title?.let { "opened ${ScreenText.quote(it, 40)}" } ?: "opened another screen"
+            // A screen without a title has no name for the owner's ears, so it is no line.
+            outcome is Outcome.AnotherScreen && done.tool == Tools.TAP -> outcome.title?.let { "opened ${ScreenText.quote(it, 40)}" }
             else -> dataSteps.ledgerLine(done)
         }
         line?.let(ledger::add)
@@ -1421,6 +1441,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         summary = if (declined) null else summary,
         error = error,
         ledger = (ledger.lines + sends.pendingLines).map(vault::spoken),
+        acted = acted,
         sends = sends.lines,
         recipients = sends.recipients,
         steps = taskSteps,

@@ -41,7 +41,7 @@ class ContactToolsTest {
         other.data.answer("add_contact", added)
         other.run("add a contact maple heron with the number +1 202 555 0160")
 
-        assertTrue(other.owner.confirmations.single().question.endsWith("Add the contact 'Maple Heron' with the number +1 202 555 0199? Say confirm or cancel."))
+        assertTrue(other.owner.confirmations.single().question.endsWith("Add the contact 'Maple Heron' with the number +1 202 555 0199?"))
         assertTrue(other.data.calls.isEmpty())
     }
 
@@ -84,7 +84,7 @@ class ContactToolsTest {
 
         assertEquals(EndReason.FINISHED, report.end)
         assertEquals(listOf("42"), harness.data.refs)
-        assertEquals("Delete the contact 'Ana Testić' (+381 60 000 0000)? Say confirm or cancel.", harness.owner.confirmations.single().question)
+        assertEquals("Delete the contact 'Ana Testić' (+381 60 000 0000)?", harness.owner.confirmations.single().question)
         assertEquals(1, report.confirmed)
         assertEquals(0, report.unconfirmed)
         assertTrue(report.ledger.toString(), report.ledger.contains("deleted Ana Testić"))

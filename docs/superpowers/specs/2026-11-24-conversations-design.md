@@ -6,6 +6,7 @@
 | Status | Approved by the owner section by section on 24 November 2026; this file is for his review as a whole |
 | Owner | Aleksa Jankovic (`ak800i`) |
 | Builds on | The design spec of 12 November 2026 (`2026-11-12-kestrel-design.md`, called "the spec" below), and the code of sub-projects 1 to 6 |
+| Replaced since | In 1.3.2, the spec's sections 8.4, 8.9, 12.4, 14.6 and 15 decide when Kestrel answers a typed request aloud, what the bar shows of a goal, how a spoken question ends, and the screens' words ("task" for "goal" in what the owner reads and hears) |
 | Changes the spec | In plan 7.0, as Appendix A lists; until then, this file decides where the two differ |
 
 ## 1. Summary

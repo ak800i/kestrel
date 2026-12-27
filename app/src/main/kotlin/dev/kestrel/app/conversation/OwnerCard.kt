@@ -3,6 +3,7 @@ package dev.kestrel.app.conversation
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.app.R
 import dev.kestrel.app.listen.OfferTexts
+import dev.kestrel.conversation.channel.AnswerGate
 import dev.kestrel.conversation.channel.ChannelQuestion
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.ChannelAnswer
@@ -10,7 +11,7 @@ import dev.kestrel.conversation.model.ChannelAnswer
 /**
  * A choice on Kestrel's card (design 10.3 of sub-project 7): one of its buttons ([CardButton]), or a touch elsewhere
  * ([Elsewhere]), which is no button. [answer] is the answer that it gives ("Reply…" and "Edit…" give none, because they
- * open the field for the owner's words, [opensField]).
+ * open the field for the owner's words, [opensField], nor does "Speak").
  */
 internal sealed interface CardChoice {
     val answer: ChannelAnswer?
@@ -26,6 +27,12 @@ internal sealed interface CardChoice {
     data object No : CardWord {
         override val answer: ChannelAnswer = ChannelAnswer.No
         override val label: Int = R.string.card_no
+    }
+
+    /** The screenshot question's permanent yes, which only this button gives (spec 12.4). */
+    data object Always : CardWord {
+        override val answer: ChannelAnswer = ChannelAnswer.Always
+        override val label: Int = R.string.card_always
     }
 
     data object Confirm : CardWord {
@@ -59,6 +66,15 @@ internal sealed interface CardChoice {
         override val answer: ChannelAnswer? = null
         override val label: Int = R.string.card_edit
         override val opensField: Boolean get() = true
+    }
+
+    /**
+     * "Speak" (spec 12.4): Kestrel starts to listen, if it does not, and asks the question aloud for a spoken answer; the
+     * card stays. It is no answer itself.
+     */
+    data object Speak : CardWord {
+        override val answer: ChannelAnswer? = null
+        override val label: Int = R.string.card_speak
     }
 
     /** The "Ask Kestrel?" offer's Ask (design spec, section 22.7.2). */
@@ -137,24 +153,26 @@ internal data class OwnerCard(
         /**
          * [question]'s card with its kind's buttons (design 10.3): "Reply…" when [reply] and the kind takes the owner's
          * words, never for a confirmation, which is always a button; a memory question's "Edit…" likewise, but never in its
-         * last round ([QuestionKind.MEMORY_FINAL]; plan 8E). The text channel's cards have "Reply…"; the voice
-         * channel's (a confirmation's and the screenshot question's) do not. A pick shows its choices, at most
+         * last round ([QuestionKind.MEMORY_FINAL]; plan 8E). The text channel's cards ([reply]) have "Reply…", and "Speak" for
+         * every kind (spec 12.4); the voice channel's (a guarded question's, [AnswerGate]) have neither. A pick shows its choices, at most
          * `OwnerPort.MAX_CHOICES`, or a keypad when it has none, and Cancel; its number is entered on the card, never on
          * Kestrel's screen, which would cover the app's numbers. A button that resumes a goal comes last, as on the goal
          * notification (plan 7E).
          */
         fun of(question: ChannelQuestion, reply: Boolean): OwnerCard {
             val words = listOfNotNull(CardChoice.Reply.takeIf { reply })
+            val speak = listOfNotNull(CardChoice.Speak.takeIf { reply })
             val picks = question.choices.take(OwnerPort.MAX_CHOICES).takeIf { question.kind == QuestionKind.PICK }.orEmpty()
             val choices = when (question.kind) {
-                QuestionKind.YES_NO, QuestionKind.SCREENSHOT -> listOf(CardChoice.Yes, CardChoice.No) + words
-                QuestionKind.MEMORY -> listOf(CardChoice.Yes, CardChoice.No) + listOfNotNull(CardChoice.Edit.takeIf { reply })
-                QuestionKind.MEMORY_FINAL -> listOf(CardChoice.Yes, CardChoice.No)
-                QuestionKind.CONFIRM -> listOf(CardChoice.Confirm, CardChoice.Cancel)
-                QuestionKind.PICK -> picks.indices.map { CardChoice.Pick(it + 1) } + CardChoice.Cancel
-                QuestionKind.FREE -> words + CardChoice.Cancel
-                QuestionKind.CONTINUE_GOAL, QuestionKind.LIMIT -> listOf(CardChoice.Stop, CardChoice.Continue)
-                QuestionKind.SWITCH, QuestionKind.DELETE_HISTORY -> listOf(CardChoice.Yes, CardChoice.No)
+                QuestionKind.YES_NO -> listOf(CardChoice.Yes, CardChoice.No) + words + speak
+                QuestionKind.SCREENSHOT -> listOf(CardChoice.Yes, CardChoice.Always, CardChoice.No) + words + speak
+                QuestionKind.MEMORY -> listOf(CardChoice.Yes, CardChoice.No) + listOfNotNull(CardChoice.Edit.takeIf { reply }) + speak
+                QuestionKind.MEMORY_FINAL -> listOf(CardChoice.Yes, CardChoice.No) + speak
+                QuestionKind.CONFIRM -> listOf(CardChoice.Confirm, CardChoice.Cancel) + speak
+                QuestionKind.PICK -> picks.indices.map { CardChoice.Pick(it + 1) } + speak + CardChoice.Cancel
+                QuestionKind.FREE -> words + speak + CardChoice.Cancel
+                QuestionKind.CONTINUE_GOAL, QuestionKind.LIMIT -> speak + listOf(CardChoice.Stop, CardChoice.Continue)
+                QuestionKind.SWITCH, QuestionKind.DELETE_HISTORY -> listOf(CardChoice.Yes, CardChoice.No) + speak
             }
             val numberPad = question.kind == QuestionKind.PICK && picks.isEmpty()
             return OwnerCard(question.number, question.text, choices, picks, question.number, question.kind, numberPad, question.highest.takeIf { numberPad } ?: 0)

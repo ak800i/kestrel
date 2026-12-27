@@ -34,6 +34,9 @@ internal data class TranscriptWindow(
     val loaded: Boolean = false,
     val failed: Boolean = false,
 ) {
+    /** Whether the page before it would let the conversation's newest events go. */
+    val full: Boolean get() = atEnd && events.size + TranscriptPager.PAGE > TranscriptPager.MAX_EVENTS
+
     override fun toString(): String =
         "TranscriptWindow(events=${events.size}, atStart=$atStart, atEnd=$atEnd, runs=${runs.size}, loaded=$loaded, failed=$failed)"
 }

@@ -51,7 +51,7 @@ class OwnerHistoryDeviceTest {
     @Test
     fun deleteHistoryDeletesTheConversationsTheirKeyAndThenTheFoundContacts() = runBlocking {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val archive = OwnerHistory.archive(table, { table.deleteAll() }, foundContacts) { what, _ -> reported += what }
+        val archive = OwnerHistory.archive(table, { table.deleteAll() }, foundContacts, forgetOutcome = {}) { what, _ -> reported += what }
         val store = ArchivedConversationStore(archive, this) {}
         val past = ConversationSnapshot(ConversationId.random(), openedAtWall = 10, lastWall = 20, open = true, testMode = true)
         val current = ConversationSnapshot(ConversationId.random(), openedAtWall = 30, lastWall = 40, open = true, testMode = true)

@@ -42,7 +42,7 @@ internal fun AboutPage(data: SettingsData, models: ModelCheck, onBriefing: () ->
     PageHeader(stringResource(R.string.settings_about), onBack)
     Text(stringResource(R.string.about_version, data.version), style = MaterialTheme.typography.titleMedium)
     Text(stringResource(R.string.about_android, Build.VERSION.RELEASE, Build.VERSION.SDK_INT))
-    Text(stringResource(R.string.about_models), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(stringResource(R.string.about_models))
     when (models) {
         ModelCheck.Checking -> Text(stringResource(R.string.about_models_checking))
         ModelCheck.Failed -> Text(stringResource(R.string.about_models_check_failed))
@@ -51,7 +51,7 @@ internal fun AboutPage(data: SettingsData, models: ModelCheck, onBriefing: () ->
         }
     }
     PageEntry(stringResource(R.string.about_briefing), stringResource(R.string.about_briefing_summary), onBriefing)
-    Text(stringResource(R.string.about_licences), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(stringResource(R.string.about_licences))
     for (licence in Licence.entries) {
         val texts = texts(licence)
         PageEntry(stringResource(texts.first), stringResource(texts.second)) { onOpen(licence) }

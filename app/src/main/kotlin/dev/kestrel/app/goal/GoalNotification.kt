@@ -7,12 +7,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import dev.kestrel.app.KestrelNotification
 import dev.kestrel.app.NotificationGroups
 import dev.kestrel.app.R
+import dev.kestrel.app.conversation.screen.ConversationActivity
 import dev.kestrel.app.listen.ListeningService
 
 /**
- * The goal notification on Android (design 10.6 of sub-project 7; plan 7E): its channel "Goals" ([CHANNEL]), the
+ * The goal notification on Android (design 10.6 of sub-project 7; plan 7E): its channel "Tasks" ([CHANNEL]), the
  * notification that [GoalService] shows in the foreground ([NoticePlace.SERVICE]), and the held goal's plain notification
  * that Kestrel posts without the service after a refusal ([NoticePlace.POSTED], an ID of its own, so that taking it away
  * never touches the service's). A tap opens Kestrel's screen; the lock screen shows only "Kestrel is working on a task",
@@ -79,6 +81,32 @@ internal object GoalNotification {
         createChannel(context)
         notifications.notify(NoticePlace.POSTED.id, build(context, notice, NoticePlace.POSTED))
     }
+
+    /**
+     * Posts the task's outcome (spec 14.6), quietly as the channel is: its tap opens Kestrel's screen at the task's
+     * conversation ([ConversationActivity.outcome]). It shows the outcome's label and never the answer, on every screen.
+     */
+    fun postOutcome(context: Context, notice: OutcomeNotice) {
+        createChannel(context)
+        context.getSystemService(NotificationManager::class.java).notify(KestrelNotification.GOAL_OUTCOME.id, outcome(context, notice))
+    }
+
+    fun outcome(context: Context, notice: OutcomeNotice): Notification {
+        val public = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_tile).setContentTitle(GoalTexts.PUBLIC_OUTCOME).build()
+        return Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentTitle(notice.title)
+            .setContentText(GoalTexts.OUTCOME)
+            .setContentIntent(ConversationActivity.outcome(context, notice.conversation))
+            .setAutoCancel(true)
+            .setGroup(NotificationGroups.alone(KestrelNotification.GOAL_OUTCOME.id))
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(public)
+            .build()
+    }
+
+    /** Takes the outcome's notification away, as when the owner looks at Kestrel's screen. */
+    fun clearOutcome(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(KestrelNotification.GOAL_OUTCOME.id)
 
     /**
      * The PendingIntent of [action]'s button for [goal], the goal that the notice shows: Open opens Kestrel's screen, the

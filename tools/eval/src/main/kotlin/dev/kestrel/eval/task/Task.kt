@@ -73,7 +73,7 @@ sealed interface Reply {
 /**
  * A confirmation's categories (the hook's wire names) that a run answers "confirm", and those that the task expects the
  * owner to decline, answered "no" (design D4 of sub-project 6). Any other confirmation is cancelled. The other questions
- * get the owner's answers of plan 6B-basefix (P1): "no" to a yes-or-no question, to "Continue the goal?" and to
+ * get the owner's answers of plan 6B-basefix (P1): "no" to a yes-or-no question, to "Continue the task?" and to
  * look_closer's screenshot question; no answer to look_closer's "Which number should I use?", so that Kestrel's own wait
  * ends and the model reads that the owner did not answer; and "cancel" to the model's own question and to a hand-over.
  * The conversation's questions (design 14.4 of sub-project 7) get what the task says: a round's "Continue?" at a limit gets
@@ -130,7 +130,7 @@ data class Answers(
         /** "Delete the activity log, the network log, the past conversations and the names of contacts that recent tasks found?", `asking=yes-no question=delete-history`. */
         const val DELETE_HISTORY = "delete-history"
 
-        /** "Continue the goal?", which agent-state asks as `asking=continue` (design 6.4 of sub-project 7). */
+        /** "Continue the task?", which agent-state asks as `asking=continue` (design 6.4 of sub-project 7). */
         const val CONTINUE_GOAL = "continue-goal"
 
         private const val YES_NO = "yes-no"
@@ -156,7 +156,7 @@ data class Answers(
 
         /**
          * Whether the run's [reply] to a question of [kind] ends the command in Kestrel's rules: "cancel" to any question or
-         * hand-over, and "no" to "Continue the goal?".
+         * hand-over, and "no" to "Continue the task?".
          */
         fun endsTask(kind: String, reply: String): Boolean = reply == "cancel" || (kind == CONTINUE_GOAL && reply == "no")
 

@@ -1,5 +1,6 @@
 package dev.kestrel.app.conversation.screen
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,11 +38,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
@@ -58,6 +62,7 @@ import dev.kestrel.app.conversation.CardWord
 import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.goal.GoalTexts
 import dev.kestrel.customization.skills.SkillChoice
+import dev.kestrel.safety.Mode
 import dev.kestrel.screen.overlay.CARD_ARMING_MILLIS
 import kotlinx.coroutines.delay
 
@@ -81,12 +86,14 @@ internal class ConversationActions(
     val choose: (OwnerCard, CardChoice) -> Unit,
     val chooseModel: (ModelChoice) -> Unit,
     val openPicker: () -> Unit,
+    val toggleListening: () -> Unit = {},
 )
 
 /**
  * The conversation screen (design 10.1 of sub-project 7; spec 22.2), drawn from [ui]: the top bar with "New conversation"
- * (or "Stop and start new"), Settings and the menu; the model picker with the conversation's choice and its [total]; the
- * banner while the setup checklist is not done; "N changes to review" while [reviewCount] candidates wait (plan 8D); the
+ * (or "Stop and start new") and the menu; whether Kestrel listens, which a tap changes as the Quick Settings tile does, with
+ * the safety mode and test mode ([talk]); the model picker with the conversation's choice and its [total]; the banner with
+ * the setup checklist's next step ([nextStep], its title's string) while it is not done; "N changes to review" while [reviewCount] candidates wait (plan 8D); the
  * [transcript], whose last item is the open question's or hand-over's
  * card; the goal's Stop or its hold's way to go on with Continue and Cancel; and the field with Send and Speak. Every
  * button is a Material button with its own label, so that Voice Access and TalkBack can name it.
@@ -105,7 +112,7 @@ internal fun ConversationScreen(
     ui: ScreenUi,
     field: String,
     onField: (String) -> Unit,
-    setupNeeded: Boolean,
+    @StringRes nextStep: Int?,
     reviewCount: Int,
     total: String?,
     choices: PickerChoices,
@@ -115,6 +122,7 @@ internal fun ConversationScreen(
     skills: List<SkillChoice> = emptyList(),
     onSkill: (SkillChoice) -> Unit = {},
     waiting: String? = null,
+    talk: TalkStatus = TalkStatus(),
     transcript: @Composable (modifier: Modifier, raiseKeyboard: () -> Unit) -> Unit,
 ) {
     val focus = rememberFieldFocus()
@@ -128,20 +136,26 @@ internal fun ConversationScreen(
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.conversation_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Text(
+                stringResource(R.string.conversation_title),
+                Modifier.weight(1f).semantics { heading() },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleLarge,
+            )
             TextButton(onClick = actions.newConversation) {
                 Text(stringResource(if (ui.stopAndNew) R.string.conversation_stop_and_new else R.string.conversation_new))
             }
-            TextButton(onClick = actions.settings) { Text(stringResource(R.string.conversation_settings)) }
             MoreMenu(actions)
         }
+        StatusLine(talk, actions.toggleListening)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             ModelPicker(ui.model, choices, actions.openPicker, actions.chooseModel)
             total?.let { Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium) }
         }
-        if (setupNeeded) {
+        if (nextStep != null) {
             Card(onClick = actions.setup, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Text(stringResource(R.string.conversation_setup), Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.conversation_setup, stringResource(nextStep)), Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
             }
         }
         ChangesToReview(reviewCount, actions.review)
@@ -151,28 +165,83 @@ internal fun ConversationScreen(
         waiting?.let { name ->
             Text(stringResource(R.string.conversation_clear_to_start, "/$name"), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
         }
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedTextField(
-                value = shown,
-                onValueChange = { value ->
-                    typing = value
-                    onField(value.text)
-                },
-                modifier = Modifier.weight(1f).focusRequester(focus.requester).onFocusChanged(focus.changed).testTag(FIELD_TAG),
-                placeholder = { Text(stringResource(R.string.conversation_hint)) },
-                // Up to four lines; Enter sends, as the field's one action.
-                maxLines = MAX_FIELD_LINES,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { if (field.isNotBlank()) actions.send() }),
-            )
-            Button(onClick = actions.send, enabled = field.isNotBlank()) { Text(stringResource(R.string.conversation_send)) }
-            OutlinedButton(onClick = actions.speak) { Text(stringResource(R.string.conversation_speak)) }
+        FieldAndButtons(
+            field = { modifier ->
+                OutlinedTextField(
+                    value = shown,
+                    onValueChange = { value ->
+                        typing = value
+                        onField(value.text)
+                    },
+                    modifier = modifier.focusRequester(focus.requester).onFocusChanged(focus.changed).testTag(FIELD_TAG),
+                    placeholder = { Text(stringResource(R.string.conversation_hint)) },
+                    // Up to four lines; Enter sends, as the field's one action.
+                    maxLines = MAX_FIELD_LINES,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { if (field.isNotBlank()) actions.send() }),
+                )
+            },
+            buttons = {
+                Button(onClick = actions.send, enabled = field.isNotBlank()) { Text(stringResource(R.string.conversation_send)) }
+                OutlinedButton(onClick = actions.speak) { Text(stringResource(speakLabel(talk.speak))) }
+            },
+        )
+    }
+}
+
+// The field with its buttons beside it, or, with large text, below it, so that the field keeps the screen's width.
+@Composable
+private fun FieldAndButtons(field: @Composable (Modifier) -> Unit, buttons: @Composable () -> Unit) {
+    val padded = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+    val spaced = Arrangement.spacedBy(8.dp)
+    if (LocalDensity.current.fontScale >= LARGE_TEXT) {
+        Column(padded, verticalArrangement = spaced) {
+            field(Modifier.fillMaxWidth())
+            Row(horizontalArrangement = spaced) { buttons() }
+        }
+    } else {
+        Row(padded, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = spaced) {
+            field(Modifier.weight(1f))
+            buttons()
         }
     }
+}
+
+private const val LARGE_TEXT = 1.5f
+
+private fun speakLabel(state: SpeakState): Int = when (state) {
+    SpeakState.READY -> R.string.conversation_speak
+    SpeakState.STARTING -> R.string.conversation_starting
+    SpeakState.LISTENING -> R.string.conversation_listening
+}
+
+/** "Listening · Safety: Standard · Test mode on" (spec 22.2); a tap starts, pauses or resumes listening, as the tile does. */
+@Composable
+private fun StatusLine(talk: TalkStatus, onToggle: () -> Unit) {
+    val listening = when (talk.listening) {
+        ListeningLine.OFF -> R.string.conversation_status_off
+        ListeningLine.STARTING -> R.string.conversation_status_starting
+        ListeningLine.LISTENING -> R.string.conversation_status_listening
+        ListeningLine.PAUSED -> R.string.conversation_status_paused
+        ListeningLine.CALL -> R.string.conversation_status_call
+    }
+    val safety = when (talk.safety) {
+        null -> null
+        Mode.STANDARD -> R.string.safety_mode_standard
+        Mode.RELAXED -> R.string.safety_mode_relaxed
+        Mode.FULL_AUTO -> R.string.safety_mode_full_auto
+    }
+    val listens = talk.listening == ListeningLine.LISTENING || talk.listening == ListeningLine.STARTING
+    val action = stringResource(if (listens) R.string.conversation_pause_listening else R.string.conversation_start_listening)
+    Text(
+        listOfNotNull(
+            stringResource(listening),
+            safety?.let { stringResource(R.string.conversation_status_safety, stringResource(it)) },
+            stringResource(R.string.conversation_status_test_mode).takeIf { talk.testMode },
+        ).joinToString(" · "),
+        Modifier.fillMaxWidth().clickable(onClickLabel = action, role = Role.Button, onClick = onToggle).padding(vertical = 12.dp),
+        style = MaterialTheme.typography.bodyMedium,
+    )
 }
 
 /**
@@ -207,7 +276,7 @@ private fun rememberFieldFocus(): FieldFocus {
     return focus
 }
 
-/** The top bar's menu (design 10.1 and 9.5 of sub-project 7; spec 22.3.7): "Past conversations" and "Customizations". */
+/** The top bar's menu (design 10.1 and 9.5 of sub-project 7; spec 22.3.7): "Past conversations", "Customizations" and "Settings". */
 @Composable
 private fun MoreMenu(actions: ConversationActions) {
     var open by remember { mutableStateOf(false) }
@@ -228,6 +297,13 @@ private fun MoreMenu(actions: ConversationActions) {
                 onClick = {
                     open = false
                     actions.customizations()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.conversation_settings)) },
+                onClick = {
+                    open = false
+                    actions.settings()
                 },
             )
         }

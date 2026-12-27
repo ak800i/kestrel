@@ -2,19 +2,18 @@
 <!-- The settings page "Conversations" (design 13 of sub-project 7; plan 7F). -->
 <resources>
     <string name="settings_conversations">Conversations</string>
-    <string name="settings_conversations_summary">How long a conversation lasts, spoken replies, past conversations</string>
-    <string name="conversations_quiet">Quiet time between commands</string>
-    <string name="conversations_quiet_detail">A conversation ends when this time passes after your command and Kestrel is not busy.</string>
-    <string name="conversations_follow_up">Follow-up window</string>
-    <string name="conversations_follow_up_detail">After Kestrel\'s spoken reply, you can answer without saying \"Kestrel\" for this long.</string>
+    <string name="settings_conversations_summary">When a conversation ends, past conversations, and when Kestrel checks in with you</string>
+    <string name="conversations_quiet">End a conversation after</string>
+    <string name="conversations_quiet_detail">Once this much time has passed after your last command and Kestrel is not busy, the conversation ends, and your next command starts a new one.</string>
+    <string name="conversations_follow_up">Answer without saying \"Kestrel\" for</string>
+    <string name="conversations_follow_up_detail">How long Kestrel waits for your answer after its spoken reply.</string>
     <string name="conversations_off">Off</string>
-    <string name="conversations_speak_typed">Speak replies to typed commands</string>
-    <string name="conversations_speak_typed_detail">Kestrel also speaks its replies to what you type.</string>
     <string name="conversations_retention">Keep past conversations for</string>
-    <string name="conversations_round">Before Kestrel asks \"Continue?\"</string>
-    <string name="conversations_replies_title">Model replies per round</string>
-    <string name="conversations_minutes_title">Working time per round</string>
-    <string name="conversations_credits_title">AI Credits per round</string>
+    <string name="conversations_round">Check in with me after</string>
+    <string name="conversations_round_detail">A long task then stops and asks whether to continue.</string>
+    <string name="conversations_replies_title">Model replies</string>
+    <string name="conversations_minutes_title">Working time</string>
+    <string name="conversations_credits_title">AI Credits</string>
     <string name="conversations_replies">%1$s replies</string>
     <string name="conversations_credits">%1$s AI Credits</string>
     <string name="conversations_credits_none">No limit</string>

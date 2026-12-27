@@ -8,7 +8,7 @@ import dev.kestrel.conversation.model.ChannelAnswer
  * The spoken answers that the conversation's questions take (design D2 of sub-project 5; design 11 of sub-project 7),
  * read on Normalizer's words, so that "Confirm." counts like "confirm" and "Kestrel, continue" like "continue". A
  * confirmation goes ahead on "confirm", "yes" or "send it"; a yes-or-no question, a memory question (plan 8E), a limit's
- * "Continue?", the switch to a past conversation and "Continue the goal?" take "yes", "continue" or "go on"; "Delete the history?" takes only "yes",
+ * "Continue?", the switch to a past conversation and "Continue the task?" take "yes", "continue" or "go on"; "Delete the history?" takes only "yes",
  * because nothing else may delete the owner's history (plan 4E's rule); all of them take "no". The polite words
  * and the name may come with them. A free question and the screenshot question take any words, and a pick a number.
  * Anything else is no answer, and the question goes on.

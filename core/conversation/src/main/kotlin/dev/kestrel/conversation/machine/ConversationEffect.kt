@@ -6,6 +6,7 @@ import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.local.LocalRequest
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.ConversationSnapshot
@@ -22,7 +23,7 @@ sealed interface ConversationEffect {
 
     /**
      * Runs a held goal's next round as [command], after [cause], with [steer] as its first steering. [input] is the owner's
-     * input that resumed it, whose options the round takes; null when he answered "Continue the goal?" on its card, and
+     * input that resumed it, whose options the round takes; null when he answered "Continue the task?" on its card, and
      * [tap] is then the number of his tap (plan 7F).
      */
     data class ResumeGoal(val command: Int, val cause: ResumeCause, val steer: Steering?, val input: OwnerInput?, val tap: Long? = null) : ConversationEffect
@@ -57,16 +58,30 @@ sealed interface ConversationEffect {
         override fun toString(): String = "EndHeldGoal(reason=$reason, sentence=${sentence?.length})"
     }
 
-    /** Answers question [number]; [leftScreen] when the owner gave the answer on Kestrel's own screen, a typed input (design 10.3). */
-    data class AnswerQuestion(val number: Int, val answer: ChannelAnswer, val leftScreen: Boolean = false) : ConversationEffect
+    /**
+     * Answers question [number]; [leftScreen] when the owner gave the answer on Kestrel's own screen, a typed input (design
+     * 10.3), and [source] what stands behind it (spec 12.4).
+     */
+    data class AnswerQuestion(
+        val number: Int,
+        val answer: ChannelAnswer,
+        val leftScreen: Boolean = false,
+        val source: AnswerSource = AnswerSource.SPOKEN,
+    ) : ConversationEffect
+
+    /**
+     * The voice asks question [question] and waits for its spoken answer ([aloud]), or takes its asking back, because the owner
+     * types his answer and the voice's own short wait must not end the question meanwhile (spec 12.4). The card stays.
+     */
+    data class AskAloud(val question: Int, val aloud: Boolean) : ConversationEffect
 
     /** Ends hand-over [number] with [end]: for the owner's [act] ("Kestrel, continue"), or by itself (null), as at its 3 minutes. */
     data class EndHandOver(val number: Int, val end: HandOverEnd, val act: OwnerAct? = null) : ConversationEffect
 
-    /** Asks "Continue the goal?" (design 6.5 and 6.7). */
+    /** Asks "Continue the task?" (design 6.5 and 6.7). */
     data class AskContinueGoal(val ask: Int) : ConversationEffect
 
-    /** Withdraws "Continue the goal?". */
+    /** Withdraws "Continue the task?". */
     data object CancelContinueQuestion : ConversationEffect
 
     data class Output(val output: ChannelOutput) : ConversationEffect

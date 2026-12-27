@@ -296,9 +296,14 @@ internal class ScreenSteps(private val run: TaskRun) {
         val action = ActionMapper.screenAction(call, run.observation.table, revealed, press)
             ?: return Done(call.tool, Outcome.Failed(NOTHING_TO_ACT_ON), entry, after = before)
         val requested = if (action is ScreenAction.Scroll) action.copy(measure = run.scrollMeasure) else action
-        var outcome = run.ports.screen.act(guarded(requested, proposal, still))
+        var outcome = run.acting(changes = call !is AgentCall.Scroll && call !is AgentCall.Back && call !is AgentCall.Home) {
+            run.ports.screen.act(guarded(requested, proposal, still))
+        }
         if (!confirmed && category in WATCHED) run.unconfirmed++
-        if (outcome.done) pressed()
+        if (outcome.done) {
+            pressed()
+            doing(call) { deed(call, entry, before, category) }
+        }
         val key = entry?.key ?: (action as? ScreenAction.Scroll)?.key ?: (action as? ScreenAction.Swipe)?.key
         val acted = proposal.copy(text = revealed ?: proposal.text)
         // A measured drag is judged on the screen that it measured, so that its result and its evidence are one screen.
@@ -370,6 +375,28 @@ internal class ScreenSteps(private val run: TaskRun) {
             else -> action
         }
     }
+
+    // Spec 8.9: said and shown only once Android took the action, so that Kestrel never says that it does what the safety check
+    // or the action's own last check on the screen stopped.
+    private suspend fun doing(call: AgentCall, deed: suspend () -> Deed) {
+        Doing.of(call, deed())?.let { run.trace.doing(it) }
+    }
+
+    // Whether [entry] is a control. Its label can still be content, as a chip's, so [Doing] says only a known action word.
+    private fun isControl(entry: TableEntry): Boolean {
+        val kind = entry.className?.substringAfterLast('.').orEmpty()
+        val names = kind.endsWith("Button") || kind.endsWith("Switch")
+        return names && !entry.editable && !entry.password && !entry.ocr && !entry.content && !entry.redacted
+    }
+
+    // The step's own data. A text field's hint says what it is for, while its label can be the text that it holds.
+    private suspend fun deed(call: AgentCall, entry: TableEntry?, before: ScreenSnapshot, category: Category): Deed = Deed(
+        category = category,
+        app = run.label(entry?.packageName) ?: run.observation.appLabel,
+        field = entry?.key?.let(before::element)?.hint.takeIf { call is AgentCall.TypeText },
+        control = entry?.takeIf(::isControl)?.label,
+        payloads = run.safety.typed.map { it.text } + before.elements.filter { it.editable }.mapNotNull { it.text },
+    )
 
     private fun detail(call: AgentCall): String? = when (call) {
         is AgentCall.Scroll -> call.direction.name.lowercase()
@@ -515,8 +542,9 @@ internal class ScreenSteps(private val run: TaskRun) {
                 Clearance.Again -> continue
                 is Clearance.Stop -> return clearance.done
                 is Clearance.Go -> {
-                    val outcome = run.launches.open(launch)
+                    val outcome = run.acting(changes = link != null) { run.launches.open(launch) }
                     if (!outcome.done) return Done(call.tool, Outcome.Failed(outcome.reason ?: ACTION_FAILED), after = run.fresh())
+                    doing(call) { Deed(clearance.category, app = if (link != null) run.label(linkTarget) else detail) }
                     if (link != null) sentLink = true
                     run.ports.screen.waitForOpened(launch.target, FRONT_WAIT_MILLIS, before)
                     val after = run.fresh()

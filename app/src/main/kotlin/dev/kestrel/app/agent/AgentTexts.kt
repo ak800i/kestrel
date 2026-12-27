@@ -9,8 +9,9 @@ import dev.kestrel.conversation.ConversationTexts
 
 /**
  * What Kestrel says when a task ends (design D24 of sub-project 5; spec 14.5), built by code from the task's report: a
- * finished task's confirmed sends first, then the model's summary; any other end its reason's sentence and then what the
- * task did, from its ledger ("I opened Viber and typed the message."), or "I didn't change anything.". The model's own
+ * finished task's confirmed sends first, also when Kestrel could not check the result, because the model leaves them to
+ * Kestrel, then the model's summary; any other end its reason's sentence and then what the task did, from its ledger ("I
+ * opened Viber and typed the message."), or [Ledger.nothing]'s sentence. The model's own
  * text comes already in its spoken form (placeholders as their kinds' words, at most 600 characters, D17 and D24).
  */
 internal object AgentTexts {
@@ -25,7 +26,6 @@ internal object AgentTexts {
         "service off and on."
     const val CANCELLED = "Cancelled."
     const val DONE = "Done."
-    const val NOTHING_CHANGED = "I didn't change anything."
 
     /** "I couldn't start the task." or, with a [reason], "I couldn't start the task: <reason>" (D32 item 2). */
     fun couldNotStart(reason: String? = null): String = if (reason == null) COULD_NOT_START else "I couldn't start the task: $reason"
@@ -33,18 +33,20 @@ internal object AgentTexts {
     /** The sentence that ends task [report]; [provider] names the provider in an error's sentence. */
     fun sentence(report: TaskReport, provider: String): String = when (report.end) {
         EndReason.FINISHED -> (report.sends + (report.summary ?: DONE)).joinToString(" ")
-        EndReason.UNVERIFIED ->
-            report.summary?.let { "I think it's done, but I couldn't check it: ${it.trimEnd('.')}." } ?: "I think it's done, but I couldn't check it."
+        EndReason.UNVERIFIED -> (report.sends + unverified(report.summary)).joinToString(" ")
         else -> "${reason(report, provider)} ${done(report)}"
     }
 
     /** What the task did, in Kestrel's words: "I opened Viber, typed the message and sent it." */
-    fun ledger(report: TaskReport): String = Ledger.sentence(report.ledger) ?: NOTHING_CHANGED
+    fun ledger(report: TaskReport): String = Ledger.sentence(report.ledger) ?: Ledger.nothing(report.acted)
+
+    private fun unverified(summary: String?): String =
+        summary?.let { "I think it's done, but I couldn't check it: ${it.trimEnd('.')}." } ?: "I think it's done, but I couldn't check it."
 
     // A round's limit says what is done and left from the checklist when the model kept one (plan 7A; design 7.4 of
     // sub-project 7); any other end says what the task did.
     private fun done(report: TaskReport): String =
-        Ledger.soFar(report.checklist?.takeIf { report.end in ROUND_LIMITS }, report.ledger) ?: NOTHING_CHANGED
+        Ledger.soFar(report.checklist?.takeIf { report.end in ROUND_LIMITS }, report.ledger) ?: Ledger.nothing(report.acted)
 
     private val ROUND_LIMITS = setOf(EndReason.STOPPED_AT_LIMIT, EndReason.PAUSED_AT_LIMIT)
 

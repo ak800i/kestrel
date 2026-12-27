@@ -19,6 +19,18 @@ class AgentTextsTest {
         assertEquals("Done.", AgentTexts.sentence(TaskReport(EndReason.FINISHED), "Copilot"))
     }
 
+    // The model leaves a confirmed send out of its summary because Kestrel names it, also when it could not check the result.
+    @Test
+    fun anUnverifiedTaskSaysItsSendsToo() {
+        val report = TaskReport(EndReason.UNVERIFIED, summary = "The photo went with it.", sends = listOf("Sent to Ana on Viber."))
+
+        assertEquals("Sent to Ana on Viber. I think it's done, but I couldn't check it: The photo went with it.", AgentTexts.sentence(report, "Copilot"))
+        assertEquals(
+            "Sent to Ana on Viber. I think it's done, but I couldn't check it.",
+            AgentTexts.sentence(report.copy(summary = null), "Copilot"),
+        )
+    }
+
     @Test
     fun anyOtherEndSaysItsReasonAndWhatTheTaskDid() {
         val stopped = TaskReport(EndReason.DECLINED, ledger = listOf("opened Viber", "typed the message", "scrolled down"))
@@ -30,6 +42,15 @@ class AgentTextsTest {
             "Bank Intesa is on your list of agent-free apps, so I won't act in it. I didn't change anything.",
             AgentTexts.sentence(TaskReport(EndReason.AGENT_FREE, detail = "Bank Intesa"), "Copilot"),
         )
+    }
+
+    // A tap to a screen without a title has no words in the ledger, and it may still have changed something.
+    @Test
+    fun aTaskThatActedNeverSaysThatItChangedNothing() {
+        val stopped = TaskReport(EndReason.CANCELLED, acted = true)
+
+        assertEquals("Cancelled. I did something that I can't name, so please check the app.", AgentTexts.sentence(stopped, "Copilot"))
+        assertEquals("Cancelled. I didn't change anything.", AgentTexts.sentence(stopped.copy(acted = false), "Copilot"))
     }
 
     @Test

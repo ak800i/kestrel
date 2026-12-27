@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.kestrel.app.R
+import dev.kestrel.app.conversation.screen.GuardWindow
 import dev.kestrel.providers.catalog.InputKind
 import dev.kestrel.providers.catalog.ModelEntry
 import dev.kestrel.providers.catalog.ModelStatus
@@ -151,6 +153,10 @@ internal fun RoleModelRow(role: ModelRole, modelId: String, option: ModelOption?
             .padding(vertical = 8.dp),
     ) {
         Text(roleTitle(role), style = MaterialTheme.typography.titleSmall)
+        Text(
+            stringResource(if (role == ModelRole.LIGHTWEIGHT) R.string.providers_lightweight_detail else R.string.providers_versatile_detail),
+            style = MaterialTheme.typography.bodySmall,
+        )
         Text(option?.entry?.name ?: modelId, style = MaterialTheme.typography.bodyLarge)
         option?.let { Text(modelHints(it), style = MaterialTheme.typography.bodySmall) }
         if (notOffered) {
@@ -175,14 +181,32 @@ internal fun ModelPickerDialog(
     onChoose: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    ModelListDialog(roleTitle(role), onDismiss, above = { refresh?.let { RefreshModels(it) } }) { query ->
+        if (notOffered) item { NotOfferedRow(selectedId) { onChoose(selectedId) } }
+        val shown = ModelOptions.matching(options, query)
+        items(shown, key = { it.entry.id }) { option ->
+            ModelRow(option.entry.name, modelHints(option), selected = option.entry.id == selectedId) { onChoose(option.entry.id) }
+        }
+        if (shown.isEmpty() && query.isNotBlank()) item { NoMatch() }
+    }
+}
+
+/**
+ * The one form of Kestrel's model pickers, the settings' and the conversation screen's (spec 10.6 and 22.2.6): a full-screen
+ * dialog with its [title], Close, what stands [above] the list, a search field, and one radio group of [rows] for the
+ * field's words. The dialog is a window of its own, guarded as the screen's are (design 12.2 of sub-project 7).
+ */
+@Composable
+internal fun ModelListDialog(title: String, onDismiss: () -> Unit, above: @Composable () -> Unit, rows: LazyListScope.(query: String) -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        GuardWindow()
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(roleTitle(role), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                    Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                     TextButton(onClick = onDismiss) { Text(stringResource(R.string.providers_close)) }
                 }
-                refresh?.let { RefreshModels(it) }
+                above()
                 var query by rememberSaveable { mutableStateOf("") }
                 OutlinedTextField(
                     query,
@@ -191,25 +215,25 @@ internal fun ModelPickerDialog(
                     label = { Text(stringResource(R.string.providers_search_models)) },
                     singleLine = true,
                 )
-                val shown = ModelOptions.matching(options, query)
-                val gone = stringResource(R.string.providers_not_offered_detail)
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().selectableGroup()) {
-                    if (notOffered) item { ModelRow(selectedId, gone, selected = true) { onChoose(selectedId) } }
-                    items(shown, key = { it.entry.id }) { option ->
-                        ModelRow(option.entry.name, modelHints(option), selected = option.entry.id == selectedId) { onChoose(option.entry.id) }
-                    }
-                    if (shown.isEmpty() && query.isNotBlank()) item { Text(stringResource(R.string.providers_no_match), Modifier.padding(vertical = 8.dp)) }
-                }
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().selectableGroup()) { rows(query) }
             }
         }
     }
 }
 
+/** A chosen model that is not offered any more: it stays chosen, with its warning. */
+@Composable
+internal fun NotOfferedRow(modelId: String, onClick: () -> Unit) =
+    ModelRow(modelId, stringResource(R.string.providers_not_offered_detail), selected = true, onClick = onClick)
+
+@Composable
+internal fun NoMatch() = Text(stringResource(R.string.providers_no_match), Modifier.padding(vertical = 8.dp))
+
 /** One radio row: one selectable node with the radio-button role; its radio button has no click of its own. */
 @Composable
-private fun ModelRow(name: String, hints: String, selected: Boolean, onClick: () -> Unit) {
+internal fun ModelRow(name: String, hints: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(vertical = 8.dp),
+        modifier.fillMaxWidth().selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = null)

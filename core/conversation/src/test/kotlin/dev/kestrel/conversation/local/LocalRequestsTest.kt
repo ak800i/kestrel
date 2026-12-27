@@ -244,7 +244,7 @@ class LocalRequestsTest {
         assertTrue(archive.keyErased)
         assertTrue(search.search(HistoryQuery("Ambar")).matches.isEmpty())
         val question = ConversationTexts.DELETE_HISTORY_QUESTION
-        assertEquals(Triple(question, RequestQuestion.DELETE_HISTORY, "$question ${ConversationTexts.SAY_YES_OR_NO}"), dialogue.asked.first())
+        assertEquals(Triple(question, RequestQuestion.DELETE_HISTORY, question), dialogue.asked.first())
     }
 
     // Design 9.7 of sub-project 7: when the archive's transaction does not commit, nothing is deleted (the logs go in

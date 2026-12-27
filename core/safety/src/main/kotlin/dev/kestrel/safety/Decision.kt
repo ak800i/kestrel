@@ -46,7 +46,8 @@ data class HandOver(val kind: HandOverKind, val text: String) {
 /**
  * A question that Kestrel's code built from the screen, never from the model's words (design D14 of sub-project 5):
  * [question] for the card, [spoken] for the voice (a long content is cut there), and what the owner confirms, so that
- * the fresh snapshot after his yes can be compared with it ([sameAs]).
+ * the fresh snapshot after his yes can be compared with it ([sameAs]). [omits]: the question leaves out a part of what a yes
+ * authorizes, such as what a link holds.
  */
 data class Confirmation(
     val question: String,
@@ -57,7 +58,11 @@ data class Confirmation(
     val content: String?,
     val targetKey: String?,
     val targetBounds: IntRect?,
+    val omits: Boolean = false,
 ) {
+    /** Whether the voice says everything that a yes authorizes; otherwise no spoken yes counts (spec 12.4). */
+    val saidWhole: Boolean get() = !omits && spoken == question
+
     /** The same recipients, app, content, target key and bounds: a yes for one counts for the other. */
     fun sameAs(other: Confirmation): Boolean =
         recipients == other.recipients && appLabel == other.appLabel && content == other.content &&

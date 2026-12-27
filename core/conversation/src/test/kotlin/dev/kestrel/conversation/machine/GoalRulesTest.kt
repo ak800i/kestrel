@@ -151,6 +151,21 @@ class GoalRulesTest : MachineTesting() {
         assertTrue(step(idle, ConversationEvent.BackgroundRefused(0)).effects.isEmpty())
     }
 
+    // Spec 12.4: a voice session may need seconds to load, so "Speak" on a card starts the question's own wait again, which for a
+    // confirmation stays short, and the end of the older wait changes nothing; a card that ended meanwhile starts none.
+    @Test
+    fun speakOnAnOpenQuestionsCardStartsItsWaitAgain() {
+        val asking = asked(acting(), 4, QuestionKind.CONFIRM)
+
+        val aloud = step(asking, ConversationEvent.AnswerAloud(4))
+
+        assertEquals(ConversationEffect.StartTimer(Timer.QUESTION, asking.timers.question + 1, GoalRules.CONFIRM_MILLIS), aloud.effect<ConversationEffect.StartTimer>())
+        val free = asked(acting(), 5, QuestionKind.FREE)
+        assertEquals(GoalRules.QUESTION_MILLIS, step(free, ConversationEvent.AnswerAloud(5)).effect<ConversationEffect.StartTimer>().millis)
+        assertTrue(step(aloud.state, ConversationEvent.TimerEnded(Timer.QUESTION, asking.timers.question)).effects.isEmpty())
+        assertTrue(step(asking, ConversationEvent.AnswerAloud(3)).effects.isEmpty())
+    }
+
     @Test
     fun touchesDuringAHandOverAReplyOrAHeldGoalInterruptNothing() {
         assertTrue(step(step(acting(), ConversationEvent.Dialogue(DialogueEvent.HandedOver(2))).state, ConversationEvent.Touched).effects.isEmpty())
@@ -218,7 +233,7 @@ class GoalRulesTest : MachineTesting() {
         assertFalse(failed.state.asksContinue)
     }
 
-    // The second re-check of plan 7G's whole-plan review (F1): the answer of "Continue the goal?" counts only for the
+    // The second re-check of plan 7G's whole-plan review (F1): the answer of "Continue the task?" counts only for the
     // question that is open now. A lock withdraws question 9 and the unlock asks again as question 10; the late answer of
     // question 9, a card's yes, then changes nothing, and question 10 still waits for its own answer.
     @Test
@@ -234,7 +249,7 @@ class GoalRulesTest : MachineTesting() {
         assertTrue(answered(late.state, 10, ChannelAnswer.Yes).has<ConversationEffect.ResumePausedGoal>())
     }
 
-    // The third re-check of plan 7G's whole-plan review (G1): each ask of "Continue the goal?" has its own number. The
+    // The third re-check of plan 7G's whole-plan review (G1): each ask of "Continue the task?" has its own number. The
     // question of an ask that a lock cancelled before it was asked, and its answer of nothing, arrive after the unlock's new
     // ask; they change nothing, and the owner's answer to the new ask's question resumes the goal with his tap.
     @Test
