@@ -22,6 +22,7 @@ import dev.kestrel.commands.InstalledApps
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
 import dev.kestrel.commands.WorkProfile
+import dev.kestrel.conversation.channel.QuestionEnding
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.InputIntent
@@ -493,6 +494,28 @@ class ListeningTest {
         session.replies[1].complete(Spoke.FINISHED)
         runCurrent()
         assertTrue(later.isCompleted)
+    }
+
+    // Spec 12.4: what the player leaves out reaches the rules and the voice channel, so that a yes to it does not count.
+    @Test
+    fun aQuestionThatThePlayerSpokeOnlyPartlyTakesNoSpokenYes() = runTest {
+        for ((spoke, counts) in listOf(Spoke.FINISHED to true, Spoke.PARTLY to false)) {
+            val listening = listeningWithSession()
+            val session = sessions.opened.last()
+            listening.send(Event.ChannelCleared(4))
+            listening.send(Event.ChannelAsks(4, "Send it?", QuestionKind.CONFIRM))
+            runCurrent()
+            session.replies.last().complete(spoke)
+            runCurrent()
+
+            assertEquals("$spoke", counts, listening.state.value.takesSpokenYes)
+            assertEquals("$spoke", if (counts) "Send it?" else QuestionEnding.PART_UNSAID, session.said.last())
+        }
+        val listening = listeningWithSession()
+        val copy = async { listening.voicePath.say("Send it?", listening.voicePath.came(), question = 5) }
+        runCurrent()
+        sessions.opened.last().replies.last().complete(Spoke.PARTLY)
+        assertTrue(copy.await())
     }
 
     // Spec 8.9: progress is dropped while Kestrel speaks, and its cancelled call ends its speech alone.

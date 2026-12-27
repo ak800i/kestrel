@@ -28,9 +28,9 @@ internal interface VoicePath {
      * refused, only shown while Kestrel is off, or dropped because a stop came after it. A [final] reply's end opens the
      * follow-up window (design 6.6 of sub-project 7). [question]: the words are the spoken copy of the conversation's
      * question with this number, so that its [withdraw] stops them (plan 7F). [may] is read right before each sentence plays,
-     * and once it is false nothing more is spoken (spec 8.4).
+     * and once it is false nothing more is spoken (spec 8.4). True when the voice spoke it and left a part of it out.
      */
-    suspend fun say(text: String, arrival: Long, final: Boolean = false, question: Int? = null, may: () -> Boolean = { true })
+    suspend fun say(text: String, arrival: Long, final: Boolean = false, question: Int? = null, may: () -> Boolean = { true }): Boolean
 
     /**
      * Says [text], a task's progress that came as [arrival] ([came]), only when nothing else of Kestrel's is spoken and

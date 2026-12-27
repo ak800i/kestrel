@@ -504,7 +504,7 @@ class Listening internal constructor(
     private val offerDisplay = OfferDisplay(offers, BarCountdown(scope, thread, bar), ::focus, noteOffer, ::send)
 
     // The conversation's replies that wait for their speech's end, by their numbers (design 11 of sub-project 7).
-    private class WaitingReply(val ended: CompletableDeferred<Unit>, val may: () -> Boolean)
+    private class WaitingReply(val ended: CompletableDeferred<Boolean>, val may: () -> Boolean)
 
     private val replies = ConcurrentHashMap<Int, WaitingReply>()
     private val replyNumbers = AtomicInteger()
@@ -559,12 +559,13 @@ class Listening internal constructor(
             }
         }
 
-        // Sends the reply that [event] makes for the next number, and returns once it has ended in any way.
-        private suspend fun spoken(may: () -> Boolean, event: (Int) -> Event) {
+        // Sends the reply that [event] makes for the next number, and returns once it has ended in any way: whether the voice
+        // spoke it but left a part of it out.
+        private suspend fun spoken(may: () -> Boolean, event: (Int) -> Event): Boolean {
             val reply = replyNumbers.incrementAndGet()
-            val ended = CompletableDeferred<Unit>()
+            val ended = CompletableDeferred<Boolean>()
             replies[reply] = WaitingReply(ended, may)
-            try {
+            return try {
                 send(event(reply))
                 ended.await()
             } finally {
@@ -1306,7 +1307,7 @@ class Listening internal constructor(
                 val input = OwnerInput(InputIds.next(), InputChannel.VOICE, effect.intent, clock())
                 converse(inputs?.invoke(effect.heard, listener?.microphone, input) ?: input)
             }
-            is Effect.EndReply -> replies[effect.reply]?.ended?.complete(Unit)
+            is Effect.EndReply -> replies[effect.reply]?.ended?.complete(false)
             // Cancelling a reply ends it alone, as VoicePlayer.speak says; it ends as a stopped one.
             is Effect.StopQuestion -> questionSpeeches[effect.question]?.cancel()
             is Effect.StopReply -> replySpeeches[effect.reply]?.cancel()
@@ -1432,7 +1433,11 @@ class Listening internal constructor(
         }
         // A command's say() and the voice channel's say() wait for this reply, and return once it has ended in any way.
         val waiting = (reply as? Reply.Channel)?.let { replies[it.reply] }
-        val ended = if (reply is Reply.Command) conversation?.takeSpoken(reply.command) else waiting?.ended
+        val command = (reply as? Reply.Command)?.let { conversation?.takeSpoken(it.command) }
+        val end = { leftOut: Boolean ->
+            command?.complete(Unit)
+            waiting?.ended?.complete(leftOut)
+        }
         // Section 14.6: a reply that Kestrel cannot speak, or that Android interrupted, goes to the bar, except "Yes?",
         // which the bar shows already at the start of the wait for the task (Feedback.AwaitingTask), and the texts that
         // the Rules showed already: a command's text, and what the conversation says, asks or hands over (design 11 of
@@ -1443,7 +1448,7 @@ class Listening internal constructor(
         if (current == null) {
             // Thrown before the reply starts, so that the Orchestrator ends the reply in its place.
             showInstead()
-            ended?.complete(Unit)
+            end(false)
             error("No voice session")
         }
         // Section 14.6: a reply that Android refused or interrupted goes to the bar, and so does one that a call stopped,
@@ -1455,7 +1460,7 @@ class Listening internal constructor(
         val spoken = try {
             if (waiting != null) current.speak(text, waiting.may) else current.speak(text)
         } catch (e: Exception) {
-            ended?.complete(Unit)
+            end(false)
             throw e
         }
         val question = (reply as? Reply.Question)?.question ?: (reply as? Reply.Channel)?.question
@@ -1473,8 +1478,8 @@ class Listening internal constructor(
             } else if (spoke != null && unspoken(spoke)) {
                 showInstead()
             }
-            ended?.complete(Unit)
-            send(Event.SpeechEnded(reply, spoken = spoke == Spoke.FINISHED))
+            end(spoke == Spoke.PARTLY)
+            send(Event.SpeechEnded(reply, spoken = spoke == Spoke.FINISHED || spoke == Spoke.PARTLY, whole = spoke == Spoke.FINISHED))
         }
     }
 

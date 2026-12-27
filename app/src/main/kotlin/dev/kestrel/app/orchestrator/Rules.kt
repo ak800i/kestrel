@@ -14,6 +14,7 @@ import dev.kestrel.commands.TaskPhrase
 import dev.kestrel.commands.TextCommand
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.conversation.channel.AnswerGate
+import dev.kestrel.conversation.channel.QuestionEnding
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
@@ -304,9 +305,10 @@ sealed interface Event {
      * stopped, interrupted or refused, or speaking it failed or never started. Send it once for each [Effect.Say], or
      * recognition stays off. The end names its reply, because the ends of two speeches may come in either order: only the
      * final reply's own end decides its follow-up window, which only a final reply that Kestrel spoke to its end opens
-     * (design 6.6 of sub-project 7).
+     * (design 6.6 of sub-project 7). [whole]: the voice left no part of it out, which a guarded question's spoken answer needs
+     * (spec 12.4).
      */
-    data class SpeechEnded(val reply: Reply, val spoken: Boolean) : Event
+    data class SpeechEnded(val reply: Reply, val spoken: Boolean, val whole: Boolean = spoken) : Event
 
     /** Android started or stopped silencing Kestrel's recording. */
     data class MicBusy(val busy: Boolean) : Event
@@ -1381,11 +1383,19 @@ object Rules {
                 else -> null
             }
         }
-        // Only a question that was spoken to its end was heard whole, so only then does a spoken answer count (spec 12.4).
+        // Only a question that was spoken to its end, with no part left out, was heard whole, so only then does a spoken
+        // answer count (spec 12.4). The voice channel itself says of a spoken copy that a part was left out.
         val question = (event.reply as? Reply.Question)?.question ?: (event.reply as? Reply.Channel)?.question
-        val clearance = state.clearance?.let { if (event.spoken && it.question == question) it.copy(spoken = true) else it }
+        val clears = state.clearance != null && state.clearance.question == question
+        val clearance = when {
+            !clears || !event.spoken -> state.clearance
+            event.whole -> Clearance(state.clearance.question, spoken = true)
+            else -> null
+        }
+        val partUnsaid = clears && clearance == null && event.reply is Reply.Question
         val ended = state.copy(speeches = maxOf(0, state.speeches - 1), finalReply = finalReply, clearance = clearance)
         val step = when {
+            partUnsaid -> say(ended, Reply.Text(QuestionEnding.PART_UNSAID, kept = true))
             state.speeches == 1 && state.work == Work.AWAITING_TASK -> waitForTask(ended)
             state.speeches == 1 && state.voiceQuestion != null -> waitForAnswer(ended)
             else -> stayOff(ended)

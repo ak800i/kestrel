@@ -13,23 +13,23 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-/** Spec 8.4: the phone's sound is read again right before the words play, after every wait and the synthesis. */
+/** What a reply plays and how it ends (spec 8.4 and 12.4), with a voice that makes no sound of a Chinese character, as Kokoro. */
 @RunWith(RobolectricTestRunner::class)
-class VoicePlayerSoundRuleTest {
+class VoicePlayerReplyTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Volatile
     private var may = true
 
     // The headset goes while the voice makes the sound of [text].
-    private fun player(unplugsAt: String) = VoicePlayer(
+    private fun player(unplugsAt: String? = null) = VoicePlayer(
         context,
         object : Synthesizer {
             override val sampleRate = 16_000
 
             override fun synthesize(text: String): FloatArray {
                 if (text == unplugsAt) may = false
-                return FloatArray(160)
+                return if (text.any { it in '\u4e00'..'\u9fff' }) FloatArray(0) else FloatArray(160)
             }
 
             override fun close() = Unit
@@ -45,6 +45,18 @@ class VoicePlayerSoundRuleTest {
 
         assertEquals(Spoke.REFUSED, spoke(player, "Done.") { may })
         assertTrue(player.recent().isEmpty())
+    }
+
+    // Spec 12.4: the owner did not hear the name or the line, so his yes covers neither.
+    @Test
+    fun aReplyOfWhichTheVoiceLeavesAPartOutIsSpokenOnlyPartly() {
+        for (text in listOf("Send to \u738b\u5c0f\u660e on Viber: 'Hi'?", "Send to Ana on Viber: 'I quit.\n\ud83d\udc94'?", "\ud83d\udc94")) {
+            assertEquals(text, Spoke.PARTLY, spoke(player(), text) { true })
+        }
+        // Punctuation alone says nothing.
+        for (text in listOf("Send to Ana on Viber: 'Hi'?", "Send to Ana on Viber: 'Hi.\n'?", "\u2026")) {
+            assertEquals(text, Spoke.FINISHED, spoke(player(), text) { true })
+        }
     }
 
     @Test

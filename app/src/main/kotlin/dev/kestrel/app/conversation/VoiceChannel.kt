@@ -13,6 +13,7 @@ import dev.kestrel.conversation.channel.HandOverAnswer
 import dev.kestrel.conversation.channel.HandOverPart
 import dev.kestrel.conversation.channel.OutputSlot
 import dev.kestrel.conversation.channel.OwnerChannel
+import dev.kestrel.conversation.channel.QuestionEnding
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.safety.HandOver
@@ -132,7 +133,10 @@ internal class VoiceChannel(
         }
         val guard = guard(question, kind, output.cardOnly)
         // The guard's wait can outlast the headset.
-        if (may()) voice.say(guard.said(output.aloud(guard.way)), marks.arrival, question = question, may = may)
+        if (!may()) return
+        val leftOut = voice.say(guard.said(output.aloud(guard.way)), marks.arrival, question = question, may = may)
+        // Then only the card answers (spec 12.4); the Rules say it of a question that the voice asks.
+        if (leftOut && guard.way == AnswerWay.VOICE && AnswerGate.guarded(kind)) voice.say(QuestionEnding.PART_UNSAID, marks.arrival, question = question, may = may)
     }
 
     // Spec 8.9: progress is old by the time that another sentence has ended or a voice has loaded, so it is said only by a

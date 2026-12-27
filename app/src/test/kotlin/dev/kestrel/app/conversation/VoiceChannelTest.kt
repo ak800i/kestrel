@@ -470,6 +470,20 @@ class VoiceChannelTest {
         assertTrue(voice.cleared.isEmpty())
     }
 
+    // Spec 12.4: the voice can't say the name, so the owner hears that he must look at the card.
+    @Test
+    fun aSpokenCopyThatLeftAPartOutSendsTheOwnerToTheCard() = runTest {
+        val channel = channel()
+        voice.turnOn()
+        val words = "Send to \u738b\u5c0f\u660e: 'Hi'?"
+        voice.leavesOut += "$words Say confirm or cancel."
+
+        channel.show(ChannelOutput.Said(words, typedCopy = true, question = 5, questionKind = QuestionKind.CONFIRM))
+
+        assertEquals(listOf("$words Say confirm or cancel.", "Part of it can't be read out; please look at the screen."), voice.said)
+        assertEquals(listOf<Int?>(5, 5), voice.questions)
+    }
+
     // Spec 8.4: the headset goes while the guard waits for the other app's audio to stop.
     @Test
     fun aHeadsetThatGoesDuringTheGuardsWaitLeavesTheQuestionUnspoken() = runTest {
@@ -796,24 +810,29 @@ class VoiceChannelTest {
         val cleared = mutableListOf<Int>()
         var narrationsCut = 0
 
+        /** The texts of which the voice leaves a part out. */
+        val leavesOut = mutableSetOf<String>()
+
         /** The sound's rule that goes with each speech to the player. */
         val rules = mutableListOf<() -> Boolean>()
 
         override suspend fun narrate(text: String, arrival: Long, may: () -> Boolean) = try {
             say(text, arrival, final = false, question = null, may)
+            Unit
         } catch (e: CancellationException) {
             narrationsCut++
             throw e
         }
 
-        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, may: () -> Boolean) {
+        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, may: () -> Boolean): Boolean {
             rules += may
             order += "says $arrival"
-            if (arrival <= stoppedThrough) return
+            if (arrival <= stoppedThrough) return false
             said += text
             finals += final
             questions += question
             if (holds) CompletableDeferred<Unit>().also(ends::addLast).await()
+            return text in leavesOut
         }
 
         override fun show(text: String) {

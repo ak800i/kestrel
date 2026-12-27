@@ -26,6 +26,9 @@ object QuestionEnding {
     const val TAP_CONFIRM_OR_SPEAK = "Tap Confirm or Cancel, or tap Speak to answer aloud."
     const val TAP_YES = "Tap Yes or No."
     const val TOO_LONG = "It's too long to read out; please look at the screen."
+
+    /** Said after a guarded question of which the voice left a part out, because only its card may answer it then. */
+    const val PART_UNSAID = "Part of it can't be read out; please look at the screen."
     const val TAP_SPEAK = "Tap Speak to answer aloud."
 
     fun of(kind: QuestionKind, way: AnswerWay): String? = when (way) {

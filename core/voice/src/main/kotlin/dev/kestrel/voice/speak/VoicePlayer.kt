@@ -36,6 +36,12 @@ enum class Spoke {
     /** Kestrel spoke the whole reply. */
     FINISHED,
 
+    /**
+     * The reply played to its end without a part that the voice can't say: a sentence that it made no sound of, as Kokoro of
+     * a Chinese name, or one that the player skipped although it shows more than punctuation, such as an emoji alone.
+     */
+    PARTLY,
+
     /** [VoicePlayer.stop] or [VoicePlayer.close] ended it early, or before it began. */
     STOPPED,
 
@@ -66,7 +72,8 @@ enum class Spoke {
  * waited return [Spoke.INTERRUPTED]. One reply plays at a time, in the order of the [speak] calls.
  *
  * The player skips every sentence that has no letter and no digit, such as "…", "!?" or an emoji, because there is
- * nothing in it to say, and sherpa-onnx would write such a sentence to the log (design spec, section 13.5).
+ * nothing in it to say, and sherpa-onnx would write such a sentence to the log (design spec, section 13.5). A skipped
+ * sentence that shows more than punctuation, and one that the voice makes no sound of, end the reply as [Spoke.PARTLY].
  *
  * A voice session listens before its [voice] has loaded (section 8.5), so a reply waits in its turn until the voice is
  * there or a [stop] ends its generation, which ends it at once; a voice that failed to load ends it with the load's
@@ -108,7 +115,8 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
      * or refused, or with the error when the voice failed to load, or when synthesis or the audio output fails. A [stop]
      * after this call ends the reply, also when it has not begun yet, and a reply that waits for its voice ends at once.
      * Cancelling the result ends this reply alone, also while it waits for its turn, and the replies after it play. A
-     * reply whose sentences all lack letters and digits plays nothing and completes with [Spoke.FINISHED]. After
+     * reply whose sentences all lack letters and digits plays nothing and completes with [Spoke.FINISHED], or with
+     * [Spoke.PARTLY] when one of them shows more than punctuation. After
      * [close], the reply completes with [Spoke.STOPPED] at once. [may] is read right before each sentence plays, after every
      * wait of the reply's, on the player's thread; once it is false, the reply completes with [Spoke.REFUSED].
      */
@@ -130,10 +138,11 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
                     // The synthesizer serves one sentence at a time, and a stopped reply's last sentence may still be
                     // in it.
                     synthesis?.join()
-                    val sentences = Sentences.split(text).filter { sentence -> sentence.any(Char::isLetterOrDigit) }
+                    val (sentences, skipped) = Sentences.split(text).partition { sentence -> sentence.any(Char::isLetterOrDigit) }
+                    val leftOut = skipped.any { SHOWS_MORE_THAN_PUNCTUATION.containsMatchIn(it) }
                     when {
                         generation.get() != mine -> Spoke.STOPPED
-                        sentences.isEmpty() -> Spoke.FINISHED
+                        sentences.isEmpty() -> if (leftOut) Spoke.PARTLY else Spoke.FINISHED
                         else -> {
                             // Before the focus: a reply that waits for the voice holds no audio focus (section 8.4).
                             val synthesizer = awaitVoice(ended)
@@ -143,7 +152,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
                                 // asks Android for the focus again after lost(), finds its generation ended in play() and
                                 // plays nothing, and finish() gives the focus up again.
                                 !focus.take() -> Spoke.REFUSED
-                                else -> withTrack(synthesizer) { output -> play(output, synthesizer, sentences, mine, may) }
+                                else -> withTrack(synthesizer) { output -> play(output, synthesizer, sentences, leftOut, mine, may) }
                             }
                         }
                     }
@@ -249,7 +258,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
         }
     }
 
-    private suspend fun play(output: AudioTrack, synthesizer: Synthesizer, sentences: List<String>, mine: Int, may: () -> Boolean): Spoke {
+    private suspend fun play(output: AudioTrack, synthesizer: Synthesizer, sentences: List<String>, leftOut: Boolean, mine: Int, may: () -> Boolean): Spoke {
         val rate = synthesizer.sampleRate
         // The synthesis job synthesizes the next sentence while one plays, and then waits until the player takes it, so
         // it runs exactly one sentence ahead. stop() closes the channel, so that the reply ends without waiting for the
@@ -277,6 +286,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
         val played = mutableListOf<Spoken>()
         var finished = false
         var refused = false
+        var silent = false
         try {
             output.play()
             var written = 0L
@@ -285,6 +295,11 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
                 if (!may()) {
                     refused = true
                     break
+                }
+                // The voice cannot say this sentence.
+                if (clip.samples.isEmpty()) {
+                    silent = true
+                    continue
                 }
                 val start = playTime(output, written, rate)
                 val spoken = Spoken(clip.text, start, start + clip.samples.size * 1_000L / rate)
@@ -319,7 +334,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
             if (!finished) cut(played, SystemClock.elapsedRealtime())
         }
         return when {
-            finished -> Spoke.FINISHED
+            finished -> if (leftOut || silent) Spoke.PARTLY else Spoke.FINISHED
             refused -> Spoke.REFUSED
             else -> Spoke.STOPPED
         }
@@ -384,6 +399,8 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
             .setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
+
+        private val SHOWS_MORE_THAN_PUNCTUATION = Regex("""[^\p{P}\p{Z}\p{C}]""")
 
         private const val KEEP_MILLIS = 5_000L
         private const val DRAIN_MARGIN_MILLIS = 2_000L

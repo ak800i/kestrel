@@ -9,6 +9,7 @@ import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
 import dev.kestrel.commands.Target
 import dev.kestrel.conversation.channel.AnswerGate
+import dev.kestrel.conversation.channel.QuestionEnding
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
@@ -1575,6 +1576,24 @@ class RulesTest {
         // Audio that stops takes nothing back, and an unguarded question needs no guard.
         assertTrue(approves(Rules.next(clearedQuestion(QuestionKind.CONFIRM), Event.OtherAudio(playing = false)).state))
         assertTrue(approves(Rules.next(asked(QuestionKind.YES_NO, voice = false), Event.OtherAudio(playing = true)).state))
+    }
+
+    // Spec 12.4: the voice left a part of the question out, such as a name that it can't say: Kestrel says so, and the card answers.
+    @Test
+    fun aGuardedQuestionThatWasSpokenOnlyPartlyIsAnsweredOnItsCard() {
+        for (kind in guardedKinds) {
+            val view = VoiceView(open = true, goal = GoalPhase.ASKING, asking = kind, question = 4)
+            val asked = replay(listening.copy(conversation = view), Event.ChannelCleared(4), Event.ChannelAsks(4, "Shall I?", kind))
+            val partly = Rules.next(asked, Event.SpeechEnded(Reply.Question(4, "Shall I?"), spoken = true, whole = false))
+
+            val told = Reply.Text(QuestionEnding.PART_UNSAID, kept = true)
+            assertFalse("$kind", approves(partly.state.copy(speeches = 0)))
+            assertEquals("$kind", listOf(Effect.Say(told)), partly.effects)
+            // The wait for the card's answer starts once Kestrel has said it.
+            val ended = Rules.next(partly.state, Event.SpeechEnded(told, spoken = true))
+            assertEquals("$kind", listOf(Effect.WaitForAnswer()), ended.effects)
+            assertFalse("$kind", approves(ended.state))
+        }
     }
 
     // Spec 12.4: a yes to words that Kestrel did not say to their end approves nothing.
