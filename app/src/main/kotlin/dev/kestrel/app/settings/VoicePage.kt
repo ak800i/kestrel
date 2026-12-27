@@ -36,13 +36,13 @@ private const val KOKORO_MODEL_ID = "tts-kokoro"
 /**
  * The page "Voice and speech" (design spec, sections 8.2 and 15): the voice, Piper or Kokoro, the speed, and "Try it",
  * which speaks a fixed sentence with the choice on the page. Kokoro can be chosen only while its files are on the phone
- * and intact, as [models] says, and the page says when Kokoro did not load the last time that Kestrel turned on. A new
+ * and intact, as [status] says, and the page says when Kokoro did not load the last time that Kestrel turned on. A new
  * voice counts from the next time that Kestrel turns on, and a new speed at once. The sample has no keyword and no command, because Kestrel's
  * own listening hears it, and its echo filter knows the sample only when the voice session speaks it, with its own
  * voice.
  */
 @Composable
-internal fun VoicePage(data: SettingsData, models: ModelCheck, onBack: () -> Unit) {
+internal fun VoicePage(data: SettingsData, status: SetupStatus, onAction: (SetupAction) -> Unit, onBack: () -> Unit) {
     val stored by data.voiceOptions.collectAsState(initial = null)
     val kokoroFailed by data.kokoroFailed.collectAsState(initial = false)
     val kokoroSlow by data.kokoroSlow.collectAsState(initial = null)
@@ -53,7 +53,7 @@ internal fun VoicePage(data: SettingsData, models: ModelCheck, onBack: () -> Uni
     var failed by remember { mutableStateOf(false) }
     var tooSlowToTry by remember { mutableStateOf(false) }
     // Null while the check runs or after it failed; then the page says nothing about Kokoro's files.
-    val kokoro = (models as? ModelCheck.Done)?.statuses?.firstOrNull { it.model.id == KOKORO_MODEL_ID }
+    val kokoro = (status.models as? ModelCheck.Done)?.statuses?.firstOrNull { it.model.id == KOKORO_MODEL_ID }
     val kokoroReady = kokoro?.ready == true
     PageHeader(stringResource(R.string.settings_voice), onBack)
     val current = written ?: stored ?: return
@@ -126,12 +126,21 @@ internal fun VoicePage(data: SettingsData, models: ModelCheck, onBack: () -> Uni
     if (failed) Text(stringResource(R.string.voice_try_failed), style = MaterialTheme.typography.bodyMedium)
     if (tooSlowToTry) Text(stringResource(R.string.voice_try_kokoro_off), style = MaterialTheme.typography.bodyMedium)
     Text(stringResource(R.string.voice_next_start), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium)
-    TalkingBack(data.conversations, data::setConversations)
+    TalkingBack(data.conversations, status.bluetoothAllowed, onAction, data::setConversations)
 }
 
-/** "Talking back" (spec 8.4 and 8.9): whether Kestrel also speaks its replies to typed requests, and its progress. */
+/**
+ * "Talking back" (spec 8.4 and 8.9): whether Kestrel also speaks its replies to typed requests, and its progress. Until
+ * [bluetoothAllowed], turning the first on asks once, through [onAction], for the permission that tells earbuds from a
+ * speaker or a car, and a hint with a button stays while it is on.
+ */
 @Composable
-internal fun TalkingBack(settings: Flow<ConversationSettings>, write: suspend (ConversationSettings) -> Unit) {
+internal fun TalkingBack(
+    settings: Flow<ConversationSettings>,
+    bluetoothAllowed: Boolean,
+    onAction: (SetupAction) -> Unit,
+    write: suspend (ConversationSettings) -> Unit,
+) {
     val stored by settings.collectAsState(initial = null)
     var written by remember { mutableStateOf<ConversationSettings?>(null) }
     val scope = rememberCoroutineScope()
@@ -147,6 +156,11 @@ internal fun TalkingBack(settings: Flow<ConversationSettings>, write: suspend (C
     Text(stringResource(R.string.voice_talk_back_detail), style = MaterialTheme.typography.bodyMedium)
     OptionSwitch(R.string.voice_speak_typed, R.string.voice_speak_typed_detail, shown?.speakTypedReplies) { on ->
         change { it.copy(speakTypedReplies = on) }
+        if (on && !bluetoothAllowed) onAction(SetupAction.EARBUDS_PERMISSION_ONCE)
+    }
+    if (shown?.speakTypedReplies == true && !bluetoothAllowed) {
+        Text(stringResource(R.string.voice_earbuds_hint), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        Button(onClick = { onAction(SetupAction.EARBUDS_PERMISSION) }) { Text(stringResource(R.string.voice_allow_nearby)) }
     }
     OptionSwitch(R.string.voice_speak_progress, R.string.voice_speak_progress_detail, shown?.speakProgress) { on ->
         change { it.copy(speakProgress = on) }

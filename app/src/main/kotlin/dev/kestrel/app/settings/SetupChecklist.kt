@@ -59,7 +59,8 @@ sealed interface ModelCheck {
  * [notificationAccess]: Kestrel's notification listener has Android's notification access, and [agentFreeReviewed]: the
  * owner has reviewed the suggested agent-free apps once (design D26 of sub-project 5). [kokoroWanted]: the owner chose
  * Kokoro for the download of the models, so its files must be on the phone too (release plan). [folderChosen]: the owner has
- * chosen Kestrel's folder (spec 22.4.1).
+ * chosen Kestrel's folder (spec 22.4.1). [bluetoothAllowed]: Kestrel may read a Bluetooth device's class (BLUETOOTH_CONNECT),
+ * which tells earbuds from a speaker or a car (spec 8.4).
  */
 data class SetupStatus(
     val serviceOn: Boolean,
@@ -80,6 +81,7 @@ data class SetupStatus(
     val agentFreeReviewed: Boolean = false,
     val kokoroWanted: Boolean = false,
     val folderChosen: Boolean = false,
+    val bluetoothAllowed: Boolean = false,
 )
 
 /** Decides the state of each step of the setup checklist (design spec, section 15). */

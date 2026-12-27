@@ -17,6 +17,10 @@
     <!-- Granted at install. Kestrel asks for the earbuds as the device of calls' audio when the owner allows the earbud
          microphone (design spec, section 8.8; research r12). -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Optional, asked for once when the owner turns on "Speak replies to typed requests", and by a button on that page: the
+         class of the Bluetooth device that Kestrel's voice plays on, which tells earbuds from a speaker or a car (design
+         spec, sections 8.4 and 13.6). Kestrel never scans, pairs or connects. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Optional, in the setup checklist: the call state, for the modes Ringing and In call, and the answer, decline and
          hang-up through Android's call API (design spec, sections 8.7 and 13.6). Kestrel reads no phone number and no
          call log. -->

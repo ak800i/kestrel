@@ -1,6 +1,10 @@
 package dev.kestrel.app.conversation
 
+import android.Manifest
+import android.app.Application
 import android.app.NotificationManager
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -15,6 +19,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.AudioDeviceInfoBuilder
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /** When Kestrel may speak unasked, by the phone's own silence (spec 8.4). */
 @RunWith(RobolectricTestRunner::class)
@@ -22,6 +28,7 @@ class TalkBackTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val audio = context.getSystemService(AudioManager::class.java)
     private val notifications = context.getSystemService(NotificationManager::class.java)
+    private val bluetooth = context.getSystemService(BluetoothManager::class.java)
     private val sound = AndroidPhoneSound(context)
 
     private fun device(type: Int) = AudioDeviceInfoBuilder.newBuilder().setType(type).build()
@@ -101,5 +108,69 @@ class TalkBackTest {
         }
         outputs(connected = listOf(AudioDeviceInfo.TYPE_WIRED_HEADSET), route = emptyList())
         assertFalse(sound.read().headset)
+    }
+
+    // Kestrel's voice plays on a classic Bluetooth device of the class [deviceClass], or of none that Android knows.
+    private fun bluetoothRoute(type: Int, deviceClass: Int?, address: String = ADDRESS) {
+        val output = device(type)
+        ReflectionHelpers.setField(ReflectionHelpers.getField<Any>(output, "mPort"), "mAddress", address)
+        shadowOf(audio).setAudioDevicesForAttributes(VoicePlayer.ATTRIBUTES, ImmutableList.of(output))
+        shadowOf(bluetooth.adapter.getRemoteDevice(ADDRESS)).setBluetoothClass(
+            deviceClass?.let { ReflectionHelpers.callConstructor(BluetoothClass::class.java, ClassParameter.from(Int::class.javaPrimitiveType, it)) },
+        )
+    }
+
+    private fun allowBluetooth() = shadowOf(context as Application).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+
+    @Test
+    fun bluetoothEarbudsAreAHeadsetOnceKestrelMayReadTheirClass() {
+        for (type in CLASSIC) {
+            for (earbuds in EARBUDS) {
+                shadowOf(context as Application).denyPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+                bluetoothRoute(type, earbuds)
+                assertFalse("$type $earbuds without the permission", sound.read().headset)
+
+                allowBluetooth()
+                assertTrue("$type $earbuds with the permission", sound.read().headset)
+            }
+        }
+    }
+
+    @Test
+    fun aBluetoothSpeakerOrACarIsNoHeadsetAlsoWithThePermission() {
+        allowBluetooth()
+        val others = listOf(
+            BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO, BluetoothClass.Device.AUDIO_VIDEO_LOUDSPEAKER, BluetoothClass.Device.AUDIO_VIDEO_HIFI_AUDIO,
+            BluetoothClass.Device.AUDIO_VIDEO_PORTABLE_AUDIO, BluetoothClass.Device.AUDIO_VIDEO_UNCATEGORIZED, BluetoothClass.Device.PHONE_SMART, null,
+        )
+        for (type in CLASSIC) {
+            for (other in others) {
+                bluetoothRoute(type, other)
+                assertFalse("$type $other", sound.read().headset)
+            }
+            // Android masks the address, as it does without the permission.
+            for (address in listOf("", "XX:XX:XX:XX:00:01")) {
+                bluetoothRoute(type, EARBUDS.first(), address)
+                assertFalse("$type masked", sound.read().headset)
+            }
+        }
+    }
+
+    @Test
+    fun connectedEarbudsAreNoHeadsetWhileKestrelsVoicePlaysOnTheSpeaker() {
+        allowBluetooth()
+        bluetoothRoute(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, EARBUDS.first())
+        assertTrue(sound.read().headset)
+
+        outputs(connected = listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP), route = listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+        assertFalse(sound.read().headset)
+    }
+
+    private companion object {
+        const val ADDRESS = "00:11:22:33:44:55"
+        val CLASSIC = listOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+        val EARBUDS = listOf(
+            BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES, BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET, BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE,
+        )
     }
 }

@@ -44,8 +44,21 @@ enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, A
  */
 class PageRequest(val page: SettingsPage, val resumeAdd: Boolean = false)
 
-/** What the button of a checklist step does. */
-enum class SetupAction { ACCESSIBILITY_SETTINGS, PERMISSIONS, APP_SETTINGS, CALL_PERMISSIONS, DEFAULT_APPS, NOTIFICATION_ACCESS, CHOOSE_FOLDER }
+/**
+ * What a control of a settings page asks the activity to do, such as the button of a checklist step. EARBUDS_PERMISSION is
+ * the button of the earbuds' hint, and EARBUDS_PERMISSION_ONCE the switch above it, which asks no second time (spec 8.4).
+ */
+enum class SetupAction {
+    ACCESSIBILITY_SETTINGS,
+    PERMISSIONS,
+    APP_SETTINGS,
+    CALL_PERMISSIONS,
+    DEFAULT_APPS,
+    NOTIFICATION_ACCESS,
+    CHOOSE_FOLDER,
+    EARBUDS_PERMISSION,
+    EARBUDS_PERMISSION_ONCE,
+}
 
 /**
  * Kestrel's settings app. Every page has a Back button, because a voice user cannot easily use the back gesture.
@@ -121,7 +134,7 @@ fun SettingsApp(
                 if (providers != null) ProvidersPage(providers, home) else PageHeader(stringResource(R.string.providers_title), home)
             }
             SettingsPage.LISTENING -> ScrollingPage { ListeningPage(data, status, onAction, home) }
-            SettingsPage.VOICE -> ScrollingPage { VoicePage(data, status.models, home) }
+            SettingsPage.VOICE -> ScrollingPage { VoicePage(data, status, onAction, home) }
             SettingsPage.COMMANDS -> ScrollingPage { CommandsPage(data, home) }
             SettingsPage.SAFETY -> ScrollingPage { SafetyPage(data, home) }
             SettingsPage.CONVERSATIONS -> ScrollingPage { ConversationsPage(data, home) }
