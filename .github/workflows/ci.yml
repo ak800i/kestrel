@@ -29,7 +29,8 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
     # The Gradle gate (CODING_STANDARDS.md) in parts that run side by side. The first part is the whole gate without the tasks
     # that the other parts run, so a check that a module gains later runs there; scripts/tests/Workflows.Tests.ps1 checks
-    # that each task that one part leaves out is another part's. Each part's profile shows what its tasks take.
+    # that each task that one part leaves out is another part's. Each part's profile shows what its tasks take
+    # (docs/building.md, "The jobs of CI").
     name: build (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -128,7 +129,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
     # The tests that only Windows can run (scripts/tests/WindowsNative.psd1 names each reason) run in both Windows shells
     # and are skipped on Linux. Each job's summary lists them by name, and the gate fails when their number grows unreviewed.
-    # scripts/tests/Shards.ps1 splits the Pester files over the shards of a shell; docs/building.md says why there are this many.
+    # scripts/tests/Shards.ps1 splits the Pester files over the shards of a shell (docs/building.md, "The jobs of CI").
     name: scripts (${{ matrix.os }}, ${{ matrix.shell }}, ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -136,16 +137,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025, shell: powershell, shard: 1/4 }
-          - { os: windows-2025, shell: powershell, shard: 2/4 }
-          - { os: windows-2025, shell: powershell, shard: 3/4 }
-          - { os: windows-2025, shell: powershell, shard: 4/4 }
-          - { os: windows-2025, shell: pwsh, shard: 1/4 }
-          - { os: windows-2025, shell: pwsh, shard: 2/4 }
-          - { os: windows-2025, shell: pwsh, shard: 3/4 }
-          - { os: windows-2025, shell: pwsh, shard: 4/4 }
-          - { os: ubuntu-24.04, shell: pwsh, shard: 1/2 }
-          - { os: ubuntu-24.04, shell: pwsh, shard: 2/2 }
+          - { os: windows-2025, shell: powershell, shard: 1/3 }
+          - { os: windows-2025, shell: powershell, shard: 2/3 }
+          - { os: windows-2025, shell: powershell, shard: 3/3 }
+          - { os: windows-2025, shell: pwsh, shard: 1/3 }
+          - { os: windows-2025, shell: pwsh, shard: 2/3 }
+          - { os: windows-2025, shell: pwsh, shard: 3/3 }
+          - { os: ubuntu-24.04, shell: pwsh, shard: 1/3 }
+          - { os: ubuntu-24.04, shell: pwsh, shard: 2/3 }
+          - { os: ubuntu-24.04, shell: pwsh, shard: 3/3 }
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-scripts
