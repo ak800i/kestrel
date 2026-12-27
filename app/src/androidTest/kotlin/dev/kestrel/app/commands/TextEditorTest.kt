@@ -151,6 +151,17 @@ class TextEditorTest {
     }
 
     @Test
+    fun replacingWithOutdatedTextLeavesTheCurrentTextAlone() = runBlocking<Unit> {
+        screen.open("EditActivity", "Edit fixture")
+        val search = screen.field("text_search").key
+        assertEquals(throughInputMethod, editor.replace(search, "", 0, 0, "new", 3, 3))
+
+        assertEquals(TextEditor.CHANGED, editor.replace(search, "old", 0, 3, "other", 5, 5))
+        assertEquals("new", checkNotNull(editor.read(search)).text)
+        screen.awaitLine("Search: \"new\" 3-3")
+    }
+
+    @Test
     fun insertingAtEitherEndLeavesADraftRestoredOnFocusAlone() = runBlocking<Unit> {
         for (atStart in listOf(true, false)) {
             screen.open("EditActivity", "Edit fixture")
