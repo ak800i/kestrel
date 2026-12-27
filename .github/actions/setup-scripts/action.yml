@@ -34,7 +34,7 @@ runs:
           $modules = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell/Modules'
           New-Item -ItemType Directory -Path $modules -Force | Out-Null
           Save-Module Pester -RequiredVersion $dependencies.Pester -Path $modules -Force
-        } else {
-          Install-Module Pester -RequiredVersion $dependencies.Pester -Scope CurrentUser -SkipPublisherCheck -Force
-          Install-Module PSScriptAnalyzer -RequiredVersion $dependencies.PSScriptAnalyzer -Scope CurrentUser -Force
         }
+        # The tests start scripts in PowerShell 7 from both shells, and some of these scripts load the modules.
+        Install-Module Pester -RequiredVersion $dependencies.Pester -Scope CurrentUser -SkipPublisherCheck -Force
+        Install-Module PSScriptAnalyzer -RequiredVersion $dependencies.PSScriptAnalyzer -Scope CurrentUser -Force
