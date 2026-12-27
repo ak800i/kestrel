@@ -49,6 +49,7 @@ import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
@@ -153,6 +154,11 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
         beforeAct(action)
         return gate.run { perform(action) }
     }
+
+    /** The keys of the fields that have one line, which keep a line break that is set into them, as Android's do. */
+    val oneLineFields = mutableSetOf<String>()
+
+    override suspend fun takesLineBreaks(key: String, expect: Expect): Boolean = key !in oneLineFields
 
     private fun perform(action: ScreenAction): ActionOutcome {
         actions += action

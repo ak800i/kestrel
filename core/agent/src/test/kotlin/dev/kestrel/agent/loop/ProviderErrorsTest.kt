@@ -5,11 +5,15 @@ import dev.kestrel.agent.Harness
 import dev.kestrel.agent.Screens
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.providers.chat.AssistantPart
+import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.ToolChoice
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.profiles.ModelRole
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -84,6 +88,27 @@ class ProviderErrorsTest {
         val thinking = Harness(Screens.chats(), listOf(error("BadRequest"), stop), model = claude)
         assertEquals(EndReason.FAILED_BY_MODEL, thinking.run("Open Ana's chat").end)
         assertEquals(2, thinking.model.requests.size)
+    }
+
+    // 1.3.3: a provider that refuses the signed thinking itself, also in a history that only grew, gets the history without it
+    // for the rest of the run, so that the task goes on; a refusal of a history without any ends the task.
+    @Test
+    fun aRefusalOfTheSignedThinkingSendsTheHistoryWithoutIt() = runTest {
+        fun tap(thinking: String) =
+            JsonObject(call("tap", "Ana Petrović", null, null, "reason" to "open", "category" to "reading") + ("thinking" to JsonPrimitive(thinking)))
+        val claude = ScriptedModel.INFO.copy(lightweight = ScriptedModel.INFO.lightweight.copy(signedThinking = true))
+        val refusal = error("BadRequest")
+        val harness = Harness(Screens.chats(), listOf(tap("one"), refusal, refusal, tap("two"), stop), model = claude)
+        fun thoughts(request: ChatRequest) =
+            request.messages.filterIsInstance<ChatMessage.Assistant>().flatMap { it.parts }.count { it is AssistantPart.Reasoning }
+
+        assertEquals(EndReason.FAILED_BY_MODEL, harness.run("Open Ana's chat").end)
+
+        assertEquals(listOf(0, 1, 1, 0, 0), harness.model.requests.map(::thoughts))
+        assertTrue(harness.log.entries.none { "one" in it.second || "two" in it.second })
+
+        val other = Harness(Screens.chats(), listOf(refusal, refusal, stop), model = claude)
+        assertEquals(EndReason.PROVIDER, other.run("Open Ana's chat").end)
     }
 
     @Test

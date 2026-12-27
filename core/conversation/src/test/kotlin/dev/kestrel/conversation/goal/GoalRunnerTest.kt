@@ -381,12 +381,31 @@ class GoalRunnerTest {
         assertEquals(1, environment.released)
     }
 
+    // Spec 11.7: the kind of the session decides whether a round whose steps are used up gets one closing reply: the owner's
+    // does, and an evaluation session's, such as a benchmark's, does not.
+    @Test
+    fun onlyTheOwnersRoundGetsAClosingReplyAfterItsLastStep() = runTest {
+        suspend fun TestScope.end(context: CustomizationContext): EndReason {
+            val environment = environment(listSms, finish(1)).apply {
+                pin = GuidancePin(context, emptyList())
+                limits = GoalLimits(replies = 1)
+            }
+            runner(environment).run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record("Read my latest SMS")), FakeOwner())
+            advanceUntilIdle()
+            return listener.ends.last().report.end
+        }
+
+        assertEquals(EndReason.FINISHED, end(CustomizationContext.Owner))
+        assertEquals(EndReason.PAUSED_AT_LIMIT, end(CustomizationContext.Evaluation("0123456789abcdef")))
+    }
+
     // Plan 9B, decisions 6 and 23: a round that its environment readied with test mode lifted runs with it off, whatever the
     // conversation's test mode, and a round that its environment readied with the command's own limits runs with them.
     @Test
     fun aRoundRunsWithTheTestModeAndTheLimitsThatItsEnvironmentReadied() = runTest {
         val environment = environment(listSms, finish(1)).apply {
             testModeLifted = true
+            pin = GuidancePin(CustomizationContext.Evaluation("0123456789abcdef"), emptyList())
             limits = GoalLimits(replies = 1, credits = CreditLimit.None)
         }
         val owner = FakeOwner().apply { answers += Answer.No }

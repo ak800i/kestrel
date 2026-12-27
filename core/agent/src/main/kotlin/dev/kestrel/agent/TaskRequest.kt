@@ -46,12 +46,17 @@ data class TaskRequest(
     val goalAllowance: Set<Category> = emptySet(),
     val recordedSteps: Set<RecordedStep> = emptySet(),
     val command: Int? = null,
+    /**
+     * Whether the round, once its steps are used up, gets one more reply that may only `finish` or `fail` (spec 11.7), which
+     * the kind of its session decides (`CustomizationContext.closesRounds`).
+     */
+    val closes: Boolean = false,
 ) {
     override fun toString(): String =
         "TaskRequest(idLength=${id.length}, textLength=${text.length}, knownNames=${knownNames.size}, " +
             "conversation=${conversation?.text?.length}, ownerHistory=${ownerHistory.size}, carried=${carried.sorted()}, goalAllowance=${goalAllowance.sorted()}, " +
             "checklist=$checklist, resume=$resume, limits=$limits, conversationQuoted=${conversationQuoted.size}, skill=${skill?.length}, " +
-            "commandWords=${commandWords.size}, recordedSteps=${recordedSteps.size}, command=$command)"
+            "commandWords=${commandWords.size}, recordedSteps=${recordedSteps.size}, command=$command, closes=$closes)"
 
     companion object {
         /** The first line of every [conversation] block, which the system prompt names (design 8.4 of sub-project 7). */

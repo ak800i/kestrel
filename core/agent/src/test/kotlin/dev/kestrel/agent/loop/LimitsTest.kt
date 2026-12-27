@@ -105,7 +105,87 @@ class LimitsTest {
         harness.run(keepGoing(GoalLimits(replies = 4)))
 
         val message = harness.requestText(0)
-        assertTrue(message, "This round may take up to 4 steps; each result names its step, and each action of a repeat is a step of its own." in message)
+        assertTrue(message, "This round may take up to 4 steps; each result says how many are left, and each action of a repeat is a step of its own." in message)
+    }
+
+    private val done = call("finish", null, null, null, "summary" to "Done.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Next"))))
+
+    private fun stepsLeft(request: ChatRequest): List<String> = request.messages.flatMap { message ->
+        when (message) {
+            is ChatMessage.ToolResult -> message.text.lines()
+            is ChatMessage.User -> message.parts.filterIsInstance<Part.Text>().flatMap { it.text.lines() }
+            is ChatMessage.Assistant -> emptyList()
+        }
+    }.filter { "Steps left:" in it }
+
+    // 1.3.3: each result ends with the steps that are left, also after a reply without a usable call and one that could not
+    // be read, and the last step's request says that it is the last. A written line never changes.
+    @Test
+    fun everyStepSaysHowManyAreLeftAndTheLastOneSaysSo() = runTest {
+        val text = buildJsonObject { put("text", "Hmm.") }
+        val unreadable = buildJsonObject { put("error", "Malformed") }
+        val harness = harness(goingOn(1) + text + goingOn(1) + unreadable + goingOn(1))
+        harness.owner.answers += Answer.No
+
+        harness.run(keepGoing(GoalLimits(replies = 5)))
+
+        val last = harness.model.requests.last()
+        assertEquals(5, harness.model.requests.size)
+        assertEquals(
+            listOf("Steps left: 4 of 5.", "Steps left: 3 of 5.", "Steps left: 2 of 5.", "Steps left: 1 of 5. ${TaskText.LAST_STEP}"),
+            stepsLeft(last),
+        )
+        assertTrue((harness.model.requests[1].messages.last() as ChatMessage.ToolResult).text.endsWith("\nSteps left: 4 of 5."))
+        assertEquals(listOf("Steps left: 4 of 5."), stepsLeft(harness.model.requests[1]))
+    }
+
+    // Spec 11.7: a round that closes gets one reply after its last step, which reports a finished task as done; its last step
+    // is then no last reply, and the owner is not asked.
+    @Test
+    fun aRoundThatClosesReportsATaskThatItsLastStepFinished() = runTest {
+        val harness = harness(goingOn(2) + done)
+
+        val report = harness.run(keepGoing(GoalLimits(replies = 2)).copy(closes = true))
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(3, report.steps)
+        assertTrue(harness.owner.asked.isEmpty())
+        assertEquals(listOf("Steps left: 1 of 2.", "Steps left: 0 of 2. ${TaskText.CLOSING}"), stepsLeft(harness.model.requests.last()))
+    }
+
+    // Any other call of the closing reply does nothing, and neither a refused finish nor a later reply gets another one: the
+    // owner is asked, and his yes gives a round of its own, which closes in its turn.
+    @Test
+    fun theClosingReplyIsOneAndOnlyEndsTheTask() = runTest {
+        val harness = harness(goingOn(3) + goingOn(2) + done)
+        harness.owner.answers += Answer.Yes
+
+        val report = harness.run(keepGoing(GoalLimits(replies = 2)).copy(closes = true))
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(1, harness.owner.asked.size)
+        assertEquals(4, harness.screen.actions.size)
+        val left = stepsLeft(harness.model.requests.last())
+        assertTrue("$left", "${TaskText.NEXT_ROUND} Steps left: 2 of 2." in left)
+        assertTrue(harness.requestText(3), TaskText.NOT_RUN_AT_LIMIT in harness.requestText(3))
+
+        val unproved = call("finish", null, null, null, "summary" to "Done.", "evidence" to emptyList<Any>())
+        val refused = harness(goingOn(2) + unproved + done)
+        refused.owner.answers += Answer.No
+        assertEquals(EndReason.STOPPED_AT_LIMIT, refused.run(keepGoing(GoalLimits(replies = 2)).copy(closes = true)).end)
+        assertEquals(3, refused.model.requests.size)
+    }
+
+    // A benchmark's step budget is the benchmark's, so its round gets no closing reply.
+    @Test
+    fun aRoundThatDoesNotCloseGetsNoReplyAfterItsLastStep() = runTest {
+        val harness = harness(goingOn(2) + done)
+
+        val report = harness.run(keepGoing(GoalLimits(replies = 2)))
+
+        assertEquals(EndReason.PAUSED_AT_LIMIT, report.end)
+        assertEquals(2, harness.model.requests.size)
+        assertEquals("Steps left: 1 of 2. ${TaskText.LAST_STEP}", stepsLeft(harness.model.requests.last()).last())
     }
 
     @Test

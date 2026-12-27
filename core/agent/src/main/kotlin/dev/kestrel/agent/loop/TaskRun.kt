@@ -254,6 +254,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     // Transcript and evidence numbers stay unique. Only the bounded audit retries are outside the task's step budget.
     private val taskSteps: Int get() = replies - audits.rejections
+
+    // Whether the round had its one closing reply ([TaskRequest.closes]), and whether the next reply is that one.
+    private var closed = false
+    private var closing = false
     private val repeats = RepeatSteps(this)
     val scrollMeasure: ScrollMeasure? get() = repeats.scrollMeasure
 
@@ -343,6 +347,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     var unconfirmed = 0
     var beforeTestMode = 0
     private var declined = false
+
+    // The exact answer of the newest finish, in its spoken form, which only a report of its claim names.
+    private var answer: String? = null
 
     // The model's calls of `skill` and `memory` (spec 22.9.4; plan 8I).
     private var skillCalls = 0
@@ -526,8 +533,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         sent(pendingPrompt)
         val priced = callModel()
         replies++
+        val closing = closing.also { this.closing = false }
         if (priced == null) {
             path.invalid(null, CallFault(CallRule.MALFORMED), frontApp())
+            tellStepsLeft()
             handle(escalation.invalid(progress, null, replies))
             return
         }
@@ -536,14 +545,36 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         when (val reply = ToolCalls.read(priced.response, observation.table, vault, quoting, capabilities)) {
             is Reply.Invalid -> {
                 path.invalid(reply.tool, reply.fault, frontApp())
-                conversation.add(Step(replies, message, reply.results, reprompt = reply.reprompt))
+                val left = stepsLeft()
+                conversation.add(Step(replies, message, reply.results, reprompt = reply.reprompt, stepsLeft = left))
                 for (result in reply.results) events.otherResult(result, replies)
                 reply.reprompt?.let { events.messageSent(MessageKind.REPROMPT, replies, it.text) }
-                pendingPrompt = (reply.results.map { it.text.text } + listOfNotNull(reply.reprompt?.text)).joinToString("\n")
+                pendingPrompt = (reply.results.map { it.text.text } + listOfNotNull(reply.reprompt?.text, left.text)).joinToString("\n")
                 handle(escalation.invalid(progress, reply.tool, replies))
             }
-            is Reply.Act -> act(message, reply)
+            is Reply.Act -> if (closing && reply.call !is AgentCall.Finish && reply.call !is AgentCall.Fail) notAtLimit(message, reply) else act(message, reply)
         }
+    }
+
+    private fun stepsLeft(): Redacted = TaskText.stepsLeft(limits.left(taskSteps), task.limits.replies, closes = task.closes && !closed)
+
+    // The round's budget where no step's result says it: after a reply that no provider could read, and in a new round.
+    private suspend fun tellStepsLeft(opening: String? = null) {
+        val text = listOfNotNull(opening, stepsLeft().text).joinToString(" ")
+        conversation.addKestrelMessage(replies, Redacted.kestrel(text))
+        pendingPrompt += "\n" + text
+        events.messageSent(MessageKind.STEPS_LEFT, replies, text)
+    }
+
+    // Spec 11.7: the reply after the round's last step ends the task or does nothing, and the owner is asked next.
+    private suspend fun notAtLimit(message: ChatMessage.Assistant, reply: Reply.Act) {
+        val started = ports.clock.elapsedMillis()
+        events.calling(reply.callId, reply.name, replies, ofResponse = true, others = reply.notRun)
+        val line = StepResult.line(replies, TaskText.NOT_RUN_AT_LIMIT)
+        conversation.add(Step(replies, message, listOf(ResultText(reply.callId, reply.name, Redacted.kestrel(line), failed = true)) + reply.notRun))
+        pendingPrompt = line
+        events.resultSent(CallStatus.NOT_RUN, line, null, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started)
+        log(TaskLog.Kind.ACTION, "${reply.name}: not run, the round's steps are used up")
     }
 
     // The owner's steering since the last turn (design 7.3 of sub-project 7), each after the last step, which ran to its
@@ -648,6 +679,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         // The audit reads what a typing step typed beside its result, as the model wrote it (plan 9B, fix round 2).
         val typed = (reply.call as? AgentCall.TypeText)?.let { " It typed \"${it.text}\"${if (it.at == TextPlace.WHOLE) "" else " at the ${it.at.wire}"}." }
         audits.stepped(line.lineSequence().first() + typed.orEmpty())
+        val left = stepsLeft()
         conversation.add(
             Step(
                 number = replies,
@@ -659,9 +691,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 summary = Redacted.kestrel(done.summary ?: result.summary()),
                 screenshot = done.screenshot,
                 guidance = arrival?.text,
+                stepsLeft = left,
             ),
         )
-        pendingPrompt = listOfNotNull(sentLine, next?.text, data?.text).joinToString("\n")
+        pendingPrompt = listOfNotNull(sentLine, next?.text, data?.text, left.text).joinToString("\n")
         events.resultSent(done.status(), sentLine, data?.text, done.screenshot, ports.clock.elapsedMillis() - started, next)
         arrival?.let { arrived(it, step = replies) }
         // The owner reads the activity log, so its line has no marks; the PROMPT entry keeps what the model got.
@@ -705,8 +738,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private suspend fun notYet(message: ChatMessage.Assistant, reply: Reply.Act, held: Held, started: Long) {
         val summary = StepResult.line(replies, GuidanceText.notYet(held.kind))
         val line = listOfNotNull(summary, held.part.text.text).joinToString("\n")
-        conversation.add(Step(replies, message, listOf(ResultText(reply.callId, reply.name, Redacted.kestrel(line))) + reply.notRun, summary = Redacted.kestrel(summary)))
-        pendingPrompt = line
+        val left = stepsLeft()
+        conversation.add(Step(replies, message, listOf(ResultText(reply.callId, reply.name, Redacted.kestrel(line))) + reply.notRun, summary = Redacted.kestrel(summary), stepsLeft = left))
+        pendingPrompt = line + "\n" + left.text
         events.resultSent(CallStatus.NOT_RUN, line, null, screenshot = null, actionMillis = ports.clock.elapsedMillis() - started)
         arrived(held.part, step = replies)
         log(TaskLog.Kind.ACTION, "${reply.name}: not run yet, the owner's instructions for ${held.kind.wire} came first")
@@ -840,7 +874,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 log(TaskLog.Kind.ERROR, "provider: $error")
                 when {
                     choices.fallBack(current.id, choice, error) -> continue
-                    error is ProviderError.BadRequest && current.signedThinking && !conversation.growsOnly -> conversation.growOnly()
+                    error is ProviderError.BadRequest && current.signedThinking && !conversation.growsOnly && !conversation.forgotThinking -> conversation.growOnly()
+                    error is ProviderError.BadRequest && conversation.forgetThinking() -> log(TaskLog.Kind.ERROR, "the provider refused the thinking; it is left out from now on")
                     error == ProviderError.Malformed -> return null
                     escalation.switchesFor(error, progress, replies) -> continue
                     else -> throw Ended(EndReason.PROVIDER, RunCourse.OUTSIDE, error = error)
@@ -975,10 +1010,20 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // stops the goal, and no answer pauses it. The question is built by code, never by the model.
     private suspend fun checkLimits() {
         val limit = limits.reached(taskSteps) ?: return
+        // Spec 11.7: a task that its last step finished gets one reply to say so before the owner is asked.
+        if (limit == Limit.REPLIES && task.closes && !closed) {
+            closed = true
+            closing = true
+            return
+        }
         val question = LimitQuestion.text(limit, taskSteps, limits.workMillis, limits.credits, checklists.checklist, ledger.lines.map(vault::spoken), acted)
         // The third interruption in a row counts as no answer, which keeps a goal open.
         when (talk.ask(question, AnswerKind.LIMIT)) {
-            Answer.Yes -> limits.nextRound(taskSteps)
+            Answer.Yes -> {
+                limits.nextRound(taskSteps)
+                closed = false
+                tellStepsLeft(TaskText.NEXT_ROUND)
+            }
             Answer.Silence -> throw Ended(EndReason.PAUSED_AT_LIMIT, RunCourse.OUTSIDE)
             else -> throw Ended(EndReason.STOPPED_AT_LIMIT, RunCourse.OUTSIDE)
         }
@@ -1293,6 +1338,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // --- Finishing ---
 
     private suspend fun finish(call: AgentCall.Finish, ride: ChecklistSteps.RideCheck?): Done {
+        answer = call.answer?.let(::spoken)
         checklists.finishRefusal(ride)?.let {
             val line = "finish failed: $it."
             return Done(call.tool, result = line, summary = "Step $replies: $line", last = line, repair = CallFault(CallRule.FINISH_OPEN_ITEMS))
@@ -1461,6 +1507,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         memory = if (::conversation.isInitialized) conversation.memory else MemoryCounts(),
         claim = claim,
         said = said.toList(),
+        answer = answer.takeIf { claim == Claim.COMPLETE && !declined },
         failure = failure,
         audit = audits.outcome,
         vision = visionCounts,

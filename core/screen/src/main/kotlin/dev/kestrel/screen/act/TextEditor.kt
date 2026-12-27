@@ -138,6 +138,19 @@ class TextEditor(
     }
 
     /**
+     * Whether the field with [key] takes a line break as text ([InputTypes.takesLineBreaks]). A field whose node does not
+     * tell gets the focus, so that its app starts the input that does. True for a field that is gone or that [expected]
+     * refuses, which gets no focus: the edit that follows says so.
+     */
+    suspend fun takesLineBreaks(key: String, expected: (ScreenElement) -> Boolean): Boolean {
+        val field = field(key)?.takeIf { it.element.editable && it.element.enabled && expected(it.element) } ?: return true
+        val node = field.node
+        if (!node.isMultiLine && node.inputType == InputType.TYPE_NULL) connect(field)
+        val editor = withContext(Dispatchers.Main) { startedEditor(field) }
+        return InputTypes.takesLineBreaks(node.isMultiLine, node.inputType, editor?.inputType, editor?.imeOptions)
+    }
+
+    /**
      * Starts a new line at the cursor with the Enter key, which every kind of multi-line field takes as a line break
      * (P4). A field with one line gets nothing, because the Enter key would submit it. The field is read after it has
      * connected, so that the set-text fallback never writes over a change that the app made meanwhile.

@@ -54,6 +54,9 @@ class Limits(private val clock: AgentClock, private val countsCredits: Boolean, 
         else -> null
     }
 
+    /** How many replies the round still allows after [replies]. */
+    fun left(replies: Int): Int = (replyLimit - replies).coerceAtLeast(0)
+
     /** The owner said yes to "Continue?": another round of the same size, from the current totals (D22). */
     fun nextRound(replies: Int) {
         replyLimit = replies + round.replies

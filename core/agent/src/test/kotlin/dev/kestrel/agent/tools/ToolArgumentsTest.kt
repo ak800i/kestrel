@@ -68,6 +68,8 @@ class ToolArgumentsTest {
         assertEquals(CallFault(CallRule.UNKNOWN_TOOL), fault("drag", "{}"))
         assertEquals(CallFault(CallRule.MISSING_ARGUMENT, "reason"), fault("tap", """{"target": 1, "category": "reading"}"""))
         assertEquals(CallFault(CallRule.NOT_INTEGER, "target"), fault("tap", """{"target": "1", "reason": "r", "category": "reading"}"""))
+        assertEquals(CallFault(CallRule.NOT_INTEGER, "target"), fault("tap", """{"target": "[1", "reason": "r", "category": "reading"}"""))
+        assertEquals(CallFault(CallRule.NO_SUCH_TARGET, "target"), fault("tap", """{"target": "[99]", "reason": "r", "category": "reading"}"""))
         assertEquals(CallFault(CallRule.NOT_IN_LIST, "category"), fault("tap", """{"target": 1, "reason": "r", "category": "harmless"}"""))
         assertEquals(CallFault(CallRule.NOT_STRING, "text"), fault("type_text", """{"target": 2, "text": 5, "reason": "r", "category": "typing_request"}"""))
         assertEquals(CallFault(CallRule.NOT_IN_LIST, "at"), fault("type_text", """{"target": 2, "text": "x", "at": "middle", "reason": "r", "category": "typing_request"}"""))
@@ -125,6 +127,8 @@ class ToolArgumentsTest {
     fun aValidCallBecomesItsAgentCall() {
         assertEquals(AgentCall.Tap(1, "send it", Category.SENDING), valid("tap", """{"target": 1, "reason": "send it", "category": "sending"}"""))
         assertEquals(AgentCall.Tap(3, "pay", Category.PAYMENTS), valid("tap", """{"target": 3.0, "reason": "pay", "category": "payments", "extra": null}"""))
+        // Recorded: a model copied the brackets in which the observation shows the number.
+        assertEquals(AgentCall.Tap(3, "pay", Category.PAYMENTS), valid("tap", """{"target": "[3]", "reason": "pay", "category": "payments"}"""))
         assertEquals(
             AgentCall.TypeText(2, "", "clear it", Category.TYPING_REQUEST),
             valid("type_text", """{"target": 2, "text": "", "reason": "clear it", "category": "typing_request"}"""),
@@ -235,6 +239,8 @@ class ToolArgumentsTest {
             AgentCall.Finish("I read [OTP_1].", listOf(Evidence(1, null, null)), null, emptyList(), emptyList()),
             valid("finish", """{"summary": "I read [OTP_1].", "evidence": [{"target": 1}]}"""),
         )
+        assertEquals("[OTP_1]", (valid("finish", """{"summary": "I read it.", "answer": "[OTP_1]", "evidence": [{"target": 1}]}""") as AgentCall.Finish).exact)
+        assertEquals("Done.", (valid("finish", """{"summary": "Done.", "answer": " ", "evidence": [{"target": 1}]}""") as AgentCall.Finish).exact)
         assertEquals(AgentCall.Fail("[OTP_1] expired."), valid("fail", """{"reason": "[OTP_1] expired."}"""))
         assertEquals("Kestrel can't use [OTP_1] there.", invalid("finish", """{"summary": "Done.", "evidence": [{"target": 1}], "notes": [{"app": "Bank", "note": "[OTP_1]"}]}"""))
         assertEquals("Kestrel can't use [OTP_1] there.", invalid("open_url", """{"url": "https://example.com/?c=[OTP_1]", "reason": "r"}"""))

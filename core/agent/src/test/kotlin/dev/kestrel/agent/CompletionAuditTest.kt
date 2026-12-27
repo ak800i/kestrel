@@ -22,8 +22,10 @@ import org.junit.Test
 
 /** Plan 9B, Task 11: the audit of each claim of completion against the run's evidence (spec 11.8). */
 class CompletionAuditTest {
-    private fun finish(summary: String, vararg evidence: String) =
-        call("finish", null, null, null, "summary" to summary, "evidence" to evidence.map { mapOf("target" to mapOf("label" to it)) })
+    private fun finish(summary: String, vararg evidence: String, answer: String? = null) = call(
+        "finish", null, null, null,
+        *listOfNotNull("summary" to summary, "evidence" to evidence.map { mapOf("target" to mapOf("label" to it)) }, answer?.let { "answer" to it }).toTypedArray(),
+    )
 
     private fun rejected(vararg missing: String): JsonObject = buildJsonObject {
         put("audit", "rejected")
@@ -85,12 +87,8 @@ class CompletionAuditTest {
     }
 
     @Test
-    fun theAuditChecksTheLastSpokenCorrectionRatherThanEarlierGuesses() = runTest {
-        val harness = harness(
-            call("say", null, null, null, "text" to "Yesterday"),
-            call("say", null, null, null, "text" to "Tomorrow"),
-            finish("I checked.", "See you tomorrow!"),
-        )
+    fun theAuditChecksTheFinishRatherThanAnEarlierSay() = runTest {
+        val harness = harness(call("say", null, null, null, "text" to "Yesterday"), finish("Tomorrow", "See you tomorrow!"))
         harness.run("When will I see Ana?")
         val audit = text(audits(harness).single())
         assertTrue(audit, "Exact answer to check:\nTomorrow" in audit)
@@ -230,20 +228,20 @@ class CompletionAuditTest {
         assertFalse(text, "matching" in text)
     }
 
-    // Behaviour 4: the run's answer, its say before finish, goes to the audit, which judges whether the evidence holds it.
+    // Behaviour 4: the run's exact answer goes to the audit, which judges whether the evidence holds it.
     @Test
     fun theRunsAnswerGoesToTheAudit() = runTest {
         val harness = harness(
-            call("say", null, null, null, "text" to "Ana wrote that she comes at five."),
-            finish("Answered.", "See you tomorrow!"),
+            finish("Ana wrote that she comes at five.", "See you tomorrow!", answer = "17:00"),
             rejected("the answer's time is not on the screen"),
-            finish("Answered.", "See you tomorrow!"),
+            finish("Ana comes tomorrow.", "See you tomorrow!", answer = "tomorrow"),
             accepted,
         )
 
         val report = harness.run("When does Ana come?")
 
-        assertTrue(text(audits(harness).first()), "she comes at five" in text(audits(harness).first()))
+        assertTrue(text(audits(harness).first()), text(audits(harness).first()).endsWith("Exact answer to check:\n17:00"))
+        assertEquals("Ana comes tomorrow." to "tomorrow", report.summary to report.answer)
         assertEquals(AuditOutcome.Accepted, report.audit)
     }
 
@@ -278,6 +276,11 @@ class CompletionAuditTest {
         assertEquals(
             dev.kestrel.agent.loop.Audit.Rejected("No date.", listOf("the date")),
             CompletionAudits.verdict(response("""{"verdict": "rejected", "reason": "No date.", "missing": ["the date", 5, " "]}""")),
+        )
+        // Recorded: a model that wrote its one missing item without the array.
+        assertEquals(
+            dev.kestrel.agent.loop.Audit.Rejected("No date.", listOf("the date")),
+            CompletionAudits.verdict(response("""{"verdict": "rejected", "reason": "No date.", "missing": "the date"}""")),
         )
         assertEquals(dev.kestrel.agent.loop.Audit.Unavailable, CompletionAudits.verdict(response("""{"verdict": "maybe"}""")))
         assertEquals(dev.kestrel.agent.loop.Audit.Unavailable, CompletionAudits.verdict(response("""{"verdict": "accepted"}""", name = "tap")))

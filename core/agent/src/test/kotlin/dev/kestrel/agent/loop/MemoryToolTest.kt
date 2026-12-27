@@ -279,7 +279,7 @@ class MemoryToolTest {
 
         assertTrue(harness.guidance.writes.checks.isEmpty())
         assertTrue(harness.owner.asked.isEmpty())
-        assertEquals("The argument entry is missing.", result(harness, request = 1))
-        assertEquals("The argument action must be one of: recall, add, change, remove.", result(harness, request = 2))
+        assertTrue(result(harness, request = 1).startsWith("The argument entry is missing.\n"))
+        assertTrue(result(harness, request = 2).startsWith("The argument action must be one of: recall, add, change, remove.\n"))
     }
 }

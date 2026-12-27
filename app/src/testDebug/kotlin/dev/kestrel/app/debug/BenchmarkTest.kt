@@ -2,14 +2,24 @@ package dev.kestrel.app.debug
 
 import dev.kestrel.agent.goal.CreditLimit
 import dev.kestrel.agent.goal.GoalLimits
+import dev.kestrel.agent.replay.RequestRecord
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.customization.ScreenshotScope
 import dev.kestrel.app.customization.TestModeOverride
 import dev.kestrel.app.debug.TestHooks.HookError
+import dev.kestrel.providers.chat.AssistantPart
+import dev.kestrel.providers.chat.ChatMessage
+import dev.kestrel.providers.chat.ChatRequest
+import dev.kestrel.providers.chat.ReasoningState
+import dev.kestrel.providers.chat.RequestStyle
+import dev.kestrel.providers.profiles.ModelRole
+import dev.kestrel.safety.EmergencyNumbers
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -150,14 +160,32 @@ class BenchmarkTest {
     }
 
     @Test
-    fun theAnswerIsTheLastSayElseTheSummaryAndSurvivesBase64() {
-        assertEquals(BenchmarkAnswer.Answer(BenchmarkAnswer.From.SAY, "Ćevapi, 3"), BenchmarkAnswer.of(listOf("first", "Ćevapi, 3"), "done"))
-        assertEquals(BenchmarkAnswer.Answer(BenchmarkAnswer.From.SUMMARY, "done"), BenchmarkAnswer.of(emptyList(), "done"))
-        assertEquals(BenchmarkAnswer.Answer(BenchmarkAnswer.From.NONE, ""), BenchmarkAnswer.of(emptyList(), null))
-        val line = BenchmarkAnswer.line(BenchmarkAnswer.of(listOf("Ćevapi, 3"), null))
+    fun theAnswerIsTheFinishsElseItsSummaryElseTheLastSayAndSurvivesBase64() {
+        assertEquals(BenchmarkAnswer.Answer(BenchmarkAnswer.From.ANSWER, "3"), BenchmarkAnswer.of("3", "You have three.", listOf("Ćevapi, 3")))
+        assertEquals(BenchmarkAnswer.Answer(BenchmarkAnswer.From.SUMMARY, "done"), BenchmarkAnswer.of(null, "done", listOf("first")))
+        assertEquals(BenchmarkAnswer.Answer(BenchmarkAnswer.From.SAY, "Ćevapi, 3"), BenchmarkAnswer.of(null, null, listOf("first", "Ćevapi, 3")))
+        val line = BenchmarkAnswer.line(BenchmarkAnswer.of(null, null, listOf("Ćevapi, 3")))
         assertEquals("answerFrom=say", line.substringBefore(' '))
         assertEquals("Ćevapi, 3", String(Base64.getDecoder().decode(line.substringAfter("answer=")), Charsets.UTF_8))
-        assertEquals("answerFrom=none answer=", BenchmarkAnswer.line(BenchmarkAnswer.of(emptyList(), null)))
+        assertEquals("answerFrom=none answer=", BenchmarkAnswer.line(BenchmarkAnswer.of(null, null, emptyList())))
+    }
+
+    // Spec 11.2: a record on disk keeps the signature of Claude's thinking, with which a replay sends it, and none of its text.
+    @Test
+    fun aRequestsRecordHoldsNoTextOfClaudesThinking() {
+        val payload = buildJsonObject {
+            put("type", "thinking")
+            put("thinking", "The owner wants the camera.")
+            put("signature", "c2ln")
+        }
+        val thought = AssistantPart.Reasoning(ReasoningState(RequestStyle.ANTHROPIC, "github-copilot", "claude-opus-5.6", payload))
+        val request = ChatRequest(system = "", messages = listOf(ChatMessage.Assistant(listOf(thought))), maxOutputTokens = 1)
+
+        val line = BenchmarkRequests.encode(RequestRecord.Parse(1, ModelRole.LIGHTWEIGHT, "claude-opus-5.6", request), null)
+
+        assertFalse("camera" in line)
+        val read = BenchmarkRequests.decode(line, EmergencyNumbers.UNKNOWN).record.request.messages.single() as ChatMessage.Assistant
+        assertEquals(listOf(AssistantPart.Reasoning(thought.state.withoutThinkingText())), read.parts)
     }
 
     @Test

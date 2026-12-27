@@ -34,8 +34,9 @@ sealed interface Verdict {
  * label, or an element with the same label and class in the same app, unless [table] is the result observation of the step
  * [resultOf], the step that acted last, whose result Kestrel recorded: an element of it that shows no state, value or typed
  * text, such as a snackbar that went away on its own, counts as seen there; a cited checkable element must show the state that
- * its evidence names, or else the state that the task's own last action on it produced ([lastChecked]), and one of the two
- * must exist; a cited step must be one of [steps]: the task's data steps whose result was `ok`, its list reads (plan 9B's
+ * its evidence names, or else the state that the task's own last action on it produced ([lastChecked]), or else, for a
+ * `finish` that gives an exact answer, whose evidence is what the screen shows and no state that the task made, the state
+ * that the cited observation showed; one of the three must exist; a cited step must be one of [steps]: the task's data steps whose result was `ok`, its list reads (plan 9B's
  * fix round 4: the pages that `repeat` read are what Kestrel read, as a data tool's result is) and the steps that the
  * owner did by hand after a hand-over, or of an earlier command whose data note the records block shows in full
  * ([recorded]), by that command's number (plan 9A, continue-past): a follow-up that answers from the records proves it
@@ -105,7 +106,7 @@ internal object CompletionCheck {
                 continue
             }
             if (element.checkable) {
-                val wanted = evidence.checked ?: lastChecked[key] ?: return Verdict.Missing("say which state ($target) should show", CallRule.FINISH_STATE_UNSAID)
+                val wanted = evidence.checked ?: lastChecked[key] ?: entry.checked.takeIf { finish.answer != null } ?: return Verdict.Missing("say which state ($target) should show", CallRule.FINISH_STATE_UNSAID)
                 if (element.checked != wanted) return Verdict.Missing("($target) is ${if (element.checked) "checked" else "not checked"}", CallRule.FINISH_STATE)
             }
             // A cited slider shows the percent of its evidence or of the task's last set_slider (design D19 of sub-project 6).

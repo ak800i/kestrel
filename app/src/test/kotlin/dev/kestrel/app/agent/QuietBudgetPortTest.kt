@@ -2,6 +2,7 @@ package dev.kestrel.app.agent
 
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Badge
+import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.LaunchShown
@@ -31,6 +32,8 @@ class QuietBudgetPortTest {
         override suspend fun reread(): ScreenSnapshot? = null.also { note("reread") }
 
         override suspend fun act(action: ScreenAction): ActionOutcome = ActionOutcome(done = true).also { note("act") }
+
+        override suspend fun takesLineBreaks(key: String, expect: Expect): Boolean = true
 
         override suspend fun resolve(intent: IntentSpec): String? = null
 

@@ -42,7 +42,7 @@ data class ResultScreen(val app: String, val step: Int, val text: String) {
 /**
  * The evidence of one claim of completion, every text as the run already sent it to the model (redacted and quoted):
  * the owner's [words], the [newest] observation, the [screens] of every app that the run read,
- * the [data] results of its data tools, the [answer] that the run gave with `say`, the [summary] of its `finish`, a
+ * the [data] results of its data tools, the exact [answer] and the spoken [summary] of its `finish` ([AgentCall.Finish.exact]), a
  * screenshot of the newest screen ([image]) only where Kestrel may take one, and the result lines of the run's [steps], as
  * the model read them, which prove an action whose result no screen shows any more, such as a delete or a photo taken.
  * The agent's checklist is none of it: it is the agent's own reading of the owner's words, which can widen them, and the
@@ -67,7 +67,7 @@ data class AuditEvidence(
 /**
  * The completion audit's request and the strict reading of its reply (plan 9B, Task 11; spec 11.8): one request to the
  * lightweight model, after `finish`'s host check passed, which asks whether the evidence shows every value that the
- * owner's words ask for and, when the run gave an answer, whether the evidence holds it. The reply is one call of [TOOL];
+ * owner's words ask for and whether it holds the answer of the `finish`. The reply is one call of [TOOL];
  * anything else counts as no verdict.
  */
 object CompletionAudits {
@@ -93,7 +93,9 @@ object CompletionAudits {
         its state (a checkbox can identify a task even when unchecked). When the answer gives an attribute of items, such as their
         types or categories, find for each item the field, label or heading that shows that attribute; reject when the evidence
         shows only their names or titles. Reject answers that lack evidence, omit or
-        add items, or violate an explicit format, including extra prose. State the specific discrepancy and step.
+        add items, or violate an explicit format, including extra prose. The finish summary is what the owner hears: when a
+        separate exact answer follows, never reject the summary for its form or length, only when it contradicts the evidence.
+        State the specific discrepancy and step.
         For actions, compare earlier source values with the final result; a later screen supersedes an older state.
         Do not invent extra requirements: a task that names an item asks about that item, not about every item of that name,
         unless its words say every or all; a newline need not be a blank line, an informational hint need not be a
@@ -164,7 +166,8 @@ object CompletionAudits {
         return when ((arguments["verdict"] as? JsonPrimitive)?.contentOrNull) {
             "accepted" -> Audit.Accepted
             "rejected" -> {
-                val missing = (arguments["missing"] as? JsonArray).orEmpty()
+                // A model sometimes writes one item without its array, which can only mean that item.
+                val missing = (arguments["missing"] as? JsonArray ?: listOfNotNull(arguments["missing"]))
                     .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim()?.takeIf(String::isNotEmpty) }
                     .take(MISSING_LIMIT)
                 Audit.Rejected(reason.trim(), missing)
@@ -243,7 +246,7 @@ internal class AuditSteps(private val run: TaskRun) {
             newest = run.observation.text,
             screens = screens.filterNot { it.text == run.observation.text },
             data = data.toList(),
-            answer = run.said.lastOrNull()?.let(run.redactor::redact) ?: call.summary,
+            answer = call.exact,
             summary = call.summary,
             image = run.auditImage(),
             steps = steps.toList(),

@@ -23,6 +23,13 @@ interface ScreenPort {
 
     suspend fun act(action: ScreenAction): ActionOutcome
 
+    /**
+     * Whether the text field with [key] takes a line break as text (spec 11.4), by its own multi-line flag, its input type or
+     * the input that its app starts for it, for which the field may get the focus; true when none of them tells. The run
+     * asks it only for a text with a line break, once the safety check let the typing run.
+     */
+    suspend fun takesLineBreaks(key: String, expect: Expect): Boolean
+
     /** The package of the activity that would handle [intent] (`PackageManager.resolveActivity`), or null when none would. */
     suspend fun resolve(intent: IntentSpec): String?
 

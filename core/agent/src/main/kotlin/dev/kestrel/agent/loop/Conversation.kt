@@ -27,7 +27,8 @@ data class ResultText(val callId: String, val name: String, val text: Redacted, 
  * results carry text only; a [reprompt] follows as a user message when the reply had no call that Kestrel could use.
  * The owner's instructions that arrived after the step ([guidance]; spec 22.5.3, plan 8C) go below the result line of its
  * first call, the one that ran, above what it brought; they never shrink, so the model has them while the step is in the
- * request ([Conversation.holdsStep]).
+ * request ([Conversation.holdsStep]). [stepsLeft] is the round's budget after the step (spec 11.2), the last line of its
+ * first result or of its reprompt, which never changes, so that the messages only grow.
  */
 class Step(
     val number: Int,
@@ -40,6 +41,7 @@ class Step(
     val screenshot: Part.Image? = null,
     val reprompt: Redacted? = null,
     val guidance: Redacted? = null,
+    val stepsLeft: Redacted? = null,
 ) {
     init {
         val calls = reply.toolCalls.map { it.id }
@@ -74,9 +76,9 @@ class Step(
  * and the text that `skill` loaded have no shrunk form and go only with their whole step. A shrunk step never grows back.
  *
  * Kestrel keeps every assistant message as it came, with its reasoning state, except that for a model with Claude's
- * signed thinking outside Copilot ([signedThinking]) a compaction removes the reasoning of the assistant messages up to the
+ * signed thinking ([signedThinking]) a compaction removes the reasoning of the assistant messages up to the
  * last step that it changed (D32 item 9), and [growOnly] undoes the rewrites that no accepted request carried and stops
- * every later one. An owner's message while the goal acts (design 7.3 of sub-project 7), Kestrel's message with the
+ * every later one; when the provider refuses the thinking itself, [forgetThinking] takes it out for the rest of the run. An owner's message while the goal acts (design 7.3 of sub-project 7), Kestrel's message with the
  * owner's instructions that arrived after his steering or with the screen after a pause (spec 22.5.3; plan 8C), and
  * Kestrel's message at a switch of models for steps without progress (spec 11.7; plan 9A), are user messages after the
  * last step, which never change, never shrink and are never left out, so they only append to what the caches hold. The
@@ -120,7 +122,7 @@ class Conversation(
 
     private class Entry(
         val number: Int,
-        val original: ChatMessage.Assistant?,
+        var original: ChatMessage.Assistant?,
         val results: List<ResultText>,
         val observedCall: String?,
         val note: Redacted?,
@@ -131,6 +133,7 @@ class Conversation(
         val reprompt: Redacted?,
         val guidance: Redacted?,
         val kind: Kind,
+        val stepsLeft: Redacted? = null,
     ) {
         var reply = original
         var state = State.FULL
@@ -145,6 +148,10 @@ class Conversation(
         Entry(0, null, emptyList(), null, null, first, null, Redacted.kestrel(first.firstScreen()), null, null, null, Kind.SCREEN),
     )
     private var growing = false
+
+    /** Whether the provider refused the signed thinking, which the run then sends no more ([forgetThinking]). */
+    var forgotThinking = false
+        private set
 
     // The entries as they were before the first rewrite that no provider has accepted yet: a new step's reply shows that
     // the request built before it was accepted, so its rewrites are known good.
@@ -200,8 +207,8 @@ class Conversation(
             else -> Kind.SCREEN
         }
         entries += Entry(
-            step.number, step.reply, step.results, step.observedCall, null, step.observation, step.data, step.summary,
-            step.screenshot, step.reprompt, step.guidance, kind,
+            step.number, if (forgotThinking) withoutSignedThinking(step.reply) else step.reply, step.results, step.observedCall, null, step.observation, step.data, step.summary,
+            step.screenshot, step.reprompt, step.guidance, kind, step.stepsLeft,
         )
         if (growing) return
         // A screenshot goes with its step only: from the next step on, the observation keeps what the model needs from it.
@@ -287,6 +294,23 @@ class Conversation(
         }
         growing = true
         unconfirmed = null
+    }
+
+    /**
+     * Takes Claude's signed thinking out of the history and of every later reply, because a provider refused the history
+     * that only grew too ([growOnly]); without it nothing signs the history, so it may be rewritten again. False when the
+     * history holds none, so that the refusal has another cause.
+     */
+    fun forgetThinking(): Boolean {
+        if (entries.none { entry -> entry.reply?.let { withoutSignedThinking(it) != it } == true }) return false
+        for (entry in entries) {
+            entry.original = entry.original?.let(::withoutSignedThinking)
+            entry.reply = entry.original
+        }
+        forgotThinking = true
+        growing = false
+        unconfirmed = null
+        return true
     }
 
     /**
@@ -418,13 +442,14 @@ class Conversation(
             for ((index, result) in entry.results.withIndex()) {
                 val guidance = entry.guidance?.takeIf { index == 0 }?.text
                 val brought = if (result.callId == entry.observedCall) brought(entry) else null
-                messages += ChatMessage.ToolResult(result.callId, result.name, listOfNotNull(result.text.text, guidance, brought).joinToString("\n"), result.failed)
+                val left = entry.stepsLeft?.takeIf { index == 0 }?.text
+                messages += ChatMessage.ToolResult(result.callId, result.name, listOfNotNull(result.text.text, guidance, brought, left).joinToString("\n"), result.failed)
             }
         }
         entry.screenshot?.let { image ->
             messages += if (entry.imageSent) user("(The screenshot of step ${entry.number} was here.)") else ChatMessage.User(listOf(image))
         }
-        entry.reprompt?.let { messages += user(it.text) }
+        entry.reprompt?.let { messages += user(listOfNotNull(it.text, entry.stepsLeft?.takeIf { entry.results.isEmpty() }?.text).joinToString("\n")) }
         return messages
     }
 

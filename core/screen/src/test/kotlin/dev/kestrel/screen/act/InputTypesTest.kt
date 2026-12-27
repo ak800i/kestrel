@@ -21,4 +21,16 @@ class InputTypesTest {
         assertFalse(InputTypes.breakByAction(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE, EditorInfo.IME_ACTION_NONE))
         assertFalse(InputTypes.breakByAction(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_DONE))
     }
+
+    @Test
+    fun aFieldTakesALineBreakUnlessItsNodeOrItsInputSaysThatItHasOneLine() {
+        val oneLine = InputType.TYPE_CLASS_TEXT
+        val lines = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        assertTrue(InputTypes.takesLineBreaks(nodeMultiLine = true, oneLine, oneLine, EditorInfo.IME_ACTION_SEARCH))
+        assertFalse(InputTypes.takesLineBreaks(nodeMultiLine = false, oneLine, null, null))
+        assertFalse(InputTypes.takesLineBreaks(nodeMultiLine = false, InputType.TYPE_NULL, oneLine, EditorInfo.IME_ACTION_SEARCH))
+        // A Compose field's node says one line also when it has more; its input tells, and without one nothing does.
+        assertTrue(InputTypes.takesLineBreaks(nodeMultiLine = false, InputType.TYPE_NULL, lines, EditorInfo.IME_ACTION_UNSPECIFIED))
+        assertTrue(InputTypes.takesLineBreaks(nodeMultiLine = false, InputType.TYPE_NULL, null, null))
+    }
 }

@@ -275,7 +275,7 @@ internal class ScreenSteps(private val run: TaskRun) {
     }
 
     private suspend fun perform(
-        call: AgentCall,
+        given: AgentCall,
         entry: TableEntry?,
         proposal: Proposal,
         before: ScreenSnapshot,
@@ -285,6 +285,15 @@ internal class ScreenSteps(private val run: TaskRun) {
         still: ((ScreenSnapshot) -> Boolean)? = null,
         pressed: () -> Unit = {},
     ): Done {
+        val field = entry?.key
+        val oneLine = given is AgentCall.TypeText && field != null && OneLineText.hasBreak(given.text) &&
+            !run.ports.screen.takesLineBreaks(field, entry.expect)
+        val call = if (given is AgentCall.TypeText && oneLine) {
+            val text = OneLineText.of(given.text) ?: return Done(given.tool, Outcome.Failed(OneLineText.REFUSED), entry, after = run.fresh())
+            given.copy(text = text)
+        } else {
+            given
+        }
         val revealed = (call as? AgentCall.TypeText)?.let { typed ->
             // A value of the vault that Kestrel types is named by its kind in every later question (D14, D17).
             Vault.PLACEHOLDER.findAll(typed.text).map { it.value }.distinct().forEach { placeholder ->
@@ -353,6 +362,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         val extra = when {
             result == Outcome.Uncertain -> UNCERTAIN
             paged -> PAGED
+            oneLine && outcome.done -> OneLineText.LEFT_OUT
             else -> null
         }?.let(Redacted::kestrel)
         return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra, measured = outcome.measured, readout = readout)

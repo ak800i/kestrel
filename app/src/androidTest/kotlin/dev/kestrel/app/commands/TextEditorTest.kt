@@ -48,6 +48,22 @@ class TextEditorTest {
         assertTrue(checkNotNull(editor.read(screen.field("text_password").key)).password)
     }
 
+    // Spec 11.4: the agent leaves a line break out of a field that has one line, so each kind of field must tell.
+    @Test
+    fun everyKindOfFieldTellsWhetherItTakesALineBreak() = runBlocking<Unit> {
+        suspend fun takes(name: String, millis: Long = WEB_MILLIS) = editor.takesLineBreaks(screen.field(name, millis).key) { it.editable }
+        screen.open("EditActivity", "Edit fixture")
+        assertFalse(takes("text_search"))
+        assertTrue(takes("text_notes"))
+        screen.open("ComposeEditActivity", "Compose edit fixture")
+        assertFalse(takes("compose_search"))
+        assertTrue(takes("compose_notes"))
+        screen.open("WebEditActivity", "Web edit fixture")
+        assertFalse(takes("web_search"))
+        assertTrue(takes("web_notes"))
+        assertTrue(takes("web_rich"))
+    }
+
     @Test
     fun anEditTextTakesEditsAndSelectionsThroughTheInputMethod() = runBlocking<Unit> {
         screen.open("EditActivity", "Edit fixture")

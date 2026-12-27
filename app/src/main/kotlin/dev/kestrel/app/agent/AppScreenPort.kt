@@ -7,6 +7,7 @@ import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.Direction
+import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.LaunchShown
@@ -98,6 +99,12 @@ internal class AppScreenPort private constructor(
         }
 
         override fun notDispatched() = Unit
+    }
+
+    override suspend fun takesLineBreaks(key: String, expect: Expect): Boolean = withContext(Dispatchers.IO) {
+        val screen = session() ?: return@withContext true
+        afterCard(screen)
+        screen.text.takesLineBreaks(key, AgentScreenChecks.expected(expect))
     }
 
     override suspend fun resolve(intent: IntentSpec): String? = withContext(Dispatchers.IO) { IntentSpecs.resolve(packageManager, intent) }

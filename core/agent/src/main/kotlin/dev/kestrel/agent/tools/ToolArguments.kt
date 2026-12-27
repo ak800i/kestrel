@@ -35,7 +35,7 @@ import java.time.format.DateTimeParseException
  * Checks a tool call's arguments against its schema and the limits of its description (design D4 and D10 of
  * sub-project 5): an unknown tool, a missing or mistyped argument, a value outside its list, a broken limit, a target that
  * the newest observation does not have, a placeholder that the task's vault does not hold, and a placeholder of the vault
- * anywhere but the one argument of each tool where it may stand ([RuleStatements.PLACEHOLDER_ARGUMENTS]; design D17)
+ * anywhere but the arguments of each tool where it may stand ([RuleStatements.PLACEHOLDER_ARGUMENTS]; design D17)
  * give [ParsedCall.Invalid] with one of Kestrel's fixed
  * sentences, which names the argument but never repeats the model's text, and with the rule that the call broke and the
  * argument that it names ([CallFault]; a nested argument as `evidence.target`, and an argument that the schema does not
@@ -110,12 +110,16 @@ object ToolArguments {
         fun target(name: String = "target", typed: Boolean = false, pressed: Boolean = false, slider: Boolean = false): Int =
             optionalTarget(name, typed, pressed, slider) ?: missing(name)
 
+        // An element's number as the observation shows it, in brackets, which names that element alone (spec 11.4).
+        private fun shownNumber(name: String): Int? =
+            (value(name) as? JsonPrimitive)?.takeIf { it.isString }?.content?.let(SHOWN_NUMBER::matchEntire)?.groupValues?.get(1)?.toIntOrNull()
+
         /**
          * A number of the newest observation; [typed] and [pressed] need an element (an OCR line can only be tapped), and
          * [slider] a slider (design D19 of sub-project 6).
          */
         fun optionalTarget(name: String = "target", typed: Boolean = false, pressed: Boolean = false, slider: Boolean = false): Int? {
-            val number = optionalInt(name) ?: return null
+            val number = shownNumber(name) ?: optionalInt(name) ?: return null
             val entry = table.entry(number) ?: bad("The newest observation has no [$number].", CallRule.NO_SUCH_TARGET, name)
             if (entry.ocr && (typed || pressed)) bad("[$number] is an OCR line, which Kestrel can only tap.", CallRule.OCR_TARGET, name)
             if (typed && !entry.editable) bad("[$number] is not an editable field.", CallRule.NOT_EDITABLE, name)
@@ -137,6 +141,7 @@ object ToolArguments {
     private val MODES = mapOf("drive" to TravelMode.DRIVE, "bicycle" to TravelMode.BICYCLE, "walk" to TravelMode.WALK, "two_wheeler" to TravelMode.TWO_WHEELER)
     private val DAYS = Tools.DAYS.zip(DayOfWeek.values()).toMap()
     private val ITEM = Regex("m[0-9]+")
+    private val SHOWN_NUMBER = Regex("\\s*\\[(\\d+)]\\s*")
     private val ANY_DAY = LocalDate.of(2000, 1, 1)
 
     fun parse(name: String, arguments: JsonObject, table: ObservationTable, vault: Vault, capabilities: Capabilities = Capabilities.ALL): ParsedCall {
@@ -174,7 +179,7 @@ object ToolArguments {
                 Vault.PLACEHOLDER.findAll(text).map { it.value }.firstOrNull { vault.valueOf(it) == null }?.let {
                     throw Bad("Kestrel has no $it in this task.", CallRule.PLACEHOLDER_UNKNOWN, key)
                 }
-                if (RuleStatements.PLACEHOLDER_ARGUMENTS[name] != key) vault.placeholdersIn(text).firstOrNull()?.let { throw Bad("Kestrel can't use $it there.", CallRule.PLACEHOLDER_MISPLACED, key) }
+                if (key !in RuleStatements.PLACEHOLDER_ARGUMENTS[name].orEmpty()) vault.placeholdersIn(text).firstOrNull()?.let { throw Bad("Kestrel can't use $it there.", CallRule.PLACEHOLDER_MISPLACED, key) }
             }
         }
     }
@@ -215,7 +220,10 @@ object ToolArguments {
         Tools.NAVIGATE -> AgentCall.Navigate(r.choice("app", NAVIGATION), r.string("to"), r.optionalChoice("mode", MODES))
         Tools.ASK_USER -> AgentCall.AskUser(r.string("question", Tools.QUESTION_LIMIT))
         Tools.SAY -> AgentCall.Say(r.string("text", Tools.SAY_LIMIT))
-        Tools.FINISH -> AgentCall.Finish(r.string("summary", Tools.SUMMARY_LIMIT), evidence(r), r.optionalString("signature"), notes(r), memories(r))
+        Tools.FINISH -> AgentCall.Finish(
+            r.string("summary", Tools.SUMMARY_LIMIT), evidence(r), r.optionalString("signature"), notes(r), memories(r),
+            answer = r.optionalString("answer", Tools.ANSWER_LIMIT),
+        )
         Tools.FAIL -> AgentCall.Fail(r.string("reason", Tools.FAIL_LIMIT))
         Tools.MEMORY -> memory(r)
         Tools.SET_SLIDER -> AgentCall.SetSlider(r.target(slider = true), r.int("percent", 0..100), reason(r), category(r))
