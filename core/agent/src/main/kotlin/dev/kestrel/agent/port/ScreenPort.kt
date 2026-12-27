@@ -231,8 +231,8 @@ sealed interface ScreenAction {
 
     /**
      * Sets the field's text to [text] at [place]: the whole field, or added before or after what it holds; a vault value only
-     * after the owner's yes (design D17). [held] is the field's text that the step was decided on: a text that would go beside
-     * another one is not added ([ActionOutcome.untouched]).
+     * after the owner's yes (design D17). [held] is the field's text that the step was decided on: a field with another one
+     * gets nothing ([ActionOutcome.untouched]).
      */
     data class SetText(val key: String, val expect: Expect, val text: String, val held: String, val place: TextPlace = TextPlace.WHOLE) : ScreenAction {
         override fun toString(): String = "SetText(key=${key.length} chars, text=${text.length} chars, held=${held.length} chars, place=$place)"

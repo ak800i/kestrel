@@ -40,9 +40,12 @@ sealed interface ActionResult {
          */
         val CHANGED = Failed("The element changed.")
 
+        /** [CHANGED] for a text field, which Kestrel checked before it typed anything. */
+        val FIELD_CHANGED = Failed("The element changed.", untouched = true)
+
         /**
-         * A text that Kestrel did not add to a field, because the field no longer held the text that the addition was decided
-         * on, such as an app's draft that came back with the focus.
+         * A text that Kestrel did not type, because the field no longer held the text that the step was decided on, such as an
+         * app's draft that came back with the focus, or because the input was no longer the field's.
          */
         val HELD_CHANGED = Failed("The field's text changed before the typing, so nothing was typed. Read its text now and decide again.", untouched = true)
 

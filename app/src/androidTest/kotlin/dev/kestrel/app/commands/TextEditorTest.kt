@@ -74,7 +74,7 @@ class TextEditorTest {
         // Only the changed range goes in, and the selection afterwards is Kestrel's.
         assertEquals(throughInputMethod, editor.replace(search, "hello world", 6, 11, "there", 6, 11))
         screen.awaitLine("Search: \"hello there\" 6-11")
-        assertTrue(editor.select(search, 0, 5) is ActionResult.Done)
+        assertTrue(editor.select(search, "hello there", 0, 5) is ActionResult.Done)
         screen.awaitLine("Search: \"hello there\" 0-5")
         assertEquals("hello there", checkNotNull(editor.read(search)).text)
     }
@@ -94,11 +94,11 @@ class TextEditorTest {
         assertTrue(editor.newLine(notes, "first") is ActionResult.Done)
         editor.replace(notes, "first\n", 6, 6, "second", 12, 12)
         screen.awaitLine("Notes: \"first\\nsecond\" 12-12")
-        assertEquals(TextEditor.NO_ACTION, editor.submit(notes))
+        assertEquals(TextEditor.NO_ACTION, editor.submit(notes, "first\nsecond"))
 
         editor.replace(search, "", 0, 0, "kestrel", 7, 7)
         assertTrue(editor.searches(search))
-        assertTrue(editor.submit(search) is ActionResult.Done)
+        assertTrue(editor.submit(search, "kestrel") is ActionResult.Done)
         // The app's listener gets the search action (3), not the action 0 that the IME-enter action sends (P4).
         screen.awaitLine("Action 3: \"kestrel\"")
     }
@@ -111,14 +111,14 @@ class TextEditorTest {
             val paste = screen.field("text_paste").key
             editor.replace(search, "", 0, 0, "copy me", 7, 7)
 
-            assertEquals(TextEditor.SELECT_FIRST, editor.clipboard(search, ClipboardKind.COPY))
-            editor.select(search, 0, 4)
-            assertTrue(editor.clipboard(search, ClipboardKind.COPY) is ActionResult.Done)
-            assertTrue(editor.clipboard(paste, ClipboardKind.PASTE) is ActionResult.Done)
+            assertEquals(TextEditor.SELECT_FIRST, editor.clipboard(search, "copy me", ClipboardKind.COPY))
+            editor.select(search, "copy me", 0, 4)
+            assertTrue(editor.clipboard(search, "copy me", ClipboardKind.COPY) is ActionResult.Done)
+            assertTrue(editor.clipboard(paste, "", ClipboardKind.PASTE) is ActionResult.Done)
             screen.awaitLine("Paste: \"copy\"")
             // The paste field has the focus now, and cut needs no more.
-            editor.select(paste, 0, 2)
-            assertTrue(editor.clipboard(paste, ClipboardKind.CUT) is ActionResult.Done)
+            editor.select(paste, "copy", 0, 2)
+            assertTrue(editor.clipboard(paste, "copy", ClipboardKind.CUT) is ActionResult.Done)
             screen.awaitLine("Paste: \"py\"")
         }
     }
@@ -128,9 +128,9 @@ class TextEditorTest {
         screen.open("EditActivity", "Edit fixture")
         val password = screen.field("text_password").key
 
-        assertEquals(throughInputMethod, editor.typeAtCursor(password, "abc1"))
+        assertEquals(throughInputMethod, editor.typeAtCursor(password, "", "abc1"))
         screen.awaitLine("Password: 4 characters")
-        assertEquals(throughInputMethod, editor.deleteBeforeCursor(password, 1))
+        assertEquals(throughInputMethod, editor.deleteBeforeCursor(password, "abc1", 1))
         screen.awaitLine("Password: 3 characters")
         val dots = checkNotNull(editor.read(password)).text
         assertTrue(editor.replace(password, dots, 0, dots.length, "", 0, 0) is ActionResult.Done)
@@ -185,7 +185,7 @@ class TextEditorTest {
         assertTrue(checkNotNull(editor.read(notes)).multiLine)
         assertTrue(editor.newLine(notes, "one two") is ActionResult.Done)
         screen.awaitLine("Compose notes: \"one two\\n\" 8-8")
-        assertTrue(editor.select(notes, 0, 3) is ActionResult.Done)
+        assertTrue(editor.select(notes, "one two\n", 0, 3) is ActionResult.Done)
         screen.awaitLine("Compose notes: \"one two\\n\" 0-3")
 
         assertEquals(throughInputMethod, editor.replace(state, "", 0, 0, "state", 5, 5))
@@ -194,7 +194,7 @@ class TextEditorTest {
         screen.awaitLine("Compose search: \"tea\"")
         assertFalse(checkNotNull(editor.read(search)).multiLine)
         assertEquals(TextEditor.ONE_LINE, editor.newLine(search, "tea"))
-        assertTrue(editor.submit(search) is ActionResult.Done)
+        assertTrue(editor.submit(search, "tea") is ActionResult.Done)
         screen.awaitLine("Searched: \"tea\"")
     }
 
@@ -213,9 +213,9 @@ class TextEditorTest {
 
         assertEquals(throughInputMethod, editor.replace(search, "", 0, 0, "hello", 5, 5))
         screen.awaitLine("Web search: \"hello\" 5-5")
-        assertTrue(editor.select(search, 0, 2) is ActionResult.Done)
+        assertTrue(editor.select(search, "hello", 0, 2) is ActionResult.Done)
         screen.awaitLine("Web search: \"hello\" 0-2")
-        assertTrue(editor.submit(search) is ActionResult.Done)
+        assertTrue(editor.submit(search, "hello") is ActionResult.Done)
         screen.awaitLine("Submitted: \"hello\"")
     }
 }

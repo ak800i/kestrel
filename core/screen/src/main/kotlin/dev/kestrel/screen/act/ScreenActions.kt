@@ -25,7 +25,6 @@ import dev.kestrel.screen.model.ScrollMeasure
 import dev.kestrel.screen.model.SystemUiIds
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.read.AccessibilityWindowData
-import dev.kestrel.screen.read.Editor
 import dev.kestrel.screen.read.LiveSnapshot
 import dev.kestrel.screen.read.ScreenChangeTracker
 import dev.kestrel.screen.read.SnapshotCache
@@ -37,7 +36,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
@@ -54,8 +52,6 @@ class ScreenActions internal constructor(
     // The confirmation card's bounds while it shows, else null (design D32 item 20 of sub-project 5).
     private val card: () -> IntRect?,
 ) {
-    /** Apps that refused the set-text action or did not show the text afterwards (design spec, section 9.7). */
-    private val inputMethodApps = ConcurrentHashMap.newKeySet<String>()
     private val pageLock = Mutex()
     private val drags = AtomicLong()
 
@@ -138,54 +134,6 @@ class ScreenActions internal constructor(
     suspend fun tapAt(x: Int, y: Int): ActionResult = pressed(gestureAt(ScreenPoint(x, y), Gestures::tap))
 
     suspend fun longPressAt(x: Int, y: Int): ActionResult = pressed(gestureAt(ScreenPoint(x, y), Gestures::longPress))
-
-    /**
-     * Replaces the text of the field with [key] by [text]. Kestrel uses the set-text action and reads the text
-     * back. If the app refuses the action or the field does not show the text, Kestrel types through its
-     * accessibility input method instead, and from then on does so for the whole app (design spec, section 9.7).
-     * Kestrel does not type into a disabled field, and a field that has gone does not count as a refusal. With
-     * [expected], Kestrel checks the field of every snapshot that it types into, before the set-text action and again
-     * right before its input method types, and gives [ActionResult.CHANGED] when [expected] refuses it, so that a key from
-     * an older snapshot never types into another field, such as one that became a password field (design D32 item 28 of
-     * sub-project 5).
-     */
-    suspend fun setText(key: String, text: String, expected: ((ScreenElement) -> Boolean)? = null): ActionResult =
-        typeInto(key, text, expected, retry = true)
-
-    private suspend fun typeInto(key: String, text: String, expected: ((ScreenElement) -> Boolean)?, retry: Boolean): ActionResult {
-        cardOpen()?.let { return it }
-        val live = snapshots.current()
-        val element = live.snapshot.element(key) ?: return NOT_ON_SCREEN
-        if (expected != null && !expected(element)) return ActionResult.CHANGED
-        val node = live.node(key) ?: return NOT_ON_SCREEN
-        if (!element.editable) return ActionResult.Failed("It isn't a text field.")
-        if (!element.enabled) return DISABLED
-        val app = element.packageName
-        if (app == null || app !in inputMethodApps) {
-            val arguments = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-            }
-            val sent = tracker.now()
-            if (node.perform(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments) && node.shows(text, element.password)) {
-                return typed(ActionMethod.ACTION, sent)
-            }
-            if (!node.refresh()) {
-                // The field has gone, so the app refused nothing: look for it again once (design spec, section 14.3).
-                if (!retry) return GONE
-                snapshots.invalidate()
-                return typeInto(key, text, expected, retry = false)
-            }
-            if (!node.isEnabled) return DISABLED
-            if (app != null) inputMethodApps += app
-        }
-        // The input method types into the field that has the focus, so the field is checked once more right before.
-        if (expected != null) {
-            snapshots.invalidate()
-            val now = snapshots.current().snapshot.element(key)
-            if (now == null || !expected(now)) return ActionResult.CHANGED
-        }
-        return typeWithInputMethod(element, node, text)
-    }
 
     /**
      * Scrolls the element with [key] or, when [key] is null, a list in the top app window that has one. Kestrel uses
@@ -823,40 +771,6 @@ class ScreenActions internal constructor(
         return gestureAt(point, build, dispatch)
     }
 
-    /** Focuses the field, waits until it connects to Kestrel's input method, and replaces its text. */
-    private suspend fun typeWithInputMethod(element: ScreenElement, node: AccessibilityNodeInfo, text: String): ActionResult {
-        val inputMethod = service.inputMethod ?: return ActionResult.Failed("Kestrel's input method is not available.")
-        val before = withContext(Dispatchers.Main) { inputMethod.currentInputEditorInfo }
-        val wasFocused = node.isFocused
-        if (!wasFocused && !node.perform(AccessibilityNodeInfo.ACTION_FOCUS)) node.perform(AccessibilityNodeInfo.ACTION_CLICK)
-        val connection = withContext(Dispatchers.Main) {
-            tracker.awaitValue(INPUT_START_MILLIS, POLL_MILLIS) {
-                val editor = inputMethod.currentInputEditorInfo
-                val started = inputMethod.currentInputStarted && editor?.packageName == element.packageName &&
-                    (wasFocused || editor !== before)
-                if (started) inputMethod.currentInputConnection else null
-            }
-        } ?: return ActionResult.Failed("The text field did not connect to Kestrel's input method.")
-        // If the app has moved the focus to another field, the input would replace that field's text instead.
-        if (!(node.refresh() && node.isFocused)) return ActionResult.Failed("The text field lost the focus.")
-        // The input method's typing is Kestrel's own action, so its text change never counts as the owner's (design D19 of sub-project 5).
-        own.begin()
-        try {
-            val sent = tracker.now()
-            withContext(Dispatchers.Main) {
-                connection.performContextMenuAction(android.R.id.selectAll)
-                connection.commitText(text, 1, null)
-            }
-            return if (node.shows(text, element.password)) {
-                typed(ActionMethod.INPUT_METHOD, sent)
-            } else {
-                ActionResult.Failed("The text field did not take the text.")
-            }
-        } finally {
-            own.end()
-        }
-    }
-
     private suspend fun gestureAt(point: ScreenPoint, build: (Int, Int) -> GestureDescription, dispatch: PressDispatch? = null): ActionResult =
         gesture(listOf(point), dispatch) { arrayOf(build(point.x, point.y)) }
 
@@ -909,31 +823,15 @@ class ScreenActions internal constructor(
         return ActionResult.Done(method)
     }
 
-    // [settled]'s wait after the agent typed into a field, which gives the app time to react to the text before the agent's next
-    // observation (SnapshotCache.awaitAfterEdit): only the agent types with setText.
-    private suspend fun typed(method: ActionMethod, sent: Long): ActionResult {
-        awaitSettled(sent, Editor.AGENT)
-        return ActionResult.Done(method)
-    }
-
-    // The wait of [settled] and [typed]: whether the screen went quiet within the command's budget.
-    private suspend fun awaitSettled(sent: Long, edit: Editor? = null): Boolean {
+    // The wait of [settled]: whether the screen went quiet within the command's budget.
+    private suspend fun awaitSettled(sent: Long): Boolean {
         // The settle wait belongs to the action, so that no event of it counts as the owner's (design D19 of sub-project 5).
         own.begin()
         try {
-            return if (edit != null) snapshots.awaitAfterEdit(sent, edit) else snapshots.awaitAfterAction(sent)
+            return snapshots.awaitAfterAction(sent)
         } finally {
             own.end()
         }
-    }
-
-    /**
-     * Whether the field shows [expected] after a short wait. A password field shows only dots, so for it the
-     * action's own result has to do.
-     */
-    private suspend fun AccessibilityNodeInfo.shows(expected: String, password: Boolean): Boolean {
-        if (password) return true
-        return tracker.awaitCondition(READ_BACK_MILLIS, POLL_MILLIS) { refresh() && shownText().orEmpty() == expected }
     }
 
     private class Target(val node: AccessibilityNodeInfo, val isSelf: Boolean, val action: Int? = null)
@@ -1052,10 +950,6 @@ class ScreenActions internal constructor(
 
         // A press that put the slider at the value itself, as a fraction of its range.
         const val EXACT = 0.001f
-        const val INPUT_START_MILLIS = 2_000L
-
-        // Five reads of a field's text, 50 ms apart.
-        const val READ_BACK_MILLIS = 200L
         const val POLL_MILLIS = 50L
     }
 }

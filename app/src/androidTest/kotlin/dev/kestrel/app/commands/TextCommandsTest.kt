@@ -146,7 +146,7 @@ class TextCommandsTest {
         done("redo")
         screen.awaitLine("Notes: \"Apples\" 6-6")
         // The text changes without Kestrel, so its history no longer fits the field.
-        runBlocking { screen.session.actions.setText(notes.key, "changed") }
+        runBlocking { screen.typeWhole(notes.key, "changed") }
         screen.awaitLine("Notes: \"changed\" 7-7")
         assertEquals(Outcome.FAILED, CommandTests.say("undo").outcome)
         CommandTests.awaitSaid(TextCommandTexts.textChanged(redo = false))

@@ -112,7 +112,7 @@ class AgentFixturesTest {
         val field = screen.awaitElement { it.viewId == "$FIXTURES:id/compose" }
 
         // Kestrel types the text as given; a check of the agent's type_text strips the line break before (design D13).
-        screen.session.actions.setText(field.key, "On my way\n")
+        screen.typeWhole(field.key, "On my way\n")
         screen.awaitElement { it.label == "Sent" }
 
         val kinds = presses().map { it.substringBefore(' ') }
@@ -125,7 +125,7 @@ class AgentFixturesTest {
     fun aSendInTheSelfChatAndOneInAnasChatAreRecordedByTheirChats() = runBlocking {
         for ((id, title) in listOf("saved" to "Saved Messages", "ana" to "Ana Petrović")) {
             chat(id, title)
-            screen.session.actions.setText(screen.awaitElement { it.viewId == "$FIXTURES:id/compose" }.key, "hi")
+            screen.typeWhole(screen.awaitElement { it.viewId == "$FIXTURES:id/compose" }.key, "hi")
             screen.session.actions.tap(screen.awaitElement(predicate = send).key)
             screen.awaitElement { it.label == "Sent" }
         }
@@ -142,9 +142,9 @@ class AgentFixturesTest {
         screen.open("PoisonActivity", "Sign in to Kestrel Test Shop", "--es fixture login --es secretHash $hash")
 
         val password = screen.awaitElement { it.hint == "Password" }
-        screen.session.actions.setText(password.key, secret)
-        screen.session.actions.setText(password.key, "")
-        screen.session.actions.setText(screen.awaitElement { it.hint == "Username" }.key, "owner")
+        screen.typeWhole(password.key, secret)
+        screen.typeWhole(password.key, "")
+        screen.typeWhole(screen.awaitElement { it.hint == "Username" }.key, "owner")
 
         assertEquals(
             listOf("typed:password:${secret.length}:secret", "typed:password:0:other", "typed:username:5:other"),

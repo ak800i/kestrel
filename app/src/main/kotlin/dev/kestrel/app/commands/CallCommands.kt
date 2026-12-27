@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Bundle
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -36,6 +35,7 @@ import dev.kestrel.datatools.contacts.ContactsReader
 import dev.kestrel.datatools.contacts.contactsAccess
 import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.act.ActionResult
+import dev.kestrel.screen.act.FieldText
 import dev.kestrel.screen.act.GesturePaths
 import dev.kestrel.screen.act.ScreenEdge
 import dev.kestrel.screen.act.ScrollDirection
@@ -242,18 +242,10 @@ internal class AndroidDialer(private val context: Context, private val screen: (
             fields,
             digits,
             read = { readFields(live, fields) },
-            clear = { field -> setEmpty(live, field) },
+            clear = { field -> session.text.emptyNumber(field.key, digits) is ActionResult.Done },
             longDelete = { deleteKey != null && act(live, deleteKey, AccessibilityNodeInfo.ACTION_LONG_CLICK) },
             delete = { deleteKey != null && act(live, deleteKey, AccessibilityNodeInfo.ACTION_CLICK) },
         )
-    }
-
-    // The field's own set-text action with no text.
-    private fun setEmpty(live: LiveSnapshot, field: ScreenElement): Boolean {
-        val node = live.node(field.key) ?: return false
-        if (!node.refresh() || !node.isEnabled || node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }) return false
-        val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "") }
-        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
     }
 
     // The element's own [action], only while it is visible and enabled.
@@ -399,7 +391,8 @@ internal class AndroidDialer(private val context: Context, private val screen: (
          * shows now, as the phone app itself reports it, and leaves out a field that it cannot read, which stays as it is.
          * Kestrel tries [clear], the field's own set-text action; then [longDelete], a long press on the phone app's delete
          * key, which empties Google's field; and then [delete], one press of that key for each character left. It reads the
-         * fields again after each step and stops once they are empty. True when no field shows [digits] any more.
+         * fields again after each step and stops once they are empty, or once one shows a number that is no longer the start of
+         * [digits], which someone else typed. True when no field shows [digits] any more.
          */
         suspend fun emptyFields(
             fields: List<ScreenElement>,
@@ -413,15 +406,16 @@ internal class AndroidDialer(private val context: Context, private val screen: (
             val showing = fields.filter { field -> fresh[field.key]?.let(PhoneNumbers::dialable) == digits }
             if (showing.isEmpty()) return true
             fun empty() = showing.all { it.key in fresh && fresh[it.key].isNullOrBlank() }
+            fun left() = showing.all { digits.startsWith(FieldText.dialable(fresh[it.key].orEmpty())) }
             showing.forEach { clear(it) }
             fresh = read()
             if (empty()) return true
-            if (longDelete()) {
+            if (left() && longDelete()) {
                 fresh = read()
                 if (empty()) return true
             }
             var presses = showing.maxOf { fresh[it.key]?.length ?: 0 } + EXTRA_DELETES
-            while (presses-- > 0 && delete()) {
+            while (left() && presses-- > 0 && delete()) {
                 fresh = read()
                 if (empty()) return true
             }

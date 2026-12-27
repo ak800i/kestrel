@@ -136,8 +136,8 @@ class ScreenSession(service: AccessibilityService, private val errors: Coroutine
 
     val actions = ScreenActions(service, snapshots, gestures, tracker, ownActions) { cardCover() }
 
-    /** Edits text fields through Kestrel's input method (design spec, section 9.7). */
-    val text = TextEditor(service, snapshots)
+    /** Edits text fields, for the agent and for the text commands (design spec, section 9.7). */
+    val text = TextEditor(service, snapshots, ownActions) { cardCover() != null }
 
     /** Starts activities and system actions, switches apps and pans the magnification (design spec, section 9.3). */
     val system = SystemControls(service, snapshots, tracker)

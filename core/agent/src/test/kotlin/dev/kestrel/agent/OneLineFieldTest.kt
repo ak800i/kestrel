@@ -153,8 +153,8 @@ class OneLineFieldTest {
     // Second review of release 1.3.3: the line break was judged by the empty field that the snapshot showed, and the text then
     // went beside the draft, so that the field held "Gate 12 bags".
     @Test
-    fun aDraftThatTheFocusBringsBackStopsTheAddedTextAndTheAuditReadsNoTyping() = runTest {
-        val cases = listOf("\n2 bags" to TextPlace.END, "2 bags\n" to TextPlace.START, "2 bags" to TextPlace.END, "2 bags" to TextPlace.START)
+    fun aDraftThatTheFocusBringsBackStopsTheTypingAndTheAuditReadsNone() = runTest {
+        val cases = listOf("\n2 bags" to TextPlace.END, "2 bags\n" to TextPlace.START, "2 bags" to TextPlace.END, "2 bags" to TextPlace.START, "2 bags" to TextPlace.WHOLE)
         val harnesses = cases.map { (text, at) -> draft(text, at) }
 
         harnesses.forEach { it.run("Add my 2 bags to the message to Ana, but don't send it") }
