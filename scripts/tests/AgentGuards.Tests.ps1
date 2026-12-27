@@ -62,11 +62,17 @@ Describe 'Agent guardrails' {
         $module = Join-Path $scratch 'modules'
         New-Item -ItemType Directory -Path $module | Out-Null
         $sentinel = Join-Path $module 'fake.psm1'
+        # Every proof and check reads each file of the watched module folders. On a CI runner the machine's own hold
+        # gigabytes, which took these tests eight of their nine minutes, so the fixture has machine folders of its own; the
+        # tests above read the real ones.
         $previous = $env:PSModulePath
-        $env:PSModulePath = $module + [IO.Path]::PathSeparator + $previous
+        $previousPrograms = $env:ProgramFiles
+        $env:PSModulePath = $module + [IO.Path]::PathSeparator + (Join-Path $PSHOME 'Modules')
+        $env:ProgramFiles = Join-Path $scratch 'programs'
     }
     AfterAll {
         $env:PSModulePath = $previous
+        $env:ProgramFiles = $previousPrograms
         Remove-Item -LiteralPath $scratch -Recurse -Force
     }
     It 'takes both aliases and refuses to release another job' {
