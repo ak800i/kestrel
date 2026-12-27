@@ -73,11 +73,14 @@ Describe 'The workflows' {
         $workflow = Get-Content -Raw -LiteralPath (Join-Path $repository '.github/workflows/ci.yml')
         $job = [regex]::Match($workflow, '(?ms)^  scripts:\s*$.*?(?=^  [\w-]+:\s*$|\z)').Value
 
-        $job | Should -Match 'test-scripts\.ps1 -Shell \$\{\{ matrix\.host\.shell \}\} -Shard \$\{\{ matrix\.shard \}\}'
-        $shards = @([regex]::Match($job, 'shard: \[(?<list>[^\]]+)\]').Groups['list'].Value -split ',\s*')
-        $shards | Should -Be @(1..$shards.Count | ForEach-Object { "$_/$($shards.Count)" })
-        $hosts = @([regex]::Matches($job, '- \{ os: (?<os>[\w.-]+), shell: (?<shell>\w+) \}') | ForEach-Object { "$($_.Groups['os'].Value) $($_.Groups['shell'].Value)" })
-        $hosts | Should -Be @('windows-2025 powershell', 'windows-2025 pwsh', 'ubuntu-24.04 pwsh')
+        $job | Should -Match 'test-scripts\.ps1 -Shell \$\{\{ matrix\.shell \}\} -Shard \$\{\{ matrix\.shard \}\}'
+        $rows = @([regex]::Matches($job, '- \{ os: (?<os>[\w.-]+), shell: (?<shell>\w+), shard: (?<shard>[\d/]+) \}') |
+                ForEach-Object { [pscustomobject]@{ Shell = "$($_.Groups['os'].Value) $($_.Groups['shell'].Value)"; Shard = $_.Groups['shard'].Value } })
+        $shells = @($rows | Group-Object Shell)
+        @($shells | ForEach-Object { $_.Name } | Sort-Object) | Should -Be @('ubuntu-24.04 pwsh', 'windows-2025 powershell', 'windows-2025 pwsh')
+        foreach ($shell in $shells) {
+            @($shell.Group | ForEach-Object { $_.Shard }) | Should -Be @(1..$shell.Count | ForEach-Object { "$_/$($shell.Count)" }) -Because $shell.Name
+        }
         $job | Should -Not -Match '\bexclude:'
     }
 
