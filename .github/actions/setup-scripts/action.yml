@@ -24,16 +24,17 @@ runs:
       uses: actions/setup-dotnet@v5
       with:
         dotnet-version: '8.0.x'
+    # PowerShell 7 installs Windows PowerShell 5.1's modules too: 5.1's own installer first sets up NuGet, for two minutes.
     - name: Install script modules
-      shell: ${{ inputs.shell }}
+      shell: pwsh
       run: |
         $ErrorActionPreference = 'Stop'
-        if ($PSVersionTable.PSEdition -eq 'Desktop') {
-          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          Install-PackageProvider NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null
-        }
         $dependencies = Import-PowerShellDataFile ./scripts/lib/ScriptDependencies.psd1
-        Install-Module Pester -RequiredVersion $dependencies.Pester -Scope CurrentUser -SkipPublisherCheck -Force
-        if ('${{ inputs.shell }}' -eq 'pwsh') {
+        if ('${{ inputs.shell }}' -eq 'powershell') {
+          $modules = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell/Modules'
+          New-Item -ItemType Directory -Path $modules -Force | Out-Null
+          Save-Module Pester -RequiredVersion $dependencies.Pester -Path $modules -Force
+        } else {
+          Install-Module Pester -RequiredVersion $dependencies.Pester -Scope CurrentUser -SkipPublisherCheck -Force
           Install-Module PSScriptAnalyzer -RequiredVersion $dependencies.PSScriptAnalyzer -Scope CurrentUser -Force
         }
