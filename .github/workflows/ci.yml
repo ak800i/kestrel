@@ -29,6 +29,10 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == '' || inputs.clean_device == '9a-release-audit'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      # gradle.properties' 2 GB leaves room for the other programs of a developer's computer; the runner has 16 GB and runs
+      # nothing else, and with 2 GB the daemons of Gradle and Kotlin spend part of the build on garbage collection.
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx5g
     steps:
       - uses: actions/checkout@v7
       - name: Resolve the release candidate separately from the control APKs
