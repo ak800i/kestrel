@@ -11,8 +11,8 @@
     </plurals>
     <string name="settings_back">Back</string>
     <string name="settings_safety">Safety</string>
-    <string name="settings_test_mode_on">Test mode is on</string>
-    <string name="settings_test_mode_off">Test mode is off</string>
+    <string name="settings_test_mode_on">%1$s, test mode on</string>
+    <string name="settings_test_mode_off">%1$s, test mode off</string>
     <string name="settings_activity_log">Activity log</string>
     <string name="settings_network_log">Network log</string>
     <string name="settings_logs_summary">Encrypted, and kept for 7 days</string>
@@ -61,7 +61,7 @@
     <string name="logs_delete_question">Delete the activity log, the network log, the past conversations and the names of contacts that recent tasks found? This cannot be undone.</string>
     <string name="logs_delete_confirm">Delete</string>
     <string name="logs_delete_cancel">Cancel</string>
-    <string name="logs_delete_refused">Kestrel is working on a goal or one of your requests, so it deleted nothing. Stop it first, then delete the history.</string>
+    <string name="logs_delete_refused">Kestrel is working on a task or one of your requests, so it deleted nothing. Stop it first, then delete the history.</string>
     <string name="logs_delete_failed">Kestrel could not delete the history. The activity log says why.</string>
     <string name="logs_loading">Reading the log…</string>
     <string name="logs_empty">No entries in the last 7 days.</string>
@@ -87,10 +87,10 @@
     <string name="setup_state_optional">Optional</string>
     <string name="setup_state_warning">Needs attention</string>
 
-    <string name="setup_install_title">Install Kestrel</string>
-    <string name="setup_install_detail">Kestrel is installed, from the APK of a GitHub release or, on a test device, with scripts\\install.ps1. On a Samsung phone, Auto Blocker must be off for the install.</string>
     <string name="setup_models_title">Download the speech models</string>
-    <string name="setup_models_detail">Kestrel downloads its speech and OCR models, about 780 MB, and about 354 MB more with Kokoro, from their own sources: GitHub, Hugging Face and ModelScope. These servers see this phone\'s address and which files it downloads, and nothing else. Kestrel checks each file against the SHA-256 hash that comes with the app. Without \"Use mobile data\", it downloads only on Wi-Fi or another network that does not count its data. If a download stops, tap Download again, and it goes on where it stopped.</string>
+    <string name="setup_models_detail">Kestrel needs these files to hear you, to speak and to read text in pictures. Choose its voice, and tap Download: about 780 MB, and about 354 MB more with Kokoro.</string>
+    <string name="setup_details">Details</string>
+    <string name="setup_models_details">Kestrel downloads its speech and OCR models, about 780 MB, and about 354 MB more with Kokoro, from their own sources: GitHub, Hugging Face and ModelScope. These servers see this phone\'s address and which files it downloads, and nothing else. Kestrel checks each file against the SHA-256 hash that comes with the app. Without \"Use mobile data\", it downloads only on Wi-Fi or another network that does not count its data. If a download stops, tap Download again, and it goes on where it stopped.</string>
     <string name="setup_models_checking">Checking the model files…</string>
     <string name="setup_models_check_failed">Kestrel could not check the model files. It checks them again when this page opens again.</string>
     <string name="setup_models_missing">Missing: %1$s</string>
@@ -126,8 +126,8 @@
     <string name="setup_assistant_detail">Optional: so that the assistant gesture, such as a long press of Home or the side key, starts Kestrel and lets you say a task. Android does not let an app ask for this, so pick Kestrel as the digital assistant app in Default apps.</string>
     <string name="setup_calls_title">Let Kestrel answer and decline calls</string>
     <string name="setup_calls_detail">Optional: while a call rings, Kestrel then listens for \"answer\", \"answer on speaker\" and \"decline\", also on the lock screen. Kestrel reads no phone number and no call log.</string>
-    <string name="setup_provider_title">Add a provider profile and choose its models</string>
-    <string name="setup_provider_detail">The step is done when the default profile can be used.</string>
+    <string name="setup_provider_title">Add an AI provider</string>
+    <string name="setup_provider_detail">Kestrel\'s agent works with your own account or key at an AI provider. The step is done when the default profile can be used.</string>
     <string name="setup_voice_access_title">Turn off Voice Access</string>
     <string name="setup_voice_access_detail">Optional: so that Voice Access and Kestrel do not react to the same words.</string>
     <string name="setup_voice_access_warning">Voice Access and Kestrel are both on, so they may react to the same words.</string>
@@ -199,8 +199,8 @@
     <string name="voice_piper_short">Piper</string>
     <string name="voice_kokoro">Kokoro (af_heart)</string>
     <string name="voice_kokoro_short">Kokoro</string>
-    <string name="voice_kokoro_missing">Kokoro\'s files are not on the phone. Choose Kokoro in step 2 of the setup checklist, and tap Download.</string>
-    <string name="voice_kokoro_damaged">Some of Kokoro\'s files are missing or damaged. Choose Kokoro in step 2 of the setup checklist, and tap Download to download them again.</string>
+    <string name="voice_kokoro_missing">Kokoro\'s files are not on the phone. In the setup checklist, open the speech models, choose Kokoro and tap Download.</string>
+    <string name="voice_kokoro_damaged">Some of Kokoro\'s files are missing or damaged. In the setup checklist, open the speech models, choose Kokoro and tap Download to download them again.</string>
     <string name="voice_kokoro_failed">Kokoro did not load the last time that Kestrel turned on, so Piper spoke. Kestrel tries Kokoro again the next time it turns on.</string>
     <string name="voice_kokoro_slow">Kokoro is too slow on this phone: it needs %1$s seconds to say one second of speech, so Piper speaks instead. Tap Kokoro again, and Kestrel measures it again the next time it turns on.</string>
     <string name="voice_speed">Speed: %1$s</string>
@@ -211,7 +211,13 @@
     <string name="voice_try_failed">Kestrel could not speak just now.</string>
     <string name="voice_try_kokoro_off">Kestrel speaks with Piper while it listens, because Kokoro is too slow on this phone. Turn Kestrel off to try Kokoro.</string>
     <string name="voice_sample">This is how I sound at this speed.</string>
-    <string name="voice_next_start">Kestrel uses a new voice or speed from the next time it turns on.</string>
+    <string name="voice_next_start">A new speed counts at once. A new voice counts from the next time that Kestrel turns on.</string>
+    <string name="voice_talk_back">Talking back</string>
+    <string name="voice_talk_back_detail">Kestrel always answers aloud when you speak to it.</string>
+    <string name="voice_speak_typed">Speak replies to typed requests</string>
+    <string name="voice_speak_typed_detail">Kestrel stays quiet while the ringer is on silent or vibrate, or Do Not Disturb is on, unless headphones or earbuds are connected.</string>
+    <string name="voice_speak_progress">Speak progress</string>
+    <string name="voice_speak_progress_detail">While Kestrel works on a task, it says what it is doing, such as \"Pasting the copied text into Keep\", at most every 10 seconds. A silent phone keeps it quiet too.</string>
     <string name="about_model_absent">%1$s: optional, not on the phone</string>
     <string name="settings_commands">Instant commands</string>
     <string name="settings_commands_summary">Require verbs, numbers, and what you can say</string>
@@ -229,7 +235,7 @@
     <string name="providers_title">Providers and profiles</string>
     <string name="providers_summary">Sign-in, models, cost and allowance</string>
     <string name="providers_default">default</string>
-    <string name="providers_models">Lightweight: %1$s. Versatile: %2$s.</string>
+    <string name="providers_models">Everyday: %1$s. Stronger: %2$s.</string>
     <string name="providers_this_month">This month: %1$s</string>
     <string name="providers_last_month">Last month: %1$s</string>
     <string name="providers_cost_credits">%1$s AI Credits</string>
@@ -289,8 +295,10 @@
     <string name="providers_use_key">Use an API key</string>
     <string name="providers_allow_plan">Allow ChatGPT plan use</string>
     <string name="providers_register_account">Register with this account</string>
-    <string name="providers_lightweight">Lightweight model</string>
-    <string name="providers_versatile">Versatile model</string>
+    <string name="providers_lightweight">Everyday model</string>
+    <string name="providers_versatile">Stronger model</string>
+    <string name="providers_lightweight_detail">Does every step</string>
+    <string name="providers_versatile_detail">Takes over when Kestrel is stuck</string>
     <string name="providers_json_actions">Use JSON actions</string>
     <string name="providers_images">Accepts images</string>
     <string name="providers_tools">Handles tool calls</string>
@@ -299,6 +307,7 @@
     <string name="providers_save">Save</string>
     <string name="providers_save_price">Save the price</string>
     <string name="providers_history_budget">History budget</string>
+    <string name="providers_history_budget_detail">How much of a long task Kestrel shows the model again at each step.</string>
     <string name="providers_history_automatic">Automatic</string>
     <string name="providers_history_tokens">Tokens</string>
     <string name="providers_history_save">Save the history budget</string>

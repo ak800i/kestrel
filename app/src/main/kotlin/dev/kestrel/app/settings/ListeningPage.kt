@@ -54,7 +54,7 @@ internal fun ListeningPage(data: SettingsData, status: SetupStatus, onAction: (S
         }
     }
     PageHeader(stringResource(R.string.settings_listening), onBack)
-    Text(stringResource(R.string.listening_wake_up), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(stringResource(R.string.listening_wake_up))
     for ((mode, label) in WAKE_UP_CHOICES) {
         val selected = options?.onWakeUp == mode
         // The whole row is one choice, so that its label names it for Voice Access and TalkBack.
@@ -87,7 +87,7 @@ internal fun ListeningPage(data: SettingsData, status: SetupStatus, onAction: (S
     OptionSwitch(R.string.listening_offer_to_ask, R.string.listening_offer_to_ask_detail, options?.offerToAsk) { on ->
         change { it.copy(offerToAsk = on) }
     }
-    Text(stringResource(R.string.listening_activation), Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(stringResource(R.string.listening_activation))
     Line(if (status.serviceOn) R.string.listening_service_on else R.string.listening_service_off)
     Line(if (status.shortcutTarget) R.string.listening_shortcut_set else R.string.listening_shortcut_not_set)
     Line(if (status.buttonTarget) R.string.listening_button_set else R.string.listening_button_not_set)

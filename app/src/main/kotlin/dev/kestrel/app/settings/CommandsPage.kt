@@ -63,7 +63,7 @@ internal fun CommandsPage(data: SettingsData, onBack: () -> Unit) {
         Switch(checked = options?.requireVerbs == true, onCheckedChange = null, enabled = options != null)
     }
     Text(stringResource(R.string.commands_require_verbs_detail), style = MaterialTheme.typography.bodyMedium)
-    Text(stringResource(R.string.commands_numbers), Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(stringResource(R.string.commands_numbers))
     for ((mode, label) in NUMBER_CHOICES) {
         val selected = options?.numbers == mode
         Row(
@@ -79,7 +79,7 @@ internal fun CommandsPage(data: SettingsData, onBack: () -> Unit) {
             Text(stringResource(label), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge)
         }
     }
-    Text(stringResource(R.string.commands_list), Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(stringResource(R.string.commands_list))
     Text(stringResource(R.string.commands_list_detail), style = MaterialTheme.typography.bodyMedium)
     for (group in CommandHelp.groups) {
         Text(group.title, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)

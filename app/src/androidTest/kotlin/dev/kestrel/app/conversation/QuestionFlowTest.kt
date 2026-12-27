@@ -49,7 +49,7 @@ import org.junit.runner.RunWith
  * opens the screen for the typed answer, with the keyboard up each time, D21's waits end a question and decline a
  * confirmation (the test's timer source holds each wait until the test has seen its card, and the test then ends it), a
  * spoken conversation's question shows its card once Kestrel is off, a touch interrupts a typed goal, which the screen's
- * Continue resumes and its Cancel ends, "Continue the goal?" after a lock shows its card and its copy on the screen and its
+ * Continue resumes and its Cancel ends, "Continue the task?" after a lock shows its card and its copy on the screen and its
  * wait leaves the goal held, a hand-over's card continues and cancels the goal on the overlay, and Kestrel's own voice
  * speaks a typed conversation's words when the setting is on and Kestrel is off, and ends a question's spoken copy once the
  * owner has typed its answer.
@@ -247,7 +247,7 @@ class QuestionFlowTest {
         assertTrue(TypedTests.screenInFront(screen))
     }
 
-    // Design 6.5, 10.3 and D21: after a lock, a typed goal's "Continue the goal?" shows its card over the app and its copy on
+    // Design 6.5, 10.3 and D21: after a lock, a typed goal's "Continue the task?" shows its card over the app and its copy on
     // the screen; with no answer its wait ends, and the goal stays held at its next step. The test holds the question's wait
     // while it looks at the card and the screen, and then ends it.
     @Test
@@ -266,7 +266,7 @@ class QuestionFlowTest {
         } finally {
             wake()
         }
-        check(VoiceTests.waitUntil(30_000) { conversations.view.value.asking == QuestionKind.CONTINUE_GOAL }) { "No \"Continue the goal?\" after the unlock" }
+        check(VoiceTests.waitUntil(30_000) { conversations.view.value.asking == QuestionKind.CONTINUE_GOAL }) { "No \"Continue the task?\" after the unlock" }
         awaitButton(TypedTests.text(R.string.card_continue))
 
         TypedTests.bringScreen(screen, compose)

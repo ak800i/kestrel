@@ -24,6 +24,8 @@ import dev.kestrel.app.setKestrelContent
 import dev.kestrel.app.settings.SettingsPage
 import dev.kestrel.app.settings.SetupChecklist
 import dev.kestrel.app.settings.SetupState
+import dev.kestrel.app.settings.SetupStep
+import dev.kestrel.app.settings.stepTitle
 import kotlinx.coroutines.launch
 
 /**
@@ -32,14 +34,14 @@ import kotlinx.coroutines.launch
  * text channel the owner's typed words and buttons. Typed words count as the owner's only from here (design 12.2): the
  * window drops a touch that passed through another app's window, from Android 14 only accessibility tools may act on it,
  * and no intent carries words: "Reply…" names only a question's number ([EXTRA_QUESTION]), which puts the keyboard on the
- * field once, and only while that question is open, and the Skills tab's "Run" hands its `/name ` over inside Kestrel's
+ * field once, and only while that question is open, the outcome notification's tap names nothing ([outcome]), and the Skills tab's "Run" hands its `/name ` over inside Kestrel's
  * process ([ComposerHandoff]; [showOffer]). The screen takes that number from a later intent and keeps the intent
  * that started it as its own, so that no other app's intent, with its words and data, becomes the screen's.
  */
 class ConversationActivity : ComponentActivity() {
     private val graph by lazy { (application as KestrelApplication).graph }
     private val screen: ConversationScreenViewModel by viewModels { viewModelFactory { initializer { ConversationScreenViewModel(graph) } } }
-    private var setupNeeded by mutableStateOf(false)
+    private var nextStep by mutableStateOf<SetupStep?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,7 +56,7 @@ class ConversationActivity : ComponentActivity() {
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { screen.leaves.collect { moveTaskToBack(true) } } }
         setKestrelContent {
             val reviewCount by graph.reviewCount.collectAsState()
-            ConversationApp(screen, setupNeeded, ::openSettings, ::openChecklist, ::openCustomizations, reviewCount, ::openReview, ::openReference) {
+            ConversationApp(screen, nextStep?.let(::stepTitle), ::openSettings, ::openChecklist, ::openCustomizations, reviewCount, ::openReview, ::openReference) {
                 moveTaskToBack(true)
             }
         }
@@ -118,12 +120,12 @@ class ConversationActivity : ComponentActivity() {
         startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_PAGE, SettingsPage.CHECKLIST.name))
     }
 
-    // The banner shows while a step of the setup checklist is to do or needs attention, as the settings' checklist reads it.
+    // The banner names the first step of the setup checklist that is to do or needs attention, as the settings' checklist reads it.
     private fun refreshSetup() {
         lifecycleScope.launch(graph.errors) {
             val coroutine = coroutineContext
             val states = SetupState.read(graph, applicationContext) { error -> graph.errors.handleException(coroutine, error) }
-            setupNeeded = SetupChecklist.needsSetup(states)
+            nextStep = SetupChecklist.next(states)
         }
     }
 

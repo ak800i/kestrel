@@ -691,7 +691,7 @@ try {
     $stub = Start-ModelStub
     $default = Get-TestMode
     "test mode by default: $default"
-    if ($default -eq 'unknown') { throw "The home page shows neither 'Test mode is on' nor 'Test mode is off'." }
+    if ($default -eq 'unknown') { throw "The home page does not say whether test mode is on." }
     Switch-TestMode $default
     Open-Page 'PROVIDERS'
     Invoke-Tap 'Add a profile'

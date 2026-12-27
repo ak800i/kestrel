@@ -3,6 +3,9 @@ package dev.kestrel.app.conversation.screen
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.agent.PickerModel
 import dev.kestrel.app.agent.PickerProfile
+import dev.kestrel.providers.catalog.ModelEntry
+import dev.kestrel.providers.cost.Price
+import dev.kestrel.providers.cost.PriceChoice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -12,7 +15,7 @@ import java.io.IOException
 
 /** The model picker's reads (spec 22.2.6; review M5 of plan 8B). */
 class PickerReadsTest {
-    private val copilot = PickerProfile("profile-1", "Copilot", listOf(PickerModel(ModelChoice.Pinned("profile-1", "gpt-6-luna"), "GPT-6 Luna")))
+    private val copilot = PickerProfile("profile-1", "Copilot", listOf(PickerModel(ModelChoice.Pinned("profile-1", "gpt-6-luna"), ModelEntry("gpt-6-luna", "GPT-6 Luna"), PriceChoice(Price.FREE, known = true))))
     private val reported = mutableListOf<String>()
 
     // A read that fails keeps the last models, says so and is reported by its class; the next read tries again.

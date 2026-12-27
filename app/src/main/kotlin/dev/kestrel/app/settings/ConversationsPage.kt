@@ -65,8 +65,7 @@ internal val MINUTE_CHOICES = listOf(5, 15, 30, 60, 120, 240)
 internal val CREDIT_CHOICES: List<CreditLimit> = listOf(10, 100, 250, 500, 1_000, 2_500, 5_000).map(CreditLimit::Credits) + CreditLimit.None
 
 /**
- * The page "Conversations" (design 13 of sub-project 7): the quiet time between commands, the follow-up window, whether
- * typed commands get spoken replies, how long past conversations are kept, one round's limits (its AI Credits only while
+ * The page "Conversations" (design 13 of sub-project 7): the quiet time between commands, the follow-up window, how long past conversations are kept, one round's limits (its AI Credits only while
  * the default profile counts them), and "Delete all past conversations" with a question. Each change counts at once, also
  * when the owner leaves the page right after it, as on the Listening page; a choice shows as chosen by the value that
  * Kestrel reads: a stored value outside the design's range shows as the nearest bound, which is a choice, and one within
@@ -112,9 +111,6 @@ internal fun ConversationsPage(data: SettingsData, onBack: () -> Unit) {
         settings?.let { (it.followUpMillis / 1_000).toInt() },
         { duration(it) },
     ) { seconds -> change { it.copy(followUpSeconds = seconds) } }
-    OptionSwitch(R.string.conversations_speak_typed, R.string.conversations_speak_typed_detail, settings?.speakTypedReplies) { on ->
-        change { it.copy(speakTypedReplies = on) }
-    }
     Choices(
         R.string.conversations_retention,
         null,
@@ -124,6 +120,7 @@ internal fun ConversationsPage(data: SettingsData, onBack: () -> Unit) {
         { pluralStringResource(R.plurals.conversations_days, it, it) },
     ) { days -> change { it.copy(retentionDays = days) } }
     Text(stringResource(R.string.conversations_round), Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleLarge)
+    Text(stringResource(R.string.conversations_round_detail), style = MaterialTheme.typography.bodyMedium)
     val limits = settings?.roundLimits
     Choices(
         R.string.conversations_replies_title,
@@ -212,7 +209,7 @@ private fun <T : Any> Choices(
     label: @Composable (T) -> String,
     onChoose: (T) -> Unit,
 ) {
-    Text(stringResource(title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(stringResource(title))
     detail?.let { Text(stringResource(it), style = MaterialTheme.typography.bodyMedium) }
     Column(Modifier.selectableGroup().testTag(tag)) {
         for (choice in choices) {

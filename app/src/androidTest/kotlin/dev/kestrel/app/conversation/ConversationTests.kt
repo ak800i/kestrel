@@ -15,7 +15,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * Puts the conversation that the device keeps in `kestrel.db` into a known state for a device test (design 6.7 of
  * sub-project 7), through the engine's own inputs and view: a conversation that an earlier test left open could otherwise
- * take a transcript away from the instant commands, through the follow-up window, "Continue the goal?" or a goal's
+ * take a transcript away from the instant commands, through the follow-up window, "Continue the task?" or a goal's
  * report that waited for the owner (whole-plan review of plan 7D, M5). Every wait follows the engine's view.
  */
 internal object ConversationTests {

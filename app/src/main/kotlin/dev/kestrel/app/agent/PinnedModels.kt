@@ -6,13 +6,19 @@ import dev.kestrel.providers.catalog.ModelEntry
 import dev.kestrel.providers.catalog.ToolMode
 import dev.kestrel.providers.client.ModelEntries
 import dev.kestrel.providers.client.OfferedModels
+import dev.kestrel.providers.cost.PriceChoice
 import dev.kestrel.providers.discovery.DiscoveredModel
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileModel
 import dev.kestrel.providers.profiles.ProvidersSetting
 
-/** A model that the conversation screen's picker offers, by its name (spec 22.2.6; plan 8B). toString prints no name. */
-internal data class PickerModel(val choice: ModelChoice.Pinned, val name: String) {
+/**
+ * A model that the conversation screen's picker offers (spec 22.2.6; plan 8B): its [entry] and the [price] that Kestrel
+ * counts for it, whose hints the picker shows as the profile page's does. toString prints no name.
+ */
+internal data class PickerModel(val choice: ModelChoice.Pinned, val entry: ModelEntry, val price: PriceChoice) {
+    val name: String get() = entry.name
+
     override fun toString(): String = "PickerModel($choice, nameLength=${name.length})"
 }
 
@@ -47,14 +53,23 @@ internal object PinnedModels {
         OfferedModels.rows(catalog, profile.providerId, profile.choiceId, discovered)
             .filter { ModelEntries.withOwnerChoices(it, profileModel(profile, it.id)).toolMode == ToolMode.NATIVE }
 
-    /** The picker's profiles: each that can be used now and offers a model that takes tool calls, the default first. */
-    fun choices(setting: ProvidersSetting?, catalog: Catalog, discovered: (String) -> List<DiscoveredModel>): List<PickerProfile> {
+    /**
+     * The picker's profiles: each that can be used now and offers a model that takes tool calls, the default first, with
+     * each model's [price].
+     */
+    fun choices(
+        setting: ProvidersSetting?,
+        catalog: Catalog,
+        price: (Profile, ModelEntry) -> PriceChoice,
+        discovered: (String) -> List<DiscoveredModel>,
+    ): List<PickerProfile> {
         setting ?: return emptyList()
         return setting.profiles
             .filter { setting.usable(it, catalog) }
             .sortedByDescending { it.id == setting.defaultProfileId }
             .map { profile ->
-                PickerProfile(profile.id, profile.name, models(profile, catalog, discovered(profile.id)).map { PickerModel(ModelChoice.Pinned(profile.id, it.id), it.name) })
+                val models = models(profile, catalog, discovered(profile.id))
+                PickerProfile(profile.id, profile.name, models.map { PickerModel(ModelChoice.Pinned(profile.id, it.id), it, price(profile, it)) })
             }
             .filter { it.models.isNotEmpty() }
     }

@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -35,7 +36,7 @@ import kotlinx.coroutines.flow.map
 @Composable
 internal fun ConversationApp(
     screen: ConversationScreenViewModel,
-    setupNeeded: Boolean,
+    @StringRes nextStep: Int?,
     onSettings: () -> Unit,
     onSetup: () -> Unit,
     onCustomizations: () -> Unit,
@@ -54,6 +55,7 @@ internal fun ConversationApp(
     val choices by screen.pickerChoices.collectAsState()
     val reply by screen.replyRequest.collectAsState()
     val skills by screen.skillChoices.collectAsState()
+    val talk by screen.talk.collectAsState()
     var field by rememberSaveable { mutableStateOf("") }
     // "Run"'s `/name ` (spec 22.3.7; plan 8F, change to the design 6), taken once on each of the screen's visits in front:
     // it waits here until the field is empty, so that a field that holds the owner's text keeps it.
@@ -116,6 +118,7 @@ internal fun ConversationApp(
         choose = screen::choose,
         chooseModel = screen::chooseModel,
         openPicker = screen::loadPicker,
+        toggleListening = screen::toggleListening,
     )
     // The card's buttons arm again on each of the screen's visits in front (review of Task 7), on the conversation and on
     // the past conversations' pages alike.
@@ -142,10 +145,11 @@ internal fun ConversationApp(
             val runs by remember(shownTranscript) { shownTranscript?.pager?.window?.map { it.runs } ?: flowOf(emptyList()) }.collectAsState(emptyList())
             val total = remember(runs) { TranscriptItems.total(runs) }
             ConversationScreen(
-                ui, field, { field = it }, setupNeeded, reviewCount, total, choices, actions, replying, screen::replied,
+                ui, field, { field = it }, nextStep, reviewCount, total, choices, actions, replying, screen::replied,
                 skills = SkillChoices.matching(skills, field),
                 onSkill = { skill -> field = SkillStart.typed(skill.name) },
                 waiting = waiting?.let { SkillStart.parse(it)?.name },
+                talk = talk,
             ) { modifier, raiseKeyboard ->
                 TranscriptPane(
                     open = shownTranscript,

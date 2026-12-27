@@ -106,9 +106,9 @@ class OpenSettingsTest {
         awaitConversationScreen()
     }
 
-    // The conversation screen's Settings button.
+    // The conversation screen's menu button.
     private suspend fun awaitConversationScreen(): ScreenElement =
-        screen.awaitElement(15_000) { it.packageName == KESTREL && it.label == context.getString(R.string.conversation_settings) }
+        screen.awaitElement(15_000) { it.packageName == KESTREL && it.label == context.getString(R.string.conversation_more) }
 
     private suspend fun awaitAndroidSettings() = screen.awaitElement(15_000) { it.packageName == "com.android.settings" }
 

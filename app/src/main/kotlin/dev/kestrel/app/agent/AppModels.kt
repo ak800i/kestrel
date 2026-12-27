@@ -13,6 +13,7 @@ import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.app.providers.ProviderGraph
 import dev.kestrel.providers.client.PlanLimits
 import dev.kestrel.providers.client.ProfileClient
+import dev.kestrel.providers.cost.PriceTable
 import dev.kestrel.providers.discovery.DiscoveredModel
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProvidersSetting
@@ -21,6 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 
 /**
@@ -62,7 +65,9 @@ internal class AppModels(
         val graph = stored()
         val setting = graph.stored.value
         val lists = setting?.profiles.orEmpty().associate { it.id to discovered(it.id) }
-        return PinnedModels.choices(setting, graph.catalog) { lists[it].orEmpty() }
+        val prices = PriceTable(graph.catalog)
+        val today = LocalDate.now(ZoneOffset.UTC)
+        return PinnedModels.choices(setting, graph.catalog, { profile, model -> prices.priceFor(profile, model.id, model.name, today) }) { lists[it].orEmpty() }
     }
 
     // The provider graph once its store has answered, or after STORED_WAIT_MILLIS.

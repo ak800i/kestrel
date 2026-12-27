@@ -48,8 +48,8 @@ internal object HistoryBudgetField {
     fun lines(windows: ModelWindows): List<String> {
         val (lightweight, versatile) = windows.ceilings
         return listOfNotNull(
-            "Lightweight model's window: ${window(windows.lightweight)}.",
-            "Versatile model's window: ${window(windows.versatile)}.",
+            "Everyday model's window: ${window(windows.lightweight)}.",
+            "Stronger model's window: ${window(windows.versatile)}.",
             COST,
             NO_WINDOW.takeIf { lightweight == null || versatile == null },
             if (windows.localOllama && lightweight != null && versatile != null) ollama(lightweight, versatile) else null,
@@ -57,7 +57,7 @@ internal object HistoryBudgetField {
     }
 
     private fun ollama(lightweight: Int, versatile: Int): String =
-        "On a local Ollama server, a chosen number applies in full only up to ${grouped(lightweight)} tokens for the lightweight model and ${grouped(versatile)} for the versatile model."
+        "On a local Ollama server, a chosen number applies in full only up to ${grouped(lightweight)} tokens for the everyday model and ${grouped(versatile)} for the stronger model."
 
     /**
      * Saves Automatic, or the number in [text] (its commas and spaces are left out) when the page accepts it, through

@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
 /**
  * A goal's pause on a lock on kestrel-api37 (design 6.5 and 14.3 of sub-project 7): the screen turning off pauses the goal
  * through PhoneSignals and ConversationSignals, also while listening is off, and the goal waits at its next step until the
- * owner says yes to "Continue the goal?" after the unlock. The model's replies wait until the test lets each one go, so no
+ * owner says yes to "Continue the task?" after the unlock. The model's replies wait until the test lets each one go, so no
  * step depends on the emulator's speed. kestrel-api37 has no lock screen, so waking the screen unlocks it; the test
  * changes no setting of the lock screen.
  */
@@ -60,7 +60,7 @@ class GoalPauseTest {
                 val heard = listening.state.value
                 conversations.view.value.asking == QuestionKind.CONTINUE_GOAL && heard.screenOn && heard.openQuestion?.kind == QuestionKind.CONTINUE_GOAL
             },
-        ) { "No \"Continue the goal?\" after the unlock" }
+        ) { "No \"Continue the task?\" after the unlock" }
         assertEquals(GoalPhase.PAUSED, conversations.view.value.goal)
         assertEquals(1, model.calls)
 

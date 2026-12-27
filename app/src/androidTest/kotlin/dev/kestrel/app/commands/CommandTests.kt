@@ -80,7 +80,7 @@ internal object CommandTests {
         // An earlier test that failed may have left Kestrel on.
         if (listening.state.value.mode != Mode.OFF) turnOff()
         // The conversation that the device keeps, also from the :app device tests before this suite, must not take a
-        // command's transcript: through the follow-up window, "Continue the goal?" or a report kept for the owner.
+        // command's transcript: through the follow-up window, "Continue the task?" or a report kept for the owner.
         ConversationTests.close()
         val text = TextSessions()
         if (previousSessions == null) previousSessions = listening.sessions

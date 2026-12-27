@@ -56,7 +56,7 @@ internal fun AgentSafetySettings(data: SettingsData) {
     val safety by data.safety.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
     val current = safety ?: return
-    Text(stringResource(R.string.safety_mode), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(stringResource(R.string.safety_mode))
     for (choice in MODES) {
         // The whole row is one radio button, so that its title names it for Voice Access and TalkBack.
         Row(
@@ -76,7 +76,7 @@ internal fun AgentSafetySettings(data: SettingsData) {
         }
     }
     Text(stringResource(R.string.safety_floor), style = MaterialTheme.typography.bodyMedium)
-    Text(stringResource(R.string.safety_test_names), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(stringResource(R.string.safety_test_names))
     NameField(R.string.safety_owner_emails, current.ownerEmails.joinToString(", ")) { text ->
         now(scope) { data.setSafety { it.copy(ownerEmails = ownerEmails(text)) } }
     }
@@ -123,7 +123,7 @@ private fun AgentFreeList(data: SettingsData) {
     val scope = rememberCoroutineScope()
     val current = changes ?: return
     val labels = apps.associate { it.packageName to it.label }
-    Text(stringResource(R.string.safety_agent_free), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(stringResource(R.string.safety_agent_free))
     Text(stringResource(R.string.safety_agent_free_detail), style = MaterialTheme.typography.bodySmall)
     // By the app's label, or by its package when it is not installed (design D16).
     for (packageName in AgentFreeEdits.listed(current).sortedBy { (labels[it] ?: it).lowercase() }) {

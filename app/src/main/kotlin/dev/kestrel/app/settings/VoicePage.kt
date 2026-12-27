@@ -22,9 +22,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.kestrel.app.R
 import dev.kestrel.app.listen.VoiceOptionsSetting
+import dev.kestrel.conversation.model.ConversationSettings
 import dev.kestrel.voice.VoiceChoice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -35,7 +37,7 @@ private const val KOKORO_MODEL_ID = "tts-kokoro"
  * The page "Voice and speech" (design spec, sections 8.2 and 15): the voice, Piper or Kokoro, the speed, and "Try it",
  * which speaks a fixed sentence with the choice on the page. Kokoro can be chosen only while its files are on the phone
  * and intact, as [models] says, and the page says when Kokoro did not load the last time that Kestrel turned on. A new
- * choice counts from the next time that Kestrel turns on. The sample has no keyword and no command, because Kestrel's
+ * voice counts from the next time that Kestrel turns on, and a new speed at once. The sample has no keyword and no command, because Kestrel's
  * own listening hears it, and its echo filter knows the sample only when the voice session speaks it, with its own
  * voice.
  */
@@ -66,7 +68,7 @@ internal fun VoicePage(data: SettingsData, models: ModelCheck, onBack: () -> Uni
         scope.launch(start = CoroutineStart.UNDISPATCHED) { data.setVoiceOptions(options) }
     }
 
-    Text(stringResource(R.string.voice_choice), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+    SectionTitle(stringResource(R.string.voice_choice))
     VoiceRow(stringResource(R.string.voice_piper), current.voice == VoiceChoice.PIPER, enabled = true) {
         change(current.copy(voice = VoiceChoice.PIPER))
     }
@@ -88,11 +90,7 @@ internal fun VoicePage(data: SettingsData, models: ModelCheck, onBack: () -> Uni
             style = MaterialTheme.typography.bodySmall,
         )
     }
-    Text(
-        stringResource(R.string.voice_speed, speedText(speed)),
-        Modifier.padding(top = 16.dp),
-        style = MaterialTheme.typography.titleMedium,
-    )
+    SectionTitle(stringResource(R.string.voice_speed, speedText(speed)))
     Row {
         Button(onClick = { change(current.slower()) }, enabled = speed > VoiceOptionsSetting.SLOWEST) {
             Text(stringResource(R.string.voice_slower))
@@ -128,6 +126,31 @@ internal fun VoicePage(data: SettingsData, models: ModelCheck, onBack: () -> Uni
     if (failed) Text(stringResource(R.string.voice_try_failed), style = MaterialTheme.typography.bodyMedium)
     if (tooSlowToTry) Text(stringResource(R.string.voice_try_kokoro_off), style = MaterialTheme.typography.bodyMedium)
     Text(stringResource(R.string.voice_next_start), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium)
+    TalkingBack(data.conversations, data::setConversations)
+}
+
+/** "Talking back" (spec 8.4 and 8.9): whether Kestrel also speaks its replies to typed requests, and its progress. */
+@Composable
+internal fun TalkingBack(settings: Flow<ConversationSettings>, write: suspend (ConversationSettings) -> Unit) {
+    val stored by settings.collectAsState(initial = null)
+    var written by remember { mutableStateOf<ConversationSettings?>(null) }
+    val scope = rememberCoroutineScope()
+    val shown = written ?: stored
+
+    fun change(edit: (ConversationSettings) -> ConversationSettings) {
+        val next = edit(written ?: stored ?: return)
+        written = next
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { write(next) }
+    }
+
+    SectionTitle(stringResource(R.string.voice_talk_back))
+    Text(stringResource(R.string.voice_talk_back_detail), style = MaterialTheme.typography.bodyMedium)
+    OptionSwitch(R.string.voice_speak_typed, R.string.voice_speak_typed_detail, shown?.speakTypedReplies) { on ->
+        change { it.copy(speakTypedReplies = on) }
+    }
+    OptionSwitch(R.string.voice_speak_progress, R.string.voice_speak_progress_detail, shown?.speakProgress) { on ->
+        change { it.copy(speakProgress = on) }
+    }
 }
 
 /** A speed as the pages show it, such as "1.2". */

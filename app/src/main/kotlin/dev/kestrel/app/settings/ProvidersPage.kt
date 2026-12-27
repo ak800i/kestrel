@@ -990,6 +990,7 @@ private fun HistoryBudgetSection(data: ProviderData, profile: Profile, rows: Lis
     var tokens by rememberSaveable(profile.id, stored) { mutableStateOf((stored as? HistoryBudgetChoice.Tokens)?.tokens?.toString().orEmpty()) }
     var refusal by remember(profile.id) { mutableStateOf<String?>(null) }
     Text(stringResource(R.string.providers_history_budget), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+    Text(stringResource(R.string.providers_history_budget_detail), style = MaterialTheme.typography.bodyMedium)
     val shown = windows ?: return
     for (line in HistoryBudgetField.lines(shown)) Text(line, style = MaterialTheme.typography.bodySmall)
     Column(Modifier.selectableGroup()) {

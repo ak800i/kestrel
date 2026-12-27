@@ -100,6 +100,9 @@ Describe 'The upgrade test' {
         Get-UpgradeTestMode $page | Should -BeExactly 'off'
         Get-UpgradeTestMode $page.Replace('is off', 'is on') | Should -BeExactly 'on'
         Get-UpgradeTestMode $page.Replace('Test mode is off', 'Test mode') | Should -BeExactly 'unknown'
+        # Since 1.3.2 the home page's Safety entry names the mode too; the test reads an older release's page as well.
+        Get-UpgradeTestMode $page.Replace('Test mode is off', 'Standard, test mode on') | Should -BeExactly 'on'
+        Get-UpgradeTestMode $page.Replace('Test mode is off', 'Full-auto, test mode off') | Should -BeExactly 'off'
         Get-UpgradeTestMode 'ERROR: could not get idle state.' | Should -BeExactly 'unknown'
     }
 

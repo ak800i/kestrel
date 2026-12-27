@@ -481,11 +481,10 @@ function Get-UpgradeRequestChange($Before, $Read, $RefreshBase, $Refresh) {
     if ($Refresh.Authorized -le $RefreshBase.Authorized) { 'key: the refresh after the update did not carry the profile''s key' }
 }
 
-# Test mode as the home page in a 'uiautomator dump' shows it: 'on', 'off', or 'unknown' when it shows neither.
+# Test mode as the home page in a 'uiautomator dump' shows it: 'on', 'off', or 'unknown' when it shows neither. Since 1.3.2
+# the page's Safety entry reads 'Standard, test mode on'; an older release's reads 'Test mode is on'.
 function Get-UpgradeTestMode([string]$Dump) {
-    if (Get-UiNodeCentre -Dump $Dump -Text 'Test mode is on') { 'on' }
-    elseif (Get-UiNodeCentre -Dump $Dump -Text 'Test mode is off') { 'off' }
-    else { 'unknown' }
+    if ($Dump -cmatch 'text="(?:Test mode is|(?:Standard|Relaxed|Full-auto), test mode) (on|off)"') { $Matches[1] } else { 'unknown' }
 }
 
 # Runs one step of the test's cleanup, such as the AVD's deletion: what the step returns is passed on, and its error is
