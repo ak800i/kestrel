@@ -382,11 +382,19 @@ internal class ScreenSteps(private val run: TaskRun) {
         Doing.of(call, deed())?.let { run.trace.doing(it) }
     }
 
+    // Whether [entry]'s label names a control. Any other element's label can be content, such as a chat's row or a message.
+    private fun isControl(entry: TableEntry): Boolean {
+        val kind = entry.className?.substringAfterLast('.').orEmpty()
+        val names = entry.slider || kind.endsWith("Button") || kind.endsWith("Switch")
+        return names && !entry.editable && !entry.password && !entry.ocr && !entry.content && !entry.redacted
+    }
+
     // The step's own data. A text field's hint says what it is for, while its label can be the text that it holds.
     private suspend fun deed(call: AgentCall, entry: TableEntry?, before: ScreenSnapshot, category: Category): Deed = Deed(
         category = category,
         app = run.label(entry?.packageName) ?: run.observation.appLabel,
         field = entry?.key?.let(before::element)?.hint.takeIf { call is AgentCall.TypeText },
+        control = entry?.takeIf(::isControl)?.label,
         payloads = run.safety.typed.map { it.text } + before.elements.filter { it.editable }.mapNotNull { it.text },
     )
 

@@ -15,14 +15,6 @@ object EarText {
     /** [text] without the numbers of elements and steps, "[12]" and "(step 4)", which Markdown would otherwise read as its own. */
     fun withoutReferences(text: String): String = text.replace(ELEMENT, "").replace(STEP, "")
 
-    /** [text] with each quoted span of more than [longerThan] words as "the text", so that no message's body is read out. */
-    fun withoutQuotes(text: String, longerThan: Int = QUOTED_WORDS): String = QUOTES.fold(text) { said, quote ->
-        quote.replace(said) { if (it.value.split(SPACES).size > longerThan) "the text" else it.value }
-    }
-
-    /** How many quoted words progress may name, as a field's or a list's label has. */
-    const val QUOTED_WORDS = 4
-
     private val LINK = Regex("""\b(?:https?://|www\.)\S*[^\s.,;:!?'")\]]""")
     private val ELEMENT = Regex("""\s*\[\d+]""")
     private val STEP = Regex("""\s*\(steps? \d[^)]*\)""", RegexOption.IGNORE_CASE)
@@ -30,13 +22,4 @@ object EarText {
     private val REPEATED = Regex("""([!?,;:])\1+""")
     private val SPACES = Regex("""\s+""")
     private const val PAUSES = ".,;:!?…"
-
-    // Double, curly and single quotes, each to its end or, when the text was cut, to the text's; an apostrophe inside a
-    // word is no quote.
-    private val QUOTES = listOf(
-        Regex("\"[^\"]*(?:\"|$)"),
-        Regex("“[^”]*(?:”|$)"),
-        Regex("""(?<![\p{L}\p{N}])'.*?(?:'(?![\p{L}\p{N}])|$)"""),
-        Regex("""(?<![\p{L}\p{N}])‘.*?(?:’(?![\p{L}\p{N}])|$)"""),
-    )
 }

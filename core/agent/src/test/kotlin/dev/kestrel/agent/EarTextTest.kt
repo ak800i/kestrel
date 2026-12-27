@@ -23,18 +23,4 @@ class EarTextTest {
 
         assertEquals(text, EarText.of(text))
     }
-
-    @Test
-    fun aLongQuoteIsTheTextAndAShortOneStays() {
-        assertEquals("Typing the text to Ana", EarText.withoutQuotes("Typing \"I'm going to be ten minutes late\" to Ana"))
-        assertEquals("Typing the text to Ana", EarText.withoutQuotes("Typing 'I'm going to be late' to Ana"))
-        assertEquals("Opening the list “Weekend shopping”", EarText.withoutQuotes("Opening the list “Weekend shopping”"))
-        assertEquals("Opening Ana's chat", EarText.withoutQuotes("Opening Ana's chat"))
-    }
-
-    // A reason is cut at its limit, which can leave a quote open.
-    @Test
-    fun aQuoteThatWasCutBeforeItsEndIsTheTextToo() {
-        assertEquals("Typing the text", EarText.withoutQuotes("Typing \"I'm going to be ten minutes la"))
-    }
 }

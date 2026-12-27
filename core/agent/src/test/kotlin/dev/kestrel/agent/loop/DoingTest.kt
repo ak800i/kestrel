@@ -8,18 +8,32 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class DoingTest {
-    private fun deed(category: Category = Category.READING, field: String? = null, vararg payloads: String) = Deed(category, "Keep", field, payloads.toList())
+    private fun deed(category: Category = Category.READING, field: String? = null, control: String? = null, vararg payloads: String) =
+        Deed(category, "Keep", field, control, payloads.toList())
 
-    private fun tap(reason: String, category: Category = Category.READING, vararg payloads: String): String? =
-        Doing.of(AgentCall.Tap(3, reason, Category.READING), deed(category, payloads = payloads))
+    private fun tap(control: String?, category: Category = Category.READING, vararg payloads: String): String? =
+        Doing.of(AgentCall.Tap(3, "Saving the draft I quit.", Category.READING), deed(category, control = control, payloads = payloads))
 
     private fun type(field: String?): String? =
         Doing.of(AgentCall.TypeText(3, "I'm late", "Typing I'm late to Ana", Category.TYPING_REQUEST), deed(Category.TYPING_REQUEST, field))
 
+    // Privacy: the model's reason, "Saving the draft I quit.", holds the message, so a press is named by its control.
     @Test
-    fun aPressSaysItsReason() {
-        assertEquals("Opening the shopping list", tap("Opening the shopping list."))
-        assertEquals("Opening the list \"Weekend shopping\"", tap("Opening the list \"Weekend shopping\""))
+    fun aPressNamesItsControlAndItsAppAndNeverTheModelsReason() {
+        assertEquals("Tapping Save in Keep", tap("Save", payloads = arrayOf("I quit.")))
+        assertEquals("Tapping in Keep", tap(null))
+        assertEquals("Holding Save in Keep", Doing.of(AgentCall.LongPress(3, "Saving I quit.", Category.READING), deed(control = "Save")))
+        assertEquals("Setting Volume in Keep", Doing.of(AgentCall.SetSlider(3, 40, "Setting it", Category.READING), deed(control = "Volume")))
+        assertNull(Doing.of(AgentCall.Tap(3, "Saving the draft I quit.", Category.READING), Deed(Category.READING, app = null)))
+    }
+
+    // Privacy: a suggested reply shows a text as its label, and a sentence names no control.
+    @Test
+    fun aLabelThatHoldsATextIsLeftOut() {
+        assertEquals("Tapping in Keep", tap("I QUIT", payloads = arrayOf("Dear Ana, I quit.")))
+        assertEquals("Tapping in Keep", tap("Draft: I quit", payloads = arrayOf("I quit.")))
+        assertEquals("Tapping in Keep", tap("I quit and you know why"))
+        assertEquals("Tapping Save in Keep", tap("Save", payloads = arrayOf("", "Please save the date")))
     }
 
     @Test
@@ -30,13 +44,6 @@ class DoingTest {
     }
 
     @Test
-    fun aReasonThatSaysNothingConcreteIsLeftOut() {
-        assertNull(tap("Doing step 3"))
-        assertNull(tap("to continue"))
-        assertNull(tap("  "))
-    }
-
-    @Test
     fun typingNamesTheFieldByItsShortPurposeAndTheApp() {
         assertEquals("Typing into \"Title\" in Keep", type("Title"))
         assertEquals("Typing into \"Type a message\" in Keep", type("Type a message…"))
@@ -44,16 +51,9 @@ class DoingTest {
         assertEquals("Typing in Keep", type(null))
     }
 
-    // Privacy: the model's reason for a press that writes or sends can hold the message, however short and unquoted.
     @Test
-    fun aPressThatWritesOrSendsNeverSaysTheMessage() {
-        assertEquals("Sending in Keep", tap("Telling Ana I'm late", Category.SENDING))
-        assertEquals("Sending in Keep", tap("to continue", Category.SENDING))
-        assertEquals("Pasting in Keep", tap("Pasting I'm late into the chat"))
-        assertEquals("Replying in Keep", tap("Replying I'm late to Ana", Category.TYPING_REQUEST))
-        assertEquals("Opening Ana's chat", tap("Opening Ana's chat to say I'm late"))
-        assertEquals("Adding the text to the note", tap("Adding 'I'm late' to the note", Category.TYPING_REQUEST))
-        assertNull(tap("Saving the note I'M LATE", Category.TYPING_REQUEST, "I'm late"))
+    fun aPressThatSendsNamesTheAppAlone() {
+        assertEquals("Sending in Keep", tap("Send", Category.SENDING))
     }
 
     @Test
