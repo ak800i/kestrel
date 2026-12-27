@@ -10,6 +10,7 @@ import dev.kestrel.conversation.channel.HandOverAnswer
 import dev.kestrel.conversation.channel.HandOverPart
 import dev.kestrel.conversation.channel.OwnerChannel
 import dev.kestrel.conversation.engine.ConversationView
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.InputIntent
 import dev.kestrel.conversation.model.OwnerInput
@@ -118,7 +119,7 @@ internal class TextChannel(
 
     // The answer names its question, so that a tap that comes late answers no later one (Task A2).
     private fun answerOf(card: OwnerCard, choice: CardChoice): OwnerInput =
-        input(InputIntent.Answer(checkNotNull(choice.answer), question = card.question))
+        input(InputIntent.Answer(checkNotNull(choice.answer), question = card.question, source = AnswerSource.CARD))
 
     /** The owner's typed [text] as an input, read against the open question (design 12.2); null for a text without words. */
     fun read(text: String): OwnerInput? = TypedInputs.read(text, conversation.view())?.let(::input)

@@ -676,6 +676,21 @@ class RunnerTest {
         assertEquals(RunResult.FAIL, cancelled.result)
     }
 
+    // Spec 12.4: no spoken yes counts for a message that is too long to read out, so the owner answers on the card.
+    @Test
+    fun anAnswerThatTheVoiceDoesNotTakeGoesToTheCard() {
+        val questions = ArrayDeque(listOf("asking=confirm confirming=sending"))
+        run.adb.hook("AGENT_STATE") { "phase=running work=running-task handOver=none ${questions.removeFirstOrNull() ?: "asking=none confirming=none"}" }
+        var polls = 0
+        run.adb.hook("AGENT_TASK") { if (++polls < 4) "state=running" else done }
+        run.adb.hookFails("AGENT_ANSWER", "no spoken answer counts for this question now")
+
+        runner().run(task(answers = Answers(confirm = setOf("sending"))), DryScripts("[]"), 1, "maple heron")
+
+        val sent = mapOf("tag" to "t1", "answer" to "confirm", "confirming" to "sending")
+        assertEquals(listOf(sent, sent + ("channel" to "card")), run.adb.hookCalls("AGENT_ANSWER"))
+    }
+
     @Test
     fun aTaskThatRunsTenMinutesIsStoppedAndTimesOut() {
         var stopped = false

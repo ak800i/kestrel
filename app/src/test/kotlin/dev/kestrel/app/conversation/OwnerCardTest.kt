@@ -33,14 +33,14 @@ class OwnerCardTest {
         assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply, CardChoice.Speak), card(QuestionKind.YES_NO).choices)
         assertEquals(listOf(CardChoice.Confirm, CardChoice.Cancel, CardChoice.Speak), card(QuestionKind.CONFIRM).choices)
         assertEquals(listOf(CardChoice.Reply, CardChoice.Speak, CardChoice.Cancel), card(QuestionKind.FREE).choices)
-        assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Reply, CardChoice.Speak), card(QuestionKind.SCREENSHOT).choices)
+        assertEquals(listOf(CardChoice.Yes, CardChoice.Always, CardChoice.No, CardChoice.Reply, CardChoice.Speak), card(QuestionKind.SCREENSHOT).choices)
         // A resuming button comes last, as on the goal notification (plan 7E).
         assertEquals(listOf(CardChoice.Speak, CardChoice.Stop, CardChoice.Continue), card(QuestionKind.CONTINUE_GOAL).choices)
         assertEquals(listOf(CardChoice.Speak, CardChoice.Stop, CardChoice.Continue), card(QuestionKind.LIMIT).choices)
         assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Speak), card(QuestionKind.SWITCH).choices)
         assertEquals(listOf(CardChoice.Yes, CardChoice.No, CardChoice.Speak), card(QuestionKind.DELETE_HISTORY).choices)
         // The voice's cards have no Reply… and no Speak, because the voice asks already: a confirmation's and the screenshot question's.
-        assertEquals(listOf(CardChoice.Yes, CardChoice.No), card(QuestionKind.SCREENSHOT, reply = false).choices)
+        assertEquals(listOf(CardChoice.Yes, CardChoice.Always, CardChoice.No), card(QuestionKind.SCREENSHOT, reply = false).choices)
         // Only the overlay answers a confirmation and a pick, over the app and its numbers (design 12.2 and 10.3).
         assertFalse(card(QuestionKind.CONFIRM).answersOnScreen)
         assertFalse(card(QuestionKind.PICK, picks = listOf("1", "2")).answersOnScreen)

@@ -504,7 +504,9 @@ class Listening internal constructor(
     private val offerDisplay = OfferDisplay(offers, BarCountdown(scope, thread, bar), ::focus, noteOffer, ::send)
 
     // The conversation's replies that wait for their speech's end, by their numbers (design 11 of sub-project 7).
-    private val replies = ConcurrentHashMap<Int, CompletableDeferred<Unit>>()
+    private class WaitingReply(val ended: CompletableDeferred<Unit>, val may: () -> Boolean)
+
+    private val replies = ConcurrentHashMap<Int, WaitingReply>()
     private val replyNumbers = AtomicInteger()
 
     // The replies that speak the conversation's questions, by the questions' numbers, while they play or wait for their
@@ -544,13 +546,13 @@ class Listening internal constructor(
 
         override fun came(): Long = synchronized(arrivalLock) { (++arrivals).also { send(Event.ChannelCame(it)) } }
 
-        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, answerable: Boolean) =
-            spoken { reply -> Event.ChannelSays(reply, text, arrival, final, question, answerable) }
+        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, may: () -> Boolean) =
+            spoken(may) { reply -> Event.ChannelSays(reply, text, arrival, final, question) }
 
-        override suspend fun narrate(text: String, arrival: Long) {
+        override suspend fun narrate(text: String, arrival: Long, may: () -> Boolean) {
             var number = 0
             try {
-                spoken { reply -> Event.ChannelNarrates(reply.also { number = it }, text, arrival) }
+                spoken(may) { reply -> Event.ChannelNarrates(reply.also { number = it }, text, arrival) }
             } catch (e: CancellationException) {
                 send(Event.ChannelEnds(number))
                 throw e
@@ -558,10 +560,10 @@ class Listening internal constructor(
         }
 
         // Sends the reply that [event] makes for the next number, and returns once it has ended in any way.
-        private suspend fun spoken(event: (Int) -> Event) {
+        private suspend fun spoken(may: () -> Boolean, event: (Int) -> Event) {
             val reply = replyNumbers.incrementAndGet()
             val ended = CompletableDeferred<Unit>()
-            replies[reply] = ended
+            replies[reply] = WaitingReply(ended, may)
             try {
                 send(event(reply))
                 ended.await()
@@ -572,8 +574,9 @@ class Listening internal constructor(
 
         override fun show(text: String) = send(Event.ChannelShows(text))
 
-        override fun ask(question: Int, text: String, kind: QuestionKind, voice: Boolean) =
-            send(Event.ChannelAsks(question, text, kind, voice))
+        override fun ask(question: Int, text: String, kind: QuestionKind) = send(Event.ChannelAsks(question, text, kind))
+
+        override fun cleared(question: Int) = send(Event.ChannelCleared(question))
 
         override fun handOver(text: String) = send(Event.ChannelHandsOver(text))
 
@@ -1303,7 +1306,7 @@ class Listening internal constructor(
                 val input = OwnerInput(InputIds.next(), InputChannel.VOICE, effect.intent, clock())
                 converse(inputs?.invoke(effect.heard, listener?.microphone, input) ?: input)
             }
-            is Effect.EndReply -> replies[effect.reply]?.complete(Unit)
+            is Effect.EndReply -> replies[effect.reply]?.ended?.complete(Unit)
             // Cancelling a reply ends it alone, as VoicePlayer.speak says; it ends as a stopped one.
             is Effect.StopQuestion -> questionSpeeches[effect.question]?.cancel()
             is Effect.StopReply -> replySpeeches[effect.reply]?.cancel()
@@ -1428,11 +1431,8 @@ class Listening internal constructor(
             is Reply.Question -> reply.text
         }
         // A command's say() and the voice channel's say() wait for this reply, and return once it has ended in any way.
-        val ended = when (reply) {
-            is Reply.Command -> conversation?.takeSpoken(reply.command)
-            is Reply.Channel -> replies[reply.reply]
-            else -> null
-        }
+        val waiting = (reply as? Reply.Channel)?.let { replies[it.reply] }
+        val ended = if (reply is Reply.Command) conversation?.takeSpoken(reply.command) else waiting?.ended
         // Section 14.6: a reply that Kestrel cannot speak, or that Android interrupted, goes to the bar, except "Yes?",
         // which the bar shows already at the start of the wait for the task (Feedback.AwaitingTask), and the texts that
         // the Rules showed already: a command's text, and what the conversation says, asks or hands over (design 11 of
@@ -1453,7 +1453,7 @@ class Listening internal constructor(
             spoke == Spoke.REFUSED || spoke == Spoke.INTERRUPTED || (spoke == Spoke.STOPPED && state.value.inCall)
         }
         val spoken = try {
-            current.speak(text)
+            if (waiting != null) current.speak(text, waiting.may) else current.speak(text)
         } catch (e: Exception) {
             ended?.complete(Unit)
             throw e

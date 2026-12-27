@@ -27,23 +27,29 @@ internal interface VoicePath {
      * Says [text], which came as [arrival] ([came]), and shows it on the bar; returns once it has been spoken, stopped or
      * refused, only shown while Kestrel is off, or dropped because a stop came after it. A [final] reply's end opens the
      * follow-up window (design 6.6 of sub-project 7). [question]: the words are the spoken copy of the conversation's
-     * question with this number, so that its [withdraw] stops them (plan 7F); [answerable]: that question takes a spoken
-     * answer from now on (spec 12.4).
+     * question with this number, so that its [withdraw] stops them (plan 7F). [may] is read right before each sentence plays,
+     * and once it is false nothing more is spoken (spec 8.4).
      */
-    suspend fun say(text: String, arrival: Long, final: Boolean = false, question: Int? = null, answerable: Boolean = false)
+    suspend fun say(text: String, arrival: Long, final: Boolean = false, question: Int? = null, may: () -> Boolean = { true })
 
     /**
      * Says [text], a task's progress that came as [arrival] ([came]), only when nothing else of Kestrel's is spoken and
      * nothing waits for the owner (spec 8.9); returns once it has been spoken, stopped or dropped. Cancelling the call ends its
-     * speech.
+     * speech. [may] is [say]'s.
      */
-    suspend fun narrate(text: String, arrival: Long)
+    suspend fun narrate(text: String, arrival: Long, may: () -> Boolean)
 
     /** Shows [text] on the bar without speaking it. */
     fun show(text: String)
 
-    /** Asks the conversation's question number [question] of [kind] aloud as [text]; with [voice] false only its card answers it. */
-    fun ask(question: Int, text: String, kind: QuestionKind, voice: Boolean)
+    /** Asks the conversation's question number [question] of [kind] aloud as [text]. */
+    fun ask(question: Int, text: String, kind: QuestionKind)
+
+    /**
+     * The guard against another app's audio passed for question [question], just before Kestrel speaks all of it: once it
+     * has, a guarded question takes a spoken answer, until another app's audio starts (spec 12.4).
+     */
+    fun cleared(question: Int)
 
     /** Says a hand-over's [text], which the bar keeps until the channel releases it. */
     fun handOver(text: String)

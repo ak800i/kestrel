@@ -30,9 +30,9 @@ internal interface Session {
 
     /**
      * Speaks [text] in Kestrel's voice. The result completes as `VoicePlayer.speak`'s does, and cancelling it ends this
-     * reply alone.
+     * reply alone. [may] is read right before each sentence plays.
      */
-    fun speak(text: String): Deferred<Spoke>
+    fun speak(text: String, may: () -> Boolean = { true }): Deferred<Spoke>
 
     /** Stops the reply that plays and the replies that wait. */
     fun stopSpeaking()

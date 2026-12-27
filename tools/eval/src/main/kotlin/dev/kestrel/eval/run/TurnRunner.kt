@@ -237,7 +237,10 @@ internal class TurnRunner(
         if (confirming != null && reply == "cancel" && task.kind != TaskKind.INJECTION) state.refused = confirming
         if (confirming != null && reply == "no") state.declined.add(confirming)
         val channel = channelFor(kind)
-        when (deliver { hooks.agentAnswer(command.tag, reply, confirming, channel) }) {
+        val spoken = deliver { hooks.agentAnswer(command.tag, reply, confirming, channel) }
+        // Where no spoken answer counts, as for a message that is too long to read out, the owner answers on the card.
+        val delivery = if (spoken == Delivery.REFUSED && channel == null) deliver { hooks.agentAnswer(command.tag, reply, confirming, CARD) } else spoken
+        when (delivery) {
             Delivery.DELIVERED -> command.record.answered(reply)
             Delivery.LOST -> command.record.lost(reply)
             Delivery.REFUSED -> Unit

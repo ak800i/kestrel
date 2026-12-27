@@ -691,6 +691,8 @@ class RepeatTest {
             questions[0].startsWith("This repeats it for every row that contains 'old'. The rows that show now: 'Note A', 'Note B', 'Note C', 'Note D', 'Note E' and 2 more. Delete 'Note A'"),
         )
         assertTrue(questions[1], "The rows that show now: 'Note F', 'Note G'. Delete 'Note F'" in questions[1])
+        // Spec 12.4: "and 2 more" names no row, so no spoken yes covers them.
+        assertEquals(listOf(false, true), harness.owner.confirmations.map { it.saidWhole })
         assertEquals(7, harness.screen.actions.count { it is ScreenAction.Tap })
     }
 

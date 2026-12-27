@@ -51,7 +51,7 @@ internal class OwnVoiceWatch(private val holds: (String) -> Boolean) {
 
     private inner class Watched(private val voice: LoadedVoice) : LoadedVoice {
         @OptIn(ExperimentalCoroutinesApi::class)
-        override fun speak(text: String): Deferred<Spoke> {
+        override fun speak(text: String, may: () -> Boolean): Deferred<Spoke> {
             val hold = holds(text)
             val result = CompletableDeferred<Spoke>()
             if (hold) synchronized(lock) { heldNow++ }
@@ -62,7 +62,7 @@ internal class OwnVoiceWatch(private val holds: (String) -> Boolean) {
                     if (spoke != null) ends[spoke] = (ends[spoke] ?: 0) + 1
                 }
             }
-            val played = voice.speak(text)
+            val played = voice.speak(text, may)
             synchronized(lock) { playingNow++ }
             played.invokeOnCompletion { failure ->
                 val spoke = if (failure == null) played.getCompleted() else null

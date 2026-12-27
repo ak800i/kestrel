@@ -113,7 +113,7 @@ internal class RepeatSteps(private val run: TaskRun) {
             else -> " The rows that show now: ${visible.take(LISTED).joinToString(", ") { "'$it'" }} and ${visible.size - LISTED} more."
         }
         val prefix = "This repeats it for $rows$set.$listed "
-        return confirmation.copy(question = prefix + confirmation.question, spoken = prefix + confirmation.spoken)
+        return confirmation.copy(question = prefix + confirmation.question, spoken = prefix + confirmation.spoken, omits = confirmation.omits || visible.size > LISTED)
     }
 
     // The rows of [list] on [snapshot] that the active loop's call matches, by the names that a delete's question gives them.

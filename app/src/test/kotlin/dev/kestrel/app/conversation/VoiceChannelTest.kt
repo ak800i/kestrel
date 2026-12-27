@@ -8,6 +8,7 @@ import dev.kestrel.app.listen.VoicePath
 import dev.kestrel.app.phone.ScreenReading
 import dev.kestrel.app.phone.ScreenStatus
 import dev.kestrel.conversation.ConversationTexts
+import dev.kestrel.conversation.channel.AnswerGate
 import dev.kestrel.conversation.channel.CardAnswer
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.ChannelQuestion
@@ -18,6 +19,7 @@ import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
+import dev.kestrel.safety.ConfirmationBuilder
 import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.HandOverKind
 import kotlinx.coroutines.CancellationException
@@ -244,24 +246,24 @@ class VoiceChannelTest {
     fun aTypedSendsCopyTakesASpokenAnswerOnlyOnceNoOtherAppsAudioPlays() = runTest {
         val channel = channel()
         voice.turnOn()
-        val copy = ChannelOutput.Said("Send it to Mila?", typedCopy = true, question = 5, questionKind = QuestionKind.CONFIRM, guarded = true)
+        val copy = ChannelOutput.Said("Send it to Mila?", typedCopy = true, question = 5, questionKind = QuestionKind.CONFIRM)
 
         channel.show(copy)
         assertEquals("Send it to Mila? Say confirm or cancel.", voice.said.last())
-        assertEquals(listOf(5), voice.answerable)
+        assertEquals(listOf(5), voice.cleared)
 
         support.playing = true
         support.pauseStops = false
         launch { channel.show(copy.copy(question = 6)) }
         afterTheAudioSettled()
         assertEquals("Send it to Mila? Tap Confirm or Cancel.", voice.said.last())
-        assertEquals(listOf(5), voice.answerable)
+        assertEquals(listOf(5), voice.cleared)
 
         support.pauseStops = true
         launch { channel.show(copy.copy(question = 7)) }
         afterTheAudioSettled()
         assertEquals("${VoiceChannel.AUDIO_PAUSED} Send it to Mila? Say confirm or cancel.", voice.said.last())
-        assertEquals(listOf(5, 7), voice.answerable)
+        assertEquals(listOf(5, 7), voice.cleared)
     }
 
     // The engine says "I got 'X' too late" at once, also while a goal's final words still play (plan 7B): each spoken
@@ -390,7 +392,7 @@ class VoiceChannelTest {
         val confirmation = sending()
         val asking = async { channel.ask(ChannelQuestion(5, confirmation.question, QuestionKind.CONFIRM, confirmation.spoken, confirmation = confirmation)) }
         runCurrent()
-        assertEquals(listOf(Asked(5, "Shall I send it to Mila? Say confirm or cancel.", QuestionKind.CONFIRM, voice = true)), voice.asked)
+        assertEquals(listOf(Asked(5, "Send it to Mila? Say confirm or cancel.", QuestionKind.CONFIRM, voice = true)), voice.asked)
         assertEquals(listOf(OwnerCard(5, "Send it to Mila?", listOf(CardChoice.Confirm, CardChoice.Cancel), question = 5, kind = QuestionKind.CONFIRM)), support.cards)
 
         support.tap(CardChoice.Confirm)
@@ -411,7 +413,7 @@ class VoiceChannelTest {
         support.pauseStops = false
         val cardOnly = async { channel.ask(question) }
         afterTheAudioSettled()
-        assertEquals(Asked(5, "Shall I send it to Mila? Tap Confirm or Cancel.", QuestionKind.CONFIRM, voice = false), voice.asked.last())
+        assertEquals(Asked(5, "Send it to Mila? Tap Confirm or Cancel.", QuestionKind.CONFIRM, voice = false), voice.asked.last())
         support.tap(CardChoice.Cancel)
         assertEquals(CardAnswer(ChannelAnswer.No, act = 1), cardOnly.await())
 
@@ -419,16 +421,83 @@ class VoiceChannelTest {
         support.pauseStops = true
         val voiced = async { channel.ask(question) }
         afterTheAudioSettled()
-        assertEquals(Asked(5, "${VoiceChannel.AUDIO_PAUSED} Shall I send it to Mila? Say confirm or cancel.", QuestionKind.CONFIRM, voice = true), voice.asked.last())
+        assertEquals(Asked(5, "${VoiceChannel.AUDIO_PAUSED} Send it to Mila? Say confirm or cancel.", QuestionKind.CONFIRM, voice = true), voice.asked.last())
         voiced.cancel()
 
-        // The screenshot question does the same, and has no card while the voice may answer.
+        // The screenshot question does the same.
         support.playing = true
         val screenshot = async { channel.ask(ChannelQuestion(6, "May I take a screenshot?", QuestionKind.SCREENSHOT)) }
         afterTheAudioSettled()
         assertEquals(Asked(6, "${VoiceChannel.AUDIO_PAUSED} May I take a screenshot?", QuestionKind.SCREENSHOT, voice = true), voice.asked.last())
-        assertEquals(2, support.cards.size)
+        assertEquals(3, support.cards.size)
         screenshot.cancel()
+    }
+
+    // Spec 12.4: "Delete the history?" deletes as a send sends, so a video's "yes" must not answer it.
+    @Test
+    fun deletingTheHistoryWhileAudioPlaysLeavesOnlyItsCard() = runTest {
+        val channel = channel()
+        support.playing = true
+        support.pauseStops = false
+
+        val asking = async { channel.ask(ChannelQuestion(5, "Delete the history?", QuestionKind.DELETE_HISTORY)) }
+        afterTheAudioSettled()
+
+        assertEquals(Asked(5, "Delete the history? Tap Yes or No.", QuestionKind.DELETE_HISTORY, voice = false), voice.asked.single())
+        support.tap(CardChoice.Yes)
+        assertEquals(ChannelAnswer.Yes, asking.await().answer)
+    }
+
+    // Spec 12.4: a yes authorizes only what the owner heard.
+    @Test
+    fun aMessageThatIsTooLongToReadOutIsAnsweredOnlyOnTheCard() = runTest {
+        val channel = channel()
+        voice.turnOn()
+        val message = "word ".repeat(60).trim()
+        val body = "Send to Mila on Viber: '$message'?"
+        val confirmation = sending().copy(question = body, spoken = ConfirmationBuilder.spoken("", body, message))
+        val question = ChannelQuestion(5, confirmation.question, QuestionKind.CONFIRM, confirmation.spoken, confirmation = confirmation)
+
+        val asking = async { channel.ask(question) }
+        runCurrent()
+        assertFalse(voice.asked.single().voice)
+        assertTrue(voice.asked.single().text, voice.asked.single().text.endsWith("It's too long to read out; please look at the screen."))
+        assertEquals(body, support.cards.single().text)
+        asking.cancel()
+
+        channel.show(ChannelOutput.Said(confirmation.spoken, typedCopy = true, question = 6, questionKind = QuestionKind.CONFIRM, cardOnly = question.cardOnly))
+        assertTrue(voice.said.single().endsWith("It's too long to read out; please look at the screen."))
+        assertTrue(voice.cleared.isEmpty())
+    }
+
+    // Spec 8.4: the headset goes while the guard waits for the other app's audio to stop.
+    @Test
+    fun aHeadsetThatGoesDuringTheGuardsWaitLeavesTheQuestionUnspoken() = runTest {
+        val channel = channel()
+        voice.turnOn()
+        support.playing = true
+        val showing = launch { channel.show(ChannelOutput.Said("Send it to Mila?", typedCopy = true, question = 5, questionKind = QuestionKind.CONFIRM)) }
+        runCurrent()
+
+        mayTalk = false
+        afterTheAudioSettled()
+
+        assertTrue(showing.isCompleted)
+        assertTrue(voice.said.isEmpty())
+    }
+
+    // Spec 8.4: the player reads the rule again right before the words play, and an answer to the owner's voice always plays.
+    @Test
+    fun theSoundsRuleGoesWithWhatKestrelSaysUnasked() = runTest {
+        val channel = channel()
+        voice.turnOn()
+        channel.show(ChannelOutput.Said("Done.", typedCopy = true))
+        channel.narrate("Opening Keep", typed = false)
+        channel.show(ChannelOutput.Said("Done."))
+
+        mayTalk = false
+
+        assertEquals(listOf(false, false, true), voice.rules.map { it() })
     }
 
     @Test
@@ -634,7 +703,7 @@ class VoiceChannelTest {
         runCurrent()
         voice.phase.value = SessionPhase.READY
         runCurrent()
-        val spoken = Asked(5, "Shall I send it to Mila? Say confirm or cancel.", QuestionKind.CONFIRM, voice = true)
+        val spoken = Asked(5, "Send it to Mila? Say confirm or cancel.", QuestionKind.CONFIRM, voice = true)
         assertEquals(listOf(spoken, spoken), voice.asked)
         assertFalse(asking.isCompleted)
         assertEquals(0, support.releases)
@@ -653,7 +722,7 @@ class VoiceChannelTest {
         runCurrent()
     }
 
-    private fun sending() = Confirmation("Send it to Mila?", "Shall I send it to Mila?", Category.SENDING, listOf("Mila"), "Viber", null, null, null)
+    private fun sending() = Confirmation("Send it to Mila?", "Send it to Mila?", Category.SENDING, listOf("Mila"), "Viber", null, null, null)
 
     private data class Asked(val number: Int, val text: String, val kind: QuestionKind, val voice: Boolean)
 
@@ -723,19 +792,22 @@ class VoiceChannelTest {
 
         val questions = mutableListOf<Int?>()
 
-        /** The questions whose spoken copy let the voice answer them. */
-        val answerable = mutableListOf<Int?>()
+        /** The questions whose guard passed. */
+        val cleared = mutableListOf<Int>()
         var narrationsCut = 0
 
-        override suspend fun narrate(text: String, arrival: Long) = try {
-            say(text, arrival, final = false, question = null, answerable = false)
+        /** The sound's rule that goes with each speech to the player. */
+        val rules = mutableListOf<() -> Boolean>()
+
+        override suspend fun narrate(text: String, arrival: Long, may: () -> Boolean) = try {
+            say(text, arrival, final = false, question = null, may)
         } catch (e: CancellationException) {
             narrationsCut++
             throw e
         }
 
-        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, answerable: Boolean) {
-            if (answerable) this.answerable += question
+        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, may: () -> Boolean) {
+            rules += may
             order += "says $arrival"
             if (arrival <= stoppedThrough) return
             said += text
@@ -748,8 +820,13 @@ class VoiceChannelTest {
             shown += text
         }
 
-        override fun ask(question: Int, text: String, kind: QuestionKind, voice: Boolean) {
-            asked += Asked(question, text, kind, voice)
+        override fun ask(question: Int, text: String, kind: QuestionKind) {
+            asked += Asked(question, text, kind, voice = !AnswerGate.guarded(kind) || cleared.lastOrNull() == question)
+            cleared.clear()
+        }
+
+        override fun cleared(question: Int) {
+            cleared += question
         }
 
         override fun handOver(text: String) {

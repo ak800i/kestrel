@@ -3,6 +3,7 @@ package dev.kestrel.safety
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScrollAxis
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -346,6 +347,10 @@ class ConfirmationBuilderTest {
         assertTrue(asked.question.contains(text))
         assertTrue(asked.spoken, asked.spoken.contains("… and 100 more characters"))
         assertTrue(asked.spoken.length < asked.question.length)
+        assertFalse(asked.saidWhole)
+
+        val (shortScreen, shortSend) = chat("Ana", "Hi")
+        assertTrue(confirmation(ConfirmationBuilder.build(send(shortSend), shortScreen.snapshot(), Category.SENDING, task)).saidWhole)
     }
 
     private fun link(kind: ActionKind, link: String, target: String?, label: String?) =
@@ -359,6 +364,8 @@ class ConfirmationBuilderTest {
         val asked = confirmation(SafetyCheck.decide(link(ActionKind.OPEN_URL, url, "org.mozilla.firefox", "Firefox"), TestScreen().snapshot(), task, settings))
 
         assertEquals("Open tracker.example.net in Firefox? It sends what the link holds.", asked.question)
+        // Nobody reads out what the link holds.
+        assertFalse(asked.saidWhole)
         assertEquals(listOf("tracker.example.net"), asked.recipients)
         assertEquals(url, asked.content)
         val unlabelled = confirmation(ConfirmationBuilder.build(link(ActionKind.OPEN_URL, url, "org.mozilla.firefox", null), TestScreen().snapshot(), Category.SENDING, task))

@@ -495,6 +495,9 @@ internal object AgentHookAnswers {
 
     private val SPOKEN = setOf("yes", "no", "confirm", "cancel", "continue")
     private val DECLINING = setOf("no", "cancel")
+
+    /** The answers that stop whatever asks, which need no question that takes them. */
+    val STOPPING = setOf("cancel")
     private val PACKAGE = Regex("[A-Za-z0-9_.]{1,128}")
 
     private fun word(text: String?): String = text?.trim()?.replace(Regex("\\s+"), "_")?.ifEmpty { null } ?: "none"

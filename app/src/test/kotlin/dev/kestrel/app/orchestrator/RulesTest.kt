@@ -8,7 +8,9 @@ import dev.kestrel.commands.GlobalCommand
 import dev.kestrel.commands.Outcome
 import dev.kestrel.commands.PhoneCommand
 import dev.kestrel.commands.Target
+import dev.kestrel.conversation.channel.AnswerGate
 import dev.kestrel.conversation.channel.QuestionKind
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.conversation.model.InputIntent
@@ -35,7 +37,8 @@ class RulesTest {
     private fun asked(kind: QuestionKind, from: State = acting, voice: Boolean = true): State {
         val phase = if (from.goal == GoalPhase.ACTING) GoalPhase.ASKING else from.goal
         val view = from.conversation.copy(goal = phase, asking = kind, question = 4)
-        return Rules.next(from.copy(conversation = view), Event.ChannelAsks(4, "Shall I?", kind, voice)).state.copy(speeches = 0)
+        return Rules.next(from.copy(conversation = view), Event.ChannelAsks(4, "Shall I?", kind)).state
+            .copy(speeches = 0, clearance = Clearance(4, spoken = true).takeIf { voice && AnswerGate.guarded(kind) })
     }
 
     @Test
@@ -1535,6 +1538,54 @@ class RulesTest {
     // Design 6.5 of sub-project 7: a goal that the lock paused, and "Continue the task?" after the unlock, spoken.
     private val pausedGoal = goal(GoalPhase.PAUSED).copy(screenOn = false)
 
+    // The spoken copy of the shown question number 4, after the voice channel's guard passed for question [cleared].
+    private fun spokenCopy(shown: State, cleared: Int?): State {
+        val guarded = if (cleared == null) shown else Rules.next(shown, Event.ChannelCleared(cleared)).state
+        val said = Rules.next(guarded, Event.ChannelSays(1, "Shall I?", arrival = 1, question = 4)).state
+        return Rules.next(said, Event.SpeechEnded(Reply.Channel(1, "Shall I?", question = 4), spoken = true)).state
+    }
+
+    // The voice asked guarded question number 4 of [kind] after its guard passed; [then] happens while it speaks.
+    private fun clearedQuestion(kind: QuestionKind, spoken: Boolean = true, vararg then: Event): State {
+        val view = VoiceView(open = true, goal = GoalPhase.ASKING, asking = kind, question = 4)
+        val asked = replay(listening.copy(conversation = view), Event.ChannelCleared(4), Event.ChannelAsks(4, "Shall I?", kind), *then)
+        return Rules.next(asked, Event.SpeechEnded(Reply.Question(4, "Shall I?"), spoken)).state
+    }
+
+    private val guardedKinds = listOf(QuestionKind.CONFIRM, QuestionKind.SCREENSHOT, QuestionKind.DELETE_HISTORY)
+
+    private fun approves(state: State): Boolean = heard(state, "Yes.").effects.any { it is Effect.Converse }
+
+    // Spec 12.4: the guard passed, and then a video started, whose "yes" the microphone hears.
+    @Test
+    fun audioThatStartsAfterTheGuardTakesTheSpokenAnswerBackUntilTheGuardPassesAgain() {
+        for (kind in guardedKinds) {
+            val question = clearedQuestion(kind)
+            assertTrue("$kind", approves(question))
+
+            val playing = Rules.next(question, Event.OtherAudio(playing = true)).state
+            assertEquals("$kind", Step(playing, listOf(Effect.Show(Feedback.Heard("Yes.")))), heard(playing, "Yes."))
+            // A short sound is over before its words are read.
+            assertFalse("$kind", approves(Rules.next(playing, Event.OtherAudio(playing = false)).state))
+            assertFalse("$kind while Kestrel spoke", approves(clearedQuestion(kind, then = arrayOf(Event.OtherAudio(playing = true), Event.OtherAudio(playing = false)))))
+
+            val again = replay(playing, Event.OtherAudio(playing = false), Event.ChannelCleared(4), Event.ChannelAsks(4, "Shall I?", kind))
+            assertTrue("$kind", approves(Rules.next(again, Event.SpeechEnded(Reply.Question(4, "Shall I?"), spoken = true)).state))
+        }
+        // Audio that stops takes nothing back, and an unguarded question needs no guard.
+        assertTrue(approves(Rules.next(clearedQuestion(QuestionKind.CONFIRM), Event.OtherAudio(playing = false)).state))
+        assertTrue(approves(Rules.next(asked(QuestionKind.YES_NO, voice = false), Event.OtherAudio(playing = true)).state))
+    }
+
+    // Spec 12.4: a yes to words that Kestrel did not say to their end approves nothing.
+    @Test
+    fun aGuardedQuestionThatWasNotSpokenWholeTakesNoSpokenYes() {
+        for (kind in guardedKinds) {
+            assertFalse("$kind", approves(clearedQuestion(kind, spoken = false)))
+            assertFalse("$kind without the guard", approves(asked(kind, voice = false)))
+        }
+    }
+
     // Spec 12.4: the conversation shows a typed send, delete or screenshot question while Kestrel listens, and another app's
     // "yes" must not approve it.
     @Test
@@ -1545,12 +1596,13 @@ class RulesTest {
                 assertTrue("$kind", heard(shown, words).effects.none { it is Effect.Converse })
 
                 // Its spoken copy passed the voice channel's guard against another app's audio: its answer counts from then on.
-                val copied = Rules.next(shown, Event.ChannelSays(1, "Shall I?", arrival = 1, question = 4, answerable = true)).state.copy(speeches = 0)
-                assertEquals("$kind", 4, ((heard(copied, words).effects.single { it is Effect.Converse } as Effect.Converse).intent as InputIntent.Answer).question)
+                val copied = spokenCopy(shown, cleared = 4)
+                val answer = (heard(copied, words).effects.single { it is Effect.Converse } as Effect.Converse).intent as InputIntent.Answer
+                assertEquals("$kind", 4 to AnswerSource.CLEARED, answer.question to answer.source)
 
                 // Not after a copy that did not pass, for another question, or once the voice gave the question back.
-                val guarded = Rules.next(shown, Event.ChannelSays(1, "Shall I?", arrival = 1, question = 4)).state.copy(speeches = 0)
-                val other = Rules.next(shown, Event.ChannelSays(1, "Shall I?", arrival = 1, question = 3, answerable = true)).state.copy(speeches = 0)
+                val guarded = spokenCopy(shown, cleared = null)
+                val other = spokenCopy(shown, cleared = 3)
                 val withdrawn = Rules.next(copied, Event.ChannelWithdraws(4)).state
                 for (closed in listOf(guarded, other, withdrawn)) assertTrue("$kind", heard(closed, words).effects.none { it is Effect.Converse })
             }
@@ -1725,9 +1777,9 @@ class RulesTest {
     // command goes on, also for "Continue the task?". While the command asks, its own question takes the words.
     @Test
     fun anAnswerToTheConversationsQuestionWhileAnInstantCommandRunsLeavesTheCommandRunning() {
-        fun asking(kind: QuestionKind, from: State = runningCommand, voice: Boolean = true): State {
+        fun asking(kind: QuestionKind, from: State = runningCommand): State {
             val view = from.conversation.copy(open = true, asking = kind, question = 4)
-            val asked = Rules.next(from.copy(conversation = view), Event.ChannelAsks(4, "Remember that?", kind, voice)).state
+            val asked = Rules.next(from.copy(conversation = view), Event.ChannelAsks(4, "Remember that?", kind)).state
             return Rules.next(asked, Event.SpeechEnded(Reply.Question(4, "Remember that?"), spoken = true)).state
         }
         val question = asking(QuestionKind.YES_NO)
@@ -1744,7 +1796,7 @@ class RulesTest {
         }
         // Words that are no answer keep today's path, and so do the answers that only the card may give.
         assertTrue(heard(question, "Scroll up").effects.none { it is Effect.Converse || it == Effect.CancelCommand })
-        assertTrue(heard(asking(QuestionKind.YES_NO, voice = false), "Yes.").effects.none { it is Effect.Converse })
+        assertTrue(heard(asking(QuestionKind.CONFIRM), "Yes.").effects.none { it is Effect.Converse })
         // While the command asks, its own question takes the words.
         val both = Rules.next(question, Event.CommandAsks(1, "Which one?")).state.copy(speeches = 0)
         assertTrue(heard(both, "Yes.").effects.last() is Effect.AnswerCommand)

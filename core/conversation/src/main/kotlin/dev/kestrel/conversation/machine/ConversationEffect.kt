@@ -6,6 +6,7 @@ import dev.kestrel.agent.goal.ResumeCause
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.local.LocalRequest
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.ConversationSnapshot
@@ -57,8 +58,16 @@ sealed interface ConversationEffect {
         override fun toString(): String = "EndHeldGoal(reason=$reason, sentence=${sentence?.length})"
     }
 
-    /** Answers question [number]; [leftScreen] when the owner gave the answer on Kestrel's own screen, a typed input (design 10.3). */
-    data class AnswerQuestion(val number: Int, val answer: ChannelAnswer, val leftScreen: Boolean = false) : ConversationEffect
+    /**
+     * Answers question [number]; [leftScreen] when the owner gave the answer on Kestrel's own screen, a typed input (design
+     * 10.3), and [source] what stands behind it (spec 12.4).
+     */
+    data class AnswerQuestion(
+        val number: Int,
+        val answer: ChannelAnswer,
+        val leftScreen: Boolean = false,
+        val source: AnswerSource = AnswerSource.SPOKEN,
+    ) : ConversationEffect
 
     /**
      * The voice asks question [question] and waits for its spoken answer ([aloud]), or takes its asking back, because the owner

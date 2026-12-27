@@ -13,6 +13,7 @@ import dev.kestrel.conversation.channel.HandOverAnswer
 import dev.kestrel.conversation.channel.HandOverPart
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.engine.ConversationView
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.InputIntent
@@ -153,7 +154,7 @@ class TextChannelTest {
         channel.choose(4, CardChoice.Confirm)
         channel.choose(4, CardChoice.Yes)
 
-        assertEquals(listOf(InputIntent.Answer(ChannelAnswer.Yes, question = 4)), conversation.submitted.map { it.intent })
+        assertEquals(listOf(InputIntent.Answer(ChannelAnswer.Yes, question = 4, source = AnswerSource.CARD)), conversation.submitted.map { it.intent })
         assertEquals(InputChannel.TEXT, conversation.submitted.single().channel)
         // The conversation's answer withdraws the question; the screen's tap is no card's answer.
         assertFalse(asking.isCompleted)

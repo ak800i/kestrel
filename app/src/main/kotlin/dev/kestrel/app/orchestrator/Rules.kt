@@ -13,7 +13,9 @@ import dev.kestrel.commands.SpokenNumbers
 import dev.kestrel.commands.TaskPhrase
 import dev.kestrel.commands.TextCommand
 import dev.kestrel.commands.text.Normalizer
+import dev.kestrel.conversation.channel.AnswerGate
 import dev.kestrel.conversation.channel.QuestionKind
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.ConversationSettings
 import dev.kestrel.conversation.model.GoalPhase
@@ -67,6 +69,12 @@ enum class Work {
 data class VoiceQuestion(val number: Int, val kind: QuestionKind)
 
 /**
+ * What lets a spoken answer to guarded question [question] count (spec 12.4): the guard against another app's audio passed
+ * for it, no such audio has started since, and Kestrel has spoken all of it once [spoken].
+ */
+data class Clearance(val question: Int, val spoken: Boolean = false)
+
+/**
  * The final reply that Kestrel speaks now (design 6.6 of sub-project 7): the voice channel's reply number [reply].
  * [spoken]: its own speech has ended, and Kestrel spoke it to its end. Only that reply's own end
  * ([Event.SpeechEnded.reply]) marks it spoken or drops it. Once it was spoken, the end that leaves Kestrel speaking
@@ -96,9 +104,7 @@ data class FinalReply(val reply: Int, val spoken: Boolean = false)
  * and the screen turning off end it.
  * [conversation] is what the voice reads of the conversation (design 5.5 of sub-project 7): whether one is open, its
  * goal's phase, its open question, and whether a final reply waits for the owner. [voiceQuestion] is the conversation's question that the voice asked and waits on, with the
- * Orchestrator's answer waits; [voiceAnswers] is false while only its card may answer it (D32 item 17 of sub-project 5);
- * [answerable] is the number of the question that the voice did not ask but spoke for a typed conversation, once the voice
- * channel let its spoken answer count ([Event.ChannelSays.answerable]; spec 12.4);
+ * Orchestrator's answer waits; [clearance] is what lets a spoken answer to a guarded question count ([AnswerGate]);
  * [answered] is the number of the latest question that the voice answered, so that the next transcript does not answer it
  * again before the conversation has taken the answer. [offAfterGoal]: "On screen wake-up" is "Stay off", and Kestrel
  * turns off once the goal has ended and its final reply has been spoken. [followUpMillis] is the follow-up window's length
@@ -142,8 +148,7 @@ data class State(
     val questionEnded: Boolean = false,
     val conversation: VoiceView = VoiceView(),
     val voiceQuestion: VoiceQuestion? = null,
-    val voiceAnswers: Boolean = true,
-    val answerable: Int? = null,
+    val clearance: Clearance? = null,
     val answered: Int? = null,
     val offAfterGoal: Boolean = false,
     val followUpMillis: Long = ConversationSettings().followUpMillis,
@@ -176,6 +181,13 @@ data class State(
         get() = (voiceQuestion ?: conversation.question?.let { number -> conversation.asking?.let { VoiceQuestion(number, it) } })
             ?.takeIf { it.number != answered }
 
+    /** What stands behind a spoken answer to [question] now (spec 12.4), which goes with it to the conversation. */
+    fun spokenSource(question: VoiceQuestion): AnswerSource =
+        if (clearance == Clearance(question.number, spoken = true)) AnswerSource.CLEARED else AnswerSource.SPOKEN
+
+    /** Whether a spoken yes to the open question counts now, by the one gate of every answer ([AnswerGate]). */
+    val takesSpokenYes: Boolean get() = openQuestion?.let { AnswerGate.accepts(it.kind, ChannelAnswer.Yes, spokenSource(it)) } ?: false
+
     /**
      * Whether "stop" and "cancel" have something of the conversation's to stop (design 6.4 of sub-project 7): its goal in
      * any phase, its open question, or one of Kestrel's own requests that runs. Every form of the stop reads this one
@@ -191,7 +203,7 @@ data class State(
             "screenSeen=$screenSeen, command=$command, running=${running?.javaClass?.simpleName}, heard=${heard?.length}, " +
             "asking=$asking, counting=$counting, lastCommand=${lastCommand?.javaClass?.simpleName}, " +
             "lastHeard=${lastHeard?.length}, spottedStop=$spottedStop, questionEnded=$questionEnded, conversation=$conversation, " +
-            "voiceQuestion=$voiceQuestion, voiceAnswers=$voiceAnswers, answerable=$answerable, answered=$answered, offAfterGoal=$offAfterGoal, " +
+            "voiceQuestion=$voiceQuestion, clearance=$clearance, answered=$answered, offAfterGoal=$offAfterGoal, " +
             "followUpMillis=$followUpMillis, followUp=$followUp, finalReply=$finalReply, arrived=$arrived, stoppedThrough=$stoppedThrough, " +
             "apps=$apps, offerToAsk=$offerToAsk, agentFree=$agentFree, otherAudio=$otherAudio, offers=$offers, " +
             "offer=$offer, candidate=$candidate, offerPause=$offerPause)"
@@ -395,8 +407,6 @@ sealed interface Event {
      * spoken copy of the conversation's question with this number, as a typed question's with "Speak replies to typed
      * requests" on, so that the question's end also ends them ([ChannelWithdraws]; plan 7F). [arrival]: the number that the words
      * got when they came to the voice channel ([ChannelCame]); a stop after that keeps them unspoken (plan 7F).
-     * [answerable]: [question] takes a spoken answer from now on, because no other app's audio plays or it needs no such
-     * guard (spec 12.4).
      */
     data class ChannelSays(
         val reply: Int,
@@ -404,10 +414,8 @@ sealed interface Event {
         val arrival: Long,
         val final: Boolean = false,
         val question: Int? = null,
-        val answerable: Boolean = false,
     ) : Event {
-        override fun toString() =
-            "ChannelSays($reply, ${text.length} characters, arrival=$arrival, final=$final, question=$question, answerable=$answerable)"
+        override fun toString() = "ChannelSays($reply, ${text.length} characters, arrival=$arrival, final=$final, question=$question)"
     }
 
     /**
@@ -461,12 +469,18 @@ sealed interface Event {
 
     /**
      * The voice channel asks the conversation's question number [question] of [kind], [text] being its spoken form, and
-     * waits for its answer with the answer waits. With [voice] false, only its card answers it, because another app's
-     * audio plays (D32 item 17 of sub-project 5); "stop", "cancel" and the end of the wait still count.
+     * waits for its answer with the answer waits. While a guarded question is not cleared ([ChannelCleared]), only its card
+     * answers it; "stop", "cancel" and the end of the wait still count.
      */
-    data class ChannelAsks(val question: Int, val text: String, val kind: QuestionKind, val voice: Boolean = true) : Event {
-        override fun toString() = "ChannelAsks($question, ${text.length} characters, $kind, voice=$voice)"
+    data class ChannelAsks(val question: Int, val text: String, val kind: QuestionKind) : Event {
+        override fun toString() = "ChannelAsks($question, ${text.length} characters, $kind)"
     }
+
+    /**
+     * The voice channel's guard against another app's audio passed for question [question], whose words, all of them, Kestrel
+     * speaks next (spec 12.4). It comes before that [ChannelAsks] or [ChannelSays].
+     */
+    data class ChannelCleared(val question: Int) : Event
 
     /** The voice channel hands a step over to the owner and says [text] (design D15 of sub-project 5). */
     data class ChannelHandsOver(val text: String) : Event {
@@ -843,7 +857,8 @@ object Rules {
         is Event.FollowUpLength -> Step(state.copy(followUpMillis = event.millis))
         is Event.Apps -> Step(state.copy(apps = event.installed))
         is Event.AgentFree -> Step(state.copy(agentFree = event.apps))
-        is Event.OtherAudio -> Step(state.copy(otherAudio = event.playing))
+        // Audio that starts could say the next "yes", so the guard must pass again (spec 12.4).
+        is Event.OtherAudio -> Step(state.copy(otherAudio = event.playing, clearance = state.clearance.takeUnless { event.playing }))
         // OfferRules.endIfExcluded reads the focus again after this step while an offer stands.
         Event.ScreenSettled -> Step(state)
         is OfferEvent -> OfferRules.react(state, event, reading, ::converse)
@@ -856,6 +871,7 @@ object Rules {
         is Event.ChannelCame -> Step(state.copy(arrived = event.arrival))
         is Event.ChannelShows -> Step(state, listOf(Effect.Show(Feedback.ConversationText(event.text))))
         is Event.ChannelAsks -> channelAsks(state, event)
+        is Event.ChannelCleared -> if (state.mode == Mode.OFF) Step(state) else Step(state.copy(clearance = Clearance(event.question)))
         is Event.ChannelHandsOver -> channelHandsOver(state, event.text)
         is Event.ChannelWithdraws -> channelWithdraws(state, event.question)
         is Event.AnswerWaitEnded -> {
@@ -963,27 +979,20 @@ object Rules {
             return withdrawn.then { if (request == Request.TurnOff) turnOff(it) else changeMode(it, Mode.PAUSED) }
         }
         if (request == Request.Name && state.goal == null) return askForTask(state, shown)
-        if (takesVoice(state, question) && request is Request.Task && steers(question, request)) return converse(state, InputIntent.Command(request.text), event, shown)
+        if (request is Request.Task && steers(question, request)) return converse(state, InputIntent.Command(request.text), event, shown)
         val answer = spokenAnswer(state, question, request, event) ?: return Step(state, listOf(shown))
         return answer(state, question, answer, event, shown)
     }
 
     // The one answer rule (design 11 of sub-project 7): the answer to [question] in a transcript, as VoiceAnswers reads it
-    // for the question's kind, or null when the words are no answer: while only the card may answer, and for a command
-    // after the name, which answers "Continue the task?" as steering. Idle and while an instant command runs alike.
-    private fun spokenAnswer(state: State, question: VoiceQuestion, request: Request, event: Event.Heard): ChannelAnswer? = when {
-        !takesVoice(state, question) || steers(question, request) -> null
-        else -> VoiceAnswers.read(question.kind, event.text, event.named, request)
-    }
-
-    // Whether a spoken answer to [question] counts now (spec 12.4). For the question that the voice asked, the voice channel
-    // said so as it asked. Any other open question is a typed conversation's, which only shows: a confirmation or the
-    // screenshot question waits until the voice channel has let the voice answer it, so that another app's "yes" never does.
-    private fun takesVoice(state: State, question: VoiceQuestion): Boolean = when {
-        state.voiceQuestion?.number == question.number -> state.voiceAnswers
-        question.kind == QuestionKind.CONFIRM || question.kind == QuestionKind.SCREENSHOT -> state.answerable == question.number
-        else -> true
-    }
+    // for the question's kind, or null when the words are no answer: when the one gate refuses them (spec 12.4), and for a
+    // command after the name, which answers "Continue the task?" as steering. Idle and while an instant command runs alike.
+    private fun spokenAnswer(state: State, question: VoiceQuestion, request: Request, event: Event.Heard): ChannelAnswer? =
+        if (steers(question, request)) {
+            null
+        } else {
+            VoiceAnswers.read(question.kind, event.text, event.named, request)?.takeIf { AnswerGate.accepts(question.kind, it, state.spokenSource(question)) }
+        }
 
     // A command after the name answers "Continue the task?" as steering (design 6.5 of sub-project 7).
     private fun steers(question: VoiceQuestion, request: Request): Boolean = question.kind == QuestionKind.CONTINUE_GOAL && request is Request.Task
@@ -1010,8 +1019,8 @@ object Rules {
     // 7).
     private fun answer(state: State, question: VoiceQuestion, answer: ChannelAnswer, event: Event.Heard?, vararg first: Effect): Step =
         converse(
-            state.copy(voiceQuestion = null, voiceAnswers = true, answered = question.number),
-            InputIntent.Answer(answer, question.number),
+            state.copy(voiceQuestion = null, clearance = null, answered = question.number),
+            InputIntent.Answer(answer, question.number, state.spokenSource(question).takeIf { it == AnswerSource.CLEARED }),
             event,
             *first,
         )
@@ -1372,7 +1381,10 @@ object Rules {
                 else -> null
             }
         }
-        val ended = state.copy(speeches = maxOf(0, state.speeches - 1), finalReply = finalReply)
+        // Only a question that was spoken to its end was heard whole, so only then does a spoken answer count (spec 12.4).
+        val question = (event.reply as? Reply.Question)?.question ?: (event.reply as? Reply.Channel)?.question
+        val clearance = state.clearance?.let { if (event.spoken && it.question == question) it.copy(spoken = true) else it }
+        val ended = state.copy(speeches = maxOf(0, state.speeches - 1), finalReply = finalReply, clearance = clearance)
         val step = when {
             state.speeches == 1 && state.work == Work.AWAITING_TASK -> waitForTask(ended)
             state.speeches == 1 && state.voiceQuestion != null -> waitForAnswer(ended)
@@ -1439,8 +1451,8 @@ object Rules {
     // voice asked meanwhile stays.
     // Plan 7F: a question that ended, however the owner answered it, is no longer spoken.
     private fun channelWithdraws(state: State, question: Int): Step {
-        val closed = if (state.voiceQuestion?.number == question) state.copy(voiceQuestion = null, voiceAnswers = true) else state
-        val ended = closed.copy(answerable = closed.answerable?.takeIf { it != question })
+        val closed = if (state.voiceQuestion?.number == question) state.copy(voiceQuestion = null) else state
+        val ended = closed.copy(clearance = closed.clearance?.takeIf { it.question != question })
         return Step(ended, listOfNotNull(Effect.StopQuestion(question).takeIf { state.speaking }))
     }
 
@@ -1460,8 +1472,7 @@ object Rules {
         if (event.arrival <= state.stoppedThrough) return Step(state, listOf(Effect.EndReply(event.reply)))
         val shown = Effect.Show(Feedback.ConversationText(event.text, finalReply = finalReply))
         if (state.mode == Mode.OFF) return Step(state, listOfNotNull(shown, Effect.EndReply(event.reply), finalReply?.let { Effect.NoFollowUp(it) }))
-        val spoken = if (event.answerable) state.copy(answerable = event.question) else state
-        return say(spoken, Reply.Channel(event.reply, event.text, event.question), shown, finalReply = finalReply)
+        return say(state, Reply.Channel(event.reply, event.text, event.question), shown, finalReply = finalReply)
     }
 
     // Spec 8.9: progress plays only while nothing else of Kestrel's is spoken, nothing waits for the owner's words and he has
@@ -1476,7 +1487,7 @@ object Rules {
     // on the bar until the voice channel releases it; the wait for the answer starts now and again when it has been spoken.
     private fun channelAsks(state: State, event: Event.ChannelAsks): Step {
         if (state.mode == Mode.OFF) return Step(state)
-        val asked = state.copy(voiceQuestion = VoiceQuestion(event.question, event.kind), voiceAnswers = event.voice, answerable = null, answered = null)
+        val asked = state.copy(voiceQuestion = VoiceQuestion(event.question, event.kind), clearance = state.clearance?.takeIf { it.question == event.question }, answered = null)
         return say(asked, Reply.Question(event.question, event.text), Effect.Show(Feedback.ConversationText(event.text, keep = true)))
             .then { waitForAnswer(it) }
     }
@@ -1516,7 +1527,7 @@ object Rules {
     // and they withdraw the conversation's question: its answer wait ends, and the conversation gets Stop (plan 7B's
     // decision 10; design 6.4 of sub-project 7). [heard] is the transcript that said it, null for the spotter's word.
     private fun stopWork(state: State, heard: Event.Heard?, vararg first: Effect): Step = converse(
-        state.copy(work = Work.IDLE, voiceQuestion = null, voiceAnswers = true, answered = state.openQuestion?.number ?: state.answered),
+        state.copy(work = Work.IDLE, voiceQuestion = null, clearance = null, answered = state.openQuestion?.number ?: state.answered),
         InputIntent.Stop,
         heard,
         *first,
@@ -1557,8 +1568,7 @@ object Rules {
             spottedStop = false,
             questionEnded = false,
             voiceQuestion = null,
-            voiceAnswers = true,
-            answerable = null,
+            clearance = null,
             answered = null,
             offAfterGoal = false,
             finalReply = null,

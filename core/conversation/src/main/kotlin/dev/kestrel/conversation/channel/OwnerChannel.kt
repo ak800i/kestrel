@@ -4,7 +4,6 @@ import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
-import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
 
@@ -95,14 +94,14 @@ sealed interface ChannelOutput {
      * with Kestrel's own voice while Kestrel is off and with the voice session while it is on, as Kestrel is when their
      * turn comes (design 11 of sub-project 7; plan 7F). [question]: they are the spoken copy of the conversation's
      * question with this number, whose end also ends them (plan 7F), and [questionKind] is its kind, which chooses how the
-     * spoken copy ends ([QuestionEnding]). [guarded] is the question's own ([ChannelQuestion.guarded]).
+     * spoken copy ends ([QuestionEnding]). [cardOnly] is the question's own ([ChannelQuestion.cardOnly]).
      */
     data class Said(
         val text: String,
         val typedCopy: Boolean = false,
         val question: Int? = null,
         val questionKind: QuestionKind? = null,
-        val guarded: Boolean = false,
+        val cardOnly: AnswerWay? = null,
     ) : ChannelOutput {
         override fun toString(): String = "Said(${text.length} chars, typedCopy=$typedCopy, question=$question)"
     }
@@ -144,11 +143,15 @@ data class ChannelQuestion(
     val highest: Int = 0,
 ) {
     /**
-     * Whether a spoken answer counts only once no other app's audio plays (D32 item 17 of sub-project 5; spec 12.4): a
-     * confirmation that sends or deletes, and the screenshot question, because a video's "yes" must not approve them.
+     * How the spoken question ends when its spoken form leaves out a part of what the yes authorizes, so that only the card
+     * may answer it (spec 12.4); null when the voice says all of it.
      */
-    val guarded: Boolean
-        get() = kind == QuestionKind.SCREENSHOT || confirmation?.category == Category.SENDING || confirmation?.category == Category.DELETING
+    val cardOnly: AnswerWay?
+        get() = when {
+            confirmation == null || confirmation.saidWhole -> null
+            confirmation.spoken != confirmation.question -> AnswerWay.CARD_TOO_LONG
+            else -> AnswerWay.CARD
+        }
 
     override fun toString(): String =
         "ChannelQuestion(number=$number, kind=$kind, text=${text.length} chars, spoken=${spoken.length} chars, choices=${choices.size}, " +

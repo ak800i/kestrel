@@ -3,6 +3,7 @@ package dev.kestrel.app.conversation
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.app.R
 import dev.kestrel.app.listen.OfferTexts
+import dev.kestrel.conversation.channel.AnswerGate
 import dev.kestrel.conversation.channel.ChannelQuestion
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.ChannelAnswer
@@ -26,6 +27,12 @@ internal sealed interface CardChoice {
     data object No : CardWord {
         override val answer: ChannelAnswer = ChannelAnswer.No
         override val label: Int = R.string.card_no
+    }
+
+    /** The screenshot question's permanent yes, which only this button gives (spec 12.4). */
+    data object Always : CardWord {
+        override val answer: ChannelAnswer = ChannelAnswer.Always
+        override val label: Int = R.string.card_always
     }
 
     data object Confirm : CardWord {
@@ -147,7 +154,7 @@ internal data class OwnerCard(
          * [question]'s card with its kind's buttons (design 10.3): "Reply…" when [reply] and the kind takes the owner's
          * words, never for a confirmation, which is always a button; a memory question's "Edit…" likewise, but never in its
          * last round ([QuestionKind.MEMORY_FINAL]; plan 8E). The text channel's cards ([reply]) have "Reply…", and "Speak" for
-         * every kind (spec 12.4); the voice channel's (a confirmation's and the screenshot question's) have neither. A pick shows its choices, at most
+         * every kind (spec 12.4); the voice channel's (a guarded question's, [AnswerGate]) have neither. A pick shows its choices, at most
          * `OwnerPort.MAX_CHOICES`, or a keypad when it has none, and Cancel; its number is entered on the card, never on
          * Kestrel's screen, which would cover the app's numbers. A button that resumes a goal comes last, as on the goal
          * notification (plan 7E).
@@ -157,7 +164,8 @@ internal data class OwnerCard(
             val speak = listOfNotNull(CardChoice.Speak.takeIf { reply })
             val picks = question.choices.take(OwnerPort.MAX_CHOICES).takeIf { question.kind == QuestionKind.PICK }.orEmpty()
             val choices = when (question.kind) {
-                QuestionKind.YES_NO, QuestionKind.SCREENSHOT -> listOf(CardChoice.Yes, CardChoice.No) + words + speak
+                QuestionKind.YES_NO -> listOf(CardChoice.Yes, CardChoice.No) + words + speak
+                QuestionKind.SCREENSHOT -> listOf(CardChoice.Yes, CardChoice.Always, CardChoice.No) + words + speak
                 QuestionKind.MEMORY -> listOf(CardChoice.Yes, CardChoice.No) + listOfNotNull(CardChoice.Edit.takeIf { reply }) + speak
                 QuestionKind.MEMORY_FINAL -> listOf(CardChoice.Yes, CardChoice.No) + speak
                 QuestionKind.CONFIRM -> listOf(CardChoice.Confirm, CardChoice.Cancel) + speak

@@ -12,6 +12,7 @@ import dev.kestrel.conversation.channel.DialogueEvent
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.local.LocalOutcome
 import dev.kestrel.conversation.local.LocalRequest
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.ConversationSettings
@@ -91,8 +92,8 @@ class ConversationMachineTest : MachineTesting() {
         val asking = asked(acting(), 4, QuestionKind.FREE)
         assertEquals(GoalPhase.ASKING, asking.goal!!.phase)
 
-        assertEquals(ConversationEffect.AnswerQuestion(4, ChannelAnswer.Text("Mila"), leftScreen = true), step(asking, typed("Mila")).effect<ConversationEffect.AnswerQuestion>())
-        assertEquals(ConversationEffect.AnswerQuestion(4, ChannelAnswer.Yes, leftScreen = true), step(asking, typed(InputIntent.Answer(ChannelAnswer.Yes))).effect<ConversationEffect.AnswerQuestion>())
+        assertEquals(ConversationEffect.AnswerQuestion(4, ChannelAnswer.Text("Mila"), leftScreen = true, source = AnswerSource.TYPED), step(asking, typed("Mila")).effect<ConversationEffect.AnswerQuestion>())
+        assertEquals(ConversationEffect.AnswerQuestion(4, ChannelAnswer.Yes, leftScreen = true, source = AnswerSource.TYPED), step(asking, typed(InputIntent.Answer(ChannelAnswer.Yes))).effect<ConversationEffect.AnswerQuestion>())
         assertEquals(
             ConversationEffect.AnswerQuestion(4, ChannelAnswer.Silence),
             step(asking, spoken(InputIntent.Answer(ChannelAnswer.Silence))).effect<ConversationEffect.AnswerQuestion>(),
@@ -110,7 +111,7 @@ class ConversationMachineTest : MachineTesting() {
         val asking = asked(acting(), 4, QuestionKind.YES_NO)
 
         assertEquals(
-            ConversationEffect.AnswerQuestion(4, ChannelAnswer.Yes, leftScreen = true),
+            ConversationEffect.AnswerQuestion(4, ChannelAnswer.Yes, leftScreen = true, source = AnswerSource.TYPED),
             step(asking, typed(InputIntent.Answer(ChannelAnswer.Yes, question = 4))).effect<ConversationEffect.AnswerQuestion>(),
         )
         assertFalse(step(asking, typed(InputIntent.Answer(ChannelAnswer.Yes, question = 3))).has<ConversationEffect.AnswerQuestion>())

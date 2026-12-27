@@ -8,6 +8,7 @@ import dev.kestrel.conversation.channel.ChannelOutput
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.local.LocalOutcome
 import dev.kestrel.conversation.local.LocalRequest
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.ConversationSnapshot
@@ -92,6 +93,7 @@ class ConversationMachine(private val ids: () -> ConversationId) {
         val continuing = open.kind == QuestionKind.CONTINUE_GOAL
         val answering = if (continuing) state.copy(continueAnswer = input) else state
         val typed = input.channel == InputChannel.TEXT
+        val words = if (typed) AnswerSource.TYPED else AnswerSource.SPOKEN
         return when (val intent = input.intent) {
             // An answer that names another question came late: the question that it answered has gone (the voice's answers,
             // the typed words' answers and the screen's buttons all name theirs; plan 7F).
@@ -99,16 +101,16 @@ class ConversationMachine(private val ids: () -> ConversationId) {
                 if (intent.question != null && intent.question != open.number) {
                     lateAnswer(state, input)
                 } else {
-                    MachineStep(answering, listOf(ConversationEffect.AnswerQuestion(open.number, intent.answer, leftScreen = typed)))
+                    MachineStep(answering, listOf(ConversationEffect.AnswerQuestion(open.number, intent.answer, leftScreen = typed, source = intent.source ?: words)))
                 }
             is InputIntent.Command ->
                 if (continuing) {
                     null
                 } else {
-                    MachineStep(state, listOf(ConversationEffect.AnswerQuestion(open.number, ChannelAnswer.Text(intent.text), leftScreen = typed)))
+                    MachineStep(state, listOf(ConversationEffect.AnswerQuestion(open.number, ChannelAnswer.Text(intent.text), leftScreen = typed, source = words)))
                 }
             InputIntent.Continue ->
-                if (continuing) MachineStep(answering, listOf(ConversationEffect.AnswerQuestion(open.number, ChannelAnswer.Yes, leftScreen = typed))) else MachineStep(state)
+                if (continuing) MachineStep(answering, listOf(ConversationEffect.AnswerQuestion(open.number, ChannelAnswer.Yes, leftScreen = typed, source = words))) else MachineStep(state)
             else -> null
         }
     }

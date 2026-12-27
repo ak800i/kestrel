@@ -87,7 +87,7 @@ internal object AgentTests {
         check(
             VoiceTests.waitUntil(timeoutMillis) {
                 val view = graph.conversations.view.value
-                view.command == command && view.asking == kind && graph.listening.state.value.openQuestion?.kind == kind
+                view.command == command && view.asking == kind && graph.listening.state.value.run { openQuestion?.kind == kind && takesSpokenYes }
             },
         ) { "The task did not ask" }
     }

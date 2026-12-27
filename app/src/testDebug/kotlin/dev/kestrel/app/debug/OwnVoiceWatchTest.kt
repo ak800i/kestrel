@@ -96,7 +96,7 @@ class OwnVoiceWatchTest {
     private class FakeVoice : LoadedVoice {
         private var playing: CompletableDeferred<Spoke>? = null
 
-        override fun speak(text: String): Deferred<Spoke> = CompletableDeferred<Spoke>().also { playing = it }
+        override fun speak(text: String, may: () -> Boolean): Deferred<Spoke> = CompletableDeferred<Spoke>().also { playing = it }
 
         fun end(spoke: Spoke) {
             checkNotNull(playing).complete(spoke)

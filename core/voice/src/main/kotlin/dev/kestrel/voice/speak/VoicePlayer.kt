@@ -41,7 +41,8 @@ enum class Spoke {
 
     /**
      * Android refused audio focus, so Kestrel spoke nothing: in the background without a suitable foreground service
-     * (B5), or while a call rings or lasts (prototype P3).
+     * (B5), or while a call rings or lasts (prototype P3). Or the caller's own rule no longer let a sentence play, so
+     * Kestrel spoke nothing from there on.
      */
     REFUSED,
 
@@ -108,9 +109,10 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
      * after this call ends the reply, also when it has not begun yet, and a reply that waits for its voice ends at once.
      * Cancelling the result ends this reply alone, also while it waits for its turn, and the replies after it play. A
      * reply whose sentences all lack letters and digits plays nothing and completes with [Spoke.FINISHED]. After
-     * [close], the reply completes with [Spoke.STOPPED] at once.
+     * [close], the reply completes with [Spoke.STOPPED] at once. [may] is read right before each sentence plays, after every
+     * wait of the reply's, on the player's thread; once it is false, the reply completes with [Spoke.REFUSED].
      */
-    fun speak(text: String): Deferred<Spoke> {
+    fun speak(text: String, may: () -> Boolean = { true }): Deferred<Spoke> {
         // A cancelled Deferred would throw CancellationException into a caller that is not cancelled itself.
         if (!scope.isActive) return CompletableDeferred(Spoke.STOPPED)
         // Undispatched, the caller's thread takes the turn or joins the queue for it, so replies keep the order of the calls.
@@ -141,7 +143,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
                                 // asks Android for the focus again after lost(), finds its generation ended in play() and
                                 // plays nothing, and finish() gives the focus up again.
                                 !focus.take() -> Spoke.REFUSED
-                                else -> withTrack(synthesizer) { output -> play(output, synthesizer, sentences, mine) }
+                                else -> withTrack(synthesizer) { output -> play(output, synthesizer, sentences, mine, may) }
                             }
                         }
                     }
@@ -247,7 +249,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
         }
     }
 
-    private suspend fun play(output: AudioTrack, synthesizer: Synthesizer, sentences: List<String>, mine: Int): Spoke {
+    private suspend fun play(output: AudioTrack, synthesizer: Synthesizer, sentences: List<String>, mine: Int, may: () -> Boolean): Spoke {
         val rate = synthesizer.sampleRate
         // The synthesis job synthesizes the next sentence while one plays, and then waits until the player takes it, so
         // it runs exactly one sentence ahead. stop() closes the channel, so that the reply ends without waiting for the
@@ -274,11 +276,16 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
         }
         val played = mutableListOf<Spoken>()
         var finished = false
+        var refused = false
         try {
             output.play()
             var written = 0L
             for (clip in ready) {
                 if (generation.get() != mine) break
+                if (!may()) {
+                    refused = true
+                    break
+                }
                 val start = playTime(output, written, rate)
                 val spoken = Spoken(clip.text, start, start + clip.samples.size * 1_000L / rate)
                 played += spoken
@@ -288,7 +295,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
                 }
                 written += write(output, clip.samples, mine, rate)
             }
-            if (generation.get() == mine) {
+            if (generation.get() == mine && !refused) {
                 // A stream track starts only when its buffer is full, and holds back its last frames until more come, so a
                 // buffer of silence follows the reply. AudioTrack.stop() would reset playbackHeadPosition to 0 at once.
                 write(output, FloatArray(output.bufferSizeInFrames), mine, rate)
@@ -303,7 +310,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
                     delay(20)
                 }
             }
-            finished = generation.get() == mine
+            finished = generation.get() == mine && !refused
         } finally {
             synchronized(lock) { clips = null }
             // A synthesis job that waits to hand over a sentence must not wait for ever when the reply ends early.
@@ -311,7 +318,11 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
             // A reply that was stopped, cancelled or failed did not play the rest of its sentences.
             if (!finished) cut(played, SystemClock.elapsedRealtime())
         }
-        return if (finished) Spoke.FINISHED else Spoke.STOPPED
+        return when {
+            finished -> Spoke.FINISHED
+            refused -> Spoke.REFUSED
+            else -> Spoke.STOPPED
+        }
     }
 
     /** Drops the sentences that ended more than [KEEP_MILLIS] before [now]. The caller holds the lock on [history]. */

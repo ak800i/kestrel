@@ -26,7 +26,7 @@ internal class TextSessions : VoiceSessions {
 
         override fun stopMicrophone() = Unit
 
-        override fun speak(text: String): Deferred<Spoke> {
+        override fun speak(text: String, may: () -> Boolean): Deferred<Spoke> {
             synchronized(said) { said += text }
             return CompletableDeferred(Spoke.FINISHED)
         }

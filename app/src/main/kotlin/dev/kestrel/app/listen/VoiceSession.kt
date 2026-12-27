@@ -132,7 +132,7 @@ internal class VoiceSession private constructor(
         synchronized(pauseLock) { if (pipelineOpen) pipeline.pause() }
     }
 
-    override fun speak(text: String): Deferred<Spoke> = player.speak(text)
+    override fun speak(text: String, may: () -> Boolean): Deferred<Spoke> = player.speak(text, may)
 
     override fun stopSpeaking() = player.stop()
 

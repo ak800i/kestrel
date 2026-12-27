@@ -65,7 +65,8 @@ internal data class OwnVoiceMark(val stops: Long, val switches: Long)
 
 /** A voice that [AppOffVoice] loaded: it speaks one reply at a time, and stops and closes as [VoicePlayer] does. */
 internal interface LoadedVoice {
-    fun speak(text: String): Deferred<Spoke>
+    /** Speaks [text]; [may] is read right before each sentence plays. */
+    fun speak(text: String, may: () -> Boolean = { true }): Deferred<Spoke>
 
     fun stop()
 
@@ -84,7 +85,7 @@ internal fun playerVoices(context: Context, engines: VoiceEngines, speed: () -> 
 }
 
 private class PlayerVoice(private val player: VoicePlayer, private val synthesizer: Synthesizer) : LoadedVoice {
-    override fun speak(text: String): Deferred<Spoke> = player.speak(text)
+    override fun speak(text: String, may: () -> Boolean): Deferred<Spoke> = player.speak(text, may)
 
     override fun stop() = player.stop()
 
@@ -102,8 +103,8 @@ private class PlayerVoice(private val player: VoicePlayer, private val synthesiz
  * mediaPlayback to the goal's service as Android 17 asks of audio in the background (plan 7E). The voice loads ([load]) for
  * the first reply and closes [idleMillis] after the last one has ended in any way, so that a goal's words and its report
  * load it once. A voice that does not load or does not speak is reported by its class, and the words stay on the bar. One
- * reply at a time, in order. Each reply starts only while [mayTalk] holds, read right before it plays, because the voice can
- * take seconds to load (spec 8.4).
+ * reply at a time, in order. Each sentence plays only while [mayTalk] holds, read right before it, because the voice can take
+ * seconds to load and to make the sound (spec 8.4).
  *
  * The one stop rule: the owner's [stop] ends the reply that it speaks, and a reply whose words came before the stop never
  * starts, whether it waits for its turn, for the voice to load or for the service's mediaPlayback. A reply whose caller is
@@ -215,7 +216,7 @@ internal class AppOffVoice(
             when (startOf(mark)) {
                 Start.GO -> {
                     playing = voice
-                    voice.speak(text)
+                    voice.speak(text, mayTalk)
                 }
                 Start.STOPPED -> return true
                 Start.SWITCHED -> return false

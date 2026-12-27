@@ -474,7 +474,7 @@ class ListeningTest {
         val copy = async { listening.voicePath.say("Which one?", listening.voicePath.came(), question = 5) }
         val later = async { listening.voicePath.say("Done.", listening.voicePath.came()) }
         runCurrent()
-        listening.voicePath.ask(6, "Shall I send it?", QuestionKind.CONFIRM, voice = true)
+        listening.voicePath.ask(6, "Shall I send it?", QuestionKind.CONFIRM)
         runCurrent()
         assertEquals(listOf("Which one?", "Done.", "Shall I send it?"), session.said)
         log.clear()
@@ -500,12 +500,14 @@ class ListeningTest {
     fun progressIsDroppedBehindASpeechAndItsCancelledCallEndsItsOwnSpeech() = runTest {
         val listening = listeningWithSession()
         val session = sessions.opened.single()
-        val narration = launch { listening.voicePath.narrate("Opening Keep", listening.voicePath.came()) }
+        val narration = launch { listening.voicePath.narrate("Opening Keep", listening.voicePath.came()) { false } }
         runCurrent()
-        val second = launch { listening.voicePath.narrate("Opening the note", listening.voicePath.came()) }
+        val second = launch { listening.voicePath.narrate("Opening the note", listening.voicePath.came()) { false } }
         runCurrent()
         assertTrue(second.isCompleted)
         assertEquals(listOf("Opening Keep"), session.said)
+        // Spec 8.4: the channel's own rule of the sound goes with the speech to the player.
+        assertFalse(session.sayingRules.single()())
 
         narration.cancel()
         runCurrent()
@@ -3970,6 +3972,7 @@ class ListeningTest {
         engines: CompletableDeferred<Unit>? = null,
     ) : Session {
         val said = mutableListOf<String>()
+        val sayingRules = mutableListOf<() -> Boolean>()
         val replies = mutableListOf<CompletableDeferred<Spoke>>()
         var closing: CompletableDeferred<Unit>? = null
         var closeFailure: Throwable? = null
@@ -4008,8 +4011,9 @@ class ListeningTest {
             log += "microphone off"
         }
 
-        override fun speak(text: String): Deferred<Spoke> {
+        override fun speak(text: String, may: () -> Boolean): Deferred<Spoke> {
             said += text
+            sayingRules += may
             speakFailure?.let { throw it }
             return CompletableDeferred<Spoke>().also { replies += it }
         }

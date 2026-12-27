@@ -37,9 +37,10 @@ sealed interface InputIntent {
      * The answer to the open question as the channel read it; [ChannelAnswer.Silence] when the voice's wait ended. The
      * voice's answers, the typed words' answers and a button on the conversation screen's copy of a card (plan 7F) name
      * their [question], and answer no other, so that an answer that comes after its question ended never answers a newer
-     * one; only a command's words answer the open question unnamed.
+     * one; only a command's words answer the open question unnamed. [source] is what stands behind it (spec 12.4) when that
+     * is more than the input's channel says: a card's button, or spoken words that the voice cleared.
      */
-    data class Answer(val answer: ChannelAnswer, val question: Int? = null) : InputIntent
+    data class Answer(val answer: ChannelAnswer, val question: Int? = null, val source: AnswerSource? = null) : InputIntent
 
     /** "Stop", "cancel", the screen's Stop and Cancel buttons and the notification's Stop. */
     data object Stop : InputIntent

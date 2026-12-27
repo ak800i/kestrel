@@ -5,8 +5,11 @@ enum class AnswerWay {
     /** Kestrel listens for the answer. */
     VOICE,
 
-    /** Only the card's buttons count: a confirmation's or the screenshot question's while another app's audio plays. */
+    /** Only the card's buttons count, as for a guarded question while another app's audio plays ([AnswerGate]). */
     CARD,
+
+    /** Only the card's buttons count, because the question was cut for the voice. */
+    CARD_TOO_LONG,
 
     /** Nothing listens; the card has "Speak", which starts listening for the answer. */
     CARD_OR_SPEAK,
@@ -22,6 +25,7 @@ object QuestionEnding {
     const val TAP_CONFIRM = "Tap Confirm or Cancel."
     const val TAP_CONFIRM_OR_SPEAK = "Tap Confirm or Cancel, or tap Speak to answer aloud."
     const val TAP_YES = "Tap Yes or No."
+    const val TOO_LONG = "It's too long to read out; please look at the screen."
     const val TAP_SPEAK = "Tap Speak to answer aloud."
 
     fun of(kind: QuestionKind, way: AnswerWay): String? = when (way) {
@@ -31,6 +35,7 @@ object QuestionEnding {
             else -> null
         }
         AnswerWay.CARD -> if (kind == QuestionKind.CONFIRM) TAP_CONFIRM else TAP_YES
+        AnswerWay.CARD_TOO_LONG -> TOO_LONG
         AnswerWay.CARD_OR_SPEAK -> if (kind == QuestionKind.CONFIRM) TAP_CONFIRM_OR_SPEAK else TAP_SPEAK
     }
 

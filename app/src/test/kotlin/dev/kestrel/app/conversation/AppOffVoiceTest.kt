@@ -305,7 +305,7 @@ class AppOffVoiceTest {
         var finishes = false
         private var playing: CompletableDeferred<Spoke>? = null
 
-        override fun speak(text: String): Deferred<Spoke> {
+        override fun speak(text: String, may: () -> Boolean): Deferred<Spoke> {
             spoken += text
             val reply = CompletableDeferred<Spoke>()
             val failed = failure

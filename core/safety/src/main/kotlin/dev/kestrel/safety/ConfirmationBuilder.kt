@@ -142,7 +142,7 @@ object ConfirmationBuilder {
         if (target == null || place == null) return Decision.HandOver(HandOver(HandOverKind.RECIPIENT, LINK_UNKNOWN))
         val app = appName(proposal.receivingAppLabel, target)
         val body = "Open $place in $app? It sends what the link holds."
-        return Decision.Confirm(Confirmation(prefix + body, spoken(prefix, body, null), category, listOf(place), app, link, null, null))
+        return Decision.Confirm(Confirmation(prefix + body, spoken(prefix, body, null), category, listOf(place), app, link, null, null, omits = true))
     }
 
     /** An https link's host; for another scheme "a <scheme> link", because `whatsapp://send` names an action, not a host. */

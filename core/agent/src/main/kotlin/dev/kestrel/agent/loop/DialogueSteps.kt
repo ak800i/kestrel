@@ -15,7 +15,7 @@ internal class DialogueSteps(private val run: TaskRun) {
             is Answer.Text -> answer.text
             is Answer.Number -> answer.n.toString()
             Answer.Yes -> "yes"
-            Answer.No, Answer.Silence, Answer.Interrupted -> null
+            Answer.No, Answer.Always, Answer.Silence, Answer.Interrupted -> null
         }
         if (text == null) return Done(call.tool, Outcome.NoAnswer)
         run.safety = run.safety.withOwnerWords(text)

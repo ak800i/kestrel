@@ -156,7 +156,7 @@ class AgentEndToEndTest {
             val task = AgentTests.run("share today's photo with my own WhatsApp chat", model)
             check(
                 VoiceTests.waitUntil(60_000) {
-                    if (AgentTests.graph.listening.state.value.openQuestion?.kind == QuestionKind.CONFIRM) AgentTests.say("confirm")
+                    if (AgentTests.graph.listening.state.value.run { openQuestion?.kind == QuestionKind.CONFIRM && takesSpokenYes }) AgentTests.say("confirm")
                     AgentTests.graph.conversations.outcome(task) != null
                 },
             ) { "The task did not end" }

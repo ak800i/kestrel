@@ -8,6 +8,7 @@ import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.OwnerPort
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.conversation.ConversationTexts
+import dev.kestrel.conversation.model.AnswerSource
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.safety.Category
@@ -72,7 +73,7 @@ class ConversationOwner(
     /** The owner's latest input's channel, and whether typed replies are spoken too (design 11). */
     data class Routing(val channel: InputChannel, val speakTyped: Boolean)
 
-    private class Waiting<T>(val number: Int, val goal: Boolean) {
+    private class Waiting<T>(val number: Int, val goal: Boolean, val kind: QuestionKind? = null) {
         val done = CompletableDeferred<T>()
 
         /** Whether the voice asks it now ([askAloud]). */
@@ -201,10 +202,13 @@ class ConversationOwner(
 
     /**
      * The owner's [answer] to question [number], from an input; an older question's answer changes nothing. [leftScreen] is
-     * true when he gave it on Kestrel's own screen, which leaves before the goal looks again (design 10.3).
+     * true when he gave it on Kestrel's own screen, which leaves before the goal looks again (design 10.3). Here every
+     * answer of an input is accepted or refused, by [AnswerGate] and its [source] (spec 12.4); a refused one leaves the
+     * question open. A card's own answer comes through [OwnerChannel.ask], and a button always counts.
      */
-    fun answer(number: Int, answer: ChannelAnswer, leftScreen: Boolean = false) {
-        synchronized(lock) { openQuestion?.takeIf { it.number == number } }?.done?.complete(Given(answer, leftScreen))
+    fun answer(number: Int, answer: ChannelAnswer, leftScreen: Boolean = false, source: AnswerSource = AnswerSource.SPOKEN) {
+        val open = synchronized(lock) { openQuestion?.takeIf { it.number == number } } ?: return
+        if (open.kind != null && AnswerGate.accepts(open.kind, answer, source)) open.done.complete(Given(answer, leftScreen))
     }
 
     /**
@@ -248,7 +252,7 @@ class ConversationOwner(
     }
 
     private suspend fun dialogue(draft: Draft, goal: Boolean): Given = turns.withLock {
-        val waiting = Waiting<Given>(numbers.incrementAndGet(), goal)
+        val waiting = Waiting<Given>(numbers.incrementAndGet(), goal, draft.kind)
         synchronized(lock) {
             if (goal && pause != null) return@withLock Given(ChannelAnswer.Interrupted, leftScreen = false)
             openQuestion = waiting
@@ -299,7 +303,7 @@ class ConversationOwner(
         }
         if (voice != null) {
             val copy = launch {
-                val words = ChannelOutput.Said(asked.spoken, typedCopy = true, question = asked.number, questionKind = asked.kind, guarded = asked.guarded)
+                val words = ChannelOutput.Said(asked.spoken, typedCopy = true, question = asked.number, questionKind = asked.kind, cardOnly = asked.cardOnly)
                 if (!byVoice && route.speakTyped) voice.show(words)
             }
             askers += async { askedAloud(voice, asked, copy, aloud) }
@@ -423,6 +427,7 @@ class ConversationOwner(
             ChannelAnswer.No -> Answer.No
             is ChannelAnswer.Text -> Answer.Text(answer.text)
             is ChannelAnswer.Pick -> Answer.Number(answer.number)
+            ChannelAnswer.Always -> Answer.Always
             ChannelAnswer.Silence -> Answer.Silence
             ChannelAnswer.Interrupted -> Answer.Interrupted
         }
