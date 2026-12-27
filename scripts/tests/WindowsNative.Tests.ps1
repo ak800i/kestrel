@@ -49,6 +49,23 @@ Describe 'Get-WindowsNativeSkip' {
     }
 }
 
+Describe 'Get-WindowsNativeReason' {
+    It 'adds up the reviewed tests of the given files only, and of every file without a choice' {
+        Mock Import-PowerShellDataFile { @{ Reasons = @(@{ Name = 'Wmi'; Why = 'WMI'; Tests = @{ 'A.Tests.ps1' = 5; 'B.Tests.ps1' = 1 } }) } }
+
+        (Get-WindowsNativeReason).Tests | Should -Be 6
+        (Get-WindowsNativeReason -Files '/x/B.Tests.ps1', '/x/C.Tests.ps1').Tests | Should -Be 1
+        (Get-WindowsNativeReason -Files '/x/C.Tests.ps1').Tests | Should -Be 0
+    }
+
+    It 'reviews only files that exist' {
+        $data = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'WindowsNative.psd1')
+
+        @($data.Reasons | ForEach-Object { $_.Tests.Keys } | Where-Object { -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $_)) }) |
+            Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Get-WindowsNativeProblem' {
     It 'finds nothing when each reason is on as many tests as reviewed, wherever its tag is' {
         Get-WindowsNativeProblem -Test $listed -Reasons $reasons -Windows $false | Should -BeNullOrEmpty
@@ -143,17 +160,19 @@ Describe 'test-scripts.ps1 -Part Tests' {
         # Runs the Tests part of a copy of the gate over a tests folder of its own, in a shell of its own, because Pester
         # does not run inside Pester. The folder holds the helper with a table of the one reason Toy, which the table
         # reviews on $Reviewed tests, and Toy.Tests.ps1: two tests that take the reason from their Describe, one that takes
-        # it itself and one that needs nothing. -Failing adds a test that fails. Returns the exit code, the output's lines
-        # and the lines that the run appended to the step summary.
-        function Invoke-ToyGate([int]$Reviewed, [switch]$Failing) {
+        # it itself and one that needs nothing. -Failing adds a test that fails. -Shard adds Other.Tests.ps1, whose one test
+        # needs nothing, and runs that shard of the two files, through the script's start of itself. Returns the exit code,
+        # the output's lines and the lines that the run appended to the step summary.
+        function Invoke-ToyGate([int]$Reviewed, [switch]$Failing, [string]$Shard) {
             Remove-Item -LiteralPath $gate, $summaryFile -Recurse -Force -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Path (Join-Path $gate 'lib'), (Join-Path $gate 'tests') | Out-Null
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../test-scripts.ps1') -Destination $gate
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../lib/Host.ps1'), (Join-Path $PSScriptRoot '../lib/ScriptDependencies.psd1') -Destination (Join-Path $gate 'lib')
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WindowsNative.ps1') -Destination (Join-Path $gate 'tests')
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WindowsNative.ps1'), (Join-Path $PSScriptRoot 'Shards.ps1') -Destination (Join-Path $gate 'tests')
             Set-Content -LiteralPath (Join-Path $gate 'tests/WindowsNative.psd1') -Value @"
-@{ Reasons = @(@{ Name = 'Toy'; Why = 'a toy'; Tests = $Reviewed }) }
+@{ Reasons = @(@{ Name = 'Toy'; Why = 'a toy'; Tests = @{ 'Toy.Tests.ps1' = $Reviewed } }) }
 "@
+            Set-Content -LiteralPath (Join-Path $gate 'tests/Shards.psd1') -Value "@{ Seconds = @{ 'Toy.Tests.ps1' = 10 } }"
             Set-Content -LiteralPath (Join-Path $gate 'tests/Toy.Tests.ps1') -Value @'
 BeforeDiscovery {
     . "$PSScriptRoot/WindowsNative.ps1"
@@ -171,9 +190,14 @@ Describe 'Toy plain' {
 }
 '@
             if ($Failing) { Add-Content -LiteralPath (Join-Path $gate 'tests/Toy.Tests.ps1') -Value "Describe 'Toy failing' { It 'fails' { 1 | Should -Be 2 } }" }
+            $choice = @('-Part', 'Tests')
+            if ($Shard) {
+                Set-Content -LiteralPath (Join-Path $gate 'tests/Other.Tests.ps1') -Value "Describe 'Other' { It 'runs' { 1 | Should -Be 1 } }"
+                $choice = @('-Shell', [IO.Path]::GetFileNameWithoutExtension($shell), '-Shard', $Shard)
+            }
             try {
                 $env:GITHUB_STEP_SUMMARY = $summaryFile
-                $output = @(& $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gate 'test-scripts.ps1') -Part Tests 2>&1 | ForEach-Object { "$_" })
+                $output = @(& $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gate 'test-scripts.ps1') @choice 2>&1 | ForEach-Object { "$_" })
                 $code = $LASTEXITCODE
             } finally {
                 $env:GITHUB_STEP_SUMMARY = $savedSummary
@@ -209,6 +233,20 @@ Describe 'Toy plain' {
         $run.Output | Should -Contain (
             "The Windows-native reason 'Toy' is on 3 tests, and scripts/tests/WindowsNative.psd1 reviews 2. Review the change " +
             '(the summary names the tests that carry it), then set the count.')
+    }
+
+    It 'runs only the files of a shard, and checks the reviewed count of these files' {
+        $toy = Invoke-ToyGate -Reviewed 3 -Shard '1/2'
+        $other = Invoke-ToyGate -Reviewed 3 -Shard '2/2'
+        $skipped = if (Test-KestrelWindows) { 0 } else { 3 }
+
+        $toy.Code | Should -Be 0 -Because ($toy.Output -join "`n")
+        $other.Code | Should -Be 0 -Because ($other.Output -join "`n")
+        $toy.Output | Should -Contain ('| `Toy` | a toy | 3 | ' + $skipped + ' | 3 |')
+        $other.Output | Should -Contain '| `Toy` | a toy | 0 | 0 | 0 |'
+        $toy.Output -join ' ' | Should -Not -Match 'Other\.Tests\.ps1'
+        $other.Output -join ' ' | Should -Match 'Other\.Tests\.ps1'
+        ($toy.Output + $other.Output) -join ' ' | Should -Not -Match 'PSScriptAnalyzer found'
     }
 
     It 'still fails when a test fails, and then the reviewed count is not the reason' {

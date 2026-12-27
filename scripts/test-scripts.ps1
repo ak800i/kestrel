@@ -8,8 +8,9 @@
 # -Shell powershell or -Shell pwsh runs only that shell's parts, so that CI runs the two shells on runners of their own,
 # side by side; without it, Windows runs them all and Linux runs only PowerShell 7. Linux's native test fixtures also
 # need the .NET 8 SDK or newer. ScriptDependencies.psd1 pins the module versions for this script and CI's setup.
-# -Part Tests -TestFiles <files> runs only those Pester files, for the quick gate (scripts\quick-gate.ps1); the check of the
-# Windows-only tests' list, which counts the whole suite, is then the full run's.
+# -Shard <i>/<n> runs only the tests, and of them only the files of shard i of n (scripts\tests\Shards.ps1), so that CI
+# splits each shell's tests over parallel jobs; it runs the analysis and the text check once, in a job of their own.
+# -Part Tests -TestFiles <files> runs only those Pester files, for the quick gate (scripts\quick-gate.ps1).
 # Example: scripts\test-scripts.ps1
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', 'Invoke-Pester/Configuration',
     Justification = 'The script loads Pester 6.2.0; the 5.1 profile knows only the Pester 3.4 that comes with Windows PowerShell.')]
@@ -19,29 +20,45 @@ param(
     [ValidateSet('All', 'powershell', 'pwsh')][string]$Shell = 'All',
     [string[]]$AnalysisFiles,
     [string[]]$TestFiles,
+    [string]$Shard,
     [string]$AnalysisRoot = $PSScriptRoot
 )
 $ErrorActionPreference = 'Stop'
 $dependencies = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'lib/ScriptDependencies.psd1')
 . (Join-Path $PSScriptRoot 'lib/Host.ps1')
 
-# The parts of the checks, each with the shell that runs it, in their order; with $Shell, only that shell's parts.
-function Get-ScriptCheckRun([string]$Shell, [bool]$Windows = (Test-KestrelWindows)) {
+if ($Shard -and ($TestFiles -or $Part -notin 'All', 'Tests')) { throw '-Shard chooses the Pester files itself: use it without -TestFiles, and only with the part Tests.' }
+
+# The parts of the checks, each with the shell that runs it, in their order; with $Shell, only that shell's parts, and with
+# -TestsOnly, only the tests.
+function Get-ScriptCheckRun([string]$Shell, [bool]$Windows = (Test-KestrelWindows), [switch]$TestsOnly) {
     if (-not $Windows -and $Shell -eq 'powershell') { throw 'Windows PowerShell is available only on Windows; use -Shell pwsh.' }
     @(
         if ($Windows) { @{ Shell = 'powershell'; Part = 'Tests' } }
         @{ Shell = 'pwsh'; Part = 'Tests' }
         @{ Shell = 'pwsh'; Part = 'Analysis' }
         @{ Shell = 'pwsh'; Part = 'Text' }
-    ) | Where-Object { $Shell -eq 'All' -or $_.Shell -eq $Shell }
+    ) | Where-Object { ($Shell -eq 'All' -or $_.Shell -eq $Shell) -and (-not $TestsOnly -or $_.Part -eq 'Tests') }
 }
 
 if ($Part -eq 'Tests') {
     $env:KESTREL_SILENT = '1'
     [AppDomain]::CurrentDomain.SetData('Kestrel.SoundAttempt', $false)
+    if (-not $TestFiles) {
+        $TestFiles = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Recurse -File -Filter '*.Tests.ps1' | ForEach-Object { $_.FullName })
+        if ($Shard) {
+            . (Join-Path $PSScriptRoot 'tests/Shards.ps1')
+            $TestFiles = @(Get-ShardFile -Shard $Shard -Files $TestFiles)
+        }
+    }
+    # Without a path, Pester would run the tests of the current folder.
+    if (-not $TestFiles) {
+        'There are no test files to run.'
+        exit 1
+    }
     Import-Module Pester -RequiredVersion $dependencies.Pester
     $configuration = New-PesterConfiguration
-    $configuration.Run.Path = if ($TestFiles) { $TestFiles } else { Join-Path $PSScriptRoot 'tests' }
+    $configuration.Run.Path = $TestFiles
     $configuration.Run.PassThru = $true
     $result = Invoke-Pester -Configuration $configuration
     if ([AppDomain]::CurrentDomain.GetData('Kestrel.SoundAttempt')) {
@@ -53,16 +70,16 @@ if ($Part -eq 'Tests') {
         'Pester found no tests.'
         exit 1
     }
-    if ($TestFiles) { exit $(if ($result.Result -eq 'Passed') { 0 } else { 1 }) }
     # The tests that only Windows can run (tests\WindowsNative.psd1): the summary names the skipped ones, here and in CI's job
     # summary, and a count that differs from the reviewed one, or a test skipped by no reason, fails the run.
     . (Join-Path $PSScriptRoot 'tests/WindowsNative.ps1')
-    $summary = @(Format-WindowsNativeSummary -Test $result.Tests)
+    $reasons = @(Get-WindowsNativeReason -Files $TestFiles)
+    $summary = @(Format-WindowsNativeSummary -Test $result.Tests -Reasons $reasons)
     $summary
     if ($env:GITHUB_STEP_SUMMARY) {
         [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, ($summary -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
     }
-    $problems = @(Get-WindowsNativeProblem -Test $result.Tests)
+    $problems = @(Get-WindowsNativeProblem -Test $result.Tests -Reasons $reasons)
     $problems
     exit $(if ($result.Result -eq 'Passed' -and $problems.Count -eq 0) { 0 } else { 1 })
 }
@@ -102,9 +119,10 @@ if ($Part -eq 'Text') {
 }
 
 $failed = $false
-foreach ($run in Get-ScriptCheckRun -Shell $Shell) {
-    "== $($run.Part) in $($run.Shell)"
-    & $run.Shell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Part $run.Part
+$choice = @(if ($Shard) { '-Shard'; $Shard })
+foreach ($run in Get-ScriptCheckRun -Shell $Shell -TestsOnly:([bool]$Shard)) {
+    "== $($run.Part) in $($run.Shell)$(if ($Shard) { ", shard $Shard" })"
+    & $run.Shell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Part $run.Part @choice
     if ($LASTEXITCODE -ne 0) { $failed = $true }
 }
 if ($failed) {

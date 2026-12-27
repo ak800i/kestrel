@@ -54,6 +54,19 @@ Describe 'The workflows' {
         @($refused) | Should -BeNullOrEmpty
     }
 
+    # A matrix that names two of three shards would drop a third of the tests, and every job would still pass.
+    It 'run every shard of the script tests in each of their three shells' {
+        $workflow = Get-Content -Raw -LiteralPath (Join-Path $repository '.github/workflows/ci.yml')
+        $job = [regex]::Match($workflow, '(?ms)^  scripts:\s*$.*?(?=^  [\w-]+:\s*$|\z)').Value
+
+        $job | Should -Match 'test-scripts\.ps1 -Shell \$\{\{ matrix\.host\.shell \}\} -Shard \$\{\{ matrix\.shard \}\}'
+        $shards = @([regex]::Match($job, 'shard: \[(?<list>[^\]]+)\]').Groups['list'].Value -split ',\s*')
+        $shards | Should -Be @(1..$shards.Count | ForEach-Object { "$_/$($shards.Count)" })
+        $hosts = @([regex]::Matches($job, '- \{ os: (?<os>[\w.-]+), shell: (?<shell>\w+) \}') | ForEach-Object { "$($_.Groups['os'].Value) $($_.Groups['shell'].Value)" })
+        $hosts | Should -Be @('windows-2025 powershell', 'windows-2025 pwsh', 'ubuntu-24.04 pwsh')
+        $job | Should -Not -Match '\bexclude:'
+    }
+
     # The build has one JDK, which gradle/gradle-daemon-jvm.properties defines and Gradle provisions in every environment
     # (docs/building.md, "The JDK"); until 2026-12-12 CI set up a Temurin 21 of its own beside it.
     It 'set up no JDK of their own' {

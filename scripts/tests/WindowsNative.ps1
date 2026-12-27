@@ -8,9 +8,15 @@
 
 $WindowsNativeTagPrefix = 'WindowsNative:'
 
-# The reasons of WindowsNative.psd1, each with its Name, its Why and the number of Tests reviewed under it.
-function Get-WindowsNativeReason {
-    @((Import-PowerShellDataFile (Join-Path $PSScriptRoot 'WindowsNative.psd1')).Reasons)
+# The reasons of WindowsNative.psd1, each with its Name, its Why and the number of Tests reviewed under it: in the test
+# files $Files, or in every file without them.
+function Get-WindowsNativeReason([string[]]$Files) {
+    foreach ($reason in (Import-PowerShellDataFile (Join-Path $PSScriptRoot 'WindowsNative.psd1')).Reasons) {
+        $names = if ($Files) { $Files | ForEach-Object { Split-Path -Leaf $_ } } else { $reason.Tests.Keys }
+        $tests = 0
+        foreach ($name in $names) { if ($reason.Tests.ContainsKey($name)) { $tests += $reason.Tests[$name] } }
+        @{ Name = $reason.Name; Why = $reason.Why; Tests = $tests }
+    }
 }
 
 # The parameters of a Describe or an It that only Windows can run, for a reason that WindowsNative.psd1 names: Skip,

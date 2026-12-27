@@ -80,33 +80,62 @@ jobs:
 
   scripts:
     if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
-    # The tests that only Windows can run (scripts/tests/WindowsNative.psd1 names each reason) run in both Windows jobs and
-    # are skipped on Linux. Each job's summary lists them by name, and the gate fails when their number grows unreviewed.
-    name: scripts (${{ matrix.os }}, ${{ matrix.shell }})
-    runs-on: ${{ matrix.os }}
-    # The Windows runners' tests took 18 to 19 minutes on 2026-12-24 (the guard tests hash the runner's large PowerShell
-    # module folders for 7.5 of them), so 20 minutes cut both Windows jobs off; 40 leaves room for their growth.
-    timeout-minutes: 40
+    # The tests that only Windows can run (scripts/tests/WindowsNative.psd1 names each reason) run in both Windows shells
+    # and are skipped on Linux. Each job's summary lists them by name, and the gate fails when their number grows unreviewed.
+    # scripts/tests/Shards.ps1 splits the Pester files over the shards. More shards would not end sooner: on Windows the
+    # slowest file, AgentGuards.Tests.ps1, fills one by itself (it hashes the runner's large PowerShell module folders).
+    name: scripts (${{ matrix.host.os }}, ${{ matrix.host.shell }}, ${{ matrix.shard }})
+    runs-on: ${{ matrix.host.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-2025
-            shell: powershell
-          - os: windows-2025
-            shell: pwsh
-          - os: ubuntu-24.04
-            shell: pwsh
+        host:
+          - { os: windows-2025, shell: powershell }
+          - { os: windows-2025, shell: pwsh }
+          - { os: ubuntu-24.04, shell: pwsh }
+        shard: [1/3, 2/3, 3/3]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-scripts
         with:
-          shell: ${{ matrix.shell }}
-      - name: Script tests and script analysis
+          shell: ${{ matrix.host.shell }}
+      - name: Script tests
         shell: pwsh
-        run: ./scripts/test-scripts.ps1 -Shell ${{ matrix.shell }}
-      # Proves in each shell what the tests prove with a stand-in for Gradle: Gradle provisions the release that
-      # gradle/gradle-daemon-jvm.properties names, whatever Java the runner has, and the scripts take it.
+        run: ./scripts/test-scripts.ps1 -Shell ${{ matrix.host.shell }} -Shard ${{ matrix.shard }}
+
+  # The checks that read the files and depend on no shell: PSScriptAnalyzer always runs in PowerShell 7, against the profile
+  # of Windows PowerShell 5.1, and .gitattributes gives every system the same line breaks. They run on Windows, where
+  # PSScriptAnalyzer also knows the aliases and commands that PowerShell has only there.
+  script-checks:
+    if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
+    name: script analysis and line endings
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-scripts
+      - name: Script analysis
+        shell: pwsh
+        run: ./scripts/test-scripts.ps1 -Part Analysis
+      - name: Line endings
+        shell: pwsh
+        run: ./scripts/test-scripts.ps1 -Part Text
+
+  # Proves in each Windows shell what the tests prove with a stand-in for Gradle: Gradle provisions the release that
+  # gradle/gradle-daemon-jvm.properties names, whatever Java the runner has, and the scripts take it. The build job proves
+  # it on Linux, where it sets up the same JDK.
+  jdk:
+    if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
+    name: the build's JDK (windows-2025, ${{ matrix.shell }})
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-jdk
         with:
           shell: ${{ matrix.shell }}
