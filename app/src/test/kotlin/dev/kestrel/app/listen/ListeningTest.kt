@@ -495,6 +495,25 @@ class ListeningTest {
         assertTrue(later.isCompleted)
     }
 
+    // Spec 8.9: progress is dropped while Kestrel speaks, and its cancelled call ends its speech alone.
+    @Test
+    fun progressIsDroppedBehindASpeechAndItsCancelledCallEndsItsOwnSpeech() = runTest {
+        val listening = listeningWithSession()
+        val session = sessions.opened.single()
+        val narration = launch { listening.voicePath.narrate("Opening Keep", listening.voicePath.came()) }
+        runCurrent()
+        val second = launch { listening.voicePath.narrate("Opening the note", listening.voicePath.came()) }
+        runCurrent()
+        assertTrue(second.isCompleted)
+        assertEquals(listOf("Opening Keep"), session.said)
+
+        narration.cancel()
+        runCurrent()
+
+        assertTrue(session.replies.single().isCancelled)
+        assertFalse(listening.state.value.speaking)
+    }
+
     @Test
     fun theFollowUpWindowCountsItsSecondsDownOnTheBarAndFadesAtItsEnd() = runTest {
         val listening = listeningWithSession()

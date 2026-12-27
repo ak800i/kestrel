@@ -1535,6 +1535,43 @@ class RulesTest {
     // Design 6.5 of sub-project 7: a goal that the lock paused, and "Continue the task?" after the unlock, spoken.
     private val pausedGoal = goal(GoalPhase.PAUSED).copy(screenOn = false)
 
+    // Spec 12.4: the conversation shows a typed send, delete or screenshot question while Kestrel listens, and another app's
+    // "yes" must not approve it.
+    @Test
+    fun aQuestionThatTheVoiceDidNotAskTakesNoSpokenYesForASendOrAScreenshot() {
+        for ((kind, words) in listOf(QuestionKind.CONFIRM to "Confirm.", QuestionKind.CONFIRM to "Yes.", QuestionKind.SCREENSHOT to "Yes.")) {
+            for (state in listOf(listening, runningCommand)) {
+                val shown = state.copy(conversation = VoiceView(open = true, goal = GoalPhase.ASKING, asking = kind, question = 4))
+                assertTrue("$kind", heard(shown, words).effects.none { it is Effect.Converse })
+
+                // Its spoken copy passed the voice channel's guard against another app's audio: its answer counts from then on.
+                val copied = Rules.next(shown, Event.ChannelSays(1, "Shall I?", arrival = 1, question = 4, answerable = true)).state.copy(speeches = 0)
+                assertEquals("$kind", 4, ((heard(copied, words).effects.single { it is Effect.Converse } as Effect.Converse).intent as InputIntent.Answer).question)
+
+                // Not after a copy that did not pass, for another question, or once the voice gave the question back.
+                val guarded = Rules.next(shown, Event.ChannelSays(1, "Shall I?", arrival = 1, question = 4)).state.copy(speeches = 0)
+                val other = Rules.next(shown, Event.ChannelSays(1, "Shall I?", arrival = 1, question = 3, answerable = true)).state.copy(speeches = 0)
+                val withdrawn = Rules.next(copied, Event.ChannelWithdraws(4)).state
+                for (closed in listOf(guarded, other, withdrawn)) assertTrue("$kind", heard(closed, words).effects.none { it is Effect.Converse })
+            }
+        }
+    }
+
+    // Spec 8.9: progress plays only into silence, and while nothing waits for the owner's words.
+    @Test
+    fun progressIsSpokenOnlyWhileNothingElseIsSaidOrAsked() {
+        val progress = Event.ChannelNarrates(7, "Opening Keep", arrival = 1)
+        assertEquals(listOf(Effect.Say(Reply.Channel(7, "Opening Keep"))), Rules.next(acting, progress).effects)
+
+        val busy = listOf(
+            acting.copy(speeches = 1), acting.copy(work = Work.AWAITING_TASK), acting.copy(work = Work.RUNNING_COMMAND), asked(QuestionKind.YES_NO),
+            acting.copy(conversation = acting.conversation.copy(asking = QuestionKind.CONFIRM, question = 4)), acting.copy(stoppedThrough = 1),
+            acting.copy(mode = Mode.OFF), acting.copy(mode = Mode.IN_CALL),
+        )
+        for (state in busy) assertEquals(Step(state, listOf(Effect.EndReply(7))), Rules.next(state, progress))
+        assertEquals(listOf(Effect.StopReply(7)), Rules.next(acting.copy(speeches = 1), Event.ChannelEnds(7)).effects)
+    }
+
     private fun continueAsked(): State = asked(QuestionKind.CONTINUE_GOAL, goal(GoalPhase.PAUSED))
 
     @Test

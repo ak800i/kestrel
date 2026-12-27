@@ -234,6 +234,7 @@ class CommandTagsTest {
     fun anAnswerToAnotherQuestionStillStartsNothing() {
         step(Event.Toggle)
         step(Event.ConversationChanged(VoiceView(open = true, goal = GoalPhase.ASKING, asking = QuestionKind.CONFIRM, question = 2)))
+        step(Event.ChannelAsks(2, "Send it?", QuestionKind.CONFIRM))
         val heard = Event.Heard("Yes.", named = false)
         assertTrue(tags.register("yes", heard, VoiceHooks.readOf(heard.text, named = false)))
         val input = inputsOf(step(heard)).single()

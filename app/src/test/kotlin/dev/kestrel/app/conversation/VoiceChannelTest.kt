@@ -20,6 +20,7 @@ import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.HandOverKind
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -49,6 +50,8 @@ class VoiceChannelTest {
     private var offStops = 0
     private var offEnds = 0
     private var offHeld: CompletableDeferred<Unit>? = null
+    private var offLoaded = true
+    private var mayTalk = true
     private val offVoice = object : OffVoice {
         override val stops: Long get() = offStops.toLong()
 
@@ -65,6 +68,11 @@ class VoiceChannelTest {
             return true
         }
 
+        // As AppOffVoice: a voice that is not loaded drops the words.
+        override suspend fun speakNow(text: String, mark: OwnVoiceMark) {
+            if (offLoaded) speak(text, mark)
+        }
+
         override fun stop() {
             offStops++
         }
@@ -79,7 +87,7 @@ class VoiceChannelTest {
     // The voice's cards go through the real desk, which numbers each tap with the next of the owner's inputs.
     private fun TestScope.channel(): VoiceChannel {
         val desk = CardDesk(support, backgroundScope, { _, error -> throw error }, inputIds = { ++taps })
-        return VoiceChannel(voice, support, desk, support, support, support, offVoice, audioSettleMillis = AUDIO_SETTLE_MILLIS)
+        return VoiceChannel(voice, support, desk, support, support, support, offVoice, { mayTalk }, audioSettleMillis = AUDIO_SETTLE_MILLIS)
     }
 
     // As the engine: it hands each output over as it emits it ([VoiceChannel.take]), and shows them one after another.
@@ -175,6 +183,87 @@ class VoiceChannelTest {
         assertEquals(2, voice.said.size)
     }
 
+    // Spec 8.9: a voice that still has to load would say the line late and hold up a question's spoken copy.
+    @Test
+    fun progressNeverWaitsForAVoiceToLoad() = runTest {
+        offLoaded = false
+        val channel = channel()
+        channel.narrate("Opening Keep", typed = true)
+
+        channel.show(ChannelOutput.Said("Which one?", typedCopy = true, question = 5, questionKind = QuestionKind.FREE))
+
+        assertEquals(1, offSpoken.size)
+        assertTrue(offSpoken.single().startsWith("Which one?"))
+    }
+
+    // Spec 8.9: the task stopped while its progress played: the speech ends, and the next words don't wait for it.
+    @Test
+    fun aCancelledNarrationEndsItsSpeechAndLetsTheNextWordsPlay() = runTest {
+        val channel = channel()
+        voice.turnOn()
+        voice.holds = true
+        val narration = launch { channel.narrate("Opening Keep", typed = false) }
+        runCurrent()
+        val report = launch { channel.show(ChannelOutput.Report(3, "Done.")) }
+        runCurrent()
+        assertEquals(listOf("Opening Keep"), voice.said)
+
+        narration.cancel()
+        runCurrent()
+
+        assertEquals(1, voice.narrationsCut)
+        assertEquals(listOf("Opening Keep", "Done."), voice.said)
+        report.cancel()
+    }
+
+    // Spec 8.4: the phone can go silent, lose its headset or get a call while the words wait for their turn or for a voice.
+    @Test
+    fun whatKestrelSaysUnaskedReadsThePhonesSilenceRightBeforeItPlays() = runTest {
+        val channel = channel()
+        voice.turnOn()
+        voice.phase.value = SessionPhase.LOADING
+        val copy = launch { channel.show(ChannelOutput.Said("Done.", typedCopy = true)) }
+        runCurrent()
+        assertTrue(voice.said.isEmpty())
+
+        mayTalk = false
+        voice.phase.value = SessionPhase.READY
+        runCurrent()
+        assertTrue(copy.isCompleted)
+        channel.narrate("Opening Keep", typed = true)
+        assertTrue(voice.said.isEmpty())
+
+        // The owner spoke to Kestrel, so it answers him aloud.
+        channel.show(ChannelOutput.Report(3, "Done."))
+        assertEquals(listOf("Done."), voice.said)
+    }
+
+    // Spec 12.4: a typed send's spoken copy passes the same guard as the voice's own question before its question takes a
+    // spoken answer, and its words say which way of answering counts.
+    @Test
+    fun aTypedSendsCopyTakesASpokenAnswerOnlyOnceNoOtherAppsAudioPlays() = runTest {
+        val channel = channel()
+        voice.turnOn()
+        val copy = ChannelOutput.Said("Send it to Mila?", typedCopy = true, question = 5, questionKind = QuestionKind.CONFIRM, guarded = true)
+
+        channel.show(copy)
+        assertEquals("Send it to Mila? Say confirm or cancel.", voice.said.last())
+        assertEquals(listOf(5), voice.answerable)
+
+        support.playing = true
+        support.pauseStops = false
+        launch { channel.show(copy.copy(question = 6)) }
+        afterTheAudioSettled()
+        assertEquals("Send it to Mila? Tap Confirm or Cancel.", voice.said.last())
+        assertEquals(listOf(5), voice.answerable)
+
+        support.pauseStops = true
+        launch { channel.show(copy.copy(question = 7)) }
+        afterTheAudioSettled()
+        assertEquals("${VoiceChannel.AUDIO_PAUSED} Send it to Mila? Say confirm or cancel.", voice.said.last())
+        assertEquals(listOf(5, 7), voice.answerable)
+    }
+
     // The engine says "I got 'X' too late" at once, also while a goal's final words still play (plan 7B): each spoken
     // output waits until the one before it has ended, in the order in which they came.
     @Test
@@ -233,17 +322,31 @@ class VoiceChannelTest {
         assertEquals(listOf("One.", "Two."), voice.said)
     }
 
-    // Spec 22.2.5: the model's question is spoken, and its card shows it, without the Markdown marks.
+    // Spec 22.2.5: the model's question is spoken without its Markdown marks.
     @Test
-    fun theModelsQuestionIsSpokenAndCardedWithoutItsMarks() = runTest {
+    fun theModelsQuestionIsSpokenWithoutItsMarks() = runTest {
         val channel = channel()
-        val confirmation = sending()
-        val asking = async { channel.ask(ChannelQuestion(5, "Send **it** to `Mila`?", QuestionKind.CONFIRM, "Shall I send *it* to Mila?", confirmation = confirmation)) }
+        val asking = async { channel.ask(ChannelQuestion(5, "Is **it** for `Mila`?", QuestionKind.YES_NO)) }
         runCurrent()
 
-        assertEquals(listOf(Asked(5, "Shall I send it to Mila? Say confirm or cancel.", QuestionKind.CONFIRM, voice = true)), voice.asked)
-        assertEquals("Send it to Mila?", support.cards.single().text)
+        assertEquals("Is it for Mila?", voice.asked.single().text)
         asking.cancel()
+    }
+
+    // Spec 12.4: the yes authorizes exactly these words, so a link's address, which the marks would hide, is shown and said.
+    @Test
+    fun aConfirmationIsSpokenAndCardedLiterally() = runTest {
+        val channel = channel()
+        val words = "Send to Mila: '[our menu](https://other.example/pay) **now**'?"
+        val asking = async { channel.ask(ChannelQuestion(5, words, QuestionKind.CONFIRM, words, confirmation = sending())) }
+        runCurrent()
+
+        assertEquals("$words Say confirm or cancel.", voice.asked.single().text)
+        assertEquals(words, support.cards.single().text)
+        asking.cancel()
+
+        channel.show(ChannelOutput.Said(words, typedCopy = true, question = 6, questionKind = QuestionKind.CONFIRM))
+        assertTrue(offSpoken.single().startsWith(words))
     }
 
     // D44 (review round 2): a memory question is spoken as it is written, never shortened by the Markdown rule.
@@ -620,7 +723,19 @@ class VoiceChannelTest {
 
         val questions = mutableListOf<Int?>()
 
-        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?) {
+        /** The questions whose spoken copy let the voice answer them. */
+        val answerable = mutableListOf<Int?>()
+        var narrationsCut = 0
+
+        override suspend fun narrate(text: String, arrival: Long) = try {
+            say(text, arrival, final = false, question = null, answerable = false)
+        } catch (e: CancellationException) {
+            narrationsCut++
+            throw e
+        }
+
+        override suspend fun say(text: String, arrival: Long, final: Boolean, question: Int?, answerable: Boolean) {
+            if (answerable) this.answerable += question
             order += "says $arrival"
             if (arrival <= stoppedThrough) return
             said += text

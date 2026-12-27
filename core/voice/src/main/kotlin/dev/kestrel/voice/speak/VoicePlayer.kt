@@ -75,11 +75,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
     /** A player whose voice has loaded already. */
     constructor(context: Context, synthesizer: Synthesizer) : this(context, CompletableDeferred(synthesizer))
 
-    private val attributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-        .build()
-    private val focus = ReplyFocus(AndroidAudioFocus(context, attributes) { change -> focusChanged(change) })
+    private val focus = ReplyFocus(AndroidAudioFocus(context, ATTRIBUTES) { change -> focusChanged(change) })
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val turn = Mutex()
     private val generation = AtomicInteger()
@@ -231,7 +227,7 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
             .build()
         val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
         val output = AudioTrack.Builder()
-            .setAudioAttributes(attributes)
+            .setAudioAttributes(ATTRIBUTES)
             .setAudioFormat(format)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setBufferSizeInBytes(maxOf(minimum, rate / 5 * Float.SIZE_BYTES))
@@ -371,11 +367,17 @@ class VoicePlayer(context: Context, private val voice: Deferred<Synthesizer>) {
         return offset
     }
 
-    private companion object {
-        const val KEEP_MILLIS = 5_000L
-        const val DRAIN_MARGIN_MILLIS = 2_000L
+    companion object {
+        /** How Kestrel's voice plays, which also names the output that Android routes it to. */
+        val ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
+        private const val KEEP_MILLIS = 5_000L
+        private const val DRAIN_MARGIN_MILLIS = 2_000L
 
         // Above the output latency of common Bluetooth earbuds, and below the echo filter's early margin of 1 s.
-        const val MAX_LATENCY_MILLIS = 500L
+        private const val MAX_LATENCY_MILLIS = 500L
     }
 }

@@ -22,6 +22,7 @@ class AppOffVoiceTest {
     private val voice = FakeVoice()
     private var loads = 0
     private var speed = 1f
+    private var mayTalk = true
     private var loading: CompletableDeferred<Unit>? = null
     private var loadFailure: Exception? = null
     private var applying: CompletableDeferred<Unit>? = null
@@ -47,6 +48,7 @@ class AppOffVoiceTest {
         idleMillis = IDLE_MILLIS,
         playback = playback,
         voiceClosed = { released += voice.closes },
+        mayTalk = { mayTalk },
     )
 
     // The idle unload runs in the background scope, so the test lets its time pass and runs what is due.
@@ -66,6 +68,51 @@ class AppOffVoiceTest {
 
         // Design spec, section 8.5: the closed voice's memory goes back to the system, after the close.
         assertEquals(listOf(1), released)
+    }
+
+    // Spec 8.9: progress is dropped while the voice is not loaded, which loads beside it for the next words, and while it speaks.
+    @Test
+    fun wordsForNowAreDroppedUnlessTheVoiceIsLoadedAndFree() = runTest {
+        val offVoice = offVoice()
+        voice.finishes = true
+        loading = CompletableDeferred()
+        val dropped = launch { offVoice.speakNow("Opening Keep", offVoice.mark(offVoice.stops)) }
+        runCurrent()
+        val waited = !dropped.isCompleted
+        loading!!.complete(Unit)
+        runCurrent()
+        assertFalse(waited)
+        assertEquals(1, loads)
+        assertTrue(voice.spoken.isEmpty())
+
+        offVoice.speakNow("Opening the note", offVoice.mark(offVoice.stops))
+        assertEquals(listOf("Opening the note"), voice.spoken)
+
+        voice.finishes = false
+        val reply = launch { offVoice.speak("Done.", offVoice.mark(offVoice.stops)) }
+        runCurrent()
+        offVoice.speakNow("Saving the note", offVoice.mark(offVoice.stops))
+        assertEquals(listOf("Opening the note", "Done."), voice.spoken)
+        reply.cancel()
+        runCurrent()
+        afterIdle()
+        assertEquals(1, voice.closes)
+    }
+
+    // Spec 8.4: the phone went silent, or a call came, while the voice loaded.
+    @Test
+    fun aReplyIsNotSaidWhenThePhoneMayNoLongerSoundAtItsStart() = runTest {
+        val offVoice = offVoice()
+        loading = CompletableDeferred()
+        val speaking = launch { offVoice.speak("Done.", offVoice.mark(offVoice.stops)) }
+        runCurrent()
+
+        mayTalk = false
+        loading!!.complete(Unit)
+        runCurrent()
+
+        assertTrue(speaking.isCompleted)
+        assertTrue(voice.spoken.isEmpty())
     }
 
     // Spec 8.4: the loaded voice reads the speed at each reply, so a new speed needs no new load.

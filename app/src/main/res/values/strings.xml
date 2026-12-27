@@ -215,9 +215,9 @@
     <string name="voice_talk_back">Talking back</string>
     <string name="voice_talk_back_detail">Kestrel always answers aloud when you speak to it.</string>
     <string name="voice_speak_typed">Speak replies to typed requests</string>
-    <string name="voice_speak_typed_detail">Kestrel stays quiet while the ringer is on silent or vibrate, or Do Not Disturb is on, unless headphones or earbuds are connected.</string>
+    <string name="voice_speak_typed_detail">Kestrel stays quiet during a call, and also while the ringer is on silent or vibrate or Do Not Disturb is on, unless its voice plays in a wired, USB or Bluetooth LE headset. Android can\'t tell other Bluetooth earbuds from a speaker or a car, so with those Kestrel stays quiet too.</string>
     <string name="voice_speak_progress">Speak progress</string>
-    <string name="voice_speak_progress_detail">While Kestrel works on a task, it says what it is doing, such as \"Pasting the copied text into Keep\", at most every 10 seconds. A silent phone keeps it quiet too.</string>
+    <string name="voice_speak_progress_detail">While Kestrel works on a task, it says what it is doing, such as \"Opening Keep\", at most every 10 seconds, and never the words of a message. It stays quiet when typed requests\' replies do.</string>
     <string name="about_model_absent">%1$s: optional, not on the phone</string>
     <string name="settings_commands">Instant commands</string>
     <string name="settings_commands_summary">Require verbs, numbers, and what you can say</string>

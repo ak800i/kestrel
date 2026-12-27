@@ -97,6 +97,8 @@ data class FinalReply(val reply: Int, val spoken: Boolean = false)
  * [conversation] is what the voice reads of the conversation (design 5.5 of sub-project 7): whether one is open, its
  * goal's phase, its open question, and whether a final reply waits for the owner. [voiceQuestion] is the conversation's question that the voice asked and waits on, with the
  * Orchestrator's answer waits; [voiceAnswers] is false while only its card may answer it (D32 item 17 of sub-project 5);
+ * [answerable] is the number of the question that the voice did not ask but spoke for a typed conversation, once the voice
+ * channel let its spoken answer count ([Event.ChannelSays.answerable]; spec 12.4);
  * [answered] is the number of the latest question that the voice answered, so that the next transcript does not answer it
  * again before the conversation has taken the answer. [offAfterGoal]: "On screen wake-up" is "Stay off", and Kestrel
  * turns off once the goal has ended and its final reply has been spoken. [followUpMillis] is the follow-up window's length
@@ -141,6 +143,7 @@ data class State(
     val conversation: VoiceView = VoiceView(),
     val voiceQuestion: VoiceQuestion? = null,
     val voiceAnswers: Boolean = true,
+    val answerable: Int? = null,
     val answered: Int? = null,
     val offAfterGoal: Boolean = false,
     val followUpMillis: Long = ConversationSettings().followUpMillis,
@@ -188,7 +191,7 @@ data class State(
             "screenSeen=$screenSeen, command=$command, running=${running?.javaClass?.simpleName}, heard=${heard?.length}, " +
             "asking=$asking, counting=$counting, lastCommand=${lastCommand?.javaClass?.simpleName}, " +
             "lastHeard=${lastHeard?.length}, spottedStop=$spottedStop, questionEnded=$questionEnded, conversation=$conversation, " +
-            "voiceQuestion=$voiceQuestion, voiceAnswers=$voiceAnswers, answered=$answered, offAfterGoal=$offAfterGoal, " +
+            "voiceQuestion=$voiceQuestion, voiceAnswers=$voiceAnswers, answerable=$answerable, answered=$answered, offAfterGoal=$offAfterGoal, " +
             "followUpMillis=$followUpMillis, followUp=$followUp, finalReply=$finalReply, arrived=$arrived, stoppedThrough=$stoppedThrough, " +
             "apps=$apps, offerToAsk=$offerToAsk, agentFree=$agentFree, otherAudio=$otherAudio, offers=$offers, " +
             "offer=$offer, candidate=$candidate, offerPause=$offerPause)"
@@ -392,6 +395,8 @@ sealed interface Event {
      * spoken copy of the conversation's question with this number, as a typed question's with "Speak replies to typed
      * requests" on, so that the question's end also ends them ([ChannelWithdraws]; plan 7F). [arrival]: the number that the words
      * got when they came to the voice channel ([ChannelCame]); a stop after that keeps them unspoken (plan 7F).
+     * [answerable]: [question] takes a spoken answer from now on, because no other app's audio plays or it needs no such
+     * guard (spec 12.4).
      */
     data class ChannelSays(
         val reply: Int,
@@ -399,10 +404,23 @@ sealed interface Event {
         val arrival: Long,
         val final: Boolean = false,
         val question: Int? = null,
+        val answerable: Boolean = false,
     ) : Event {
         override fun toString() =
-            "ChannelSays($reply, ${text.length} characters, arrival=$arrival, final=$final, question=$question)"
+            "ChannelSays($reply, ${text.length} characters, arrival=$arrival, final=$final, question=$question, answerable=$answerable)"
     }
+
+    /**
+     * The conversation says [text], what a task is doing now (spec 8.9), as reply number [reply] that came as [arrival]: at
+     * once or not at all, because it would be old behind another speech, a question or the owner's own words. The bar shows a
+     * task's progress in any case.
+     */
+    data class ChannelNarrates(val reply: Int, val text: String, val arrival: Long) : Event {
+        override fun toString() = "ChannelNarrates($reply, ${text.length} characters, arrival=$arrival)"
+    }
+
+    /** The conversation takes back reply number [reply], such as progress whose task no longer acts: its speech ends. */
+    data class ChannelEnds(val reply: Int) : Event
 
     /**
      * Words came to the voice channel as its [arrival] number, which grows in the order of these events (plan 7F). The
@@ -626,6 +644,9 @@ sealed interface Effect {
      */
     data class StopQuestion(val question: Int) : Effect
 
+    /** Kestrel stops speaking the conversation's reply number [reply] alone, whether it plays or waits for its turn. */
+    data class StopReply(val reply: Int) : Effect
+
     /**
      * No follow-up window follows final reply number [reply] (design 6.6 of sub-project 7): it was not spoken to its end,
      * Kestrel was or turned off, a newer reply came, or no window could open. Its text no longer waits on the bar for a
@@ -830,6 +851,8 @@ object Rules {
         is Event.FollowUpEnded ->
             if (state.work == Work.FOLLOWING_UP && event.followUp == state.followUp) Step(state.copy(work = Work.IDLE)) else Step(state)
         is Event.ChannelSays -> channelSays(state, event)
+        is Event.ChannelNarrates -> channelNarrates(state, event)
+        is Event.ChannelEnds -> Step(state, listOf(Effect.StopReply(event.reply)))
         is Event.ChannelCame -> Step(state.copy(arrived = event.arrival))
         is Event.ChannelShows -> Step(state, listOf(Effect.Show(Feedback.ConversationText(event.text))))
         is Event.ChannelAsks -> channelAsks(state, event)
@@ -940,7 +963,7 @@ object Rules {
             return withdrawn.then { if (request == Request.TurnOff) turnOff(it) else changeMode(it, Mode.PAUSED) }
         }
         if (request == Request.Name && state.goal == null) return askForTask(state, shown)
-        if (state.voiceAnswers && request is Request.Task && steers(question, request)) return converse(state, InputIntent.Command(request.text), event, shown)
+        if (takesVoice(state, question) && request is Request.Task && steers(question, request)) return converse(state, InputIntent.Command(request.text), event, shown)
         val answer = spokenAnswer(state, question, request, event) ?: return Step(state, listOf(shown))
         return answer(state, question, answer, event, shown)
     }
@@ -949,8 +972,17 @@ object Rules {
     // for the question's kind, or null when the words are no answer: while only the card may answer, and for a command
     // after the name, which answers "Continue the task?" as steering. Idle and while an instant command runs alike.
     private fun spokenAnswer(state: State, question: VoiceQuestion, request: Request, event: Event.Heard): ChannelAnswer? = when {
-        !state.voiceAnswers || steers(question, request) -> null
+        !takesVoice(state, question) || steers(question, request) -> null
         else -> VoiceAnswers.read(question.kind, event.text, event.named, request)
+    }
+
+    // Whether a spoken answer to [question] counts now (spec 12.4). For the question that the voice asked, the voice channel
+    // said so as it asked. Any other open question is a typed conversation's, which only shows: a confirmation or the
+    // screenshot question waits until the voice channel has let the voice answer it, so that another app's "yes" never does.
+    private fun takesVoice(state: State, question: VoiceQuestion): Boolean = when {
+        state.voiceQuestion?.number == question.number -> state.voiceAnswers
+        question.kind == QuestionKind.CONFIRM || question.kind == QuestionKind.SCREENSHOT -> state.answerable == question.number
+        else -> true
     }
 
     // A command after the name answers "Continue the task?" as steering (design 6.5 of sub-project 7).
@@ -1407,7 +1439,8 @@ object Rules {
     // voice asked meanwhile stays.
     // Plan 7F: a question that ended, however the owner answered it, is no longer spoken.
     private fun channelWithdraws(state: State, question: Int): Step {
-        val ended = if (state.voiceQuestion?.number == question) state.copy(voiceQuestion = null, voiceAnswers = true) else state
+        val closed = if (state.voiceQuestion?.number == question) state.copy(voiceQuestion = null, voiceAnswers = true) else state
+        val ended = closed.copy(answerable = closed.answerable?.takeIf { it != question })
         return Step(ended, listOfNotNull(Effect.StopQuestion(question).takeIf { state.speaking }))
     }
 
@@ -1427,14 +1460,23 @@ object Rules {
         if (event.arrival <= state.stoppedThrough) return Step(state, listOf(Effect.EndReply(event.reply)))
         val shown = Effect.Show(Feedback.ConversationText(event.text, finalReply = finalReply))
         if (state.mode == Mode.OFF) return Step(state, listOfNotNull(shown, Effect.EndReply(event.reply), finalReply?.let { Effect.NoFollowUp(it) }))
-        return say(state, Reply.Channel(event.reply, event.text, event.question), shown, finalReply = finalReply)
+        val spoken = if (event.answerable) state.copy(answerable = event.question) else state
+        return say(spoken, Reply.Channel(event.reply, event.text, event.question), shown, finalReply = finalReply)
+    }
+
+    // Spec 8.9: progress plays only while nothing else of Kestrel's is spoken, nothing waits for the owner's words and he has
+    // not stopped Kestrel since it came; otherwise its channel goes on at once.
+    private fun channelNarrates(state: State, event: Event.ChannelNarrates): Step {
+        val free = state.mode != Mode.OFF && !state.inCall && !state.speaking && state.work == Work.IDLE && state.openQuestion == null
+        if (!free || event.arrival <= state.stoppedThrough) return Step(state, listOf(Effect.EndReply(event.reply)))
+        return say(state, Reply.Channel(event.reply, event.text))
     }
 
     // Design D2 of sub-project 5 and 11 of sub-project 7: the conversation asks one question at a time. The question stays
     // on the bar until the voice channel releases it; the wait for the answer starts now and again when it has been spoken.
     private fun channelAsks(state: State, event: Event.ChannelAsks): Step {
         if (state.mode == Mode.OFF) return Step(state)
-        val asked = state.copy(voiceQuestion = VoiceQuestion(event.question, event.kind), voiceAnswers = event.voice, answered = null)
+        val asked = state.copy(voiceQuestion = VoiceQuestion(event.question, event.kind), voiceAnswers = event.voice, answerable = null, answered = null)
         return say(asked, Reply.Question(event.question, event.text), Effect.Show(Feedback.ConversationText(event.text, keep = true)))
             .then { waitForAnswer(it) }
     }
@@ -1516,6 +1558,7 @@ object Rules {
             questionEnded = false,
             voiceQuestion = null,
             voiceAnswers = true,
+            answerable = null,
             answered = null,
             offAfterGoal = false,
             finalReply = null,

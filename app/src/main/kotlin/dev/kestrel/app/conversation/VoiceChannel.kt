@@ -14,12 +14,14 @@ import dev.kestrel.conversation.channel.OutputSlot
 import dev.kestrel.conversation.channel.OwnerChannel
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.model.InputChannel
-import dev.kestrel.safety.Category
 import dev.kestrel.safety.HandOver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,9 +33,12 @@ import kotlinx.coroutines.withContext
  * [handOvers] and [permissions]. A question is spoken whenever a voice session's engines have all loaded, and again
  * once they have after Kestrel was off; its spoken answer reaches the conversation as an input, so [ask] returns only a
  * card's answer: a confirmation's, which shows while Kestrel speaks, as today (design D14 of sub-project 5). While
- * another app's audio plays, a confirmation of a send or a delete, and the screenshot question, take the voice only
- * after Kestrel paused that audio; when it still plays, only the card's button counts, and when Kestrel paused it, it
- * says [AUDIO_PAUSED] first (D32 item 17). The bar lets a question's or a hand-over's text go once it has ended.
+ * another app's audio plays, a confirmation of a send or a delete, and the screenshot question
+ * ([ChannelQuestion.guarded]), take the voice only after Kestrel paused that audio; when it still plays, only the card's
+ * button counts, and when Kestrel paused it, it says [AUDIO_PAUSED] first (D32 item 17). The spoken copy of a typed
+ * conversation's question passes the same guard before its question takes a spoken answer (spec 12.4). What Kestrel says
+ * unasked, a typed conversation's words and a task's progress, it says only while [mayTalk] holds, read again right before the
+ * voice plays it (spec 8.4). The bar lets a question's or a hand-over's text go once it has ended.
  */
 internal class VoiceChannel(
     private val voice: VoicePath,
@@ -43,6 +48,7 @@ internal class VoiceChannel(
     private val handOvers: HandOverSignals,
     private val permissions: PermissionDialog,
     private val offVoice: OffVoice,
+    private val mayTalk: () -> Boolean = { true },
     private val audioSettleMillis: Long = AUDIO_SETTLE_MILLIS,
 ) : OwnerChannel {
     override val kind: InputChannel = InputChannel.VOICE
@@ -98,7 +104,7 @@ internal class VoiceChannel(
                 val own = offVoice.mark(marks.ownStops)
                 // A question's copy names the ways of answering that work with the voice that speaks it (spec 12.4).
                 val ownVoiceTook = output.typedCopy && !voice.kestrelOn && offVoice.speak(output.aloud(AnswerWay.CARD_OR_SPEAK), own)
-                if (!ownVoiceTook) voice.say(output.aloud(AnswerWay.VOICE), marks.arrival, question = output.question)
+                if (!ownVoiceTook) sessionSays(output, marks)
             }
         } catch (e: CancellationException) {
             output.question?.let(voice::withdraw)
@@ -106,15 +112,33 @@ internal class VoiceChannel(
         }
     }
 
-    // Spec 8.9: progress is old by the time that another sentence has ended, so it takes the voice only when it is free. In a
-    // spoken conversation it needs a voice session, because words that Kestrel can't speak would only cover the bar's line.
+    // A typed conversation's words wait for a session's voice to load here and not in its player, so that the phone's silence
+    // is read once the voice can play them.
+    private suspend fun sessionSays(output: ChannelOutput.Said, marks: Marks) {
+        if (output.typedCopy) {
+            voice.phase.first { it != SessionPhase.LOADING }
+            if (!mayTalk()) return
+        }
+        val question = output.question
+        if (question == null || !voice.kestrelOn) {
+            voice.say(output.aloud(AnswerWay.VOICE), marks.arrival, question = question)
+            return
+        }
+        val guard = guard(output.guarded)
+        voice.say(guard.said(output.aloud(guard.way)), marks.arrival, question = question, answerable = guard.voiced)
+    }
+
+    // Spec 8.9: progress is old by the time that another sentence has ended or a voice has loaded, so it is said only by a
+    // voice that is loaded and free. The conversation cancels it once its task no longer acts, which ends it here at once.
     override suspend fun narrate(text: String, typed: Boolean) {
         val marks = Marks(voice.came(), offVoice.stops)
         if (!speaking.tryLock()) return
         try {
+            currentCoroutineContext().ensureActive()
+            if (!mayTalk()) return
             when {
-                voice.kestrelOn -> if (voice.phase.value == SessionPhase.READY) voice.say(text, marks.arrival)
-                typed -> offVoice.speak(text, offVoice.mark(marks.ownStops))
+                voice.kestrelOn -> if (voice.phase.value == SessionPhase.READY) voice.narrate(text, marks.arrival)
+                typed -> offVoice.speakNow(text, offVoice.mark(marks.ownStops))
             }
         } finally {
             speaking.unlock()
@@ -133,8 +157,8 @@ internal class VoiceChannel(
         offVoice.stop()
     }
 
-    // The card and speech take the question's words, without the model's Markdown marks (spec 22.2.5), and a memory
-    // question's literally (plan 8E).
+    // The card and speech take the question's words, without the model's Markdown marks (spec 22.2.5), and literally for a
+    // question whose yes authorizes exact words (spec 12.4; plan 8E).
     override suspend fun ask(question: ChannelQuestion): CardAnswer = try {
         val asked = question.words
         when (asked.kind) {
@@ -173,16 +197,13 @@ internal class VoiceChannel(
 
     // The card and the spoken question together: the card's button answers here, the voice as an input (D32 item 18).
     private suspend fun confirm(question: ChannelQuestion): CardAnswer {
-        val guarded = question.confirmation?.category.let { it == Category.SENDING || it == Category.DELETING }
-        val playing = guarded && audio.playing()
-        val voiced = !guarded || voiceAllowed()
-        return withCard(question, voiced, paused = playing && voiced)
+        val guard = guard(question.guarded)
+        return withCard(question, guard.voiced, guard.paused)
     }
 
     private suspend fun screenshot(question: ChannelQuestion): CardAnswer {
-        if (!audio.playing()) return spoken(question, voiceAnswers = true)
-        if (voiceAllowed()) return spoken(question, voiceAnswers = true, paused = true)
-        return withCard(question, voiceAnswers = false)
+        val guard = guard(question.guarded)
+        return if (guard.voiced) spoken(question, voiceAnswers = true, guard.paused) else withCard(question, voiceAnswers = false)
     }
 
     // The card through the desk, which shares it with the text channel's copy of the question (design 10.3 of sub-project
@@ -199,8 +220,8 @@ internal class VoiceChannel(
     // withdraws it, with the ending for the ways of answering that count (spec 12.4), and after [AUDIO_PAUSED] when Kestrel
     // [paused] the other app's audio for it.
     private suspend fun spoken(question: ChannelQuestion, voiceAnswers: Boolean, paused: Boolean = false): Nothing {
-        val words = question.kind.aloud(question.spoken, if (voiceAnswers) AnswerWay.VOICE else AnswerWay.CARD)
-        val text = if (paused) "$AUDIO_PAUSED $words" else words
+        val guard = Guard(voiceAnswers, paused)
+        val text = guard.said(question.kind.aloud(question.spoken, guard.way))
         var asked = false
         voice.phase.collect { phase ->
             val ready = phase == SessionPhase.READY
@@ -209,12 +230,21 @@ internal class VoiceChannel(
         }
     }
 
-    // Design D32 item 17: the voice counts only when no other app's audio plays, or after Kestrel paused it.
-    private suspend fun voiceAllowed(): Boolean {
-        if (!audio.playing()) return true
+    // Whether a question takes a spoken answer ([voiced]), and whether Kestrel [paused] another app's audio for that.
+    private class Guard(val voiced: Boolean, val paused: Boolean) {
+        val way: AnswerWay get() = if (voiced) AnswerWay.VOICE else AnswerWay.CARD
+
+        fun said(words: String): String = if (paused) "$AUDIO_PAUSED $words" else words
+    }
+
+    // Design D32 item 17, the one rule of every question that the voice asks or speaks: a [guarded] one takes a spoken answer
+    // only when no other app's audio plays, or after Kestrel paused it.
+    private suspend fun guard(guarded: Boolean): Guard {
+        if (!guarded || !audio.playing()) return Guard(voiced = true, paused = false)
         audio.pause()
         delay(audioSettleMillis)
-        return !audio.playing()
+        val silent = !audio.playing()
+        return Guard(voiced = silent, paused = silent)
     }
 
     override fun toString(): String = "VoiceChannel"

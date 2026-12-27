@@ -97,6 +97,18 @@ class TextChannelTest {
         asking.cancel()
     }
 
+    // Spec 12.4: the owner's yes sends exactly these words, so a link's target and the marks stay on the card.
+    @Test
+    fun aConfirmationReachesItsCardLiterally() = runTest {
+        val channel = channel()
+        val words = "Send to Mila: '[our menu](https://other.example/pay) **now**'?"
+        val asking = async { channel.ask(ChannelQuestion(3, words, QuestionKind.CONFIRM)) }
+        runCurrent()
+
+        assertEquals(words, support.cards.single().text)
+        asking.cancel()
+    }
+
     // Plan 8E: the text channel's card of a memory question's last round is literal too, with Yes and No and no "Edit…".
     @Test
     fun aMemoryQuestionsLastRoundReachesItsCardLiterallyWithoutEdit() = runTest {

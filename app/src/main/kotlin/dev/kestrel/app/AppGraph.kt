@@ -796,6 +796,7 @@ class AppGraph(context: Context) {
             report = reportFailure,
             playback = { voice -> ownVoicePlayback?.invoke(voice) ?: voice },
             voiceClosed = { engineMemory.enginesClosed() },
+            mayTalk = ::mayTalk,
         )
     }
 
@@ -828,9 +829,11 @@ class AppGraph(context: Context) {
     /** The phone's own silence, which decides whether Kestrel speaks when the owner did not (spec 8.4). */
     private val phoneSound: AndroidPhoneSound by lazy { AndroidPhoneSound(appContext) }
 
+    private fun mayTalk(): Boolean = TalkBack.may(phoneSound.read())
+
     /** The conversation's voice (design 11 of sub-project 7), over the Orchestrator, with its own voice while Kestrel is off. */
     private val voiceChannel: VoiceChannel by lazy {
-        VoiceChannel(listening.voicePath, ownerSupport, cardDesk, ownerSupport, ownerSupport, permissionDialog, offVoice)
+        VoiceChannel(listening.voicePath, ownerSupport, cardDesk, ownerSupport, ownerSupport, permissionDialog, offVoice, ::mayTalk)
     }
 
     /**
@@ -922,7 +925,7 @@ class AppGraph(context: Context) {
                 conversationSteps?.invoke(event, state, step)
             },
             timers = { timer, millis -> conversationTimers.start(timer, millis) },
-            mayTalk = { TalkBack.may(phoneSound.read()) },
+            mayTalk = ::mayTalk,
         ).also(::followConversation)
     }
 

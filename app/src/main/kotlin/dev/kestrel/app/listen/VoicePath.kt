@@ -27,9 +27,17 @@ internal interface VoicePath {
      * Says [text], which came as [arrival] ([came]), and shows it on the bar; returns once it has been spoken, stopped or
      * refused, only shown while Kestrel is off, or dropped because a stop came after it. A [final] reply's end opens the
      * follow-up window (design 6.6 of sub-project 7). [question]: the words are the spoken copy of the conversation's
-     * question with this number, so that its [withdraw] stops them (plan 7F).
+     * question with this number, so that its [withdraw] stops them (plan 7F); [answerable]: that question takes a spoken
+     * answer from now on (spec 12.4).
      */
-    suspend fun say(text: String, arrival: Long, final: Boolean = false, question: Int? = null)
+    suspend fun say(text: String, arrival: Long, final: Boolean = false, question: Int? = null, answerable: Boolean = false)
+
+    /**
+     * Says [text], a task's progress that came as [arrival] ([came]), only when nothing else of Kestrel's is spoken and
+     * nothing waits for the owner (spec 8.9); returns once it has been spoken, stopped or dropped. Cancelling the call ends its
+     * speech.
+     */
+    suspend fun narrate(text: String, arrival: Long)
 
     /** Shows [text] on the bar without speaking it. */
     fun show(text: String)
