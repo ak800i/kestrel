@@ -75,6 +75,25 @@ class ConfirmationBuilderTest {
         assertEquals("Share 3 photos with Telegram?", confirmation(ConfirmationBuilder.build(send(telegram), sheet.snapshot(), Category.SENDING, flow)).question)
     }
 
+    // Spec 12.4: a selection's question counts its items and names none, so nobody hears what a yes deletes.
+    @Test
+    fun aSelectionsDeleteCountsItsItemsAndLeavesOutWhichTheyAre() {
+        val screen = TestScreen("com.google.android.keep")
+        val list = screen.add(300, null, className = "androidx.recyclerview.widget.RecyclerView", height = 900, clickable = false)
+        for ((index, name) in listOf("Milk", "Rent", "Keys").withIndex()) {
+            val top = 300 + index * 150
+            val row = screen.add(top, null, parent = list, height = 140)
+            screen.add(top + 10, name, parent = row, clickable = false, height = 40)
+            screen.add(top + 10, null, parent = row, className = "android.widget.CheckBox", checkable = true, checked = true, left = 900, height = 40)
+        }
+        val delete = screen.add(80, "Delete", left = 850)
+
+        val asked = confirmation(ConfirmationBuilder.build(send(delete, "Keep"), screen.snapshot(), Category.DELETING, task))
+
+        assertEquals("Delete 3 items in Keep?", asked.question)
+        assertFalse(asked.saidWhole)
+    }
+
     @Test
     fun aTapAtOnARowNamesThatRowAsATapOnItDoes() {
         val screen = TestScreen(SelfChats.TELEGRAM)
@@ -198,10 +217,10 @@ class ConfirmationBuilderTest {
         val inFlow = task.copy(shareFlow = ShareFlow(SelfChats.GMAIL, emptyList(), null, serial = 1))
 
         for (state in listOf(task, inFlow)) {
-            assertEquals(
-                "Send an e-mail to marko@example.com, subject 'Fwd: Plan' with the forwarded message: 'See below.'?",
-                confirmation(ConfirmationBuilder.build(send(button, "Gmail"), compose.snapshot(), Category.SENDING, state)).question,
-            )
+            val asked = confirmation(ConfirmationBuilder.build(send(button, "Gmail"), compose.snapshot(), Category.SENDING, state))
+            assertEquals("Send an e-mail to marko@example.com, subject 'Fwd: Plan' with the forwarded message: 'See below.'?", asked.question)
+            // Spec 12.4: nobody reads the forwarded message out.
+            assertFalse(asked.saidWhole)
         }
     }
 
@@ -258,6 +277,7 @@ class ConfirmationBuilderTest {
             "Send an e-mail to ana@example.com and, as a copy, marko@example.com, subject 'Plan': 'See you at five.'?",
             asked.question,
         )
+        assertTrue(asked.saidWhole)
         val unread = TestScreen(SelfChats.GMAIL)
         unread.add(200, null, id = "to", editable = true, text = "ana@example.com, Marko")
         val button = unread.add(80, "Send", left = 850)
@@ -275,10 +295,10 @@ class ConfirmationBuilderTest {
         screen.add(700, null, id = "attach\u02C6ment_chip", clickable = false)
         val sendKey = screen.add(80, "Send", left = 850)
 
-        assertEquals(
-            "Send an e-mail to ana@example.com and, as a copy, marko@example.com, subject 'Plan' with 1 attachment: 'See you.'?",
-            confirmation(ConfirmationBuilder.build(send(sendKey, "Gmail"), screen.snapshot(), Category.SENDING, task)).question,
-        )
+        val attached = confirmation(ConfirmationBuilder.build(send(sendKey, "Gmail"), screen.snapshot(), Category.SENDING, task))
+        assertEquals("Send an e-mail to ana@example.com and, as a copy, marko@example.com, subject 'Plan' with 1 attachment: 'See you.'?", attached.question)
+        // Spec 12.4: the question does not say what is attached.
+        assertFalse(attached.saidWhole)
         screen.add(800, "Fwd: For\u02C6warded message", clickable = false)
         assertEquals(
             "Send an e-mail to ana@example.com and, as a copy, marko@example.com, subject 'Plan' with the forwarded message: 'See you.'?",

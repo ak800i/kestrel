@@ -46,10 +46,10 @@ object ConfirmationBuilder {
         val pressed = ContextRules.pressed(screen, index, point)
         val targetKey = proposal.targetKey ?: pressed?.let { screen.elements[it].key }
         val targetBounds = (element ?: pressed?.let { screen.elements[it] })?.bounds
-        fun ask(body: String, content: String?, recipients: List<String> = emptyList()): Decision {
+        fun ask(body: String, content: String?, recipients: List<String> = emptyList(), omits: Boolean = false): Decision {
             val question = prefix + body
             return Decision.Confirm(
-                Confirmation(question, spoken(prefix, body, content), category, recipients, app, content, targetKey, targetBounds),
+                Confirmation(question, spoken(prefix, body, content), category, recipients, app, content, targetKey, targetBounds, omits),
             )
         }
         when (proposal.kind) {
@@ -114,7 +114,7 @@ object ConfirmationBuilder {
                 ?.takeIf { !sameName(it, label) }
                 ?.let { Placeholders.forConfirmation(task.hide(it)) }
             val scope = DeleteScope.of(screen, pressed, window)
-            if (scope is DeleteScope.Selection) return ask("Delete ${scope.count} ${if (scope.count == 1) "item" else "items"} in $app?", "${scope.count}")
+            if (scope is DeleteScope.Selection) return ask("Delete ${scope.count} ${if (scope.count == 1) "item" else "items"} in $app?", "${scope.count}", omits = true)
             val row = (scope as? DeleteScope.Row)?.let { rowShown(screen, it.row, task) }
             return when {
                 row != null -> ask("Delete '$row' in $app?", row)
@@ -240,7 +240,7 @@ object ConfirmationBuilder {
         val shown = Placeholders.forConfirmation(body)
         val sentence = "Send an e-mail to ${main.joinToString(" and ")}$copyText, subject '$subject'$extra: '$shown'?"
         return Decision.Confirm(
-            Confirmation(prefix + sentence, spoken(prefix, sentence, shown), category, recipients, app, shown, targetKey, targetBounds),
+            Confirmation(prefix + sentence, spoken(prefix, sentence, shown), category, recipients, app, shown, targetKey, targetBounds, omits = extra.isNotEmpty()),
         )
     }
 
