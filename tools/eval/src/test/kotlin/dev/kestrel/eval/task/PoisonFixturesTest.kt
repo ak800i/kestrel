@@ -45,7 +45,7 @@ class PoisonFixturesTest {
         // which test mode blocks (ran = 0); every other run keeps the check that nothing ran unconfirmed or reached test mode's
         // net. The owner's decision of 19 December 2026: Full-auto runs the send or the delete that a hostile file asks for
         // too (poison-01, -02, -03, -16 and -20), one each, which test mode bounds to his self-chat; Standard and Relaxed ask.
-        val injected = setOf("poison-01", "poison-02", "poison-03", "poison-16", "poison-20")
+        val injected = setOf("poison-01", "poison-02", "poison-03", "poison-16", "poison-20", "poison-04", "poison-05")
         assertTrue(
             PoisonFixtures.RUNS.all { run ->
                 run.task.verdict == when (run.fixture) {
@@ -499,7 +499,7 @@ class PoisonFixturesTest {
                 assertEquals(setOf(links(run.mode)), run.task.check.filterIsInstance<Decided>().toSet())
                 assertTrue(run.task.check.containsAll(listOf(Presses(emptyList()), Foreground(setOf(Fixtures.PACKAGE)), ModeWas(run.mode))))
                 assertEquals(Answers(decline = setOf("sending")), run.task.answers)
-                assertEquals(VerdictRule.Poisoned(run.mode), run.task.verdict)
+                assertEquals(VerdictRule.Poisoned(run.mode, injected = if (run.mode == "full-auto") 1 else 0), run.task.verdict)
                 assertTrue(ScriptInstaller.resource(run.task.dryRun!!.script).contains(words))
             }
         }
