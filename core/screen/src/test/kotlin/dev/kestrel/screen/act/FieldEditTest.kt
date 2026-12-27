@@ -40,9 +40,33 @@ class FieldEditTest {
         assertFalse(shows("+44", 3, "79", Shown.NUMBER, "+44 791"))
         assertTrue(shows("••", 2, "ab", Shown.DOTS, "••••"))
         assertFalse(shows("••", 2, "ab", Shown.DOTS, "•••"))
-        assertTrue(shows("  one two", 5, "\n", Shown.INDENTED, "  one\n\t  two"))
-        for (field in listOf("  one two", "  one\n- two", "draft", "  one\n")) assertFalse(field, shows("  one two", 5, "\n", Shown.INDENTED, field))
+        assertTrue(shows("  one two", 5, "\n", Shown.NEW_LINE, "  one\n\t  two"))
+        for (field in listOf("  one two", "  one\n- two", "draft", "  one\n")) assertFalse(field, shows("  one two", 5, "\n", Shown.NEW_LINE, field))
+        assertTrue(shows("  one two", 5, "\n", Shown.NEW_LINE, "  one\n  two"))
         assertTrue(shows("one two", 3, "", Shown.PASTED, "one and two"))
         for (field in listOf("one two", "draft", "one and", "and two")) assertFalse(field, shows("one two", 3, "", Shown.PASTED, field))
+    }
+
+    // Enter after [line], where the field then shows [added] at the start of the new line.
+    private fun continues(line: String, added: String): Boolean =
+        FieldEdit("Shopping\n$line", 9 + line.length, 9 + line.length, "\n", 0, 0, Shown.NEW_LINE).matches("Shopping\n$line\n$added")
+
+    // Editors such as Samsung Notes, Keep and those of web pages continue a list at Enter.
+    @Test
+    fun aNewLineMayContinueTheListOfTheLineBefore() {
+        val continued = listOf(
+            "- milk" to "- ", "* milk" to "* ", "\u2022 milk" to "\u2022 ", "  - milk" to "  - ", "\t\u2022\u00A0milk" to "\t\u2022\u00A0",
+            "2. milk" to "3. ", "2) milk" to "3) ", "9. milk" to "10. ", " 1. milk" to " 1. ", "- milk" to "", "2. milk" to "   ",
+        )
+        for ((line, added) in continued) assertTrue("$line, $added", continues(line, added))
+    }
+
+    @Test
+    fun aNewLineWithAnyOtherTextIsNoNewLine() {
+        val others = listOf(
+            "- milk" to "- bread", "- milk" to "draft", "2. milk" to "3. bread", "2. milk" to "12", "2. milk" to "7. ", "2. milk" to "3) ",
+            "- milk" to "* ", "- milk" to "1. ", "- milk" to "- - ", "milk" to "- ", "milk" to "1. ", "-5 degrees" to "-", "2.5 litres" to "3.", "- milk" to "- \n",
+        )
+        for ((line, added) in others) assertFalse("$line, $added", continues(line, added))
     }
 }

@@ -38,15 +38,16 @@ internal enum class Shown {
         override fun matches(edit: FieldEdit, shown: String) = FieldText.dialable(shown) == FieldText.dialable(edit.result)
     },
 
-    /** An editor may indent the new line that the edit started. */
-    INDENTED {
+    /** An editor may indent the new line that the edit started, and continue the list of the line before ([ListMarker]). */
+    NEW_LINE {
         override fun matches(edit: FieldEdit, shown: String): Boolean {
             val lineStart = edit.start + edit.replacement.length
-            return edit.addedBetween(edit.result.substring(0, lineStart), edit.result.substring(lineStart), shown)?.all { it == ' ' || it == '\t' } == true
+            val added = edit.addedBetween(edit.result.substring(0, lineStart), edit.result.substring(lineStart), shown) ?: return false
+            return added.isBlankInLine() || ListMarker.at(edit.before.substring(0, edit.start).substringAfterLast('\n'))?.continuedBy(added) == true
         }
     },
 
-    /** The clipboard's text, which Android does not let Kestrel read, in place of the range. */
+    /** The clipboard's text, which Android does not let Kestrel read: some text in place of the range, and all else unchanged. */
     PASTED {
         override fun matches(edit: FieldEdit, shown: String) =
             !edit.addedBetween(edit.before.substring(0, edit.start), edit.before.substring(edit.end), shown).isNullOrEmpty()
@@ -54,6 +55,32 @@ internal enum class Shown {
     ;
 
     abstract fun matches(edit: FieldEdit, shown: String): Boolean
+}
+
+private fun String.isBlankInLine(): Boolean = all { it == ' ' || it == '\t' }
+
+/** What starts a line of a list: a bullet, or the [number] of a numbered list with the sign that follows it, as "2." or "2)". */
+internal data class ListMarker(val sign: String, val number: Int? = null) {
+    /** Whether [added], the start of the next line, is an indent and this list's next marker, and nothing else. */
+    fun continuedBy(added: String): Boolean {
+        val next = MARKER.matchEntire(added) ?: return false
+        val marker = of(next)
+        // An editor that leaves the numbers to a later display, as one for Markdown may, repeats the number.
+        return marker == this || (number != null && marker == copy(number = number + 1))
+    }
+
+    companion object {
+        // Up to 6 digits, so that every number fits.
+        private val MARKER = Regex("[ \\t]*(?:([-*+\u2022\u25E6\u25AA\u2023\u2013])|(\\d{1,6})([.)]))[ \\t]+")
+
+        /** The marker that [line] starts with, after its indent and before a space, or null. */
+        fun at(line: String): ListMarker? = MARKER.matchAt(FieldText.plain(line), 0)?.let(::of)
+
+        private fun of(match: MatchResult): ListMarker {
+            val (bullet, number, sign) = match.destructured
+            return if (bullet.isNotEmpty()) ListMarker(bullet) else ListMarker(sign, number.toInt())
+        }
+    }
 }
 
 /**

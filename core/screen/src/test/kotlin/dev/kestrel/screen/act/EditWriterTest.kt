@@ -142,13 +142,25 @@ class EditWriterTest {
     @Test
     fun aNewLineIsOnlyTheLineBreakAndItsIndent() = runTest {
         suspend fun newLine(field: Field, held: String) = write(field, listOf(COMMIT)) {
-            FieldEdit.replacing(it.text, held, it.selectionStart, it.selectionEnd, "\n", shown = Shown.INDENTED)
+            FieldEdit.replacing(it.text, held, it.selectionStart, it.selectionEnd, "\n", shown = Shown.NEW_LINE)
         }
         assertEquals(EditEnd.OtherText, newLine(Field("", takesCommits = false, beforeSend = { text = "draft" }), held = ""))
         assertEquals(EditEnd.OtherText, newLine(Field("  one", shows = { "$it- " }), held = "  one"))
         assertEquals(emptyList<String>(), verified)
         assertEquals(EditEnd.Made(COMMIT, "  one\n  "), newLine(Field("  one", shows = { "$it  " }), held = "  one"))
         assertEquals(EditEnd.Made(COMMIT, "one\n"), newLine(Field("one"), held = "one"))
+    }
+
+    // Kestrel cannot read the clipboard, but a paste changes only what was selected: the history gets the text that shows it.
+    @Test
+    fun aPasteIsVerifiedByTheTextAroundIt() = runTest {
+        suspend fun paste(shows: String) = write(Field("Gate 1, 2 bags", shows = { shows }), listOf(NODE)) {
+            FieldEdit.replacing(it.text, "Gate 1, 2 bags", 5, 6, "", shown = Shown.PASTED)
+        }
+        assertEquals(EditEnd.Made(NODE, "Gate B12, 2 bags"), paste("Gate B12, 2 bags"))
+        assertEquals(listOf("Gate B12, 2 bags"), verified)
+        for (other in listOf("Gate , 2 bags", "Gate B12, 3 bags", "Door B12, 2 bags", "draft")) assertEquals(other, EditEnd.OtherText, paste(other))
+        assertEquals(listOf("Gate B12, 2 bags"), verified)
     }
 
     // "Stop" cancels the command while the edit waits for its read-back: the history must still learn what went in.

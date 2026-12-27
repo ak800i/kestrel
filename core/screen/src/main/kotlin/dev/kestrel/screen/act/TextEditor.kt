@@ -239,7 +239,7 @@ class TextEditor internal constructor(
      * Starts a new line at the cursor with the Enter key, which every kind of multi-line field takes as a line break
      * (P4). A field with one line gets nothing, because the Enter key would submit it. [held] is the field's text from which
      * the caller expects the new line, as [read] gave it; a field that holds another text gets nothing ([CHANGED]). The field
-     * may indent the new line ([Shown.INDENTED]).
+     * may indent the new line and continue a list there ([Shown.NEW_LINE]).
      */
     suspend fun newLine(key: String, held: String, verified: (String) -> Unit = {}): ActionResult {
         val field = field(key) ?: return NOT_ON_SCREEN
@@ -252,7 +252,7 @@ class TextEditor internal constructor(
         // which a one-line field may take as "send" (plan 4D).
         val enterKey = field.node.isMultiLine || editor?.let { InputTypes.breakByAction(it.inputType, it.imeOptions) } != true
         return write(LiveField(field, input, enterKey = enterKey), ways(input), Editor.OWNER, verified) { now ->
-            FieldEdit.replacing(now.text, held, now.selectionStart, now.selectionEnd, "\n", shown = Shown.INDENTED)
+            FieldEdit.replacing(now.text, held, now.selectionStart, now.selectionEnd, "\n", shown = Shown.NEW_LINE)
         }
     }
 
@@ -350,8 +350,8 @@ class TextEditor internal constructor(
      * Cuts, copies or pastes in the field with [key], while it still holds [held], the text that the caller read. These actions
      * act only on the field that has the focus (research r17), so Kestrel focuses it first. Cut and copy need a selection,
      * because Chrome answers true for an empty one and does nothing. Android does not let Kestrel read the clipboard, so a
-     * paste has no result that Kestrel could plan: the field must show some text in place of the selection and nothing else
-     * changed ([Shown.PASTED]), and [verified] never gets it, because another change could look the same.
+     * paste is verified by its shape: the field must show some text in place of the selection, and all else unchanged
+     * ([Shown.PASTED]).
      */
     suspend fun clipboard(key: String, held: String, kind: ClipboardKind, verified: (String) -> Unit = {}): ActionResult {
         val field = field(key) ?: return NOT_ON_SCREEN
@@ -370,7 +370,7 @@ class TextEditor internal constructor(
             ClipboardKind.CUT -> write(LiveField(field, action = AccessibilityNodeInfo.ACTION_CUT), listOf(WriteWay.NODE), Editor.OWNER, verified) { now ->
                 FieldEdit.replacing(now.text, held, now.selectionStart, now.selectionEnd, "", shown = shown(field, input = null)).takeIf { now.selectionStart < now.selectionEnd }
             }
-            ClipboardKind.PASTE -> write(LiveField(field, action = AccessibilityNodeInfo.ACTION_PASTE), listOf(WriteWay.NODE), Editor.OWNER, {}) { now ->
+            ClipboardKind.PASTE -> write(LiveField(field, action = AccessibilityNodeInfo.ACTION_PASTE), listOf(WriteWay.NODE), Editor.OWNER, verified) { now ->
                 FieldEdit.replacing(now.text, held, now.selectionStart, now.selectionEnd, "", shown = Shown.PASTED)
             }
         }
