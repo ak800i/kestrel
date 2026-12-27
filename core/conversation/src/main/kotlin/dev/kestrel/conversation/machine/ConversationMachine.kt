@@ -42,7 +42,7 @@ class ConversationMachine(private val ids: () -> ConversationId) {
             is ConversationEvent.ReplyShown -> MachineStep(if (state.replying == event.command) state.copy(replying = null) else state)
             is ConversationEvent.TimerEnded ->
                 if (event.timer == Timer.QUIET) quietEnded(state, event.number) else GoalRules.timerEnded(state, event.timer, event.number)
-            is ConversationEvent.Composing -> MachineStep(state.copy(composing = event.active))
+            is ConversationEvent.Composing -> GoalRules.composing(state.copy(composing = event.active))
             is ConversationEvent.Awaiting -> MachineStep(state.copy(awaiting = event.active))
             is ConversationEvent.Voice -> GoalRules.voice(state, event.on)
             is ConversationEvent.ReplyOpened -> GoalRules.replyOpened(state, event.question)

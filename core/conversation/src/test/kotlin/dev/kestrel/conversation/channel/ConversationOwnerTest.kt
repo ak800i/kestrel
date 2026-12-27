@@ -85,8 +85,8 @@ class ConversationOwnerTest {
         val number = text.asked.single().number
         assertTrue(voice.asked.isEmpty())
 
-        owner.answerAloud(number)
-        owner.answerAloud(number)
+        owner.askAloud(number, aloud = true)
+        owner.askAloud(number, aloud = true)
         runCurrent()
 
         assertEquals(listOf(number), voice.asked.map { it.number })
@@ -100,7 +100,7 @@ class ConversationOwnerTest {
     fun speakOnAQuestionThatEndedOrThatTheVoiceAsksAsksNothing() = runTest {
         val spoken = async { owner.ask("Which one?", AnswerKind.FREE) }
         runCurrent()
-        owner.answerAloud(1)
+        owner.askAloud(1, aloud = true)
         runCurrent()
         assertEquals(1, voice.asked.size)
         owner.answer(1, ChannelAnswer.Text("The first"))
@@ -109,10 +109,50 @@ class ConversationOwnerTest {
         typed()
         val next = async { owner.ask("And now?", AnswerKind.FREE) }
         runCurrent()
-        owner.answerAloud(1)
+        owner.askAloud(1, aloud = true)
         runCurrent()
         assertEquals(1, voice.asked.size)
         next.cancel()
+    }
+
+    // Spec 12.4: while the owner types, the voice's own wait must not end the question, which keeps a card in a spoken
+    // conversation too; "Speak" gives it to the voice again.
+    @Test
+    fun aQuestionThatTheOwnerTypesHisAnswerToIsNoLongerAskedByTheVoice() = runTest {
+        val answer = async { owner.ask("Which one?", AnswerKind.FREE) }
+        runCurrent()
+        assertTrue(text.asked.isEmpty())
+
+        owner.askAloud(1, aloud = false)
+        runCurrent()
+        assertEquals(listOf(1), voice.withdrawn)
+        assertEquals(listOf(1), text.asked.map { it.number })
+        assertFalse(answer.isCompleted)
+
+        owner.askAloud(1, aloud = true)
+        runCurrent()
+        assertEquals(2, voice.asked.size)
+        assertEquals(1, text.asked.size)
+        owner.answer(1, ChannelAnswer.Text("The first"))
+        assertEquals(Answer.Text("The first"), answer.await())
+    }
+
+    // The voice guards a send, a delete and the screenshot question against another app's audio, asked or only copied.
+    @Test
+    fun aTypedQuestionsSpokenCopySaysWhetherItIsGuarded() = runTest {
+        typed(speak = true)
+        for (guarded in listOf(true, false)) {
+            val category = if (guarded) Category.SENDING else Category.CALLS
+            val asking = async { owner.confirm(confirmation.copy(category = category)) }
+            runCurrent()
+            assertEquals(guarded, (voice.shown.last() as ChannelOutput.Said).guarded)
+            asking.cancel()
+            runCurrent()
+        }
+        val screenshot = async { owner.ask("May I take a screenshot?", AnswerKind.SCREENSHOT) }
+        runCurrent()
+        assertTrue((voice.shown.last() as ChannelOutput.Said).guarded)
+        screenshot.cancel()
     }
 
     @Test

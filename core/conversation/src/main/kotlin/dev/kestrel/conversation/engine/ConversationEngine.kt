@@ -324,6 +324,9 @@ class ConversationEngine(
     private var roundDoing: String? = null
     private val narration = Narration()
 
+    // The narration that is being said, which belongs to the round that acts: it ends as soon as that round no longer acts.
+    private var narrating: Job? = null
+
     // Whether the running round waits behind the owner's instant command, for the view (plan 7E).
     private var roundBehindCommand = false
 
@@ -447,10 +450,7 @@ class ConversationEngine(
     fun replyOpened(question: Int) = post(ConversationEvent.ReplyOpened(question))
 
     /** The owner tapped "Speak" on question [question]'s card, and Kestrel starts to listen for his answer (spec 12.4). */
-    fun answerAloud(question: Int) {
-        post(ConversationEvent.AnswerAloud(question))
-        owner.answerAloud(question)
-    }
+    fun answerAloud(question: Int) = post(ConversationEvent.AnswerAloud(question))
 
     /** The hook `conversation-control do=expire` (design 14.4). */
     fun endQuietTime() = post(ConversationEvent.EndQuietTime)
@@ -585,9 +585,11 @@ class ConversationEngine(
                 is Message.Step -> if (message.conversation == recordsOf && running?.record == message.record) {
                     val first = roundStep == null && state.goal?.rounds == 1
                     roundStep = message.step
+                    // The last step's words are over with it: this step may do something else, or only read.
+                    roundDoing = null
                     publish()
                     // Spec 8.9: the round's waits are over and nothing refused it, so the owner hears that his words were heard.
-                    if (first && state.replyChannel == InputChannel.VOICE) emit(ChannelOutput.Said(ConversationTexts.ON_IT))
+                    if (first && acts() && state.replyChannel == InputChannel.VOICE) emit(ChannelOutput.Said(ConversationTexts.ON_IT))
                 }
                 is Message.Doing -> if (message.conversation == recordsOf && running?.record == message.record) {
                     roundDoing = message.text
@@ -632,6 +634,8 @@ class ConversationEngine(
         onStep(event, before, step)
         commandEnded(before, step.state)
         state = step.state
+        // Before the step's own words and questions, which never wait behind progress (spec 8.9).
+        if (!acts()) narrating?.cancel()
         // Before any write of this step is queued: a pending "Delete all" keeps every conversation that is open meanwhile.
         step.state.id?.let { id -> synchronized(keeping) { keeping.forEach { it += id } } }
         try {
@@ -680,6 +684,7 @@ class ConversationEngine(
             is ConversationEffect.InterruptGoal -> running?.interrupt(effect.cause)
             is ConversationEffect.CancelGoal -> running?.cancel(effect.reason, effect.sentence)
             is ConversationEffect.EndHeldGoal -> endHeld(effect.reason, effect.sentence)
+            is ConversationEffect.AskAloud -> owner.askAloud(effect.question, effect.aloud)
             is ConversationEffect.AnswerQuestion -> owner.answer(effect.number, effect.answer, effect.leftScreen)
             is ConversationEffect.EndHandOver -> {
                 effect.act?.let(::actedFor)
@@ -753,13 +758,24 @@ class ConversationEngine(
         goals.run(scope, goal, plan(id, goal, request, resume = null), owner)
     }
 
+    // Whether the goal's round acts now, and nothing of it waits for the owner or has begun to end.
+    private fun acts(): Boolean = state.goal?.let { it.phase == GoalPhase.ACTING && it.ending == null } == true && state.question == null
+
     // Spec 8.9: progress is said while the task acts and only then, beside the outputs' queue, because words that waited in it
-    // would be old. A narration that the voice can't say at once is dropped, and the next one waits its time all the same.
+    // would be old. A narration that the voice can't say at once is dropped, and the next one waits its time all the same. The
+    // loop cancels it in the step that ends the round's acting ([process]), also before it began, so that it is never said late.
     private fun narrate(doing: String) {
-        val acts = state.goal?.let { it.phase == GoalPhase.ACTING && it.ending == null } == true && state.question == null
-        if (!acts || !state.settings.speakProgress || !mayTalk()) return
+        if (!acts() || !state.settings.speakProgress || !mayTalk() || narrating?.isActive == true) return
         val words = narration.next(doing, clock.sinceBootMillis()) ?: return
-        scope.launch { owner.narrate(words) }
+        narrating = scope.launch {
+            try {
+                owner.narrate(words)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                report("Saying a task's progress", e)
+            }
+        }
     }
 
     // Design 7.6: a held goal's next round, with the options of the input that resumed it (a yes on the card keeps the
@@ -1258,7 +1274,7 @@ class ConversationEngine(
         override fun ended(end: RoundEnd) {
             inbox.trySend(
                 Message.Change(conversation, record, { current ->
-                    if (running?.record == record) RecordBuilder.roundEnded(current, roundLedgerFrom, end.report.ledger) else current
+                    if (running?.record == record) RecordBuilder.roundEnded(current, roundLedgerFrom, end.report.ledger, end.report.acted) else current
                 }, null),
             )
             this@ConversationEngine.ended(end)
@@ -1406,6 +1422,7 @@ class ConversationEngine(
     private class Emitted(val output: ChannelOutput, val taken: TakenOutput)
 
     private fun emit(output: ChannelOutput) {
+        if (output !is ChannelOutput.Shown) narrating?.cancel()
         outputs.trySend(Emitted(output, owner.take(output)))
     }
 

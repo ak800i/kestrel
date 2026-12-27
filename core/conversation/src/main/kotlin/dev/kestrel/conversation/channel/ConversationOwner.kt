@@ -16,13 +16,18 @@ import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.HandOverKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -70,8 +75,8 @@ class ConversationOwner(
     private class Waiting<T>(val number: Int, val goal: Boolean) {
         val done = CompletableDeferred<T>()
 
-        /** The owner asked to answer it aloud ([answerAloud]). */
-        val aloud = CompletableDeferred<Unit>()
+        /** Whether the voice asks it now ([askAloud]). */
+        val aloud = MutableStateFlow(false)
     }
 
     /**
@@ -203,12 +208,13 @@ class ConversationOwner(
     }
 
     /**
-     * The owner tapped "Speak" on question [number]'s card (spec 12.4): a typed conversation's question is asked by the voice
-     * too, which says it again with the ending for a spoken answer and waits for one, by the voice's own rules, once a voice
-     * session listens. The card stays.
+     * Whether the voice asks question [number] (spec 12.4). With [aloud], as after "Speak" on its card, the voice says it again
+     * with the ending for a spoken answer and waits for one, by the voice's own rules, once a voice session listens. Without,
+     * as when the owner types his answer, the voice's asking is withdrawn, so that the end of its own wait never closes the
+     * question. The card stays, or shows now in a spoken conversation, so that the question keeps a way to answer it.
      */
-    fun answerAloud(number: Int) {
-        synchronized(lock) { openQuestion?.takeIf { it.number == number } }?.aloud?.complete(Unit)
+    fun askAloud(number: Int, aloud: Boolean) {
+        synchronized(lock) { openQuestion?.takeIf { it.number == number } }?.aloud?.value = aloud
     }
 
     /** Says what the task is doing now on the voice, when it can say it at once ([OwnerChannel.narrate]). */
@@ -274,36 +280,46 @@ class ConversationOwner(
     }
 
     // The question on the latest channel; in a spoken conversation its card too, at once for "Continue the task?" and for
-    // any other question from the moment Kestrel is off; and its words spoken for a typed one with the setting on, until the
-    // owner wants to answer it [aloud], when the voice asks it itself. The first answer wins and the others are withdrawn. A
-    // card shows over the app, so its answer leaves no screen of Kestrel's.
-    private suspend fun race(asked: ChannelQuestion, answered: Deferred<Given>, aloud: Deferred<Unit>): Given = coroutineScope {
+    // any other question from the moment Kestrel is off or the owner types his answer; and its words spoken for a typed one
+    // with the setting on. The voice asks it itself while [aloud] holds: from the start in a spoken conversation, and in a
+    // typed one from the moment the owner wants to answer it aloud, in place of the spoken words. The first answer wins and the
+    // others are withdrawn. A card shows over the app, so its answer leaves no screen of Kestrel's.
+    private suspend fun race(asked: ChannelQuestion, answered: Deferred<Given>, aloud: MutableStateFlow<Boolean>): Given = coroutineScope {
         val route = routing()
+        val byVoice = route.channel == InputChannel.VOICE
         val text = channels[InputChannel.TEXT]
         val voice = channels[InputChannel.VOICE]
         val askers = mutableListOf<Deferred<CardAnswer>>()
-        channels[route.channel]?.let { primary -> askers += async { primary.ask(asked) } }
-        if (route.channel == InputChannel.VOICE && text != null) {
+        aloud.value = byVoice
+        if (text != null) {
             askers += async {
-                if (asked.kind != QuestionKind.CONTINUE_GOAL) kestrelOn.first { on -> !on }
+                if (byVoice && asked.kind != QuestionKind.CONTINUE_GOAL) combine(kestrelOn, aloud) { on, asks -> !on || !asks }.first { it }
                 text.ask(asked)
             }
         }
-        if (route.channel == InputChannel.TEXT && voice != null) {
+        if (voice != null) {
             val copy = launch {
-                if (route.speakTyped) voice.show(ChannelOutput.Said(asked.spoken, typedCopy = true, question = asked.number, questionKind = asked.kind))
+                val words = ChannelOutput.Said(asked.spoken, typedCopy = true, question = asked.number, questionKind = asked.kind, guarded = asked.guarded)
+                if (!byVoice && route.speakTyped) voice.show(words)
             }
-            askers += async {
-                aloud.await()
-                copy.cancelAndJoin()
-                voice.ask(asked)
-            }
+            askers += async { askedAloud(voice, asked, copy, aloud) }
         }
         select<Given> {
             answered.onAwait { it }
             for (asker in askers) asker.onAwait { Given(it.answer, leftScreen = false, tap = it.act) }
         }.also { currentCoroutineContext().cancelChildren() }
     }
+
+    // The voice's asking while [aloud] holds, in place of its spoken [copy] of the question; each end of it withdraws the
+    // question from the voice.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun askedAloud(voice: OwnerChannel, asked: ChannelQuestion, copy: Job, aloud: StateFlow<Boolean>): CardAnswer =
+        aloud.transformLatest { asks ->
+            if (asks) {
+                copy.cancelAndJoin()
+                emit(voice.ask(asked))
+            }
+        }.first()
 
     /** How a hand-over or a permission request ended: its [value], and the number of the owner's tap that ended it ([act]). */
     private class Ended<T>(val value: T, val act: Long?)

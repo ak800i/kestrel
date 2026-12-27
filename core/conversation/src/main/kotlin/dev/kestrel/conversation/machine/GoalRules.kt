@@ -188,26 +188,38 @@ internal object GoalRules {
         }
     }
 
-    /** "Reply…" on question [question]'s card: 5 minutes from the tap, and the owner's touches interrupt nothing. */
+    /**
+     * "Reply…" on question [question]'s card: 5 minutes from the tap, the owner's touches interrupt nothing, and the voice no
+     * longer asks, because its silence after 15 s would end the question while he types.
+     */
     fun replyOpened(state: ConversationState, question: Int): MachineStep {
         val open = state.question?.takeIf { it.number == question } ?: return MachineStep(state)
         val number = state.timers.question + 1
         return MachineStep(
             state.copy(question = open.copy(replyOpen = true), timers = state.timers.copy(question = number)),
-            listOf(ConversationEffect.StartTimer(Timer.QUESTION, number, REPLY_MILLIS)),
+            listOf(ConversationEffect.StartTimer(Timer.QUESTION, number, REPLY_MILLIS), ConversationEffect.AskAloud(question, aloud = false)),
         )
     }
 
     /**
-     * "Speak" on question [question]'s card (spec 12.4): the wait starts again, because a voice session may need seconds to
-     * load before the owner can answer; the voice's own wait then ends the question.
+     * The first words in Kestrel's own field while a question waits are the start of its typed answer, as "Reply…" is. A
+     * confirmation takes no typed answer, so its short wait stays.
+     */
+    fun composing(state: ConversationState): MachineStep {
+        val open = state.question?.takeIf { state.composing && !it.replyOpen && it.kind != QuestionKind.CONFIRM } ?: return MachineStep(state)
+        return replyOpened(state, open.number)
+    }
+
+    /**
+     * "Speak" on question [question]'s card (spec 12.4): the voice asks it, and its kind's wait starts again, because a voice
+     * session may need seconds to load before the owner can answer; the voice's own wait then ends the question.
      */
     fun answerAloud(state: ConversationState, question: Int): MachineStep {
-        if (state.question?.number != question) return MachineStep(state)
+        val open = state.question?.takeIf { it.number == question } ?: return MachineStep(state)
         val number = state.timers.question + 1
         return MachineStep(
-            state.copy(timers = state.timers.copy(question = number)),
-            listOf(ConversationEffect.StartTimer(Timer.QUESTION, number, QUESTION_MILLIS)),
+            state.copy(question = open.copy(replyOpen = false), timers = state.timers.copy(question = number)),
+            listOf(ConversationEffect.StartTimer(Timer.QUESTION, number, waitFor(open.kind)), ConversationEffect.AskAloud(question, aloud = true)),
         )
     }
 

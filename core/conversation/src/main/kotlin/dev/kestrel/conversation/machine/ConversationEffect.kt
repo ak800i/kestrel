@@ -60,6 +60,12 @@ sealed interface ConversationEffect {
     /** Answers question [number]; [leftScreen] when the owner gave the answer on Kestrel's own screen, a typed input (design 10.3). */
     data class AnswerQuestion(val number: Int, val answer: ChannelAnswer, val leftScreen: Boolean = false) : ConversationEffect
 
+    /**
+     * The voice asks question [question] and waits for its spoken answer ([aloud]), or takes its asking back, because the owner
+     * types his answer and the voice's own short wait must not end the question meanwhile (spec 12.4). The card stays.
+     */
+    data class AskAloud(val question: Int, val aloud: Boolean) : ConversationEffect
+
     /** Ends hand-over [number] with [end]: for the owner's [act] ("Kestrel, continue"), or by itself (null), as at its 3 minutes. */
     data class EndHandOver(val number: Int, val end: HandOverEnd, val act: OwnerAct? = null) : ConversationEffect
 

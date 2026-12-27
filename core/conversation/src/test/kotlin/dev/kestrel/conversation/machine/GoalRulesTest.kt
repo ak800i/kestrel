@@ -151,15 +151,17 @@ class GoalRulesTest : MachineTesting() {
         assertTrue(step(idle, ConversationEvent.BackgroundRefused(0)).effects.isEmpty())
     }
 
-    // Spec 12.4: a voice session may need seconds to load, so "Speak" on a card starts the question's wait again, and the end of
-    // the older wait changes nothing; a card that ended meanwhile starts none.
+    // Spec 12.4: a voice session may need seconds to load, so "Speak" on a card starts the question's own wait again, which for a
+    // confirmation stays short, and the end of the older wait changes nothing; a card that ended meanwhile starts none.
     @Test
     fun speakOnAnOpenQuestionsCardStartsItsWaitAgain() {
         val asking = asked(acting(), 4, QuestionKind.CONFIRM)
 
         val aloud = step(asking, ConversationEvent.AnswerAloud(4))
 
-        assertEquals(ConversationEffect.StartTimer(Timer.QUESTION, asking.timers.question + 1, GoalRules.QUESTION_MILLIS), aloud.effect<ConversationEffect.StartTimer>())
+        assertEquals(ConversationEffect.StartTimer(Timer.QUESTION, asking.timers.question + 1, GoalRules.CONFIRM_MILLIS), aloud.effect<ConversationEffect.StartTimer>())
+        val free = asked(acting(), 5, QuestionKind.FREE)
+        assertEquals(GoalRules.QUESTION_MILLIS, step(free, ConversationEvent.AnswerAloud(5)).effect<ConversationEffect.StartTimer>().millis)
         assertTrue(step(aloud.state, ConversationEvent.TimerEnded(Timer.QUESTION, asking.timers.question)).effects.isEmpty())
         assertTrue(step(asking, ConversationEvent.AnswerAloud(3)).effects.isEmpty())
     }

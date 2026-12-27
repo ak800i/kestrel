@@ -47,6 +47,7 @@ import dev.kestrel.conversation.goal.ScreenTurn
 import dev.kestrel.conversation.local.LocalRequests
 import dev.kestrel.conversation.machine.ConversationEvent
 import dev.kestrel.conversation.machine.ConversationState
+import dev.kestrel.conversation.machine.GoalRules
 import dev.kestrel.conversation.machine.HoldReason
 import dev.kestrel.conversation.machine.MachineStep
 import dev.kestrel.conversation.machine.QuietClock
@@ -269,10 +270,14 @@ class ConversationEngineTest {
         environment.beforeCall = { call -> if (call % 2 == 0) seen += engine.view.value.doing }
         engine = engine(environment, mayTalk = { may })
         engine.restore()
+        val shown = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.view.collect { view -> view.doing?.let(shown::add) } }
 
         engine.submit(typed("Open the fixtures"))
         runCurrent()
-        assertEquals(listOf<String?>("Opening the fixtures"), seen)
+        assertEquals("Opening Kestrel fixtures", shown.distinct().single())
+        // The next step has begun, which does something else, so the bar no longer shows the last one.
+        assertEquals(listOf<String?>(null), seen)
         assertTrue(voice.narrated.isEmpty())
         assertNull(engine.view.value.doing)
 
@@ -280,13 +285,142 @@ class ConversationEngineTest {
         runCurrent()
         engine.submit(typed("Open the fixtures"))
         runCurrent()
-        assertEquals(listOf("Opening the fixtures" to true), voice.narrated)
+        assertEquals(listOf("Opening Kestrel fixtures" to true), voice.narrated)
 
         may = false
         advanceTimeBy(20_000)
         engine.submit(spoken("Open the fixtures"))
         runCurrent()
         assertEquals(1, voice.narrated.size)
+    }
+
+    private var narrationsEnded = 0
+
+    // An engine whose task's first step is being said, and whose voice speaks on until its narration is cancelled.
+    private suspend fun TestScope.narrating(vararg then: JsonObject): ConversationEngine {
+        settings.value = ConversationSettings(speakProgress = true)
+        voice.onNarrate = {
+            try {
+                awaitCancellation()
+            } finally {
+                narrationsEnded++
+            }
+        }
+        val environment = environment(openApp, *then)
+        val asked = CompletableDeferred<Unit>()
+        environment.beforeCall = { call -> if (call == 2) asked.await() }
+        val engine = engine(environment)
+        engine.restore()
+        engine.submit(typed("Open the fixtures"))
+        runCurrent()
+        assertEquals(1, voice.narrated.size)
+        assertEquals(0, narrationsEnded)
+        next = { asked.complete(Unit) }
+        return engine
+    }
+
+    private var next: () -> Unit = {}
+
+    // Spec 8.9: progress belongs to a round that acts, so whatever ends or stops the round's acting also ends its words, and a
+    // question's spoken copy never waits behind them.
+    @Test
+    fun aNarrationEndsWithAQuestion() = scope.runTest {
+        val question = ScriptedModel.call("ask_user", null, null, null, "question" to "Which one?")
+        narrating(question)
+        next()
+        runCurrent()
+        assertEquals(1, narrationsEnded)
+        assertEquals("Which one?", (voice.shown.last() as ChannelOutput.Said).text)
+    }
+
+    @Test
+    fun aNarrationEndsWithAPause() = scope.runTest {
+        val engine = narrating(fail)
+        engine.signal(PhoneSignal.LOCKED)
+        runCurrent()
+        assertEquals(1, narrationsEnded)
+    }
+
+    @Test
+    fun aNarrationEndsWithAStop() = scope.runTest {
+        val engine = narrating(fail)
+        engine.submit(input(InputChannel.TEXT, InputIntent.Stop))
+        runCurrent()
+        assertEquals(1, narrationsEnded)
+    }
+
+    @Test
+    fun aNarrationEndsWithTheTasksReport() = scope.runTest {
+        narrating(fail)
+        next()
+        runCurrent()
+        assertEquals(1, narrationsEnded)
+        assertTrue(voice.texts().last().startsWith("Ended failed_by_model"))
+    }
+
+    // The stop is handled between the step's message and the narration's first run: nothing is said of a task that stopped.
+    @Test
+    fun aNarrationWhoseTaskStoppedBeforeItBeganIsNeverSaid() = scope.runTest {
+        settings.value = ConversationSettings(speakProgress = true)
+        val environment = environment(openApp, fail)
+        val engine = engine(environment)
+        // The first look at the screen after the app opened comes right after the step's message, before the loop runs again.
+        environment.screen.onSnapshot = { if (environment.screen.actions.isNotEmpty()) engine.submit(input(InputChannel.TEXT, InputIntent.Stop)) }
+        engine.restore()
+        engine.submit(typed("Open the fixtures"))
+        runCurrent()
+        assertTrue(voice.narrated.isEmpty())
+    }
+
+    // Spec 8.9: "On it." answers a command whose task works; a stop that came first has ended it.
+    @Test
+    fun aStoppedCommandIsNotAcknowledged() = scope.runTest {
+        lateinit var engine: ConversationEngine
+        // The round takes the screen's turn as it starts and again right before its first step's message, so the loop reads the
+        // stop before that message.
+        var turns = 0
+        val turn = FakeScreenTurn {
+            if (++turns == 2) engine.submit(input(InputChannel.VOICE, InputIntent.Stop))
+            false
+        }
+        engine = engine(environment(fail), screen = turn)
+        engine.restore()
+
+        engine.submit(spoken("Open the fixtures"))
+        runCurrent()
+
+        assertFalse(ConversationTexts.ON_IT in voice.texts())
+    }
+
+    // Spec 12.4: the voice's own wait for an answer is 15 s, after which silence closes the question, so it must not run while
+    // the owner types: "Reply…" or his first words take the question back from the voice, and the card stays.
+    @Test
+    fun typingTakesAQuestionBackFromTheVoice() = scope.runTest {
+        val question = ScriptedModel.call("ask_user", null, null, null, "question" to "Which one?")
+        val types = listOf<(ConversationEngine) -> Unit>({ it.replyOpened(it.view.value.question!!) }, { it.composing(true) })
+        val engine = engine(environment(question, question, fail))
+        engine.restore()
+        engine.submit(typed("Ask me"))
+        runCurrent()
+        for ((index, type) in types.withIndex()) {
+            val number = engine.view.value.question!!
+            engine.answerAloud(number)
+            runCurrent()
+            assertEquals(number, voice.asked.last().number)
+
+            type(engine)
+            runCurrent()
+
+            assertEquals(index + 1, voice.withdrawn.size)
+            assertEquals(number, engine.view.value.question)
+            assertTrue(number !in text.withdrawn)
+            // Beyond the voice's wait and the card's 2 minutes, he still types.
+            advanceTimeBy(GoalRules.QUESTION_MILLIS + 1_000)
+            assertEquals(number, engine.view.value.question)
+            engine.submit(input(InputChannel.TEXT, InputIntent.Answer(ChannelAnswer.Text("The first"), number)))
+            runCurrent()
+            engine.composing(false)
+        }
     }
 
     // Spec 22.2.6: the model chosen before the first command is the conversation's: its rounds get it, its view shows it,

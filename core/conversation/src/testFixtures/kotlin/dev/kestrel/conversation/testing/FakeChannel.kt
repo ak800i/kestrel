@@ -40,8 +40,12 @@ class FakeChannel(override val kind: InputChannel) : OwnerChannel {
     /** What the channel was given to say of a task's progress, and whether the owner had typed the request. */
     val narrated = mutableListOf<Pair<String, Boolean>>()
 
+    /** Runs while the channel says a narration: a test may hold it there, as a voice that still speaks it. */
+    var onNarrate: suspend () -> Unit = {}
+
     override suspend fun narrate(text: String, typed: Boolean) {
         narrated += text to typed
+        onNarrate()
     }
 
     /** How many outputs' places the channel gave as the engine emitted them ([OwnerChannel.take]). */
@@ -54,9 +58,16 @@ class FakeChannel(override val kind: InputChannel) : OwnerChannel {
 
     override suspend fun ask(question: ChannelQuestion): CardAnswer {
         asked += question
-        val answer = answers.removeFirstOrNull() ?: awaitCancellation()
+        val answer = answers.removeFirstOrNull() ?: try {
+            awaitCancellation()
+        } finally {
+            withdrawn += question.number
+        }
         return CardAnswer(answer, taps())
     }
+
+    /** The numbers of the questions that the conversation withdrew from the channel, in order. */
+    val withdrawn = mutableListOf<Int>()
 
     /** How the channel took part in each hand-over, as its own channel or as the copy of its card (plan 7F). */
     val handOverParts = mutableListOf<HandOverPart>()

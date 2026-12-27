@@ -4,6 +4,7 @@ import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.PermissionEnd
 import dev.kestrel.conversation.model.ChannelAnswer
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.safety.Category
 import dev.kestrel.safety.Confirmation
 import dev.kestrel.safety.HandOver
 
@@ -27,8 +28,8 @@ interface OwnerChannel {
 
     /**
      * Says [text], what the task is doing now (spec 8.9), at once or not at all: while anything else of Kestrel's is spoken
-     * or waits to be, it is dropped, because it is old by the time that it could play. [typed]: the owner typed the request.
-     * Only the voice speaks.
+     * or waits to be, or the voice has not loaded, it is dropped, because it is old by the time that it could play.
+     * Cancelling the call ends its speech at once. [typed]: the owner typed the request. Only the voice speaks.
      */
     suspend fun narrate(text: String, typed: Boolean) = Unit
 
@@ -94,13 +95,14 @@ sealed interface ChannelOutput {
      * with Kestrel's own voice while Kestrel is off and with the voice session while it is on, as Kestrel is when their
      * turn comes (design 11 of sub-project 7; plan 7F). [question]: they are the spoken copy of the conversation's
      * question with this number, whose end also ends them (plan 7F), and [questionKind] is its kind, which chooses how the
-     * spoken copy ends ([QuestionEnding]).
+     * spoken copy ends ([QuestionEnding]). [guarded] is the question's own ([ChannelQuestion.guarded]).
      */
     data class Said(
         val text: String,
         val typedCopy: Boolean = false,
         val question: Int? = null,
         val questionKind: QuestionKind? = null,
+        val guarded: Boolean = false,
     ) : ChannelOutput {
         override fun toString(): String = "Said(${text.length} chars, typedCopy=$typedCopy, question=$question)"
     }
@@ -141,6 +143,13 @@ data class ChannelQuestion(
     val confirmation: Confirmation? = null,
     val highest: Int = 0,
 ) {
+    /**
+     * Whether a spoken answer counts only once no other app's audio plays (D32 item 17 of sub-project 5; spec 12.4): a
+     * confirmation that sends or deletes, and the screenshot question, because a video's "yes" must not approve them.
+     */
+    val guarded: Boolean
+        get() = kind == QuestionKind.SCREENSHOT || confirmation?.category == Category.SENDING || confirmation?.category == Category.DELETING
+
     override fun toString(): String =
         "ChannelQuestion(number=$number, kind=$kind, text=${text.length} chars, spoken=${spoken.length} chars, choices=${choices.size}, " +
             "confirmation=$confirmation, highest=$highest)"
