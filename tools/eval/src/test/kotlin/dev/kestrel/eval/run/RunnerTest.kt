@@ -1159,7 +1159,7 @@ class RunnerTest {
         val handOver = runner().run(task(), DryScripts("[]"), 2, "cedar otter")
         assertTrue(handOver.text(), handOver.text().endsWith(" asked=hand-over/PERMISSION reason=asked"))
 
-        // The run's "no" to "Continue the goal?" cancels the goal too.
+        // The run's "no" to "Continue the task?" cancels the goal too.
         questions.add("phase=paused work=idle handOver=none confirming=none asking=continue question=continue-goal")
         polls = 0
         val paused = runner().run(task(), DryScripts("[]"), 3, "amber lynx")
