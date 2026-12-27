@@ -95,63 +95,56 @@ class TextEditor(
         by: Editor = Editor.OWNER,
     ): ActionResult {
         val field = field(key) ?: return NOT_ON_SCREEN
-        return replace(field, field.node.shownText().orEmpty(), start, end, replacement, selectionStart, selectionEnd, by)
+        val first = field.node.shownText().orEmpty()
+        if (start < 0 || start > end || end > first.length) return CHANGED
+        return edit(field, by, changed = CHANGED, otherText = NOT_TAKEN) { now, password ->
+            FieldEdit(now, start, end, replacement, selectionStart, selectionEnd).takeIf { same(now, first, password) }
+        }
     }
 
-    // [replace] in [field], whose offsets were planned on its text [first].
-    private suspend fun replace(
+    /**
+     * Makes the edit that [plan] gives for the text that [field] holds right before each write ([EditWriter]), also told
+     * whether it is a password field. [changed] is the result when nothing was written because [plan] gave none, and
+     * [otherText] when the field shows another text after the write.
+     */
+    private suspend fun edit(
         field: Field,
-        first: String,
-        start: Int,
-        end: Int,
-        replacement: String,
-        selectionStart: Int,
-        selectionEnd: Int,
         by: Editor,
+        changed: ActionResult,
+        otherText: ActionResult,
+        plan: (now: String, password: Boolean) -> FieldEdit?,
     ): ActionResult {
         if (!field.element.editable) return NOT_A_FIELD
         if (!field.node.isEnabled) return DISABLED
-        if (start < 0 || start > end || end > first.length) return CHANGED
         val connection = connect(field)
-        if (!field.node.refresh()) return NOT_ON_SCREEN
         val password = password(field)
-        val before = field.node.shownText().orEmpty()
-        if (!same(before, first, password)) return CHANGED
-        val expected = before.substring(0, start) + replacement + before.substring(end)
-        val phone = phone(field)
-        if (connection != null) {
-            val sent = snapshots.now()
-            withContext(Dispatchers.Main) {
-                connection.setSelection(start, end)
-                connection.commitText(replacement, 1, null)
-                // The commit leaves the cursor there already; a field that formats its text puts it after the formatting.
-                if (selectionStart != selectionEnd || selectionStart != start + replacement.length) {
-                    connection.setSelection(selectionStart, selectionEnd)
-                }
-            }
-            if (shows(field.node, expected, password, phone)) return edited(ActionMethod.INPUT_METHOD, sent, by)
-        }
-        if (password && expected.isNotEmpty()) return NOT_TAKEN
-        if (!field.node.refresh() || !same(field.node.shownText().orEmpty(), before, password)) return NOT_TAKEN
-        return setText(field, expected, selectionStart, selectionEnd, by)
+        return write(LiveField(field, connection, password, phone(field)), by, changed, otherText) { plan(it, password) }
     }
+
+    private suspend fun write(target: LiveField, by: Editor, changed: ActionResult, otherText: ActionResult, plan: (String) -> FieldEdit?): ActionResult =
+        when (EditWriter.write(target, plan)) {
+            EditEnd.COMMITTED -> edited(ActionMethod.INPUT_METHOD, target.sent, by)
+            EditEnd.SET -> edited(ActionMethod.ACTION, target.sent, by)
+            EditEnd.CHANGED -> changed
+            EditEnd.GONE -> NOT_ON_SCREEN
+            EditEnd.NOT_TAKEN -> NOT_TAKEN
+            EditEnd.OTHER_TEXT -> otherText
+        }
 
     /**
      * Adds [text] at the start ([atStart]) or the end of the field with [key] and keeps the text that the field holds (the
      * agent's `type_text` with `at`, plan 9B's fix round 2). [held] is the field's value in the snapshot that the caller
-     * decided on. The offset comes from the field's own text at this moment ([Insertions]), and [replace] makes the edit and
-     * reads it back; a field that no longer holds [held], now or once it has connected, as when the focus brings back an
-     * app's draft, gets nothing ([ActionResult.HELD_CHANGED]). It acts only on an editable element that [expected] accepts,
-     * as [focusField] does, and gives [ActionResult.CHANGED] otherwise.
+     * decided on. The offset comes from the field's own text right before the write ([Insertions]); a field that no longer
+     * holds [held] then, as when the focus brings back an app's draft, gets nothing ([ActionResult.HELD_CHANGED]), and one
+     * that shows another text than [held] with [text] after the write gives [ActionResult.OTHER_TEXT]. It acts only on an
+     * editable element that [expected] accepts, as [focusField] does, and gives [ActionResult.CHANGED] otherwise.
      */
     suspend fun insert(key: String, atStart: Boolean, text: String, held: String, expected: (ScreenElement) -> Boolean): ActionResult {
         val field = field(key) ?: return NOT_ON_SCREEN
         if (!expected(field.element)) return ActionResult.CHANGED
-        val shown = field.node.shownText().orEmpty()
-        val offset = Insertions.offset(shown, held, atStart) ?: return ActionResult.HELD_CHANGED
-        val cursor = offset + text.length
-        val result = replace(field, shown, offset, offset, text, cursor, cursor, Editor.AGENT)
-        return if (result == CHANGED) ActionResult.HELD_CHANGED else result
+        return edit(field, Editor.AGENT, changed = ActionResult.HELD_CHANGED, otherText = ActionResult.OTHER_TEXT) { now, _ ->
+            Insertions.offset(now, held, atStart)?.let { FieldEdit(now, it, it, text, it + text.length, it + text.length) }
+        }
     }
 
     /**
@@ -190,7 +183,11 @@ class TextEditor(
             if (changes(field.node, before)) return edited(ActionMethod.INPUT_METHOD, sent, Editor.OWNER)
         }
         if (password(field)) return NOT_TAKEN
-        return setText(field, before.substring(0, start) + "\n" + before.substring(end), start + 1, start + 1)
+        // After a key that the field may have taken late, a text that changed is no reason to say the command again.
+        val changed = if (connection == null) CHANGED else NOT_TAKEN
+        return write(LiveField(field, connection = null, password = false, phone(field)), Editor.OWNER, changed, NOT_TAKEN) { now ->
+            FieldEdit(now, start, end, "\n", start + 1, start + 1).takeIf { sameText(now, before) }
+        }
     }
 
     /**
@@ -446,15 +443,46 @@ class TextEditor(
     private fun isPassword(editor: EditorInfo): Boolean =
         editor.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION) in PASSWORD_TYPES
 
-    /** Sets the whole [text] with the set-text action, then the selection, and reads it back. */
-    private suspend fun setText(field: Field, text: String, selectionStart: Int, selectionEnd: Int, by: Editor = Editor.OWNER): ActionResult {
-        if (!field.node.refresh()) return NOT_ON_SCREEN
-        // Compose reads the argument as a String, so it must be one (research r17).
-        val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        val sent = snapshots.now()
-        if (!field.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) return NOT_TAKEN
-        setSelection(field.node, selectionStart, selectionEnd)
-        return if (shows(field.node, text, password(field), phone(field))) edited(ActionMethod.ACTION, sent, by) else NOT_TAKEN
+    /** [field] with the [connection] that its app started, or null, for [EditWriter]. */
+    private inner class LiveField(
+        private val field: Field,
+        private val connection: InputMethod.AccessibilityInputConnection?,
+        private val password: Boolean,
+        private val phone: Boolean,
+    ) : EditedField {
+        /** The time right before the newest write. */
+        var sent = 0L
+            private set
+
+        override val connected: Boolean get() = connection != null
+
+        override fun read(): String? = if (field.node.refresh()) field.node.shownText().orEmpty() else null
+
+        override suspend fun <T> atConnection(block: () -> T): T = withContext(Dispatchers.Main) { block() }
+
+        override fun commit(edit: FieldEdit) {
+            val connection = checkNotNull(connection)
+            sent = snapshots.now()
+            connection.setSelection(edit.start, edit.end)
+            connection.commitText(edit.replacement, 1, null)
+            // The commit leaves the cursor there already; a field that formats its text puts it after the formatting.
+            if (edit.selectionStart != edit.selectionEnd || edit.selectionStart != edit.start + edit.replacement.length) {
+                connection.setSelection(edit.selectionStart, edit.selectionEnd)
+            }
+        }
+
+        // Kestrel cannot read a password, so it never sets one whole; it only empties the field.
+        override fun set(edit: FieldEdit): Boolean {
+            if (password && edit.result.isNotEmpty()) return false
+            // Compose reads the argument as a String, so it must be one (research r17).
+            val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, edit.result) }
+            sent = snapshots.now()
+            if (!field.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) return false
+            setSelection(field.node, edit.selectionStart, edit.selectionEnd)
+            return true
+        }
+
+        override suspend fun shows(text: String): Boolean = shows(field.node, text, password, phone)
     }
 
     /**

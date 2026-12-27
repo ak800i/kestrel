@@ -47,6 +47,12 @@ sealed interface ActionResult {
         val HELD_CHANGED = Failed("The field's text changed before the typing, so nothing was typed. Read its text now and decide again.", untouched = true)
 
         /**
+         * Kestrel added a text to a field, which then showed another text than the two together: its app changed the text in
+         * the moment of the write, or rewrote what came in.
+         */
+        val OTHER_TEXT = Failed("The field's text changed during the typing, so it is not the text that was asked for. Read its text now and correct it.")
+
+        /**
          * A press that may or may not have worked: Android answered the node action with false, although apps sometimes
          * act all the same, or did not report the end of a gesture (design D32 item 29 of sub-project 5). Kestrel did not
          * press again; the caller looks at the screen before it tries again.

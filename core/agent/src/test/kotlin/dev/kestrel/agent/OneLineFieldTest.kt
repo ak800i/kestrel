@@ -178,4 +178,23 @@ class OneLineFieldTest {
         assertFalse(harness.requestText(2), "not the text that I typed" in harness.requestText(2))
         assertEquals("Gate 1", harness.owner.confirmations.last().content)
     }
+
+    // The app changed the field in the moment of the write, which only the editor's read-back finds: the joined text is not
+    // the text that the task typed, so the check before a send stops it.
+    @Test
+    fun aTextThatTheAppJoinedDuringTheTypingIsNotSent() = runTest {
+        val harness = compose("", "\n2 bags", TextPlace.END, call("tap", "Send", null, null, "reason" to "send it", "category" to "sending"))
+        val key = harness.screen.oneLineFields.single()
+        harness.screen.outcome = { action ->
+            if (action is ScreenAction.SetText) harness.screen.current = FakeScreen.typed(harness.screen.current!!, key, "2 bagsGate 1")
+            ActionOutcome(done = action !is ScreenAction.SetText, reason = "The field's text changed during the typing.")
+        }
+        harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.YES)
+
+        harness.run("Send Ana the message")
+
+        assertTrue(harness.requestText(2), "not the text that I typed" in harness.requestText(2))
+        assertEquals(emptyList<ScreenAction>(), harness.screen.actions.filterIsInstance<ScreenAction.Tap>())
+        assertFalse(audited(harness), "It typed" in audited(harness))
+    }
 }
