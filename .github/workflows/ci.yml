@@ -27,8 +27,24 @@ jobs:
 
   build:
     if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == '' || inputs.clean_device == '9a-release-audit'
+    # The Gradle gate (CODING_STANDARDS.md) in parts that run side by side. The first part is the whole gate without the tasks
+    # that the other parts run, so a check that a module gains later runs there; scripts/tests/Workflows.Tests.ps1 checks
+    # that each task that one part leaves out is another part's. Each part's profile shows what its tasks take.
+    name: build (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: audit
+            tasks: ':build-logic:convention:check :repositories:check check kestrelAudit -x lint -x test'
+          - part: lint
+            tasks: 'lint'
+          - part: app tests
+            tasks: ':app:test'
+          - part: module tests
+            tasks: 'test -x :app:test'
     steps:
       - uses: actions/checkout@v7
       - name: Resolve the release candidate separately from the control APKs
@@ -44,11 +60,13 @@ jobs:
           ref: ${{ steps.candidate.outputs.pin }}
           persist-credentials: false
       - uses: ./.github/actions/setup-android
-      - name: Unit tests, Android lint, ktlint, the device tests' build and the privacy audit
+        with:
+          save-downloads: ${{ matrix.part == 'audit' }}
+      - name: The part's Gradle tasks
         shell: pwsh
-        run: ./scripts/gradle.ps1 :build-logic:convention:check :repositories:check check kestrelAudit
+        run: ./scripts/gradle.ps1 ${{ matrix.tasks }} --profile
       - name: Assemble and verify the actual candidate release, without signing or publishing it
-        if: inputs.clean_device == '9a-release-audit'
+        if: inputs.clean_device == '9a-release-audit' && matrix.part == 'audit'
         shell: pwsh
         env:
           CANDIDATE: ${{ steps.candidate.outputs.pin }}
@@ -68,11 +86,18 @@ jobs:
         run: |
           git status --porcelain
           test -z "$(git status --porcelain)"
+      - name: Upload the profile
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: profile (${{ matrix.part }})
+          path: build/reports/profile/
+          retention-days: 7
       - name: Upload reports
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: reports
+          name: reports (${{ matrix.part }})
           path: |
             **/build/reports/
             **/build/test-results/
@@ -121,20 +146,23 @@ jobs:
         shell: pwsh
         run: ./scripts/test-scripts.ps1 -Part Text
 
-  # Proves in each Windows shell what the tests prove with a stand-in for Gradle: Gradle provisions the release that
-  # gradle/gradle-daemon-jvm.properties names, whatever Java the runner has, and the scripts take it. The build job proves
-  # it on Linux, where it sets up the same JDK.
+  # Proves in each shell what the tests prove with a stand-in for Gradle: Gradle provisions the release that
+  # gradle/gradle-daemon-jvm.properties names, whatever Java the runner has, and the scripts take it. The build
+  # jobs do not prove it, because they restore the JDK from a cache.
   jdk:
     if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
-    name: the build's JDK (windows-2025, ${{ matrix.shell }})
-    runs-on: windows-2025
+    name: the build's JDK (${{ matrix.host.os }}, ${{ matrix.host.shell }})
+    runs-on: ${{ matrix.host.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shell: [powershell, pwsh]
+        host:
+          - { os: windows-2025, shell: powershell }
+          - { os: windows-2025, shell: pwsh }
+          - { os: ubuntu-24.04, shell: pwsh }
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-jdk
         with:
-          shell: ${{ matrix.shell }}
+          shell: ${{ matrix.host.shell }}
