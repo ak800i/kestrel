@@ -57,7 +57,7 @@ import java.util.Locale
  * `benchmark-replay` reads back ([decode]) to send it again with this build's code ([dev.kestrel.agent.replay.RequestReplay]);
  * and one line of the kind `formatting` for each reading of a list's formatting, its measurements only ([FormattingTrace]).
  * Every value on kestrel-aw is AndroidWorld's fixture data (decision 19). A screenshot is never written (spec 11.6, D35):
- * an image part is its type and size only, and a decoded request leaves it out and counts it. A step's system prompt and
+ * an image part is its type and size only, nor is the text of Claude's thinking ([ReasoningState.withoutThinkingText]), and a decoded request leaves it out and counts it. A step's system prompt and
  * tools are written as their SHA-256 only, because a replay builds them again; the vault's values never reach the record
  * ([TaskSafetyRecord]).
  */
@@ -255,13 +255,14 @@ internal object BenchmarkRequests {
         is AssistantPart.Text -> buildJsonObject { put("text", part.text) }
         is AssistantPart.ToolCall -> buildJsonObject { put("call", call(part)) }
         is AssistantPart.Reasoning -> buildJsonObject {
+            val state = part.state.withoutThinkingText()
             put(
                 "reasoning",
                 buildJsonObject {
-                    put("style", part.state.style.name)
-                    put("provider", part.state.providerId)
-                    put("model", part.state.modelId)
-                    put("payload", part.state.payload)
+                    put("style", state.style.name)
+                    put("provider", state.providerId)
+                    put("model", state.modelId)
+                    put("payload", state.payload)
                 },
             )
         }

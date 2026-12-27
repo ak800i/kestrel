@@ -32,7 +32,7 @@ data class ModelTarget(
 
 /**
  * Per-target switches of the adapters (design D4, D5, D12 and D17): [chatgptPlan] makes the Responses adapter follow the
- * ChatGPT plan's preview limits and map its error codes; [stripThinking] and [messagesPath] act in the Anthropic adapter
+ * ChatGPT plan's preview limits and map its error codes; [messagesPath] acts in the Anthropic adapter
  * (unless discovery specified the exact endpoint); [sanitizeToolCallIds] is kept for plan 4C, which sets it for Copilot's Claude route, but
  * no adapter reads it, because the Anthropic adapter rewrites tool-use IDs to Anthropic's pattern on every request;
  * [wire] chooses the wire format of a VERTEX or AZURE model (null: the adapter's own rule); [compat] replaces the model's
@@ -40,7 +40,6 @@ data class ModelTarget(
  */
 data class StyleOptions(
     val chatgptPlan: Boolean = false,
-    val stripThinking: Boolean = false,
     val sanitizeToolCallIds: Boolean = false,
     val messagesPath: String = "/v1/messages",
     val wire: RequestStyle? = null,

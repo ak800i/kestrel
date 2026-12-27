@@ -24,7 +24,7 @@ class ModelTargetTest {
         assertFalse(printed, printed.contains("secret-project") || printed.contains("123456789012"))
         assertEquals(
             "ModelTarget(provider=google-vertex, style=VERTEX, modelIdLength=40, options=StyleOptions(chatgptPlan=false, " +
-                "stripThinking=false, sanitizeToolCallIds=false, messagesPath=/v1/messages, wire=ANTHROPIC, compat=null, stream=null))",
+                "sanitizeToolCallIds=false, messagesPath=/v1/messages, wire=ANTHROPIC, compat=null, stream=null))",
             printed,
         )
     }

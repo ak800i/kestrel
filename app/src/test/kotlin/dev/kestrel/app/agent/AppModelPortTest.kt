@@ -55,7 +55,7 @@ class AppModelPortTest {
         assertEquals("claude-haiku-5-5", info.lightweight.id)
         assertTrue(info.lightweight.signedThinking)
         assertTrue(info.versatile.signedThinking)
-        assertFalse(ModelInfos.of(profile("github-copilot", "claude-sonnet-5-5"), null, emptyList()).versatile.signedThinking)
+        assertTrue(ModelInfos.of(profile("github-copilot", "claude-opus-5.6"), null, emptyList()).versatile.signedThinking)
         assertFalse(ModelInfos.of(anthropic, null, emptyList()).lightweight.signedThinking)
         val local = ModelInfos.of(profile("ollama", "qwen3:4b", local = LocalServerKind.OLLAMA), null, listOf(DiscoveredModel("qwen3:4b", "qwen3:4b", contextWindow = 8_192)))
         assertTrue(local.localOllama)
