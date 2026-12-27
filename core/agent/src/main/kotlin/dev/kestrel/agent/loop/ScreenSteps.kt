@@ -289,7 +289,9 @@ internal class ScreenSteps(private val run: TaskRun) {
         val oneLine = given is AgentCall.TypeText && field != null && OneLineText.hasBreak(given.text) &&
             !run.ports.screen.takesLineBreaks(field, entry.expect)
         val call = if (given is AgentCall.TypeText && oneLine) {
-            val text = OneLineText.of(given.text) ?: return Done(given.tool, Outcome.Failed(OneLineText.REFUSED), entry, after = run.fresh())
+            // The port types nothing when the field's text is no longer the one of [before], which its label shows ([Expect]).
+            val text = OneLineText.of(given.text, before.element(field)?.text.orEmpty(), given.at)
+                ?: return Done(given.tool, Outcome.Failed(OneLineText.REFUSED), entry, after = run.fresh())
             given.copy(text = text)
         } else {
             given
@@ -365,7 +367,8 @@ internal class ScreenSteps(private val run: TaskRun) {
             oneLine && outcome.done -> OneLineText.LEFT_OUT
             else -> null
         }?.let(Redacted::kestrel)
-        return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra, measured = outcome.measured, readout = readout)
+        val typed = (call as? AgentCall.TypeText)?.takeIf { outcome.done }
+        return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra, measured = outcome.measured, readout = readout, typed = typed)
     }
 
     // A press carries the checks that the port runs again on the snapshot that it presses on, because the screen can change

@@ -245,6 +245,26 @@ class CompletionAuditTest {
         assertEquals(AuditOutcome.Accepted, report.audit)
     }
 
+    // Review of release 1.3.3: beside a right exact answer, a summary with a time that no screen showed was accepted, and the
+    // owner heard it. The summary is checked too, and only its wording is free.
+    @Test
+    fun theAuditChecksEveryClaimOfTheSpokenSummaryBesideARightExactAnswer() = runTest {
+        val harness = harness(
+            finish("Ana will arrive at five.", "See you tomorrow!", answer = "tomorrow"),
+            rejected("the time five"),
+            finish("Ana will arrive tomorrow.", "See you tomorrow!", answer = "tomorrow"),
+            accepted,
+        )
+
+        val report = harness.run("When will Ana arrive?")
+
+        val audit = audits(harness).first()
+        assertTrue(text(audit), text(audit).endsWith("Spoken summary to check:\nAna will arrive at five.\nExact answer to check:\ntomorrow"))
+        assertTrue(audit.system, "every factual claim in it must be supported by the evidence, and it must convey the answer" in audit.system)
+        assertFalse(audit.system, "only when it contradicts the evidence" in audit.system)
+        assertEquals("Ana will arrive tomorrow.", report.summary)
+    }
+
     // Plan 9B's fast loop, the audit that was unavailable in TasksDueNextWeek: a reasoning model counts its reasoning in the
     // output limit, and with six read pages of evidence it reasoned through 1,024 tokens without a verdict. The audit's
     // model has the limit that the run's steps give the same model.

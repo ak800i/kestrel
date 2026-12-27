@@ -1,6 +1,7 @@
 package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.OneLineText
+import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
@@ -72,5 +73,71 @@ class OneLineFieldTest {
 
         assertEquals(listOf("running\n", "\nhiking"), typed(harness))
         assertFalse(OneLineText.LEFT_OUT in harness.lastRequestText())
+    }
+
+    // A chat whose compose field has one line and holds [held], where the task types [text] at [at] and then claims it.
+    private fun compose(held: String, text: String, at: TextPlace): Harness {
+        val chat = Screens.chat("Ana Petrović", "Which gate?", typed = held)
+        return Harness(
+            chat,
+            listOf(
+                call(
+                    "type_text", "Type a message…", null, null,
+                    "text" to text, "at" to at.wire, "reason" to "write it", "category" to "typing_request",
+                ),
+                call("finish", null, null, null, "summary" to "Wrote it.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Which gate?")))),
+            ),
+        ).apply { screen.oneLineFields += chat.elements.single { it.editable }.key }
+    }
+
+    private fun shown(harness: Harness): String? = harness.screen.current!!.elements.single { it.editable }.text
+
+    private fun audited(harness: Harness): String = harness.text(harness.model.audits.single())
+
+    // Review of release 1.3.3: "Gate 1" and "\n2 bags" became "Gate 12 bags", which the check before a send took as typed.
+    @Test
+    fun aLineBreakBetweenTheFieldsTextAndTheAddedTextIsRefusedAndTheAuditReadsNoTyping() = runTest {
+        for ((text, at) in listOf("\n2 bags" to TextPlace.END, "2 bags\r\n" to TextPlace.START)) {
+            val harness = compose("Gate 1", text, at)
+
+            harness.run("Add my 2 bags to the message to Ana, but don't send it")
+
+            assertEquals(at.wire, emptyList<String>(), typed(harness))
+            assertEquals(at.wire, "Gate 1", shown(harness))
+            assertTrue(harness.requestText(1), OneLineText.REFUSED in harness.requestText(1))
+            assertFalse(audited(harness), "It typed" in audited(harness))
+        }
+    }
+
+    @Test
+    fun aLineBreakThatJoinsNothingIsLeftOutAndTheAuditReadsWhatWentIntoTheField() = runTest {
+        val cases = listOf(
+            Triple("", "\n2 bags", TextPlace.END) to "2 bags",
+            Triple("", "2 bags\n", TextPlace.START) to "2 bags",
+            Triple("Gate 1", "\n2 bags\n", TextPlace.WHOLE) to "2 bags",
+            Triple("Gate 1", ", 2 bags\n", TextPlace.END) to "Gate 1, 2 bags",
+            Triple("Gate 1", "\n2 bags, ", TextPlace.START) to "2 bags, Gate 1",
+        )
+        for ((case, field) in cases) {
+            val (held, text, at) = case
+            val harness = compose(held, text, at)
+
+            harness.run("Write my 2 bags to Ana, but don't send it")
+
+            assertEquals(field, shown(harness))
+            assertTrue(harness.requestText(1), OneLineText.LEFT_OUT in harness.requestText(1))
+            val place = if (at == TextPlace.WHOLE) "" else " at the ${at.wire}"
+            assertTrue(audited(harness), "It typed \"${text.trim('\n')}\"$place. ${OneLineText.LEFT_OUT}" in audited(harness))
+        }
+    }
+
+    @Test
+    fun theAuditReadsNoTypingThatFailed() = runTest {
+        val harness = compose("Gate 1", ", 2 bags", TextPlace.END)
+        harness.screen.outcome = { ActionOutcome(done = false, reason = "The text field didn't take the change.") }
+
+        harness.run("Add my 2 bags to the message to Ana, but don't send it")
+
+        assertFalse(audited(harness), "It typed" in audited(harness))
     }
 }

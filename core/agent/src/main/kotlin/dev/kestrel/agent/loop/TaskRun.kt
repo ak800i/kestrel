@@ -171,6 +171,8 @@ internal class Done(
     val measured: MeasuredScroll? = null,
     /** A tap whose change of a readout of digits the observation of [after] names (spec 11.4), when that pass allows it. */
     val readout: DigitReadout.Tap? = null,
+    /** The typing that Kestrel did, with the text that went into the field, its placeholders kept; null when nothing did. */
+    val typed: AgentCall.TypeText? = null,
 ) {
     /** Whether the step failed: its action failed, was refused or failed its check, or its call was not valid. */
     val failed: Boolean get() = outcome is Outcome.Failed || outcome is Outcome.Refused || outcome is Outcome.CheckFailed || invalid || repair != null
@@ -676,8 +678,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             done.data?.takeIf { done.tool in CONTACT_TOOLS }?.let { quoting.unmarked(it.text) },
         )
         val sentLine = listOfNotNull(line, arrival?.text?.text).joinToString("\n")
-        // The audit reads what a typing step typed beside its result, as the model wrote it (plan 9B, fix round 2).
-        val typed = (reply.call as? AgentCall.TypeText)?.let { " It typed \"${it.text}\"${if (it.at == TextPlace.WHOLE) "" else " at the ${it.at.wire}"}." }
+        // The audit reads what a typing step put into its field beside its result, and Kestrel's note on it (plan 9B, fix round 2).
+        val typed = done.typed?.let {
+            " It typed \"${it.text}\"${if (it.at == TextPlace.WHOLE) "" else " at the ${it.at.wire}"}." + done.extra?.let { note -> " ${note.text}" }.orEmpty()
+        }
         audits.stepped(line.lineSequence().first() + typed.orEmpty())
         val left = stepsLeft()
         conversation.add(
