@@ -2,6 +2,7 @@ package dev.kestrel.screen.act
 
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,5 +33,20 @@ class InputTypesTest {
         // A Compose field's node says one line also when it has more; its input tells, and without one nothing does.
         assertTrue(InputTypes.takesLineBreaks(nodeMultiLine = false, InputType.TYPE_NULL, lines, EditorInfo.IME_ACTION_UNSPECIFIED))
         assertTrue(InputTypes.takesLineBreaks(nodeMultiLine = false, InputType.TYPE_NULL, null, null))
+    }
+
+    // The password field that had the focus before says nothing about the field of the edit: only the node and the input that is
+    // bound to that field do.
+    @Test
+    fun aFieldShowsDotsOrANumberOnlyByItsOwnNodeOrItsOwnInput() {
+        val text = InputType.TYPE_CLASS_TEXT
+        val secret = text or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        assertEquals(Shown.RESULT, InputTypes.shown(nodePassword = false, text, boundType = null))
+        assertEquals(Shown.RESULT, InputTypes.shown(nodePassword = false, text or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, boundType = text))
+        assertEquals(Shown.DOTS, InputTypes.shown(nodePassword = true, secret, boundType = null))
+        // "Show password" takes the node's flag, and a Compose node has no type.
+        assertEquals(Shown.DOTS, InputTypes.shown(nodePassword = false, text, boundType = secret))
+        assertEquals(Shown.NUMBER, InputTypes.shown(nodePassword = false, InputType.TYPE_CLASS_PHONE, boundType = null))
+        assertEquals(Shown.NUMBER, InputTypes.shown(nodePassword = false, InputType.TYPE_NULL, boundType = InputType.TYPE_CLASS_PHONE))
     }
 }

@@ -26,6 +26,7 @@ import dev.kestrel.screen.model.WindowSummary
 import dev.kestrel.screen.overlay.Badge
 import dev.kestrel.screen.overlay.Grid
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
@@ -240,6 +241,7 @@ class PhoneCallsTest {
                     did += "set text"
                     takesText.also { if (it) text = "" else typed?.let { number -> text = number } }
                 },
+                ready = { true },
                 longDelete = {
                     did += "long press delete"
                     longPressEmpties.also { if (it) text = "" }
@@ -277,6 +279,89 @@ class PhoneCallsTest {
         val his = Field("112", takesText = false, typed = "064 999")
         assertTrue(his.empty("112"))
         assertEquals("064 999" to listOf("set text"), his.text to his.did)
+    }
+
+    // Each press of the delete key takes a character of whatever the field holds, so none goes to a number that Kestrel did not
+    // just read, or that its own presses do not explain.
+    @Test
+    fun theDeleteKeyIsPressedOnlyWhileTheFieldShowsWhatKestrelLeftOfTheNumber() = runTest {
+        val field = AndroidDialer.numberFields(dialer("0641234567"), setOf(DIALER))
+
+        // What the field shows at each read, null for a read that failed; the presses that followed.
+        suspend fun presses(vararg reads: String?): List<String> {
+            val left = ArrayDeque(reads.toList())
+            val did = mutableListOf<String>()
+            AndroidDialer.emptyFields(
+                field, "0641234567",
+                read = { left.removeFirstOrNull()?.let { mapOf("digits" to it) }.orEmpty() },
+                clear = { false },
+                ready = { true },
+                longDelete = { did.add("long") },
+                delete = { did.add("delete") },
+            )
+            return did
+        }
+        val number = "064 123 4567"
+        assertEquals("unread after the set-text action", emptyList<String>(), presses(number, null, number))
+        assertEquals("a shorter number that no press explains", emptyList<String>(), presses(number, "064 123", ""))
+        assertEquals("unread after the long press", listOf("long"), presses(number, number, null, number))
+        assertEquals("another number after the long press", listOf("long"), presses(number, number, "061", ""))
+        assertEquals("unread after a press", listOf("long", "delete"), presses(number, number, number, null, number))
+        assertEquals("two digits gone after one press", listOf("long", "delete"), presses(number, number, number, "064 123 45", ""))
+        assertEquals("one by one", listOf("long", "delete", "delete"), presses(number, number, "06", "0", ""))
+        assertEquals("a press that the app missed", listOf("long", "delete", "delete"), presses(number, number, "0", "0", ""))
+    }
+
+    // Asking whether the button can be pressed is a binder call too, which can wait for 5 s: what changes meanwhile must still
+    // be seen by the read before the press.
+    @Test
+    fun nothingWaitsBetweenTheReadOfTheNumberAndThePress() = runTest {
+        val fields = AndroidDialer.numberFields(dialer("112"), setOf(DIALER))
+        val did = mutableListOf<String>()
+        var number = "112"
+        val press = AndroidDialer.pressChecked(fields, "112", read = { mapOf("digits" to number) }, ready = { true.also { number = "064 999" } }) { did.add("call") }
+        assertEquals(Pressed.OTHER_NUMBER, press)
+
+        number = "112"
+        AndroidDialer.emptyFields(
+            fields, "112",
+            read = { mapOf("digits" to number) }, clear = { false }, ready = { true.also { number = "064 999" } },
+            longDelete = { did.add("long") }, delete = { did.add("delete") },
+        )
+        assertEquals(emptyList<String>(), did)
+
+        var job: Job? = null
+        launch {
+            job = coroutineContext.job
+            AndroidDialer.pressChecked(fields, "112", read = { mapOf("digits" to "112") }, ready = { true.also { job!!.cancel() } }) { did.add("call") }
+        }.join()
+        assertEquals(emptyList<String>(), did)
+        // A button that cannot be pressed gets no press.
+        assertEquals(Pressed.REFUSED, AndroidDialer.pressChecked(fields, "112", read = { mapOf("digits" to "112") }, ready = { false }) { did.add("call") })
+        AndroidDialer.emptyFields(
+            fields, "112", read = { mapOf("digits" to "112") }, clear = { false }, ready = { false }, longDelete = { did.add("long") }, delete = { did.add("delete") },
+        )
+        assertEquals(emptyList<String>(), did)
+    }
+
+    // The reads are blocking binder calls, which a "stop" does not interrupt.
+    @Test
+    fun aStoppedCommandPressesNoDeleteKey() = runTest {
+        val field = AndroidDialer.numberFields(dialer("112"), setOf(DIALER))
+        for (stoppedAt in 2..3) {
+            var reads = 0
+            val did = mutableListOf<String>()
+            var job: Job? = null
+            launch {
+                job = coroutineContext.job
+                AndroidDialer.emptyFields(
+                    field, "112",
+                    read = { mapOf("digits" to "112").also { if (++reads == stoppedAt) job!!.cancel() } },
+                    clear = { false }, ready = { true }, longDelete = { did.add("long") }, delete = { did.add("delete") },
+                )
+            }.join()
+            assertEquals(if (stoppedAt == 2) emptyList() else listOf("long"), did)
+        }
     }
 
     @Test
@@ -681,7 +766,7 @@ class PhoneCallsTest {
         var reads = 0
         var clicked = false
         val press = launch {
-            AndroidDialer.pressChecked(fields, "0641234567", read = {
+            AndroidDialer.pressChecked(fields, "0641234567", ready = { true }, read = {
                 // A "stop" that comes while the second read blocks in a binder call, which does not notice it.
                 if (++reads == 2) currentCoroutineContext().job.cancel()
                 mapOf("digits" to "064 123 4567")
@@ -791,7 +876,7 @@ class PhoneCallsTest {
         var clicks = 0
         suspend fun press(digits: String, vararg texts: Map<String, String?>, clicked: Boolean = true): Pressed? {
             val queue = ArrayDeque(texts.toList())
-            return AndroidDialer.pressChecked(fields, digits, read = { queue.removeFirst() }) {
+            return AndroidDialer.pressChecked(fields, digits, ready = { true }, read = { queue.removeFirst() }) {
                 clicks++
                 clicked
             }
