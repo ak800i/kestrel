@@ -382,10 +382,10 @@ internal class ScreenSteps(private val run: TaskRun) {
         Doing.of(call, deed())?.let { run.trace.doing(it) }
     }
 
-    // Whether [entry]'s label names a control. Any other element's label can be content, such as a chat's row or a message.
+    // Whether [entry] is a control. Its label can still be content, as a chip's, so [Doing] says only a known action word.
     private fun isControl(entry: TableEntry): Boolean {
         val kind = entry.className?.substringAfterLast('.').orEmpty()
-        val names = entry.slider || kind.endsWith("Button") || kind.endsWith("Switch")
+        val names = kind.endsWith("Button") || kind.endsWith("Switch")
         return names && !entry.editable && !entry.password && !entry.ocr && !entry.content && !entry.redacted
     }
 

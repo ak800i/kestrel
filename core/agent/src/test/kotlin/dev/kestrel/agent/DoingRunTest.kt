@@ -3,6 +3,7 @@ package dev.kestrel.agent
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.ScreenAction
+import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -34,6 +35,22 @@ class DoingRunTest {
         harness.run("Send Ana a message that I'm late")
 
         assertEquals(listOf("Typing into \"Type a message\" in Kestrel fixtures", "Sending in Kestrel fixtures"), harness.goal.doings)
+    }
+
+    // The labels of a suggested reply's chip and of a chat's row are messages, although both are buttons.
+    @Test
+    fun aButtonThatShowsAMessageIsNeverNamed() = runTest {
+        val screen = ScreenBuilder.screen("dev.kestrel.testapp", "Messages") {
+            button("I'm running late", 1800, viewId = "suggestion_chip")
+            button("Ana: I quit", 400, viewId = "chat_row")
+            button("Save", 900, viewId = "save")
+        }
+        val taps = listOf("I'm running late", "Ana: I quit", "Save").map { call("tap", it, null, null, "reason" to "Tapping $it", "category" to "reading") }
+        val harness = Harness(screen, taps + call("fail", null, null, null, "reason" to "Stopped"))
+
+        harness.run("Look at my messages")
+
+        assertEquals(listOf("Tapping in Kestrel fixtures", "Tapping in Kestrel fixtures", "Tapping Save in Kestrel fixtures"), harness.goal.doings)
     }
 
     @Test

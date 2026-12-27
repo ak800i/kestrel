@@ -23,16 +23,22 @@ class DoingTest {
         assertEquals("Tapping Save in Keep", tap("Save", payloads = arrayOf("I quit.")))
         assertEquals("Tapping in Keep", tap(null))
         assertEquals("Holding Save in Keep", Doing.of(AgentCall.LongPress(3, "Saving I quit.", Category.READING), deed(control = "Save")))
-        assertEquals("Setting Volume in Keep", Doing.of(AgentCall.SetSlider(3, 40, "Setting it", Category.READING), deed(control = "Volume")))
+        assertEquals("Moving a slider in Keep", Doing.of(AgentCall.SetSlider(3, 40, "Setting it", Category.READING), deed(control = "Volume")))
         assertNull(Doing.of(AgentCall.Tap(3, "Saving the draft I quit.", Category.READING), Deed(Category.READING, app = null)))
     }
 
-    // Privacy: a suggested reply shows a text as its label, and a sentence names no control.
+    // Privacy: a suggested reply's chip and a chat's row with a button's role show a message as their label.
+    @Test
+    fun onlyAKnownActionWordNamesAControl() {
+        for (word in listOf("Save", "Send", "Delete", "SAVE", "Obri\u0161i")) assertEquals("Tapping $word in Keep", tap(word))
+        for (message in listOf("I'm running late", "Ana: I quit", "Call me", "Yes")) assertEquals("Tapping in Keep", tap(message))
+    }
+
     @Test
     fun aLabelThatHoldsATextIsLeftOut() {
         assertEquals("Tapping in Keep", tap("I QUIT", payloads = arrayOf("Dear Ana, I quit.")))
         assertEquals("Tapping in Keep", tap("Draft: I quit", payloads = arrayOf("I quit.")))
-        assertEquals("Tapping in Keep", tap("I quit and you know why"))
+        assertEquals("Tapping in Keep", tap("OK", payloads = arrayOf("ok")))
         assertEquals("Tapping Save in Keep", tap("Save", payloads = arrayOf("", "Please save the date")))
     }
 

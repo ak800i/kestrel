@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.safety.Category
+import dev.kestrel.safety.LabelWords
 
 /**
  * What Kestrel knows of a step that acts, from the step's own data: the [category] that the safety check rated, the [app]
@@ -30,7 +31,7 @@ internal object Doing {
         is AgentCall.TypeText -> "Typing${field(deed)}${place(deed)}"
         is AgentCall.Tap -> press("Tapping", deed)
         is AgentCall.LongPress -> press("Holding", deed)
-        is AgentCall.SetSlider -> press("Setting", deed)
+        is AgentCall.SetSlider -> "Moving a slider${place(deed)}"
         is AgentCall.OpenApp -> deed.app?.let { "Opening $it" }
         is AgentCall.OpenUrl, is AgentCall.OpenDeepLink -> "Opening ${deed.app ?: "a link"}"
         is AgentCall.OpenSettings -> "Opening Android's settings"
@@ -39,23 +40,18 @@ internal object Doing {
 
     private fun press(verb: String, deed: Deed): String? {
         if (deed.category == Category.SENDING) return "Sending${place(deed)}"
-        val control = name(deed.control)?.takeUnless { label -> deed.payloads.any { shares(label, it) } }
+        val control = deed.control?.trim()?.takeIf { label -> LabelWords.isAction(label) && deed.payloads.none { same(label, it) } }
         if (control == null && deed.app == null) return null
         return "$verb${control?.let { " $it" }.orEmpty()}${place(deed)}"
     }
 
-    // Whether a control's label can be a part of [payload], or hold it: a suggested reply or a chip shows a text as its label.
-    private fun shares(label: String, payload: String): Boolean {
-        val said = " ${Normalizer.normalize(label)} "
-        val text = " ${Normalizer.normalize(payload)} "
-        return text.isNotBlank() && (text in said || (said.trim().contains(' ') && said in text))
-    }
-
+    // A typed "OK" is a message, also when a control has the same label.
+    private fun same(label: String, payload: String): Boolean = Normalizer.normalize(label) == Normalizer.normalize(payload)
     private fun place(deed: Deed): String = deed.app?.let { " in $it" }.orEmpty()
 
     private fun field(deed: Deed): String = name(deed.field)?.let { " into \"$it\"" }.orEmpty()
 
-    // A name has a few words; a longer one is a sentence of the app's that names no field and no control.
+    // A field's purpose has a few words; a longer one is a sentence of the app's that names no field.
     private fun name(text: String?): String? =
         text?.trim()?.trimEnd('.', '…', ':', ' ')?.takeIf { it.isNotEmpty() && it.split(SPACES).size <= NAME_WORDS }
 
