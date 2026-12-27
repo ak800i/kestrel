@@ -17,6 +17,9 @@ import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.app.OwnerFoundContactsRule
 import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.conversation.CardChoice
+import dev.kestrel.app.conversation.InputIds
+import dev.kestrel.app.debug.CardPresser
 import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.KESTREL
@@ -156,7 +159,7 @@ class AgentEndToEndTest {
             val task = AgentTests.run("share today's photo with my own WhatsApp chat", model)
             check(
                 VoiceTests.waitUntil(60_000) {
-                    if (AgentTests.graph.listening.state.value.run { openQuestion?.kind == QuestionKind.CONFIRM && takesSpokenYes }) AgentTests.say("confirm")
+                    if (graph.conversations.view.value.asking == QuestionKind.CONFIRM) confirmOnTheCard()
                     AgentTests.graph.conversations.outcome(task) != null
                 },
             ) { "The task did not end" }
@@ -172,6 +175,13 @@ class AgentEndToEndTest {
             graph.goalEnvironment.selfChatAliases = aliases
             context.contentResolver.delete(photo, null, null)
         }
+    }
+
+    // Nobody hears what a photo shows, so the share's question takes no spoken yes, only the card's button (spec 12.4). A press
+    // that comes before the card is armed answers nothing, and the caller's next turn presses again.
+    private fun confirmOnTheCard() {
+        val card = AgentTests.graph.cardDesk.open.value ?: return
+        runBlocking { CardPresser(AgentTests.graph.cardDesk, InputIds::next).press(card.key, card.kind, CardChoice.Confirm) }
     }
 
     // A test-only photo of today, which Kestrel itself adds and removes, as PermissionFlowTest's.
