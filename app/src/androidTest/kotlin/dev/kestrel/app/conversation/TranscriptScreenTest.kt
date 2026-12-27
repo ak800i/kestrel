@@ -162,6 +162,7 @@ class TranscriptScreenTest {
 
         TypedTests.bringScreen(screen, compose)
         ScreenKeyboard.close(compose, screen)
+        openWork()
         val list = compose.onNodeWithTag(TRANSCRIPT_TAG)
         for (step in 1..6) list.performScrollToNode(hasContentDescription("Step $step,", substring = true))
         val first = hasContentDescription("Step 1,", substring = true)
@@ -214,6 +215,7 @@ class TranscriptScreenTest {
 
         // The run's last words came after the open row, which is still open.
         compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(hasText("I stop here.", substring = true))
+        openWork()
         compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(first)
         compose.onNode(first).assert(endsWith("collapse"))
         // The model's words as the screen draws them, not its call's arguments, which the open row shows too.
@@ -328,6 +330,14 @@ class TranscriptScreenTest {
             all += page
         } while (page.isNotEmpty())
         all
+    }
+
+    // The steps of a command that has ended stand in its one row (spec 22.2.1), which a tap opens.
+    private fun openWork() {
+        val row = itemTag("worked/1")
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag(TRANSCRIPT_TAG).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(TRANSCRIPT_TAG).performScrollToNode(hasTestTag(row))
+        compose.onNodeWithTag(row).performClick()
     }
 
     private fun endsWith(word: String) = SemanticsMatcher("its description ends with $word") { node ->

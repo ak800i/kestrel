@@ -25,6 +25,7 @@ import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.InputChannel
 import dev.kestrel.conversation.model.LineKind
 import dev.kestrel.conversation.model.RecordLine
+import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.conversation.transcript.EventDetails
 import dev.kestrel.conversation.transcript.EventKind
 import dev.kestrel.conversation.transcript.EventSummary
@@ -128,6 +129,49 @@ class TranscriptItemsTest {
         val rows = requests.map { "$run/r${it.request}/0" }
         val blocks = TranscriptItems.of(source(events, expanded = rows.toSet(), details = details)).items.filterIsInstance<TranscriptItem.Block>().associateBy { it.key }
         return rows.map { blocks.getValue("$it/timing").copy!!.lines() }
+    }
+
+    // Spec 22.2.1: the open turn shows its steps; once it has ended, they are one row, which opens into them, and the answer
+    // carries how the task ended.
+    @Test
+    fun anEndedTurnsStepsAreOneRowThatOpensIntoThem() {
+        val events = listOf(
+            request(), started(), sent(1, 1), response(1, listOf("tap")), result(1, 1, "tap"), kestrel(KestrelLineKind.ASKED, "Which one?"),
+            sent(2, 2), response(2, listOf("tap")), result(2, 2, "tap"), ended(0.6, 2, 124_000), kestrel(KestrelLineKind.ANSWER, "Set the alarm."),
+        )
+        val over = listOf(record(1).copy(end = EndReason.FINISHED))
+
+        assertEquals(2, items(source(events, live = true)).rows().size)
+        val folded = items(source(events, records = over))
+        assertEquals(listOf("worked/1"), folded.rows().map { it.key })
+        assertEquals("Worked 2 min 4 s · 2 steps", folded.rows().single().text)
+        assertEquals(
+            listOf(TranscriptItem.OwnerWords::class, TranscriptItem.Row::class, TranscriptItem.KestrelQuestion::class, TranscriptItem.Answer::class, TranscriptItem.Footer::class),
+            folded.map { it::class },
+        )
+        assertEquals(listOf("worked/1", "$run/r1/0", "$run/r2/0"), items(source(events, records = over, expanded = setOf("worked/1"))).rows().map { it.key })
+    }
+
+    @Test
+    fun theAnswerSaysHowTheTaskEndedByItsRecord() {
+        fun answer(run: EndReason, record: EndReason, live: Boolean = false, text: String = "The answer.") = items(
+            source(
+                listOf(request(), started(), ended(0.1, 1, 1_000, end = run), kestrel(KestrelLineKind.ANSWER, text)),
+                records = listOf(record(1).copy(end = record)),
+                live = live,
+            ),
+        )
+        fun outcome(run: EndReason, record: EndReason) = answer(run, record).filterIsInstance<TranscriptItem.Answer>().single().outcome
+
+        assertEquals(TaskOutcome.DONE, outcome(EndReason.FINISHED, EndReason.FINISHED))
+        assertEquals(TaskOutcome.NOT_VERIFIED, outcome(EndReason.UNVERIFIED, EndReason.UNVERIFIED))
+        assertEquals(TaskOutcome.STOPPED, outcome(EndReason.INTERRUPTED, EndReason.CANCELLED))
+        assertEquals(listOf(true, false), listOf(true, false).map { live -> answer(EndReason.FINISHED, EndReason.FINISHED, live).filterIsInstance<TranscriptItem.Answer>().single().newest })
+        val long = answer(EndReason.UNVERIFIED, EndReason.UNVERIFIED, text = "x".repeat(Chunks.CHARS + 1))
+        assertEquals(TaskOutcome.NOT_VERIFIED, long.filterIsInstance<TranscriptItem.Outcome>().single().outcome)
+        // A request without a run, such as "remember", is no task.
+        val remembered = items(source(listOf(request(), kestrel(KestrelLineKind.ANSWER, "I'll remember that.")), records = listOf(record(1).copy(end = EndReason.FINISHED))))
+        assertEquals(null, remembered.filterIsInstance<TranscriptItem.Answer>().single().outcome)
     }
 
     // Spec 22.2.1 items 2 and 4 (plan 8C): the input's row says how many of the owner's files the run used and lists them

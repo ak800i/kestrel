@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,9 +37,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -51,9 +54,11 @@ import dev.kestrel.app.customization.screen.CustomizationTexts
 import dev.kestrel.app.customization.screen.DraftsWaiting
 import dev.kestrel.app.customization.screen.OfferDraft
 import dev.kestrel.app.customization.screen.SuggestionList
+import dev.kestrel.app.goal.GoalTexts
 import dev.kestrel.conversation.ConversationTexts
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.InputChannel
+import dev.kestrel.conversation.model.TaskOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -244,11 +249,12 @@ internal fun TranscriptList(
     val edges = remember { EdgeWatch() }
     var anchor by remember { mutableStateOf<ListAnchor?>(null) }
     LaunchedEffect(list) {
-        snapshotFlow { ListView(list.firstVisibleItemIndex, list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1, list.layoutInfo.totalItemsCount) }
+        snapshotFlow { ListView(list.firstVisibleItemIndex, list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1, list.layoutInfo.totalItemsCount) to current }
             .distinctUntilChanged()
-            .collect { view ->
-                val shown = current
-                when (edges.seen(view, shown.firstOrNull()?.key == TranscriptItems.EDGE_BEFORE, shown.lastOrNull()?.key == TranscriptItems.EDGE_AFTER)) {
+            .collect { (view, shown) ->
+                // New items that the list has not laid out yet: their layout comes next.
+                if (view.count != shown.size) return@collect
+                when (edges.seen(view, edge(shown.firstOrNull(), TranscriptItems.EDGE_BEFORE), edge(shown.lastOrNull(), TranscriptItems.EDGE_AFTER))) {
                     WindowEdge.START -> {
                         anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key != TranscriptItems.EDGE_BEFORE }
                             ?.let { ListAnchor(it.key as String, it.index, maxOf(0, -it.offset)) }
@@ -293,6 +299,9 @@ internal fun TranscriptList(
     return items.isNotEmpty() && cardInView
 }
 
+// The window's event beside its edge [key], when [item] is that edge.
+private fun edge(item: TranscriptItem?, key: String): Long? = (item as? TranscriptItem.Edge)?.takeIf { it.key == key }?.let { it.beside ?: 0L }
+
 // A value that a composition reads and its SideEffect sets after each composition, which no recomposition follows.
 private class HeldFlag(var value: Boolean)
 
@@ -328,12 +337,13 @@ private fun Item(
             Text(stringResource(R.string.conversation_continued, ConversationTexts.date(item.atWall, zone)), tagged, style = MaterialTheme.typography.labelLarge)
         is TranscriptItem.Ended -> Text(stringResource(R.string.conversation_ended, timeOf(item.atWall, zone)), tagged, style = MaterialTheme.typography.labelLarge)
         is TranscriptItem.OwnerWords -> OwnerWords(item, zone, tagged)
-        is TranscriptItem.KestrelWords -> MarkdownView(item.words.blocks, onLink, tagged)
+        is TranscriptItem.KestrelWords -> Box(tagged.kestrelSays()) { MarkdownView(item.words.blocks, onLink, Modifier.fillMaxWidth()) }
         is TranscriptItem.KestrelQuestion -> Column(tagged) {
             Text(stringResource(R.string.conversation_kestrel_asked), style = MaterialTheme.typography.labelMedium)
             Text(item.text, style = MaterialTheme.typography.bodyLarge)
         }
-        is TranscriptItem.Answer -> MarkdownView(item.words.blocks, onLink, tagged)
+        is TranscriptItem.Answer -> AnswerView(item, onLink, tagged)
+        is TranscriptItem.Outcome -> OutcomeLabel(item.outcome, tagged)
         is TranscriptItem.Note -> Text(item.text, tagged, style = MaterialTheme.typography.bodySmall)
         is TranscriptItem.LeftOut -> Text(stringResource(R.string.conversation_left_out, item.lines, item.data), tagged, style = MaterialTheme.typography.bodySmall)
         is TranscriptItem.Checklist -> Card(tagged) {
@@ -349,12 +359,12 @@ private fun Item(
         is TranscriptItem.Block -> BlockTitle(item, actions.copy, inside)
         is TranscriptItem.Chunk -> Text(item.text, inside, fontFamily = if (item.mono) FontFamily.Monospace else null, style = MaterialTheme.typography.bodySmall)
         is TranscriptItem.ModelText -> MarkdownView(item.words.blocks, onLink, inside)
-        is TranscriptItem.Detail -> Text(item.text, inside, style = MaterialTheme.typography.labelSmall)
+        is TranscriptItem.Detail -> Text(item.text, inside, style = MaterialTheme.typography.bodySmall)
         is TranscriptItem.Reference -> TextButton(onClick = { actions.openReference(item.reference) }, modifier = inside) {
             Text(TranscriptWords.reference(item.reference.path), style = MaterialTheme.typography.labelMedium)
         }
         is TranscriptItem.Screenshot -> ScreenshotView(item, actions.screenshot, inside)
-        is TranscriptItem.Footer -> Text(item.text, tagged, style = MaterialTheme.typography.labelSmall)
+        is TranscriptItem.Footer -> Text(item.text, tagged, style = MaterialTheme.typography.bodySmall)
         is TranscriptItem.Suggestions -> SuggestionsCard(item, actions.suggestions, tagged)
         is TranscriptItem.Card -> CardSlot(item.card, cardInView(), cardRow, tagged)
     }
@@ -400,6 +410,46 @@ private fun CardSlot(card: OwnerCard, shown: Boolean, cardRow: @Composable (Owne
     Box(placed) { cardRow(card) }
 }
 
+// Whose words follow, which the eye sees from their place, for TalkBack.
+@Composable
+private fun Modifier.kestrelSays(): Modifier {
+    val speaker = stringResource(R.string.conversation_kestrel_said)
+    return semantics { contentDescription = speaker }
+}
+
+// A task's answer stands out in a card under its outcome, so that an unverified result never looks done (spec 22.2.1); the
+// newest one is read out when it comes.
+@Composable
+private fun AnswerView(answer: TranscriptItem.Answer, onLink: (String) -> Unit, modifier: Modifier) {
+    val live = if (answer.newest) modifier.semantics { liveRegion = LiveRegionMode.Polite } else modifier
+    if (answer.outcome == null) {
+        Box(live.kestrelSays()) { MarkdownView(answer.words.blocks, onLink, Modifier.fillMaxWidth()) }
+        return
+    }
+    val colors = MaterialTheme.colorScheme
+    val container = if (answer.outcome == TaskOutcome.DONE) colors.secondaryContainer else colors.surfaceVariant
+    Card(live, colors = CardDefaults.cardColors(containerColor = container)) {
+        Column(Modifier.padding(12.dp)) {
+            OutcomeLabel(answer.outcome, Modifier)
+            MarkdownView(answer.words.blocks, onLink, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun OutcomeLabel(outcome: TaskOutcome, modifier: Modifier) {
+    val label = GoalTexts.outcome(outcome)
+    val described = stringResource(R.string.conversation_kestrel_outcome, label)
+    Text(
+        label,
+        modifier.semantics {
+            contentDescription = described
+            heading()
+        },
+        style = MaterialTheme.typography.titleSmall,
+    )
+}
+
 // The owner's words on the right, with what they were, whether he typed or spoke them, and a command's time.
 @Composable
 private fun OwnerWords(line: TranscriptItem.OwnerWords, zone: ZoneId, modifier: Modifier) {
@@ -413,7 +463,8 @@ private fun OwnerWords(line: TranscriptItem.OwnerWords, zone: ZoneId, modifier: 
     val channel = line.channel?.let { if (it == InputChannel.TEXT) R.string.conversation_typed else R.string.conversation_spoken }
     val label = listOfNotNull(kind?.let { stringResource(it) }, channel?.let { stringResource(it) }, line.atWall?.let { timeOf(it, zone) }).joinToString(" · ")
     Column(modifier, horizontalAlignment = Alignment.End) {
-        if (label.isNotEmpty()) Text(label, style = MaterialTheme.typography.labelMedium)
+        val described = stringResource(R.string.conversation_you_said, label)
+        Text(label, Modifier.semantics { contentDescription = described }, style = MaterialTheme.typography.labelMedium)
         Card { Text(line.text, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyLarge) }
     }
 }

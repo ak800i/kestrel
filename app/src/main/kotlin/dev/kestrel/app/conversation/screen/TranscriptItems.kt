@@ -13,6 +13,7 @@ import dev.kestrel.app.conversation.OwnerCard
 import dev.kestrel.app.conversation.markdown.MarkdownBlocks
 import dev.kestrel.conversation.model.CommandRecord
 import dev.kestrel.conversation.model.LineKind
+import dev.kestrel.conversation.model.TaskOutcome
 import dev.kestrel.conversation.transcript.EventDetails
 import dev.kestrel.conversation.transcript.EventKind
 import dev.kestrel.conversation.transcript.EventSummary
@@ -78,7 +79,8 @@ internal class TranscriptPage(val items: List<TranscriptItem>, val reads: Map<St
 /**
  * The transcript's items (spec 22.2.1 and 22.2.4; plan 8B): one plain function from what the screen holds to a flat list of
  * keyed items, which the conversation screen and a past conversation's page draw in one lazy list. The rules are this
- * plan's Task 6's; [total] is the conversation's header, and each turn's footer follows its final answer.
+ * plan's Task 6's; [total] is the conversation's header, and each turn's footer follows its final answer. The steps of a
+ * command that has ended stand in one row ([worked]).
  */
 internal object TranscriptItems {
     /** The tools whose steps only read the screen, which fold (spec 22.2.1). */
@@ -120,6 +122,13 @@ internal object TranscriptItems {
         ) + ends.mapNotNull { it.summary?.modelSwitch }.joinToString("") { "\n${it.fields()}" }
     }
 
+    /** What command [command]'s ended runs took, "Worked 2 min 4 s · 14 steps"; null without one. */
+    fun worked(command: Int, runs: List<EventSummary>): String? {
+        val ends = ends(runs) { it.command == command }
+        if (ends.isEmpty()) return null
+        return TranscriptWords.worked(ends.sumOf { it.summary?.millis ?: 0L }, ends.sumOf { it.summary?.steps ?: 0 })
+    }
+
     /** Each run's cost unit, by its start. */
     fun units(runs: List<EventSummary>): Map<String, CostUnit> =
         runs.filter { it.kind == EventKind.RUN_STARTED }.mapNotNull { start -> start.runId?.let { it to (start.summary?.cost ?: CostUnit.CREDITS) } }.toMap()
@@ -148,9 +157,12 @@ private class Builder(private val source: TranscriptSource) {
     // A step's row with the items of its expansion, which a fold may take, or items that no fold takes. The expansion is
     // built only where the row is drawn, so that a row inside a collapsed fold reads no details.
     private sealed interface Piece {
-        class Step(val row: TranscriptItem.Row, val more: () -> List<TranscriptItem>, val run: String?, val foldable: Boolean) : Piece
+        /** The command whose work this piece shows, which goes into the command's one row once it has ended; else null. */
+        val work: Int?
 
-        class Items(val items: List<TranscriptItem>) : Piece
+        class Step(val row: TranscriptItem.Row, val more: () -> List<TranscriptItem>, val run: String?, val foldable: Boolean, override val work: Int?) : Piece
+
+        class Items(val items: List<TranscriptItem>, override val work: Int? = null) : Piece
     }
 
     // The events of one step: its request, its response or failure, and its calls' results in their order; [key] is its
@@ -175,9 +187,14 @@ private class Builder(private val source: TranscriptSource) {
     private val steps = LinkedHashMap<String, StepEvents>()
     private val decisions = HashMap<String, EventSummary>()
 
+    // The commands that have ended, each with its row's words, whose steps fold into that row (spec 22.2.1).
+    private val worked: Map<Int, String> = source.records.filter { it.end != null }
+        .mapNotNull { record -> TranscriptItems.worked(record.number, source.runs)?.let { record.number to it } }.toMap()
+    private val lastAnswer: Long? = source.events.lastOrNull { it.summary?.kestrelLine == KestrelLineKind.ANSWER }?.seq?.takeIf { source.live && source.atEnd }
+
     fun build(): TranscriptPage {
         val items = mutableListOf<TranscriptItem>()
-        if (!source.atStart) items += TranscriptItem.Edge(TranscriptItems.EDGE_BEFORE)
+        if (!source.atStart) items += TranscriptItem.Edge(TranscriptItems.EDGE_BEFORE, source.events.firstOrNull()?.seq)
         if (source.atStart) source.records.filter { it.number < (source.firstEventCommand ?: Int.MAX_VALUE) }.forEach { add(record(it)) }
         group()
         for (event in source.events) event(event)
@@ -188,17 +205,17 @@ private class Builder(private val source: TranscriptSource) {
             source.endedAtWall?.let { items += TranscriptItem.Ended(ENDED, it) }
             source.card?.let { items += TranscriptItem.Card(TranscriptItems.cardKey(it), it) }
         } else {
-            items += TranscriptItem.Edge(TranscriptItems.EDGE_AFTER)
+            items += TranscriptItem.Edge(TranscriptItems.EDGE_AFTER, source.events.lastOrNull()?.seq)
         }
         return TranscriptPage(items, reads)
     }
 
-    private fun add(item: TranscriptItem) {
-        pieces += Piece.Items(listOf(item))
+    private fun add(item: TranscriptItem, work: Int? = null) {
+        pieces += Piece.Items(listOf(item), work?.takeIf(worked::containsKey))
     }
 
-    private fun add(items: List<TranscriptItem>) {
-        pieces += Piece.Items(items)
+    private fun add(items: List<TranscriptItem>, work: Int? = null) {
+        pieces += Piece.Items(items, work?.takeIf(worked::containsKey))
     }
 
     private fun group() {
@@ -243,7 +260,7 @@ private class Builder(private val source: TranscriptSource) {
                 references(key, summary.references, out)
             }
             EventKind.MESSAGE_SENT -> expandable(event, TranscriptWords.message(summary.message)) { key, out -> message(key, event, out) }
-            EventKind.CALL_DECIDED -> TranscriptWords.decision(summary.decision, summary.answer)?.let { add(TranscriptItem.Decision("${event.seq}", it)) }
+            EventKind.CALL_DECIDED -> TranscriptWords.decision(summary.decision, summary.answer)?.let { add(TranscriptItem.Decision("${event.seq}", it), event.command) }
             EventKind.REQUEST_SENT, EventKind.RESPONSE_RECEIVED, EventKind.REQUEST_FAILED, EventKind.RESULT_SENT -> {
                 val step = stepKey(event, summary)?.let(steps::get) ?: return
                 if (step.anchor == event.seq) step(step, event.command)
@@ -274,7 +291,7 @@ private class Builder(private val source: TranscriptSource) {
             KestrelLineKind.ASKED -> add(asked(key, text))
             KestrelLineKind.NOTE -> add(TranscriptItem.Note(key, text))
             KestrelLineKind.ANSWER -> {
-                add(answer(key, text))
+                add(answer(key, text, outcome(event.command), newest = event.seq == lastAnswer))
                 TranscriptItems.footer(event.command, source.runs)?.let { add(TranscriptItem.Footer("footer/${event.command}", it)) }
             }
             null -> Unit
@@ -283,7 +300,7 @@ private class Builder(private val source: TranscriptSource) {
 
     // A run's heading, and once per command that a pinned model fell back (spec 22.2.6).
     private fun started(event: EventSummary, summary: TurnSummary) {
-        TranscriptWords.heading(summary.runKind, summary.cause, summary.text)?.let { add(TranscriptItem.RunHeading("${event.seq}", it)) }
+        TranscriptWords.heading(summary.runKind, summary.cause, summary.text)?.let { add(TranscriptItem.RunHeading("${event.seq}", it), event.command) }
         if (summary.choice == RunChoice.FELL_BACK && fellBack.add(event.command)) add(TranscriptItem.Notice("${event.seq}/fell-back", TranscriptWords.FELL_BACK))
     }
 
@@ -293,7 +310,7 @@ private class Builder(private val source: TranscriptSource) {
         val open = key in source.expanded
         val items = mutableListOf<TranscriptItem>(TranscriptItem.Row(key, text, open, TranscriptWords.described(null, text, null, open)))
         if (open) expansion(key, items)
-        add(items)
+        add(items, event.command)
     }
 
     private fun input(key: String, event: EventSummary, out: MutableList<TranscriptItem>) {
@@ -321,28 +338,28 @@ private class Builder(private val source: TranscriptSource) {
         val failed = step.failed
         when {
             response == null && failed != null ->
-                addStep(step, 0, 0, number, TranscriptWords.requestFailed(failed.summary?.failure), RowStatus.FAILED, null, null, null)
+                addStep(step, command, 0, 0, number, TranscriptWords.requestFailed(failed.summary?.failure), RowStatus.FAILED, null, null, null)
             // Spec 22.2.1: a request that got no response is a failed row once its run has ended.
             response == null && sent != null ->
                 if (live) {
-                    addStep(step, 0, 0, number, TranscriptWords.WAITING, RowStatus.WAITING, null, null, null, sent.atWall)
+                    addStep(step, command, 0, 0, number, TranscriptWords.WAITING, RowStatus.WAITING, null, null, null, sent.atWall)
                 } else {
-                    addStep(step, 0, 0, number, TranscriptWords.NO_RESPONSE, RowStatus.FAILED, null, null, null)
+                    addStep(step, command, 0, 0, number, TranscriptWords.NO_RESPONSE, RowStatus.FAILED, null, null, null)
                 }
             response == null -> step.results.forEachIndexed { index, result ->
-                addStep(step, index, step.results.size, number, words(result), status(result), seconds(null, result), null, result)
+                addStep(step, command, index, step.results.size, number, words(result), status(result), seconds(null, result), null, result)
             }
             else -> {
                 val calls = response.summary?.calls ?: 0
                 val cost = response.summary?.let { cost(it, unitOf(step)) }
                 if (calls == 0) {
-                    addStep(step, 0, 0, number, TranscriptWords.NO_USABLE_CALL, RowStatus.INVALID, seconds(response, null), cost, null)
+                    addStep(step, command, 0, 0, number, TranscriptWords.NO_USABLE_CALL, RowStatus.INVALID, seconds(response, null), cost, null)
                 } else {
                     for (index in 0 until calls) {
                         val result = step.results.getOrNull(index)
                         val status = result?.let(::status) ?: if (live) RowStatus.RUNNING else RowStatus.CANCELLED
                         val text = result?.let(::words) ?: response.summary?.tools?.getOrNull(index).orEmpty()
-                        addStep(step, index, calls, number, text, status, seconds(response.takeIf { index == 0 }, result), cost.takeIf { index == 0 }, result)
+                        addStep(step, command, index, calls, number, text, status, seconds(response.takeIf { index == 0 }, result), cost.takeIf { index == 0 }, result)
                     }
                 }
             }
@@ -355,6 +372,7 @@ private class Builder(private val source: TranscriptSource) {
 
     private fun addStep(
         step: StepEvents,
+        command: Int,
         index: Int,
         count: Int,
         number: Int?,
@@ -370,7 +388,7 @@ private class Builder(private val source: TranscriptSource) {
         val row = TranscriptItem.Row(key, text, open, TranscriptWords.described(number, text, status, open), number, status, seconds, cost, waitingSince = waitingSince)
         val tool = step.response?.summary?.tools?.getOrNull(index) ?: result?.summary?.tool
         val foldable = count == 1 && tool in TranscriptItems.READING && status != RowStatus.RUNNING && status != RowStatus.WAITING
-        pieces += Piece.Step(row, { if (open) expansion(key, step, index, count, result) else emptyList() }, step.run, foldable)
+        pieces += Piece.Step(row, { if (open) expansion(key, step, index, count, result) else emptyList() }, step.run, foldable, command.takeIf(worked::containsKey))
     }
 
     // An expanded step row (spec 22.2.1): what the model sent, its thinking, the safety check's decision, what the model got
@@ -467,8 +485,39 @@ private class Builder(private val source: TranscriptSource) {
     private fun said(key: String, text: String): List<TranscriptItem> =
         if (text.length <= Chunks.CHARS) listOf(TranscriptItem.KestrelWords(key, source.markdown.of(text))) else chunks(key, text)
 
-    private fun answer(key: String, text: String): List<TranscriptItem> =
-        if (text.length <= Chunks.CHARS) listOf(TranscriptItem.Answer(key, source.markdown.of(text))) else chunks(key, text)
+    private fun answer(key: String, text: String, outcome: TaskOutcome? = null, newest: Boolean = false): List<TranscriptItem> =
+        if (text.length <= Chunks.CHARS) {
+            listOf(TranscriptItem.Answer(key, source.markdown.of(text), outcome, newest))
+        } else {
+            listOfNotNull(outcome?.let { TranscriptItem.Outcome("$key/outcome", it) }) + chunks(key, text)
+        }
+
+    // How the command's task ended, by its record's end and otherwise by its last run's; null for a request without a run.
+    private fun outcome(command: Int): TaskOutcome? {
+        val run = source.runs.lastOrNull { it.kind == EventKind.RUN_ENDED && it.command == command }?.summary?.end ?: return null
+        return TaskOutcome.of(source.records.firstOrNull { it.number == command }?.end ?: run)
+    }
+
+    // Spec 22.2.1: the steps of each command that has ended are one row, where its first step stands, which opens into them.
+    private fun withoutWork(): List<Piece> {
+        val shown = mutableListOf<Piece>()
+        val rows = mutableSetOf<Int>()
+        for (piece in pieces) {
+            val command = piece.work
+            if (command == null) {
+                shown += piece
+                continue
+            }
+            val key = "worked/$command"
+            val open = key in source.expanded
+            if (rows.add(command)) {
+                val text = worked.getValue(command)
+                shown += Piece.Items(listOf(TranscriptItem.Row(key, text, open, TranscriptWords.described(null, text, null, open))))
+            }
+            if (open) shown += piece
+        }
+        return shown
+    }
 
     private fun chunks(key: String, text: String): List<TranscriptItem> =
         Chunks.of(text).mapIndexed { index, chunk -> TranscriptItem.Chunk("$key/$index", chunk, mono = false) }
@@ -563,6 +612,7 @@ private class Builder(private val source: TranscriptSource) {
 
     // Folding (spec 22.2.1): FOLD_FROM or more foldable steps in a row of one run become one row, which expands to them.
     private fun folded(): List<TranscriptItem> {
+        val pieces = withoutWork()
         val out = mutableListOf<TranscriptItem>()
         var from = 0
         while (from < pieces.size) {

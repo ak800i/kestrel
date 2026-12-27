@@ -133,6 +133,8 @@ internal object TranscriptWords {
     fun footer(models: List<String>, steps: Int, millis: Long, cost: String): String =
         listOfNotNull(models.takeIf { it.isNotEmpty() }?.joinToString(", then "), steps(steps), time(millis), cost).joinToString(" · ")
 
+    fun worked(millis: Long, steps: Int): String = "Worked ${time(millis)} · ${steps(steps)}"
+
     fun total(cost: String, steps: Int): String = "Total: $cost · ${steps(steps)}"
 
     fun steps(count: Int): String = if (count == 1) "1 step" else "$count steps"
