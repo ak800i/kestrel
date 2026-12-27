@@ -41,9 +41,9 @@ A push runs the whole gate as 18 jobs side by side ([ci.yml](../.github/workflow
 
 `scripts/tests/Workflows.Tests.ps1` checks that the parts together are the whole Gradle gate and that no shard is missing.
 
-The numbers come from CI's runs 52099746892 and 52100789590 of 27 December 2026:
+The numbers come from CI's runs 52099746892, 52100789590 and 52101905723 of 27 December 2026, which took 7.3 to 8.2 minutes:
 
-- A build part takes 90 to 160 s to set up, of which 60 to 80 s are Gradle's first configuration of the build. Gradle then takes 210 to 285 s, of which about 100 s compile the modules that nearly every part needs, so each further part repeats more than it saves. The unit tests in one part took 315 s and were the longest part of the run, so they are two; the other parts are about even.
+- A build part takes 90 to 160 s to set up, of which 60 to 80 s are Gradle's first configuration of the build. Gradle then takes 160 to 360 s, of which about 100 s compile the modules that nearly every part needs, so a further part would mostly repeat work. The same part differs by more than half between runs, by its runner: lint took 218, 248 and 359 s. The unit tests in one part took 315 s and were the longest part of the run, so they are two.
 - A script job takes 20 to 45 s to set up. All files together take 480 s on Ubuntu and 610 to 700 s on Windows. Two shards on Windows would end after the build; three end after 4 to 5 minutes, before it, so a fourth saves nothing for the run.
 
 When one shard takes much longer than the others, copy the files' times from the jobs' logs into `Shards.psd1`.
