@@ -33,15 +33,20 @@ Gradle and the Kotlin compiler keep running in the background between builds. Du
 
 ### The jobs of CI
 
-A push runs the whole gate as 17 jobs side by side ([ci.yml](../.github/workflows/ci.yml)). GitHub runs at most 20 jobs of this account at once, so a run must stay under that, and two runs at once wait for each other.
+A push runs the whole gate as 18 jobs side by side ([ci.yml](../.github/workflows/ci.yml)). GitHub runs at most 20 jobs of this account at once, so a run must stay under that, and two runs at once wait for each other.
 
-- **The build, in four parts.** The first part, `gate`, is the whole Gradle gate without the tasks that the other parts run: the audit of the release (`release audit`), Android lint (`lint`) and the unit tests (`unit tests`). So a check that a module gains later runs in the first part by itself. Each part uploads its Gradle profile as an artifact, which shows the time of each task.
+- **The build, in five parts.** The first part, `gate`, is the whole Gradle gate without the tasks that the other parts run: the audit of the release (`release audit`), Android lint (`lint`) and the unit tests of the app (`app tests`) and of the other modules (`module tests`). So a check that a module gains later runs in the first part by itself. Each part uploads its Gradle profile as an artifact, which shows the time of each task.
 - **The script tests, in three shards for each shell**: Windows PowerShell 5.1 and PowerShell 7 on Windows, and PowerShell 7 on Ubuntu. `scripts/test-scripts.ps1 -Shard <i>/<n>` runs only the Pester files of shard i of n. `scripts/tests/Shards.ps1` splits the files that exist, the slowest first, each to the shard with the least time so far, by the measured times in `scripts/tests/Shards.psd1`. So a new test file always runs in exactly one shard, and needs an entry there only when it takes 5 s or more.
 - **PSScriptAnalyzer and the text-file check**, once, because they give the same result in every shell, and **the build's JDK**, once in each shell.
 
 `scripts/tests/Workflows.Tests.ps1` checks that the parts together are the whole Gradle gate and that no shard is missing.
 
-The numbers come from CI's run 52099746892 of 27 December 2026. A build part takes 90 to 160 s to set up, of which 60 to 80 s are Gradle's first configuration of the build, and then 210 to 285 s of Gradle, of which about 100 s compile the modules that nearly every part needs. The longest parts took about 7 minutes, and a fifth part would not end the run sooner, because the release's audit cannot be split. A script job takes 20 to 45 s to set up, and all files together 480 s on Ubuntu and 610 to 700 s on Windows. Two shards on Windows would take longer than the build; three take about 5 minutes, and a fourth would save nothing for the run. When one shard takes much longer than the others, copy the files' times from the jobs' logs into `Shards.psd1`.
+The numbers come from CI's runs 52099746892 and 52100789590 of 27 December 2026:
+
+- A build part takes 90 to 160 s to set up, of which 60 to 80 s are Gradle's first configuration of the build. Gradle then takes 210 to 285 s, of which about 100 s compile the modules that nearly every part needs, so each further part repeats more than it saves. The unit tests in one part took 315 s and were the longest part of the run, so they are two; the other parts are about even.
+- A script job takes 20 to 45 s to set up. All files together take 480 s on Ubuntu and 610 to 700 s on Windows. Two shards on Windows would end after the build; three end after 4 to 5 minutes, before it, so a fourth saves nothing for the run.
+
+When one shard takes much longer than the others, copy the files' times from the jobs' logs into `Shards.psd1`.
 
 ### The APKs
 

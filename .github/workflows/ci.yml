@@ -44,8 +44,10 @@ jobs:
             tasks: 'kestrelCheckApkAbisRelease kestrelCheckDebugClassesRelease kestrelCheckDependenciesRelease kestrelCheckManifestRelease kestrelScanNativeLibsRelease kestrelScanNetworkApisRelease'
           - part: lint
             tasks: 'lint'
-          - part: unit tests
-            tasks: 'test'
+          - part: app tests
+            tasks: ':app:test'
+          - part: module tests
+            tasks: 'test -x :app:test'
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-android
