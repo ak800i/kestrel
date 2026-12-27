@@ -75,6 +75,31 @@ class ConfirmationBuilderTest {
         assertEquals("Share 3 photos with Telegram?", confirmation(ConfirmationBuilder.build(send(telegram), sheet.snapshot(), Category.SENDING, flow)).question)
     }
 
+    // Spec 12.4: a question that counts media, or says "this", describes nothing of what goes out.
+    @Test
+    fun aShareOfMediaLeavesOutWhatTheMediaShow() {
+        val open = Proposal("share_media", ActionKind.SHARE_MEDIA, Category.SENDING, shareCount = ShareCount(3, 0), receivingAppLabel = "Telegram")
+        val screen = TestScreen(SelfChats.TELEGRAM)
+        val list = screen.add(300, null, className = "androidx.recyclerview.widget.RecyclerView", height = 600, clickable = false)
+        val ana = screen.add(300, "Ana", parent = list, height = 140)
+        val sheet = TestScreen("com.android.intentresolver")
+        val grid = sheet.add(1200, null, className = "androidx.recyclerview.widget.RecyclerView", height = 600, clickable = false)
+        val telegram = sheet.add(1200, "Telegram", parent = grid, right = 250)
+        val (stranger, _) = chat("Stranger", "Hi")
+        val share = stranger.add(200, "Share my phone number")
+        val uncounted = task.copy(shareFlow = ShareFlow(SelfChats.TELEGRAM, emptyList(), null, serial = 1))
+
+        val asked = listOf(
+            "Open Telegram's share screen with 3 photos?" to ConfirmationBuilder.build(open, screen.snapshot(), Category.SENDING, task),
+            "Send 3 photos to Ana on Telegram?" to ConfirmationBuilder.build(send(ana), screen.snapshot(), Category.SENDING, flow),
+            "Send this to Ana on Telegram?" to ConfirmationBuilder.build(send(ana), screen.snapshot(), Category.SENDING, uncounted),
+            "Share 3 photos with Telegram?" to ConfirmationBuilder.build(send(telegram), sheet.snapshot(), Category.SENDING, flow),
+            "Share this from Telegram? It may go to Stranger at once." to ConfirmationBuilder.build(send(share), stranger.snapshot(), Category.SENDING, task),
+        )
+
+        assertEquals(asked.map { it.first to false }, asked.map { (_, decision) -> confirmation(decision).let { it.question to it.saidWhole } })
+    }
+
     // Spec 12.4: a selection's question counts its items and names none, so nobody hears what a yes deletes.
     @Test
     fun aSelectionsDeleteCountsItsItemsAndLeavesOutWhichTheyAre() {

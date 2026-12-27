@@ -55,7 +55,7 @@ object ConfirmationBuilder {
         when (proposal.kind) {
             ActionKind.SHARE_MEDIA -> {
                 val receiver = appName(proposal.receivingAppLabel, proposal.receivingPackage)
-                return ask("Open $receiver's share screen with ${items(proposal.shareCount)}?", null)
+                return ask("Open $receiver's share screen with ${items(proposal.shareCount)}?", null, omits = true)
             }
             ActionKind.COMPOSE_SMS -> return ask("Open the messages app with a text message?", null)
             ActionKind.ADD_CONTACT -> {
@@ -86,7 +86,7 @@ object ConfirmationBuilder {
             val chat = window?.takeIf { ContextRules.messageField(screen, it.id) != null }
                 ?.let { ScreenTitle.of(screen, it, label, withRule3 = false) }
                 ?.takeIf { !sameName(it, label) }
-            if (chat != null) return ask("Share this from $app? It may go to $chat at once.", null, listOf(chat))
+            if (chat != null) return ask("Share this from $app? It may go to $chat at once.", null, listOf(chat), omits = true)
             return ask("Share this from $app? You'll choose the chat next.", null)
         }
         if (category == Category.SENDING && window != null) {
@@ -98,9 +98,9 @@ object ConfirmationBuilder {
                 val recipients = flowRecipients(screen, pressed, window, flow, proposal.receivingAppLabel ?: label) ?: return handOver
                 val what = flow.count?.let { items(it) } ?: "this"
                 // A target of Android's share sheet is an app or a direct-share chat (review 2 M9).
-                if (ContextRules.isShareSheet(screen, window)) return ask("Share $what with ${recipients.joinToString(" and ")}?", what, recipients)
+                if (ContextRules.isShareSheet(screen, window)) return ask("Share $what with ${recipients.joinToString(" and ")}?", what, recipients, omits = true)
                 val receiver = appName(proposal.receivingAppLabel ?: label, flow.receivingPackage)
-                return ask("Send $what to ${recipients.joinToString(" and ")} on $receiver?", what, recipients)
+                return ask("Send $what to ${recipients.joinToString(" and ")} on $receiver?", what, recipients, omits = true)
             }
             val title = ScreenTitle.of(screen, window, label, withRule3 = false)
                 ?.takeIf { !sameName(it, label) } ?: return handOver
