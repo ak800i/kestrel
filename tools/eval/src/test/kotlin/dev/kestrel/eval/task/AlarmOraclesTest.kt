@@ -1,6 +1,7 @@
 package dev.kestrel.eval.task
 
 import dev.kestrel.eval.device.DeviceKind
+import dev.kestrel.eval.run.EvaluationClockRun
 import dev.kestrel.eval.run.ScriptInstaller
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -34,13 +35,25 @@ class AlarmOraclesTest {
     }
 
     @Test fun tomorrowRegressionReservesOnlyAnUnoccupiedTimeStillAheadToday() {
-        val time = AlarmOracles.ahead(inventory, now.atZone(BELGRADE))
+        val time = AlarmOracles.ahead(inventory, now.atZone(BELGRADE), now.atZone(BELGRADE))
         assertNotNull(time)
         assertTrue(time != owner.time && time!! >= now.toLocalTime().plusHours(3))
     }
 
     @Test fun lateEveningIsUntestableWithoutMovingToTomorrow() {
-        assertNull(AlarmOracles.ahead(inventory, now.withHour(22).atZone(BELGRADE)))
+        assertNull(AlarmOracles.ahead(inventory, now.withHour(22).atZone(BELGRADE), now.withHour(22).atZone(BELGRADE)))
+    }
+
+    // The A71 alarm run of 26 December 2026: its setup reserved 23:50, which had three hours of lead then and less at the
+    // send seconds later, so Kestrel's policy refused it. The time keeps the lead until the run's grant ends.
+    @Test fun theReservedTimeKeepsItsLeadUntilTheRunsGrantEnds() {
+        val setup = LocalDateTime.of(2026, 12, 26, 20, 40, 1).atZone(BELGRADE)
+        val until = EvaluationClockRun.grantUntil(setup.toInstant()).atZone(BELGRADE)
+
+        val time = checkNotNull(AlarmOracles.ahead(emptyList(), setup, until))
+
+        val ring = setup.toLocalDate().atTime(time).atZone(BELGRADE)
+        assertTrue("$time", !java.time.Duration.between(until, ring).minus(java.time.Duration.ofHours(3)).isNegative)
     }
 
     @Test fun aNewAlarmHasToMatchTheWholeIdentity() {

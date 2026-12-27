@@ -68,12 +68,12 @@ object MediaQuery {
 
     /**
      * `find_media`'s result of [found], which is in time order: the newest [MAX_ITEMS] items, still oldest first, so that
-     * "the photo I just took" is always among them, and a last line without fields that tells the model how many items
-     * the days have. The note carries only [PARTIAL], because Kestrel says it to the owner before a share (design D12).
+     * "the photo I just took" is always among them, and a footer that tells the model how many items the days have, which
+     * counts no item. The note carries only [PARTIAL], because Kestrel says it to the owner before a share (design D12).
      */
     fun <T> result(found: List<T>, access: Access, line: (T) -> String): DataResult.Ok {
         val lines = found.takeLast(MAX_ITEMS).map { DataLine(line(it), emptyList()) }
-        val count = DataLine("Kestrel lists the newest $MAX_ITEMS of ${found.size} items.", emptyList()).takeIf { found.size > MAX_ITEMS }
-        return DataResult.Ok(lines + listOfNotNull(count), note = PARTIAL.takeIf { access == Access.SELECTED })
+        val count = "Kestrel lists the newest $MAX_ITEMS of ${found.size} items.".takeIf { found.size > MAX_ITEMS }
+        return DataResult.Ok(lines, note = PARTIAL.takeIf { access == Access.SELECTED }, footer = count)
     }
 }

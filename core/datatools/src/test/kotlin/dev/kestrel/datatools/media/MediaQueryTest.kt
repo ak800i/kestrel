@@ -73,8 +73,9 @@ class MediaQueryTest {
 
         val result = MediaQuery.result(found, MediaQuery.Access.FULL) { "m$it" }
 
-        assertEquals((13..42).map { "m$it" } + "Kestrel lists the newest 30 of 42 items.", result.lines.map { it.fixed })
-        assertEquals(emptyList<Any>(), result.lines.last().fields)
+        // The count is the list's footer, which counts no item.
+        assertEquals((13..42).map { "m$it" }, result.lines.map { it.fixed })
+        assertEquals("Kestrel lists the newest 30 of 42 items.", result.footer)
         assertNull(result.note)
         assertEquals((1..30).map { "m$it" }, MediaQuery.result((1..30).toList(), MediaQuery.Access.FULL) { "m$it" }.lines.map { it.fixed })
     }
@@ -84,6 +85,6 @@ class MediaQueryTest {
         val result = MediaQuery.result((1..42).toList(), MediaQuery.Access.SELECTED) { "m$it" }
 
         assertEquals(MediaQuery.PARTIAL, result.note)
-        assertEquals(31, result.lines.size)
+        assertEquals(30, result.lines.size)
     }
 }

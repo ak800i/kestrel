@@ -323,17 +323,13 @@ private fun Editor(item: String?, path: String, text: String, base: String?, dra
 
 // Spec 22.3.7 (plan 8H, Task 9): the switch "Suggest memories, instructions and skills" at the top, then the tab's parts in
 // the model's order (CustomizationsState.review): the pending candidates' groups, a drafted skill's by its sentence with
-// "Approve all" and "Drop this draft", the suggestions, "May be out of date", the stopped routines and the removals.
+// "Approve all" and "Drop this draft", the suggestions, "May be out of date", the stopped routines and the removals. The
+// learned app routes come last, in a section of their own (plan 9B, Task 13), so that the review list keeps its room.
 @Composable
 private fun ReviewList(state: CustomizationsState, actions: CustomizationsActions) {
     state.suggesting?.let { LearningSwitchRow(CustomizationTexts.SWITCH, it, actions.suggest) }
-    state.autoRoutes?.let { LearningSwitchRow("Learn app routes after a passed check, without asking", it, actions.autoRoutes) }
-    for (route in state.learnedRoutes) {
-        Text("${route.app} · ${route.path}")
-        TextButton(onClick = { actions.forgetRoute(route) }) { Text("Forget route") }
-    }
     val review = state.review
-    if (review.isEmpty() && state.learnedRoutes.isEmpty()) Text(stringResource(R.string.customizations_review_none), style = MaterialTheme.typography.bodyMedium)
+    if (review.isEmpty()) Text(stringResource(R.string.customizations_review_none), style = MaterialTheme.typography.bodyMedium)
     for (part in review) {
         when (part) {
             is ReviewPart.Candidates -> ReviewGroupList(part.group, actions)
@@ -343,6 +339,7 @@ private fun ReviewList(state: CustomizationsState, actions: CustomizationsAction
             is ReviewPart.Removed -> RemovalCard(part.removal, state.folder.state != FolderState.NONE, actions)
         }
     }
+    state.autoRoutes?.let { LearnedRoutesSection(it, state.learnedRoutes, actions) }
 }
 
 @Composable
