@@ -45,7 +45,9 @@ data class FieldState(
  * has started the input, and checks that the field still has the focus, because Compose keeps the connection on the
  * field that has it. Every edit is read back. Kestrel never uses Android's movement actions or the app's own undo: it
  * computes every offset itself. The node actions are blocking binder calls on the caller's dispatcher, so callers run
- * them on `Dispatchers.IO`; the input connection is called on the main thread.
+ * them on `Dispatchers.IO`, and never on the main thread, which an app that does not answer would hold for up to 5 s. What the
+ * input method started is read on the main thread, where Android changes it; the calls of the input connection may come from
+ * any thread.
  */
 class TextEditor(
     private val service: AccessibilityService,
@@ -76,17 +78,19 @@ class TextEditor(
 
     /**
      * Replaces the text from [start] until [end] of the field with [key] by [replacement], and then selects
-     * [selectionStart] to [selectionEnd]. The input method comes first: it replaces only that range, makes the events
-     * that web pages expect, and lands in the field's undo history. When the input does not start or the field does not
-     * show the result within 1 s, Kestrel sets the whole new text with the set-text action instead, but only while the
-     * field still shows the text from before the edit, so that it never writes over a change that the field or the app
-     * made. When the text changed while the field connected, as when an app fills in a draft or a browser shows the whole
-     * address once its address bar has the focus, it changes nothing and gives [CHANGED], because the offsets were
-     * planned on the old text. A password field shows only dots, so there only the length is checked, and set-text only
-     * empties it. A phone number field may format the number as it goes in, so there only the dialable characters count.
+     * [selectionStart] to [selectionEnd]. [held] is the field's text on which the caller computed these offsets, as [read]
+     * gave it. The input method comes first: it replaces only that range, makes the events that web pages expect, and lands
+     * in the field's undo history. When the input does not start or the field does not show the result within 1 s, Kestrel
+     * sets the whole new text with the set-text action instead, but only while the field still shows the text from before
+     * the edit, so that it never writes over a change that the field or the app made. When the field no longer holds [held],
+     * as when an app fills in a draft or a browser shows the whole address once its address bar has the focus, it changes
+     * nothing and gives [CHANGED], because the offsets name other characters there. A password field shows only dots, so
+     * there only the length is checked, and set-text only empties it. A phone number field may format the number as it goes
+     * in, so there only the dialable characters count.
      */
     suspend fun replace(
         key: String,
+        held: String,
         start: Int,
         end: Int,
         replacement: String,
@@ -94,11 +98,10 @@ class TextEditor(
         selectionEnd: Int,
         by: Editor = Editor.OWNER,
     ): ActionResult {
+        require(start in 0..end && end <= held.length) { "The range lies outside the text" }
         val field = field(key) ?: return NOT_ON_SCREEN
-        val first = field.node.shownText().orEmpty()
-        if (start < 0 || start > end || end > first.length) return CHANGED
         return edit(field, by, changed = CHANGED, otherText = NOT_TAKEN) { now, password ->
-            FieldEdit(now, start, end, replacement, selectionStart, selectionEnd).takeIf { same(now, first, password) }
+            FieldEdit.replacing(now, held, password, start, end, replacement, selectionStart, selectionEnd)
         }
     }
 
@@ -122,7 +125,7 @@ class TextEditor(
     }
 
     private suspend fun write(target: LiveField, by: Editor, changed: ActionResult, otherText: ActionResult, plan: (String) -> FieldEdit?): ActionResult =
-        when (EditWriter.write(target, plan)) {
+        when (EditWriter(Dispatchers.IO).write(target, plan)) {
             EditEnd.COMMITTED -> edited(ActionMethod.INPUT_METHOD, target.sent, by)
             EditEnd.SET -> edited(ActionMethod.ACTION, target.sent, by)
             EditEnd.CHANGED -> changed
@@ -162,31 +165,23 @@ class TextEditor(
 
     /**
      * Starts a new line at the cursor with the Enter key, which every kind of multi-line field takes as a line break
-     * (P4). A field with one line gets nothing, because the Enter key would submit it. The field is read after it has
-     * connected, so that the set-text fallback never writes over a change that the app made meanwhile.
+     * (P4). A field with one line gets nothing, because the Enter key would submit it. [held] is the field's text from which
+     * the caller expects the new line, as [read] gave it; a field that holds another text gets nothing ([CHANGED]).
      */
-    suspend fun newLine(key: String): ActionResult {
+    suspend fun newLine(key: String, held: String): ActionResult {
         val field = field(key) ?: return NOT_ON_SCREEN
         if (!field.node.isEnabled) return DISABLED
         val connection = connect(field)
         if (!multiLine(field)) return ONE_LINE
-        if (!field.node.refresh()) return NOT_ON_SCREEN
-        val before = field.node.shownText().orEmpty()
-        val (start, end) = selection(field.node, before)
         // A field that only its editor action "none" makes multi-line gets the line break as text, never the Enter key,
         // which a one-line field may take as "send" (plan 4D).
         val typed = !field.node.isMultiLine &&
             withContext(Dispatchers.Main) { startedEditor(field)?.let { InputTypes.breakByAction(it.inputType, it.imeOptions) } } == true
-        if (connection != null) {
-            val sent = snapshots.now()
-            withContext(Dispatchers.Main) { if (typed) connection.commitText("\n", 1, null) else connection.enter() }
-            if (changes(field.node, before)) return edited(ActionMethod.INPUT_METHOD, sent, Editor.OWNER)
-        }
-        if (password(field)) return NOT_TAKEN
-        // After a key that the field may have taken late, a text that changed is no reason to say the command again.
-        val changed = if (connection == null) CHANGED else NOT_TAKEN
-        return write(LiveField(field, connection = null, password = false, phone(field)), Editor.OWNER, changed, NOT_TAKEN) { now ->
-            FieldEdit(now, start, end, "\n", start + 1, start + 1).takeIf { sameText(now, before) }
+        val password = password(field)
+        val target = LiveField(field, connection, password, phone(field), if (typed) LineBreak.TEXT else LineBreak.ENTER_KEY)
+        return write(target, Editor.OWNER, changed = CHANGED, otherText = NOT_TAKEN) { now ->
+            val (start, end) = selection(field.node, now)
+            FieldEdit.replacing(now, held, password, start, end, "\n", start + 1, start + 1)
         }
     }
 
@@ -443,13 +438,22 @@ class TextEditor(
     private fun isPassword(editor: EditorInfo): Boolean =
         editor.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION) in PASSWORD_TYPES
 
-    /** [field] with the [connection] that its app started, or null, for [EditWriter]. */
+    /** How the input connection gets a new line at the cursor. */
+    private enum class LineBreak { ENTER_KEY, TEXT }
+
+    /**
+     * [field] with the [connection] that its app started, or null, for [EditWriter]. When the edit is a new line, which goes
+     * to the connection as [lineBreak], any change of the text shows that the app took it, because it may also indent.
+     */
     private inner class LiveField(
         private val field: Field,
         private val connection: InputMethod.AccessibilityInputConnection?,
         private val password: Boolean,
         private val phone: Boolean,
+        private val lineBreak: LineBreak? = null,
     ) : EditedField {
+        private var brokeLine = false
+
         /** The time right before the newest write. */
         var sent = 0L
             private set
@@ -458,11 +462,15 @@ class TextEditor(
 
         override fun read(): String? = if (field.node.refresh()) field.node.shownText().orEmpty() else null
 
-        override suspend fun <T> atConnection(block: () -> T): T = withContext(Dispatchers.Main) { block() }
-
         override fun commit(edit: FieldEdit) {
             val connection = checkNotNull(connection)
             sent = snapshots.now()
+            brokeLine = lineBreak != null
+            when (lineBreak) {
+                LineBreak.ENTER_KEY -> return connection.enter()
+                LineBreak.TEXT -> return connection.commitText("\n", 1, null)
+                null -> Unit
+            }
             connection.setSelection(edit.start, edit.end)
             connection.commitText(edit.replacement, 1, null)
             // The commit leaves the cursor there already; a field that formats its text puts it after the formatting.
@@ -474,6 +482,7 @@ class TextEditor(
         // Kestrel cannot read a password, so it never sets one whole; it only empties the field.
         override fun set(edit: FieldEdit): Boolean {
             if (password && edit.result.isNotEmpty()) return false
+            brokeLine = false
             // Compose reads the argument as a String, so it must be one (research r17).
             val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, edit.result) }
             sent = snapshots.now()
@@ -482,7 +491,8 @@ class TextEditor(
             return true
         }
 
-        override suspend fun shows(text: String): Boolean = shows(field.node, text, password, phone)
+        override suspend fun shows(edit: FieldEdit): Boolean =
+            if (brokeLine) changes(field.node, edit.before) else shows(field.node, edit.result, password, phone)
     }
 
     /**
@@ -518,15 +528,8 @@ class TextEditor(
     private suspend fun shows(node: AccessibilityNodeInfo, expected: String, password: Boolean, phone: Boolean = false): Boolean = when {
         password -> hasLength(node, expected.length)
         phone -> waitFor { node.refresh() && dialable(node.shownText().orEmpty()) == dialable(expected) }
-        else -> waitFor { node.refresh() && sameText(node.shownText().orEmpty(), expected) }
+        else -> waitFor { node.refresh() && FieldEdit.sameText(node.shownText().orEmpty(), expected) }
     }
-
-    // Web editors turn a space next to new words into a no-break space, or back, as they balance whitespace.
-    private fun sameText(shown: String, expected: String): Boolean = shown.replace('\u00A0', ' ') == expected.replace('\u00A0', ' ')
-
-    /** Whether [shown] is still [text]; a password field shows only dots, so there only the length counts. */
-    private fun same(shown: String, text: String, password: Boolean): Boolean =
-        if (password) shown.length == text.length else sameText(shown, text)
 
     private fun dialable(text: String): String = text.filter { it.isLetterOrDigit() || it in DIALABLE_MARKS }
 
