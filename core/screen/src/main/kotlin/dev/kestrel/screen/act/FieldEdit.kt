@@ -13,6 +13,15 @@ object FieldText {
     /** The characters that a phone number field dials, without the spaces and brackets that it adds as it formats. */
     fun dialable(text: String): String = text.filter { it.isLetterOrDigit() || it in DIALABLE_MARKS }
 
+    /**
+     * Whether [text], as a field's node gave it, may be only the start of what the field holds: Android gives an app's views at
+     * most 100,000 UTF-16 units, or one fewer where the cut would split a surrogate pair (`TextView.getTextForAccessibility`),
+     * and does not say that it cut the text.
+     */
+    fun mayBeCut(text: String): Boolean = text.length >= SHORTEST_CUT
+
+    private const val SHORTEST_CUT = 99_999
+
     internal fun plain(text: String): String = text.replace('\u00A0', ' ')
 
     private const val DIALABLE_MARKS = "+*#,;"
@@ -47,9 +56,10 @@ internal enum class Shown {
         }
     },
 
-    /** The clipboard's text, which Android does not let Kestrel read: some text in place of the range, and all else unchanged. */
+    /** The clipboard's text, which Android does not let Kestrel read: some other text in place of the range, and all else unchanged. */
     PASTED {
-        override fun matches(edit: FieldEdit, shown: String) =
+        // Until the app pasted, the field shows its old text, which has the same shape while something is selected.
+        override fun matches(edit: FieldEdit, shown: String) = !FieldText.same(shown, edit.before) &&
             !edit.addedBetween(edit.before.substring(0, edit.start), edit.before.substring(edit.end), shown).isNullOrEmpty()
     },
     ;

@@ -14,7 +14,9 @@ import dev.kestrel.screen.read.LiveSnapshot
 import dev.kestrel.screen.read.SnapshotCache
 import dev.kestrel.screen.read.shownText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
@@ -75,7 +77,9 @@ class TextEditor internal constructor(
         val field = field(key) ?: return null
         val text = field.node.shownText().orEmpty()
         val (start, end) = selection(field.node, text)
-        return FieldState(text, start, end, password(field, input = null), multiLine(field, input = null), field.node.isFocused, field.element.packageName)
+        val editor = focusedEditor(field)
+        val password = field.node.isPassword || editor?.let { InputTypes.isPassword(it.inputType) } == true
+        return FieldState(text, start, end, password, multiLine(field, editor), field.node.isFocused, field.element.packageName)
     }
 
     /**
@@ -149,12 +153,11 @@ class TextEditor internal constructor(
         if (!expected(field.element)) return ActionResult.FIELD_CHANGED
         if (!field.element.editable) return NOT_A_FIELD
         if (!field.node.isEnabled) return DISABLED
-        val shown = shown(field, input = null)
-        val whole = { now: FieldNow -> FieldEdit.whole(now.text, held, text, shown) }
         val app = field.element.packageName
         val setsFirst = app == null || app !in inputMethodApps
         if (setsFirst) {
-            val result = write(LiveField(field, setsPassword = true), listOf(WriteWay.NODE), Editor.AGENT, {}, whole)
+            val shown = shown(field, input = null)
+            val result = write(LiveField(field, setsPassword = true), listOf(WriteWay.NODE), Editor.AGENT, {}) { FieldEdit.whole(it.text, held, text, shown) }
             if (result != NOT_TAKEN) return result
             if (app != null) inputMethodApps += app
             // The input method types into the field that has the focus, so the field is checked once more right before.
@@ -163,7 +166,8 @@ class TextEditor internal constructor(
             if (!expected(field.element)) return NOT_TAKEN
         }
         val input = bind(field) ?: return if (setsFirst) NOT_TAKEN else NOT_CONNECTED
-        val result = write(LiveField(field, input), listOf(WriteWay.COMMIT), Editor.AGENT, {}, whole)
+        val shown = shown(field, input)
+        val result = write(LiveField(field, input), listOf(WriteWay.COMMIT), Editor.AGENT, {}) { FieldEdit.whole(it.text, held, text, shown) }
         // The set-text action went out before, so a text that changed since can be its late effect.
         return if (setsFirst && result is ActionResult.Failed && result.untouched) ActionResult.OTHER_TEXT else result
     }
@@ -196,42 +200,39 @@ class TextEditor internal constructor(
 
     private fun ways(input: InputSession?): List<WriteWay> = if (input == null) listOf(WriteWay.NODE) else listOf(WriteWay.COMMIT, WriteWay.NODE)
 
-    // What the field shows of a text that goes into it.
-    private fun shown(field: Field, input: InputSession?): Shown = when {
-        password(field, input) -> Shown.DOTS
-        phone(field, input) -> Shown.NUMBER
-        else -> Shown.RESULT
-    }
+    // What the field shows of a text that goes into it; [input] is the one that is bound to it, or null.
+    private fun shown(field: Field, input: InputSession?): Shown = InputTypes.shown(field.node.isPassword, field.node.inputType, input?.editor?.inputType)
 
     // The one way into [EditWriter], as one of Kestrel's own actions until the screen has settled.
     private suspend fun write(target: LiveField, ways: List<WriteWay>, by: Editor, verified: (String) -> Unit, plan: (FieldNow) -> FieldEdit?): ActionResult {
         own.begin()
         try {
-            return when (val end = writer.write(target, ways, verified, plan)) {
-                is EditEnd.Made -> {
-                    snapshots.awaitAfterEdit(target.sent, by)
-                    ActionResult.Done(if (end.way == WriteWay.COMMIT) ActionMethod.INPUT_METHOD else ActionMethod.ACTION)
-                }
-                EditEnd.Changed -> if (by == Editor.AGENT) ActionResult.HELD_CHANGED else CHANGED
-                EditEnd.Gone -> NOT_ON_SCREEN
-                EditEnd.NotTaken -> NOT_TAKEN
-                EditEnd.OtherText -> if (by == Editor.AGENT) ActionResult.OTHER_TEXT else NOT_TAKEN
-            }
+            val end = writer.write(target, ways, verified, plan)
+            if (end is EditEnd.Made) snapshots.awaitAfterEdit(target.sent, by)
+            return result(end, by)
         } finally {
             own.end()
         }
     }
 
+    private fun result(end: EditEnd, by: Editor): ActionResult = when (end) {
+        is EditEnd.Made -> ActionResult.Done(if (end.way == WriteWay.COMMIT) ActionMethod.INPUT_METHOD else ActionMethod.ACTION)
+        EditEnd.Changed -> if (by == Editor.AGENT) ActionResult.HELD_CHANGED else CHANGED
+        EditEnd.Gone -> NOT_ON_SCREEN
+        EditEnd.TooLong -> ActionResult.TOO_LONG
+        EditEnd.NotTaken -> NOT_TAKEN
+        EditEnd.OtherText -> if (by == Editor.AGENT) ActionResult.OTHER_TEXT else NOT_TAKEN
+    }
+
     /**
-     * Whether the field with [key] takes a line break as text ([InputTypes.takesLineBreaks]). A field whose node does not
-     * tell gets the focus, so that its app starts the input that does. True for a field that is gone or that [expected]
-     * refuses, which gets no focus: the edit that follows says so.
+     * Whether the field with [key] takes a line break as text ([InputTypes.takesLineBreaks]). A field whose node says that it
+     * has one line gets the focus, so that its app starts the input that tells it better, as for a Compose field. True for a
+     * field that is gone or that [expected] refuses, which gets no focus: the edit that follows says so.
      */
     suspend fun takesLineBreaks(key: String, expected: (ScreenElement) -> Boolean): Boolean {
         val field = field(key)?.takeIf { it.element.editable && it.element.enabled && expected(it.element) } ?: return true
         val node = field.node
-        val input = if (!node.isMultiLine && node.inputType == InputType.TYPE_NULL) bind(field) else null
-        val editor = editor(field, input)
+        val editor = if (node.isMultiLine) null else bind(field)?.editor
         return InputTypes.takesLineBreaks(node.isMultiLine, node.inputType, editor?.inputType, editor?.imeOptions)
     }
 
@@ -245,9 +246,9 @@ class TextEditor internal constructor(
         val field = field(key) ?: return NOT_ON_SCREEN
         if (!field.node.isEnabled) return DISABLED
         val input = bind(field)
-        val editor = editor(field, input)
-        if (!multiLine(field, input)) return ONE_LINE
-        if (password(field, input)) return NOT_TAKEN
+        val editor = input?.editor
+        if (!multiLine(field, editor)) return ONE_LINE
+        if (shown(field, input) == Shown.DOTS) return NOT_TAKEN
         // A field that only its editor action "none" makes multi-line gets the line break as text, never the Enter key,
         // which a one-line field may take as "send" (plan 4D).
         val enterKey = field.node.isMultiLine || editor?.let { InputTypes.breakByAction(it.inputType, it.imeOptions) } != true
@@ -264,9 +265,12 @@ class TextEditor internal constructor(
     suspend fun select(key: String, held: String, start: Int, end: Int): ActionResult {
         val field = field(key) ?: return NOT_ON_SCREEN
         if (!field.node.isEnabled) return DISABLED
-        if (!FieldText.same(field.node.shownText().orEmpty(), held)) return CHANGED
         val sent = snapshots.now()
-        val done = setSelection(field.node, start, end)
+        var done = false
+        writer.act(LiveField(field), held, ownsInput = false) {
+            done = setSelection(field.node, start, end)
+            true
+        }?.let { return result(it, Editor.OWNER) }
         if (selects(field.node, start, end)) return settled(ActionMethod.ACTION, sent)
         return if (done) settled(ActionMethod.ACTION, sent) else ActionResult.Failed("The text field refused the selection.")
     }
@@ -283,30 +287,28 @@ class TextEditor internal constructor(
         if (!field.node.isEnabled) return DISABLED
         val input = bind(field)
         val connection = input?.connection
-        val multiLine = multiLine(field, input)
+        val multiLine = multiLine(field, input?.editor)
         val target = LiveField(field, input)
         val sent = snapshots.now()
-
-        // The comparison and the action stay together, as in EditWriter.
-        fun holds(): Boolean = target.read()?.let { FieldText.same(it.text, held) && (input == null || it.ownsInput) } == true
         if (connection != null) {
             val action = input.editor.imeOptions and EditorInfo.IME_MASK_ACTION
             // Android gives every field without an action of its own "next" or "done", also a field with more lines,
             // where Kestrel submits only with an action that sends something.
             val real = action in (if (multiLine) SENDING_ACTIONS else REAL_ACTIONS)
             if (!real && multiLine) return NO_ACTION
-            if (!holds()) return CHANGED
-            if (real) connection.performEditorAction(action) else connection.enter()
-            return settled(ActionMethod.INPUT_METHOD, sent)
+            val stopped = writer.act(target, held, ownsInput = true) {
+                if (real) connection.performEditorAction(action) else connection.enter()
+                true
+            }
+            return if (stopped == null) settled(ActionMethod.INPUT_METHOD, sent) else result(stopped, Editor.OWNER)
         }
         if (field.node.isMultiLine) return NO_ACTION
         // A Compose node says one line also when its field has more, so without the input Kestrel cannot tell.
         if (composed(field.node)) return NOT_CONNECTED
-        if (!holds()) return CHANGED
-        return if (field.node.performAction(IME_ENTER)) {
-            settled(ActionMethod.ACTION, sent)
-        } else {
-            ActionResult.Failed("The text field refused to submit.")
+        return when (val stopped = writer.act(target, held, ownsInput = false) { field.node.performAction(IME_ENTER) }) {
+            null -> settled(ActionMethod.ACTION, sent)
+            EditEnd.NotTaken -> ActionResult.Failed("The text field refused to submit.")
+            else -> result(stopped, Editor.OWNER)
         }
     }
 
@@ -316,7 +318,7 @@ class TextEditor internal constructor(
      */
     suspend fun searches(key: String): Boolean {
         val field = field(key) ?: return false
-        val editor = editor(field, input = null) ?: return false
+        val editor = focusedEditor(field) ?: return false
         return editor.imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH
     }
 
@@ -326,7 +328,7 @@ class TextEditor internal constructor(
      */
     suspend fun phone(key: String): Boolean {
         val field = field(key) ?: return false
-        return phone(field, input = null)
+        return InputTypes.isPhone(field.node.inputType) || focusedEditor(field)?.let { InputTypes.isPhone(it.inputType) } == true
     }
 
     /**
@@ -334,14 +336,14 @@ class TextEditor internal constructor(
      * that "show password" shows loses the node's flag but keeps its input type. It reads only what Kestrel's input
      * method holds, without a binder call, so the controller's thread may ask it before it shows a transcript.
      */
-    fun typingPassword(packageName: String?): Boolean = startedInput(packageName)?.let(::isPassword) ?: false
+    fun typingPassword(packageName: String?): Boolean = startedInput(packageName)?.let { InputTypes.isPassword(it.inputType) } ?: false
 
     /**
      * Whether the input that the app started last, for a field of [packageName], takes a phone number by its type, as a
      * dialpad's does. As [typingPassword], it reads only what Kestrel's input method holds, without a binder call.
      */
     fun typingPhone(packageName: String?): Boolean =
-        startedInput(packageName)?.let { it.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_PHONE } ?: false
+        startedInput(packageName)?.let { InputTypes.isPhone(it.inputType) } ?: false
 
     // The input that the app of [packageName] started last with Kestrel's input method, or null.
     private fun startedInput(packageName: String?): EditorInfo? = session?.editor?.takeIf { it.packageName == packageName }
@@ -362,10 +364,12 @@ class TextEditor internal constructor(
         if (kind != ClipboardKind.PASTE && start == end) return SELECT_FIRST
         return when (kind) {
             ClipboardKind.COPY -> {
-                if (!FieldText.same(text, held)) return CHANGED
                 val sent = snapshots.now()
-                if (!field.node.performAction(AccessibilityNodeInfo.ACTION_COPY)) return ActionResult.Failed("The text field refused the action.")
-                settled(ActionMethod.ACTION, sent)
+                when (val stopped = writer.act(LiveField(field), held, ownsInput = false) { field.node.performAction(AccessibilityNodeInfo.ACTION_COPY) }) {
+                    null -> settled(ActionMethod.ACTION, sent)
+                    EditEnd.NotTaken -> ActionResult.Failed("The text field refused the action.")
+                    else -> result(stopped, Editor.OWNER)
+                }
             }
             ClipboardKind.CUT -> write(LiveField(field, action = AccessibilityNodeInfo.ACTION_CUT), listOf(WriteWay.NODE), Editor.OWNER, verified) { now ->
                 FieldEdit.replacing(now.text, held, now.selectionStart, now.selectionEnd, "", shown = shown(field, input = null)).takeIf { now.selectionStart < now.selectionEnd }
@@ -424,6 +428,8 @@ class TextEditor internal constructor(
         if (!field.node.refresh()) return null
         val focused = field.node.isFocused
         val stale = if (focused) null else session?.generation
+        // The refresh can take longer than a cancelled command keeps the screen, as in EditWriter.
+        currentCoroutineContext().ensureActive()
         if (!focused && !field.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) {
             field.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         }
@@ -446,6 +452,7 @@ class TextEditor internal constructor(
     /** Focuses [field] when it does not have the focus, and waits up to 2 s until it has. */
     private suspend fun focus(field: Field): Boolean {
         if (field.node.isFocused) return true
+        currentCoroutineContext().ensureActive()
         if (!field.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) field.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         return withTimeoutOrNull(INPUT_START_MILLIS) {
             while (!(field.node.refresh() && field.node.isFocused)) delay(POLL_MILLIS)
@@ -454,25 +461,17 @@ class TextEditor internal constructor(
     }
 
     /**
-     * Whether the field is a password field: its node says so, or the input that its app started does. A password that
-     * "show password" shows loses the node's flag, but its input keeps the password's type.
+     * The input that runs while [field] has the focus, or null. It can still be another field's, so it answers only questions
+     * about the screen; an edit takes what it needs to know from the input that is bound to its field ([bind]).
      */
-    private fun password(field: Field, input: InputSession?): Boolean = field.node.isPassword || editor(field, input)?.let(::isPassword) == true
-
-    /** What the app says about the field in [input], or in the input that runs while the field has the focus; null before that. */
-    private fun editor(field: Field, input: InputSession?): EditorInfo? =
-        input?.editor ?: session?.editor?.takeIf { field.node.isFocused && of(field, it) }
+    private fun focusedEditor(field: Field): EditorInfo? = session?.editor?.takeIf { field.node.isFocused && of(field, it) }
 
     /**
-     * Whether the field has more than one line: its node says so, or the input that its app started does, because Compose's
-     * nodes always say one line (P4).
+     * Whether the field has more than one line: its node says so, or [editor] does, because Compose's nodes always say one line
+     * (P4).
      */
-    private fun multiLine(field: Field, input: InputSession?): Boolean =
-        field.node.isMultiLine || editor(field, input)?.let { InputTypes.multiLine(it.inputType, it.imeOptions) } == true
-
-    // Not the visible-password variation: apps use it to turn suggestions off in fields that are no passwords.
-    private fun isPassword(editor: EditorInfo): Boolean =
-        editor.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION) in PASSWORD_TYPES
+    private fun multiLine(field: Field, editor: EditorInfo?): Boolean =
+        field.node.isMultiLine || editor?.let { InputTypes.multiLine(it.inputType, it.imeOptions) } == true
 
     /**
      * [field] for [EditWriter], with the [input] that its app started for it, or null. A new line goes to the connection as the
@@ -527,13 +526,6 @@ class TextEditor internal constructor(
             return set
         }
     }
-
-    /**
-     * Whether the field takes a phone number, as a dialpad's number field does: its node's input type, or the input that
-     * its app started for it, has the phone class.
-     */
-    private fun phone(field: Field, input: InputSession?): Boolean =
-        listOfNotNull(field.node.inputType, editor(field, input)?.inputType).any { it and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_PHONE }
 
     private fun setSelection(node: AccessibilityNodeInfo, start: Int, end: Int): Boolean {
         val arguments = Bundle().apply {
@@ -597,11 +589,6 @@ class TextEditor internal constructor(
         private val NOT_CONNECTED = ActionResult.Failed("The text field did not connect to Kestrel's input method.", untouched = true)
         private val IME_ENTER = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
         private val SENDING_ACTIONS = setOf(EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_SEARCH, EditorInfo.IME_ACTION_SEND)
-        private val PASSWORD_TYPES = setOf(
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
-            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
-        )
         private val REAL_ACTIONS = setOf(
             EditorInfo.IME_ACTION_GO,
             EditorInfo.IME_ACTION_SEARCH,

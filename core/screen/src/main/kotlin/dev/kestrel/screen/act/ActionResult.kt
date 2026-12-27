@@ -50,6 +50,12 @@ sealed interface ActionResult {
         val HELD_CHANGED = Failed("The field's text changed before the typing, so nothing was typed. Read its text now and decide again.", untouched = true)
 
         /**
+         * Android gives only the first part of a very long text, so Kestrel can neither place an edit in it nor check one, and
+         * a write of the whole field would lose the rest.
+         */
+        val TOO_LONG = Failed("The field's text is too long for Kestrel to edit safely, so nothing was changed.", untouched = true)
+
+        /**
          * Kestrel added a text to a field, which then showed another text than the two together: its app changed the text in
          * the moment of the write, or rewrote what came in.
          */

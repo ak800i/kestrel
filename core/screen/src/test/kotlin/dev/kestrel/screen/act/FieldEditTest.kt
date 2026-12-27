@@ -44,6 +44,7 @@ class FieldEditTest {
         for (field in listOf("  one two", "  one\n- two", "draft", "  one\n")) assertFalse(field, shows("  one two", 5, "\n", Shown.NEW_LINE, field))
         assertTrue(shows("  one two", 5, "\n", Shown.NEW_LINE, "  one\n  two"))
         assertTrue(shows("one two", 3, "", Shown.PASTED, "one and two"))
+        assertFalse(FieldEdit("one two", 4, 7, "", 4, 4, Shown.PASTED).matches("one two"))
         for (field in listOf("one two", "draft", "one and", "and two")) assertFalse(field, shows("one two", 3, "", Shown.PASTED, field))
     }
 

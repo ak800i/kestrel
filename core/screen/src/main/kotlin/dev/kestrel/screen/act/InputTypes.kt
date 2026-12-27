@@ -26,6 +26,28 @@ internal object InputTypes {
         else -> nodeType == InputType.TYPE_NULL
     }
 
+    fun isPhone(inputType: Int): Boolean = inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_PHONE
+
+    // Not the visible-password variation: apps use it to turn suggestions off in fields that are no passwords.
+    fun isPassword(inputType: Int): Boolean = inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION) in PASSWORD_TYPES
+
+    /**
+     * What a field shows of a text that goes into it, by its node ([nodePassword] and [nodeType]) and by the input that is bound
+     * to it ([boundType], null before that). An input that only runs in the same app may be another field's, and with a
+     * password's dots any text of the same length would count as the edit.
+     */
+    fun shown(nodePassword: Boolean, nodeType: Int, boundType: Int?): Shown = when {
+        nodePassword || (boundType != null && isPassword(boundType)) -> Shown.DOTS
+        isPhone(nodeType) || (boundType != null && isPhone(boundType)) -> Shown.NUMBER
+        else -> Shown.RESULT
+    }
+
+    private val PASSWORD_TYPES = setOf(
+        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+        InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+    )
+
     /**
      * Whether only the editor action "none" makes the input take a line break, because it has no multi-line flag. Such a
      * field may still have one line, whose app may take the Enter key as "send", so Kestrel types the line break as text

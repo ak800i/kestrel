@@ -43,7 +43,8 @@ class EditWriterTest {
         override fun read(): FieldNow? {
             threads += Thread.currentThread().name
             beforeRead(++reads)
-            return text?.let { FieldNow(it, it.length, it.length, ownsInput) }
+            // Android gives at most the first 100,000 units of a text.
+            return text?.take(100_000)?.let { FieldNow(it, it.length, it.length, ownsInput) }
         }
 
         override fun send(edit: FieldEdit, way: WriteWay): Boolean {
@@ -149,6 +150,69 @@ class EditWriterTest {
         assertEquals(emptyList<String>(), verified)
         assertEquals(EditEnd.Made(COMMIT, "  one\n  "), newLine(Field("  one", shows = { "$it  " }), held = "  one"))
         assertEquals(EditEnd.Made(COMMIT, "one\n"), newLine(Field("one"), held = "one"))
+    }
+
+    // Android cuts a field's text at 100,000 units, or one fewer inside a surrogate pair, without saying so.
+    @Test
+    fun aFieldWhoseTextMayBeCutIsNotEdited() = runTest {
+        for (length in listOf(99_999, 100_000, 100_001, 150_000)) {
+            for (ways in listOf(both, listOf(NODE))) {
+                val field = Field("a".repeat(length))
+                val seen = "a".repeat(minOf(length, 100_000))
+                assertEquals("$length", EditEnd.TooLong, add(field, "!", held = seen, ways = ways))
+                assertEquals("$length", EditEnd.TooLong, write(field, ways) { FieldEdit.whole(it.text, seen, "short") })
+                assertEquals("$length", length to emptyList<WriteWay>(), field.text!!.length to field.sent)
+            }
+        }
+        // The read-back of this edit would be cut.
+        val nearly = Field("a".repeat(99_990))
+        assertEquals(EditEnd.TooLong, add(nearly, "b".repeat(9), held = nearly.text!!))
+        assertTrue(add(nearly, "b".repeat(8), held = nearly.text!!) is EditEnd.Made)
+    }
+
+    // The app pastes a moment after it took the action, and until then the field shows its old text.
+    @Test
+    fun aPasteOverASelectionWaitsUntilTheFieldChanged() = runTest {
+        suspend fun paste(field: Field) = write(field, listOf(NODE)) { FieldEdit.replacing(it.text, "Gate 1", 5, 6, "", shown = Shown.PASTED) }
+        val late = Field("Gate 1", shows = { "Gate 1" }, beforeRead = { if (it == 3) text = "Gate B12" })
+        assertEquals(EditEnd.Made(NODE, "Gate B12"), paste(late))
+        assertEquals(listOf("Gate B12"), verified)
+        // The same text pasted over itself, or no paste at all.
+        assertEquals(EditEnd.NotTaken, paste(Field("Gate 1", shows = { "Gate 1" })))
+        assertEquals(listOf("Gate B12"), verified)
+    }
+
+    // A read can wait for 5 s, and 3 s after a cancel a newer command may own the screen.
+    @Test
+    fun aCommandThatWasCancelledDuringTheReadWritesNothing() = runTest {
+        for (ways in listOf(both, listOf(NODE))) {
+            var job: Job? = null
+            val field = Field("", beforeRead = { if (it == 1) job!!.cancel() })
+            launch {
+                job = coroutineContext.job
+                add(field, "2 bags", held = "", ways = ways)
+            }.join()
+            assertEquals("$ways", "" to emptyList<WriteWay>(), field.text to field.sent)
+        }
+    }
+
+    // A submit or a selection writes no text, and a submit can send: it goes to the same field with the same text, or nowhere.
+    @Test
+    fun anActionOnAFieldRunsOnlyWhileTheFieldHoldsItsTextAndItsInput() = runTest {
+        var ran = 0
+        suspend fun act(field: Field, taken: Boolean = true) = EditWriter(Dispatchers.Unconfined).act(field, "tea", ownsInput = true) { taken.also { ran++ } }
+        assertEquals(EditEnd.Changed, act(Field("draft")))
+        assertEquals(EditEnd.Changed, act(Field("tea").apply { ownsInput = false }))
+        assertEquals(EditEnd.Gone, act(Field(null)))
+        assertEquals(EditEnd.TooLong, act(Field("a".repeat(100_000))))
+        var job: Job? = null
+        launch {
+            job = coroutineContext.job
+            act(Field("tea", beforeRead = { job!!.cancel() }))
+        }.join()
+        assertEquals(0, ran)
+        assertEquals(null to EditEnd.NotTaken, act(Field("tea")) to act(Field("tea"), taken = false))
+        assertEquals(2, ran)
     }
 
     // Kestrel cannot read the clipboard, but a paste changes only what was selected: the history gets the text that shows it.

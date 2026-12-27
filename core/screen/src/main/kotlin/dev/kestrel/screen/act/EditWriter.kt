@@ -5,6 +5,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 
 /** How an edit goes into a field. */
 internal enum class WriteWay {
@@ -45,6 +46,9 @@ internal sealed interface EditEnd {
     /** Nothing was sent, because the field was gone. */
     data object Gone : EditEnd
 
+    /** Nothing was sent, because the field holds, or would hold, more text than Android gives whole ([FieldText.mayBeCut]). */
+    data object TooLong : EditEnd
+
     /** The field still holds its text from before the edit. */
     data object NotTaken : EditEnd
 
@@ -60,6 +64,10 @@ internal sealed interface EditEnd {
  * the planned result ([FieldEdit.matches]) took the edit, and only that text goes to `verified`, also when the command was
  * cancelled meanwhile. Android offers no write that depends on the field's text, so a change in that very moment shows only in
  * the read-back.
+ *
+ * A command that was cancelled by the end of a read writes nothing: the read can take longer than a cancelled command keeps the
+ * screen. A text that Android may have cut ([FieldText.mayBeCut]) is no base for an edit, and one so long is no result, because
+ * no read-back could verify it.
  *
  * All of it runs on [io], a dispatcher for blocking calls: a read of the field waits up to 5 s for an app that does not
  * answer, and the calls of the input connection may come from any thread. The read-back reads again every [pollMillis], up to
@@ -77,9 +85,8 @@ internal class EditWriter(private val io: CoroutineDispatcher, private val tries
         var sent = false
         var committed = false
         for (way in ways) {
-            ensureActive()
             committed = committed || way == WriteWay.COMMIT
-            when (val attempt = attempt(field, way, ownsInput = committed, plan)) {
+            when (val attempt = attempt(field, coroutineContext, ownsInput = committed, plan) { field.send(it, way) }) {
                 is Attempt.Stopped -> return@withContext if (sent) EditEnd.OtherText else attempt.end
                 is Attempt.Sent -> {
                     sent = true
@@ -89,15 +96,36 @@ internal class EditWriter(private val io: CoroutineDispatcher, private val tries
             }
         }
         val now = field.read()
-        if (now != null && (now.ownsInput || !committed) && plan(now) != null) EditEnd.NotTaken else EditEnd.OtherText
+        if (now != null && (now.ownsInput || !committed) && !FieldText.mayBeCut(now.text) && plan(now) != null) EditEnd.NotTaken else EditEnd.OtherText
     }
 
-    // It cannot suspend, so that the comparison and the write stay together.
-    private fun attempt(field: EditedField, way: WriteWay, ownsInput: Boolean, plan: (FieldNow) -> FieldEdit?): Attempt {
-        val now = field.read() ?: return Attempt.Stopped(EditEnd.Gone)
+    /**
+     * Runs [action], which changes no text, such as a submit or a selection, by the same rule: right after a read, only while
+     * [field] still holds [held] and, with [ownsInput], its input. Null when the field took it.
+     */
+    suspend fun act(field: EditedField, held: String, ownsInput: Boolean, action: () -> Boolean): EditEnd? = withContext(io) {
+        when (val attempt = attempt(field, coroutineContext, ownsInput, { FieldEdit.replacing(it.text, held, 0, 0, "") }) { action() }) {
+            is Attempt.Stopped -> attempt.end
+            is Attempt.Sent -> if (attempt.taken) null else EditEnd.NotTaken
+        }
+    }
+
+    // It cannot suspend, so that the comparison and the write stay together. [context] is the command's, which a cancel ends.
+    private fun attempt(
+        field: EditedField,
+        context: CoroutineContext,
+        ownsInput: Boolean,
+        plan: (FieldNow) -> FieldEdit?,
+        send: (FieldEdit) -> Boolean,
+    ): Attempt {
+        val now = field.read()
+        context.ensureActive()
+        if (now == null) return Attempt.Stopped(EditEnd.Gone)
         if (ownsInput && !now.ownsInput) return Attempt.Stopped(EditEnd.Changed)
+        if (FieldText.mayBeCut(now.text)) return Attempt.Stopped(EditEnd.TooLong)
         val edit = plan(now) ?: return Attempt.Stopped(EditEnd.Changed)
-        return Attempt.Sent(edit, field.send(edit, way))
+        if (FieldText.mayBeCut(edit.result)) return Attempt.Stopped(EditEnd.TooLong)
+        return Attempt.Sent(edit, send(edit))
     }
 
     private suspend fun shown(field: EditedField, edit: FieldEdit): String? {
