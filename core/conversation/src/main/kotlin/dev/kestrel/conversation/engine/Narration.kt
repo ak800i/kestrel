@@ -1,11 +1,9 @@
 package dev.kestrel.conversation.engine
 
-import dev.kestrel.agent.EarText
-
 /**
  * Which of a task's steps Kestrel says aloud with "Speak progress" on (spec 8.9): at most one in [GAP_MILLIS], never the
- * same words twice in a row, as in a loop over a list's rows, and a message's words as "the text". The conversation's loop
- * alone uses it.
+ * same words twice in a row, as in a loop over a list's rows. The words are the bar's, which hold no message's words from the
+ * start (the agent's `Doing`). The conversation's loop alone uses it.
  */
 internal class Narration {
     private var said: String? = null
@@ -18,12 +16,11 @@ internal class Narration {
 
     /** What to say at [now] of a step that does [doing], or null for nothing. */
     fun next(doing: String, now: Long): String? {
-        val words = EarText.withoutLongQuotes(doing)
         val early = saidAt?.let { now - it < GAP_MILLIS } == true
-        if (early || words == said) return null
+        if (early || doing == said) return null
         saidAt = now
-        said = words
-        return words
+        said = doing
+        return doing
     }
 
     companion object {

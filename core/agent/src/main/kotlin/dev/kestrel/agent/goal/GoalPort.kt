@@ -21,8 +21,8 @@ interface GoalPort {
     fun stepStarted(step: Int)
 
     /**
-     * What the running step does, as it acts and never before the owner's yes: "Pasting the copied text into Keep" (spec
-     * 8.9), with each vault value by its kind's words. The goal shows it on the bar and may say it; it must not block.
+     * What the running step does, once Android took its action and never before the owner's yes: "Opening Keep" (spec 8.9),
+     * without a message's words and with each vault value by its kind's words. The goal shows it on the bar and may say it; it must not block.
      */
     fun doing(text: String)
 
@@ -124,6 +124,9 @@ sealed interface TraceEntry {
     data class Did(val line: String) : TraceEntry {
         override fun toString(): String = "Did(${line.length} chars)"
     }
+
+    /** The run did something that can change the phone (spec 14.5), traced once, also when no [Did] names it. */
+    data object Acted : TraceEntry
 
     /** The revisions that the command pinned at its first round (spec 22.5.2; plan 8C), which its record keeps. */
     data class Pinned(val pin: GuidancePin) : TraceEntry {

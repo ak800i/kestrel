@@ -24,9 +24,4 @@ class NarrationTest {
 
         assertEquals("Deleting the old notes", narration.next("Deleting the old notes", now = 70_000))
     }
-
-    @Test
-    fun aMessagesWordsAreNotReadOut() {
-        assertEquals("Typing the text to Ana", narration.next("Typing \"I'm going to be ten minutes late\" to Ana", now = 0))
-    }
 }

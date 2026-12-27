@@ -444,7 +444,11 @@ class RepeatTest {
     @Test
     fun rowsCheckedBetweenTheYesAndThePressStopThePress() = runTest {
         val shown = mutableListOf("old 1", "keep", "old 2")
-        val harness = Harness(notes(shown, boxes = true), listOf(repeatDelete, call("fail", null, null, null, "reason" to "Stopped")))
+        val deleting = call(
+            "repeat", null, null, null, "list" to mapOf("label" to "Notes"), "effect" to "remove", "control" to "Delete", "match" to "old",
+            "reason" to "Deleting the old notes", "category" to "deleting",
+        )
+        val harness = Harness(notes(shown, boxes = true), listOf(deleting, call("fail", null, null, null, "reason" to "Stopped")))
         harness.owner.confirms += ConfirmEnd.YES
         val deleted = deletions(harness, shown) { notes(it, boxes = true) }
         var presses = 0
@@ -465,6 +469,8 @@ class RepeatTest {
         assertEquals(1, harness.owner.confirmations.size)
         assertEquals(0, presses)
         assertEquals(emptyList<String>(), deleted)
+        // Spec 8.9: Kestrel never says that it does what the press's last check stopped.
+        assertEquals(emptyList<String>(), harness.goal.doings)
     }
 
     // A tap on a row's Delete removes that row from [shown] and shows [screen] of the rest; the titles that it removed, in order.

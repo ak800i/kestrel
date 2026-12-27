@@ -41,6 +41,10 @@ class LimitQuestionTest {
             LimitQuestion.text(Limit.REPLIES, 30, 0, 0.0, null, listOf("opened Viber", "typed the message", "sent the message to Ana", "opened Telegram")),
         )
         assertEquals("I've worked for 1 minute on this. I haven't changed anything yet. Continue?", LimitQuestion.text(Limit.TIME, 3, 61_000, 0.0, null, emptyList()))
+        assertEquals(
+            "I've worked for 1 minute on this. I did something that I can't name, so please check the app. Continue?",
+            LimitQuestion.text(Limit.TIME, 3, 61_000, 0.0, null, emptyList(), acted = true),
+        )
     }
 
     @Test

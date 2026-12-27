@@ -13,7 +13,7 @@ internal object LimitQuestion {
     const val LEDGER_LINES = 3
     const val NOTHING_YET = "I haven't changed anything yet."
 
-    fun text(limit: Limit, replies: Int, workMillis: Long, credits: Double, checklist: Checklist?, ledger: List<String>): String {
+    fun text(limit: Limit, replies: Int, workMillis: Long, credits: Double, checklist: Checklist?, ledger: List<String>, acted: Boolean = false): String {
         val used = when (limit) {
             Limit.REPLIES -> "I've used ${number(replies.toLong())} model replies on this."
             Limit.TIME -> {
@@ -22,7 +22,7 @@ internal object LimitQuestion {
             }
             Limit.CREDITS -> "This has used ${number(credits.toLong())} AI Credits."
         }
-        return "$used ${Ledger.soFar(checklist, ledger, LEDGER_LINES) ?: NOTHING_YET} Continue?"
+        return "$used ${Ledger.soFar(checklist, ledger, LEDGER_LINES) ?: if (acted) Ledger.UNNAMED else NOTHING_YET} Continue?"
     }
 
     private fun number(value: Long): String = String.format(Locale.ENGLISH, "%,d", value)

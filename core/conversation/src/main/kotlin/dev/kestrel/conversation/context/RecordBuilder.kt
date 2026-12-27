@@ -47,6 +47,7 @@ object RecordBuilder {
         is TraceEntry.AppUsed -> used(record, AppUse(cut(entry.label), entry.packageName))
         is TraceEntry.Did -> record.copy(ledger = record.ledger + cut(entry.line))
         is TraceEntry.Pinned -> record.copy(pin = entry.pin)
+        TraceEntry.Acted -> record.copy(acted = true)
         TraceEntry.SecretTyped -> record.copy(secretTyped = true)
         is TraceEntry.Loaded -> loaded(record, cut(entry.name))
         TraceEntry.SkillStarted -> record.copy(skillStarted = true)
@@ -69,12 +70,13 @@ object RecordBuilder {
      * The round that started when [record] held [from] ledger lines ended with [ledger], its report's (plan 7A), which holds
      * every line of the round in its record's form: also those of a step that the round's end cut, and the shares that
      * Kestrel could not see go. They replace the lines that the round's traces added; a line that only the traces hold
-     * stays, which happens only when the round's report did not come from its run (a failure before the run reported).
+     * stays, which happens only when the round's report did not come from its run (a failure before the run reported). [acted] is the
+     * report's too, because a stop can cut the round before its trace came.
      */
-    fun roundEnded(record: CommandRecord, from: Int, ledger: List<String>): CommandRecord {
+    fun roundEnded(record: CommandRecord, from: Int, ledger: List<String>, acted: Boolean = false): CommandRecord {
         val reported = ledger.map(::cut)
         val tracedOnly = record.ledger.drop(from).filterNot { it in reported }
-        return record.copy(ledger = record.ledger.take(from) + reported + tracedOnly)
+        return record.copy(ledger = record.ledger.take(from) + reported + tracedOnly, acted = record.acted || acted)
     }
 
     /** [record] whose goal or request ended with [end] and the final sentence [answer], in its spoken form. */

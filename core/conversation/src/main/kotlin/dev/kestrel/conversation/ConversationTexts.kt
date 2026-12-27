@@ -1,5 +1,6 @@
 package dev.kestrel.conversation
 
+import dev.kestrel.agent.Ledger
 import dev.kestrel.agent.guidance.MemoryRefusal
 import dev.kestrel.conversation.context.RecordText
 import dev.kestrel.conversation.context.SteeringMessage
@@ -34,7 +35,7 @@ object ConversationTexts {
     const val CONTINUE_WORD = "continue"
     const val NEW_CONVERSATION = "Okay, a new conversation."
     const val CALL_STARTED = "I stopped the task because a call started right after my last action."
-    const val NOTHING_CHANGED = "I didn't change anything."
+    const val NOTHING_CHANGED = Ledger.NOTHING_CHANGED
 
     /** A command or a request whose evaluation session is no longer open (main spec 22.9.1; plan 8C). */
     const val SESSION_ENDED = "The evaluation's session has ended."

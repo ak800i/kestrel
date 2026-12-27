@@ -74,6 +74,18 @@ class RecordBuilderTest {
         assertFalse(Json.decodeFromString(CommandRecord.serializer(), older).skillStarted)
     }
 
+    // Spec 14.5: a round that acted without a line of the ledger marks the record, by its trace or, when a stop cut it before
+    // the trace, by its report, and no later round takes the mark back.
+    @Test
+    fun aRoundThatActedMarksTheRecordForGood() {
+        assertFalse(started().acted)
+        assertTrue(RecordBuilder.traced(started(), TraceEntry.Acted, InputChannel.TEXT).acted)
+        val cut = RecordBuilder.roundEnded(started(), from = 0, ledger = emptyList(), acted = true)
+        assertTrue(RecordBuilder.roundEnded(cut, from = 0, ledger = emptyList(), acted = false).acted)
+        val older = """{"number":1,"atWall":0,"channel":"TEXT","request":"x"}"""
+        assertFalse(Json.decodeFromString(CommandRecord.serializer(), older).acted)
+    }
+
     @Test
     fun eachTraceLandsInItsPartOfTheRecord() {
         val entries = listOf(

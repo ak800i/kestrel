@@ -162,6 +162,8 @@ data class TaskReport(
     val summary: String? = null,
     val error: ProviderError? = null,
     val ledger: List<String> = emptyList(),
+    /** Whether the run did something that can change the phone, also when [ledger] has no line for it (spec 14.5). */
+    val acted: Boolean = false,
     val sends: List<String> = emptyList(),
     val recipients: List<String> = emptyList(),
     val steps: Int = 0,
@@ -213,7 +215,7 @@ data class TaskReport(
     val cacheWrite: Long get() = usage.sumOf { it.cacheWrite }
 
     override fun toString(): String =
-        "TaskReport(end=$end, error=$error, detail=${detail?.length}, summary=${summary?.length}, ledger=${ledger.size}, " +
+        "TaskReport(end=$end, error=$error, detail=${detail?.length}, summary=${summary?.length}, ledger=${ledger.size}, acted=$acted, " +
             "sends=${sends.size}, recipients=${recipients.size}, steps=$steps, workMillis=$workMillis, credits=$credits, " +
             "tokens=${inputTokens + outputTokens}, cacheRead=$cacheRead, models=${usage.size}, confirmed=$confirmed, unconfirmed=$unconfirmed, " +
             "beforeTestMode=$beforeTestMode, shareItems=$shareItems, recording=${recording != null}, " +

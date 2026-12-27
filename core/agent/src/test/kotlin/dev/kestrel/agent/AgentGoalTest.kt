@@ -82,6 +82,7 @@ class AgentGoalTest {
                 TraceEntry.Requested("Read Ana's messages"),
                 TraceEntry.Said("Looking."),
                 TraceEntry.Data(Tools.LIST_SMS, 2, "from: \"Ana\" · body: \"Hi\"", items = 1),
+                TraceEntry.Acted,
                 TraceEntry.AppUsed("Kestrel fixtures", Screens.MESSENGER),
                 TraceEntry.Did("opened \"Ana Petrović\""),
                 TraceEntry.Asked("Which one?"),

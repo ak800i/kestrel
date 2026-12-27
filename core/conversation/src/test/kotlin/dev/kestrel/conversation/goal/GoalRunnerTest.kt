@@ -587,6 +587,11 @@ class GoalRunnerTest {
         assertEquals(EndReason.CANCELLED, end.report.end)
         assertEquals("${ConversationTexts.CALL_STARTED} ${Ledger.sentence(listOf("opened Viber"))}", end.answer)
         assertEquals(end.answer, end.reply)
+
+        // Spec 14.5: an earlier round acted, and the ledger has no words for it.
+        val acted = runner(environment()).endHeld(3, record().copy(acted = true), emptyList(), EndReason.CANCELLED, ConversationTexts.CALL_STARTED)
+        assertEquals("${ConversationTexts.CALL_STARTED} ${Ledger.UNNAMED}", acted.answer)
+        assertTrue(acted.report.acted)
     }
 
     // A goal that ended for good has given its final words, which named what waited: its inbox takes no later message, so

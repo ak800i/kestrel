@@ -15,9 +15,9 @@ object EarText {
     /** [text] without the numbers of elements and steps, "[12]" and "(step 4)", which Markdown would otherwise read as its own. */
     fun withoutReferences(text: String): String = text.replace(ELEMENT, "").replace(STEP, "")
 
-    /** [text] with each quoted span of more than [QUOTED_WORDS] words as "the text", so that no message's body is read out. */
-    fun withoutLongQuotes(text: String): String = QUOTES.fold(text) { said, quote ->
-        quote.replace(said) { if (it.value.split(SPACES).size > QUOTED_WORDS) "the text" else it.value }
+    /** [text] with each quoted span of more than [longerThan] words as "the text", so that no message's body is read out. */
+    fun withoutQuotes(text: String, longerThan: Int = QUOTED_WORDS): String = QUOTES.fold(text) { said, quote ->
+        quote.replace(said) { if (it.value.split(SPACES).size > longerThan) "the text" else it.value }
     }
 
     /** How many quoted words progress may name, as a field's or a list's label has. */

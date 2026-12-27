@@ -38,7 +38,7 @@ internal class RunTrace(
     /** Step [step] starts (design 10.5 of sub-project 7). */
     suspend fun stepStarted(step: Int) = guarded { goal.stepStarted(step) }
 
-    /** What the step does as it acts ([Doing]), in its record's form, so that no vault value is shown or said. */
+    /** What the step does, once Android took its action ([Doing]), in its record's form, so that no vault value is shown or said. */
     suspend fun doing(text: String) = guarded { goal.doing(recordText(text)) }
 
     /** The owner's request of a run that is no resume, as the task message carries it, redacted once. */
@@ -50,6 +50,9 @@ internal class RunTrace(
      * ends the task, and the mark still holds in this process, because the goal sets it before it saves the record.
      */
     suspend fun secretTyped() = traced(TraceEntry.SecretTyped)
+
+    /** The run did something that can change the phone, which its goal's record keeps for the goal's later rounds and its end. */
+    suspend fun changed() = traced(TraceEntry.Acted)
 
     /**
      * The run's context holds the skill that the owner started the command with by its `/` (spec 22.6.3; plan 8F): the
