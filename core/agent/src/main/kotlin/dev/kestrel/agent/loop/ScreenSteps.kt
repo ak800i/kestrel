@@ -286,7 +286,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         pressed: () -> Unit = {},
     ): Done {
         val field = entry?.key
-        // The field's text that this step decides on; the port adds nothing beside another one ([ScreenAction.SetText]).
+        // The field's text that this step decides on; the port types nothing into a field with another one ([ScreenAction.SetText]).
         val held = field?.let(before::element)?.text.orEmpty()
         val oneLine = given is AgentCall.TypeText && field != null && OneLineText.hasBreak(given.text) &&
             !run.ports.screen.takesLineBreaks(field, entry.expect)

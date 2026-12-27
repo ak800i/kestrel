@@ -268,7 +268,7 @@ class CallCommandsTest {
 
         // A field that reads as no number hides what the phone app would dial, so the window needs the yes too; a guard
         // that took only the digits, or let an unreadable field through, would press Call here.
-        screen.session.actions.setText(digits.key, "abc")
+        screen.typeWhole(digits.key, "abc")
         screen.awaitElement { it.key == digits.key && it.text == "abc" }
         assertEquals(PhoneCommandTexts.EMERGENCY_QUESTION, CommandTests.ask(tapCall))
         assertEquals(Outcome.CANCELLED, CommandTests.answer("no").outcome)

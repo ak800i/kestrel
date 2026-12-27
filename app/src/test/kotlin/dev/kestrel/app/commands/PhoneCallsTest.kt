@@ -229,7 +229,7 @@ class PhoneCallsTest {
         val fields = AndroidDialer.numberFields(dialer("064 123 4567"), setOf(DIALER))
 
         // The phone app's number field, and what Kestrel did with it.
-        class Field(var text: String?, val takesText: Boolean = true, val longPressEmpties: Boolean = true) {
+        class Field(var text: String?, val takesText: Boolean = true, val longPressEmpties: Boolean = true, val typed: String? = null) {
             val did = mutableListOf<String>()
 
             suspend fun empty(digits: String, readable: Boolean = true) = AndroidDialer.emptyFields(
@@ -238,7 +238,7 @@ class PhoneCallsTest {
                 read = { if (readable) mapOf("digits" to text) else emptyMap() },
                 clear = {
                     did += "set text"
-                    takesText.also { if (it) text = "" }
+                    takesText.also { if (it) text = "" else typed?.let { number -> text = number } }
                 },
                 longDelete = {
                     did += "long press delete"
@@ -273,6 +273,10 @@ class PhoneCallsTest {
         assertTrue(keys.empty("112"))
         assertEquals("", keys.text)
         assertEquals(listOf("set text", "long press delete", "delete", "delete", "delete"), keys.did)
+        // The owner typed another number meanwhile, so the delete key would take his.
+        val his = Field("112", takesText = false, typed = "064 999")
+        assertTrue(his.empty("112"))
+        assertEquals("064 999" to listOf("set text"), his.text to his.did)
     }
 
     @Test

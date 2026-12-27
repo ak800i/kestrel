@@ -16,6 +16,7 @@ import dev.kestrel.app.listen.ListeningSetting
 import dev.kestrel.devicetest.DeviceAutomation
 import dev.kestrel.devicetest.TestAvdRole
 import dev.kestrel.screen.ScreenSession
+import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.act.TouchSource
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.read.keyguardLocked
@@ -40,6 +41,10 @@ class ScreenServiceRule : ExternalResource() {
 
     lateinit var session: ScreenSession
         private set
+
+    /** Types [text] in place of all that the field with [key] holds now, as the agent does. */
+    suspend fun typeWhole(key: String, text: String, expected: (ScreenElement) -> Boolean = { true }): ActionResult =
+        session.text.setText(key, text, held = session.text.read(key)?.text.orEmpty(), expected)
 
     val automation: UiAutomation get() = Companion.automation
 

@@ -1,168 +1,203 @@
 package dev.kestrel.screen.act
 
+import dev.kestrel.screen.act.WriteWay.COMMIT
+import dev.kestrel.screen.act.WriteWay.NODE
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.Executors
 import kotlin.coroutines.CoroutineContext
 
-/** An edit never goes into a text that it was not planned on, whenever the app changes the field (design spec, section 9.7). */
+/**
+ * Every write into a text field is a verified edit (design spec, section 9.7): of one field, planned on one text, written only
+ * while both still hold, and made only when the field then shows it.
+ */
 class EditWriterTest {
     /**
-     * A field whose app puts [draft] into it right before Kestrel's read number [atRead], or between Kestrel's comparison
-     * and its write ([atWrite]).
+     * Two fields of one app: the edit's [text], and [other], which gets what comes through the input connection while the
+     * edit's field does not own the input. [beforeRead] runs before each read with its number, and [beforeSend] between
+     * Kestrel's comparison and its write.
      */
     private class Field(
         var text: String?,
-        override val connected: Boolean = true,
         val takesCommits: Boolean = true,
         val takesSets: Boolean = true,
-        val shown: (String) -> String = { it },
-        val draft: String? = null,
-        val atRead: Int = 0,
-        val atWrite: Boolean = false,
+        val shows: (String) -> String = { it },
+        val beforeRead: Field.(Int) -> Unit = {},
+        val beforeSend: Field.() -> Unit = {},
     ) : EditedField {
+        var other = ""
+        var ownsInput = true
         var reads = 0
-        var writes = 0
+        val sent = mutableListOf<WriteWay>()
         val threads = mutableSetOf<String>()
 
-        override fun read(): String? {
+        override fun read(): FieldNow? {
             threads += Thread.currentThread().name
-            if (++reads == atRead) text = draft
-            return text
+            beforeRead(++reads)
+            return text?.let { FieldNow(it, it.length, it.length, ownsInput) }
         }
 
-        override fun commit(edit: FieldEdit) {
-            writes++
+        override fun send(edit: FieldEdit, way: WriteWay): Boolean {
             threads += Thread.currentThread().name
-            if (atWrite) text = draft
-            if (takesCommits) text = shown(text!!.replaceRange(edit.start, edit.end, edit.replacement))
-        }
-
-        override fun set(edit: FieldEdit): Boolean {
-            writes++
-            threads += Thread.currentThread().name
-            if (takesSets) text = shown(edit.result)
-            return takesSets
-        }
-
-        override suspend fun shows(edit: FieldEdit): Boolean = read() == edit.result
-    }
-
-    private suspend fun add(field: Field, text: String, held: String, atStart: Boolean, io: CoroutineDispatcher = Dispatchers.Unconfined): EditEnd = EditWriter(io).write(field) { now ->
-        Insertions.offset(now, held, atStart)?.let { FieldEdit(now, it, it, text, it + text.length, it + text.length) }
-    }
-
-    @Test
-    fun aDraftThatComesWhileTheEditWaitsForItsThreadStopsIt() = runTest {
-        val start = Field("")
-        val end = Field("")
-
-        val ends = listOf(
-            add(start, "Gate 1", held = "", atStart = true, io = waiting { start.text = "2 bags" }),
-            add(end, "2 bags", held = "", atStart = false, io = waiting { end.text = "Gate 1" }),
-        )
-
-        assertEquals(listOf("2 bags", "Gate 1"), listOf(start.text, end.text))
-        assertEquals(listOf(EditEnd.CHANGED, EditEnd.CHANGED), ends)
-        assertEquals(listOf(0, 0), listOf(start.writes, end.writes))
-    }
-
-    // The threads of an edit's work, while [change] happens before the work gets its thread.
-    private fun waiting(change: () -> Unit) = object : CoroutineDispatcher() {
-        override fun dispatch(context: CoroutineContext, block: Runnable) {
-            change()
-            block.run()
-        }
-    }
-
-    // A read waits up to 5 s for an app that does not answer (AccessibilityInteractionClient), so none may hold the caller's
-    // thread, which can be the main thread.
-    @Test
-    fun theFieldIsReadAndWrittenOnTheWritersThreadAlone() {
-        Executors.newSingleThreadExecutor { Thread(it, "blocking") }.asCoroutineDispatcher().use { io ->
-            for (field in listOf(Field("Gate 1"), Field("Gate 1", takesCommits = false), Field("Gate 1", connected = false))) {
-                runBlocking { add(field, ", 2 bags", held = "Gate 1", atStart = false, io) }
-
-                assertEquals("Gate 1, 2 bags", field.text)
-                assertEquals(setOf("blocking"), field.threads.map { it.substringBefore(" @") }.toSet())
+            sent += way
+            beforeSend()
+            if (way == NODE) return takesSets.also { if (it) text = shows(edit.result) }
+            if (!ownsInput) {
+                other += edit.replacement
+            } else if (takesCommits) {
+                text = shows(text!!.replaceRange(edit.start, edit.end, edit.replacement))
             }
+            return true
         }
     }
 
-    // A command plans its range on the text that it read; the field can change before the editor's first read of it.
+    private val both = listOf(COMMIT, NODE)
+    private val verified = mutableListOf<String>()
+
+    private suspend fun write(field: Field, ways: List<WriteWay> = both, io: CoroutineDispatcher = Dispatchers.Unconfined, plan: (FieldNow) -> FieldEdit?): EditEnd =
+        EditWriter(io, tries = 1, pollMillis = 1).write(field, ways, { verified += it }, plan)
+
+    private suspend fun add(field: Field, text: String, held: String, atStart: Boolean = false, ways: List<WriteWay> = both, io: CoroutineDispatcher = Dispatchers.Unconfined): EditEnd =
+        write(field, ways, io) { FieldEdit.adding(it.text, held, text, atStart) }
+
     @Test
-    fun aRangeOfAnotherTextIsNotReplaced() = runTest {
-        suspend fun replaceAll(field: Field, held: String, password: Boolean = false) = EditWriter(Dispatchers.Unconfined).write(field) { now ->
-            FieldEdit.replacing(now, held, password, 0, held.length, "tea", 3, 3)
+    fun anEditGoesInByTheFirstWayThatTheFieldTakesAndItsTextIsVerified() = runTest {
+        val cases = listOf(
+            Triple(Field("Gate 1"), both, COMMIT),
+            Triple(Field("Gate 1"), listOf(NODE), NODE),
+            Triple(Field("Gate 1", takesCommits = false), both, NODE),
+            Triple(Field("Gate 1", takesSets = false), listOf(NODE, COMMIT), COMMIT),
+        )
+        for ((field, ways, way) in cases) {
+            assertEquals(EditEnd.Made(way, "Gate 1, 2 bags"), add(field, ", 2 bags", held = "Gate 1", ways = ways))
+            assertEquals("Gate 1, 2 bags", field.text)
         }
-        for (connected in listOf(true, false)) {
-            val draft = Field("draft", connected)
-            assertEquals("draft" to EditEnd.CHANGED, replaceAll(draft, held = "").let { draft.text to it })
-            assertEquals("tea", Field("draft", connected).also { replaceAll(it, held = "draft") }.text)
-            // A web editor turns a space into a no-break space, and a password shows only as many dots.
-            assertEquals("tea", Field("green\u00A0tea", connected).also { replaceAll(it, held = "green tea") }.text)
-            assertEquals("tea", Field("••••", connected).also { replaceAll(it, held = "abcd", password = true) }.text)
-            assertEquals("•••", Field("•••", connected).also { replaceAll(it, held = "abcd", password = true) }.text)
-        }
+        assertEquals(List(cases.size) { "Gate 1, 2 bags" }, verified)
     }
 
-    // The draft comes before each read in turn, also the last one before the set-text action, which writes the whole field.
+    // The focus went to another field of the same app: the newest input is that field's, while this one keeps its text.
     @Test
-    fun aDraftThatComesBeforeAnyReadIsNeitherJoinedNorOverwritten() = runTest {
+    fun anEditGoesIntoNoFieldOnceItsOwnLostTheInput() = runTest {
+        val before = Field("").apply { ownsInput = false }
+        assertEquals(EditEnd.Changed, add(before, "2 bags", held = ""))
+        assertEquals(Triple("", "", emptyList<WriteWay>()), Triple(before.text, before.other, before.sent))
+
+        // Lost in the moment of the write: the text may be in the other field now, so nothing more is written.
+        val during = Field("", beforeSend = { ownsInput = false })
+        assertEquals(EditEnd.OtherText, add(during, "2 bags", held = ""))
+        assertEquals(Triple("", "2 bags", listOf(COMMIT)), Triple(during.text, during.other, during.sent))
+        val alone = Field("", beforeSend = { ownsInput = false })
+        assertEquals(EditEnd.OtherText, add(alone, "2 bags", held = "", ways = listOf(COMMIT)))
+        assertEquals(emptyList<String>(), verified)
+    }
+
+    // The app puts its draft into the field before each read in turn, or right after the comparison.
+    @Test
+    fun aTextThatTheAppChangedIsNeverJoinedOverwrittenOrTakenForTheEdit() = runTest {
         val wrong = mutableListOf<String>()
         for (atStart in listOf(true, false)) {
-            for ((name, connected) in listOf("no connection" to false, "commits ignored" to true)) {
-                for (atRead in 1..5) {
-                    val field = Field("", connected, takesCommits = false, draft = "Gate 1", atRead = atRead)
+            for (ways in listOf(both, listOf(NODE), listOf(COMMIT), listOf(NODE, COMMIT))) {
+                for (atRead in 1..7) {
+                    val field = Field("", takesCommits = false, takesSets = ways.first() == COMMIT, beforeRead = { if (it == atRead) text = "Gate 1" })
+                    verified.clear()
 
-                    val end = add(field, "2 bags", held = "", atStart = atStart)
+                    val end = add(field, "2 bags", held = "", atStart = atStart, ways = ways)
 
                     val came = field.reads >= atRead
-                    val stopped = if (field.writes == 0) EditEnd.CHANGED else EditEnd.OTHER_TEXT
-                    val right = if (came) "Gate 1" to stopped else "2 bags" to EditEnd.SET
-                    if (field.text to end != right) wrong += "$name, atStart=$atStart, before read $atRead: ${field.text}, $end"
+                    val right = when {
+                        !came && field.text == "2 bags" -> end is EditEnd.Made && verified == listOf("2 bags")
+                        !came -> end == EditEnd.NotTaken && field.text == "" && verified.isEmpty()
+                        else -> field.text == "Gate 1" && verified.isEmpty() && end == if (field.sent.isEmpty()) EditEnd.Changed else EditEnd.OtherText
+                    }
+                    if (!right) wrong += "$ways, atStart=$atStart, before read $atRead: ${field.text}, $end, $verified"
                 }
             }
         }
         assertEquals(emptyList<String>(), wrong)
-    }
-
-    // Android gives no write that depends on the field's text, so only the read-back finds a change right before it.
-    @Test
-    fun aTextThatWasJoinedAfterTheComparisonIsNoSuccess() = runTest {
-        val start = Field("", draft = "2 bags", atWrite = true)
-        val end = Field("", draft = " and Gate 1", atWrite = true)
-
-        val ends = listOf(add(start, "Gate 1", held = "", atStart = true), add(end, "2 bags", held = "", atStart = false))
-
-        assertEquals(listOf("Gate 12 bags", "2 bags and Gate 1"), listOf(start.text, end.text))
-        assertEquals(listOf(EditEnd.OTHER_TEXT, EditEnd.OTHER_TEXT), ends)
+        val joined = Field("", beforeSend = { text = "2 bags" })
+        assertEquals(EditEnd.OtherText, add(joined, "Gate 1", held = "", atStart = true))
+        assertEquals("Gate 12 bags", joined.text)
+        assertEquals(emptyList<String>(), verified)
     }
 
     @Test
-    fun anEditGoesThroughTheConnectionElseThroughSetText() = runTest {
-        val cases = listOf(
-            Field("Gate 1") to EditEnd.COMMITTED,
-            Field("Gate 1", connected = false) to EditEnd.SET,
-            Field("Gate 1", takesCommits = false) to EditEnd.SET,
-        )
-        for ((field, end) in cases) {
-            assertEquals(end, add(field, ", 2 bags", held = "Gate 1", atStart = false))
-            assertEquals("Gate 1, 2 bags", field.text)
+    fun aFieldThatRewritesTheEditOrIsGoneTookNothingAsPlanned() = runTest {
+        assertEquals(EditEnd.OtherText, add(Field("", shows = String::uppercase), "typed", held = ""))
+        assertEquals(EditEnd.NotTaken, add(Field("Gate 1", takesCommits = false, takesSets = false), "!", held = "Gate 1"))
+        assertEquals(EditEnd.Gone, add(Field(null), "typed", held = ""))
+        assertEquals(EditEnd.OtherText, add(Field("", beforeSend = { text = null }, takesCommits = false, takesSets = false), "typed", held = ""))
+        assertEquals(emptyList<String>(), verified)
+    }
+
+    // An app that ignored Enter and brought back its draft in the meantime started no new line.
+    @Test
+    fun aNewLineIsOnlyTheLineBreakAndItsIndent() = runTest {
+        suspend fun newLine(field: Field, held: String) = write(field, listOf(COMMIT)) {
+            FieldEdit.replacing(it.text, held, it.selectionStart, it.selectionEnd, "\n", shown = Shown.NEW_LINE)
+        }
+        assertEquals(EditEnd.OtherText, newLine(Field("", takesCommits = false, beforeSend = { text = "draft" }), held = ""))
+        assertEquals(EditEnd.OtherText, newLine(Field("  one", shows = { "$it- " }), held = "  one"))
+        assertEquals(emptyList<String>(), verified)
+        assertEquals(EditEnd.Made(COMMIT, "  one\n  "), newLine(Field("  one", shows = { "$it  " }), held = "  one"))
+        assertEquals(EditEnd.Made(COMMIT, "one\n"), newLine(Field("one"), held = "one"))
+    }
+
+    // Kestrel cannot read the clipboard, but a paste changes only what was selected: the history gets the text that shows it.
+    @Test
+    fun aPasteIsVerifiedByTheTextAroundIt() = runTest {
+        suspend fun paste(shows: String) = write(Field("Gate 1, 2 bags", shows = { shows }), listOf(NODE)) {
+            FieldEdit.replacing(it.text, "Gate 1, 2 bags", 5, 6, "", shown = Shown.PASTED)
+        }
+        assertEquals(EditEnd.Made(NODE, "Gate B12, 2 bags"), paste("Gate B12, 2 bags"))
+        assertEquals(listOf("Gate B12, 2 bags"), verified)
+        for (other in listOf("Gate , 2 bags", "Gate B12, 3 bags", "Door B12, 2 bags", "draft")) assertEquals(other, EditEnd.OtherText, paste(other))
+        assertEquals(listOf("Gate B12, 2 bags"), verified)
+    }
+
+    // "Stop" cancels the command while the edit waits for its read-back: the history must still learn what went in.
+    @Test
+    fun anEditThatWentInBeforeACancelIsStillVerifiedAndNothingFollowsIt() = runTest {
+        for (taken in listOf(true, false)) {
+            verified.clear()
+            var job: Job? = null
+            // The app shows the text only at the read-back's second look.
+            val field = Field("", takesCommits = false, beforeRead = { if (taken && it == 3) text = "2 bags" }, beforeSend = { job!!.cancel() })
+            launch {
+                job = coroutineContext.job
+                add(field, "2 bags", held = "")
+            }.join()
+            assertEquals(if (taken) listOf("2 bags") else emptyList(), verified.toList())
+            assertEquals(listOf(COMMIT), field.sent)
         }
     }
 
+    // A read waits up to 5 s for an app that does not answer (AccessibilityInteractionClient), so none may hold the caller's
+    // thread, which can be the main thread; and the field can change while the edit waits for its own thread.
     @Test
-    fun aFieldThatKeepsItsTextTookNothingAndOneThatRewritesTheEditHoldsAnotherText() = runTest {
-        assertEquals(EditEnd.NOT_TAKEN, add(Field("Gate 1", takesCommits = false, takesSets = false), "!", held = "Gate 1", atStart = false))
-        val capitals = Field("", shown = String::uppercase)
-        assertEquals(EditEnd.OTHER_TEXT, add(capitals, "typed", held = "", atStart = false))
-        assertEquals("TYPED", capitals.text)
-        assertEquals(EditEnd.GONE, add(Field(null), "typed", held = "", atStart = false))
+    fun theFieldIsReadAndWrittenOnTheWritersThreadAlone() {
+        Executors.newSingleThreadExecutor { Thread(it, "blocking") }.asCoroutineDispatcher().use { io ->
+            for (field in listOf(Field("Gate 1"), Field("Gate 1", takesCommits = false))) {
+                assertTrue(runBlocking { add(field, ", 2 bags", held = "Gate 1", io = io) } is EditEnd.Made)
+                assertEquals(setOf("blocking"), field.threads.map { it.substringBefore(" @") }.toSet())
+            }
+        }
+        val late = Field("")
+        val waiting = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                late.text = "Gate 1"
+                block.run()
+            }
+        }
+        assertEquals(EditEnd.Changed, runBlocking { add(late, "2 bags", held = "", io = waiting) })
+        assertEquals("Gate 1", late.text)
     }
 }

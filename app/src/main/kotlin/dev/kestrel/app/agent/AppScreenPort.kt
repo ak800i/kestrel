@@ -142,10 +142,11 @@ internal class AppScreenPort private constructor(
             is ScreenAction.LongPress -> actions.longPress(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard, dispatch)
             is ScreenAction.TapAt -> actions.tapAt(action.x, action.y)
             is ScreenAction.TapCell -> actions.tapCell(action.key, AgentScreenChecks.expected(action.expect), dispatch)
-            is ScreenAction.SetText -> when (action.place) {
-                TextPlace.WHOLE -> actions.setText(action.key, action.text, AgentScreenChecks.expected(action.expect))
-                TextPlace.START, TextPlace.END -> withContext(Dispatchers.IO) {
-                    screen.text.insert(action.key, action.place == TextPlace.START, action.text, action.held, AgentScreenChecks.expected(action.expect))
+            is ScreenAction.SetText -> withContext(Dispatchers.IO) {
+                val expected = AgentScreenChecks.expected(action.expect)
+                when (action.place) {
+                    TextPlace.WHOLE -> screen.text.setText(action.key, action.text, action.held, expected)
+                    TextPlace.START, TextPlace.END -> screen.text.insert(action.key, action.place == TextPlace.START, action.text, action.held, expected)
                 }
             }
             is ScreenAction.Scroll -> actions.scroll(direction(action.direction), action.key, action.expect?.let(AgentScreenChecks::expected), action.measure, action.fling)
