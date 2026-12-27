@@ -85,6 +85,14 @@ Describe 'The upgrade test' {
         Test-UiTextLine -Dump 'not a dump' -Line 'vLLM' | Should -BeFalse
     }
 
+    It 'finds the profile''s models by the names of an older release''s Providers page and of 1.3.2''s' {
+        $page = "<hierarchy><node text=""vLLM&#10;Lightweight: $UpgradeTestModel. Versatile: $UpgradeTestModel.&#10;This month: 2 requests"" bounds=""[0,40][100,120]"" /></hierarchy>"
+
+        Test-UpgradeModelsShown $page | Should -BeTrue
+        Test-UpgradeModelsShown $page.Replace('Lightweight', 'Everyday').Replace('Versatile', 'Stronger') | Should -BeTrue
+        Test-UpgradeModelsShown $page.Replace("Versatile: $UpgradeTestModel", 'Versatile: other') | Should -BeFalse
+        Test-UpgradeModelsShown 'not a dump' | Should -BeFalse
+    }
     It 'finds the profile check''s entry anywhere in the network log, also far below its first screen' {
         $entry = { param($Text) "<hierarchy><node text=""$Text"" bounds=""[0,0][100,40]"" /></hierarchy>" }
         $first = & $entry 'POST 127.0.0.1/v1/chat/completions'
@@ -398,7 +406,7 @@ Describe 'The memory of the update from 1.1.x' {
         @(Split-UpgradeInputText '').Count | Should -Be 0
     }
 
-    It 'makes the memory of 1.1.x for 1.2.0 and later, the customizations of 1.2.x for a later release, and nothing else' {
+    It 'makes the memory of 1.1.x for 1.2.0 and later, the customizations of 1.2.x and 1.3.x for a later release, and nothing else' {
         Get-UpgradeScenario -From '1.1.0' -To '1.2.0' | Should -BeExactly 'memory'
         Get-UpgradeScenario -From '1.1.3' -To '1.3.0' | Should -BeExactly 'memory'
         Get-UpgradeScenario -From '1.2.0' -To '1.2.1' | Should -BeExactly 'customizations'
@@ -407,7 +415,9 @@ Describe 'The memory of the update from 1.1.x' {
         Get-UpgradeScenario -From '1.1.0' -To '1.1.1' | Should -BeNullOrEmpty
         Get-UpgradeScenario -From '1.2.1' -To '1.2.0' | Should -BeNullOrEmpty
         Get-UpgradeScenario -From '1.2.0' -To '1.2.0' | Should -BeNullOrEmpty
-        Get-UpgradeScenario -From '1.3.0' -To '1.4.0' | Should -BeNullOrEmpty
+        Get-UpgradeScenario -From '1.3.1' -To '1.3.2' | Should -BeExactly 'customizations'
+        Get-UpgradeScenario -From '1.3.2' -To '1.3.1' | Should -BeNullOrEmpty
+        Get-UpgradeScenario -From '1.4.0' -To '1.5.0' | Should -BeNullOrEmpty
         Get-UpgradeScenario -From '1.1.0-rc.1' -To '1.2.0' | Should -BeNullOrEmpty
     }
 
