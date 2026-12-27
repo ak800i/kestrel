@@ -2119,3 +2119,21 @@ The health check delayed closing two captures after the tasks ended (`125635` on
 **Runs and egress.** The full trial ran at `a836b409` under the watchdog with `-Parallel -Configuration b -Model claude-opus-5.6` on kestrel-aw, kestrel-aw2 and kestrel-aw3. The `androidworld-run-20261226-` folders were `160525`, `164823`, `171521`, `173626` and `175213`. CPU use delayed the start of kestrel-aw3 and the cold boot of kestrel-aw, which resumed after ten tasks. No task needed a setup retry. All 16 captures closed and passed.
 
 **Excluded partial trial.** When the owner requested one measurement, a second trial was already under way. Its active group finished, and no further group ran. `180518` and `182822` scored 44 of 54 passes for 2,318.98 credits (18:04–18:55). Five attempts escalated to Astra. All six captures closed and passed. None of those scores or costs enter the full trial above. No watchdog reported `STALLED`. All three AVDs closed with sync and their locks were released.
+
+### A94. AndroidWorld after release 1.3.2, 27 December 2026
+
+**Result.** At `c4e2ec4a`, `b:gpt-6.3-astra` passed **106 of 116 tasks (91.38 %)** in one trial. That is 0.29 percentage points above A91's mean of 91.09 % and within its three rates (92.24 %, 90.52 %, 90.52 %). This trial shows no overall drop. It cannot isolate the effect of the new prompt or progress reports.
+
+| Passes in A91 | Passed now | What changed |
+| --- | ---: | --- |
+| 3 of 3 | 102/103 | Only OsmAndTrack failed. |
+| 2 of 3 | 3/4 | ExpenseDeleteDuplicates, ExpenseDeleteDuplicates2 and SportsTrackerActivitiesCountForWeek passed. RetroPlaylistDuration reached its 30-step limit. |
+| 0 of 3 | 1/9 | Only MarkorTranscribeVideo passed. AndroidWorld accepted the saved file even though the audit rejected the completion and the model reported that it could not verify the end of the video. |
+
+**Why OsmAndTrack failed.** In `195002` on kestrel-aw2, the model set the middle waypoint as the destination and then inserted the last waypoint before it. It corrected the order by step 51. The route details still did not appear. It switched from walking to driving at step 60 and back at 64. A screenshot and two waits (65–67) made no progress under Kestrel's unchanged three-step rule. The last observation still showed the right order but no route details or save control. Kestrel stopped as `STUCK` without saving a track. In A91's `052043` on the same AVD, the model set the destination first, inserted the middle waypoint, stayed on walking, opened route details at step 41 and saved at 44.
+
+The difference was in how the model planned the route and waited for it. The new action reasons named the app, but no action failed because of its reason. The model never called `finish`, so the new summary format was not rejected. The transcript shows no progress message interrupting the run. Neither the trajectory nor the unchanged `Progress` and `Limits` code establishes that 1.3.2 caused the different choices or the delay.
+
+**Method and checks.** The initial scoreboard (`193010`, reading A91's results) found all 116 tasks stale, none unmeasured and a projection of 91.1 % with stale results. It refused a full round. We refreshed each stale task once in five named groups under the watchdog with `-Parallel -Configuration b -Model gpt-6.3-astra` on kestrel-aw, kestrel-aw2 and kestrel-aw3. The `androidworld-run-20261227-` folders were `195002`, `202719`, `204711`, `210604` and `212059` (19/24, 20/24, 23/24, 24/24 and 20/20). The trial took 1 h 44 min (19:47–21:31) and cost 6,311.65 AI Credits. The final scoreboard (`213140`) found 116 fresh tasks. No further trial ran.
+
+All 15 trial captures and the separate platform gate capture closed and passed the egress check. No setup retry, CPU refusal or watchdog `STALLED` occurred during the trial. All three emulators closed with sync under their locks, and the locks were released.
