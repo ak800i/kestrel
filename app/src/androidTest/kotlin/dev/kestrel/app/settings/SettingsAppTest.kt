@@ -315,7 +315,7 @@ class SettingsAppTest {
         compose.onNodeWithText(text(R.string.settings_back)).performClick()
         compose.onNodeWithText(text(R.string.about_version, "9.9.9 (99)")).assertIsDisplayed()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithText(progress(3)).assertIsDisplayed()
+        compose.onNodeWithText(progress(2)).assertIsDisplayed()
     }
 
     @Test
@@ -372,7 +372,7 @@ class SettingsAppTest {
         assertEquals(1, checks)
 
         compose.onNodeWithText(text(R.string.settings_back)).performClick()
-        compose.onNodeWithText(progress(3)).assertIsDisplayed()
+        compose.onNodeWithText(progress(2)).assertIsDisplayed()
         assertEquals(1, checks)
 
         compose.onNodeWithText(text(R.string.settings_about_summary, "9.9.9 (99)")).performScrollTo().performClick()
@@ -732,9 +732,9 @@ class SettingsAppTest {
     @Test
     fun theAgentFreeStepOpensTheSafetyPageAndCountsOnceTheSuggestionsWereReviewed() {
         show(NOTHING_SET_UP)
-        compose.onNodeWithText(progress(3)).assertIsDisplayed()
+        compose.onNodeWithText(progress(2)).assertIsDisplayed()
         data.agentFreeReviewed.value = true
-        compose.onNodeWithText(progress(4)).assertIsDisplayed()
+        compose.onNodeWithText(progress(3)).assertIsDisplayed()
         data.agentFreeReviewed.value = false
         openChecklist()
 
