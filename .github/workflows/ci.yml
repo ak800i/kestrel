@@ -43,7 +43,6 @@ jobs:
         with:
           ref: ${{ steps.candidate.outputs.pin }}
           persist-credentials: false
-      - uses: ./.github/actions/setup-scripts
       - uses: ./.github/actions/setup-android
       - name: Unit tests, Android lint, ktlint, the device tests' build and the privacy audit
         shell: pwsh
