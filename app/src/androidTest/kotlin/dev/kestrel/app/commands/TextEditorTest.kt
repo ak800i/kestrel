@@ -69,10 +69,10 @@ class TextEditorTest {
         screen.open("EditActivity", "Edit fixture")
         val search = screen.field("text_search").key
 
-        assertEquals(throughInputMethod, editor.replace(search, 0, 0, "hello world", 11, 11))
+        assertEquals(throughInputMethod, editor.replace(search, "", 0, 0, "hello world", 11, 11))
         screen.awaitLine("Search: \"hello world\" 11-11")
         // Only the changed range goes in, and the selection afterwards is Kestrel's.
-        assertEquals(throughInputMethod, editor.replace(search, 6, 11, "there", 6, 11))
+        assertEquals(throughInputMethod, editor.replace(search, "hello world", 6, 11, "there", 6, 11))
         screen.awaitLine("Search: \"hello there\" 6-11")
         assertTrue(editor.select(search, 0, 5) is ActionResult.Done)
         screen.awaitLine("Search: \"hello there\" 0-5")
@@ -85,18 +85,18 @@ class TextEditorTest {
         val search = screen.field("text_search").key
         val notes = screen.field("text_notes").key
 
-        assertEquals(TextEditor.ONE_LINE, editor.newLine(search))
-        editor.replace(notes, 0, 0, "first", 5, 5)
+        assertEquals(TextEditor.ONE_LINE, editor.newLine(search, ""))
+        editor.replace(notes, "", 0, 0, "first", 5, 5)
         // The notes field has the focus, and its input has no search action.
         assertFalse(editor.searches(notes))
         assertFalse(editor.phone(notes))
         assertTrue(editor.phone(screen.field("text_phone").key))
-        assertTrue(editor.newLine(notes) is ActionResult.Done)
-        editor.replace(notes, 6, 6, "second", 12, 12)
+        assertTrue(editor.newLine(notes, "first") is ActionResult.Done)
+        editor.replace(notes, "first\n", 6, 6, "second", 12, 12)
         screen.awaitLine("Notes: \"first\\nsecond\" 12-12")
         assertEquals(TextEditor.NO_ACTION, editor.submit(notes))
 
-        editor.replace(search, 0, 0, "kestrel", 7, 7)
+        editor.replace(search, "", 0, 0, "kestrel", 7, 7)
         assertTrue(editor.searches(search))
         assertTrue(editor.submit(search) is ActionResult.Done)
         // The app's listener gets the search action (3), not the action 0 that the IME-enter action sends (P4).
@@ -109,7 +109,7 @@ class TextEditorTest {
             screen.open("EditActivity", "Edit fixture")
             val search = screen.field("text_search").key
             val paste = screen.field("text_paste").key
-            editor.replace(search, 0, 0, "copy me", 7, 7)
+            editor.replace(search, "", 0, 0, "copy me", 7, 7)
 
             assertEquals(TextEditor.SELECT_FIRST, editor.clipboard(search, ClipboardKind.COPY))
             editor.select(search, 0, 4)
@@ -132,8 +132,8 @@ class TextEditorTest {
         screen.awaitLine("Password: 4 characters")
         assertEquals(throughInputMethod, editor.deleteBeforeCursor(password, 1))
         screen.awaitLine("Password: 3 characters")
-        val dots = checkNotNull(editor.read(password)).text.length
-        assertTrue(editor.replace(password, 0, dots, "", 0, 0) is ActionResult.Done)
+        val dots = checkNotNull(editor.read(password)).text
+        assertTrue(editor.replace(password, dots, 0, dots.length, "", 0, 0) is ActionResult.Done)
         screen.awaitLine("Password: 0 characters")
     }
 
@@ -146,7 +146,7 @@ class TextEditorTest {
         // The app fills in its draft when the field gets the focus, after Kestrel read the field and before its input
         // started. The edit was planned on the empty field, so it would land elsewhere in the draft: Kestrel refuses it,
         // and no fallback writes the text that it read over the draft.
-        assertEquals(TextEditor.CHANGED, editor.replace(draft, 0, 0, "Hi ", 3, 3))
+        assertEquals(TextEditor.CHANGED, editor.replace(draft, "", 0, 0, "Hi ", 3, 3))
         screen.awaitLine("Draft: \"Dear team,\" 0-0")
     }
 
@@ -170,9 +170,9 @@ class TextEditorTest {
         screen.open("EditActivity", "Edit fixture")
         val legacy = screen.field("text_legacy").key
 
-        assertEquals(ActionResult.Done(ActionMethod.ACTION), editor.replace(legacy, 0, 0, "typed", 5, 5))
+        assertEquals(ActionResult.Done(ActionMethod.ACTION), editor.replace(legacy, "", 0, 0, "typed", 5, 5))
         screen.awaitLine("Legacy: \"typed\" 5-5")
-        assertEquals(ActionResult.Done(ActionMethod.ACTION), editor.replace(legacy, 0, 5, "Typed", 1, 1))
+        assertEquals(ActionResult.Done(ActionMethod.ACTION), editor.replace(legacy, "typed", 0, 5, "Typed", 1, 1))
         screen.awaitLine("Legacy: \"Typed\" 1-1")
     }
 
@@ -183,7 +183,7 @@ class TextEditorTest {
 
         // The field takes the input method's text in capitals, so it never shows what Kestrel expects. It no longer shows
         // the text from before the edit either, so the set-text fallback leaves the field's own text.
-        assertEquals(TextEditor.NOT_TAKEN, editor.replace(capitals, 0, 0, "typed", 5, 5))
+        assertEquals(TextEditor.NOT_TAKEN, editor.replace(capitals, "", 0, 0, "typed", 5, 5))
         screen.awaitLine("Capitals: \"TYPED\" 5-5")
     }
 
@@ -194,21 +194,21 @@ class TextEditorTest {
         val notes = screen.field("compose_notes").key
         val state = screen.field("compose_state").key
 
-        assertEquals(throughInputMethod, editor.replace(notes, 0, 0, "one two", 7, 7))
+        assertEquals(throughInputMethod, editor.replace(notes, "", 0, 0, "one two", 7, 7))
         screen.awaitLine("Compose notes: \"one two\" 7-7")
         // Compose's node says one line for every field; the input that the app started knows better.
         assertTrue(checkNotNull(editor.read(notes)).multiLine)
-        assertTrue(editor.newLine(notes) is ActionResult.Done)
+        assertTrue(editor.newLine(notes, "one two") is ActionResult.Done)
         screen.awaitLine("Compose notes: \"one two\\n\" 8-8")
         assertTrue(editor.select(notes, 0, 3) is ActionResult.Done)
         screen.awaitLine("Compose notes: \"one two\\n\" 0-3")
 
-        assertEquals(throughInputMethod, editor.replace(state, 0, 0, "state", 5, 5))
+        assertEquals(throughInputMethod, editor.replace(state, "", 0, 0, "state", 5, 5))
         screen.awaitLine("Compose state: \"state\" 5-5")
-        assertEquals(throughInputMethod, editor.replace(search, 0, 0, "tea", 3, 3))
+        assertEquals(throughInputMethod, editor.replace(search, "", 0, 0, "tea", 3, 3))
         screen.awaitLine("Compose search: \"tea\"")
         assertFalse(checkNotNull(editor.read(search)).multiLine)
-        assertEquals(TextEditor.ONE_LINE, editor.newLine(search))
+        assertEquals(TextEditor.ONE_LINE, editor.newLine(search, "tea"))
         assertTrue(editor.submit(search) is ActionResult.Done)
         screen.awaitLine("Searched: \"tea\"")
     }
@@ -220,13 +220,13 @@ class TextEditorTest {
         val notes = screen.field("web_notes", WEB_MILLIS).key
         val rich = screen.field("web_rich", WEB_MILLIS).key
 
-        assertEquals(throughInputMethod, editor.replace(notes, 0, 0, "a", 1, 1))
-        assertTrue(editor.newLine(notes) is ActionResult.Done)
+        assertEquals(throughInputMethod, editor.replace(notes, "", 0, 0, "a", 1, 1))
+        assertTrue(editor.newLine(notes, "a") is ActionResult.Done)
         screen.awaitLine("Web notes: \"a\\n\" 2-2")
-        assertEquals(throughInputMethod, editor.replace(rich, 0, 0, "rich", 4, 4))
+        assertEquals(throughInputMethod, editor.replace(rich, "", 0, 0, "rich", 4, 4))
         screen.awaitLine("Web rich text: \"rich\"")
 
-        assertEquals(throughInputMethod, editor.replace(search, 0, 0, "hello", 5, 5))
+        assertEquals(throughInputMethod, editor.replace(search, "", 0, 0, "hello", 5, 5))
         screen.awaitLine("Web search: \"hello\" 5-5")
         assertTrue(editor.select(search, 0, 2) is ActionResult.Done)
         screen.awaitLine("Web search: \"hello\" 0-2")
