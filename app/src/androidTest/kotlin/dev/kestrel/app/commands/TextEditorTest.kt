@@ -151,6 +151,21 @@ class TextEditorTest {
     }
 
     @Test
+    fun insertingAtEitherEndLeavesADraftRestoredOnFocusAlone() = runBlocking<Unit> {
+        for (atStart in listOf(true, false)) {
+            screen.open("EditActivity", "Edit fixture")
+            val draft = screen.field("text_draft").key
+            val held = checkNotNull(editor.read(draft)).text
+            assertEquals("", held)
+
+            val result = editor.insert(draft, atStart, "Hi ", held) { it.editable }
+            assertEquals("atStart=$atStart", ActionResult.HELD_CHANGED, result)
+            screen.awaitLine("Draft: \"Dear team,\" 0-0")
+            assertEquals("Dear team,", checkNotNull(editor.read(draft)).text)
+        }
+    }
+
+    @Test
     fun aFieldThatIgnoresTheInputMethodTakesTheWholeTextThroughSetText() = runBlocking<Unit> {
         screen.open("EditActivity", "Edit fixture")
         val legacy = screen.field("text_legacy").key
