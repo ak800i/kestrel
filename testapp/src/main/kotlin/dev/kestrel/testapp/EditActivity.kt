@@ -31,7 +31,7 @@ import androidx.annotation.MainThread
  * - a field to paste into;
  * - a phone number field that formats the number as it is typed, as a dialpad's does;
  * - a draft field that fills in a draft when it gets the focus while it is empty, as some apps do;
- * - a legacy field that ignores what an input method commits, so that only the set-text action changes its text;
+ * - a legacy field that ignores commits and, with the `switchFocus` extra, moves focus to Search on a commit;
  * - a capitals field that turns what an input method commits into capitals, as an app's all-caps filter does.
  *
  * The line under each field reports its text and selection, as `Notes: "hello" 5-5`, with each line break as "\n",
@@ -84,7 +84,10 @@ class EditActivity : Activity() {
             "Draft: \"${field.text}\" ${field.selectionStart}-${field.selectionEnd}"
         }
         draft.setOnFocusChangeListener { _, focused -> if (focused && draft.text.isEmpty()) draft.setText("Dear team,") }
-        page.addField(R.id.text_legacy, "Legacy", R.id.text_legacy_state, InputType.TYPE_CLASS_TEXT, ignoresCommits = true) { field ->
+        val ignoreCommit: () -> Unit = {
+            if (intent.getBooleanExtra("switchFocus", false)) search.requestFocus()
+        }
+        page.addField(R.id.text_legacy, "Legacy", R.id.text_legacy_state, InputType.TYPE_CLASS_TEXT, ignoreCommit = ignoreCommit) { field ->
             "Legacy: \"${field.text}\" ${field.selectionStart}-${field.selectionEnd}"
         }
         page.addField(R.id.text_capitals, "Capitals", R.id.text_capitals_state, InputType.TYPE_CLASS_TEXT, capitalizesCommits = true) { field ->
@@ -180,7 +183,7 @@ class SearchActivity : Activity() {
 
 /**
  * Adds a field with [hint] and, under it, the line that [report] fills whenever its text or selection changes. With
- * [ignoresCommits], the field ignores the text that an input method commits, and with [capitalizesCommits], it takes
+ * [ignoreCommit], the field ignores the text that an input method commits, and with [capitalizesCommits], it takes
  * that text in capitals.
  */
 private fun LinearLayout.addField(
@@ -188,12 +191,12 @@ private fun LinearLayout.addField(
     hint: String,
     stateId: Int,
     type: Int,
-    ignoresCommits: Boolean = false,
+    ignoreCommit: (() -> Unit)? = null,
     capitalizesCommits: Boolean = false,
     report: (EditText) -> String,
 ): EditText {
     val state = TextView(context).apply { this.id = stateId }
-    val field = ReportingField(context, ignoresCommits, capitalizesCommits).apply {
+    val field = ReportingField(context, ignoreCommit, capitalizesCommits).apply {
         this.id = id
         this.hint = hint
         // The input type alone makes the field one line or more, and keeps a password's dots.
@@ -212,11 +215,11 @@ private fun LinearLayout.addField(
  */
 private class ReportingField(
     context: Context,
-    private val ignoresCommits: Boolean,
+    private val ignoreCommit: (() -> Unit)?,
     private val capitalizesCommits: Boolean = false,
 ) : EditText(context) {
     // The constructor that the layout tools look for.
-    constructor(context: Context) : this(context, ignoresCommits = false)
+    constructor(context: Context) : this(context, ignoreCommit = null)
 
     // EditText reports a selection while it is built, before this is set.
     var onChange: ((EditText) -> Unit)? = null
@@ -249,11 +252,15 @@ private class ReportingField(
                     super.commitText(text.toString().uppercase(), newCursorPosition, textAttribute)
             }
         }
-        if (!ignoresCommits) return connection
+        val ignore = ignoreCommit ?: return connection
         return object : InputConnectionWrapper(connection, true) {
-            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                ignore()
+                return true
+            }
 
-            override fun commitText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean = true
+            override fun commitText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean =
+                commitText(text, newCursorPosition)
         }
     }
 }

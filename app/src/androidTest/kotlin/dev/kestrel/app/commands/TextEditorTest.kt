@@ -151,6 +151,43 @@ class TextEditorTest {
     }
 
     @Test
+    fun losingFocusDuringAnEditLeavesBothFieldsAlone() = runBlocking<Unit> {
+        screen.open("EditActivity", "Edit fixture", "--ez switchFocus true")
+        val legacy = screen.field("text_legacy").key
+        val search = screen.field("text_search").key
+        assertTrue(editor.focusField(legacy) { it.editable })
+
+        val result = editor.replace(legacy, "", 0, 0, "typed", 5, 5)
+        val other = checkNotNull(editor.read(search))
+        assertTrue(other.focused)
+        assertEquals("", other.text)
+        assertEquals(TextEditor.NOT_TAKEN, result)
+        assertEquals("", checkNotNull(editor.read(legacy)).text)
+    }
+
+    @Test
+    fun insertingWithOutdatedTextLeavesTheCurrentTextAlone() = runBlocking<Unit> {
+        screen.open("EditActivity", "Edit fixture")
+        val search = screen.field("text_search").key
+        assertEquals(throughInputMethod, editor.replace(search, "", 0, 0, "new", 3, 3))
+
+        for (atStart in listOf(true, false)) {
+            assertEquals(ActionResult.HELD_CHANGED, editor.insert(search, atStart, "other", "old") { it.editable })
+            assertEquals("new", checkNotNull(editor.read(search)).text)
+        }
+    }
+
+    @Test
+    fun settingWithOutdatedTextLeavesTheCurrentTextAlone() = runBlocking<Unit> {
+        screen.open("EditActivity", "Edit fixture")
+        val search = screen.field("text_search").key
+        assertEquals(throughInputMethod, editor.replace(search, "", 0, 0, "new", 3, 3))
+
+        assertEquals(ActionResult.HELD_CHANGED, editor.setText(search, "other", "old"))
+        assertEquals("new", checkNotNull(editor.read(search)).text)
+    }
+
+    @Test
     fun replacingWithOutdatedTextLeavesTheCurrentTextAlone() = runBlocking<Unit> {
         screen.open("EditActivity", "Edit fixture")
         val search = screen.field("text_search").key
