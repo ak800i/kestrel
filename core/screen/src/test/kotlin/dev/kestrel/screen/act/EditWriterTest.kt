@@ -170,6 +170,19 @@ class EditWriterTest {
         assertTrue(add(nearly, "b".repeat(8), held = nearly.text!!) is EditEnd.Made)
     }
 
+    // The length of a paste is not known before it: the start of what the field holds now proves nothing about the rest.
+    @Test
+    fun aReadBackThatMayBeCutVerifiesNothing() = runTest {
+        for (length in listOf(99_999, 100_000, 150_000)) {
+            val field = Field("Gate 1", shows = { "Gate " + "a".repeat(length - 5) })
+            val end = write(field, listOf(NODE)) { FieldEdit.replacing(it.text, "Gate 1", 5, 6, "", shown = Shown.PASTED) }
+            assertEquals("$length", EditEnd.OtherText, end)
+        }
+        assertEquals(emptyList<String>(), verified)
+        val shorter = Field("Gate 1", shows = { "Gate " + "a".repeat(99_993) })
+        assertTrue(write(shorter, listOf(NODE)) { FieldEdit.replacing(it.text, "Gate 1", 5, 6, "", shown = Shown.PASTED) } is EditEnd.Made)
+    }
+
     // The app pastes a moment after it took the action, and until then the field shows its old text.
     @Test
     fun aPasteOverASelectionWaitsUntilTheFieldChanged() = runTest {
@@ -184,7 +197,7 @@ class EditWriterTest {
 
     // A read can wait for 5 s, and 3 s after a cancel a newer command may own the screen.
     @Test
-    fun aCommandThatWasCancelledDuringTheReadWritesNothing() = runTest {
+    fun aCommandThatWasCancelledBeforeTheWriteWritesNothing() = runTest {
         for (ways in listOf(both, listOf(NODE))) {
             var job: Job? = null
             val field = Field("", beforeRead = { if (it == 1) job!!.cancel() })
@@ -194,6 +207,14 @@ class EditWriterTest {
             }.join()
             assertEquals("$ways", "" to emptyList<WriteWay>(), field.text to field.sent)
         }
+        // While the edit was planned, after the read.
+        var job: Job? = null
+        val field = Field("")
+        launch {
+            job = coroutineContext.job
+            write(field) { now -> FieldEdit.adding(now.text, "", "2 bags", atStart = false).also { job!!.cancel() } }
+        }.join()
+        assertEquals("" to emptyList<WriteWay>(), field.text to field.sent)
     }
 
     // A submit or a selection writes no text, and a submit can send: it goes to the same field with the same text, or nowhere.

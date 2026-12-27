@@ -221,7 +221,7 @@ class TextEditor internal constructor(
         EditEnd.Gone -> NOT_ON_SCREEN
         EditEnd.TooLong -> ActionResult.TOO_LONG
         EditEnd.NotTaken -> NOT_TAKEN
-        EditEnd.OtherText -> if (by == Editor.AGENT) ActionResult.OTHER_TEXT else NOT_TAKEN
+        EditEnd.OtherText -> if (by == Editor.AGENT) ActionResult.OTHER_TEXT else UNVERIFIED
     }
 
     /**
@@ -579,6 +579,9 @@ class TextEditor internal constructor(
         val NO_ACTION = ActionResult.Failed("This field has no action to submit.")
         val SELECT_FIRST = ActionResult.Failed("Select some text first.")
         val NOT_TAKEN = ActionResult.Failed("The text field didn't take the change.")
+
+        /** Kestrel wrote, and the read-back does not show the edit, so the field may hold any text. */
+        val UNVERIFIED = ActionResult.Failed("I can't tell what the text field took. Please check it.")
 
         /** The field's text or its input changed between the command's read and the edit, so nothing was sent. */
         val CHANGED = ActionResult.Failed("The text changed. Say it again.", untouched = true)

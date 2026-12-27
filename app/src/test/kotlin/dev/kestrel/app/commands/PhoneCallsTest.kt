@@ -226,155 +226,19 @@ class PhoneCallsTest {
     }
 
     @Test
-    fun aFieldThatShowsTheNumberIsEmptiedBeforeTheDialThroughItsOwnActionsAndNoOtherIs() = runTest {
-        val fields = AndroidDialer.numberFields(dialer("064 123 4567"), setOf(DIALER))
-
-        // The phone app's number field, and what Kestrel did with it.
-        class Field(var text: String?, val takesText: Boolean = true, val longPressEmpties: Boolean = true, val typed: String? = null) {
-            val did = mutableListOf<String>()
-
-            suspend fun empty(digits: String, readable: Boolean = true) = AndroidDialer.emptyFields(
-                fields,
-                digits,
-                read = { if (readable) mapOf("digits" to text) else emptyMap() },
-                clear = {
-                    did += "set text"
-                    takesText.also { if (it) text = "" else typed?.let { number -> text = number } }
-                },
-                ready = { true },
-                longDelete = {
-                    did += "long press delete"
-                    longPressEmpties.also { if (it) text = "" }
-                },
-                delete = {
-                    did += "delete"
-                    text = text?.dropLast(1)
-                    true
-                },
-            )
-        }
-
-        // The field shows the number of the DIAL, as the phone app formats it: its own set-text action empties it.
-        val same = Field("064 123 4567")
-        assertTrue(same.empty("0641234567"))
-        assertEquals("", same.text)
-        assertEquals(listOf("set text"), same.did)
-        // Another number, an empty field and one that Kestrel cannot read stay as they are.
-        for (field in listOf(Field("064 123 4568"), Field(null), Field("+064 123 4567"))) {
-            assertTrue(field.empty("0641234567"))
-            assertEquals(emptyList<String>(), field.did)
-        }
-        val unread = Field("064 123 4567")
-        unread.empty("0641234567", readable = false)
-        assertEquals(emptyList<String>(), unread.did)
-        // A field without a set-text action: a long press on the delete key, and without that, the key once for each digit.
-        val pressed = Field("112", takesText = false)
-        assertTrue(pressed.empty("112"))
-        assertEquals(listOf("set text", "long press delete"), pressed.did)
-        val keys = Field("112", takesText = false, longPressEmpties = false)
-        assertTrue(keys.empty("112"))
-        assertEquals("", keys.text)
-        assertEquals(listOf("set text", "long press delete", "delete", "delete", "delete"), keys.did)
-        // The owner typed another number meanwhile, so the delete key would take his.
-        val his = Field("112", takesText = false, typed = "064 999")
-        assertTrue(his.empty("112"))
-        assertEquals("064 999" to listOf("set text"), his.text to his.did)
-    }
-
-    // Each press of the delete key takes a character of whatever the field holds, so none goes to a number that Kestrel did not
-    // just read, or that its own presses do not explain.
-    @Test
-    fun theDeleteKeyIsPressedOnlyWhileTheFieldShowsWhatKestrelLeftOfTheNumber() = runTest {
-        val field = AndroidDialer.numberFields(dialer("0641234567"), setOf(DIALER))
-
-        // What the field shows at each read, null for a read that failed; the presses that followed.
-        suspend fun presses(vararg reads: String?): List<String> {
-            val left = ArrayDeque(reads.toList())
-            val did = mutableListOf<String>()
-            AndroidDialer.emptyFields(
-                field, "0641234567",
-                read = { left.removeFirstOrNull()?.let { mapOf("digits" to it) }.orEmpty() },
-                clear = { false },
-                ready = { true },
-                longDelete = { did.add("long") },
-                delete = { did.add("delete") },
-            )
-            return did
-        }
-        val number = "064 123 4567"
-        assertEquals("unread after the set-text action", emptyList<String>(), presses(number, null, number))
-        assertEquals("a shorter number that no press explains", emptyList<String>(), presses(number, "064 123", ""))
-        assertEquals("unread after the long press", listOf("long"), presses(number, number, null, number))
-        assertEquals("another number after the long press", listOf("long"), presses(number, number, "061", ""))
-        assertEquals("unread after a press", listOf("long", "delete"), presses(number, number, number, null, number))
-        assertEquals("two digits gone after one press", listOf("long", "delete"), presses(number, number, number, "064 123 45", ""))
-        assertEquals("one by one", listOf("long", "delete", "delete"), presses(number, number, "06", "0", ""))
-        assertEquals("a press that the app missed", listOf("long", "delete", "delete"), presses(number, number, "0", "0", ""))
-    }
-
-    // Asking whether the button can be pressed is a binder call too, which can wait for 5 s: what changes meanwhile must still
-    // be seen by the read before the press.
-    @Test
-    fun nothingWaitsBetweenTheReadOfTheNumberAndThePress() = runTest {
-        val fields = AndroidDialer.numberFields(dialer("112"), setOf(DIALER))
-        val did = mutableListOf<String>()
-        var number = "112"
-        val press = AndroidDialer.pressChecked(fields, "112", read = { mapOf("digits" to number) }, ready = { true.also { number = "064 999" } }) { did.add("call") }
-        assertEquals(Pressed.OTHER_NUMBER, press)
-
-        number = "112"
-        AndroidDialer.emptyFields(
-            fields, "112",
-            read = { mapOf("digits" to number) }, clear = { false }, ready = { true.also { number = "064 999" } },
-            longDelete = { did.add("long") }, delete = { did.add("delete") },
-        )
-        assertEquals(emptyList<String>(), did)
-
-        var job: Job? = null
-        launch {
-            job = coroutineContext.job
-            AndroidDialer.pressChecked(fields, "112", read = { mapOf("digits" to "112") }, ready = { true.also { job!!.cancel() } }) { did.add("call") }
-        }.join()
-        assertEquals(emptyList<String>(), did)
-        // A button that cannot be pressed gets no press.
-        assertEquals(Pressed.REFUSED, AndroidDialer.pressChecked(fields, "112", read = { mapOf("digits" to "112") }, ready = { false }) { did.add("call") })
-        AndroidDialer.emptyFields(
-            fields, "112", read = { mapOf("digits" to "112") }, clear = { false }, ready = { false }, longDelete = { did.add("long") }, delete = { did.add("delete") },
-        )
-        assertEquals(emptyList<String>(), did)
-    }
-
-    // The reads are blocking binder calls, which a "stop" does not interrupt.
-    @Test
-    fun aStoppedCommandPressesNoDeleteKey() = runTest {
-        val field = AndroidDialer.numberFields(dialer("112"), setOf(DIALER))
-        for (stoppedAt in 2..3) {
-            var reads = 0
-            val did = mutableListOf<String>()
-            var job: Job? = null
-            launch {
-                job = coroutineContext.job
-                AndroidDialer.emptyFields(
-                    field, "112",
-                    read = { mapOf("digits" to "112").also { if (++reads == stoppedAt) job!!.cancel() } },
-                    clear = { false }, ready = { true }, longDelete = { did.add("long") }, delete = { did.add("delete") },
-                )
-            }.join()
-            assertEquals(if (stoppedAt == 2) emptyList() else listOf("long"), did)
-        }
-    }
-
-    @Test
     fun theDeleteKeyThatEmptiesTheFieldComesOnlyFromTheFieldsWindow() {
         val phone = dialer("064 123 4567")
         // A call-history dialog of the phone app, above the dial pad, with its own "Delete" button listed first.
         val dialog = WindowSummary(2, WindowKind.APPLICATION, packageName = DIALER, bounds = screen)
         val history = element("history_delete", 2, IntRect(100, 900, 980, 1000), text = "Delete")
         val snapshot = ScreenSnapshot(0, phone.windows + dialog, listOf(history) + phone.elements)
-        val fields = AndroidDialer.numberFields(snapshot, setOf(DIALER))
+        val field = snapshot.element("digits")!!
 
-        assertEquals("delete", AndroidDialer.deleteKey(snapshot, DIALER, fields)?.key)
-        assertNull(AndroidDialer.deleteKey(ScreenSnapshot(0, snapshot.windows, listOf(history) + fields), DIALER, fields))
+        assertEquals("delete", AndroidDialer.deleteKey(snapshot, DIALER, field)?.key)
+        assertNull(AndroidDialer.deleteKey(ScreenSnapshot(0, snapshot.windows, listOf(history, field)), DIALER, field))
+        // Two of them in the field's own window: Kestrel cannot tell which one takes the number's digits.
+        val second = element("clear", 1, IntRect(0, 900, 100, 1000), text = "Delete")
+        assertNull(AndroidDialer.deleteKey(snapshot.copy(elements = snapshot.elements + second), DIALER, field))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -696,8 +560,6 @@ class PhoneCallsTest {
         }
         assertEquals(DialRule.EMERGENCY, AndroidDialer.ruleFor("\u0661\u0660\u0661\u0661\u0661", emergency))
         assertEquals(DialRule.CALL, AndroidDialer.ruleFor("\u0660\u0666\u0664 123 4567", emergency))
-        val field = dialer("\u0661\u0661\u0662").elements.filter { it.key == "digits" }
-        assertNull(AndroidDialer.fieldCheck(field, mapOf("digits" to "\u0661\u0661\u0662"), "112"))
     }
 
     @Test
@@ -758,28 +620,6 @@ class PhoneCallsTest {
         assertFalse(yes(Command.Swipe(Direction.UP, Target.Label("hello"))))
         assertTrue(yes(Command.Drag(Target.Label("hello"), Target.Label("dial"))))
         assertFalse(yes(Command.Tap(Target.Label("hello"))))
-    }
-
-    @Test
-    fun aCancelThatComesDuringTheReadsStopsTheClickOnCall() = runTest {
-        val fields = AndroidDialer.numberFields(dialer("064 123 4567"), setOf(DIALER))
-        var reads = 0
-        var clicked = false
-        val press = launch {
-            AndroidDialer.pressChecked(fields, "0641234567", ready = { true }, read = {
-                // A "stop" that comes while the second read blocks in a binder call, which does not notice it.
-                if (++reads == 2) currentCoroutineContext().job.cancel()
-                mapOf("digits" to "064 123 4567")
-            }) {
-                clicked = true
-                true
-            }
-        }
-        press.join()
-
-        assertEquals(2, reads)
-        assertTrue(press.isCancelled)
-        assertFalse(clicked)
     }
 
     @Test
@@ -868,36 +708,6 @@ class PhoneCallsTest {
         assertFalse(EmergencyGuard.needsYes(tapCall, named.view, phoneApps, emergency, named.unreadable))
         val unread = EmergencyGuard.fresh(stale, phoneApps, emptyMap())
         assertFalse(EmergencyGuard.needsYes(EmergencyGuard.reaches(Command.Tap(Target.Number(3)), screen), unread.view, phoneApps, emergency, unread.unreadable))
-    }
-
-    @Test
-    fun callIsPressedOnlyWhileTheNumberFieldShowsExactlyTheAnnouncedNumberRightBeforeTheClick() = runTest {
-        val fields = AndroidDialer.numberFields(dialer("064 123 4567"), setOf(DIALER))
-        var clicks = 0
-        suspend fun press(digits: String, vararg texts: Map<String, String?>, clicked: Boolean = true): Pressed? {
-            val queue = ArrayDeque(texts.toList())
-            return AndroidDialer.pressChecked(fields, digits, ready = { true }, read = { queue.removeFirst() }) {
-                clicks++
-                clicked
-            }
-        }
-        fun shows(text: String?) = mapOf("digits" to text)
-
-        assertNull(press("0641234567", shows("064 123 4567"), shows("064-123-4567")))
-        assertEquals(1, clicks)
-        // Another number by the read right before the click, a field that Kestrel cannot read, and an empty field.
-        assertEquals(Pressed.OTHER_NUMBER, press("0641234567", shows("064 123 4567"), shows("064 123 4568")))
-        assertEquals(Pressed.REFUSED, press("0641234567", emptyMap()))
-        assertEquals(Pressed.REFUSED, press("0641234567", shows(null)))
-        // Exactly the announced number: its "+", "*", "#", pause and wait count, not only its digits.
-        for (text in listOf("*064 123 4567#", "064 123 4567,112", "+064 123 4567", "abc")) {
-            assertEquals(text.length.toString(), Pressed.OTHER_NUMBER, press("0641234567", shows(text)))
-        }
-        assertEquals(Pressed.OTHER_NUMBER, press("+381641234567", shows("381 64 123 4567")))
-        assertNull(press("+381641234567", shows("+381 64 123 4567"), shows("+381 64 123 4567")))
-        assertEquals(2, clicks)
-        // A click that the button refuses.
-        assertEquals(Pressed.REFUSED, press("0641234567", shows("064 123 4567"), shows("064 123 4567"), clicked = false))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

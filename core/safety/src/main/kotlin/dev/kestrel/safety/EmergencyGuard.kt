@@ -65,7 +65,10 @@ object EmergencyGuard {
      * Android's emergency dialer does not make editable.
      */
     fun isNumberField(element: ScreenElement): Boolean =
-        (element.editable && !element.password) || element.viewId?.endsWith(DIGITS) == true
+        (element.editable && !element.password) || isDigits(element)
+
+    /** Whether [element] has the view ID `digits`, the number field of Android's dial pad, which phone apps keep. */
+    fun isDigits(element: ScreenElement): Boolean = element.viewId?.endsWith(DIGITS) == true
 
     /**
      * Whether the number field [element] shows [text] as a number: the field with the view ID `digits` with any text,
@@ -74,7 +77,7 @@ object EmergencyGuard {
      */
     fun showsNumber(element: ScreenElement, text: String?): Boolean {
         if (text.isNullOrBlank() || !isNumberField(element)) return false
-        return element.viewId?.endsWith(DIGITS) == true || text.codePoints().anyMatch { point ->
+        return isDigits(element) || text.codePoints().anyMatch { point ->
             Normalizer.asciiDigit(point) != null || Normalizer.halfWidth(point).let { it == '*'.code || it == '#'.code }
         }
     }
