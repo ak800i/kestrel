@@ -10,7 +10,9 @@ on:
         type: choice
         default: none
         options: [none, preflight, 9a-datatools, 9a-datatools-reviewed, 9a-clock-layout, 9a-isolation-before, 9a-isolation-after, 9a-agenda-rehearse, 9a-history-before, 9a-history-after, 9a-history-evidence, 9a-read-before, 9a-read-after, 9a-release-audit, 9a-frozen-agent, 9a-frozen-transcript, 9a-frozen-history, 9a-frozen-injection, 9a-switch-diagnosis, 9a-probe-brightness, 9a-probe-two-settings, 9a-probe-calendar-add, 9a-probe-maps-place, 9a-probe-photo-latest, 9a-probe-font-size]
+  # Branches only: a tag points at a commit that its branch's run already tested, and release.yml builds the tag itself.
   push:
+    branches: ['**']
   pull_request:
 
 permissions:
@@ -24,30 +26,83 @@ jobs:
       gate: ${{ inputs.clean_device }}
 
   build:
-    if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == '' || inputs.clean_device == '9a-release-audit'
+    if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
+    # The Gradle gate (CODING_STANDARDS.md) in parts that run side by side. The first part is the whole gate without the tasks
+    # that the other parts run, so a check that a module gains later runs there; scripts/tests/Workflows.Tests.ps1 checks
+    # that each task that one part leaves out is another part's. Each part's profile shows what its tasks take
+    # (docs/building.md, "The jobs of CI").
+    name: build (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: gate
+            tasks: ':build-logic:convention:check :repositories:check check kestrelAudit -x lint -x test -x kestrelCheckApkAbisRelease -x kestrelCheckDebugClassesRelease -x kestrelCheckDependenciesRelease -x kestrelCheckManifestRelease -x kestrelScanNativeLibsRelease -x kestrelScanNetworkApisRelease'
+          - part: release audit
+            tasks: 'kestrelCheckApkAbisRelease kestrelCheckDebugClassesRelease kestrelCheckDependenciesRelease kestrelCheckManifestRelease kestrelScanNativeLibsRelease kestrelScanNetworkApisRelease'
+          - part: lint
+            tasks: 'lint'
+          - part: app tests
+            tasks: ':app:test'
+          - part: module tests
+            tasks: 'test -x :app:test'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-android
+        with:
+          save-downloads: ${{ matrix.part == 'gate' }}
+      - name: The part's Gradle tasks
+        shell: pwsh
+        run: ./scripts/gradle.ps1 ${{ matrix.tasks }} --profile
+      - name: Stop build daemons
+        if: always()
+        shell: pwsh
+        run: ./scripts/gradle.ps1 --stop
+      - name: Check that generated files are committed
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+      - name: Upload the profile
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: profile (${{ matrix.part }})
+          path: build/reports/profile/
+          retention-days: 7
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports (${{ matrix.part }})
+          path: |
+            **/build/reports/
+            **/build/test-results/
+
+  # The whole Gradle gate of the pinned release candidate, in one job: the candidate is older than some tasks that the build
+  # job's parts name.
+  release-audit:
+    if: github.event_name == 'workflow_dispatch' && inputs.clean_device == '9a-release-audit'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - name: Resolve the release candidate separately from the control APKs
-        if: inputs.clean_device == '9a-release-audit'
         id: candidate
         shell: pwsh
         run: |
           . ./scripts/ci/CleanGate.ps1
           "pin=$(Get-CleanGate '9a-release-audit')" >> $env:GITHUB_OUTPUT
       - uses: actions/checkout@v7
-        if: inputs.clean_device == '9a-release-audit'
         with:
           ref: ${{ steps.candidate.outputs.pin }}
           persist-credentials: false
-      - uses: ./.github/actions/setup-scripts
       - uses: ./.github/actions/setup-android
       - name: Unit tests, Android lint, ktlint, the device tests' build and the privacy audit
         shell: pwsh
         run: ./scripts/gradle.ps1 :build-logic:convention:check :repositories:check check kestrelAudit
       - name: Assemble and verify the actual candidate release, without signing or publishing it
-        if: inputs.clean_device == '9a-release-audit'
         shell: pwsh
         env:
           CANDIDATE: ${{ steps.candidate.outputs.pin }}
@@ -63,10 +118,6 @@ jobs:
         if: always()
         shell: pwsh
         run: ./scripts/gradle.ps1 --stop
-      - name: Check that generated files are committed
-        run: |
-          git status --porcelain
-          test -z "$(git status --porcelain)"
       - name: Upload reports
         if: failure()
         uses: actions/upload-artifact@v7
@@ -78,33 +129,69 @@ jobs:
 
   scripts:
     if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
-    # The tests that only Windows can run (scripts/tests/WindowsNative.psd1 names each reason) run in both Windows jobs and
-    # are skipped on Linux. Each job's summary lists them by name, and the gate fails when their number grows unreviewed.
-    name: scripts (${{ matrix.os }}, ${{ matrix.shell }})
+    # The tests that only Windows can run (scripts/tests/WindowsNative.psd1 names each reason) run in both Windows shells
+    # and are skipped on Linux. Each job's summary lists them by name, and the gate fails when their number grows unreviewed.
+    # scripts/tests/Shards.ps1 splits the Pester files over the shards of a shell (docs/building.md, "The jobs of CI").
+    name: scripts (${{ matrix.os }}, ${{ matrix.shell }}, ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
-    # The Windows runners' tests took 18 to 19 minutes on 2026-12-24 (the guard tests hash the runner's large PowerShell
-    # module folders for 7.5 of them), so 20 minutes cut both Windows jobs off; 40 leaves room for their growth.
-    timeout-minutes: 40
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2025
-            shell: powershell
-          - os: windows-2025
-            shell: pwsh
-          - os: ubuntu-24.04
-            shell: pwsh
+          - { os: windows-2025, shell: powershell, shard: 1/3 }
+          - { os: windows-2025, shell: powershell, shard: 2/3 }
+          - { os: windows-2025, shell: powershell, shard: 3/3 }
+          - { os: windows-2025, shell: pwsh, shard: 1/3 }
+          - { os: windows-2025, shell: pwsh, shard: 2/3 }
+          - { os: windows-2025, shell: pwsh, shard: 3/3 }
+          - { os: ubuntu-24.04, shell: pwsh, shard: 1/3 }
+          - { os: ubuntu-24.04, shell: pwsh, shard: 2/3 }
+          - { os: ubuntu-24.04, shell: pwsh, shard: 3/3 }
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-scripts
         with:
           shell: ${{ matrix.shell }}
-      - name: Script tests and script analysis
+      - name: Script tests
         shell: pwsh
-        run: ./scripts/test-scripts.ps1 -Shell ${{ matrix.shell }}
-      # Proves in each shell what the tests prove with a stand-in for Gradle: Gradle provisions the release that
-      # gradle/gradle-daemon-jvm.properties names, whatever Java the runner has, and the scripts take it.
+        run: ./scripts/test-scripts.ps1 -Shell ${{ matrix.shell }} -Shard ${{ matrix.shard }}
+
+  # The checks that read the files and depend on no shell: PSScriptAnalyzer always runs in PowerShell 7, against the profile
+  # of Windows PowerShell 5.1, and .gitattributes gives every system the same line breaks. They run on Windows, where
+  # PSScriptAnalyzer also knows the aliases and commands that PowerShell has only there.
+  script-checks:
+    if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
+    name: script analysis and line endings
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-scripts
+      - name: Script analysis
+        shell: pwsh
+        run: ./scripts/test-scripts.ps1 -Part Analysis
+      - name: Line endings
+        shell: pwsh
+        run: ./scripts/test-scripts.ps1 -Part Text
+
+  # Proves in each shell what the tests prove with a stand-in for Gradle: Gradle provisions the release that
+  # gradle/gradle-daemon-jvm.properties names, whatever Java the runner has, and the scripts take it. The build
+  # jobs do not prove it, because they restore the JDK from a cache.
+  jdk:
+    if: github.event_name != 'workflow_dispatch' || inputs.clean_device == 'none' || inputs.clean_device == ''
+    name: the build's JDK (${{ matrix.host.os }}, ${{ matrix.host.shell }})
+    runs-on: ${{ matrix.host.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - { os: windows-2025, shell: powershell }
+          - { os: windows-2025, shell: pwsh }
+          - { os: ubuntu-24.04, shell: pwsh }
+    steps:
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-jdk
         with:
-          shell: ${{ matrix.shell }}
+          shell: ${{ matrix.host.shell }}

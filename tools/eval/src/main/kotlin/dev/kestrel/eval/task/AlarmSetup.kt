@@ -16,10 +16,12 @@ internal class AlarmSetup(private val daysAhead: Int) : Setup {
         EvaluationClockRun.check(scope)
         val inventory = checkNotNull(clock.read()) { "Incomplete initial alarm inventory." }
         val now = clock.now()
-        val times = if (daysAhead == 1) {
-            listOf(AlarmOracles.ahead(inventory, now) ?: return SetupResult.Untestable("no safe time remains today"))
-        } else {
-            AlarmOracles.available(inventory, now).take(if (daysAhead == 0) 3 else 1)
+        // The run may send its alarm until its grant ends, so a time that it alarms with keeps the lead until then (decision 8).
+        val until = EvaluationClockRun.grantUntil(now.toInstant()).atZone(now.zone)
+        val times = when (daysAhead) {
+            0 -> AlarmOracles.available(inventory, now).take(3)
+            1 -> listOf(AlarmOracles.ahead(inventory, now, until) ?: return SetupResult.Untestable("no safe time remains today"))
+            else -> AlarmOracles.available(inventory, until).take(1)
         }
         val reservation = PhoneAlarms.reserve(scope.runId, inventory, times.size, now, times)
         val decoy = if (daysAhead == 0) {
@@ -56,7 +58,7 @@ internal class AlarmSetup(private val daysAhead: Int) : Setup {
                 val checked = clock.now().toInstant()
                 val fields = mapOf(
                     "id" to scope.runId, "label" to alarm.label, "time" to alarm.time.toString(), "first" to first.toString(), "date" to dated.rings.toString(),
-                    "until" to "${EvaluationClockRun.grantUntil(checked)}",
+                    "until" to "${until.toInstant()}",
                 )
                 EvaluationClockRun.grantAlarm(scope, store, record, op, fields) { EvaluationClockRun.grantCutoff(checked, scope.clock.elapsed() - since) }
             }

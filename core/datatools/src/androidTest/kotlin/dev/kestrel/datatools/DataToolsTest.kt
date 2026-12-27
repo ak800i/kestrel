@@ -232,7 +232,8 @@ class DataToolsTest {
         val tool = CalendarTool(AndroidCalendar(resolver), ::held)
         fun page(ids: Set<Long>?, number: Int) = runBlocking { tool.list(DAY, DAY, zone, ids?.let { picked -> CalendarFilter { picked } }, number) }
 
-        val first = waitFor { (page(null, 1) as DataResult.Ok).lines.takeIf { it.size == 22 } }
+        val firstPage = waitFor { (page(null, 1) as DataResult.Ok).takeIf { it.lines.size == 21 } }
+        val first = firstPage.lines
 
         assertEquals("2 calendars with events", first[0].fixed)
         assertEquals(listOf("calendar (1 event)", "account", "calendar (25 events)", "account"), first[0].fields.map { it.name })
@@ -240,7 +241,7 @@ class DataToolsTest {
         assertTrue(first[1].fixed, first[1].fixed.endsWith(" · reminders: 10 min before, alert; 30 min before, e-mail"))
         assertTrue(first[2].fixed, first[2].fixed.endsWith(" · no reminder"))
         assertTrue(first[3].fixed, first[3].fixed.endsWith(" · reminder: 15 min before, alert"))
-        assertEquals("Events 1–20 of 26; page 2 gives the rest.", first.last().fixed)
+        assertEquals("Events 1–20 of 26; page 2 gives the rest.", firstPage.footer)
         val rest = (page(null, 2) as DataResult.Ok).lines
         assertEquals(listOf("2 calendars with events") + List(6) { "event" }, rest.map { it.fixed.substringBefore(" · ") })
         assertEquals(DataResult.Failed("Page 3 is past the end: 26 events on 2 pages."), page(null, 3))

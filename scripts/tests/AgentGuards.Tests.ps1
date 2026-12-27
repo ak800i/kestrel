@@ -28,9 +28,19 @@ Describe 'The watched module folders' {
     # CI of 2026-12-24 on Windows: Defender updated its own module in System32 during a proof, which then failed. Windows
     # services that folder itself, so the watch leaves it out; the edit hook still denies edits there.
     It 'watches no file of the module folder that Windows services itself' {
-        foreach ($serviced in @(Get-ServicedModuleFolders)) {
-            Get-ModuleFolders | Should -Contain $serviced
-            @((Get-WatchedState -ModulesOnly).Keys | Where-Object { $_.StartsWith("$serviced$([IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase) }) | Should -BeNullOrEmpty
+        # The machine's other module folders hold gigabytes on a CI runner, which take minutes to read, and are left out.
+        $previous = $env:PSModulePath
+        $previousPrograms = $env:ProgramFiles
+        $env:PSModulePath = Join-Path $PSHOME 'Modules'
+        $env:ProgramFiles = Join-Path $TestDrive 'programs'
+        try {
+            foreach ($serviced in @(Get-ServicedModuleFolders)) {
+                Get-ModuleFolders | Should -Contain $serviced
+                @((Get-WatchedState -ModulesOnly).Keys | Where-Object { $_.StartsWith("$serviced$([IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase) }) | Should -BeNullOrEmpty
+            }
+        } finally {
+            $env:PSModulePath = $previous
+            $env:ProgramFiles = $previousPrograms
         }
         @(Get-ServicedModuleFolders).Count | Should -Be ([int](Test-KestrelWindows))
     }
@@ -62,11 +72,16 @@ Describe 'Agent guardrails' {
         $module = Join-Path $scratch 'modules'
         New-Item -ItemType Directory -Path $module | Out-Null
         $sentinel = Join-Path $module 'fake.psm1'
+        # Every proof and check reads each file of the watched module folders, and the machine's own take minutes on a CI
+        # runner, so the fixture has machine folders of its own.
         $previous = $env:PSModulePath
-        $env:PSModulePath = $module + [IO.Path]::PathSeparator + $previous
+        $previousPrograms = $env:ProgramFiles
+        $env:PSModulePath = $module + [IO.Path]::PathSeparator + (Join-Path $PSHOME 'Modules')
+        $env:ProgramFiles = Join-Path $scratch 'programs'
     }
     AfterAll {
         $env:PSModulePath = $previous
+        $env:ProgramFiles = $previousPrograms
         Remove-Item -LiteralPath $scratch -Recurse -Force
     }
     It 'takes both aliases and refuses to release another job' {

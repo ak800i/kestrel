@@ -420,6 +420,10 @@
     <string name="customizations_cancel">Cancel</string>
     <string name="customizations_ok">OK</string>
     <string name="customizations_review_none">Nothing waits for your review.</string>
+    <string name="customizations_routes_title">App routes</string>
+    <string name="customizations_routes_auto">Learn app routes after a passed check, without asking</string>
+    <string name="customizations_route">%1$s · %2$s</string>
+    <string name="customizations_route_forget">Forget route</string>
     <string name="customizations_changes">Changes</string>
     <string name="customizations_source">Source</string>
     <string name="customizations_rendered">Rendered</string>

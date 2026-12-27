@@ -130,11 +130,14 @@ enum class AccessKind { NOTIFICATIONS }
 
 sealed interface DataResult {
     /**
-     * The tool's items: [note] is Kestrel's own text ("Android gave Kestrel only the photos that you selected"). A tool
-     * that opens an app's screen gives [Opens] instead, because no port opens anything itself.
+     * The tool's items: [note] is Kestrel's own text ("Android gave Kestrel only the photos that you selected"), and
+     * [footer] is Kestrel's own closing sentence about the list as a whole, such as its count or the page that comes next,
+     * which is no item, so that a step's count of the items leaves it out (the live list-alarms runs of 26 and 27 December
+     * 2026: "5 items" over 4 alarms read as a missing alarm). A tool that opens an app's screen gives [Opens] instead,
+     * because no port opens anything itself.
      */
-    data class Ok(val lines: List<DataLine>, val note: String? = null) : DataResult {
-        override fun toString(): String = "Ok(lines=${lines.size}, note=${note != null})"
+    data class Ok(val lines: List<DataLine>, val note: String? = null, val footer: String? = null) : DataResult {
+        override fun toString(): String = "Ok(lines=${lines.size}, note=${note != null}, footer=${footer != null})"
     }
 
     data class NeedsPermission(val permissions: List<String>) : DataResult
