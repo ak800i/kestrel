@@ -25,8 +25,8 @@ import kotlinx.coroutines.flow.map
 
 /**
  * The conversation screen's host (design 10.1 of sub-project 7; plan 8B): it draws [ConversationScreen] from [screen]'s
- * model, the conversation's view, the open card and the shown conversation's transcript, and holds only the field's words
- * and "Run"'s `/name ` while it waits for an empty field (spec 22.3.7; plan 8F). It gives the field's `/` list the skills
+ * model, the conversation's view, the open card and the shown conversation's transcript, and the field's words, and holds only
+ * "Run"'s `/name ` while it waits for an empty field (spec 22.3.7; plan 8F). It gives the field's `/` list the skills
  * that the owner may start (spec 22.6.3), and what it draws the screen's visit ([LocalScreenVisit]). "Reply…" on the cards
  * in the transcript puts the
  * keyboard on the field through the screen's own function; "Reply…" on the overlay's card and on the past conversations'
@@ -56,7 +56,7 @@ internal fun ConversationApp(
     val reply by screen.replyRequest.collectAsState()
     val skills by screen.skillChoices.collectAsState()
     val talk by screen.talk.collectAsState()
-    var field by rememberSaveable { mutableStateOf("") }
+    val field = screen.field
     // "Run"'s `/name ` (spec 22.3.7; plan 8F, change to the design 6), taken once on each of the screen's visits in front:
     // it waits here until the field is empty, so that a field that holds the owner's text keeps it.
     var waiting by rememberSaveable { mutableStateOf<String?>(null) }
@@ -83,17 +83,16 @@ internal fun ConversationApp(
         )
     }
 
-    LaunchedEffect(field.isNotBlank()) { screen.field(field.isNotBlank()) }
     LaunchedEffect(visit) { screen.takeOffer()?.let { waiting = it } }
-    LaunchedEffect(waiting, field.isBlank()) {
+    LaunchedEffect(waiting, field.text.isBlank()) {
         val offered = waiting ?: return@LaunchedEffect
-        if (field.isBlank()) {
-            field = offered
+        if (field.text.isBlank()) {
+            field.text = offered
             waiting = null
         }
     }
     // The `/` list reads the skills that the owner may start each time it opens (spec 22.6.3).
-    val listing = SkillChoices.prefix(field) != null
+    val listing = SkillChoices.prefix(field.text) != null
     LaunchedEffect(listing) { if (listing) screen.loadSkills() }
     // A "Reply…" request brings the conversation back from the past conversations, where the screen acts on it.
     val replying = reply?.takeIf { card?.question == it.question }
@@ -103,7 +102,7 @@ internal fun ConversationApp(
     }
 
     val actions = ConversationActions(
-        send = { if (screen.send(field)) field = "" },
+        send = screen::send,
         speak = screen::listen,
         stop = { screen.input(InputIntent.Stop) },
         continueGoal = { screen.input(InputIntent.Continue) },
@@ -145,9 +144,9 @@ internal fun ConversationApp(
             val runs by remember(shownTranscript) { shownTranscript?.pager?.window?.map { it.runs } ?: flowOf(emptyList()) }.collectAsState(emptyList())
             val total = remember(runs) { TranscriptItems.total(runs) }
             ConversationScreen(
-                ui, field, { field = it }, nextStep, reviewCount, total, choices, actions, replying, screen::replied,
-                skills = SkillChoices.matching(skills, field),
-                onSkill = { skill -> field = SkillStart.typed(skill.name) },
+                ui, field.text, { field.text = it }, nextStep, reviewCount, total, choices, actions, replying, screen::replied,
+                skills = SkillChoices.matching(skills, field.text),
+                onSkill = { skill -> field.text = SkillStart.typed(skill.name) },
                 waiting = waiting?.let { SkillStart.parse(it)?.name },
                 talk = talk,
             ) { modifier, raiseKeyboard ->

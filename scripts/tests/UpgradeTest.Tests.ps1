@@ -312,6 +312,18 @@ Describe 'The memory of the update from 1.1.x' {
         Test-UpgradeFixtureEntry @('No activity found') | Should -BeFalse
     }
 
+    It 'accepts the completion audit of 1.3.0 and later, which counts as no step of the task' {
+        $course = New-UpgradeModelCourse
+        $audit = Get-UpgradeModelReply (New-ChatRequest @('Exact answer to check:') @('audit_verdict')) $course
+
+        $audit.Kind | Should -BeExactly 'audit'
+        $audit.Tool | Should -BeExactly 'audit_verdict'
+        $audit.Arguments.verdict | Should -BeExactly 'accepted'
+        $after = Step-UpgradeModelCourse $course $audit
+        $after.RunTapped | Should -BeFalse
+        $after.Finished | Should -Be 0
+    }
+
     It 'gives the routine without slots for make_routine, and a text to a request without tools' {
         $routine = Get-UpgradeModelReply (New-ChatRequest @('The recorded steps') @('make_routine')) (New-UpgradeModelCourse)
         $routine.Kind | Should -BeExactly 'routine'

@@ -42,6 +42,7 @@ import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.app.R
 import dev.kestrel.app.agent.AgentTests
 import dev.kestrel.app.agent.HeldModel
+import dev.kestrel.app.conversation.screen.CARD_BELOW_TAG
 import dev.kestrel.app.conversation.screen.Chunks
 import dev.kestrel.app.conversation.screen.ConversationActivity
 import dev.kestrel.app.conversation.screen.FIELD_TAG
@@ -133,11 +134,11 @@ class TranscriptScreenTest {
         val command = TypedTests.send(compose, "Set a reminder")
         check(VoiceTests.waitUntil(30_000) { conversations.view.value.asking != null }) { "The question did not open" }
 
-        // The screen in front takes the card from the overlay, and the transcript shows it as its last item once the owner
-        // has closed the keyboard, which the field's focus brought back with the screen.
+        // The screen in front takes the card from the overlay, and shows it once the owner has closed the keyboard, which the
+        // field's focus brought back with the screen: below the transcript, or as its last item where the list has room for it.
         TypedTests.bringScreen(screen, compose)
         ScreenKeyboard.close(compose, screen)
-        val reply = hasText(TypedTests.text(R.string.card_reply)) and hasAnyAncestor(hasTestTag(TRANSCRIPT_TAG))
+        val reply = hasText(TypedTests.text(R.string.card_reply)) and hasAnyAncestor(hasTestTag(CARD_BELOW_TAG) or hasTestTag(TRANSCRIPT_TAG))
         compose.waitUntil(10_000) { compose.onAllNodes(reply).fetchSemanticsNodes().isNotEmpty() }
         // A card ignores taps for its first 600 ms (design D32 item 21 of sub-project 5).
         compose.mainClock.advanceTimeBy(CARD_ARMING_MILLIS)

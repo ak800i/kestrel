@@ -347,7 +347,9 @@ function Get-UpgradeObservation($Request) {
     $null
 }
 
-# The scripted model's reply to a chat request, as Kind ('agent', 'routine' or 'other'), Tool and Arguments, or Text:
+# The scripted model's reply to a chat request, as Kind ('agent', 'routine', 'audit' or 'other'), Tool and Arguments, or Text:
+# - with the tool audit_verdict, the completion audit that Kestrel sends after a finish since 1.3.0, whose text holds an
+#   observation too but is no step of the task, an accepted verdict;
 # - with the tool make_routine (RoutineMaker), the routine without slots and with $UpgradeTestPhrasings;
 # - without tools, a short text;
 # - for the agent, by the newest observation: open the fixture app, whose entry lands on its Views page; there, tap the
@@ -360,6 +362,9 @@ function Get-UpgradeModelReply($Request, $Course) {
     $tools = @($Request.tools | ForEach-Object { $_.function.name })
     if ($tools -contains 'make_routine') {
         return [pscustomobject]@{ Kind = 'routine'; Tool = 'make_routine'; Arguments = [ordered]@{ slots = @(); uses = @(); phrasings = $UpgradeTestPhrasings }; Text = $null }
+    }
+    if ($tools -contains 'audit_verdict') {
+        return [pscustomobject]@{ Kind = 'audit'; Tool = 'audit_verdict'; Arguments = [ordered]@{ verdict = 'accepted'; reason = 'The box shows checked.' }; Text = $null }
     }
     if ($tools.Count -eq 0) { return [pscustomobject]@{ Kind = 'other'; Tool = $null; Arguments = $null; Text = 'OK' } }
     $act = { param($Tool, $Arguments) [pscustomobject]@{ Kind = 'agent'; Tool = $Tool; Arguments = $Arguments; Text = $null } }
@@ -435,7 +440,7 @@ function Get-UpgradeGuidanceMarks([string]$Text) {
     }
 }
 
-# One of the stub's record lines as an object: Path, Authorized, Kind ('models', 'agent', 'routine', 'other',
+# One of the stub's record lines as an object: Path, Authorized, Kind ('models', 'agent', 'routine', 'audit', 'other',
 # 'unreadable', or $null for a path that the stub does not serve and for an incomplete request), Reply (the tool or
 # 'text'), the guidance marks Routes, Alias and Fact, and for a routine's request the tools of its recorded Steps.
 # $null for a line that is no record.

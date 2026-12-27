@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
@@ -42,7 +43,7 @@ import kotlinx.coroutines.launch
  */
 class ConversationActivity : ComponentActivity() {
     private val graph by lazy { (application as KestrelApplication).graph }
-    private val screen: ConversationScreenViewModel by viewModels { viewModelFactory { initializer { ConversationScreenViewModel(graph) } } }
+    private val screen: ConversationScreenViewModel by viewModels { viewModelFactory { initializer { ConversationScreenViewModel(graph, createSavedStateHandle()) } } }
     private var nextStep by mutableStateOf<SetupStep?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -15,6 +15,7 @@ import dev.kestrel.app.screen.ScreenServiceRule
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.KESTREL
 import dev.kestrel.app.voice.VoiceTests
 import dev.kestrel.screen.model.ScreenElement
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -52,7 +53,7 @@ class OpenSettingsTest {
     @Test
     fun openSettingsShowsTheSettingsOverAnotherAppsScreenInKestrelsTaskAndClosesNothing() = runBlocking<Unit> {
         // A task that the launcher's own intent started, as when the owner opened Kestrel from the launcher: since plan 7F
-        // it opens the conversation screen, whose Settings open the settings app in the same task.
+        // it opens the conversation screen, whose menu's Settings open the settings app in the same task.
         val launcher = checkNotNull(context.packageManager.getLaunchIntentForPackage(KESTREL)?.component) { "Kestrel has no launcher activity" }
         screen.shell(
             "am start -W --activity-clear-task -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " +
@@ -64,8 +65,8 @@ class OpenSettingsTest {
         // of that, and goes where a new snapshot shows the button then.
         screen.awaitUnobscured(launcher.flattenToString())
         screen.session.snapshots.invalidate()
-        val settings = awaitConversationScreen().bounds
-        screen.shell("input tap ${settings.centerX} ${settings.centerY}")
+        tap(awaitConversationScreen())
+        tap(awaitStill { it.packageName == KESTREL && it.label == context.getString(R.string.conversation_settings) })
         awaitKestrel(R.string.settings_checklist)
         // The setup checklist starts Android's screens into Kestrel's task, so one of them now covers the settings app
         // there.
@@ -104,6 +105,20 @@ class OpenSettingsTest {
         awaitKestrel(R.string.settings_checklist)
         screen.shell("input keyevent KEYCODE_BACK")
         awaitConversationScreen()
+    }
+
+    private fun tap(element: ScreenElement) = screen.shell("input tap ${element.bounds.centerX} ${element.bounds.centerY}")
+
+    // The element once two snapshots show it in one place, because the menu grows into its place as it opens.
+    private suspend fun awaitStill(predicate: (ScreenElement) -> Boolean): ScreenElement {
+        var last = screen.awaitElement(15_000, predicate)
+        while (true) {
+            delay(300)
+            screen.session.snapshots.invalidate()
+            val now = screen.awaitElement(15_000, predicate)
+            if (now.bounds == last.bounds) return now
+            last = now
+        }
     }
 
     // The conversation screen's menu button.
