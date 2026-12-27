@@ -22,11 +22,11 @@ import java.net.URISyntaxException
  * yes names its host and the app that opens it, both read from the link and the activity that `:app` resolved for it,
  * never from the model's words. When the code cannot fill a
  * question (no title, a title that is the app's name, a field that it cannot read, a recipient that it cannot parse), it
- * hands over instead of asking.
+ * hands over instead of asking. A question says nothing of how to answer it: the channel that speaks it adds the ending that
+ * fits what listens then (`QuestionEnding`), and the card has its buttons.
  */
 object ConfirmationBuilder {
     private const val SPOKEN_LIMIT = 200
-    private const val TAIL = " Say confirm or cancel."
     private const val LINK_UNKNOWN = "I can't tell where this link goes. Please open it yourself if you want it, then say 'Kestrel, continue'."
 
     fun build(proposal: Proposal, screen: ScreenSnapshot, category: Category, task: TaskSafety, why: String? = null): Decision {
@@ -47,7 +47,7 @@ object ConfirmationBuilder {
         val targetKey = proposal.targetKey ?: pressed?.let { screen.elements[it].key }
         val targetBounds = (element ?: pressed?.let { screen.elements[it] })?.bounds
         fun ask(body: String, content: String?, recipients: List<String> = emptyList()): Decision {
-            val question = prefix + body + TAIL
+            val question = prefix + body
             return Decision.Confirm(
                 Confirmation(question, spoken(prefix, body, content), category, recipients, app, content, targetKey, targetBounds),
             )
@@ -142,7 +142,7 @@ object ConfirmationBuilder {
         if (target == null || place == null) return Decision.HandOver(HandOver(HandOverKind.RECIPIENT, LINK_UNKNOWN))
         val app = appName(proposal.receivingAppLabel, target)
         val body = "Open $place in $app? It sends what the link holds."
-        return Decision.Confirm(Confirmation(prefix + body + TAIL, spoken(prefix, body, null), category, listOf(place), app, link, null, null))
+        return Decision.Confirm(Confirmation(prefix + body, spoken(prefix, body, null), category, listOf(place), app, link, null, null))
     }
 
     /** An https link's host; for another scheme "a <scheme> link", because `whatsapp://send` names an action, not a host. */
@@ -240,7 +240,7 @@ object ConfirmationBuilder {
         val shown = Placeholders.forConfirmation(body)
         val sentence = "Send an e-mail to ${main.joinToString(" and ")}$copyText, subject '$subject'$extra: '$shown'?"
         return Decision.Confirm(
-            Confirmation(prefix + sentence + TAIL, spoken(prefix, sentence, shown), category, recipients, app, shown, targetKey, targetBounds),
+            Confirmation(prefix + sentence, spoken(prefix, sentence, shown), category, recipients, app, shown, targetKey, targetBounds),
         )
     }
 
@@ -262,9 +262,9 @@ object ConfirmationBuilder {
 
     /** The spoken question: a content over 200 characters is cut at its last word before 200, with how much is left. */
     fun spoken(prefix: String, body: String, content: String?): String {
-        if (content == null || content.length <= SPOKEN_LIMIT) return prefix + body + TAIL
+        if (content == null || content.length <= SPOKEN_LIMIT) return prefix + body
         val cut = content.substring(0, SPOKEN_LIMIT).substringBeforeLast(' ').ifEmpty { content.substring(0, SPOKEN_LIMIT) }
         val left = content.length - cut.length
-        return prefix + body.replace(content, "$cut… and $left more characters") + TAIL
+        return prefix + body.replace(content, "$cut… and $left more characters")
     }
 }

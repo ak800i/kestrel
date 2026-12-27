@@ -20,6 +20,12 @@ interface GoalPort {
      */
     fun stepStarted(step: Int)
 
+    /**
+     * What the running step does, as it acts and never before the owner's yes: "Pasting the copied text into Keep" (spec
+     * 8.9), with each vault value by its kind's words. The goal shows it on the bar and may say it; it must not block.
+     */
+    fun doing(text: String)
+
     /** The model's checked checklist; the goal stores and shows it. */
     suspend fun checklistChanged(checklist: Checklist)
 
@@ -147,6 +153,8 @@ object NoGoal : GoalPort {
     override fun takeSteering(): List<Steer> = emptyList()
 
     override fun stepStarted(step: Int) = Unit
+
+    override fun doing(text: String) = Unit
 
     override suspend fun checklistChanged(checklist: Checklist) = Unit
 

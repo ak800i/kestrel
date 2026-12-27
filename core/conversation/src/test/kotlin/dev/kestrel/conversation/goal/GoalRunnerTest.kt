@@ -101,6 +101,8 @@ class GoalRunnerTest {
         /** Runs as the round's pin comes, before the listener keeps it as a trace. */
         var onPinned: (GuidancePin) -> Unit = {}
 
+        override fun doing(text: String) = Unit
+
         override fun stepStarted(step: Int) {
             steps += step
         }
@@ -947,7 +949,7 @@ class GoalRunnerTest {
     }
 
     // Whole-plan re-review of plan 7D, N1, and its rounds 2 and 3: a round takes the screen's turn at its start and as every
-    // wait for the owner ends, also a pause ("Continue the goal?"), so it waits for an instant command that holds the screen; the turn names the owner's input that lets the round act, once: the input that started it at its
+    // wait for the owner ends, also a pause ("Continue the task?"), so it waits for an instant command that holds the screen; the turn names the owner's input that lets the round act, once: the input that started it at its
     // start, and the input that resumed it at the first turn after the resume. Every other turn names none, because the
     // round goes on by itself then. A turn that waited counts as a resume, so the run looks at the screen again.
     @Test

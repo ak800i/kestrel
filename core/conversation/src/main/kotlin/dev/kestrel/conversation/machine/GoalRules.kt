@@ -22,12 +22,12 @@ import dev.kestrel.conversation.model.PhoneSignal
  * A goal's phases (design 6.4, 6.5 and 7 of sub-project 7). A touch while the goal acts or asks interrupts its round and
  * holds the goal (D13); a lock or a call while it acts or asks pauses the round at its gate; a limit's pause, an
  * interruption and a restart end the round and hold the goal, which resumes in a new round. Every held goal is held for
- * 30 minutes (D17) and then ends with its partial report. "Continue the goal?" is asked when the owner is back after a
+ * 30 minutes (D17) and then ends with its partial report. "Continue the task?" is asked when the owner is back after a
  * pause and after a restart, never by itself; a yes resumes the goal, a no ends it, and no answer leaves it held. A
  * hand-over ends after 3 minutes; a typed question waits as D21 says, and 5 minutes from "Reply…".
  *
  * A question that the conversation withdraws (the goal's own when "stop", a touch, the call backstop or a lock reaches
- * it, and "Continue the goal?" when it is withdrawn) leaves the state at once, so that the owner's next input is never
+ * it, and "Continue the task?" when it is withdrawn) leaves the state at once, so that the owner's next input is never
  * taken as its answer, and its late `Answered` or answer changes nothing. What Kestrel says about a held goal waits until
  * the owner is there, as a final reply does (design 6.4), and is dropped once the goal goes on or starts to end.
  */
@@ -70,7 +70,7 @@ internal object GoalRules {
 
     /**
      * A goal held after its round ended resumes in a new round, with [steer] as its first steering (design 7.6), for the
-     * owner's [input], or for his yes on the card of "Continue the goal?" (null), whose [tap] has its own number (plan 7F).
+     * owner's [input], or for his yes on the card of "Continue the task?" (null), whose [tap] has its own number (plan 7F).
      */
     fun resume(state: ConversationState, goal: GoalState, input: OwnerInput?, steer: String?, now: Long, tap: Long? = null): MachineStep {
         val cause = goal.hold?.resume ?: return MachineStep(state)
@@ -160,7 +160,7 @@ internal object GoalRules {
     /**
      * The owner's dialogue: a question asked, answered, or a hand-over opened or ended. An answer counts only for the
      * question that is open now, by its number, so the late end of a withdrawn question changes nothing. The answer to
-     * "Continue the goal?" resumes or ends the goal in its own step ([continueAnswered]), the one step in which its act, an
+     * "Continue the task?" resumes or ends the goal in its own step ([continueAnswered]), the one step in which its act, an
      * input's answer or a tap on its card, reaches the conversation (plan 7G).
      */
     fun dialogue(state: ConversationState, event: DialogueEvent, now: Long): MachineStep = when (event) {
@@ -198,6 +198,19 @@ internal object GoalRules {
         )
     }
 
+    /**
+     * "Speak" on question [question]'s card (spec 12.4): the wait starts again, because a voice session may need seconds to
+     * load before the owner can answer; the voice's own wait then ends the question.
+     */
+    fun answerAloud(state: ConversationState, question: Int): MachineStep {
+        if (state.question?.number != question) return MachineStep(state)
+        val number = state.timers.question + 1
+        return MachineStep(
+            state.copy(timers = state.timers.copy(question = number)),
+            listOf(ConversationEffect.StartTimer(Timer.QUESTION, number, QUESTION_MILLIS)),
+        )
+    }
+
     fun timerEnded(state: ConversationState, timer: Timer, number: Int): MachineStep = when (timer) {
         Timer.QUIET -> MachineStep(state)
         Timer.HOLD -> holdEnded(state, number)
@@ -220,7 +233,7 @@ internal object GoalRules {
         }
     }
 
-    // The answer to the open "Continue the goal?" ([dialogue]): the yes came from the owner's input (a spoken or typed yes,
+    // The answer to the open "Continue the task?" ([dialogue]): the yes came from the owner's input (a spoken or typed yes,
     // "Kestrel, continue"), which waits in [ConversationState.continueAnswer], or from his tap on the card, whose number
     // [tap] `:app` took as the tap reached Kestrel (plan 7F); no answer, as when the ask failed, is silence. A lock, a call or
     // "stop" withdraws the question first, so its late answer names no open question and changes nothing: the goal stays
@@ -246,7 +259,7 @@ internal object GoalRules {
     /**
      * A goal that the end of Kestrel's process cut, in any phase (design 6.7): interrupted and held for 30 minutes from
      * [heldSince], when it stopped working, which its restored state keeps, so that a second restart counts from the same
-     * time; when those 30 minutes have passed, it ends with its partial report. "Continue the goal?" is asked once the
+     * time; when those 30 minutes have passed, it ends with its partial report. "Continue the task?" is asked once the
      * owner is there (the phone known to be unlocked, with no call), else when he is back. [end] ends the goal at once, as
      * "stop" ends a held goal, and nothing asks: after the owner stopped Kestrel (plan 7E) or a change of test mode.
      */
@@ -296,7 +309,7 @@ internal object GoalRules {
         )
     }
 
-    // A lock or a call pauses a goal that acts or asks, and withdraws its question; a held goal's "Continue the goal?" waits
+    // A lock or a call pauses a goal that acts or asks, and withdraws its question; a held goal's "Continue the task?" waits
     // for the owner's return.
     private fun pause(state: ConversationState, hold: GoalHold, now: Long): MachineStep {
         val goal = state.goal
@@ -314,7 +327,7 @@ internal object GoalRules {
     }
 
     // The owner is back (the unlock, or the end of a call with the phone unlocked): what was kept for him is given now, an
-    // ended goal's final reply first, and a paused or restored goal asks "Continue the goal?".
+    // ended goal's final reply first, and a paused or restored goal asks "Continue the task?".
     private fun back(state: ConversationState): MachineStep {
         if (!state.phone.present) return MachineStep(state)
         val kept = state.heldReports + listOfNotNull(state.heldWords)
@@ -336,7 +349,7 @@ internal object GoalRules {
 
     // A question opened: a goal that acts now asks (the conversation's own questions leave its phase alone), and a typed
     // conversation's question waits as D21 says. Every question gets the next number, so an older wait changes nothing.
-    // "Continue the goal?" opens only for the ask that runs: an older ask's question, which a lock or a call cancelled
+    // "Continue the task?" opens only for the ask that runs: an older ask's question, which a lock or a call cancelled
     // before it was asked, changes nothing, and so does its answer of nothing.
     private fun asked(state: ConversationState, event: DialogueEvent.Asked): MachineStep {
         if (event.kind == QuestionKind.CONTINUE_GOAL && (event.ask == null || event.ask != state.continueAsk)) return MachineStep(state)

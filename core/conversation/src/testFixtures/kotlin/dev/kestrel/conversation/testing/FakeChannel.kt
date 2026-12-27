@@ -37,6 +37,13 @@ class FakeChannel(override val kind: InputChannel) : OwnerChannel {
         onShow(output)
     }
 
+    /** What the channel was given to say of a task's progress, and whether the owner had typed the request. */
+    val narrated = mutableListOf<Pair<String, Boolean>>()
+
+    override suspend fun narrate(text: String, typed: Boolean) {
+        narrated += text to typed
+    }
+
     /** How many outputs' places the channel gave as the engine emitted them ([OwnerChannel.take]). */
     var takes = 0
 

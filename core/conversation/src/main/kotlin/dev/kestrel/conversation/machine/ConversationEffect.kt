@@ -22,7 +22,7 @@ sealed interface ConversationEffect {
 
     /**
      * Runs a held goal's next round as [command], after [cause], with [steer] as its first steering. [input] is the owner's
-     * input that resumed it, whose options the round takes; null when he answered "Continue the goal?" on its card, and
+     * input that resumed it, whose options the round takes; null when he answered "Continue the task?" on its card, and
      * [tap] is then the number of his tap (plan 7F).
      */
     data class ResumeGoal(val command: Int, val cause: ResumeCause, val steer: Steering?, val input: OwnerInput?, val tap: Long? = null) : ConversationEffect
@@ -63,10 +63,10 @@ sealed interface ConversationEffect {
     /** Ends hand-over [number] with [end]: for the owner's [act] ("Kestrel, continue"), or by itself (null), as at its 3 minutes. */
     data class EndHandOver(val number: Int, val end: HandOverEnd, val act: OwnerAct? = null) : ConversationEffect
 
-    /** Asks "Continue the goal?" (design 6.5 and 6.7). */
+    /** Asks "Continue the task?" (design 6.5 and 6.7). */
     data class AskContinueGoal(val ask: Int) : ConversationEffect
 
-    /** Withdraws "Continue the goal?". */
+    /** Withdraws "Continue the task?". */
     data object CancelContinueQuestion : ConversationEffect
 
     data class Output(val output: ChannelOutput) : ConversationEffect

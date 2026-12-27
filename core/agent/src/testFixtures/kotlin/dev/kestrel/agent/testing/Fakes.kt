@@ -531,6 +531,9 @@ class FakeEyes(var lines: List<OcrLine>? = emptyList(), var capture: Capture? = 
 class FakeGoal : GoalPort {
     val steering = ArrayDeque<Steer>()
     val steps = mutableListOf<Int>()
+
+    /** What the run said that it was doing, in order. */
+    val doings = mutableListOf<String>()
     val checklists = mutableListOf<Checklist>()
     val traces = mutableListOf<TraceEntry>()
 
@@ -568,6 +571,10 @@ class FakeGoal : GoalPort {
 
     override fun stepStarted(step: Int) {
         steps += step
+    }
+
+    override fun doing(text: String) {
+        doings += text
     }
 
     override suspend fun checklistChanged(checklist: Checklist) {

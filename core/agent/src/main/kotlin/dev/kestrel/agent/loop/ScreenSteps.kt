@@ -295,6 +295,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         val press = ActionMapper.press(category, confirmed)
         val action = ActionMapper.screenAction(call, run.observation.table, revealed, press)
             ?: return Done(call.tool, Outcome.Failed(NOTHING_TO_ACT_ON), entry, after = before)
+        doing(call, app = null)
         val requested = if (action is ScreenAction.Scroll) action.copy(measure = run.scrollMeasure) else action
         var outcome = run.ports.screen.act(guarded(requested, proposal, still))
         if (!confirmed && category in WATCHED) run.unconfirmed++
@@ -369,6 +370,11 @@ internal class ScreenSteps(private val run: TaskRun) {
             is ScreenAction.LongPress -> action.copy(guard = guard)
             else -> action
         }
+    }
+
+    // Spec 8.9: said and shown only as the step acts, so that Kestrel never says that it does what the safety check stopped.
+    private suspend fun doing(call: AgentCall, app: String?) {
+        Doing.of(call, app)?.let { run.trace.doing(it) }
     }
 
     private fun detail(call: AgentCall): String? = when (call) {
@@ -515,6 +521,7 @@ internal class ScreenSteps(private val run: TaskRun) {
                 Clearance.Again -> continue
                 is Clearance.Stop -> return clearance.done
                 is Clearance.Go -> {
+                    doing(call, app = detail)
                     val outcome = run.launches.open(launch)
                     if (!outcome.done) return Done(call.tool, Outcome.Failed(outcome.reason ?: ACTION_FAILED), after = run.fresh())
                     if (link != null) sentLink = true

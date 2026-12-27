@@ -1397,9 +1397,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     "turned ${if (now) "on" else "off"} $label"
                 }
             }
-            outcome == Outcome.TargetChanged && done.tool == Tools.TYPE_TEXT -> "typed into $label"
+            outcome == Outcome.TargetChanged && done.tool == Tools.TYPE_TEXT -> "typed into $label${label(done.target?.packageName)?.let { " in $it" }.orEmpty()}"
             outcome is Outcome.SliderAt -> outcome.percent?.let { "set $label to $it %" }
-            outcome is Outcome.AnotherScreen && done.tool == Tools.TAP -> outcome.title?.let { "opened ${ScreenText.quote(it, 40)}" } ?: "opened another screen"
+            // A screen without a title has no name for the owner's ears, so it is no line.
+            outcome is Outcome.AnotherScreen && done.tool == Tools.TAP -> outcome.title?.let { "opened ${ScreenText.quote(it, 40)}" }
             else -> dataSteps.ledgerLine(done)
         }
         line?.let(ledger::add)

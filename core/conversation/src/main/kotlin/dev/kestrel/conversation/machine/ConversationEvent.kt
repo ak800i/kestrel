@@ -52,6 +52,9 @@ sealed interface ConversationEvent {
     /** The owner tapped "Reply…" on question [question]'s card (design 10.3). */
     data class ReplyOpened(val question: Int) : ConversationEvent
 
+    /** The owner tapped "Speak" on question [question]'s card (spec 12.4). */
+    data class AnswerAloud(val question: Int) : ConversationEvent
+
     data class Signal(val signal: PhoneSignal) : ConversationEvent
 
     /** The Conversations page, or the Safety page's test mode, as they are now. */

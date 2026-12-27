@@ -26,6 +26,13 @@ interface OwnerChannel {
     fun take(): OutputSlot = OutputSlot { output -> show(output) }
 
     /**
+     * Says [text], what the task is doing now (spec 8.9), at once or not at all: while anything else of Kestrel's is spoken
+     * or waits to be, it is dropped, because it is old by the time that it could play. [typed]: the owner typed the request.
+     * Only the voice speaks.
+     */
+    suspend fun narrate(text: String, typed: Boolean) = Unit
+
+    /**
      * Asks [question] and returns the answer that the channel itself got, as a card's button, which acts over the app and
      * so leaves no screen of Kestrel's, with the number of the owner's tap; an answer that the owner says or types, also
      * after "Reply…", reaches the conversation as an input instead. Cancelling the call withdraws the question.
@@ -61,7 +68,7 @@ fun interface TakenOutput {
  * A card's answer as the owner tapped it over the app (design 10.3 of sub-project 7): [answer], and [act], the number among
  * his inputs that `:app` took when his tap came back from the card (its `InputIds`), so that a round that the answer lets
  * act names the moment of his tap, not the moment when the engine handled the answer (design 6.5; plan 7F). Only an answer
- * that lets a round act, as a yes to "Continue the goal?", uses the number; for an answer to a goal's own question it is
+ * that lets a round act, as a yes to "Continue the task?", uses the number; for an answer to a goal's own question it is
  * dropped, as a spoken or typed answer's is (plan 7D's `RunningGoal.actedFor`).
  */
 data class CardAnswer(val answer: ChannelAnswer, val act: Long)
@@ -83,12 +90,18 @@ enum class HandOverPart { OWN, CARD }
 sealed interface ChannelOutput {
     /**
      * Kestrel's words: spoken by the voice channel, and shown on the bar and in the transcript. [typedCopy]: they are
-     * the spoken copy of a typed conversation's words, with "Speak replies to typed commands" on; the voice speaks them
+     * the spoken copy of a typed conversation's words, with "Speak replies to typed requests" on; the voice speaks them
      * with Kestrel's own voice while Kestrel is off and with the voice session while it is on, as Kestrel is when their
      * turn comes (design 11 of sub-project 7; plan 7F). [question]: they are the spoken copy of the conversation's
-     * question with this number, whose end also ends them (plan 7F).
+     * question with this number, whose end also ends them (plan 7F), and [questionKind] is its kind, which chooses how the
+     * spoken copy ends ([QuestionEnding]).
      */
-    data class Said(val text: String, val typedCopy: Boolean = false, val question: Int? = null) : ChannelOutput {
+    data class Said(
+        val text: String,
+        val typedCopy: Boolean = false,
+        val question: Int? = null,
+        val questionKind: QuestionKind? = null,
+    ) : ChannelOutput {
         override fun toString(): String = "Said(${text.length} chars, typedCopy=$typedCopy, question=$question)"
     }
 

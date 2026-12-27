@@ -17,12 +17,13 @@ import dev.kestrel.safety.HandOverKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,10 +34,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * not Android, one question at a time, the waits and wakes, and the pause gate. The channels (`:app`'s `VoiceChannel`)
  * and `:app`'s `GoalOwner`, which decorates it for a goal's round, hold the Android parts.
  *
- * Kestrel's words go to the channel of the owner's latest input ([routing]); with "Speak replies to typed commands" on,
+ * Kestrel's words go to the channel of the owner's latest input ([routing]); with "Speak replies to typed requests" on,
  * a typed conversation's words and questions are spoken too, and a typed final reply reaches the voice as words only,
  * so that it opens no follow-up window (design 11). A question goes to that channel, and in a spoken conversation
- * "Continue the goal?" shows its card as well. While Kestrel is off ([kestrelOn] is false: its listening mode is `OFF`,
+ * "Continue the task?" shows its card as well. While Kestrel is off ([kestrelOn] is false: its listening mode is `OFF`,
  * so the voice hears nothing and speaks only a typed conversation's words with the setting on, design 11), a spoken
  * conversation's words are only shown, and every question, hand-over and permission request also gets the text
  * channel's card (a permission request's is a hand-over's card, because Android's dialog is shown once), from the
@@ -49,7 +50,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * what earlier work left: a pause that came after its round had ended, and a fresh look. After an answer that the owner
  * gave on Kestrel's own screen, whatever its kind, the gate returns `RESUMED` once, so that the run looks at the screen
  * afresh (design 10.3). A hand-over and a permission request that a pause meets wait for the resume before they take
- * their turn, so that the conversation can ask "Continue the goal?" meanwhile; they end by the channel, or by the
+ * their turn, so that the conversation can ask "Continue the task?" meanwhile; they end by the channel, or by the
  * engine's [endHandOver]; after "Kestrel, continue" a permission request asks [permissions] whether Android granted
  * them. A tap on the card of a hand-over or a permission request is the owner's act of its moment: [acted] gets its
  * number before the round goes on, so that the round's next screen turn names it, as it names the input of a spoken
@@ -68,6 +69,9 @@ class ConversationOwner(
 
     private class Waiting<T>(val number: Int, val goal: Boolean) {
         val done = CompletableDeferred<T>()
+
+        /** The owner asked to answer it aloud ([answerAloud]). */
+        val aloud = CompletableDeferred<Unit>()
     }
 
     /**
@@ -139,7 +143,7 @@ class ConversationOwner(
         dialogue(Draft(text, kind.kind, spoken, choices = choices, highest = highest), goal = false).answer
 
     /**
-     * Asks "Continue the goal?" for the machine's ask [ask] (plan 7G), whose number its `Asked` carries, so that only the
+     * Asks "Continue the task?" for the machine's ask [ask] (plan 7G), whose number its `Asked` carries, so that only the
      * ask that runs opens the question. Its answer, with the number of the owner's tap on its card when a card gave it,
      * reaches the machine only as the dialogue's `Answered`, which resumes or ends the goal in that one step, so that the
      * round that a yes on its card resumes acts for the moment of the tap (design 6.5 of sub-project 7); it returns nothing.
@@ -198,6 +202,20 @@ class ConversationOwner(
         synchronized(lock) { openQuestion?.takeIf { it.number == number } }?.done?.complete(Given(answer, leftScreen))
     }
 
+    /**
+     * The owner tapped "Speak" on question [number]'s card (spec 12.4): a typed conversation's question is asked by the voice
+     * too, which says it again with the ending for a spoken answer and waits for one, by the voice's own rules, once a voice
+     * session listens. The card stays.
+     */
+    fun answerAloud(number: Int) {
+        synchronized(lock) { openQuestion?.takeIf { it.number == number } }?.aloud?.complete(Unit)
+    }
+
+    /** Says what the task is doing now on the voice, when it can say it at once ([OwnerChannel.narrate]). */
+    suspend fun narrate(text: String) {
+        channels[InputChannel.VOICE]?.narrate(text, typed = routing().channel == InputChannel.TEXT)
+    }
+
     /** Ends hand-over [number] with [end]: "Kestrel, continue", "cancel" or its 3 minutes. */
     fun endHandOver(number: Int, end: HandOverEnd) {
         synchronized(lock) { openHandOver?.takeIf { it.number == number } }?.done?.complete(end)
@@ -243,7 +261,7 @@ class ConversationOwner(
         events(DialogueEvent.Asked(waiting.number, draft.kind, draft.ask))
         var given: Given? = null
         try {
-            race(asked, waiting.done).also {
+            race(asked, waiting.done, waiting.aloud).also {
                 given = it
                 if (it.leftScreen) synchronized(lock) { fresh = true }
             }
@@ -255,10 +273,11 @@ class ConversationOwner(
         }
     }
 
-    // The question on the latest channel; in a spoken conversation its card too, at once for "Continue the goal?" and for
-    // any other question from the moment Kestrel is off; and its words spoken for a typed one with the setting on. The
-    // first answer wins and the others are withdrawn. A card shows over the app, so its answer leaves no screen of Kestrel's.
-    private suspend fun race(asked: ChannelQuestion, answered: Deferred<Given>): Given = coroutineScope {
+    // The question on the latest channel; in a spoken conversation its card too, at once for "Continue the task?" and for
+    // any other question from the moment Kestrel is off; and its words spoken for a typed one with the setting on, until the
+    // owner wants to answer it [aloud], when the voice asks it itself. The first answer wins and the others are withdrawn. A
+    // card shows over the app, so its answer leaves no screen of Kestrel's.
+    private suspend fun race(asked: ChannelQuestion, answered: Deferred<Given>, aloud: Deferred<Unit>): Given = coroutineScope {
         val route = routing()
         val text = channels[InputChannel.TEXT]
         val voice = channels[InputChannel.VOICE]
@@ -270,10 +289,14 @@ class ConversationOwner(
                 text.ask(asked)
             }
         }
-        if (route.channel == InputChannel.TEXT && route.speakTyped && voice != null) {
+        if (route.channel == InputChannel.TEXT && voice != null) {
+            val copy = launch {
+                if (route.speakTyped) voice.show(ChannelOutput.Said(asked.spoken, typedCopy = true, question = asked.number, questionKind = asked.kind))
+            }
             askers += async {
-                voice.show(ChannelOutput.Said(asked.spoken, typedCopy = true, question = asked.number))
-                awaitCancellation()
+                aloud.await()
+                copy.cancelAndJoin()
+                voice.ask(asked)
             }
         }
         select<Given> {
@@ -335,7 +358,7 @@ class ConversationOwner(
     }
 
     // A hand-over that a pause met before it began begins after the resume, as today (design D2 of sub-project 5). It waits
-    // for the resume before it takes its turn, so that the conversation can ask "Continue the goal?" meanwhile, and looks
+    // for the resume before it takes its turn, so that the conversation can ask "Continue the task?" meanwhile, and looks
     // again once it has the turn, because a pause may have come while it waited for the turn.
     private suspend fun <T> inTurnAfterPause(block: suspend () -> T): T {
         while (true) {

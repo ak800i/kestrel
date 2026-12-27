@@ -83,7 +83,7 @@ import kotlinx.coroutines.launch
 /**
  * The conversation as it runs (design 5.3 and 6 of sub-project 7). Its loop, one coroutine of [scope], applies
  * [machine] to events one at a time and performs each step's effects in order; anything that takes time (a goal's
- * round, a local request, "Continue the goal?", a channel's output, a write to the store) runs in a coroutine of its
+ * round, a local request, "Continue the task?", a channel's output, a write to the store) runs in a coroutine of its
  * own and comes back as an event or a message, so that no input waits for the store. The loop keeps the open
  * conversation's records and gives the writer its snapshot at every change; the writer stores the snapshots, the closes
  * and the switches in order, and a round's trace waits until the record that holds it is saved, so that the record
@@ -115,7 +115,8 @@ import kotlinx.coroutines.launch
  * Kestrel's process is stored. While a switch or the settings page's "Delete history" holds the writes, the events wait
  * with them. A run's events go to their own conversation also after it closed, so that every run of this process gets its
  * end; the runs that the end of an earlier process cut get an interrupted end when their conversation is restored or
- * continued ([TranscriptStore.closeUnfinished]; plan 8B). The screenshots that the open conversation's runs send stay in
+ * continued ([TranscriptStore.closeUnfinished]; plan 8B). [mayTalk] is whether Kestrel may speak unasked now (`:app`'s
+ * `TalkBackConditions`; spec 8.4), read as each typed reply and each narration comes. The screenshots that the open conversation's runs send stay in
  * memory until each run's end or the conversation's close ([screenshot]; plan 8B), and the conversation's model choice is
  * the state's, which each round's plan reads when it starts.
  */
@@ -135,6 +136,7 @@ class ConversationEngine(
     private val machine: ConversationMachine = ConversationMachine { ConversationId.random() },
     private val onStep: (ConversationEvent, ConversationState, MachineStep) -> Unit = { _, _, _ -> },
     private val timers: TimerSource = TimerSource.REAL,
+    private val mayTalk: () -> Boolean = { true },
 ) {
     private sealed interface Message {
         class Event(val event: ConversationEvent) : Message
@@ -151,6 +153,9 @@ class ConversationEngine(
 
         /** Step [step] of the running round of record [record] of [conversation] started; it only changes the view. */
         class Step(val conversation: ConversationId, val record: Int, val step: Int) : Message
+
+        /** The running round of record [record] of [conversation] does [text] now (spec 8.9). */
+        class Doing(val conversation: ConversationId, val record: Int, val text: String) : Message
 
         /**
          * The running round of record [record] of [conversation] waits behind the owner's instant command, or no longer
@@ -264,7 +269,7 @@ class ConversationEngine(
     private var state = ConversationState()
 
     // The open conversation's records and the conversation that they belong to, the running goal, the jobs of a local
-    // request and of "Continue the goal?", the timers' deadlines, whether the snapshot needs saving and the traces that
+    // request and of "Continue the task?", the timers' deadlines, whether the snapshot needs saving and the traces that
     // wait for that save: only the loop changes them.
     private val records = mutableListOf<CommandRecord>()
     private var recordsOf: ConversationId? = null
@@ -315,6 +320,10 @@ class ConversationEngine(
     // The running round's newest step, which the view and the snapshot add to the goal's earlier steps (design 10.5).
     private var roundStep: Int? = null
 
+    // What the running round does now, for the view, and which of it Kestrel says (spec 8.9).
+    private var roundDoing: String? = null
+    private val narration = Narration()
+
     // Whether the running round waits behind the owner's instant command, for the view (plan 7E).
     private var roundBehindCommand = false
 
@@ -326,7 +335,7 @@ class ConversationEngine(
         channels,
         permissions,
         kestrelOn,
-        { ConversationOwner.Routing(state.replyChannel, state.settings.speakTypedReplies) },
+        { ConversationOwner.Routing(state.replyChannel, state.settings.speakTypedReplies && mayTalk()) },
         // Design 6.5: a tap on a hand-over's card lets the running round act now, as "Kestrel, continue" does (plan 7F).
         acted = { act -> running?.actedFor(act) },
     ) {
@@ -436,6 +445,12 @@ class ConversationEngine(
 
     /** The owner tapped "Reply…" on question [question]'s card (design 10.3). */
     fun replyOpened(question: Int) = post(ConversationEvent.ReplyOpened(question))
+
+    /** The owner tapped "Speak" on question [question]'s card, and Kestrel starts to listen for his answer (spec 12.4). */
+    fun answerAloud(question: Int) {
+        post(ConversationEvent.AnswerAloud(question))
+        owner.answerAloud(question)
+    }
 
     /** The hook `conversation-control do=expire` (design 14.4). */
     fun endQuietTime() = post(ConversationEvent.EndQuietTime)
@@ -568,8 +583,16 @@ class ConversationEngine(
                     persist()
                 }
                 is Message.Step -> if (message.conversation == recordsOf && running?.record == message.record) {
+                    val first = roundStep == null && state.goal?.rounds == 1
                     roundStep = message.step
                     publish()
+                    // Spec 8.9: the round's waits are over and nothing refused it, so the owner hears that his words were heard.
+                    if (first && state.replyChannel == InputChannel.VOICE) emit(ChannelOutput.Said(ConversationTexts.ON_IT))
+                }
+                is Message.Doing -> if (message.conversation == recordsOf && running?.record == message.record) {
+                    roundDoing = message.text
+                    publish()
+                    narrate(message.text)
                 }
                 is Message.BehindCommand -> if (message.conversation == recordsOf && running?.record == message.record) {
                     roundBehindCommand = message.waits
@@ -722,10 +745,21 @@ class ConversationEngine(
         goal.actedFor(effect.input.id)
         running = goal
         roundStep = null
+        roundDoing = null
+        narration.started()
         roundBehindCommand = false
         roundLedgerFrom = 0
         owner.startWork()
         goals.run(scope, goal, plan(id, goal, request, resume = null), owner)
+    }
+
+    // Spec 8.9: progress is said while the task acts and only then, beside the outputs' queue, because words that waited in it
+    // would be old. A narration that the voice can't say at once is dropped, and the next one waits its time all the same.
+    private fun narrate(doing: String) {
+        val acts = state.goal?.let { it.phase == GoalPhase.ACTING && it.ending == null } == true && state.question == null
+        if (!acts || !state.settings.speakProgress || !mayTalk()) return
+        val words = narration.next(doing, clock.sinceBootMillis()) ?: return
+        scope.launch { owner.narrate(words) }
     }
 
     // Design 7.6: a held goal's next round, with the options of the input that resumed it (a yes on the card keeps the
@@ -742,6 +776,7 @@ class ConversationEngine(
         val plan = plan(id, goal, record.request, effect.cause)
         effect.steer?.let { steer(id, goal, SteeringMessage.of(it.text, it.channel)) }
         roundStep = null
+        roundDoing = null
         roundBehindCommand = false
         roundLedgerFrom = record.ledger.size
         owner.startWork()
@@ -789,7 +824,7 @@ class ConversationEngine(
         post(ConversationEvent.GoalEnded(end))
     }
 
-    // "Continue the goal?" for the machine's ask [ask], through the owner's dialogue, whose own answer, with its question's
+    // "Continue the task?" for the machine's ask [ask], through the owner's dialogue, whose own answer, with its question's
     // number, resumes or ends the goal on the machine (GoalRules.dialogue). A failed ask ends as an answer of nothing,
     // which is silence for the ask that runs; an older ask's question, which a lock or a call cancelled, changes nothing.
     private fun askContinue(ask: Int) {
@@ -1178,6 +1213,10 @@ class ConversationEngine(
             inbox.trySend(Message.Step(conversation, record, step))
         }
 
+        override fun doing(text: String) {
+            inbox.trySend(Message.Doing(conversation, record, text))
+        }
+
         // Data that the run traces before its round's first model step is the replayed routine's (plan 7A).
         override suspend fun traced(entry: TraceEntry) = changeAndWait(conversation, record) {
             RecordBuilder.traced(it, entry, state.replyChannel, routine = roundStep == null, stepsBefore = state.goal?.stepsBefore ?: 0)
@@ -1413,6 +1452,7 @@ class ConversationEngine(
             goalCommand = current.goal?.command,
             waitsBehindCommand = own && roundBehindCommand && current.goal?.phase in WORKING,
             model = current.model,
+            doing = roundDoing?.takeIf { own && current.goal?.phase == GoalPhase.ACTING },
         )
     }
 

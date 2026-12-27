@@ -49,7 +49,7 @@ abstract class MachineTesting {
     protected fun ended(state: ConversationState, report: TaskReport = TaskReport(EndReason.FINISHED), sentence: String? = "Done."): MachineStep =
         step(state, ConversationEvent.GoalEnded(RoundEnd(state.goal!!.command, report, answer = sentence, reply = sentence)))
 
-    /** Question [number] of [kind] asked on [state]; "Continue the goal?" for the ask that runs ([ConversationState.continueAsk]). */
+    /** Question [number] of [kind] asked on [state]; "Continue the task?" for the ask that runs ([ConversationState.continueAsk]). */
     protected fun asked(state: ConversationState, number: Int, kind: QuestionKind): ConversationState =
         step(state, ConversationEvent.Dialogue(DialogueEvent.Asked(number, kind, state.continueAsk.takeIf { kind == QuestionKind.CONTINUE_GOAL }))).state
 
@@ -57,7 +57,7 @@ abstract class MachineTesting {
     protected fun answered(state: ConversationState, number: Int, answer: ChannelAnswer?, tap: Long? = null): MachineStep =
         step(state, ConversationEvent.Dialogue(DialogueEvent.Answered(number, answer, tap)))
 
-    /** "Continue the goal?" asked on [state] as question [number] and answered with [answer], as the dialogue gives it. */
+    /** "Continue the task?" asked on [state] as question [number] and answered with [answer], as the dialogue gives it. */
     protected fun continueAnswered(state: ConversationState, number: Int, answer: ChannelAnswer?, tap: Long? = null): MachineStep =
         answered(asked(state, number, QuestionKind.CONTINUE_GOAL), number, answer, tap)
 

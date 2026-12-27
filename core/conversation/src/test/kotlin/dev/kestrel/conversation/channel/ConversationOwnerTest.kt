@@ -37,7 +37,7 @@ class ConversationOwnerTest {
 
     private val confirmation = Confirmation(
         question = "Send \"I'm late\" to Ana on Viber?",
-        spoken = "Send it to Ana on Viber? Say confirm or cancel.",
+        spoken = "Send it to Ana on Viber?",
         category = Category.SENDING,
         recipients = listOf("Ana"),
         appLabel = "Viber",
@@ -71,8 +71,58 @@ class ConversationOwnerTest {
 
         assertEquals(Answer.Text("The first"), answer.await())
         assertEquals(listOf(ChannelOutput.Said("Looking.")), text.shown)
-        assertEquals(listOf(ChannelOutput.Said("Looking.", typedCopy = true), ChannelOutput.Said("Which one?", typedCopy = true, question = text.asked.single().number)), voice.shown)
+        assertEquals(listOf(ChannelOutput.Said("Looking.", typedCopy = true), ChannelOutput.Said("Which one?", typedCopy = true, question = text.asked.single().number, questionKind = QuestionKind.FREE)), voice.shown)
         assertTrue(voice.asked.isEmpty())
+    }
+
+    // Spec 12.4: "Speak" on a typed question's card hands it to the voice, whose own rules then hear the answer.
+    @Test
+    fun speakOnATypedQuestionsCardAsksItByVoiceOnceAndTheCardStays() = runTest {
+        typed(speak = true)
+        voice.onShow = { kotlinx.coroutines.awaitCancellation() }
+        val answer = async { owner.confirm(confirmation) }
+        runCurrent()
+        val number = text.asked.single().number
+        assertTrue(voice.asked.isEmpty())
+
+        owner.answerAloud(number)
+        owner.answerAloud(number)
+        runCurrent()
+
+        assertEquals(listOf(number), voice.asked.map { it.number })
+        assertEquals(1, text.asked.size)
+        assertFalse(answer.isCompleted)
+        owner.answer(number, ChannelAnswer.Yes)
+        assertEquals(ConfirmEnd.YES, answer.await())
+    }
+
+    @Test
+    fun speakOnAQuestionThatEndedOrThatTheVoiceAsksAsksNothing() = runTest {
+        val spoken = async { owner.ask("Which one?", AnswerKind.FREE) }
+        runCurrent()
+        owner.answerAloud(1)
+        runCurrent()
+        assertEquals(1, voice.asked.size)
+        owner.answer(1, ChannelAnswer.Text("The first"))
+        spoken.await()
+
+        typed()
+        val next = async { owner.ask("And now?", AnswerKind.FREE) }
+        runCurrent()
+        owner.answerAloud(1)
+        runCurrent()
+        assertEquals(1, voice.asked.size)
+        next.cancel()
+    }
+
+    @Test
+    fun progressGoesToTheVoiceOnlyWithTheChannelOfTheRequest() = runTest {
+        owner.narrate("Opening Keep")
+        typed(speak = true)
+        owner.narrate("Pasting the text into Keep")
+
+        assertEquals(listOf("Opening Keep" to false, "Pasting the text into Keep" to true), voice.narrated)
+        assertTrue(text.narrated.isEmpty())
     }
 
     @Test

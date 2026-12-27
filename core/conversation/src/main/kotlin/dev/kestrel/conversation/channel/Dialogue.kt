@@ -4,7 +4,7 @@ import dev.kestrel.conversation.model.ChannelAnswer
 
 /**
  * The conversation's own dialogue with the owner, outside a goal's run (design 5.3 of sub-project 7): Kestrel's own
- * requests say things and ask their questions, which a pause never withdraws. "Continue the goal?" is not among them: only
+ * requests say things and ask their questions, which a pause never withdraws. "Continue the task?" is not among them: only
  * `ConversationOwner.askContinue` asks it, with the number of the machine's ask (plan 7G).
  */
 interface Dialogue {
@@ -19,7 +19,7 @@ interface Dialogue {
 
 /**
  * The kinds of question that Kestrel's own requests ask through [Dialogue.question]: the switch to a past conversation and
- * "Delete the history?". It has no member for "Continue the goal?", so that the compiler keeps that question to
+ * "Delete the history?". It has no member for "Continue the task?", so that the compiler keeps that question to
  * `ConversationOwner.askContinue`, the one way to ask it with its ask's number (plan 7G).
  */
 enum class RequestQuestion(val kind: QuestionKind) {
@@ -30,14 +30,14 @@ enum class RequestQuestion(val kind: QuestionKind) {
 /** What [ConversationOwner] tells the engine about its dialogue, so that the machine knows what waits for the owner. */
 sealed interface DialogueEvent {
     /**
-     * Question [number] of [kind] is asked; [ask] is the number of the machine's ask of "Continue the goal?" that the
+     * Question [number] of [kind] is asked; [ask] is the number of the machine's ask of "Continue the task?" that the
      * question belongs to (`AskContinueGoal`, plan 7G), and null for every other question.
      */
     data class Asked(val number: Int, val kind: QuestionKind, val ask: Int? = null) : DialogueEvent
 
     /**
      * Question [number] closed: with the owner's [answer], or with none (null) when it was withdrawn, cancelled or failed;
-     * for the open "Continue the goal?" of the ask that runs, none is silence (plan 7G). [tap] is
+     * for the open "Continue the task?" of the ask that runs, none is silence (plan 7G). [tap] is
      * the number of the owner's tap among his inputs when a card gave the answer, and null when an input gave it, which
      * reached the engine as its own event, or when nothing did (plan 7G): every answer reaches the engine with its source.
      */

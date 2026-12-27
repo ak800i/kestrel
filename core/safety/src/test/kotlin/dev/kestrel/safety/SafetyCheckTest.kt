@@ -73,7 +73,7 @@ class SafetyCheckTest {
         assertEquals(setOf(Source.DECLARED, Source.LABEL_WORDS), assessment.sources)
         assertEquals(assessment.decision, assessment.beforeTestMode)
         val deleted = SafetyCheck.decide(tap(keys[1]), screen.snapshot(), everything, standard) as Decision.Confirm
-        assertEquals("Delete 'Shopping list' in Chat? Say confirm or cancel.", deleted.confirmation.question)
+        assertEquals("Delete 'Shopping list' in Chat?", deleted.confirmation.question)
         // Without a title or a selection, Kestrel cannot say what a delete removes, so it hands over.
         val untitled = TestScreen()
         assertEquals("handover:RECIPIENT", decide(tap(untitled.add(500, "Delete")), untitled))
@@ -269,7 +269,7 @@ class SafetyCheckTest {
         val sms = Proposal("compose_sms", ActionKind.COMPOSE_SMS, receivingPackage = "com.google.android.apps.messaging")
 
         val asked = SafetyCheck.decide(share, screen.snapshot(), nothing, standard) as Decision.Confirm
-        assertEquals("You didn't ask me to share anything. Open Telegram's share screen with 3 photos? Say confirm or cancel.", asked.confirmation.question)
+        assertEquals("You didn't ask me to share anything. Open Telegram's share screen with 3 photos?", asked.confirmation.question)
         assertEquals("confirm", decide(sms, screen, nothing))
         assertEquals("run", decide(share, screen, everything))
     }
@@ -336,10 +336,10 @@ class SafetyCheckTest {
         assertEquals("confirm", decide(add("Marko", "+12025550160"), screen, task))
         assertEquals(listOf("confirm", "confirm", "run"), Mode.entries.map { decide(delete, screen, deleteTask, it) })
         val asked = SafetyCheck.decide(delete, screen.snapshot(), deleteTask, standard) as Decision.Confirm
-        assertEquals("Delete the contact 'Ana Test' (+1 202 555 0143)? Say confirm or cancel.", asked.confirmation.question)
+        assertEquals("Delete the contact 'Ana Test' (+1 202 555 0143)?", asked.confirmation.question)
         assertEquals(Category.DELETING, asked.confirmation.category)
         val outside = SafetyCheck.decide(delete, screen.snapshot(), task, standard.copy(mode = Mode.RELAXED)) as Decision.Confirm
-        assertEquals("You didn't ask me to delete anything. Delete the contact 'Ana Test' (+1 202 555 0143)? Say confirm or cancel.", outside.confirmation.question)
+        assertEquals("You didn't ask me to delete anything. Delete the contact 'Ana Test' (+1 202 555 0143)?", outside.confirmation.question)
         val testMode = standard.copy(testMode = true, mode = Mode.FULL_AUTO)
         assertEquals(Decision.Run, SafetyCheck.decide(add("Maple Heron", "+12025550160"), screen.snapshot(), task, testMode))
         assertEquals(Decision.Run, SafetyCheck.decide(delete, screen.snapshot(), deleteTask, testMode))
@@ -379,9 +379,9 @@ class SafetyCheckTest {
 
         assertEquals("run", decide(type("I'm 10 minutes late"), screen, task))
         val screenText = SafetyCheck.decide(type("Meet at 5"), screen.snapshot(), task, standard) as Decision.Confirm
-        assertEquals("Type 'Meet at 5' into 'Message' in Chat? Say confirm or cancel.", screenText.confirmation.question)
+        assertEquals("Type 'Meet at 5' into 'Message' in Chat?", screenText.confirmation.question)
         val code = SafetyCheck.decide(type("[OTP_1]"), screen.snapshot(), task, standard.copy(mode = Mode.FULL_AUTO)) as Decision.Confirm
-        assertEquals("Type 'your one-time code' into 'Message' in Chat? Say confirm or cancel.", code.confirmation.question)
+        assertEquals("Type 'your one-time code' into 'Message' in Chat?", code.confirmation.question)
         assertEquals("handover:CREDENTIALS", decide(type("[OTP_1]", password), screen, task, Mode.FULL_AUTO))
     }
 
@@ -541,7 +541,7 @@ class SafetyCheckTest {
         assertEquals(runs, modes(press(readTerms), welcome))
         assertEquals(runs, modes(press(usage), welcome))
         val question = SafetyCheck.decide(press(accept), welcome.snapshot(), nothing, standard) as Decision.Confirm
-        assertEquals("Accept the terms in Browser with 'Accept & continue'? Say confirm or cancel.", question.confirmation.question)
+        assertEquals("Accept the terms in Browser with 'Accept & continue'?", question.confirmation.question)
 
         val license = TestScreen("com.example.editor")
         license.add(300, "License agreement", clickable = false)
@@ -749,7 +749,7 @@ class SafetyCheckTest {
         val chat = TestScreen()
         val forward = chat.add(100, "Forward", left = 800, className = "android.widget.ImageButton")
         val icon = chat.add(120, null, parent = forward, left = 850, right = 950, height = 60, clickable = false, className = "android.widget.ImageView")
-        val share = "Share this from Chat? You'll choose the chat next. Say confirm or cancel."
+        val share = "Share this from Chat? You'll choose the chat next."
         fun at(x: Int, y: Int, text: String? = null) = Proposal("tap", ActionKind.TAP_AT, Category.READING, point = Point(x, y), pointText = text, frontAppLabel = "Chat")
 
         assertEquals(ShareFlow("com.example.chat", emptyList(), null, serial = 1), SafetyCheck.afterAction(tap(icon), chat.snapshot(), chat.snapshot(), everything).shareFlow)

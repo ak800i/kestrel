@@ -6,17 +6,19 @@ import kotlinx.serialization.Serializable
 
 /**
  * The Conversations page (design 13 of sub-project 7), stored encrypted in `SettingKeys.CONVERSATIONS` by `:app`: the quiet
- * time (D18), the follow-up window (D4), whether typed commands get spoken replies (D10), how long past conversations are
- * kept (D6) and one round's limits (D7). The page offers only the choices below; a stored value outside them is read
+ * time (D18), the follow-up window (D4), how long past conversations are kept (D6) and one round's limits (D7), with the
+ * "Talking back" switches of the page "Voice and speech" (spec 15): whether typed requests get spoken replies, on unless the
+ * owner turned it off, and whether Kestrel says what it is doing during a task. The page offers only the choices below; a stored value outside them is read
  * within their bounds, so Kestrel reads [quietMillis], [followUpMillis], [keptDays] and [roundLimits], never the raw fields.
  */
 @Serializable
 data class ConversationSettings(
     val quietSeconds: Int = 60,
     val followUpSeconds: Int = 8,
-    val speakTypedReplies: Boolean = false,
+    val speakTypedReplies: Boolean = true,
     val retentionDays: Int = 30,
     val limits: GoalLimits = GoalLimits(),
+    val speakProgress: Boolean = false,
 ) {
     /** The quiet time between two commands. */
     val quietMillis: Long get() = quietSeconds.coerceIn(QUIET_CHOICES.first(), QUIET_CHOICES.last()) * 1_000L

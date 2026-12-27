@@ -23,6 +23,8 @@ class ScreenTakingGoalTest {
     private val screen = FakeScreenTurn()
     private val steps = mutableListOf<Int>()
     private val listener = object : GoalListener {
+        override fun doing(text: String) = Unit
+
         override fun stepStarted(step: Int) {
             steps += step
         }

@@ -46,6 +46,7 @@ class ConversationMachine(private val ids: () -> ConversationId) {
             is ConversationEvent.Awaiting -> MachineStep(state.copy(awaiting = event.active))
             is ConversationEvent.Voice -> GoalRules.voice(state, event.on)
             is ConversationEvent.ReplyOpened -> GoalRules.replyOpened(state, event.question)
+            is ConversationEvent.AnswerAloud -> GoalRules.answerAloud(state, event.question)
             is ConversationEvent.Signal -> GoalRules.signal(state, event.signal, now)
             is ConversationEvent.SettingsChanged -> settingsChanged(state, event, now)
             is ConversationEvent.Restored -> restored(state, event.snapshot, event.previous, now)
@@ -84,9 +85,9 @@ class ConversationMachine(private val ids: () -> ConversationId) {
         }
     }
 
-    // The owner's answer, or a command's words, answer the open question; "Kestrel, continue" answers "Continue the goal?"
-    // with yes and is ignored by the other questions. A command while "Continue the goal?" waits stays a command.
-    // The input that answers "Continue the goal?" is kept for the round that the answer resumes.
+    // The owner's answer, or a command's words, answer the open question; "Kestrel, continue" answers "Continue the task?"
+    // with yes and is ignored by the other questions. A command while "Continue the task?" waits stays a command.
+    // The input that answers "Continue the task?" is kept for the round that the answer resumes.
     private fun answer(state: ConversationState, open: OpenQuestion, input: OwnerInput): MachineStep? {
         val continuing = open.kind == QuestionKind.CONTINUE_GOAL
         val answering = if (continuing) state.copy(continueAnswer = input) else state

@@ -38,6 +38,9 @@ internal class RunTrace(
     /** Step [step] starts (design 10.5 of sub-project 7). */
     suspend fun stepStarted(step: Int) = guarded { goal.stepStarted(step) }
 
+    /** What the step does as it acts ([Doing]), in its record's form, so that no vault value is shown or said. */
+    suspend fun doing(text: String) = guarded { goal.doing(recordText(text)) }
+
     /** The owner's request of a run that is no resume, as the task message carries it, redacted once. */
     suspend fun requested(request: Redacted) = traced(TraceEntry.Requested(vault.spoken(request.text)))
 
