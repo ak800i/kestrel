@@ -2,6 +2,10 @@ name: Set up Android build
 # The JDK is the build's one JDK, which gradle/gradle-daemon-jvm.properties defines and Gradle provisions, in CI as
 # everywhere (setup-jdk; docs/building.md, "The JDK"); the SDK's tools below run on it.
 description: Prepare the build's JDK, the Android SDK and the dependency cache shared by CI and cloud development.
+inputs:
+  save-downloads:
+    description: Whether the job saves Gradle's downloads for later runs. Of jobs side by side, only one may, the one that downloads the most.
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -10,6 +14,7 @@ runs:
         cache-provider: external
     - name: Restore Gradle's downloads
       # Keep only downloads, not journals or outputs. Change both prefixes to discard an oversized cache.
+      if: inputs.save-downloads == 'true'
       uses: actions/cache@v6
       with:
         path: |
@@ -18,6 +23,29 @@ runs:
         key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'build-logic/convention/src/main/**', 'build-logic/repositories/src/**', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
         restore-keys: |
           gradle-${{ runner.os }}-
+    - name: Restore Gradle's downloads, without saving them
+      if: inputs.save-downloads != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          ~/.gradle/wrapper/dists
+        key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'build-logic/convention/src/main/**', 'build-logic/repositories/src/**', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
+        restore-keys: |
+          gradle-${{ runner.os }}-
+    - name: Find the Android SDK
+      id: sdk
+      shell: bash
+      run: echo "home=$ANDROID_HOME" >> "$GITHUB_OUTPUT"
+    # Every job of the build needs the JDK and, to configure :core:voice, the NDK, which take most of a minute to download.
+    - name: Restore the JDK, the NDK and CMake
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.gradle/jdks
+          ${{ steps.sdk.outputs.home }}/ndk/27.1.12297006
+          ${{ steps.sdk.outputs.home }}/cmake/3.22.1
+        key: build-tools-${{ runner.os }}-${{ hashFiles('gradle/gradle-daemon-jvm.properties', '.github/actions/setup-android/action.yml') }}
     - uses: ./.github/actions/setup-jdk
     - uses: android-actions/setup-android@v3
       with:

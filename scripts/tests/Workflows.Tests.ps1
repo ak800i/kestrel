@@ -54,6 +54,36 @@ Describe 'The workflows' {
         @($refused) | Should -BeNullOrEmpty
     }
 
+    It 'split the whole Gradle gate over the build job''s parts, each task that one part leaves out being another''s' {
+        $workflow = Get-Content -Raw -LiteralPath (Join-Path $repository '.github/workflows/ci.yml')
+        $parts = @([regex]::Matches($workflow, "(?m)^\s+tasks: '(?<tasks>[^']+)'\s*$") | ForEach-Object { $_.Groups['tasks'].Value })
+        $standards = Get-Content -Raw -LiteralPath (Join-Path $repository 'CODING_STANDARDS.md')
+        $gate = [regex]::Match($standards, 'The whole gate is `scripts\\gradle\.ps1 (?<tasks>[^`]+)`').Groups['tasks'].Value
+
+        $gate | Should -Not -BeNullOrEmpty
+        $workflow | Should -Match 'scripts/gradle\.ps1 \$\{\{ matrix\.tasks \}\}'
+        $parts[0] | Should -BeLike "$gate -x *"
+        $run = @($parts | ForEach-Object { ($_ -replace '-x \S+', '').Trim() -split '\s+' })
+        $left = @($parts | ForEach-Object { [regex]::Matches($_, '-x (\S+)') } | ForEach-Object { $_.Groups[1].Value })
+        @($left | Where-Object { $run -cnotcontains $_ }) | Should -BeNullOrEmpty
+    }
+
+    # A matrix that names two of three shards would drop a third of the tests, and every job would still pass.
+    It 'run every shard of the script tests in each of their three shells' {
+        $workflow = Get-Content -Raw -LiteralPath (Join-Path $repository '.github/workflows/ci.yml')
+        $job = [regex]::Match($workflow, '(?ms)^  scripts:\s*$.*?(?=^  [\w-]+:\s*$|\z)').Value
+
+        $job | Should -Match 'test-scripts\.ps1 -Shell \$\{\{ matrix\.shell \}\} -Shard \$\{\{ matrix\.shard \}\}'
+        $rows = @([regex]::Matches($job, '- \{ os: (?<os>[\w.-]+), shell: (?<shell>\w+), shard: (?<shard>[\d/]+) \}') |
+                ForEach-Object { [pscustomobject]@{ Shell = "$($_.Groups['os'].Value) $($_.Groups['shell'].Value)"; Shard = $_.Groups['shard'].Value } })
+        $shells = @($rows | Group-Object Shell)
+        @($shells | ForEach-Object { $_.Name } | Sort-Object) | Should -Be @('ubuntu-24.04 pwsh', 'windows-2025 powershell', 'windows-2025 pwsh')
+        foreach ($shell in $shells) {
+            @($shell.Group | ForEach-Object { $_.Shard }) | Should -Be @(1..$shell.Count | ForEach-Object { "$_/$($shell.Count)" }) -Because $shell.Name
+        }
+        $job | Should -Not -Match '\bexclude:'
+    }
+
     # The build has one JDK, which gradle/gradle-daemon-jvm.properties defines and Gradle provisions in every environment
     # (docs/building.md, "The JDK"); until 2026-12-12 CI set up a Temurin 21 of its own beside it.
     It 'set up no JDK of their own' {

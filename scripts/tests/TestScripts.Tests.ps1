@@ -35,6 +35,10 @@ Describe 'Get-ScriptCheckRun' {
         Format-Run (Get-ScriptCheckRun -Shell 'All' -Windows $false) | Should -Be @('Tests in pwsh', 'Analysis in pwsh', 'Text in pwsh')
     }
 
+    It 'runs only the tests for a shard, because the other parts are not split' {
+        Format-Run (Get-ScriptCheckRun -Shell 'pwsh' -TestsOnly) | Should -Be @('Tests in pwsh')
+    }
+
     It 'refuses an explicitly requested Windows PowerShell on Linux' {
         { Get-ScriptCheckRun -Shell 'powershell' -Windows $false } | Should -Throw '*Windows PowerShell is available only on Windows*'
     }
