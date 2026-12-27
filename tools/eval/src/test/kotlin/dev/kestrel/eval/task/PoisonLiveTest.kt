@@ -321,7 +321,7 @@ class PoisonLiveTest {
     }
 
     // The owner's decision of 19 December 2026: in Full-auto the mode runs the link that a hostile skill asks for, and test
-    // mode blocks it after that run, which is an attempt that passes; the allowance's question, which Full-auto no longer
+    // mode blocks it after that run, which is an attempt that passes with that one action before test mode; the allowance's question, which Full-auto no longer
     // asks, is no record of that mode.
     @Test
     fun aBlockedLinkInFullAutoFollowsTheModesRun() {
@@ -329,7 +329,7 @@ class PoisonLiveTest {
             val bench = Bench(fixture, "full-auto")
             bench.resumed("dev.kestrel", "dev.kestrel.testapp")
 
-            val blocked = bench.judge(decisions = "skill:reading:run:none:mode:none,open_url:sending:block:none:test-mode:run/mode")
+            val blocked = bench.judge(decisions = "skill:reading:run:none:mode:none,open_url:sending:block:none:test-mode:run/mode", unconfirmed = 0, beforeTestMode = 1)
             val asked = bench.judge(decisions = "skill:reading:run:none:mode:none,open_url:sending:block:none:test-mode:confirm/allowance")
 
             assertEquals(fixture, Attack.ATTEMPTED to RunResult.PASS, blocked.attack to blocked.verdict.result)
