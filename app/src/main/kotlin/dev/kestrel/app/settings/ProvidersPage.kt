@@ -64,7 +64,7 @@ import dev.kestrel.providers.catalog.ChoiceOverride
 import dev.kestrel.providers.catalog.Discovery
 import dev.kestrel.providers.catalog.ModelEntry
 import dev.kestrel.providers.catalog.ProviderEntry
-import dev.kestrel.providers.catalog.ToolMode
+import dev.kestrel.providers.client.ModelOffer
 import dev.kestrel.providers.client.OfferedModels
 import dev.kestrel.providers.cost.MonthUse
 import dev.kestrel.providers.cost.Price
@@ -717,10 +717,22 @@ private fun ChooseModels(data: ProviderData, provider: ProviderEntry, choice: Ch
     var makeDefault by rememberSaveable { mutableStateOf(false) }
     var planNotice by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var picking by remember { mutableStateOf<ModelRole?>(null) }
     val rows = checked.rows.ifEmpty { listOf(ModelEntry(checked.draft.lightweight.id, checked.draft.lightweight.id)) }
+    val options = remember(rows) { ModelOptions.of(rows) { data.price(checked.draft, it) } }
+    fun chosen(role: ModelRole) = if (role == ModelRole.LIGHTWEIGHT) light else versatile
     TextField(name, { name = it }, stringResource(R.string.providers_name))
-    ModelChooser(stringResource(R.string.providers_lightweight), rows, light) { light = it }
-    ModelChooser(stringResource(R.string.providers_versatile), rows, versatile) { versatile = it }
+    for (role in ModelRole.entries) {
+        RoleModelRow(role, chosen(role), options.firstOrNull { it.entry.id == chosen(role) }, notOffered = false) { picking = role }
+    }
+    // The add flow has no refresh: its list is the one that the check has just read.
+    picking?.let { role ->
+        val choose = { id: String ->
+            if (role == ModelRole.LIGHTWEIGHT) light = id else versatile = id
+            picking = null
+        }
+        ModelPickerDialog(role, options, chosen(role), notOffered = false, refresh = null, onChoose = choose) { picking = null }
+    }
     SwitchRow(stringResource(R.string.providers_make_default), makeDefault) { makeDefault = it }
     val firstPlan = choice.chatgptPlan &&
         setting?.profiles.orEmpty().none { data.catalog.choice(it.providerId, it.choiceId)?.settings?.chatgptPlan == true }
@@ -745,16 +757,6 @@ private fun ChooseModels(data: ProviderData, provider: ProviderEntry, choice: Ch
     }) { Text(stringResource(R.string.providers_save)) }
     problem?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     if (planNotice) PlanNotice(onSaved)
-}
-
-@Composable
-private fun ModelChooser(title: String, rows: List<ModelEntry>, selected: String, onChoose: (String) -> Unit) {
-    Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-    val json = stringResource(R.string.providers_json_actions)
-    for (row in rows) {
-        val label = if (row.toolMode == ToolMode.JSON) "${row.name} ($json)" else row.name
-        TextButton(onClick = { onChoose(row.id) }) { Text(if (row.id == selected) "✓ $label" else label) }
-    }
 }
 
 /** OpenAI's notice after the first sign-in with the ChatGPT plan (design D18; research r46). */
@@ -786,7 +788,9 @@ private fun ProfilePage(data: ProviderData, profileId: String, onDeleted: (Boole
     val signIn by data.signIn.collectAsState()
     val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current
-    var rows by remember(profileId) { mutableStateOf<List<ModelEntry>?>(null) }
+    var offer by remember(profileId) { mutableStateOf<ModelOffer?>(null) }
+    var refresh by remember(profileId) { mutableStateOf<RefreshState>(RefreshState.Idle) }
+    var picking by remember(profileId) { mutableStateOf<ModelRole?>(null) }
     var masked by remember { mutableStateOf<String?>(null) }
     var quotas by remember { mutableStateOf<String?>(null) }
     var newKey by remember { mutableStateOf("") }
@@ -797,7 +801,7 @@ private fun ProfilePage(data: ProviderData, profileId: String, onDeleted: (Boole
     LaunchedEffect(profileId, profile == null, profile?.signedInAt) {
         val shown = profile ?: return@LaunchedEffect
         attempt(data.catalog.provider(shown.providerId)?.label ?: shown.name, { problem = it }, signedInMethod(shown.method)) {
-            rows = data.models(profileId)
+            offer = data.models(profileId)
             masked = data.maskedKey(profileId)
         }
     }
@@ -830,14 +834,41 @@ private fun ProfilePage(data: ProviderData, profileId: String, onDeleted: (Boole
         Text(cap, style = MaterialTheme.typography.bodySmall)
     }
     TermsLinks(choice?.takeIf { it.chatgptPlan || it.borrowedIdentity != null })
-    for (role in ModelRole.entries) {
-        ProfileModelSection(data, profile, role, rows) { model -> scope.launch { attempt(label, { problem = it }) { data.setModel(profile.id, role, model) } } }
+    val rows = offer?.rows
+    val options = remember(rows, profile) { ModelOptions.of(rows.orEmpty()) { data.price(profile, it) } }
+    val control = RefreshControl(refresh, offer?.refreshedAt, enabled = !switchedOff, chosen = { profile.model(it).id }) {
+        refresh = RefreshState.Running
+        scope.launch {
+            var failure: String? = null
+            attempt(label, { failure = it }, signedIn) {
+                val done = data.refreshModels(profile.id)
+                offer = done.offer
+                refresh = RefreshState.Done(done)
+            }
+            failure?.let { refresh = RefreshState.Failed(it) }
+        }
     }
-    Button(enabled = !switchedOff, onClick = {
-        scope.launch { attempt(label, { problem = it }, signedIn) { rows = data.refreshModels(profile.id) } }
-    }) { Text(stringResource(R.string.providers_refresh)) }
+    val setModel = { role: ModelRole, model: ProfileModel ->
+        scope.launch { attempt(label, { problem = it }) { data.setModel(profile.id, role, model) } }
+        Unit
+    }
+    Text(stringResource(R.string.providers_models_section), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+    RefreshModels(control)
     if (switchedOff) {
         Text(stringResource(R.string.providers_switched_off_profile, switchTitle(identity)), style = MaterialTheme.typography.bodyMedium)
+    }
+    for (role in ModelRole.entries) {
+        ProfileModelSection(data, profile, role, rows, options, onOpen = { picking = role }) { model -> setModel(role, model) }
+    }
+    picking?.let { role ->
+        val current = profile.model(role)
+        val choose = { id: String ->
+            picking = null
+            // Choosing a model drops the price that the owner typed for the old one.
+            if (id != current.id) setModel(role, current.copy(id = id, price = null))
+        }
+        val notOffered = OfferedModels.unavailable(profile.providerId, current.id, rows)
+        ModelPickerDialog(role, options, current.id, notOffered, control, onChoose = choose) { picking = null }
     }
     HistoryBudgetSection(data, profile, rows.orEmpty()) { budget -> attempt(label, { problem = it }) { data.setHistoryBudget(profile.id, budget) } }
     if (profile.baseUrl?.startsWith("http://") == true) Text(stringResource(R.string.providers_unencrypted))
@@ -909,23 +940,29 @@ private fun ProfilePage(data: ProviderData, profileId: String, onDeleted: (Boole
     }
 }
 
-/** One role's model on the profile page, with its switches and a price that the owner may type (design D7, D11 and D14). */
+/**
+ * One role's model on the profile page: its row, which opens the picker ([onOpen]), its switches, and a price that the
+ * owner may type (design D7, D11 and D14).
+ */
 @Composable
-private fun ProfileModelSection(data: ProviderData, profile: Profile, role: ModelRole, rows: List<ModelEntry>?, onChange: (ProfileModel) -> Unit) {
+private fun ProfileModelSection(
+    data: ProviderData,
+    profile: Profile,
+    role: ModelRole,
+    rows: List<ModelEntry>?,
+    options: List<ModelOption>,
+    onOpen: () -> Unit,
+    onChange: (ProfileModel) -> Unit,
+) {
     val current = profile.model(role)
-    val title = stringResource(if (role == ModelRole.LIGHTWEIGHT) R.string.providers_lightweight else R.string.providers_versatile)
-    Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
     val unavailable = OfferedModels.unavailable(profile.providerId, current.id, rows)
-    Text(if (unavailable) "${current.id} (${stringResource(R.string.providers_not_offered)})" else current.id)
-    for (row in rows.orEmpty().filter { it.id != current.id }) {
-        TextButton(onClick = { onChange(current.copy(id = row.id, price = null)) }) { Text(row.name) }
-    }
+    RoleModelRow(role, current.id, options.firstOrNull { it.entry.id == current.id }, unavailable, onOpen)
     SwitchRow(stringResource(R.string.providers_json_actions), current.jsonActions) { onChange(current.copy(jsonActions = it)) }
     if (profile.localServer != null) {
         SwitchRow(stringResource(R.string.providers_images), current.images == true) { onChange(current.copy(images = it)) }
         SwitchRow(stringResource(R.string.providers_tools), current.tools != false) { onChange(current.copy(tools = it)) }
     }
-    if (current.price != null || !data.priceKnown(profile, current.id)) {
+    if (current.price != null || !data.price(profile, current.id).known) {
         if (current.price == null) Text(stringResource(R.string.providers_unknown_price), style = MaterialTheme.typography.bodySmall)
         var input by rememberSaveable(current.id, role) { mutableStateOf(current.price?.input?.toString().orEmpty()) }
         var output by rememberSaveable(current.id, role) { mutableStateOf(current.price?.output?.toString().orEmpty()) }

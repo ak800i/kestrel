@@ -33,12 +33,14 @@ internal class ModelLists(
     suspend fun stored(profileId: String): ModelList = settings.get(SettingKeys.providerModels(profileId))
 
     /** Saves the list that the add flow's check found for a new profile. */
-    suspend fun save(profileId: String, models: List<DiscoveredModel>) = settings.set(SettingKeys.providerModels(profileId), ModelList(models, clock()))
+    suspend fun save(profileId: String, models: List<DiscoveredModel>): ModelList =
+        ModelList(models, clock()).also { settings.set(SettingKeys.providerModels(profileId), it) }
 
     /** Deleting a profile writes an empty list. */
     suspend fun clear(profileId: String) = settings.set(SettingKeys.providerModels(profileId), ModelList())
 
-    suspend fun refresh(profile: Profile): List<DiscoveredModel> = refreshes.withLock { fetchAndSave(profile) }
+    /** The list as saved after a fetch; a failed fetch throws and keeps the stored list. */
+    suspend fun refresh(profile: Profile): ModelList = refreshes.withLock { fetchAndSave(profile) }
 
     suspend fun current(profile: Profile): ModelList {
         val stored = stored(profile.id)
@@ -55,11 +57,10 @@ internal class ModelLists(
         }
     }
 
-    private suspend fun fetchAndSave(profile: Profile): List<DiscoveredModel> {
-        val discovered = fetch(profile)
-        save(profile.id, discovered)
+    private suspend fun fetchAndSave(profile: Profile): ModelList {
+        val list = save(profile.id, fetch(profile))
         refreshed += profile.id
-        return discovered
+        return list
     }
 
     private fun outdated(profile: Profile, list: ModelList): Boolean =

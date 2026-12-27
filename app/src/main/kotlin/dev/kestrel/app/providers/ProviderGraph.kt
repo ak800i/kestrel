@@ -12,6 +12,8 @@ import dev.kestrel.providers.chat.ChatAdapter
 import dev.kestrel.providers.chat.RequestStyle
 import dev.kestrel.providers.client.LocalNetworkAccess
 import dev.kestrel.providers.client.ModelDefaults
+import dev.kestrel.providers.client.ModelOffer
+import dev.kestrel.providers.client.ModelRefresh
 import dev.kestrel.providers.client.OfferedModels
 import dev.kestrel.providers.client.PlanLimits
 import dev.kestrel.providers.client.ProfileClient
@@ -699,13 +701,15 @@ internal class ProviderGraph(
     suspend fun storedModels(profileId: String): ModelList = lists.stored(profileId)
 
     /**
-     * "Refresh models" on the profile page: the profile's list again, with its hosts leased. A borrowed sign-in that the
-     * owner switched off fails with SignInSwitchedOff before the lease (design D9).
+     * "Refresh models" on the profile page: the profile's list again, with its hosts leased, and what it changed against the
+     * stored list (spec 10.6). A borrowed sign-in that the owner switched off fails with SignInSwitchedOff before the
+     * lease (design D9), and any failure keeps the stored list.
      */
-    suspend fun refreshModels(profileId: String): List<ModelEntry> {
-        val profile = settings.get(SettingKeys.PROVIDERS).profiles.firstOrNull { it.id == profileId } ?: return emptyList()
-        val discovered = lists.refresh(profile)
-        return OfferedModels.rows(catalog, profile.providerId, profile.choiceId, discovered)
+    suspend fun refreshModels(profileId: String): ModelRefresh {
+        val profile = settings.get(SettingKeys.PROVIDERS).profiles.firstOrNull { it.id == profileId }
+            ?: return ModelRefresh(ModelOffer(emptyList(), null), emptyList(), emptyList())
+        val before = lists.stored(profile.id)
+        return ModelRefresh.of(catalog, profile, before, lists.refresh(profile))
     }
 
     /** "Check allowance" for a Copilot profile (design D12). */
