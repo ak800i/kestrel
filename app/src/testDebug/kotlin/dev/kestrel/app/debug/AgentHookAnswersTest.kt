@@ -434,6 +434,7 @@ class AgentHookAnswersTest {
         val pick = listOf(CardChoice.Pick(1), CardChoice.Pick(2), CardChoice.Reply)
 
         assertEquals(CardChoice.Confirm, AgentHookAnswers.cardChoice("confirm", confirmation))
+        assertEquals(CardChoice.Always, AgentHookAnswers.overlayChoice("always for this app", listOf(CardChoice.Yes, CardChoice.Always, CardChoice.No)))
         assertEquals(CardChoice.Cancel, AgentHookAnswers.cardChoice("cancel", confirmation))
         assertNull(AgentHookAnswers.cardChoice("yes", confirmation))
         assertEquals(CardChoice.Pick(2), AgentHookAnswers.cardChoice("2", pick))

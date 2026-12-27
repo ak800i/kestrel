@@ -358,7 +358,7 @@ internal object AgentHookAnswers {
 
     /**
      * The button of a card with [choices] that agent-answer's [words] press, as the owner's tap on it (design 10.3 of
-     * sub-project 7): yes, no, confirm, cancel, continue, stop or a pick's number; null when the card has no such button.
+     * sub-project 7): yes, always for this app, no, confirm, cancel, continue, stop or a pick's number; null when the card has no such button.
      */
     fun cardChoice(words: String, choices: List<CardChoice>): CardChoice? = named(words)?.takeIf { it in choices }
 
@@ -374,6 +374,7 @@ internal object AgentHookAnswers {
 
     private fun named(words: String): CardChoice? = when (words) {
         "yes" -> CardChoice.Yes
+        "always for this app" -> CardChoice.Always
         "no" -> CardChoice.No
         "confirm" -> CardChoice.Confirm
         "cancel" -> CardChoice.Cancel

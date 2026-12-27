@@ -1817,7 +1817,10 @@ function Wait-LiveTask([string]$Serial, [string]$Tag, [string]$Answer, [string]$
                     $reply = if ($screenshot) { $Answer } else { 'no' }
                 }
                 try {
-                    Invoke-DeviceHook $Serial agent-answer @{ Tag = $Tag; Answer = $reply } | Out-Null
+                    $with = @{ Tag = $Tag; Answer = $reply }
+                    # Only the card's button approves for good (design spec, section 12.4).
+                    if ($reply -eq 'text:always for this app') { $with.Channel = 'card' }
+                    Invoke-DeviceHook $Serial agent-answer $with | Out-Null
                     $answered = $true
                     if ($screenshot) { $asked++ } elseif ($asking -eq 'free') { $other++ }
                     Start-Sleep -Seconds 3

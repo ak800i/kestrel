@@ -542,6 +542,22 @@ Describe 'The live runs of sitting 2 (the fix round before the sittings)' {
         $end.Other | Should -Be 1
     }
 
+    It 'approves screenshots for good only with the button of the card' {
+        $done = @{ Value = $false }
+        $channels = [System.Collections.Generic.List[string]]::new()
+        Mock Invoke-DeviceHook { if ($done.Value) { 'state=done end=FINISHED steps=3' } else { 'state=running' } } -ParameterFilter { $Command -eq 'agent-task' }
+        Mock Invoke-DeviceHook { 'phase=running asking=free' } -ParameterFilter { $Command -eq 'agent-state' }
+        Mock Invoke-DeviceHook { 'count=1 app=dev.kestrel.testapp' } -ParameterFilter { $Command -eq 'screen-has' }
+        Mock Invoke-DeviceHook { $channels.Add("$($With.Answer) on $($With.Channel)"); $done.Value = $true; 'answered' } -ParameterFilter { $Command -eq 'agent-answer' }
+
+        foreach ($answer in 'yes', 'text:always for this app') {
+            $done.Value = $false
+            (Wait-LiveTask -Serial $A71 -Tag 'k1' -Answer $answer -App 'dev.kestrel.testapp').Asked | Should -Be 1
+        }
+
+        @($channels) | Should -Be @('yes on ', 'text:always for this app on card')
+    }
+
     It 'stops the live task when the wait ends with an error, as Ctrl+C ends it (task-5c-10-review M2)' {
         Mock Invoke-DeviceHook { 'state=running' } -ParameterFilter { $Command -eq 'agent-task' }
         Mock Invoke-DeviceHook { 'phase=running asking=none' } -ParameterFilter { $Command -eq 'agent-state' }
