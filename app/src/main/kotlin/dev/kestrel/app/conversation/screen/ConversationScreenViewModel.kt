@@ -1,5 +1,6 @@
 package dev.kestrel.app.conversation.screen
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.kestrel.agent.port.ModelChoice
@@ -51,7 +52,7 @@ internal class ReplyRequest(val question: Int) {
  * model lives, so that a configuration change loses none and none waits for a screen that comes back. [visits] counts
  * the screen's arrivals in front, on each of which the card's buttons arm again.
  */
-internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewModel() {
+internal class ConversationScreenViewModel(private val graph: AppGraph, saved: SavedStateHandle) : ViewModel() {
     val model = ConversationScreenModel(AndroidConversationClock::wallMillis)
 
     private val feed = ScreenFeed(
@@ -62,9 +63,9 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
         graph.listening.commandWaitEnds,
         ::input,
     )
-    private val lock = Any()
-    private var words = false
-    private var front = false
+
+    /** The field's words; the quiet time is held while it holds some and the screen is in front (design 6.2). */
+    val field = ScreenField(saved, graph.textChannel::composing)
 
     val view: StateFlow<ConversationView> get() = graph.conversations.view
 
@@ -212,11 +213,11 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
     /** The screenshot that call [call] of run [run] sent, while the run lives (spec 22.2.1). */
     fun screenshot(run: String, call: String): Part.Image? = graph.conversations.screenshot(run, call)
 
-    /** Gives the conversation the owner's typed [text]; false when it held no words. */
-    fun send(text: String): Boolean {
-        val input = graph.textChannel.read(text) ?: return false
-        graph.textChannel.submit(input)
-        return true
+    /** Gives the conversation the words of the field, which then is empty; a field without words changes nothing. */
+    fun send() = field.send { text ->
+        val input = graph.textChannel.read(text)
+        if (input != null) graph.textChannel.submit(input)
+        input != null
     }
 
     /** One of the screen's own inputs: Stop, Continue, Cancel or New conversation. */
@@ -225,19 +226,12 @@ internal class ConversationScreenViewModel(private val graph: AppGraph) : ViewMo
     /** A button on the screen's copy of the open card, which reaches the conversation as an input (design 10.3). */
     fun choose(card: OwnerCard, choice: CardChoice) = graph.textChannel.choose(card.key, choice)
 
-    /** Whether the field holds words: the quiet time is held while it does and the screen is in front (design 6.2). */
-    fun field(hasWords: Boolean) = synchronized(lock) {
-        words = hasWords
-        graph.textChannel.composing(words && front)
-    }
-
     /** Whether the screen is in front: the model, the card desk (the screen's copy or the overlay) and the quiet time follow it. */
-    fun inFront(inFront: Boolean) = synchronized(lock) {
-        front = inFront
+    fun inFront(inFront: Boolean) {
         feed.inFront(inFront)
         graph.cardDesk.screenInFront(inFront)
         graph.outcomes.screenInFront(inFront)
-        graph.textChannel.composing(words && front)
+        field.inFront(inFront)
     }
 
     /**
