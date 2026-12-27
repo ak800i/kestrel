@@ -160,6 +160,7 @@ class AgentScreenChecksTest {
         // Plan 5A's ScreenSteps reads `uncertain` only on an outcome that is done (design D32 item 29 of sub-project 5).
         assertEquals(ActionOutcome(done = true, uncertain = true), AppScreenPort.outcome(ActionResult.UNCERTAIN))
         assertEquals(ActionOutcome(done = false, reason = ActionResult.CHANGED.reason), AppScreenPort.outcome(ActionResult.CHANGED))
+        assertEquals(ActionOutcome(done = false, reason = ActionResult.HELD_CHANGED.reason, untouched = true), AppScreenPort.outcome(ActionResult.HELD_CHANGED))
     }
 
     private companion object {

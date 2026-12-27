@@ -145,7 +145,7 @@ internal class AppScreenPort private constructor(
             is ScreenAction.SetText -> when (action.place) {
                 TextPlace.WHOLE -> actions.setText(action.key, action.text, AgentScreenChecks.expected(action.expect))
                 TextPlace.START, TextPlace.END -> withContext(Dispatchers.IO) {
-                    screen.text.insert(action.key, action.place == TextPlace.START, action.text, AgentScreenChecks.expected(action.expect))
+                    screen.text.insert(action.key, action.place == TextPlace.START, action.text, action.held, AgentScreenChecks.expected(action.expect))
                 }
             }
             is ScreenAction.Scroll -> actions.scroll(direction(action.direction), action.key, action.expect?.let(AgentScreenChecks::expected), action.measure, action.fling)
@@ -224,7 +224,7 @@ internal class AppScreenPort private constructor(
         fun outcome(result: ActionResult): ActionOutcome = when (result) {
             is ActionResult.Done -> ActionOutcome(done = true, method = result.method.name.lowercase(), measured = result.measured)
             ActionResult.UNCERTAIN -> ActionOutcome(done = true, uncertain = true)
-            is ActionResult.Failed -> ActionOutcome(done = false, reason = result.reason)
+            is ActionResult.Failed -> ActionOutcome(done = false, reason = result.reason, untouched = result.untouched)
         }
     }
 }

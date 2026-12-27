@@ -2,7 +2,9 @@ package dev.kestrel.agent
 
 import dev.kestrel.agent.loop.OneLineText
 import dev.kestrel.agent.port.ActionOutcome
+import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.ScreenAction
+import dev.kestrel.agent.testing.FakeScreen
 import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
 import dev.kestrel.safety.TextPlace
@@ -75,8 +77,8 @@ class OneLineFieldTest {
         assertFalse(OneLineText.LEFT_OUT in harness.lastRequestText())
     }
 
-    // A chat whose compose field has one line and holds [held], where the task types [text] at [at] and then claims it.
-    private fun compose(held: String, text: String, at: TextPlace): Harness {
+    // A chat whose compose field has one line and holds [held], where the task types [text] at [at], does [then] and claims it.
+    private fun compose(held: String, text: String, at: TextPlace, vararg then: kotlinx.serialization.json.JsonObject): Harness {
         val chat = Screens.chat("Ana Petrović", "Which gate?", typed = held)
         return Harness(
             chat,
@@ -85,6 +87,7 @@ class OneLineFieldTest {
                     "type_text", "Type a message…", null, null,
                     "text" to text, "at" to at.wire, "reason" to "write it", "category" to "typing_request",
                 ),
+                *then,
                 call("finish", null, null, null, "summary" to "Wrote it.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Which gate?")))),
             ),
         ).apply { screen.oneLineFields += chat.elements.single { it.editable }.key }
@@ -139,5 +142,40 @@ class OneLineFieldTest {
         harness.run("Add my 2 bags to the message to Ana, but don't send it")
 
         assertFalse(audited(harness), "It typed" in audited(harness))
+    }
+
+    // [compose] with an app that brings back its draft "Gate 1" once the typing gives the empty field the focus.
+    private fun draft(text: String, at: TextPlace, vararg then: kotlinx.serialization.json.JsonObject): Harness = compose("", text, at, *then).apply {
+        val key = screen.oneLineFields.single()
+        screen.beforeAct = { action -> if (action is ScreenAction.SetText) screen.current = FakeScreen.typed(screen.current!!, key, "Gate 1") }
+    }
+
+    // Second review of release 1.3.3: the line break was judged by the empty field that the snapshot showed, and the text then
+    // went beside the draft, so that the field held "Gate 12 bags".
+    @Test
+    fun aDraftThatTheFocusBringsBackStopsTheAddedTextAndTheAuditReadsNoTyping() = runTest {
+        val cases = listOf("\n2 bags" to TextPlace.END, "2 bags\n" to TextPlace.START, "2 bags" to TextPlace.END, "2 bags" to TextPlace.START)
+        val harnesses = cases.map { (text, at) -> draft(text, at) }
+
+        harnesses.forEach { it.run("Add my 2 bags to the message to Ana, but don't send it") }
+
+        assertEquals(cases.map { "Gate 1" }, harnesses.map(::shown))
+        for (harness in harnesses) {
+            assertTrue(harness.requestText(1), FakeScreen.HELD_CHANGED in harness.requestText(1))
+            assertFalse(harness.requestText(1), OneLineText.LEFT_OUT in harness.requestText(1))
+            assertFalse(audited(harness), "It typed" in audited(harness))
+        }
+    }
+
+    @Test
+    fun aTextThatWasNotAddedIsNoTypedTextForTheCheckBeforeASend() = runTest {
+        val harness = draft("\n2 bags", TextPlace.END, call("tap", "Send", null, null, "reason" to "send it", "category" to "sending"))
+        // One yes for the typing and one for the send.
+        harness.owner.confirms += listOf(ConfirmEnd.YES, ConfirmEnd.YES)
+
+        harness.run("Send Ana the message")
+
+        assertFalse(harness.requestText(2), "not the text that I typed" in harness.requestText(2))
+        assertEquals("Gate 1", harness.owner.confirmations.last().content)
     }
 }

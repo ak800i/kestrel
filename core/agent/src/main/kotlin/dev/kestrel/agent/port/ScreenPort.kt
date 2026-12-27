@@ -231,10 +231,11 @@ sealed interface ScreenAction {
 
     /**
      * Sets the field's text to [text] at [place]: the whole field, or added before or after what it holds; a vault value only
-     * after the owner's yes (design D17).
+     * after the owner's yes (design D17). [held] is the field's text that the step was decided on: a text that would go beside
+     * another one is not added ([ActionOutcome.untouched]).
      */
-    data class SetText(val key: String, val expect: Expect, val text: String, val place: TextPlace = TextPlace.WHOLE) : ScreenAction {
-        override fun toString(): String = "SetText(key=${key.length} chars, text=${text.length} chars, place=$place)"
+    data class SetText(val key: String, val expect: Expect, val text: String, val held: String, val place: TextPlace = TextPlace.WHOLE) : ScreenAction {
+        override fun toString(): String = "SetText(key=${key.length} chars, text=${text.length} chars, held=${held.length} chars, place=$place)"
     }
 
     /**
@@ -271,10 +272,19 @@ sealed interface ScreenAction {
 
 /**
  * What an action did: [done] when Android performed it, [uncertain] when a press may not have worked (design D32 item
- * 29), [method] the way that worked, and [reason] one of `:core:screen`'s fixed sentences when it failed.
+ * 29), [method] the way that worked, and [reason] one of `:core:screen`'s fixed sentences when it failed; [untouched] when
+ * the port's own check stopped it before anything went to the app.
  */
-data class ActionOutcome(val done: Boolean, val uncertain: Boolean = false, val method: String? = null, val reason: String? = null, val measured: MeasuredScroll? = null) {
-    override fun toString(): String = "ActionOutcome(done=$done, uncertain=$uncertain, method=$method, reason=${reason?.length ?: 0} chars)"
+data class ActionOutcome(
+    val done: Boolean,
+    val uncertain: Boolean = false,
+    val method: String? = null,
+    val reason: String? = null,
+    val measured: MeasuredScroll? = null,
+    val untouched: Boolean = false,
+) {
+    override fun toString(): String =
+        "ActionOutcome(done=$done, uncertain=$uncertain, method=$method, reason=${reason?.length ?: 0} chars, untouched=$untouched)"
 }
 
 /** A number that the screen shows over an element for the owner (design D20's third step). */

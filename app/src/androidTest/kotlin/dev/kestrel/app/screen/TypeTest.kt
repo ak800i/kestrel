@@ -97,12 +97,12 @@ class TypeTest {
         assertEquals(ActionResult.Done(ActionMethod.ACTION), actions.setText(key, "late"))
         screen.awaitElement { it.key == key && it.text == "late" }
 
-        assertTrue(screen.session.text.insert(key, atStart = false, text = ", sorry", expected = { it.editable && !it.password }) is ActionResult.Done)
+        assertTrue(screen.session.text.insert(key, atStart = false, text = ", sorry", held = "late", expected = { it.editable && !it.password }) is ActionResult.Done)
         screen.awaitElement { it.key == key && it.text == "late, sorry" }
-        assertTrue(screen.session.text.insert(key, atStart = true, text = "I'm ", expected = { it.editable && !it.password }) is ActionResult.Done)
+        assertTrue(screen.session.text.insert(key, atStart = true, text = "I'm ", held = "late, sorry", expected = { it.editable && !it.password }) is ActionResult.Done)
         screen.awaitElement { it.key == key && it.text == "I'm late, sorry" }
         // A field that is no longer the one that the caller expected gets nothing.
-        assertEquals(ActionResult.CHANGED, screen.session.text.insert(key, atStart = false, text = "!", expected = { it.password }))
+        assertEquals(ActionResult.CHANGED, screen.session.text.insert(key, atStart = false, text = "!", held = "I'm late, sorry", expected = { it.password }))
         screen.session.snapshots.invalidate()
         assertEquals("I'm late, sorry", field("message_field").text)
     }

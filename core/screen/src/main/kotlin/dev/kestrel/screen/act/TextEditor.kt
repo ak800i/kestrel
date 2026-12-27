@@ -95,9 +95,22 @@ class TextEditor(
         by: Editor = Editor.OWNER,
     ): ActionResult {
         val field = field(key) ?: return NOT_ON_SCREEN
+        return replace(field, field.node.shownText().orEmpty(), start, end, replacement, selectionStart, selectionEnd, by)
+    }
+
+    // [replace] in [field], whose offsets were planned on its text [first].
+    private suspend fun replace(
+        field: Field,
+        first: String,
+        start: Int,
+        end: Int,
+        replacement: String,
+        selectionStart: Int,
+        selectionEnd: Int,
+        by: Editor,
+    ): ActionResult {
         if (!field.element.editable) return NOT_A_FIELD
         if (!field.node.isEnabled) return DISABLED
-        val first = field.node.shownText().orEmpty()
         if (start < 0 || start > end || end > first.length) return CHANGED
         val connection = connect(field)
         if (!field.node.refresh()) return NOT_ON_SCREEN
@@ -125,16 +138,20 @@ class TextEditor(
 
     /**
      * Adds [text] at the start ([atStart]) or the end of the field with [key] and keeps the text that the field holds (the
-     * agent's `type_text` with `at`, plan 9B's fix round 2). The offset comes from the field's own text at this moment, and
-     * [replace] makes the edit and reads it back, so a field whose text changed meanwhile gets nothing ([CHANGED]). It acts
-     * only on an editable element that [expected] accepts, as [focusField] does, and gives [ActionResult.CHANGED] otherwise.
+     * agent's `type_text` with `at`, plan 9B's fix round 2). [held] is the field's value in the snapshot that the caller
+     * decided on. The offset comes from the field's own text at this moment ([Insertions]), and [replace] makes the edit and
+     * reads it back; a field that no longer holds [held], now or once it has connected, as when the focus brings back an
+     * app's draft, gets nothing ([ActionResult.HELD_CHANGED]). It acts only on an editable element that [expected] accepts,
+     * as [focusField] does, and gives [ActionResult.CHANGED] otherwise.
      */
-    suspend fun insert(key: String, atStart: Boolean, text: String, expected: (ScreenElement) -> Boolean): ActionResult {
+    suspend fun insert(key: String, atStart: Boolean, text: String, held: String, expected: (ScreenElement) -> Boolean): ActionResult {
         val field = field(key) ?: return NOT_ON_SCREEN
         if (!expected(field.element)) return ActionResult.CHANGED
-        val offset = if (atStart) 0 else field.node.shownText().orEmpty().length
+        val shown = field.node.shownText().orEmpty()
+        val offset = Insertions.offset(shown, held, atStart) ?: return ActionResult.HELD_CHANGED
         val cursor = offset + text.length
-        return replace(key, offset, offset, text, cursor, cursor, Editor.AGENT)
+        val result = replace(field, shown, offset, offset, text, cursor, cursor, Editor.AGENT)
+        return if (result == CHANGED) ActionResult.HELD_CHANGED else result
     }
 
     /**

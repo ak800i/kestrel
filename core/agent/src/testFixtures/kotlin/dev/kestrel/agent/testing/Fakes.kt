@@ -165,6 +165,9 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
         val result = outcome(action)
         if (!result.done) return result
         val screen = current ?: return result
+        if (action is ScreenAction.SetText && action.place != TextPlace.WHOLE && screen.element(action.key)?.text.orEmpty() != action.held) {
+            return ActionOutcome(done = false, reason = HELD_CHANGED, untouched = true)
+        }
         val rule = rules.firstOrNull { it.matches(action, screen) }
         current = when {
             rule != null -> rule.next(screen)
@@ -222,6 +225,9 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
     override fun toString(): String = "FakeScreen(actions=${actions.size})"
 
     companion object {
+        /** Why a text was not added beside a field's text that changed after Kestrel read it. */
+        const val HELD_CHANGED = "The field's text changed."
+
         /** [screen] with [text] in the field with [key], as Android shows a typed field. */
         fun typed(screen: ScreenSnapshot, key: String, text: String, place: TextPlace = TextPlace.WHOLE): ScreenSnapshot = screen.copy(
             elements = screen.elements.map { field ->

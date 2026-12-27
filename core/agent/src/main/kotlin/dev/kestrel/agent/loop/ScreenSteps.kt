@@ -286,11 +286,12 @@ internal class ScreenSteps(private val run: TaskRun) {
         pressed: () -> Unit = {},
     ): Done {
         val field = entry?.key
+        // The field's text that this step decides on; the port adds nothing beside another one ([ScreenAction.SetText]).
+        val held = field?.let(before::element)?.text.orEmpty()
         val oneLine = given is AgentCall.TypeText && field != null && OneLineText.hasBreak(given.text) &&
             !run.ports.screen.takesLineBreaks(field, entry.expect)
         val call = if (given is AgentCall.TypeText && oneLine) {
-            // The port types nothing when the field's text is no longer the one of [before], which its label shows ([Expect]).
-            val text = OneLineText.of(given.text, before.element(field)?.text.orEmpty(), given.at)
+            val text = OneLineText.of(given.text, held, given.at)
                 ?: return Done(given.tool, Outcome.Failed(OneLineText.REFUSED), entry, after = run.fresh())
             given.copy(text = text)
         } else {
@@ -304,7 +305,7 @@ internal class ScreenSteps(private val run: TaskRun) {
             run.vault.reveal(typed.text)
         }
         val press = ActionMapper.press(category, confirmed)
-        val action = ActionMapper.screenAction(call, run.observation.table, revealed, press)
+        val action = ActionMapper.screenAction(call, run.observation.table, revealed, held, press)
             ?: return Done(call.tool, Outcome.Failed(NOTHING_TO_ACT_ON), entry, after = before)
         val requested = if (action is ScreenAction.Scroll) action.copy(measure = run.scrollMeasure) else action
         var outcome = run.acting(changes = call !is AgentCall.Scroll && call !is AgentCall.Back && call !is AgentCall.Home) {
@@ -329,7 +330,8 @@ internal class ScreenSteps(private val run: TaskRun) {
             after = run.fresh()
             changed = Changes.outcome(before, after, key, run.settings::closed)
         }
-        var safety = SafetyCheck.afterAction(acted, before, after, run.safety)
+        // A step that the port stopped before anything went to the app typed nothing that the check before a send may expect.
+        var safety = if (outcome.untouched) run.safety else SafetyCheck.afterAction(acted, before, after, run.safety)
         // A share target can show the chat that a press sent to only after the press has settled, such as a chat that opens
         // in a new activity on a slow phone, and the screens in between show neither (D14, D24). So a press of share flow
         // [shareFlow] is judged on the first screen that ends the flow or changes within the same screen, as a row that only

@@ -102,7 +102,7 @@ class ToStringTest {
             observation.table,
             observation.table.entries.first(),
             Expect(marker, marker, marker, editable = true, password = false, checkable = false),
-            ScreenAction.SetText(marker, Expect(marker, null, null, editable = true, password = false, checkable = false), marker),
+            ScreenAction.SetText(marker, Expect(marker, null, null, editable = true, password = false, checkable = false), marker, held = marker),
             ActionOutcome(done = false, reason = marker),
             DataResult.Ok(listOf(DataLine(marker, listOf(DataField("name", marker)))), note = marker),
             DataResult.Opens(IntentSpec("android.intent.action.SEND", marker, marker, extras = mapOf("text" to IntentExtra.Text(marker), "items" to IntentExtra.ContentUris(listOf(marker))), type = marker, readable = listOf(marker)), marker),

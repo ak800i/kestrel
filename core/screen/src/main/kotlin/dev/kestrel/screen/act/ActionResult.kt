@@ -24,7 +24,8 @@ enum class ActionMethod {
 sealed interface ActionResult {
     data class Done(val method: ActionMethod, val measured: MeasuredScroll? = null) : ActionResult
 
-    data class Failed(val reason: String) : ActionResult
+    /** [untouched] says that Kestrel's own check stopped the action before anything went to the app. */
+    data class Failed(val reason: String, val untouched: Boolean = false) : ActionResult
 
     companion object {
         /** What `ScreenActions.scroll` gives when nothing on the screen scrolls in the asked direction. */
@@ -38,6 +39,12 @@ sealed interface ActionResult {
          * (design spec, section 9.2). The instant commands say "The screen changed. Say it again." for it.
          */
         val CHANGED = Failed("The element changed.")
+
+        /**
+         * A text that Kestrel did not add to a field, because the field no longer held the text that the addition was decided
+         * on, such as an app's draft that came back with the focus.
+         */
+        val HELD_CHANGED = Failed("The field's text changed before the typing, so nothing was typed. Read its text now and decide again.", untouched = true)
 
         /**
          * A press that may or may not have worked: Android answered the node action with false, although apps sometimes
