@@ -166,6 +166,23 @@ class TextEditorTest {
     }
 
     @Test
+    fun losingPasswordFocusDuringAnEditNeverTypesInTheSearchField() = runBlocking<Unit> {
+        screen.open("EditActivity", "Edit fixture", "--ez switchPasswordFocus true")
+        val password = screen.field("text_password").key
+        val search = screen.field("text_search").key
+        assertTrue(editor.focusField(password) { it.editable })
+        assertTrue(checkNotNull(editor.read(password)).password)
+
+        val result = editor.insert(password, false, "abc1", "") { it.editable }
+        val other = checkNotNull(editor.read(search))
+        assertTrue(other.focused)
+        assertFalse(other.password)
+        assertEquals("", other.text)
+        assertEquals(0, checkNotNull(editor.read(password)).text.length)
+        assertEquals(ActionResult.OTHER_TEXT, result)
+    }
+
+    @Test
     fun insertingWithOutdatedTextLeavesTheCurrentTextAlone() = runBlocking<Unit> {
         screen.open("EditActivity", "Edit fixture")
         val search = screen.field("text_search").key

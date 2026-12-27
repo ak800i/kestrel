@@ -27,7 +27,7 @@ import androidx.annotation.MainThread
  * The text fields of the editing tests in Android's own views (design spec, section 9.7):
  * - a search field with one line and the search action;
  * - a notes field with more lines;
- * - a password field with a "Show password" check box;
+ * - a password field with a "Show password" check box that can move focus to Search on a commit with `switchPasswordFocus`;
  * - a field to paste into;
  * - a phone number field that formats the number as it is typed, as a dialpad's does;
  * - a draft field that fills in a draft when it gets the focus while it is empty, as some apps do;
@@ -56,11 +56,13 @@ class EditActivity : Activity() {
         }
         notes.minLines = 3
         notes.gravity = Gravity.TOP or Gravity.START
+        val focusSearch: () -> Unit = { search.requestFocus() }
         val password = page.addField(
             R.id.text_password,
             "Password",
             R.id.text_password_state,
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            ignoreCommit = focusSearch.takeIf { intent.getBooleanExtra("switchPasswordFocus", false) },
         ) { field -> "Password: ${field.text.length} characters" }
         page.addView(
             CheckBox(this).apply {
@@ -85,7 +87,7 @@ class EditActivity : Activity() {
         }
         draft.setOnFocusChangeListener { _, focused -> if (focused && draft.text.isEmpty()) draft.setText("Dear team,") }
         val ignoreCommit: () -> Unit = {
-            if (intent.getBooleanExtra("switchFocus", false)) search.requestFocus()
+            if (intent.getBooleanExtra("switchFocus", false)) focusSearch()
         }
         page.addField(R.id.text_legacy, "Legacy", R.id.text_legacy_state, InputType.TYPE_CLASS_TEXT, ignoreCommit = ignoreCommit) { field ->
             "Legacy: \"${field.text}\" ${field.selectionStart}-${field.selectionEnd}"
