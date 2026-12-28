@@ -40,6 +40,7 @@ import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.AgentClock
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
+import dev.kestrel.agent.port.ApkLookup
 import dev.kestrel.agent.port.AppsPort
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.CalendarFilter
@@ -60,6 +61,7 @@ import dev.kestrel.agent.port.FileSort
 import dev.kestrel.agent.port.FileType
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
+import dev.kestrel.agent.port.InstalledApp
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.LauncherApp
@@ -458,6 +460,14 @@ class FakeFiles : FilePort {
     )
 
     override suspend fun open(item: FileItem): DataResult = opens
+
+    /** What `install_apk` reads of the file, and the app that is installed when it looks again. */
+    var apk: ApkLookup = ApkLookup.Failed("the test gave no APK")
+    var installedLater: InstalledApp? = null
+
+    override suspend fun apk(item: FileItem): ApkLookup = apk
+
+    override suspend fun installed(packageName: String): InstalledApp? = installedLater
 
     override fun forget() = Unit
 

@@ -38,7 +38,7 @@ internal object ContextRules {
     private val PERMISSION_IDS = setOf("permission_allow_button", "permission_deny_button", "grant_dialog")
     private val ROW_LISTS = listOf("RecyclerView", "ListView", "GridView")
     val PERMISSION_CONTROLLERS = setOf("com.google.android.permissioncontroller", "com.android.permissioncontroller")
-    val INSTALLERS = setOf("com.android.packageinstaller", "com.google.android.packageinstaller")
+    val INSTALLERS = AndroidInstaller.PACKAGES
 
     private val PLAY_WORDS = setOf("install", "update", "uninstall", "buy", "purchase", "play protect")
     private val TRAIL_WORDS = setOf(

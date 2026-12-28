@@ -1206,9 +1206,14 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
      * safety check's, when the check decided it, and [rule] the rule that handed it over.
      */
     suspend fun handOver(handOver: HandOver, tool: String, category: Category?, rule: SafetyRule): Done {
+        handOverStep(handOver, category, rule)
+        return Done(tool, result = OWNER_DID_IT_RESULT, summary = "Step $replies: $OWNER_DID_IT.", last = OWNER_DID_IT, after = fresh(), progress = true)
+    }
+
+    /** A hand-over inside a step, which the transcript shows as [handOver] of the step itself does. */
+    suspend fun handOverStep(handOver: HandOver, category: Category?, rule: SafetyRule) {
         events.decided(category, DecisionKind.HAND_OVER, handOver.text, null, rule)
         handOverOnly(handOver)
-        return Done(tool, result = OWNER_DID_IT_RESULT, summary = "Step $replies: $OWNER_DID_IT.", last = OWNER_DID_IT, after = fresh(), progress = true)
     }
 
     /** A hand-over without a step of its own, such as a Play services screen in front (D15, D16). */

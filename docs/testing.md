@@ -380,3 +380,17 @@ From plan 8H on, a run in your context counts what it used in your store (design
 - **`LearningStoreDeviceTest`** (`dev.kestrel.app.customization`) runs the learning loop's store with the real Keystore in a database file of its own, with keys of its own that it erases and an injected clock: a route line's row as plan 8E stored it reads with no uses and no stamp, and the first record stamps it; a learned memory entry expires at 60 days and 20 verified tasks, and "Put back" writes it again; a learned skill folder is marked, removed and put back private. It never reads or writes your store, and its texts are made up. `CustomizationsScreenTest` checks the Review tab's learning parts (a stopped routine, a removal with "Put back", the switch, and a skill offer's "Draft it"), and `ConversationViewsTest` the transcript's Suggestions card, both on test stores.
 - **`customization-eval -Do learning-state -Session <id>`** answers an open evaluation session's learning by counts only, never yours: `verified= lines= linesUsed= linesFailed= entries= entriesUsed= entriesFailed= files= filesFailed= skills= skillsUsed= skillsFailed= outOfDate= routinesOff= offStep=<n|none> suggestions=<route>,<memory>,<skill-offer> drafts= removals=`. The units are the session's route lines, memory entries, instructions files with text of their own and skills (design spec, section 22.8.3); a unit counts as used or failed when its usage row has uses or failed runs.
 - **The device tests' UiAutomation, checked on the JVM.** `DeviceTestSourcesTest` (`:app`'s JVM tests) fails when a source of a device-test source set (`:app`'s or `:core:privacy`'s) or of `:devicetest` asks the instrumentation for its `UiAutomation` (`getUiAutomation`, or `.uiAutomation` in Kotlin) outside comments and outside `DeviceAutomation` (above).
+
+## The file tools in tests
+
+`FileToolsDeviceTest` runs the file tools (main spec D56) on the device's own shared storage and in Android's own installer, in a folder of its own below `Download`. It needs both accesses of the page "All files access", which it does not give itself: when All-files access is taken back, Android ends Kestrel's process, and with it the test. Without them its tests are skipped. Run it only on the clean twin, kestrel-api37b, and give the accesses before it and take them back after it, also after a failure:
+
+```powershell
+adb -s <serial> shell appops set --uid dev.kestrel MANAGE_EXTERNAL_STORAGE allow
+adb -s <serial> shell appops set dev.kestrel REQUEST_INSTALL_PACKAGES allow
+# scripts\connected-test.ps1 with the class dev.kestrel.app.agent.FileToolsDeviceTest
+adb -s <serial> shell appops set --uid dev.kestrel MANAGE_EXTERNAL_STORAGE default
+adb -s <serial> shell appops set dev.kestrel REQUEST_INSTALL_PACKAGES default
+```
+
+What no instrumented test can show, because its own process ends: take the access back while a goal runs, and record whether the goal is held as after any other end of the process (main spec 14.4).

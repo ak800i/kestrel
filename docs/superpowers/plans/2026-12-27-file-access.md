@@ -28,6 +28,11 @@ This plan is `docs/superpowers/plans/2026-12-27-file-access.md`. It follows proc
 > - The owner: a delete is confirmed in every mode, Full-auto included, because it is final. A needless question, or a defence against an exotic attack, is worse for him than the risk.
 > - The six tools' texts are shorter than planned and leave out the `checklist` field, because they took a local Ollama model's room for a task (decision 2's "fewer tools cost fewer tokens").
 > - 1.4.1's routine rule covers the file tools: none is ever replayed (`Tools.NOT_IN_ROUTINES`).
+> - A text is read through 1.4.0's `LongText`, so its first 40,000 characters count, not the first 1 MB (decision 4). When the file changed between two pages, the model starts over at page 1.
+> - The file tools have a port of their own, `FilePort`, beside the other data tools, and a class of their own in the loop, `FileSteps`.
+> - `install_apk` opens only an installer whose screens the safety check protects (`AndroidInstaller`), never another app that takes APKs. Its hand-over ends once another app has been in front for more than a second, and Play Protect's questions do not end it.
+> - The device tests skip themselves without the two accesses, because Android ends Kestrel's process, and the test with it, when All-files access is taken back (`docs/testing.md`, "The file tools in tests"). What happens to a goal then needs a check by hand.
+> - `RoundOverrides.filesRoot` comes with Task 7, so until then no evaluation session may run while the phone gives Kestrel All-files access.
 
 - **The pattern to reuse.** The round reads its settings fresh in `AppGoalEnvironment.agentSettings()`; `Capabilities.of` turns them into what the round may use; `Tools.offered` and `SystemPrompt.of` read only that. 1.4.0 adds `web` and the refusal `TOOL_OFF` with a sentence for the model. File access is one more capability of the same kind.
 - **Item numbers.** `find_media` gives `m1`, and `delete_contact` deletes only what the task's newest `find_contact` listed. The model never handles addresses.

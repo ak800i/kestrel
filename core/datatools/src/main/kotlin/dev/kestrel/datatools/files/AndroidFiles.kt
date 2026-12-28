@@ -1,13 +1,16 @@
 package dev.kestrel.datatools.files
 
+import android.content.Context
 import android.os.Environment
 import android.webkit.MimeTypeMap
+import dev.kestrel.agent.port.ApkLookup
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.FileItem
 import dev.kestrel.agent.port.FileLookup
 import dev.kestrel.agent.port.FilePort
 import dev.kestrel.agent.port.FileSort
 import dev.kestrel.agent.port.FileType
+import dev.kestrel.agent.port.InstalledApp
 import java.io.File
 import java.time.ZonedDateTime
 
@@ -16,8 +19,8 @@ import java.time.ZonedDateTime
  * that the owner chose for Kestrel's customizations anew at each call, by its path below the storage, and [isAgentFree] is
  * the round's list. [address] is the address by which another app may read a file.
  */
-class AndroidFiles(private val access: FileAccess, isAgentFree: (String?) -> Boolean, ownFolder: suspend () -> String?, address: (File) -> String) : FilePort {
-    private val tool = FileTool({ FilePlaces(Environment.getExternalStorageDirectory(), listOfNotNull(ownFolder()), isAgentFree) }, ZonedDateTime::now, FileOffer(address, MimeTypeMap.getSingleton()::getMimeTypeFromExtension))
+class AndroidFiles(context: Context, private val access: FileAccess, isAgentFree: (String?) -> Boolean, ownFolder: suspend () -> String?, address: (File) -> String) : FilePort {
+    private val tool = FileTool({ FilePlaces(Environment.getExternalStorageDirectory(), listOfNotNull(ownFolder()), isAgentFree) }, ZonedDateTime::now, FileOffer(address, MimeTypeMap.getSingleton()::getMimeTypeFromExtension), AndroidApkReader(context.packageManager), access::installer)
 
     override fun allowed(): Boolean = access.allFiles()
 
@@ -36,6 +39,10 @@ class AndroidFiles(private val access: FileAccess, isAgentFree: (String?) -> Boo
     override suspend fun delete(item: FileItem): DataResult = tool.delete(item)
 
     override suspend fun open(item: FileItem): DataResult = tool.open(item)
+
+    override suspend fun apk(item: FileItem): ApkLookup = tool.apk(item)
+
+    override suspend fun installed(packageName: String): InstalledApp? = tool.installed(packageName)
 
     override fun forget() = tool.forget()
 

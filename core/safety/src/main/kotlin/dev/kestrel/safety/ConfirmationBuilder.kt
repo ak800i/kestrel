@@ -183,10 +183,10 @@ object ConfirmationBuilder {
         return "Delete $what from ${place(file.folder)}? It can't be undone."
     }
 
-    private fun place(folder: String): String = oneLine(folder).ifEmpty { "the top folder" }
+    internal fun place(folder: String): String = oneLine(folder).ifEmpty { "the top folder" }
 
     // A file's name may hold a line break, which would look like a line of Kestrel's own.
-    private fun oneLine(name: String): String = name.replace(BREAKS, " ")
+    internal fun oneLine(name: String): String = name.replace(BREAKS, " ")
 
     /** An https link's host; for another scheme "a <scheme> link", because `whatsapp://send` names an action, not a host. */
     private fun linkPlace(link: String): String? {

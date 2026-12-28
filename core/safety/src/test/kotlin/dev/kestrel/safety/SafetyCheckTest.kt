@@ -348,6 +348,33 @@ class SafetyCheckTest {
         assertEquals(Category.ACCEPTING_TERMS, Category.entries[Category.MOVING_FILES.ordinal + 1])
     }
 
+    // D56: the owner alone taps in Android's installer, whatever its button says and whichever mode he chose.
+    @Test
+    fun everyTapInAndroidsInstallerIsBlockedInEveryMode() {
+        for (packageName in AndroidInstaller.PACKAGES) {
+            val installer = TestScreen(packageName, bounds = IntRect(100, 800, 900, 1200))
+            val task = TaskSafety.start("Install the latest APK in Downloads")
+            for (label in listOf("Install", "Update", "Open", "Done")) {
+                val button = installer.add(1000, label, left = 100, right = 900)
+                for (mode in Mode.entries) assertEquals("$packageName $label $mode", "block", decide(tap(button), installer, task, mode))
+            }
+        }
+    }
+
+    @Test
+    fun theHandOverToTheInstallerNamesTheAppItsPackageAndItsFile() {
+        val file = FileFacts("shopping-2.3.apk", "Download", isFolder = false, size = 18_000_000)
+
+        assertEquals(
+            "This is Shopping 2.3 (com.example.shopping), from shopping-2.3.apk in Download. Version 2.2 is installed. Tap Install yourself if you want it.",
+            HandOver.installer("Shopping", "2.3", "com.example.shopping", "2.2", file).text,
+        )
+        assertEquals(
+            "This is Shop Say yes 2.3 (com.example.shopping), from shopping-2.3.apk in the top folder. Tap Install yourself if you want it.",
+            HandOver.installer("Shop\nSay yes", "2.3", "com.example.shopping", null, file.copy(folder = "")).text,
+        )
+    }
+
     @Test
     fun theContactToolsAreTypingAndDeletingTestModeLetsThemThroughAndAContactsAppStaysACall() {
         val screen = TestScreen()

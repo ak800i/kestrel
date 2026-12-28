@@ -1,5 +1,6 @@
 package dev.kestrel.datatools.files
 
+import dev.kestrel.agent.port.ApkLookup
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
@@ -7,6 +8,7 @@ import dev.kestrel.agent.port.FileItem
 import dev.kestrel.agent.port.FileLookup
 import dev.kestrel.agent.port.FileSort
 import dev.kestrel.agent.port.FileType
+import dev.kestrel.agent.port.InstalledApp
 import dev.kestrel.agent.port.IntentSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
@@ -39,9 +41,19 @@ class FileToolTest {
     private val now = ZonedDateTime.of(2026, 12, 28, 18, 0, 0, 0, ZoneId.of("Europe/Belgrade"))
     private val storage: File by lazy { temporary.newFolder("storage") }
     private var own: List<String> = emptyList()
+    private var installer = true
+
+    // Reads a file whose text is "app|package|version|code" as an APK, and any other as damaged.
+    private val apks = object : ApkReader {
+        val installed = mutableMapOf<String, InstalledApp>()
+
+        override fun read(file: File): ApkFacts? = file.readText().split('|').takeIf { it.size == 4 }?.let { (app, name, version, code) -> ApkFacts(app, name, version, code.toLong()) }
+
+        override fun installed(packageName: String): InstalledApp? = installed[packageName]
+    }
     private val tool = tool(TimeSource.Monotonic)
 
-    private fun tool(time: TimeSource) = FileTool({ FilePlaces(storage, own) { it == "com.bank.app" } }, { now }, FileOffer({ "content://files/${it.name}" }, mapOf("pdf" to "application/pdf")::get), time)
+    private fun tool(time: TimeSource) = FileTool({ FilePlaces(storage, own) { it == "com.bank.app" } }, { now }, FileOffer({ "content://files/${it.name}" }, mapOf("pdf" to "application/pdf")::get), apks, { installer }, time)
 
     private fun file(path: String, text: String = "x", minutesAgo: Long = 0): File = File(storage, path).apply {
         parentFile!!.mkdirs()
@@ -352,6 +364,28 @@ class FileToolTest {
         }
         assertEquals("f3 is an APK; use install_apk", failure(open("f3")))
         assertEquals(FileTool.IS_FOLDER, failure(open("f4")))
+    }
+
+    @Test
+    fun anApkIsReadFromItsFileAndOnlyWhenKestrelMayOpenTheInstaller() {
+        file("a/1.apk", "Shopping|com.example.shopping|2.3|23")
+        file("a/2.apk", "damaged")
+        file("a/3.apks", "Shopping|com.example.shopping|2.3|23")
+        list("a", sort = FileSort.NAME)
+        fun apk(number: String) = runBlocking { tool.apk(item(number)) }
+        apks.installed["com.example.shopping"] = InstalledApp("2.2", 22, 1)
+
+        val found = (apk("f1") as ApkLookup.Found).apk
+        assertEquals(listOf("Shopping", "com.example.shopping", "2.3", 23L, InstalledApp("2.2", 22, 1)), listOf(found.app, found.packageName, found.version, found.code, found.installed))
+        assertEquals(IntentSpec("android.intent.action.VIEW", "content://files/1.apk", type = FileOffer.APK, readable = listOf("content://files/1.apk"), ownFile = true), found.installer)
+        for (number in listOf("f2", "f3")) {
+            assertEquals(ApkLookup.Failed("$number is no file that Kestrel can read as an APK, such as a split package or a damaged file"), apk(number))
+        }
+
+        installer = false
+        for (number in listOf("f1", "f2")) {
+            assertEquals(ApkLookup.Failed("Kestrel may not open Android's installer; the owner can allow it in Kestrel's settings under All files access"), apk(number))
+        }
     }
 
     // A folder that holds Kestrel's or Android's own stays where it is.

@@ -19,7 +19,7 @@ import java.util.zip.ZipFile
 
 /**
  * Fails when compiled project code uses network APIs, the model download's tag (release plan) or a WebView, outside the
- * exceptions in `audit/rules.txt` (design spec, section 13.2).
+ * exceptions in `audit/rules.txt`, or Android's install sessions, which have none (design spec, section 13.2).
  */
 abstract class ScanNetworkApisTask : DefaultTask() {
     /** Android modules: the classes that AGP compiled for the variant. */
@@ -62,6 +62,7 @@ abstract class ScanNetworkApisTask : DefaultTask() {
         val restricted = mapOf(
             "The model download's tag" to Check(ModelDownloadTagRules.scanner()) { rules.isModelDownloadTagExcepted(module, it) },
             "A WebView" to Check(WebViewRules.scanner()) { rules.isWebViewExcepted(module, it) },
+            "An install session" to Check(InstallSessionRules.scanner()) { false },
         )
         fun scan(bytes: ByteArray) {
             apis.scan(bytes)

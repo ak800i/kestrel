@@ -1,5 +1,7 @@
 package dev.kestrel.datatools.files
 
+import dev.kestrel.agent.port.Apk
+import dev.kestrel.agent.port.ApkLookup
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
@@ -7,6 +9,7 @@ import dev.kestrel.agent.port.FileItem
 import dev.kestrel.agent.port.FileLookup
 import dev.kestrel.agent.port.FileSort
 import dev.kestrel.agent.port.FileType
+import dev.kestrel.agent.port.InstalledApp
 import dev.kestrel.commands.text.ByteSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,12 +27,15 @@ import kotlin.time.TimeSource
 /**
  * The files of one round (D56; spec 11.5): the numbers `f1`, `f2`, … that `list_files` gives, each of which keeps naming
  * its file for the round, and what the file tools do with them. [places] says anew at each call where they may work, [now]
- * is the phone's time in its zone, and [offer] gives another app a file.
+ * is the phone's time in its zone, [offer] gives another app a
+ * file, [apks] reads APKs, and [mayOpenInstaller] says whether Android lets Kestrel open the installer.
  */
 class FileTool(
     private val places: suspend () -> FilePlaces,
     private val now: () -> ZonedDateTime,
     private val offer: FileOffer,
+    private val apks: ApkReader,
+    private val mayOpenInstaller: () -> Boolean,
     private val time: TimeSource = TimeSource.Monotonic,
 ) {
     // Each file's number by its path; a number is never given twice.
@@ -218,6 +224,23 @@ class FileTool(
         }
     }
 
+    /**
+     * What `install_apk` needs of [item]. Kestrel looks first whether it may open the installer at all, because Android would
+     * otherwise show a question of its own.
+     */
+    suspend fun apk(item: FileItem): ApkLookup = withContext(Dispatchers.IO) {
+        val file = places().file(item.path)
+        when {
+            !mayOpenInstaller() -> ApkLookup.Failed(NO_INSTALLER)
+            file == null -> ApkLookup.Failed(CLOSED)
+            else -> apks.read(file)?.takeIf { isApk(item) }?.let { apk ->
+                ApkLookup.Found(Apk(apk.app, apk.packageName, apk.version, apk.code, apks.installed(apk.packageName), offer.view(file)))
+            } ?: ApkLookup.Failed("${item.number} is no file that Kestrel can read as an APK, such as a split package or a damaged file")
+        }
+    }
+
+    suspend fun installed(packageName: String): InstalledApp? = withContext(Dispatchers.IO) { apks.installed(packageName) }
+
     private fun isApk(item: FileItem) = !item.isFolder && FileKind.of(item.name) == FileKind.APK
 
     /** Drops every number of the round. */
@@ -233,6 +256,7 @@ class FileTool(
         const val FULL = "the folder is not empty, also when it holds only hidden files; Kestrel deletes only an empty one"
         private const val NOT_DONE = "Android did not let Kestrel do this; nothing was done"
         private const val NAME_BYTES = 255
+        const val NO_INSTALLER = "Kestrel may not open Android's installer; the owner can allow it in Kestrel's settings under All files access"
         const val IS_FOLDER = "that is a folder; list it with list_files"
         const val GUESSED = "Kestrel guessed the text's encoding."
         const val UNREADABLE = "Android does not let Kestrel read this folder"

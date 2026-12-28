@@ -723,7 +723,7 @@ class AppGraph(context: Context) {
     private val webAccess = WebAccess(networkPolicy::openWeb, { address, taskId -> webClient.get(address, taskId) }, { page, taskId -> pageRenderer.render(page, taskId) })
 
     /** The file tools of a round, which stay out of the folder that the owner chose for his customizations (D56). */
-    private val roundFiles = RoundFiles(FileAccess(appContext), { SharedFileProvider.address(appContext, it) }) { SettingsFolderStore(settings).setting().record?.let { ExternalStorageIds.primaryPath(it.tree) } }
+    private val roundFiles = RoundFiles(appContext, FileAccess(appContext), { SharedFileProvider.address(appContext, it) }) { SettingsFolderStore(settings).setting().record?.let { ExternalStorageIds.primaryPath(it.tree) } }
 
     /** What each round of a goal needs from Kestrel's parts (design 5.5 and 7.1 of sub-project 7); the debug hooks read it. */
     internal val goalEnvironment: AppGoalEnvironment by lazy {

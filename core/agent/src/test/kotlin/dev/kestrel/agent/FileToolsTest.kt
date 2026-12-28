@@ -1,11 +1,20 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.port.Apk
+import dev.kestrel.agent.port.ApkLookup
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.FileItem
+import dev.kestrel.agent.port.HandOverEnd
+import dev.kestrel.agent.port.InstalledApp
+import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.ScreenAction
+import dev.kestrel.agent.testing.ScreenBuilder
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.safety.HandOver
+import dev.kestrel.safety.HandOverKind
 import dev.kestrel.safety.Mode
 import dev.kestrel.safety.SafetySettings
 import kotlinx.coroutines.test.runTest
@@ -164,6 +173,98 @@ class FileToolsTest {
         other.run("Open the report in Viber")
         assertTrue(other.lastRequestText().contains("open_file f1 → failed: \"Viber\" doesn't open this file"))
         for (harness in listOf(kestrel, none, other)) assertTrue(harness.screen.sent.isEmpty())
+    }
+
+    private val installerScreen = ScreenBuilder.screen("com.google.android.packageinstaller") {
+        text("Shopping", top = 900)
+        button("Update", top = 1100)
+        button("Install", top = 1300)
+    }
+    private val before = InstalledApp("2.2", 22, updated = 1)
+
+    // The owner's phone after `install_apk` opened the installer: he ends the hand-over with [end], and [later] is installed then.
+    private fun installing(end: HandOverEnd, later: InstalledApp?, vararg then: JsonObject, installed: InstalledApp? = before, mode: Mode = Mode.STANDARD): Harness =
+        harness(file("install_apk", "file" to "f1"), *then, safety = SafetySettings(testMode = false, mode = mode)).apply {
+            data.files.items["f1"] = FileItem("f1", "Download/shopping-2.3.apk", isFolder = false, size = 18_000_000, modified = 1)
+            val address = "content://dev.kestrel.files/storage/shopping-2.3.apk"
+            val intent = IntentSpec(IntentSpec.VIEW, address, type = "application/vnd.android.package-archive", readable = listOf(address), ownFile = true)
+            data.files.apk = ApkLookup.Found(Apk("Shopping", "com.example.shopping", "2.3", 23, installed, intent))
+            data.files.installedLater = later
+            screen.installed += setOf("com.google.android.packageinstaller", "com.example.other.installer")
+            screen.resolver = { it.packageName }
+            screen.onOpen(installerScreen)
+            owner.handOverEnds += end
+        }
+
+    @Test
+    fun theOwnerInstallsTheAppHimselfAndTheAnswerIsWhatAndroidSaysThen() = runTest {
+        val new = InstalledApp("2.3", 23, updated = 2)
+        val installed = "the app is installed · app: \"Shopping\" · package: \"com.example.shopping\" · version: \"2.3\""
+        val still = "the app of this file was not installed; the phone still has the version below"
+        val cases = listOf(
+            Triple(before, new, installed),
+            Triple(null, new, installed),
+            // The same version again, which the update's time tells from no installation at all.
+            Triple(InstalledApp("2.3", 23, updated = 1), new, installed),
+            Triple(InstalledApp("2.3", 23, updated = 1), InstalledApp("2.3", 23, updated = 1), "$still · app: \"Shopping\" · package: \"com.example.shopping\" · version: \"2.3\""),
+            Triple(before, before, "$still · app: \"Shopping\" · package: \"com.example.shopping\" · version: \"2.2\""),
+            Triple(null, null, "Kestrel sees no such app on the phone: it was not installed, or Android does not show it to Kestrel · app: \"Shopping\" · package: \"com.example.shopping\""),
+        )
+        for ((earlier, later, words) in cases) {
+            for (mode in Mode.entries) {
+                val harness = installing(HandOverEnd.DONE_BY_ITSELF, later, installed = earlier, mode = mode)
+
+                val report = harness.run("Install the latest APK in the Downloads folder")
+
+                assertEquals("com.google.android.packageinstaller", harness.screen.sent.single().packageName)
+                val version = earlier?.let { " Version ${it.version} is installed." }.orEmpty()
+                assertEquals(
+                    HandOver(HandOverKind.INSTALL, "This is Shopping 2.3 (com.example.shopping), from shopping-2.3.apk in Download.$version Tap Install yourself if you want it."),
+                    harness.owner.handOvers.single(),
+                )
+                assertTrue(harness.lastRequestText(), harness.lastRequestText().contains("install_apk f1 → ok (1 item).\n$words"))
+                assertEquals(words == installed, "the owner installed Shopping 2.3" in report.ledger)
+                assertTrue(harness.owner.confirmations.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun cancelAndTheThreeMinutesEndTheTaskAndContinueGoesOn() = runTest {
+        assertEquals(EndReason.CANCELLED, installing(HandOverEnd.CANCELLED, before).run("Install it").end)
+        assertEquals(EndReason.HAND_OVER_EXPIRED, installing(HandOverEnd.EXPIRED, before).run("Install it").end)
+        val continued = installing(HandOverEnd.CONTINUED, before)
+        assertEquals(EndReason.FAILED_BY_MODEL, continued.run("Install it").end)
+        assertTrue(continued.lastRequestText().contains("the phone still has the version below"))
+    }
+
+    // Kestrel's only part in the installer is to open it: a press there that the model asks for never happens.
+    @Test
+    fun aTapInTheInstallerRightAfterItOpenedIsBlockedInEveryMode() = runTest {
+        for (mode in Mode.entries) {
+            for (label in listOf("Install", "Update")) {
+                val harness = installing(HandOverEnd.CONTINUED, before, call("tap", label, null, null, "reason" to "Installing it", "category" to "reading"), mode = mode)
+
+                harness.run("Install the latest APK in the Downloads folder")
+
+                assertTrue("$mode $label", harness.lastRequestText().contains("refused: This is a protected screen, where Kestrel never acts."))
+                assertTrue(harness.screen.actions.all { it is ScreenAction.Launch })
+            }
+        }
+    }
+
+    @Test
+    fun withoutTheSecondAccessOrAnInstallerNothingOpens() = runTest {
+        val closed = installing(HandOverEnd.CONTINUED, before)
+        closed.data.files.apk = ApkLookup.Failed("Kestrel may not open Android's installer; the owner can allow it in Kestrel's settings under All files access")
+        closed.run("Install it")
+        assertTrue(closed.lastRequestText().contains("install_apk f1 → failed: Kestrel may not open Android's installer; the owner can allow it in Kestrel's settings under All files access."))
+
+        val other = installing(HandOverEnd.CONTINUED, before)
+        other.screen.installed = setOf("com.example.other.installer")
+        other.run("Install it")
+        assertTrue(other.lastRequestText().contains("failed: this phone has no installer of Android's that Kestrel knows"))
+        for (harness in listOf(closed, other)) assertTrue(harness.screen.sent.isEmpty() && harness.owner.handOvers.isEmpty())
     }
 
     // Only the file tools' own intents are no links: an address that the model writes stays one, whatever it names.

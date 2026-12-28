@@ -2,6 +2,9 @@ package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.DataResultText
 import dev.kestrel.agent.port.ActionOutcome
+import dev.kestrel.agent.port.Apk
+import dev.kestrel.agent.port.ApkLookup
+import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.FileItem
@@ -11,9 +14,12 @@ import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.tools.ActionMapper
 import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.safety.AndroidInstaller
 import dev.kestrel.safety.FileFacts
+import dev.kestrel.safety.HandOver
 import dev.kestrel.safety.Proposal
 import dev.kestrel.safety.SafetyCheck
+import dev.kestrel.safety.SafetyRule
 import dev.kestrel.screen.model.ScreenSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,7 +80,12 @@ internal class FileSteps(private val run: TaskRun) {
                 else -> Prepared.Stop(result(call, opens))
             }
         }
-        else -> Prepared.Stop(failed(call, "Kestrel cannot do this yet"))
+        is AgentCall.InstallApk -> found(call, call.file) { item ->
+            when (val apk = files.apk(item)) {
+                is ApkLookup.Failed -> Prepared.Stop(failed(call, apk.reason))
+                is ApkLookup.Found -> proposal(call, item).let { Prepared.Step(it) { install(call, item, apk.apk, it) } }
+            }
+        }
     }
 
     // What [prepared] makes of the file that [number] names, as it is now.
@@ -117,6 +128,30 @@ internal class FileSteps(private val run: TaskRun) {
                 result(call, DataResult.Ok(listOf(DataLine(opens.done, emptyList()))), shown.screen)
             }
         }
+    }
+
+    // Opens Android's installer and hands over to the owner, who alone taps Install, in every mode (spec 12.3). Afterwards
+    // Kestrel asks Android what is installed. The installer is one whose screens the safety check guards, never another app
+    // that takes APKs.
+    private suspend fun install(call: AgentCall.InstallApk, item: FileItem, apk: Apk, proposal: Proposal): Done {
+        val installer = run.ports.screen.handlers(apk.installer).firstOrNull { it in AndroidInstaller.PACKAGES } ?: return failed(call, NO_INSTALLER)
+        when (val shown = show(call, apk.installer.copy(packageName = installer), proposal)) {
+            is Shown.Not -> return shown.done
+            is Shown.At -> if (!shown.arrived) return failed(call, "Android's installer did not come to the front")
+        }
+        run.ledger.add("opened Android's installer for ${shown(item.name)}")
+        val file = requireNotNull(proposal.file)
+        run.handOverStep(HandOver.installer(apk.app, apk.version, apk.packageName, apk.installed?.version, file), category = null, SafetyRule.PROTECTED)
+        val now = files.installed(apk.packageName)
+        val installed = now != null && now.code == apk.code && now.updated != apk.installed?.updated
+        if (installed) run.ledger.add("the owner installed ${shown(apk.app)} ${shown(apk.version)}")
+        val words = when {
+            installed -> "the app is installed"
+            now != null -> "the app of this file was not installed; the phone still has the version below"
+            else -> "Kestrel sees no such app on the phone: it was not installed, or Android does not show it to Kestrel"
+        }
+        val fields = listOfNotNull(DataField("app", apk.app), DataField("package", apk.packageName), now?.let { DataField("version", it.version) })
+        return result(call, DataResult.Ok(listOf(DataLine(words, fields))), run.fresh())
     }
 
     private sealed interface Shown {
@@ -186,6 +221,7 @@ internal class FileSteps(private val run: TaskRun) {
     override fun toString(): String = "FileSteps(texts=${texts.size})"
 
     private companion object {
+        const val NO_INSTALLER = "this phone has no installer of Android's that Kestrel knows"
         const val CHANGED_TEXT = "the file changed since you read it; read it again from page 1"
     }
 }
