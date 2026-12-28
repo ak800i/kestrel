@@ -110,7 +110,11 @@ internal object TaskText {
         return Redacted.kestrel("Steps left: $left of $of.$last")
     }
 
-    const val LAST_STEP = "This is the last step: finish or fail now."
+    /** The notice of a round that does not close, which leaves the choice to the model: its last action may complete the task. */
+    const val LAST_STEP = "This is the last action: the run ends right after it, and nothing can be checked or reported afterwards. " +
+        "If one more action completes the task, take it; otherwise finish or fail now."
+
+    /** The notice of a closing reply, which runs no action any more; the last action came before it, without a notice. */
     const val CLOSING = "This is the last step: finish if the task is done, or fail if it cannot be done. Any other call is not run, " +
         "and Kestrel asks the owner whether to go on."
     const val NOT_RUN_AT_LIMIT = "Not run: the steps are used up."

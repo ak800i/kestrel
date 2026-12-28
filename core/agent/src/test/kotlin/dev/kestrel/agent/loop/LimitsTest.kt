@@ -176,7 +176,9 @@ class LimitsTest {
         assertEquals(3, refused.model.requests.size)
     }
 
-    // A benchmark's step budget is the benchmark's, so its round gets no closing reply.
+    // A benchmark's step budget is the benchmark's, so its round gets no closing reply. The last step still runs any action,
+    // and its notice leaves the choice to the model: RetroPlaylistDuration failed one tap short, because it said "finish or
+    // fail now" (plan 9B, A95).
     @Test
     fun aRoundThatDoesNotCloseGetsNoReplyAfterItsLastStep() = runTest {
         val harness = harness(goingOn(2) + done)
@@ -185,7 +187,12 @@ class LimitsTest {
 
         assertEquals(EndReason.PAUSED_AT_LIMIT, report.end)
         assertEquals(2, harness.model.requests.size)
-        assertEquals("Steps left: 1 of 2. ${TaskText.LAST_STEP}", stepsLeft(harness.model.requests.last()).last())
+        assertEquals(2, harness.screen.actions.size)
+        assertEquals(
+            "Steps left: 1 of 2. This is the last action: the run ends right after it, and nothing can be checked or reported afterwards. " +
+                "If one more action completes the task, take it; otherwise finish or fail now.",
+            stepsLeft(harness.model.requests.last()).last(),
+        )
     }
 
     @Test
