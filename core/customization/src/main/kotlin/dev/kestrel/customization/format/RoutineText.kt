@@ -46,7 +46,7 @@ object RoutineText {
             Tools.OPEN_URL -> "Open the link ${argument(step, "url").orEmpty()}".trimEnd()
             Tools.OPEN_DEEP_LINK -> "Open the link ${argument(step, "uri").orEmpty()}".trimEnd() + (argument(step, "app")?.let { " in $it" } ?: "")
             Tools.OPEN_SETTINGS -> "Open the settings page ${argument(step, "page").orEmpty()}".trimEnd()
-            Tools.TAP -> "Tap ${target(step)}"
+            Tools.TAP -> "Tap ${target(step)}" + (step.switchedTo?.let { if (it) ", unless it is on" else ", unless it is off" } ?: "")
             Tools.LONG_PRESS -> "Long-press ${target(step)}"
             Tools.SET_SLIDER -> "Move the slider ${target(step)}"
             Tools.TYPE_TEXT -> "Type ${step.text?.let(ScreenText::quoteWhole) ?: "nothing"}" + (step.label?.let { " into $it" } ?: "")

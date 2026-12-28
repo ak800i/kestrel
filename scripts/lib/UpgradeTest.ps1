@@ -85,8 +85,9 @@ $UpgradeTestRoutineName = 'Upgrade views'
 $UpgradeTestSignature = 'fixtures.show.views'
 # The routine's phrasings, which the stub gives for make_routine: each holds the fixture app's name, as Kestrel requires
 # of a routine that opens an app, and the label that the routine taps, because since 1.4.1 a replay uses only what the
-# request says (spec 11.9); the first is the new release's command that must replay the routine.
-$UpgradeTestPhrasings = @('tap remember me on the views page in kestrel fixtures', 'check remember me on the views page in kestrel fixtures', 'set remember me on the views page in kestrel fixtures')
+# request says (spec 11.9); the first is the new release's command that must
+# replay the routine: it says "toggle", because an old release recorded no state of the check box.
+$UpgradeTestPhrasings = @('toggle remember me on the views page in kestrel fixtures', 'check remember me on the views page in kestrel fixtures', 'set remember me on the views page in kestrel fixtures')
 # Datamarking's mark, which stands for a space inside a quoted text of a request (Normalizer.DATAMARK).
 $UpgradeTestDatamark = [char]0x02C6
 

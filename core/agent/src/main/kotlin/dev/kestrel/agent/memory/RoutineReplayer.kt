@@ -1,9 +1,11 @@
 package dev.kestrel.agent.memory
 
+import dev.kestrel.agent.loop.Done
 import dev.kestrel.agent.loop.RunEvents
 import dev.kestrel.agent.loop.TaskRun
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.ScreenText
+import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.ParsedCall
 import dev.kestrel.agent.tools.ToolArguments
 import dev.kestrel.agent.tools.Tools
@@ -36,7 +38,8 @@ import kotlinx.serialization.json.contentOrNull
  * replay as it cancels a task. A routine with a tool that the round does not offer, such as a data tool while "Use data
  * tools" is off, or whose steps do not carry out the request word for word ([RoutineRequest]), runs no step at all: the agent
  * takes the task over, and the routine is not counted as failing. An element that is not unique on its screen, such as a
- * row's button, is never replayed.
+ * row's button, is never replayed. A tap on a switch presses only when the switch does not show the recorded state yet, and
+ * its state is checked afterwards ([SwitchStates]).
  */
 internal class RoutineReplayer(private val run: TaskRun) {
     /** How a routine's replay ended (spec 11.9 and 22.8.2). */
@@ -62,6 +65,7 @@ internal class RoutineReplayer(private val run: TaskRun) {
         val routine = match.routine
         val total = routine.steps.size
         val values = values(match)
+        val toggles = RoutineRequest.toggles(match.said)
         // Whether the step before brought a screen that nobody checked yet.
         var unchecked = false
         fun failedAt(index: Int, fault: ReplayFault, what: String) = ReplayEnd.Stopped(
@@ -90,15 +94,24 @@ internal class RoutineReplayer(private val run: TaskRun) {
             if ((step.tool in Tools.ON_SCREEN || unchecked) && step.before != null && !step.before.sameScreen(observation.signature)) {
                 return failed(ReplayFault.SCREEN_BEFORE, "the screen before it was not the recorded one")
             }
-            if (step.labelSlot == null && step.key != null && !unique(snapshot, step.key)) {
+            val key = step.key?.let { SwitchStates.find(snapshot, it) ?: it }
+            if (step.labelSlot == null && key != null && !unique(snapshot, key)) {
                 return failed(ReplayFault.NOT_UNIQUE, "its element is one of several like it")
             }
-            val arguments = arguments(step, routine, values, observation.table) ?: return failed(ReplayFault.NO_ELEMENT, "its element was not on the screen")
+            val arguments = arguments(step, key, routine, values, observation.table) ?: return failed(ReplayFault.NO_ELEMENT, "its element was not on the screen")
             val call = (ToolArguments.parse(step.tool, arguments, observation.table, run.vault, run.capabilities) as? ParsedCall.Valid)?.call
                 ?: return failed(ReplayFault.ARGUMENTS, "its arguments did not fit the screen")
             val started = run.ports.clock.elapsedMillis()
+            val target = (call as? AgentCall.Tap)?.let { observation.table.entry(it.target) }
+            val press = if (toggles) Press.YES else press(step, target?.key?.let { SwitchStates.of(snapshot, it) })
+            if (press == Press.UNKNOWN) return failed(ReplayFault.SWITCH_STATE, "it presses a switch, and it is not known which state the switch should show")
             // The step's decisions and its result belong to the routine's own step, which no model chose (plan 8A).
             run.events.calling(RunEvents.routineCall(index + 1), step.tool, index + 1, ofResponse = false)
+            if (press == Press.NO) {
+                val held = "it was ${if (step.switchedTo == true) "on" else "off"} already, so it was not pressed"
+                run.replayed(Done(step.tool, target = target, result = held), started, index + 1)
+                continue
+            }
             val done = run.execute(call)
             run.replayed(done, started, index + 1)
             if (!done.executed) return failed(ReplayFault.PAUSED, "the task was paused")
@@ -110,6 +123,9 @@ internal class RoutineReplayer(private val run: TaskRun) {
             val brought = step.tool in Tools.ON_SCREEN || (step.tool != Tools.WAIT && done.after != null)
             if (brought && step.after != null && !step.after.sameScreen(ScreenSignature.of(after))) {
                 return failed(ReplayFault.SCREEN_AFTER, "the screen after it was not the recorded one")
+            }
+            if (!toggles && step.switchedTo != null && target?.key != null && !shows(step, target.key, after)) {
+                return failed(ReplayFault.STEP_FAILED, "the switch did not show the asked state after it")
             }
             // Unchecked until a step checks a screen: one that brought a screen and recorded it, or whose recorded screen
             // before it was checked; a later step that checks nothing, such as a wait without one, leaves it so.
@@ -134,7 +150,7 @@ internal class RoutineReplayer(private val run: TaskRun) {
     }
 
     // The recorded arguments with each slot's value, and the target's number in the newest observation.
-    private fun arguments(step: RoutineStep, routine: Routine, values: Map<String, String>, table: ObservationTable): JsonObject? {
+    private fun arguments(step: RoutineStep, key: String?, routine: Routine, values: Map<String, String>, table: ObservationTable): JsonObject? {
         val filled = (step.arguments ?: JsonObject(emptyMap())).mapValues { (_, value) ->
             val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return@mapValues value
             JsonPrimitive(fill(text, values))
@@ -146,12 +162,34 @@ internal class RoutineReplayer(private val run: TaskRun) {
                 val candidates = table.entries.filter { it.className == step.className && !it.label.isNullOrBlank() }
                 candidates.singleOrNull { names(routine, slot, values[slot].orEmpty(), listOfNotNull(it.label)) } ?: return null
             }
-            step.key != null -> table.byKey(step.key) ?: return null
+            key != null -> table.byKey(key) ?: return null
             "target" in filled -> return null
             else -> null
         }
         if (entry != null) filled["target"] = JsonPrimitive(entry.number)
         return JsonObject(filled)
+    }
+
+    private enum class Press { YES, NO, UNKNOWN }
+
+    // Whether [step] presses its element, which shows [now]. A row that opened another screen when it was recorded is no
+    // switch then, and a chosen radio button that closed its dialog is pressed again, which leaves it chosen.
+    private fun press(step: RoutineStep, now: SwitchStates.Reading?): Press = when {
+        step.tool != Tools.TAP -> Press.YES
+        step.switchedTo == null -> if (now == null || (!now.own && step.leaves)) Press.YES else Press.UNKNOWN
+        now?.on == null -> Press.UNKNOWN
+        now.on != step.switchedTo || (now.radio && step.leaves) -> Press.YES
+        else -> Press.NO
+    }
+
+    // Whether the recorded step brought another screen.
+    private val RoutineStep.leaves: Boolean get() = before != null && after != null && !before.sameScreen(after)
+
+    // Whether the switch with [key] shows the recorded state: on [after], or on a second look, because a radio takes a
+    // moment to turn on. A switch that went with its screen, such as a dialog's, was checked by that screen.
+    private suspend fun shows(step: RoutineStep, key: String, after: ScreenSnapshot): Boolean {
+        val now = SwitchStates.of(after, key) ?: return step.leaves
+        return now.on == step.switchedTo || SwitchStates.of(run.fresh(), key)?.on == step.switchedTo
     }
 
     // Whether the element with [key] is the only one of its kind: no other element of the screen has the same package, ID,

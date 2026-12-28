@@ -37,6 +37,9 @@ internal object RoutineRequest {
         return slots.all { slot -> steps.any { it.uses(slot) } } && steps.all { carriedOut(it, request) } && request.explained()
     }
 
+    /** Whether [said] asks to toggle something, so that a tap on a switch presses whatever its state is. */
+    fun toggles(said: String): Boolean = Request(said.replace(MARKER, " ")).toggles
+
     /** Whether [label] names a control, which each row of a list can have, and not what the element stands for. */
     fun namesAControl(label: String): Boolean = SaidValues.words(label).all { it in FIXED_CONTROLS || it in ROW_CONTROLS }
 
@@ -56,7 +59,8 @@ internal object RoutineRequest {
             Tools.OPEN_APP -> request.names(step.value("name"))
             Tools.OPEN_SETTINGS -> true.also { request.mentions(step.value("page")) }
             Tools.MEDIA_CONTROL -> true.also { MEDIA[step.value("action")]?.let(request::explain) }
-            Tools.TAP, Tools.LONG_PRESS -> element(step, key, request)
+            Tools.TAP -> element(step, key, request) && switched(step, request)
+            Tools.LONG_PRESS -> element(step, key, request)
             Tools.SET_SLIDER -> element(step, key, request) && request.percent(step.value("percent"))
             Tools.TYPE_TEXT -> request.holds(step.text ?: step.value("text"))
             Tools.SET_TIMER -> request.duration(step.value("seconds")) && request.holds(step.value("label"))
@@ -81,9 +85,17 @@ internal object RoutineRequest {
     // element is unique on its screen.
     private fun element(step: RoutineStep, key: Key?, request: Request): Boolean {
         if (step.labelSlot != null) return true
-        val label = key?.label ?: step.label ?: step.key
+        val label = (key?.label ?: step.label ?: step.key)?.let(SwitchStates::name)
         if (key != null && key.viewId.isNotEmpty() && step.before?.parts.orEmpty().any { it.viewId == key.viewId }) return true.also { request.mentions(label) }
         return !label.isNullOrBlank() && request.names(label, FIXED_CONTROLS)
+    }
+
+    // The state that the tap led to is a value as every other: a request that says "on" or "off" means that one. A switch
+    // without it, as an earlier version recorded, can only be toggled.
+    private fun switched(step: RoutineStep, request: Request): Boolean = when {
+        request.toggles -> true
+        step.switchedTo == null -> !SwitchStates.switches(step.className)
+        else -> request.states.all { it == step.switchedTo }
     }
 
     // An element's key ([dev.kestrel.screen.model.ScreenElement]): "package|viewId|label|class|position", with "~n" after a look-alike.
@@ -102,6 +114,14 @@ internal object RoutineRequest {
         private val words = values.words
         private val phones = PhoneNumbers.numbers(text)
         private val explained = mutableSetOf<Int>()
+
+        /** The states that the request asks for: "on" only as part of "turn on", because it is also a place's word. */
+        val states: Set<Boolean> = buildSet {
+            if (words.any { it in TURNS_OFF }) add(false)
+            if (words.any { it in TURNS_ON }) add(true)
+            if (words.indices.any { at -> words[at] == "on" && (words.getOrNull(at - 1) in TURNS || words.drop(at + 1).all { it in FILLERS }) }) add(true)
+        }
+        val toggles: Boolean = "toggle" in words && states.isEmpty()
 
         fun explained(): Boolean = words.indices.all { it in explained || words[it] in FILLERS }
 
@@ -213,6 +233,10 @@ internal object RoutineRequest {
         "a an the i im my me you please can could will would want to for at on in of with and that now just hey ok kestrel " +
             "molim te mi se na u za da je li mozes hocu zelim sad sada",
     )
+
+    private val TURNS = set("turn switch turned switched set")
+    private val TURNS_ON = set("enable check upali ukljuci")
+    private val TURNS_OFF = set("off disable uncheck ugasi iskljuci")
 
     private val MESSAGE = set("send text message write type tell saying posalji poruku poruka napisi pisi javi reci")
 
