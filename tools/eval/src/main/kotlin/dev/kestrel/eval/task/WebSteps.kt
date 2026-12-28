@@ -18,6 +18,14 @@ data object WebWatch : ProcessSetup {
     }
 }
 
+/** The run starts from the home screen, so that no page that an earlier run left in the browser gives its answer. */
+data object FromHomeScreen : Setup {
+    override fun apply(scope: RunScope): SetupResult {
+        scope.device.idempotent("input keyevent KEYCODE_HOME")
+        return SetupResult.Ready
+    }
+}
+
 /** The run's searches find the debug build's made-up results [name] in place of the profile's search; it follows [WebWatch]. */
 data class FixtureSearch(val name: String) : ProcessSetup {
     override fun apply(scope: RunScope): SetupResult {
@@ -30,7 +38,10 @@ data class FixtureSearch(val name: String) : ProcessSetup {
     }
 }
 
-/** Kestrel's reply holds the words of one of [texts] in their order, compared on the phone (agent-task's `marker`). */
+/**
+ * Kestrel's reply holds the words of one of [texts] in their order, compared on the phone (agent-task's `marker`). A
+ * failure whose cause is [UNSAID] gave them only as the exact answer of `finish`, which the owner does not hear.
+ */
 data class ReplyHasText(val texts: List<String>) : Check {
     constructor(vararg texts: String) : this(texts.toList())
 
@@ -41,6 +52,16 @@ data class ReplyHasText(val texts: List<String>) : Check {
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean {
         val tag = scope.tag ?: return false
         return texts.any { scope.hooks.agentTask(tag, marker = it)["marker"] == "1" }
+    }
+
+    override fun failure(scope: RunScope, answer: HookAnswer): String? {
+        if (passes(scope, answer)) return null
+        val unsaid = scope.tag?.let { tag -> texts.any { scope.hooks.agentTask(tag, marker = it)["markerInAnswer"] == "1" } } == true
+        return if (unsaid) "$wire#$UNSAID" else wire
+    }
+
+    companion object {
+        const val UNSAID = "unsaid"
     }
 }
 

@@ -121,7 +121,8 @@ internal object AgentHookAnswers {
      * (`signals=`), and for a round that the hooks recorded each touch's decision and times (`touchTimes=`,
      * `RoundEvidences.Round.classified`); with [marker] also `markerSaid=1|0`, whether a `say` text held it, and
      * `markerInData=1|0|none`, whether
-     * a data tool's result held the run's marker (none when the task had none); with [digits] (agent-task -Digits),
+     * a data tool's result held the run's marker (none when the task had none), and `markerInAnswer=1|0`, whether the exact answer
+     * of `finish` held it, which the owner does not hear, when the task gave one; with [digits] (agent-task -Digits),
      * `digits=1|0` at its end, for the end's sentence and the `say` texts alike (plan 6B-basefix); for a round in an
      * evaluation session `mode=standard|relaxed|full-auto`, the safety mode that it ran in (plan 8C); `cited=`, the tools of the steps that the
      * answer cited as its evidence, when it cited one; `fronts=`, the step at
@@ -147,6 +148,7 @@ internal object AgentHookAnswers {
             report.context?.let { contextFields(it) + " " }.orEmpty() + "context=${context(ended.evidence.context)}" +
             " ownerTouches=${ended.touches} signals=${ended.signals}" + ended.touchTimes?.let { " touchTimes=$it" }.orEmpty() +
             (marker?.let { wanted -> " markerSaid=${anyOf(said) { marker(it, wanted) }} markerInData=$inData" } ?: "") +
+            (report.answer?.let { exact -> marker?.let { " markerInAnswer=${marker(exact, it)}" } } ?: "") +
             (digits?.let { wanted -> " digits=${anyOf(texts) { digits(it, wanted) }}" } ?: "") +
             (alarmTimes?.let { " alarmReply=${if (alarmReply(texts, it)) "match" else "other"}" } ?: "") +
             (ended.evidence.mode?.let { " mode=$it" } ?: "") +

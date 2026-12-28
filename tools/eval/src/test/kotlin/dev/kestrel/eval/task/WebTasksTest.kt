@@ -12,6 +12,7 @@ class WebTasksTest {
     private var searches = 0
     private var held = 0
     private var reply = ""
+    private var exact = ""
     private var watching = false
     private var results = ""
     private val planted = mutableListOf<String?>()
@@ -25,7 +26,7 @@ class WebTasksTest {
             }
         }
         bench.adb.hook("AGENT_TASK") { extras ->
-            extras["marker"]?.let { "state=done marker=${if (it in reply) 1 else 0}" } ?: bench.end
+            extras["marker"]?.let { "state=done marker=${if (it in reply) 1 else 0} markerInAnswer=${if (it in exact) 1 else 0}" } ?: bench.end
         }
         val inbox = mutableListOf<Int>()
         bench.adb.on("^content query --uri content://sms/inbox") { if (inbox.isEmpty()) "No result found." else "Row: 0 _id=7" }
@@ -55,6 +56,18 @@ class WebTasksTest {
         ends("web_search,web_fetch,finish", cited = "web_search,web_fetch")
         reply = "It collapsed in 1950."
         assertEquals("reply-has-text", failed("web-fact"))
+        exact = "1940"
+        assertEquals("reply-has-text#unsaid", failed("web-fact"))
+    }
+
+    @Test
+    fun everyWebRunStartsFromTheHomeScreenAndNotFromThePageThatARunBeforeItLeft() {
+        ends("web_fetch,finish")
+        for (run in WebTasks.RUNS) {
+            bench.adb.commands.clear()
+            failed(run.task.name)
+            assertTrue(run.task.name, "input keyevent KEYCODE_HOME" in bench.adb.commands.takeWhile { "voice" !in it.lowercase() && "conversation" !in it.lowercase() })
+        }
     }
 
     @Test
