@@ -6,27 +6,38 @@ import java.time.LocalTime
 /**
  * The numbers, the times of day and the durations that a request says, however it says them: "half past seven", "7:30 pm"
  * and "19:30", "90 seconds" and "a minute and a half". It reads the owner's words for a check of whether he said a value,
- * so where his words leave a time open, it gives only what they say: "7" alone is 7:00 and never 19:00.
+ * so where his words leave a time open, it gives only what they say: "7" alone is 7:00 and never 19:00. Each value comes
+ * with the [words] that say it, so that the check also knows which words are left. Of Serbian it reads digits, the units
+ * of time and the parts of the day.
  */
 class SaidValues(text: String) {
-    /** The folded words, with a number apart from the letters that are written to it: "7pm" and "7 p.m." are "7 pm". */
-    private val words = Normalizer.words(text.replace(GLUED, "$1 $2").replace(DOTTED, "$1m"))
+    /** A [value] and the indices of the [SaidValues.words] that say it. */
+    class Said<T>(val value: T, val words: Set<Int>)
+
+    val words: List<String> = words(text)
 
     /** Each number, by the longest words that say it. */
-    val numbers: Set<Int> = each(::number).toSet()
+    val numbers: List<Said<Int>> = each(::number)
 
-    val times: Set<LocalTime> = each(::clock).flatMap { it.onDay() }.toSet()
+    val times: List<Said<LocalTime>> = each(::clock).flatMap { said -> said.value.onDay().map { Said(it, said.words + partOfDay(it)) } }
 
     /** Each duration, in seconds. */
-    val durations: Set<Int> = each(::duration).toSet()
+    val durations: List<Said<Int>> = each(::duration)
 
     private class Read<T>(val value: T, val end: Int)
 
     // What [read] finds from each word on that no earlier find took.
-    private fun <T> each(read: (Int) -> Read<T>?): List<T> = buildList {
+    private fun <T> each(read: (Int) -> Read<T>?): List<Said<T>> = buildList {
         var at = 0
-        while (at < words.size) at = read(at)?.also { add(it.value) }?.end ?: (at + 1)
+        while (at < words.size) {
+            val found = read(at)
+            if (found != null) add(Said(found.value, (at until found.end).toSet()))
+            at = found?.end ?: (at + 1)
+        }
     }
+
+    private fun partOfDay(time: LocalTime): Set<Int> =
+        words.indices.filterTo(mutableSetOf()) { (time.hour < 12 && words[it] in MORNING) || ((time.hour >= 12 || time.hour == 0) && words[it] in EVENING) }
 
     // The hour as said, with its minute, before the words for the part of the day count; [exact] when those say no more.
     private class Clock(val hour: Int, val minute: Int, val exact: Boolean = false)
@@ -35,7 +46,9 @@ class SaidValues(text: String) {
         SpokenNumbers.number(words.subList(at, at + count))?.takeIf { words[at] != "number" }?.let { Read(it, at + count) }
     }
 
-    private fun clock(at: Int): Read<Clock>? {
+    private fun clock(at: Int): Read<Clock>? = hands(at)?.let { if (words.getOrNull(it.end) == "oclock") Read(it.value, it.end + 1) else it }
+
+    private fun hands(at: Int): Read<Clock>? {
         NAMED[words[at]]?.let { return Read(it, at + 1) }
         val from = if (words[at] == "a" && words.getOrNull(at + 1) == "quarter") at + 1 else at
         val part = PARTS[words[from]]?.let { Read(it, from + 1) } ?: number(from)
@@ -105,19 +118,22 @@ class SaidValues(text: String) {
         return Read(quarters * unit / 4 to unit, end)
     }
 
-    private companion object {
-        const val MOST_WORDS = 5
-        val DOTTED = Regex("\\b([ap])\\.? ?m\\b", RegexOption.IGNORE_CASE)
-        val GLUED = Regex("([0-9])(\\p{L})")
-        val NAMED = mapOf("noon" to 12, "midday" to 12, "midnight" to 0).mapValues { (_, hour) -> Clock(hour, 0, exact = true) }
-        val PARTS = mapOf("half" to 30, "quarter" to 15)
-        val AFTER = setOf("past", "after")
-        val BEFORE = setOf("to", "before", "till")
-        val MINUTES = setOf("minute", "minutes", "min", "mins")
-        val MORNING = setOf("am", "morning")
-        val EVENING = setOf("pm", "afternoon", "evening", "night", "tonight")
-        val SECONDS = listOf(1 to setOf("second", "seconds", "sec", "secs"), 60 to MINUTES, 3_600 to setOf("hour", "hours", "hr", "hrs"))
+    companion object {
+        /** The folded words of [text], with a number apart from the letters that are written to it: "7pm" and "7 p.m." are "7 pm". */
+        fun words(text: String): List<String> = Normalizer.words(text.replace(GLUED, "$1 $2").replace(DOTTED, "$1m"))
+
+        private const val MOST_WORDS = 5
+        private val DOTTED = Regex("\\b([ap])\\.? ?m\\b", RegexOption.IGNORE_CASE)
+        private val GLUED = Regex("([0-9])(\\p{L})")
+        private val NAMED = mapOf("noon" to 12, "midday" to 12, "midnight" to 0).mapValues { (_, hour) -> Clock(hour, 0, exact = true) }
+        private val PARTS = mapOf("half" to 30, "quarter" to 15)
+        private val AFTER = setOf("past", "after")
+        private val BEFORE = setOf("to", "before", "till")
+        private val MINUTES = setOf("minute", "minutes", "min", "mins", "minut", "minuta", "minuti")
+        private val MORNING = setOf("am", "morning", "ujutru", "ujutro")
+        private val EVENING = setOf("pm", "afternoon", "evening", "night", "tonight", "popodne", "uvece", "veceras")
+        private val SECONDS = listOf(1 to setOf("second", "seconds", "sec", "secs", "sekund", "sekunda", "sekunde", "sekundi"), 60 to MINUTES, 3_600 to setOf("hour", "hours", "hr", "hrs", "sat", "sata", "sati"))
             .flatMap { (seconds, names) -> names.map { it to seconds } }.toMap()
-        val UNITS = SECONDS.keys + setOf("percent", "th", "st", "nd", "rd")
+        private val UNITS = SECONDS.keys + setOf("percent", "th", "st", "nd", "rd")
     }
 }

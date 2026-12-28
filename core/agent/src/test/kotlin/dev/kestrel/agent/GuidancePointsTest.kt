@@ -233,7 +233,7 @@ class GuidancePointsTest {
         val button = chat.elements.first { it.label == "Send" }
         val routine = Routine(
             name = "Send the draft",
-            phrasings = listOf("send the draft", "send my draft", "send the draft now"),
+            phrasings = listOf("send now", "press send", "press send now"),
             slots = emptyList(),
             steps = listOf(
                 RoutineStep(
@@ -249,7 +249,7 @@ class GuidancePointsTest {
             owner.confirms += ConfirmEnd.YES
         }
 
-        val report = harness.run("Send the draft")
+        val report = harness.run("Send now")
 
         assertEquals(EndReason.FINISHED, report.end)
         assertEquals(1, harness.screen.actions.size)

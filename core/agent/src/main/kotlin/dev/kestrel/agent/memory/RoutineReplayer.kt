@@ -10,11 +10,9 @@ import dev.kestrel.agent.tools.Tools
 import dev.kestrel.commands.phone.Contact
 import dev.kestrel.commands.phone.ContactMatch
 import dev.kestrel.commands.phone.ContactMatcher
-import dev.kestrel.commands.text.LabelMatcher
-import dev.kestrel.commands.text.MatchCandidate
-import dev.kestrel.commands.text.MatchDecision
-import dev.kestrel.commands.text.Strictness
+import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.screen.model.ScreenSignature
+import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.ScreenTitle
 import dev.kestrel.screen.model.ScreenTree
 import kotlinx.serialization.json.JsonObject
@@ -36,8 +34,9 @@ import kotlinx.serialization.json.contentOrNull
  * ran gets its `ACTION` entry and its ledger line (D24, D25). A mismatch, or a pause that withdrew a step, returns the
  * step's [ReplayFailure] with its note for the agent, which goes on from the screen as it is (plan 8H). A touch cancels a
  * replay as it cancels a task. A routine with a tool that the round does not offer, such as a data tool while "Use data
- * tools" is off, or with a value that the recorded task may have read ([RoutineValues]), runs no step at all: the agent
- * takes the task over, and the routine is not counted as failing.
+ * tools" is off, or whose steps do not carry out the request word for word ([RoutineRequest]), runs no step at all: the agent
+ * takes the task over, and the routine is not counted as failing. An element that is not unique on its screen, such as a
+ * row's button, is never replayed.
  */
 internal class RoutineReplayer(private val run: TaskRun) {
     /** How a routine's replay ended (spec 11.9 and 22.8.2). */
@@ -81,14 +80,18 @@ internal class RoutineReplayer(private val run: TaskRun) {
         }
         // Before the first step too: the agent reads anew what the recorded task had read, and a half of a routine that ran
         // before it would be done twice.
-        RoutineValues.unestablished(routine.steps, match.phrasing)?.let {
-            return failedAt(it, ReplayFault.VALUE_READ, "it holds a value that the request does not say and that may be another one now, so none of its steps ran")
+        if (!RoutineRequest.carriedOut(routine.steps, match.said)) {
+            return failedAt(0, ReplayFault.OTHER_REQUEST, "its steps are not exactly what the request asks for now, so none of them ran")
         }
         for ((index, step) in routine.steps.withIndex()) {
             fun failed(fault: ReplayFault, what: String) = failedAt(index, fault, what)
-            val observation = run.observe(run.fresh(), last = null, targetKey = null)
+            val snapshot = run.fresh()
+            val observation = run.observe(snapshot, last = null, targetKey = null)
             if ((step.tool in Tools.ON_SCREEN || unchecked) && step.before != null && !step.before.sameScreen(observation.signature)) {
                 return failed(ReplayFault.SCREEN_BEFORE, "the screen before it was not the recorded one")
+            }
+            if (step.labelSlot == null && step.key != null && !unique(snapshot, step.key)) {
+                return failed(ReplayFault.NOT_UNIQUE, "its element is one of several like it")
             }
             val arguments = arguments(step, routine, values, observation.table) ?: return failed(ReplayFault.NO_ELEMENT, "its element was not on the screen")
             val call = (ToolArguments.parse(step.tool, arguments, observation.table, run.vault, run.capabilities) as? ParsedCall.Valid)?.call
@@ -127,7 +130,7 @@ internal class RoutineReplayer(private val run: TaskRun) {
     // "John Smith", "the office = …" its address), as `find_contact` and `navigate` resolve aliases (D22, D23).
     private fun values(match: RoutineMatch): Map<String, String> = match.values.mapValues { (slot, value) ->
         val type = match.routine.slots.firstOrNull { it.name == slot }?.type
-        if (type == SlotType.CONTACT || type == SlotType.PLACE) run.memory.alias(value)?.takeIf { it.isNotBlank() } ?: value else value
+        if (type == SlotType.CONTACT || type == SlotType.PLACE) run.memory.alias(value, exact = true)?.takeIf { it.isNotBlank() } ?: value else value
     }
 
     // The recorded arguments with each slot's value, and the target's number in the newest observation.
@@ -151,13 +154,25 @@ internal class RoutineReplayer(private val run: TaskRun) {
         return JsonObject(filled)
     }
 
-    // Whether [value] names [labels]: a contact's first name finds its full name, as "call X" does; other slots match
-    // strictly.
+    // Whether the element with [key] is the only one of its kind: no other element of the screen has the same package, ID,
+    // label and class, and it is no control of a list's row, which another row has when it takes that place.
+    private fun unique(snapshot: ScreenSnapshot, key: String): Boolean {
+        val index = snapshot.elements.indexOfFirst { it.key == key }
+        if (index < 0) return true
+        val kind = key.substringBeforeLast('|')
+        if (snapshot.elements.count { it.key.substringBeforeLast('|') == kind } > 1) return false
+        val around = ScreenTree.ancestors(snapshot, index).map { snapshot.elements[it] }
+        val listed = around.any { it.scrollable || it.listRow != null }
+        return !listed || (around.none { it.clickable } && !RoutineRequest.namesAControl(snapshot.elements[index].label.orEmpty()))
+    }
+
+    // Whether [value] names [labels], letter by letter after the fold: a contact's first name finds its full name, as
+    // "call X" does; another slot's value is the whole label.
     private fun names(routine: Routine, slot: String, value: String, labels: List<String>): Boolean {
         if (routine.slots.firstOrNull { it.name == slot }?.type == SlotType.CONTACT) {
-            return ContactMatcher.find(value, listOf(Contact(0, labels, emptyList(), starred = false))) is ContactMatch.One
+            return ContactMatcher.exact(value, listOf(Contact(0, labels, emptyList(), starred = false))) is ContactMatch.One
         }
-        return LabelMatcher.decide(value, listOf(MatchCandidate("label", labels)), Strictness.STRICT) is MatchDecision.Found
+        return labels.any { Normalizer.normalize(it) == Normalizer.normalize(value) }
     }
 
     private fun fill(text: String, values: Map<String, String>): String =

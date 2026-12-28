@@ -79,10 +79,13 @@ class TaskMemory(private val redactor: Redactor) {
     /**
      * The value that an alias gives [name], for `find_contact` ("mom → contact Mama" gives "Mama"), `navigate` and a
      * routine's slot. The alias that resolves is present at once in a run whose model was asked, else from its first request
-     * (plan 8H: a routine's replay that finished the task counts only the routine).
+     * (plan 8H: a routine's replay that finished the task counts only the routine). With [exact], as for a routine's slot,
+     * only the key's own words name it.
      */
-    fun alias(name: String): String? {
-        val alias = keyed.filterIsInstance<MemoryEntry.Alias>().firstOrNull { MemoryKeys.decide(name, it.key) } ?: return null
+    fun alias(name: String, exact: Boolean = false): String? {
+        val aliases = keyed.filterIsInstance<MemoryEntry.Alias>()
+        val alias = aliases.firstOrNull { Normalizer.normalize(it.key) == Normalizer.normalize(name) }
+            ?: aliases.firstOrNull { !exact && MemoryKeys.decide(name, it.key) } ?: return null
         spot(alias)?.let { if (requested) present += it else entering += it }
         return alias.value.removePrefix("contact ").removePrefix("Contact ").trim()
     }
