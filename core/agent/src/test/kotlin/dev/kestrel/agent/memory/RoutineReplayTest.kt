@@ -164,10 +164,10 @@ class RoutineReplayTest {
     // that its steps acted in, as a model's steps do.
     @Test
     fun aReplayedRoutineTracesItsDataByItsOwnStepAndTheAppsThatItActedIn() = runTest {
-        val read = RoutineStep(Tools.LIST_SMS, arguments = buildJsonObject {})
+        val read = RoutineStep(Tools.FIND_CONTACT, arguments = buildJsonObject { put("name", "{contact}") })
         val harness = harness().apply {
             guidance.routines = listOf(FakeGuidance.pinned(routine.copy(steps = listOf(routine.steps[0], read) + routine.steps.drop(1))))
-            data.answer(Tools.LIST_SMS, DataResult.Ok(listOf("Hello", "Bye").map { DataLine("", listOf(DataField("from", "John"), DataField("body", it))) }, note = "Only the newest 2 messages."))
+            data.answer(Tools.FIND_CONTACT, DataResult.Ok(listOf("Smith", "Snow").map { DataLine("", listOf(DataField("name", "John $it"))) }, note = "Only the first 2 contacts."))
         }
 
         val report = harness.run("Send John a fixtures message that I'm on my way", knownNames = setOf("Ana Petrović", "John Smith"))
@@ -263,7 +263,7 @@ class RoutineReplayTest {
         val home = Screens.app("com.android.launcher3", "Home")
         val tea = Routine(
             name = "Tea",
-            phrasings = listOf("start the tea timer now", "tea timer start now", "time my tea right now"),
+            phrasings = listOf("start the 3 minute tea timer", "3 minute tea timer now", "time my tea for 3 minutes"),
             slots = emptyList(),
             steps = listOf(
                 RoutineStep(
@@ -281,7 +281,7 @@ class RoutineReplayTest {
             data.answer("set_timer", DataResult.Ok(emptyList()))
         }
 
-        val report = harness.run("Start the tea timer now")
+        val report = harness.run("Start the 3 minute tea timer")
 
         assertEquals(EndReason.FINISHED, report.end)
         assertTrue(harness.model.requests.isEmpty())

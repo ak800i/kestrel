@@ -47,9 +47,9 @@ class RoutineUseTest {
     private fun step(tool: String, on: ScreenSnapshot, label: String, arguments: JsonObject = arguments(), before: ScreenSnapshot? = null, after: ScreenSnapshot? = null) =
         RoutineStep(tool, key = key(on, label), label = label, before = before?.let(ScreenSignature::of), after = after?.let(ScreenSignature::of), arguments = arguments)
 
-    // A routine without slots whose phrasings the request "Run the fixtures check now" matches.
+    // A routine without slots whose phrasings the request "Run the fixtures check on Ana Petrović with the 3 minute tea timer" matches, and hold what the steps use.
     private fun check(vararg steps: RoutineStep) =
-        Routine("Check", listOf("run the fixtures check now", "fixtures check now please", "check the fixtures now"), emptyList(), steps.toList())
+        Routine("Check", listOf("run the fixtures check on ana petrovic with the 3 minute tea timer"), emptyList(), steps.toList())
 
     // A routine that opens [contact]'s chat by its row, whose title after the tap must name the contact.
     private val openChat = Routine(
@@ -62,7 +62,7 @@ class RoutineUseTest {
     private suspend fun replay(
         routine: Routine,
         first: ScreenSnapshot,
-        request: String = "Run the fixtures check now",
+        request: String = "Run the fixtures check on Ana Petrović with the 3 minute tea timer",
         replies: List<JsonObject> = listOf(fail),
         settings: AgentSettings = AgentSettings(safety = SafetySettings(testMode = false), datamarking = false),
         setup: Harness.() -> Unit = {},

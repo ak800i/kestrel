@@ -64,10 +64,11 @@ class RoutineMakerTest {
 
     private fun template(
         phrasings: List<String> = listOf("send {contact} a fixtures message that {text}", "tell {contact} in fixtures that {text}", "fixtures message to {contact} saying {text}"),
+        text: String = "I'm late",
         uses: List<Map<String, Any>> = listOf(
             mapOf("slot" to "contact", "step" to 1, "part" to "label", "value" to "Ana Petrović"),
             mapOf("slot" to "contact", "step" to 1, "part" to "title", "value" to "Ana Petrović"),
-            mapOf("slot" to "text", "step" to 2, "part" to "text", "value" to "I'm late"),
+            mapOf("slot" to "text", "step" to 2, "part" to "text", "value" to text),
         ),
     ): JsonObject = ScriptedModel.json(
         mapOf(
@@ -107,6 +108,27 @@ class RoutineMakerTest {
         val long = "send {contact} a fixtures message that {text} " + "and so on ".repeat(10)
         assertNull(maker.build("x", recording, template(phrasings = listOf(long, "tell {contact} in fixtures that {text}", "fixtures message to {contact} saying {text}")), emptyList()))
         assertNull(maker.build("x", recording, template(phrasings = listOf("send {contact} a fixtures [OTP_1] that {text}", "tell {contact} in fixtures that {text}", "fixtures message to {contact} saying {text}")), emptyList()))
+    }
+
+    // Spec 11.9 (1.4.1): a value that the owner did not say may be another one next time, so no routine or skill keeps it.
+    @Test
+    fun aTaskWithAValueThatTheOwnerDidNotSayIsNotSaved() = runTest {
+        val alarm = Recording(
+            "Set an alarm for my first meeting", listOf(RoutineStep(Tools.SET_ALARM, arguments = buildJsonObject { put("hour", 7); put("minute", 30) })), "alarm.set",
+        )
+        fun reply(vararg phrasings: String) = buildJsonObject {
+            put("tool", RoutineMaker.TOOL_NAME)
+            put("arguments", ScriptedModel.json(mapOf("slots" to emptyList<Any>(), "uses" to emptyList<Any>(), "phrasings" to phrasings.toList())))
+        }
+        val store = FakeRoutineWrites()
+        val owner = FakeOwner().apply { answers += Answer.Yes }
+        val unsaid = ScriptedModel(listOf(reply("set an alarm for my first meeting", "wake me for my first meeting", "alarm for my first meeting")))
+
+        assertEquals(SaveResult.NotSaved(RoutineMaker.LOOKED_UP), maker(unsaid, store).save("Meeting", alarm, "task-1-0a1b2c3d", owner))
+        assertTrue(store.routines.isEmpty() && owner.asked.isEmpty())
+
+        val said = ScriptedModel(listOf(reply("set an alarm for 7:30", "wake me at half past seven", "alarm at 7:30 please")))
+        assertTrue(maker(said, store).save("Early", alarm.copy(request = "Set an alarm for 7:30"), "task-1-0a1b2c3d", owner) is SaveResult.Saved)
     }
 
     // The owner's request, a typed text and a screen's title are data for the model that writes the template: none of them
@@ -226,9 +248,10 @@ class RoutineMakerTest {
         description: String = "Tells a contact in fixtures that I'm late. Use it when the owner runs late.",
         instructions: String = "Open the contact's chat in fixtures, type the message and send it.",
         phrasings: List<String> = listOf("send {contact} a fixtures message that {text}", "tell {contact} in fixtures that {text}", "fixtures message to {contact} saying {text}"),
+        text: String = "I'm late",
     ): JsonObject = buildJsonObject {
         put("tool", RoutineMaker.DRAFT_TOOL_NAME)
-        put("arguments", JsonObject(template(phrasings) + mapOf("name" to JsonPrimitive(name), "description" to JsonPrimitive(description), "instructions" to JsonPrimitive(instructions))))
+        put("arguments", JsonObject(template(phrasings, text = text) + mapOf("name" to JsonPrimitive(name), "description" to JsonPrimitive(description), "instructions" to JsonPrimitive(instructions))))
     }
 
     // Plan 8H, behaviour 1 (spec 22.6.4; "Changes to the design" 15): one draft_skill call of the versatile model gives the
@@ -236,7 +259,7 @@ class RoutineMakerTest {
     // a draft has no owner to ask.
     @Test
     fun aValidDraftGivesTheSkillWithItsCheckedRoutineFromTheRecordingRedacted() = runTest {
-        val model = ScriptedModel(listOf(drafted()))
+        val model = ScriptedModel(listOf(drafted(text = "I'm late, card 4111 1111 1111 1111")))
         val card = recording.copy(steps = recording.steps.take(1) + recording.steps[1].copy(text = "I'm late, card 4111 1111 1111 1111") + recording.steps.drop(2))
 
         val draft = maker(model).draft(card, "skill-draft-o1")!!

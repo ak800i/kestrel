@@ -9,8 +9,8 @@ import dev.kestrel.commands.text.MatchDecision
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.commands.text.Strictness
 
-/** A routine whose phrasing matched the owner's request, with the value of each slot (design D23). */
-data class RoutineMatch(val routine: Routine, val values: Map<String, String>) {
+/** A routine whose [phrasing] matched the owner's request, with the value of each slot (design D23). */
+data class RoutineMatch(val routine: Routine, val phrasing: String, val values: Map<String, String>) {
     override fun toString(): String = "RoutineMatch(routine=$routine, values=${values.size})"
 }
 
@@ -29,8 +29,9 @@ object RoutineMatcher {
 
     fun match(request: String, routines: List<Routine>, aliases: Set<String>, contactNames: Set<String>): RoutineMatch? {
         val matches = routines.mapNotNull { routine ->
-            routine.phrasings.firstNotNullOfOrNull { phrasing -> matchPhrasing(request, phrasing, routine, aliases, contactNames) }
-                ?.let { RoutineMatch(routine, it) }
+            routine.phrasings.firstNotNullOfOrNull { phrasing ->
+                matchPhrasing(request, phrasing, routine, aliases, contactNames)?.let { RoutineMatch(routine, phrasing, it) }
+            }
         }
         return matches.singleOrNull()
     }

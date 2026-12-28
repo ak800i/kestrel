@@ -36,7 +36,8 @@ import kotlinx.serialization.json.contentOrNull
  * ran gets its `ACTION` entry and its ledger line (D24, D25). A mismatch, or a pause that withdrew a step, returns the
  * step's [ReplayFailure] with its note for the agent, which goes on from the screen as it is (plan 8H). A touch cancels a
  * replay as it cancels a task. A routine with a tool that the round does not offer, such as a data tool while "Use data
- * tools" is off, runs no step at all: the agent takes the task over, and the routine is not counted as failing.
+ * tools" is off, or with a value that the recorded task may have read ([RoutineValues]), runs no step at all: the agent
+ * takes the task over, and the routine is not counted as failing.
  */
 internal class RoutineReplayer(private val run: TaskRun) {
     /** How a routine's replay ended (spec 11.9 and 22.8.2). */
@@ -77,6 +78,11 @@ internal class RoutineReplayer(private val run: TaskRun) {
         val offered = Tools.offered(run.capabilities).map { it.name }
         routine.steps.indexOfFirst { it.tool !in offered }.takeIf { it >= 0 }?.let {
             return failedAt(it, ReplayFault.TOOL_OFF, "the owner's settings turn its tool off, so none of its steps ran")
+        }
+        // Before the first step too: the agent reads anew what the recorded task had read, and a half of a routine that ran
+        // before it would be done twice.
+        RoutineValues.unestablished(routine.steps, match.phrasing)?.let {
+            return failedAt(it, ReplayFault.VALUE_READ, "it holds a value that the request does not say and that may be another one now, so none of its steps ran")
         }
         for ((index, step) in routine.steps.withIndex()) {
             fun failed(fault: ReplayFault, what: String) = failedAt(index, fault, what)

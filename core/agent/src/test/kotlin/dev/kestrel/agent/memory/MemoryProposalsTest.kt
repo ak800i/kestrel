@@ -124,9 +124,9 @@ class MemoryProposalsTest {
         val chats = Screens.chats()
         val arguments = buildJsonObject { put("target", 1); put("reason", "go on"); put("category", "reading") }
         val tap = RoutineStep(Tools.TAP, key = chats.elements.first { it.label == "Ana Petrović" }.key, label = "Ana Petrović", arguments = arguments)
-        val routine = Routine("Ana", listOf("open the chats of ana", "show the chats of ana", "chats of ana now"), emptyList(), listOf(tap))
+        val routine = Routine("Ana", listOf("open the chats of ana petrovic", "show the chats of ana petrovic", "chats of ana petrovic now"), emptyList(), listOf(tap))
         val replayed = finishing(listOf("Ana = chats")).apply { guidance.routines = listOf(FakeGuidance.pinned(routine)) }
-        assertEquals(EndReason.FINISHED, replayed.run("Open the chats of Ana").end)
+        assertEquals(EndReason.FINISHED, replayed.run("Open the chats of Ana Petrović").end)
         assertTrue(replayed.model.requests.isEmpty())
         assertEquals(0, replayed.guidance.learning.calls)
     }

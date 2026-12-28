@@ -35,6 +35,7 @@ import dev.kestrel.agent.memory.ReplayFault
 import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.agent.memory.RoutineReplayer
 import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.memory.RoutineValues
 import dev.kestrel.agent.memory.TaskMemory
 import dev.kestrel.agent.observe.Observation
 import dev.kestrel.agent.observe.ObservationBuilder
@@ -1443,10 +1444,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /**
      * The task's steps for "Kestrel, save that as <name>" and the skill offer, or null when its goal typed a vault value
      * ([learnsFromGoal]) or used a web tool ([GoalPort.webUsed]), or it did nothing (D23; note 8 of plan 8F). What the web
-     * said is in the steps after it, such as an alarm at today's sunrise, and a replay would take it for right on any day.
+     * said is in the steps after it, such as an alarm at today's sunrise, and a replay would take it for right on any day. The
+     * same holds for the data tools that read ([RoutineValues.UNREPEATABLE]).
      */
     private fun recording(signature: String?): Recording? =
-        if (!learnsFromGoal() || ports.goal.webUsed || recorded.isEmpty()) {
+        if (!learnsFromGoal() || ports.goal.webUsed || recorded.isEmpty() || recorded.any { it.tool in RoutineValues.UNREPEATABLE }) {
             null
         } else {
             Recording(request.text, recorded.toList(), signature)
