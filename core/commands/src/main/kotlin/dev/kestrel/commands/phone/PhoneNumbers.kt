@@ -32,6 +32,27 @@ object PhoneNumbers {
     private val BETWEEN_TIMES = Regex("""\s*[,-]?\s*""")
     private const val MOST_TIMES = 4
 
+    // The numbers that people search for every day ([private]). None starts with 0 but a decimal or a version below 1, and
+    // a month before its year.
+    private const val A_YEAR = "(?:19|20)[0-9]{2}(?![0-9])"
+    private val AMOUNT = Regex("""([1-9][0-9]{0,2}(?:([ .,])[0-9]{3})(?:\2[0-9]{3})*)(?:[.,][0-9]{1,2})?(?![0-9])(?!\2(?!$A_YEAR)[0-9])""")
+    private const val MOST_AMOUNT = 9
+    private const val OCTET = "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
+    private val COMMON = listOf(
+        TIME,
+        Regex("""(?:0?[1-9]|1[0-2])[ ./-]$A_YEAR$"""),
+        Regex("""$OCTET(?:\.$OCTET){3}(?![0-9]|\.[0-9])"""),
+        Regex("""(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,5}){2,}(?![0-9]|\.[0-9])"""),
+        Regex("""(?:0|[1-9][0-9]*)[.,][0-9]+(?![0-9]|\.[0-9])"""),
+        Regex(A_YEAR),
+    )
+
+    // Phone numbers without "+" or 0 at their start: "(202) 555-0143", also after a 1, and "381 60 123 4567".
+    private val LAYOUTS = listOf(
+        Regex("""(?:1[ .-]?)?(?:\([2-9][0-9]{2}\)[ .-]?|[2-9][0-9]{2}[ .-])[2-9][0-9]{2}[ .-][0-9]{4}(?![0-9])"""),
+        Regex("""\(?381\)?(?:[ ./()-]*[0-9]){8,9}(?![0-9])"""),
+    )
+
     // "December 28, 2026": the month's name before a day and its year.
     private val MONTH_NAME = Regex("""\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*$""", RegexOption.IGNORE_CASE)
     private val DAY_AND_YEAR = Regex("""([0-9]{1,2}),? ((?:19|20)[0-9]{2})""")
@@ -102,18 +123,64 @@ object PhoneNumbers {
     }.toList()
 
     /**
-     * Every number of 6 or more digits that [text] may hold, for a check of what leaves the phone, where a missed number is
-     * worse than a false one: unlike [find], it also takes amounts, codes, years side by side, longer numbers and numbers
-     * inside a word, and it leaves out only complete valid dates and times. Each is given as "+" and digits alone, without
-     * a bracketed trunk "(0)".
+     * Every number of 6 or more digits that the owner may have said in [text]: each run of digit groups as one number, but
+     * for complete valid dates and times, and the [private] numbers inside such a run. Each is given as "+" and digits
+     * alone, without a bracketed trunk "(0)".
      */
     fun numbers(text: String): List<String> {
         val plain = Normalizer.plain(text).text
-        return LOOSE.findAll(plain).filterNot { times(it.value) || dayOfMonthNamed(plain.substring(0, it.range.first), it.value) }
-            .map { match -> TRUNK.replace(match.value, "").filter { it == '+' || it in '0'..'9' } }
-            .filter { number -> number.count { it != '+' } >= LEAST_DIGITS }
-            .toList()
+        val whole = runs(plain).filterNot { times(it.value) }.mapNotNull { number(it.value) }
+        return (whole + private(text)).distinct().toList()
     }
+
+    /**
+     * The numbers of 6 or more digits in [text] that may be a person's, such as a phone number or a code, for a check of
+     * what leaves the phone. Unlike [find], it also takes longer numbers and numbers inside a word. It leaves out what
+     * people search for every day: dates, times, years, amounts in groups of three with at most [MOST_AMOUNT] digits,
+     * decimals, versions and IP addresses ([COMMON]). A number that starts with "+" or 0 or that has a usual phone layout
+     * ([LAYOUTS]) is never taken for one of these. The form is that of [numbers].
+     */
+    fun private(text: String): List<String> = runs(Normalizer.plain(text).text).flatMap { privateIn(it.value) }.toList()
+
+    // The runs of digit groups in [plain], without a day and its year after a month's name.
+    private fun runs(plain: String): Sequence<MatchResult> =
+        LOOSE.findAll(plain).filterNot { dayOfMonthNamed(plain.substring(0, it.range.first), it.value) }
+
+    private fun number(value: String): String? =
+        TRUNK.replace(value, "").filter { it == '+' || it in '0'..'9' }.takeIf { number -> number.count { it != '+' } >= LEAST_DIGITS }
+
+    // Reads [run] group by group: a common number ends the number before it, and one with "+" or 0 goes to the run's end.
+    private fun privateIn(run: String): List<String> {
+        val found = mutableListOf<String?>()
+        var start = 0
+        var at = 0
+        fun take(end: Int) {
+            found += number(run.substring(start, at))
+            at = end
+            start = end
+        }
+        while (at < run.length) {
+            val phone = LAYOUTS.firstNotNullOfOrNull { it.matchAt(run, at) }
+            val common = if (phone == null) common(run, at) else null
+            when {
+                phone != null -> {
+                    take(phone.range.last + 1)
+                    found += number(phone.value)
+                }
+                common != null -> take(common.range.last + 1)
+                run[at] == '+' || run[at] == '0' -> at = run.length
+                run[at] in '0'..'9' -> while (at < run.length && run[at] in '0'..'9') at++
+                else -> at++
+            }
+        }
+        take(run.length)
+        return found.filterNotNull()
+    }
+
+    private fun common(run: String, at: Int): MatchResult? =
+        listOf(DAY_FIRST, YEAR_FIRST).firstNotNullOfOrNull { it.matchAt(run, at)?.takeIf(::isDate) }
+            ?: AMOUNT.matchAt(run, at)?.takeIf { amount -> amount.groupValues[1].count(Char::isDigit) <= MOST_AMOUNT }
+            ?: COMMON.firstNotNullOfOrNull { it.matchAt(run, at) }
 
     /**
      * Whether [a] and [b], as [numbers] gives them, are the same whole number: digit for digit, or one with its country
