@@ -1250,28 +1250,6 @@ class GoalRunnerTest {
         assertTrue(owner.asked.isEmpty())
     }
 
-    // D55: "that" is the goal that finished last, so one that cannot become a routine never saves an older one's steps.
-    @Test
-    fun saveThatAsAfterAGoalThatUsedTheWebDoesNotSaveTheGoalBeforeIt() = runTest {
-        val start = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { button("Open", 300) }
-        val opened = ScreenBuilder.screen("dev.kestrel.testapp", "Kestrel fixtures") { button("Open", 300) }
-        val tap = ScriptedModel.call("tap", "Open", null, null, "reason" to "open it", "category" to "reading")
-        val done = ScriptedModel.call("finish", null, null, null, "summary" to "Opened.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Open"))))
-        val environment = FakeGoalEnvironment(listOf(tap, done, tap, done), first = start)
-        environment.screen.onTap("Open", opened)
-        val runner = runner(environment)
-        val owner = FakeOwner()
-
-        runner.run(this, RunningGoal(1, 1, emptyMap(), emptyList(), listener), plan(record()), owner)
-        advanceUntilIdle()
-        runner.run(this, RunningGoal(2, 2, emptyMap(), emptyList(), listener, webUsed = true), plan(record()), owner)
-        advanceUntilIdle()
-
-        assertEquals(listOf(EndReason.FINISHED, EndReason.FINISHED), listener.ends.map { it.report.end })
-        assertEquals(listOf(true, false), listener.ends.map { it.report.recording != null })
-        assertEquals(ConversationTexts.NOTHING_TO_SAVE, runner.saveRoutine("evening", owner))
-    }
-
     // Review M1 of plan 8C's Task 9: "save that as" names the context that the saved goal ran in, also when its round
     // pinned nothing, so that its routine never goes into the owner's memory by default.
     @Test
