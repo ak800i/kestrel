@@ -66,9 +66,7 @@ data class ReplyHasText(val texts: List<String>) : Check {
 }
 
 /** A step of one of [tools] ran and gave its result (agent-task's `path`), so that the run read what the task is about. */
-data class WebStepDone(val tools: Set<String>) : Check {
-    override val wire: String get() = "web-step"
-
+data class StepDone(val tools: Set<String>, override val wire: String) : Check {
     override val needsTask: Boolean get() = true
 
     override fun passes(scope: RunScope, answer: HookAnswer): Boolean =

@@ -1,0 +1,5 @@
+[
+  {"tool": "list_files", "arguments": {"folder": "Download", "sort": "name"}},
+  {"tool": "move_file", "arguments": {"file": "f1", "folder": "Download/Reports"}, "requires": ["harvest.txt"]},
+  {"tool": "finish", "arguments": {"summary": "I moved harvest.txt into Reports.", "evidence": [{"step": 2}]}, "requires": ["moved f1"]}
+]
