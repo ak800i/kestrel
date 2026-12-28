@@ -1,0 +1,4 @@
+[
+  {"tool": "web_fetch", "arguments": {"address": "https://quotes.toscrape.com/js/"}},
+  {"tool": "finish", "arguments": {"summary": "The last quote on the page is by Steve Martin.", "evidence": [{"step": 1}]}, "requires": ["Steve Martin"]}
+]

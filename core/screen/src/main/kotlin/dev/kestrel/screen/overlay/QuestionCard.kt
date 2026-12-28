@@ -210,15 +210,12 @@ internal class QuestionCard(
                 // Design 12.2 of sub-project 7: a touch that passed through another app's window above the card answers
                 // nothing.
                 filterTouchesWhenObscured = true
-                val more = TextView(context).apply {
-                    text = question.more
-                    setTextColor(Color.DKGRAY)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    visibility = View.GONE
-                }
                 // Its weight makes the text alone give way when the card would be higher than the screen.
-                addView(scrolling(more), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                addView(more)
+                val most = (context.resources.displayMetrics.heightPixels * MOST_TEXT).toInt()
+                addView(
+                    QuestionText(context, words(question.text, Color.BLACK, 18f), words(question.more, Color.DKGRAY, 14f), most),
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                )
                 question.pad?.let { pad -> addView(keypad(pad)) }
                 addView(
                     LinearLayout(context).apply {
@@ -231,35 +228,11 @@ internal class QuestionCard(
             }
         }
 
-        // The question's text, which scrolls when it is long; [more] shows while a part of it lies below. Once shown, it
-        // keeps its place, so that the end of the text does not move the buttons.
-        private fun scrolling(more: TextView): ScrollView {
-            val context = host.context
-            val most = (context.resources.displayMetrics.heightPixels * MOST_TEXT).toInt()
-            return BoundedScrollView(context, most).apply {
-                isScrollbarFadingEnabled = false
-                isVerticalFadingEdgeEnabled = true
-                addView(
-                    TextView(context).apply {
-                        text = question.text
-                        setTextColor(Color.BLACK)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                    },
-                )
-                fun tell() {
-                    if (canScrollVertically(1)) {
-                        more.visibility = View.VISIBLE
-                    } else if (more.isVisible) {
-                        more.visibility = View.INVISIBLE
-                    }
-                }
-                // Posted, because a change of the layout during a layout is lost.
-                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> post { tell() } }
-                setOnScrollChangeListener { _, _, _, _, _ -> tell() }
-            }
+        private fun words(words: String, color: Int, size: Float) = TextView(host.context).apply {
+            text = words
+            setTextColor(color)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
         }
-
-        private val View.isVisible: Boolean get() = visibility == View.VISIBLE
 
         // Low, so that it covers little of the numbers: the number as the owner types it with the deletion, the entry
         // and the move, and then the digits, five to a row.
@@ -346,11 +319,40 @@ internal class QuestionCard(
     }
 }
 
-/** A scroll view that is at most [most] pixels high. */
-private class BoundedScrollView(context: Context, private val most: Int) : ScrollView(context) {
+/**
+ * A question's [text], which scrolls when it is higher than [most] pixels, with the line [more] below it while a part of the
+ * text lies below. The measuring decides whether the line has a place, so that the card has its whole height from its
+ * first layout, and the line keeps its place at the end of the text, so that no button ever moves.
+ */
+@SuppressLint("ViewConstructor")
+private class QuestionText(context: Context, private val text: TextView, private val more: TextView, private val most: Int) : LinearLayout(context) {
+    private val scroll = ScrollView(context).apply {
+        isScrollbarFadingEnabled = false
+        isVerticalFadingEdgeEnabled = true
+        addView(text)
+        addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> tell() }
+        setOnScrollChangeListener { _, _, _, _, _ -> tell() }
+    }
+
+    init {
+        orientation = VERTICAL
+        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 1f))
+        addView(more)
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val mode = MeasureSpec.getMode(heightMeasureSpec)
         val height = if (mode == MeasureSpec.UNSPECIFIED) most else minOf(MeasureSpec.getSize(heightMeasureSpec), most)
+        text.measure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        if (text.measuredHeight <= height) {
+            more.visibility = GONE
+        } else if (more.visibility == GONE) {
+            more.visibility = VISIBLE
+        }
         super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, if (mode == MeasureSpec.EXACTLY) mode else MeasureSpec.AT_MOST))
+    }
+
+    private fun tell() {
+        if (more.visibility != GONE) more.visibility = if (scroll.canScrollVertically(1)) VISIBLE else INVISIBLE
     }
 }

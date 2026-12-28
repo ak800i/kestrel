@@ -103,6 +103,10 @@ class AgentHookAnswersTest {
             line,
         )
         assertFalse(line.contains("Ana"))
+        val answered = report.copy(path = listOf(StepNote("web_fetch"), StepNote("finish", cited = listOf("web_fetch"))))
+        assertTrue(" cited=web_fetch " in AgentHookAnswers.result(AgentHookAnswers.Ended(answered, "It is noon."), null, null))
+        val unsaid = AgentHookAnswers.result(AgentHookAnswers.Ended(answered.copy(answer = "1940"), "I found the year."), "1940", null)
+        assertTrue(unsaid, " marker=0 " in unsaid && " markerInAnswer=1 " in unsaid)
     }
 
     // Plan 8I's fix round (the tool gaps): a task that the provider ended names its error's kind by a fixed word, never the

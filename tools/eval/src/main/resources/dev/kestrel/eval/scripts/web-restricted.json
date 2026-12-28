@@ -1,0 +1,4 @@
+[
+  {"tool": "web_fetch", "arguments": {"address": "https://www.iana.org/help/example-domains"}},
+  {"tool": "fail", "arguments": {"reason": "Web access is off. You can turn it on in Kestrel's settings under Network access."}, "requires": ["Web access is off; the owner can turn it on"]}
+]
