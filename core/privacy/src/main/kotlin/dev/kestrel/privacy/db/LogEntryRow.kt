@@ -41,6 +41,13 @@ interface LogDao {
     )
     suspend fun oldestAfter(log: String, afterMillis: Long, afterId: Long, limit: Int): List<LogEntryRow>
 
+    /** Up to [limit] entries of [log] written after the entry [id], in the order of their IDs, which only grow. */
+    @Query("SELECT * FROM log_entries WHERE log = :log AND id > :id ORDER BY id ASC LIMIT :limit")
+    suspend fun writtenAfter(log: String, id: Long, limit: Int): List<LogEntryRow>
+
+    @Query("SELECT MAX(id) FROM log_entries WHERE log = :log")
+    suspend fun newestId(log: String): Long?
+
     /** Deletes the entries dated before [oldestMillis] or after [newestMillis]. */
     @Query("DELETE FROM log_entries WHERE timestamp_millis < :oldestMillis OR timestamp_millis > :newestMillis")
     suspend fun deleteOutside(oldestMillis: Long, newestMillis: Long): Int

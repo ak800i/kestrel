@@ -27,6 +27,8 @@ import dev.kestrel.conversation.engine.ChecklistSummary
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.ConversationId
 import dev.kestrel.conversation.model.GoalPhase
+import dev.kestrel.privacy.logs.NetworkEvent
+import dev.kestrel.privacy.logs.NetworkOutcome
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.EmergencyGuard
@@ -297,6 +299,23 @@ class AgentHookAnswersTest {
         assertEquals(emptyList<Int>(), AgentHookAnswers.tapMatches(snapshot, "Kestrel test", null))
         assertEquals("api.githubcopilot.com,github.com", AgentHookAnswers.hostList(listOf("github.com", "api.githubcopilot.com")))
         assertEquals("none", AgentHookAnswers.hostList(emptyList()))
+    }
+
+    // A refused request reached no host, and a provider's request is no web request.
+    @Test
+    fun theWebHostsAreThoseThatTheGatewayContactedForWebRequests() {
+        fun event(host: String, outcome: NetworkOutcome, web: Boolean = true) = NetworkEvent("GET", host, "/", null, null, outcome = outcome, web = web)
+
+        assertEquals(
+            listOf("news.example.com", "slow.example.com", "gone.example.com"),
+            AgentHookAnswers.webHosts(
+                listOf(
+                    event("news.example.com", NetworkOutcome.COMPLETED), event("news.example.com", NetworkOutcome.COMPLETED),
+                    event("slow.example.com", NetworkOutcome.RUNNING), event("gone.example.com", NetworkOutcome.FAILED),
+                    event("router.example.com", NetworkOutcome.BLOCKED), event("api.example.com", NetworkOutcome.COMPLETED, web = false),
+                ),
+            ),
+        )
     }
 
     @Test

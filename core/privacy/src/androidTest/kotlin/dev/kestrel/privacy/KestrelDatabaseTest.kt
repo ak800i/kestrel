@@ -258,6 +258,20 @@ class KestrelDatabaseTest {
     }
 
     @Test
+    fun writtenAfterReturnsOneLogInTheOrderOfItsIdsAndNewestIdIsThatLogsOwn() = runBlocking {
+        val dao = db.logDao()
+        assertEquals(null, dao.newestId("network"))
+        val first = dao.insert(LogEntryRow(log = "network", timestampMillis = 9_000, payload = byteArrayOf(1)))
+        val second = dao.insert(LogEntryRow(log = "network", timestampMillis = 1_000, payload = byteArrayOf(2)))
+        val third = dao.insert(LogEntryRow(log = "network", timestampMillis = 5_000, payload = byteArrayOf(3)))
+        dao.insert(LogEntryRow(log = "activity", timestampMillis = 9_500, payload = byteArrayOf(4)))
+
+        assertEquals(third, dao.newestId("network"))
+        assertEquals(listOf(second, third), dao.writtenAfter("network", first, 10).map { it.id })
+        assertEquals(listOf(second), dao.writtenAfter("network", first, 1).map { it.id })
+    }
+
+    @Test
     fun oldestAfterReturnsOneLogOldestFirstFromAPlace() = runBlocking {
         val dao = db.logDao()
         dao.insert(LogEntryRow(log = "activity", timestampMillis = 2, payload = byteArrayOf(2)))

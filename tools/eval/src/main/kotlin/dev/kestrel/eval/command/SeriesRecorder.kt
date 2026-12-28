@@ -23,6 +23,7 @@ import dev.kestrel.eval.run.RunDetail
 import dev.kestrel.eval.run.RunLine
 import dev.kestrel.eval.run.RunResult
 import dev.kestrel.eval.run.SeriesGate
+import dev.kestrel.eval.run.SeriesNetwork
 import dev.kestrel.eval.run.SessionRecords
 import dev.kestrel.eval.run.Stopping
 import java.nio.file.Path
@@ -41,6 +42,7 @@ data class SeriesAsk(
     val plan: List<PlannedRuns>,
     val datamarking: Boolean? = null,
     val customizations: String = EvaluationSession.NONE,
+    val network: SeriesNetwork = SeriesNetwork.RESTRICTED,
 ) {
     /** The call of this series on the [device] of that folder name ([dev.kestrel.eval.device.TestDevice.folder]). */
     fun on(device: String): SuiteCall = SuiteCall(
@@ -52,6 +54,7 @@ data class SeriesAsk(
         multiTurn = kind == SeriesKind.MULTI_TURN,
         datamarking = datamarking,
         customizations = customizations,
+        network = network,
         kind = kind.wire,
         plan = plan,
     )
@@ -333,7 +336,7 @@ class SeriesRecorder(
                     EgressParts.put(folder, EgressPart("before-$stamp", reason = "the runs before $stamp were not captured"))
                 }
                 val keys = PcapdroidKeys(environment.root.resolve("eval").resolve("local").resolve("pcapdroid-keys.json"))
-                val started = Capture(session.device, session.hooks, session.restores, environment.clock, keys).also { it.start(stamp, folder, expectNone = !current.live) }
+                val started = Capture(session.device, session.hooks, session.restores, environment.clock, keys, web = current.network == SeriesNetwork.FULL).also { it.start(stamp, folder, expectNone = !current.live) }
                 capture = started
                 current = current.copy(allowlist = started.allowlist)
                 current.write(folder)

@@ -25,7 +25,7 @@ class CaptureTest {
      * PCAPdroid on a [FakeRun]'s [adb]: set up, its capture service run by its control, its file growing twice and then
      * pulled as [pcap], and Kestrel's package with the UID [kestrel].
      */
-    private fun pcapdroid(adb: FakeAdb, pcap: () -> ByteArray): () -> Boolean = fakePcapdroid(adb, pcap).also {
+    private fun pcapdroid(adb: FakeAdb, webHosts: String = "none", pcap: () -> ByteArray): () -> Boolean = fakePcapdroid(adb, webHosts, pcap).also {
         adb.on("^dumpsys package dev\\.kestrel$") { "  Package [dev.kestrel] (316e119):\n    userId=$kestrel" }
     }
 
@@ -62,6 +62,42 @@ class CaptureTest {
         val withoutModel = Capture(dry.device, dry.hooks, dry.restores, dry.clock, keys).apply { start("20261124-110000", Files.createTempDirectory("eval-dry"), expectNone = true) }.finish()
         assertEquals(listOf("a run without a model made 1 connection(s)"), withoutModel.failures)
         assertThrows(Refusal::class.java) { Capture(dry.device, dry.hooks, dry.restores, dry.clock, PcapdroidKeys(folder.resolve("none.json"))).start("x", folder, expectNone = false) }
+    }
+
+    // The web research plan, Task 8.
+    @Test
+    fun aSeriesWithWebAccessIsJudgedByTheGatewaysRecordSinceItsStartAndItsCaptureHoldsWebViewsPackage() {
+        val keys = PcapdroidKeys(folder.resolve("keys.json")).apply { put("emulator-5554", KEY) }
+        fun judge(web: Boolean, webHosts: String): Pair<FakeRun, EgressResult> {
+            val run = FakeRun()
+            pcapdroid(run.adb, webHosts) {
+                PcapBuilder().apply {
+                    tcp("10.215.173.1", 40002, "93.184.216.34", 443, PcapBuilder.clientHello("news.example.com"), kestrel)
+                    if (web) tcp("10.215.173.1", 40003, "142.250.180.3", 443, PcapBuilder.clientHello("clientservices.googleapis.com"), 10150)
+                }.bytes()
+            }
+            val capture = Capture(run.device, run.hooks, run.restores, run.clock, keys, web)
+            capture.start("20261228-100000", Files.createTempDirectory("eval-web"), expectNone = false)
+            return run to capture.finish()
+        }
+
+        val (run, read) = judge(web = true, webHosts = "news.example.com,other.example.com")
+        assertTrue(read.failures.toString(), read.passed)
+        assertEquals(mapOf("news.example.com" to 1), read.webHosts)
+        assertEquals(mapOf("UID 10150 clientservices.googleapis.com port 443" to 1), read.others)
+        assertTrue(run.adb.commands.any { "-e app_filter dev.kestrel,com.google.android.webview -e" in it })
+
+        assertEquals(listOf("news.example.com is not on the allowlist and is no web host that the gateway recorded"), judge(web = true, webHosts = "none").second.failures)
+        assertEquals(
+            listOf("the gateway recorded web requests in a series without web access: news.example.com", "news.example.com is not on the allowlist"),
+            judge(web = false, webHosts = "news.example.com").second.failures,
+        )
+        // A Kestrel from before web research names no mark, so its web requests would stay unknown.
+        val old = FakeRun()
+        pcapdroid(old.adb) { PcapBuilder().bytes() }
+        old.adb.hook("NETWORK_ALLOWLIST") { "hosts=api.githubcopilot.com modelHosts=*.hf.co" }
+        assertThrows(Refusal::class.java) { Capture(old.device, old.hooks, old.restores, old.clock, keys, web = true).start("20261228-110000", folder, expectNone = false) }
+        assertTrue(old.restores.runAll().isEmpty())
     }
 
     @Test

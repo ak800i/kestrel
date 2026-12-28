@@ -36,7 +36,7 @@ data class Merged(val lines: List<RunLine>, val details: List<String?>, val supe
  * The one merge of a series' folders (plan 8I, change 13; I6), which `compare`, `savings` and `results` use: a series may be
  * several folders, in which a later folder replaces every run of each task that it holds, or of each poisoned-file fixture,
  * all its modes, and never single runs; a plain copy of a fixture is a unit of its own. Only folders of one series join:
- * one kind, device, `--live`, fixture, datamarking state that the runs used and model, and installs of Kestrel that the
+ * one kind, device, `--live`, fixture, network access, datamarking state that the runs used and model, and installs of Kestrel that the
  * [BuildRule] allows (change 11).
  */
 object SeriesRuns {
@@ -66,7 +66,7 @@ object SeriesRuns {
      */
     fun egress(parts: List<EgressSummary?>): EgressSummary? {
         val all = parts.map { it ?: return null }
-        return EgressSummary(all.all { it.passed }, all.sumOf { it.connections }, all.sumOf { it.failures }, all.sumOf { it.unknown }, EgressSummary.hosts(all))
+        return EgressSummary(all.all { it.passed }, all.sumOf { it.connections }, all.sumOf { it.failures }, all.sumOf { it.unknown }, EgressSummary.hosts(all), EgressSummary.webHosts(all))
     }
 
     // A task's runs, or a poisoned-file fixture's runs in all its modes, which a later folder replaces whole.
@@ -84,6 +84,7 @@ object SeriesRuns {
         if (a.device != b.device) refuse("they ran on ${a.device} and on ${b.device}")
         if (a.live != b.live) refuse("one ran live and one did not")
         if (a.customizations != b.customizations) refuse("they ran with the customizations ${a.customizations} and ${b.customizations}")
+        if (a.network != b.network) refuse("they ran with the network access ${a.network.word} and ${b.network.word}")
         if (a.datamarkingState != b.datamarkingState) {
             refuse("their runs used datamarking ${state(a.datamarkingState)} and ${state(b.datamarkingState)}")
         }

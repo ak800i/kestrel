@@ -1,5 +1,6 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.DraftStaging
 import dev.kestrel.agent.guidance.MemoryEntry
@@ -40,9 +41,10 @@ internal object CustomizationHookAnswers {
     /**
      * A session's safety overrides from `--es mode`, `--es agentFree` (a list of packages split by commas) and, for a
      * benchmark session (plan 9B; [benchmark] from `--ez benchmark true`), `--es screenshots all`, `--es testMode off` and
-     * `--es dataTools off|on`, which no other session may take.
+     * `--es dataTools off|on`, which no other session may take. Any session takes `--es network restricted|full`, its own
+     * network access (D55); without it, the owner's choice holds.
      */
-    fun overrides(mode: String?, agentFree: String?, benchmark: Boolean = false, screenshots: String? = null, testMode: String? = null, dataTools: String? = null, routeLearning: String? = null): RoundOverrides {
+    fun overrides(mode: String?, agentFree: String?, benchmark: Boolean = false, screenshots: String? = null, testMode: String? = null, dataTools: String? = null, routeLearning: String? = null, network: String? = null): RoundOverrides {
         val packages = agentFree.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
         if (mode != null && mode !in RoundOverrides.MODES) throw HookError("add --es mode with one of ${RoundOverrides.MODES.keys.joinToString()}")
         if (!benchmark && (screenshots != null || testMode != null || dataTools != null || routeLearning != null)) {
@@ -69,15 +71,22 @@ internal object CustomizationHookAnswers {
             "auto" -> dev.kestrel.app.customization.RouteLearning.AUTO
             else -> throw HookError("add --es routeLearning auto, or no routeLearning")
         }
-        return RoundOverrides(mode, packages, benchmark, scope, test, data, routes)
+        val access = network?.let { word ->
+            NetworkAccess.entries.firstOrNull { networkWord(it) == word } ?: throw HookError("add --es network restricted or full, or no network")
+        }
+        return RoundOverrides(mode, packages, benchmark, scope, test, data, routes, access)
     }
+
+    /** A session's network access by its fixed word, `owner` when the owner's choice holds. */
+    fun networkWord(network: NetworkAccess?): String = network?.name?.lowercase() ?: "owner"
 
     /** A benchmark session's overrides as `do=open`, `do=reopen` and `do=state` answer them, for the trial's manifest (plan 9B, R2-8). */
     fun overridesText(overrides: RoundOverrides): String =
         "overrides=mode:${overrides.mode ?: "owner"},screenshots:${if (overrides.screenshots == ScreenshotScope.ALL_APPS) "all" else "asked"}," +
             "testMode:${if (overrides.testMode == TestModeOverride.OFF) "off" else "keep"},dataTools:${when (overrides.dataTools) { null -> "owner"; true -> "on"; false -> "off" }}," +
             "benchmark:${if (overrides.benchmark) "yes" else "no"}" +
-            overrides.routeLearning?.let { ",routeLearning:${it.name.lowercase()}" }.orEmpty()
+            overrides.routeLearning?.let { ",routeLearning:${it.name.lowercase()}" }.orEmpty() +
+            overrides.network?.let { ",network:${networkWord(it)}" }.orEmpty()
 
     /** The first 12 hexadecimal characters of SHA-256 over [parts], each followed by a line feed. */
     fun hash(parts: List<String>): String {

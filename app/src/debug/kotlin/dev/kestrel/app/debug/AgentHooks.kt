@@ -56,12 +56,23 @@ internal class AgentHooks(private val graph: AppGraph, private val context: Cont
         // sub-project 6B: command branches
         // The hosts that Kestrel's network gateway may reach, for :tools:eval's egress check (design D17 of sub-project 6):
         // the provider profiles' hosts and local servers, as the allowlist job applies them, and the model download's hosts.
+        // `webMark` is the network log's newest entry; with such a mark in `after`, `webHosts` are the hosts that the gateway
+        // contacted for web requests since then, from the network log (web research plan, decision 8).
         // Host names are no screen text; the tool writes them only into the results folder, which git ignores.
         "NETWORK_ALLOWLIST" -> {
             val setting = graph.settings.get(dev.kestrel.app.SettingKeys.PROVIDERS)
             val hosts = dev.kestrel.app.providers.ProviderAllowlist.profileHosts(setting, graph.catalog) +
                 dev.kestrel.app.providers.ProviderAllowlist.localServers(setting)
-            "hosts=${AgentHookAnswers.hostList(hosts)} modelHosts=${AgentHookAnswers.hostList(graph.models.manifest.downloadHosts)}"
+            val web = when (val after = extras.getString("after")) {
+                null -> "webMark=${graph.logs.networkMark()}"
+                else -> {
+                    val mark = after.toLongOrNull() ?: throw HookError("add --es after with a webMark of this hook")
+                    val found = mutableListOf<String>()
+                    graph.logs.networkAfter(mark) { page -> found += AgentHookAnswers.webHosts(page) }
+                    "webHosts=${AgentHookAnswers.hostList(found)}"
+                }
+            }
+            "hosts=${AgentHookAnswers.hostList(hosts)} modelHosts=${AgentHookAnswers.hostList(graph.models.manifest.downloadHosts)} $web"
         }
         else -> throw HookError("unknown agent hook")
     }

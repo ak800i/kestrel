@@ -56,6 +56,6 @@ class WebSocketDeviceTest {
 
         assertTrue(properties.linkAddresses.isNotEmpty())
         assertTrue(properties.linkAddresses.all { own -> networks.any { own.address.address in it } })
-        assertEquals(properties.nat64Prefix != null, Nat64Prefixes.reportedBy(connectivity).ofDefaultNetwork)
+        assertTrue(properties.nat64Prefix == null || reportedNat64(connectivity).isNotEmpty())
     }
 }

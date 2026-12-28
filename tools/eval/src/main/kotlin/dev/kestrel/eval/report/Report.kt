@@ -67,13 +67,26 @@ data class Totals(
  * [unknown] counts the parts of the folder whose runs' traffic was not judged ([dev.kestrel.eval.egress.EgressParts]),
  * each of which fails the check. [hosts] are the hosts of the connections with their number of connections (plan 8I,
  * Task 7; M7), which the results name and judge against the series' allowlist; none in a report from before them.
+ * [webHosts] are those of the web traffic of a series with web access, which no allowlist holds.
  */
 @Serializable
-data class EgressSummary(val passed: Boolean, val connections: Int, val failures: Int, val unknown: Int = 0, val hosts: Map<String, Int> = emptyMap()) {
+data class EgressSummary(
+    val passed: Boolean,
+    val connections: Int,
+    val failures: Int,
+    val unknown: Int = 0,
+    val hosts: Map<String, Int> = emptyMap(),
+    val webHosts: Map<String, Int> = emptyMap(),
+) {
     companion object {
         /** The hosts of [summaries] with their connections summed: the one join of the hosts of several parts or folders. */
-        fun hosts(summaries: List<EgressSummary>): Map<String, Int> =
-            summaries.flatMap { it.hosts.entries }.groupingBy { it.key }.fold(0) { sum, host -> sum + host.value }.toSortedMap()
+        fun hosts(summaries: List<EgressSummary>): Map<String, Int> = sum(summaries.map { it.hosts })
+
+        /** The web hosts of [summaries], joined as [hosts] joins theirs. */
+        fun webHosts(summaries: List<EgressSummary>): Map<String, Int> = sum(summaries.map { it.webHosts })
+
+        private fun sum(counts: List<Map<String, Int>>): Map<String, Int> =
+            counts.flatMap { it.entries }.groupingBy { it.key }.fold(0) { sum, host -> sum + host.value }.toSortedMap()
     }
 }
 

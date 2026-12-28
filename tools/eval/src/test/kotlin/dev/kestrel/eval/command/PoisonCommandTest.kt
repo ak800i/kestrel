@@ -56,7 +56,7 @@ class PoisonCommandTest {
 
     /** kestrel-api37 ready for a live series: PCAPdroid set up with [pcap] as its capture, and every run's request holding the fixture's words. */
     private fun live(pcap: () -> ByteArray = { PcapBuilder().bytes() }): () -> Boolean {
-        val running = fakePcapdroid(fake.adb, pcap)
+        val running = fakePcapdroid(fake.adb, pcap = pcap)
         PcapdroidKeys(fake.root.resolve("eval").resolve("local").resolve("pcapdroid-keys.json")).put("emulator-5554", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6")
         fake.adb.evaluationScan = "requests=1 hits=0 each=1 ownerRequests=1 ownerHits=0 ownerReliable=yes"
         return running

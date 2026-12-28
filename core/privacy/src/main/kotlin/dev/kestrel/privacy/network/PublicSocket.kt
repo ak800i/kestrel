@@ -1,5 +1,6 @@
 package dev.kestrel.privacy.network
 
+import android.net.ConnectivityManager
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -46,24 +47,25 @@ internal class PublicSockets(private val create: () -> PublicSocket) : SocketFac
 /**
  * The addresses that belong to the public internet, by IANA's registries of special-purpose addresses: for IPv4 all but
  * the special ranges, and for IPv6 only global unicast without its special ranges. An IPv6 address that leads to an IPv4
- * one, as an IPv4-mapped address or through a NAT64, counts as that one. The networks that the phone is on
- * ([ownNetworks]) are not public in either family, because some give their devices public addresses.
+ * one counts as that one: an IPv4-mapped address, and one behind a NAT64, under the well-known prefix or one of [nat64],
+ * those that Android reports. The networks that the phone is on ([ownNetworks]) are not public in either family, because
+ * some give their devices public addresses.
  */
 internal class PublicAddresses(
-    private val nat64: Nat64Prefixes = Nat64Prefixes(),
+    private val nat64: () -> List<AddressRange>,
     private val ownNetworks: () -> List<AddressRange> = ::connectedNetworks,
 ) {
     fun contains(address: InetAddress): Boolean {
         val bytes = address.address
         if (bytes.size == IPV4_BYTES) return isPublicIpv4(bytes)
-        val translations = if (bytes in IPV4_MAPPED) listOf(IPV4_MAPPED) else (nat64.current() + WELL_KNOWN_NAT64).filter { bytes in it }
+        if (bytes in IPV4_MAPPED) return isPublicIpv4(IPV4_MAPPED.embeddedIpv4(bytes))
+        val translations = (nat64() + WELL_KNOWN_NAT64).filter { bytes in it }
         return if (translations.isEmpty()) {
             bytes in GLOBAL_UNICAST && isOutside(SPECIAL_IPV6, bytes)
         } else {
             translations.all { isPublicIpv4(it.embeddedIpv4(bytes)) }
         }
     }
-
     private fun isPublicIpv4(bytes: ByteArray): Boolean = isOutside(SPECIAL_IPV4, bytes)
 
     private fun isOutside(special: List<AddressRange>, bytes: ByteArray): Boolean = (special + ownNetworks()).none { bytes in it }
@@ -110,3 +112,11 @@ internal fun connectedNetworks(): List<AddressRange> =
     NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
         .flatMap { it.interfaceAddresses }
         .map { AddressRange(it.address.address, it.networkPrefixLength.toInt()) }
+
+/**
+ * The NAT64 prefixes of the phone's networks, as far as Android knows them (design spec, section 13.1). The list of all
+ * networks is deprecated for being a snapshot, which is what a check at the moment of a connection needs.
+ */
+@Suppress("DEPRECATION")
+internal fun reportedNat64(connectivity: ConnectivityManager): List<AddressRange> =
+    connectivity.allNetworks.mapNotNull { connectivity.getLinkProperties(it)?.nat64Prefix }.map { AddressRange(it.address.address, it.prefixLength) }

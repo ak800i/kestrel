@@ -44,6 +44,7 @@ object EgressParts {
         val unknown = parts.size - judged.size
         return EgressSummary(
             unknown == 0 && judged.all { it.passed }, judged.sumOf { it.connections }, judged.sumOf { it.failures }, unknown, EgressSummary.hosts(judged),
+            EgressSummary.webHosts(judged),
         )
     }
 

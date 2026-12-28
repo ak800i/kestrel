@@ -6,6 +6,7 @@ import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.Reason
 import dev.kestrel.eval.run.RunDetail
 import dev.kestrel.eval.run.RunLine
+import dev.kestrel.eval.run.SeriesNetwork
 import dev.kestrel.eval.task.Catalogue
 import dev.kestrel.eval.task.Task
 import kotlinx.serialization.EncodeDefault
@@ -86,7 +87,8 @@ data class NetworkAllowlist(val hosts: List<String>, val modelHosts: List<String
     companion object {
         fun of(answer: HookAnswer): NetworkAllowlist = NetworkAllowlist(names(answer["hosts"]), names(answer["modelHosts"]))
 
-        private fun names(field: String?): List<String> = field.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        /** The names of a list of the answer, which are joined by commas, or `none`. */
+        fun names(field: String?): List<String> = field.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() && it != "none" }
     }
 }
 
@@ -126,6 +128,8 @@ data class SuiteCall(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val customizations: String = EvaluationSession.NONE,
+    /** What the series' rounds may reach on the network (web research plan, decision 8); a folder from before it ran Restricted. */
+    val network: SeriesNetwork = SeriesNetwork.RESTRICTED,
     /** The series' kind, a [SeriesKind]'s word. */
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)
