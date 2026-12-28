@@ -73,6 +73,15 @@ class RoutineSwitchTest {
     private fun Harness.outcome() = guidance.uses.recorded.single().routine!!.outcome
 
     @Test
+    fun onlyTheTogglePhrasingOfTheUpgradeTestCanReplayTheOldCheckBox() {
+        val open = RoutineStep(Tools.OPEN_APP, arguments = buildJsonObject { put("name", "Kestrel fixtures") })
+        val steps = listOf(open, box.step(from = false, to = null))
+        val phrases = checkNotNull(javaClass.getResourceAsStream("/upgrade-routine.txt")).bufferedReader().use { it.readLines() }
+        assertTrue(RoutineRequest.carriedOut(steps, phrases.first()))
+        for (phrase in phrases.drop(1)) assertEquals(phrase, false, RoutineRequest.carriedOut(steps, phrase))
+    }
+
+    @Test
     fun aSwitchIsPressedOnlyWhenItDoesNotShowTheStateYet() = runTest {
         for (kind in kinds) {
             for (to in listOf(true, false)) {

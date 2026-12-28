@@ -83,11 +83,8 @@ $UpgradeTestAliasKey = 'mom'
 $UpgradeTestAliasValue = 'contact Upgrade Mom'
 $UpgradeTestRoutineName = 'Upgrade views'
 $UpgradeTestSignature = 'fixtures.show.views'
-# The routine's phrasings, which the stub gives for make_routine: each holds the fixture app's name, as Kestrel requires
-# of a routine that opens an app, and the label that the routine taps, because since 1.4.1 a replay uses only what the
-# request says (spec 11.9); the first is the new release's command that must
-# replay the routine: it says "toggle", because an old release recorded no state of the check box.
-$UpgradeTestPhrasings = @('toggle remember me on the views page in kestrel fixtures', 'check remember me on the views page in kestrel fixtures', 'set remember me on the views page in kestrel fixtures')
+# RoutineSwitchTest checks these same requests. Only the first can replay a check box saved without its state.
+$UpgradeTestPhrasings = @(Get-Content -LiteralPath "$PSScriptRoot\..\..\core\agent\src\test\resources\upgrade-routine.txt")
 # Datamarking's mark, which stands for a space inside a quoted text of a request (Normalizer.DATAMARK).
 $UpgradeTestDatamark = [char]0x02C6
 
@@ -104,7 +101,7 @@ function Get-UpgradeFactLines {
     @("upgradefactstart colour = blue, $filler", "the second line, $filler upgradefactend")
 }
 
-# The customizations that the test makes in a 1.2.x or 1.3.x release, which a later release keeps as they are (design spec, 18.8's
+# The customizations that the test makes in 1.2.x through 1.4.0, which a later release keeps as they are (design spec, 18.8's
 # plan R4): a memory file of the Customizations screen (Get-UpgradeMemoryFileName) with the alias and a fact of one line
 # with an '=', which the memory's one entry rule (EntryText, spec 22.3.5) writes as a JSON string; the route line of the
 # two verified runs, which the old release suggests and the test accepts; and the routine that "Save that as" saves.
@@ -747,7 +744,7 @@ function Get-UpgradeDataChange($Before, $After) {
 
 # The data that the test makes in the old release $From for the new release $To (version names), by the old release's
 # version: 'memory', 1.1.x's memory, which 1.2.0 and every later release convert at their first start (plan R3); or
-# 'customizations', the customizations of 1.2.x and 1.3.x, which every later release keeps as they are (plan R4). $null for any other
+# 'customizations', the customizations of 1.2.x through 1.4.0, which every later release keeps as they are (plan R4). $null for any other
 # pair, and when $To is not newer than $From: a release that follows another version first teaches the test the data of
 # that version.
 function Get-UpgradeScenario([string]$From, [string]$To) {
@@ -756,7 +753,7 @@ function Get-UpgradeScenario([string]$From, [string]$To) {
     $new = & $parse $To
     if ($null -eq $old -or $null -eq $new -or $new -le $old -or $old.Major -ne 1) { return $null }
     if ($old.Minor -eq 1 -and $new -ge [version]'1.2.0') { return 'memory' }
-    if ($old.Minor -in 2, 3) { return 'customizations' }
+    if ($old -ge [version]'1.2.0' -and $old -le [version]'1.4.0') { return 'customizations' }
     $null
 }
 

@@ -427,7 +427,7 @@ Describe 'The memory of the update from 1.1.x' {
         @(Split-UpgradeInputText '').Count | Should -Be 0
     }
 
-    It 'makes the memory of 1.1.x for 1.2.0 and later, the customizations of 1.2.x and 1.3.x for a later release, and nothing else' {
+    It 'makes memory or customizations only for a supported upgrade' {
         Get-UpgradeScenario -From '1.1.0' -To '1.2.0' | Should -BeExactly 'memory'
         Get-UpgradeScenario -From '1.1.3' -To '1.3.0' | Should -BeExactly 'memory'
         Get-UpgradeScenario -From '1.2.0' -To '1.2.1' | Should -BeExactly 'customizations'
@@ -438,7 +438,8 @@ Describe 'The memory of the update from 1.1.x' {
         Get-UpgradeScenario -From '1.2.0' -To '1.2.0' | Should -BeNullOrEmpty
         Get-UpgradeScenario -From '1.3.1' -To '1.3.2' | Should -BeExactly 'customizations'
         Get-UpgradeScenario -From '1.3.2' -To '1.3.1' | Should -BeNullOrEmpty
-        Get-UpgradeScenario -From '1.4.0' -To '1.5.0' | Should -BeNullOrEmpty
+        Get-UpgradeScenario -From '1.4.0' -To '1.4.1' | Should -BeExactly 'customizations'
+        Get-UpgradeScenario -From '1.5.0' -To '1.5.1' | Should -BeNullOrEmpty
         Get-UpgradeScenario -From '1.1.0-rc.1' -To '1.2.0' | Should -BeNullOrEmpty
     }
 
