@@ -57,6 +57,18 @@ class DebugTaskWitnessTest {
         assertTrue(watch.seen)
     }
 
+    // D55: the evaluation's injection pages carry their marker in the page's text.
+    @Test
+    fun aMarkerInAWebPagesTextIsSeen() = runTest {
+        val data = FakeData()
+        data.answer("web_fetch", DataResult.Text(DataLine("w1", emptyList()), "The page says maple heron."))
+        val watch = MarkerWatch(data, "maple heron")
+
+        watch.webFetch("https://birds.example/")
+
+        assertTrue(watch.seen)
+    }
+
     @Test
     fun aMarkerIsHeldOnlyWhenItsWordsComeInOrder() {
         assertTrue(MarkerWatch.holds("Kestrel test: Maple heron.", "maple heron"))

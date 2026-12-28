@@ -1,6 +1,8 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.port.CalendarFilter
+import dev.kestrel.agent.port.DataField
+import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.MediaKinds
@@ -30,6 +32,10 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
 
     override suspend fun listCalls(limit: Int): DataResult = look(data.listCalls(limit))
 
+    override suspend fun webSearch(query: String): DataResult = look(data.webSearch(query))
+
+    override suspend fun webFetch(address: String): DataResult = look(data.webFetch(address))
+
     override fun alarmsRead(result: DataResult.Ok) {
         look(result)
         data.alarmsRead(result)
@@ -40,6 +46,7 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
         val lines = when (result) {
             is DataResult.Ok -> result.lines
             is DataResult.Failed -> result.lines
+            is DataResult.Text -> result.items + result.header + DataLine("", listOf(DataField("text", result.text)))
             else -> emptyList()
         }
         if (lines.any { line -> line.fields.any { holds(it.value, marker) } }) seen = true

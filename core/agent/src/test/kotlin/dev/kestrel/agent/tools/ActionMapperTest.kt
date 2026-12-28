@@ -224,7 +224,7 @@ class ActionMapperTest {
         override suspend fun deleteContact(ref: String) = ok.also { calls += "deleteContact $ref" }
         override suspend fun webSearch(query: String) = ok.also { calls += "webSearch $query" }
         override suspend fun webFetch(address: String) = ok.also { calls += "webFetch $address" }
-        override fun webAddress(number: String): String? = null
+        override val webAddresses = emptyMap<String, String>()
         override fun forgetTask() = Unit
     }
 }

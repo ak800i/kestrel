@@ -198,13 +198,17 @@ class BenchmarkTest {
     // 1.4.0 names none, and its round had no web access.
     @Test
     fun aRequestsRecordKeepsTheRoundsWebAccess() {
-        val judge = JudgeInputs(ScreenSnapshot(0, emptyList(), emptyList()), ObservationTable(emptyList()), null, TaskSafety.start("Look it up"))
+        val judge = JudgeInputs(ScreenSnapshot(0, emptyList(), emptyList()), ObservationTable(emptyList()), null, TaskSafety.start("Look it up"), mapOf("w1" to "https://birds.example/a"))
         val request = ChatRequest(system = "", messages = emptyList(), maxOutputTokens = 1)
         fun network(line: String) = (BenchmarkRequests.decode(line, EmergencyNumbers.UNKNOWN).record as RequestRecord.Step).settings.let { it.network to it.webSearch }
+
+        fun addresses(line: String) = (BenchmarkRequests.decode(line, EmergencyNumbers.UNKNOWN).record as RequestRecord.Step).judge.webAddresses
 
         val line = BenchmarkRequests.encode(RequestRecord.Step(1, ModelRole.LIGHTWEIGHT, "model", request, AgentSettings(datamarking = true, network = NetworkAccess.FULL, webSearch = true), judge), null)
 
         assertEquals(NetworkAccess.FULL to true, network(line))
+        assertEquals(judge.webAddresses, addresses(line))
+        assertEquals(emptyMap<String, String>(), addresses(line.replace(",\"webAddresses\":{\"w1\":\"https://birds.example/a\"}", "").also { assertFalse("webAddresses" in it) }))
         assertEquals(NetworkAccess.RESTRICTED to false, network(line.replace(",\"network\":\"full\",\"webSearch\":true", "").also { assertFalse("network" in it) }))
     }
 

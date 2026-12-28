@@ -870,7 +870,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 val step = replies + 1
                 val priced = ports.model.call(role, request, step)
                 ports.requests.recorded(
-                    RequestRecord.Step(step, role, current.id, request, settings, JudgeInputs(snapshot, observation.table, observation.appLabel, safety)),
+                    RequestRecord.Step(step, role, current.id, request, settings, JudgeInputs(snapshot, observation.table, observation.appLabel, safety, ports.data.webAddresses.toMap())),
                     priced.response,
                 )
                 return priced

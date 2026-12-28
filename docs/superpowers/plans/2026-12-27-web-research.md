@@ -137,7 +137,7 @@ PDF text, downloads, forms and POST, pages behind a sign-in, a paid search servi
 - `:core:agent`:
   - `Capabilities(dataTools, web, webSearch)`; `AgentSettings.network: NetworkAccess` (`RESTRICTED`, `FULL`).
   - `AgentCall.WebSearch(query)` and `AgentCall.WebFetch(address, page)`.
-  - `DataPort.webSearch(query)`, `DataPort.webFetch(address)` and `DataPort.webAddress(number)`, which resolves a number for the safety check.
+  - `DataPort.webSearch(query)`, `DataPort.webFetch(address)` and `DataPort.webAddresses`, the address behind each number, for the safety check and for a recorded request's replay.
   - `DataResult.Text(header, text, items)`: a long untrusted text. The loop redacts it whole and then pages it.
   - `TextPages`: the paging that `look_closer` has today, moved out so that both use one rule. Plan 1.5.0 uses it for files.
 - `:core:privacy`: `NetworkPolicy.openWeb(): AutoCloseable`; `web/WebClient` (one `GET` with decision 4's limits); `web/PageRenderer` (the WebView); `NetworkEvent.web`, false by default, so that stored entries still read. The web tag is `internal`, so no other module can use it.

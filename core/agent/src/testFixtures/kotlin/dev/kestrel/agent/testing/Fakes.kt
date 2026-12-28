@@ -340,7 +340,7 @@ class FakeData : DataPort {
     val webRequests = mutableListOf<String>()
 
     /** The addresses behind the numbers of the task's web results. */
-    val webAddresses = mutableMapOf<String, String>()
+    override val webAddresses = mutableMapOf<String, String>()
 
     /** Runs on every call, before its answer: a test may change the screen here, as an intent would. */
     var onCall: (String) -> Unit = {}
@@ -378,7 +378,6 @@ class FakeData : DataPort {
     override suspend fun deleteContact(ref: String) = next("delete_contact").also { refs += ref }
     override suspend fun webSearch(query: String) = next("web_search").also { webRequests += query }
     override suspend fun webFetch(address: String) = next("web_fetch").also { webRequests += address }
-    override fun webAddress(number: String): String? = webAddresses[number]
 
     override fun forgetTask() {
         forgotten = true

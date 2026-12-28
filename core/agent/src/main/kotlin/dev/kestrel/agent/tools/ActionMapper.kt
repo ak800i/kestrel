@@ -33,7 +33,7 @@ object ActionMapper {
      * The proposal for the safety check. `share_media`'s [Proposal.shareCount] is left to the loop, which knows the kinds
      * of the task's media items. For `open_url` and `open_deep_link`, [receivingAppLabel] is the label of the app that
      * opens the link, which the link's question names. For `web_fetch` with a web result's number, [resultAddress] is the
-     * address behind it ([DataPort.webAddress]), which the safety check judges as the web's own (spec 12.1, D55).
+     * address behind it ([DataPort.webAddresses]), which the safety check judges as the web's own (spec 12.1, D55).
      */
     fun proposal(
         call: AgentCall,

@@ -34,6 +34,7 @@ import dev.kestrel.datatools.navigation.NavigationIntents
 import dev.kestrel.datatools.notifications.KestrelNotificationListener
 import dev.kestrel.datatools.notifications.NotificationLines
 import dev.kestrel.datatools.sms.SmsTool
+import dev.kestrel.datatools.web.WebTool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -50,11 +51,12 @@ import java.time.ZoneId
  * every app for the agent (plan 6B-basefix). [isAgentFree] is the task's list of agent-free apps, which
  * `list_notifications` leaves out. A missing permission gives
  * [DataResult.NeedsPermission] with the permissions that the tool asks for together, and the agent asks the owner (D12);
- * so does a permission that Android takes back during a read. Nothing here logs, and nothing starts a coroutine of its own.
+ * so does a permission that Android takes back during a read. [web] is the round's web access, null without it. Nothing here logs, and nothing starts a coroutine of its own.
  */
 class AndroidDataPort(
     context: Context,
     private val isAgentFree: (String?) -> Boolean,
+    private val web: WebTool? = null,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) : DataPort {
     private val app = context.applicationContext ?: context
@@ -159,15 +161,17 @@ class AndroidDataPort(
         }
     }
 
-    // Plan 1.4.0, Task 6 connects the web tools; no release comes before it.
-    override suspend fun webSearch(query: String): DataResult = DataResult.Failed(DataPortRules.NO_WEB)
+    override suspend fun webSearch(query: String): DataResult = web?.search(query) ?: DataResult.Failed(DataPortRules.NO_WEB)
 
-    override suspend fun webFetch(address: String): DataResult = DataResult.Failed(DataPortRules.NO_WEB)
+    override suspend fun webFetch(address: String): DataResult = web?.fetch(address) ?: DataResult.Failed(DataPortRules.NO_WEB)
 
-    override fun webAddress(number: String): String? = null
+    override val webAddresses: Map<String, String> get() = web?.addresses.orEmpty()
 
     /** Drops the media table once no `find_media` or `share_media` runs, so after the task's coroutine has stopped. */
-    override fun forgetTask() = mediaCalls.request()
+    override fun forgetTask() {
+        web?.forget()
+        mediaCalls.request()
+    }
 
     /** The contacts for `list_sms`' names, or null when Android takes the permission back during the read. */
     private fun smsContacts(): List<Contact>? = try {
@@ -195,7 +199,7 @@ class AndroidDataPort(
 /** The rules of [AndroidDataPort] that need no Android, for the JVM tests. */
 internal object DataPortRules {
     const val NO_ITEMS = "share_media takes only item numbers that find_media gave in this task; use find_media first"
-    const val NO_WEB = "web access is not available yet; open the page on the screen with open_url"
+    const val NO_WEB = "web access is off; open the page on the screen with open_url"
     const val REFUSED = "Android did not let Kestrel read this"
 
     /**
