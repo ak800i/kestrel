@@ -144,7 +144,7 @@ object ToolArguments {
     private val SHOWN_NUMBER = Regex("\\s*\\[(\\d+)]\\s*")
     private val ANY_DAY = LocalDate.of(2000, 1, 1)
 
-    fun parse(name: String, arguments: JsonObject, table: ObservationTable, vault: Vault, capabilities: Capabilities = Capabilities.ALL): ParsedCall {
+    fun parse(name: String, arguments: JsonObject, table: ObservationTable, vault: Vault, capabilities: Capabilities): ParsedCall {
         // A tool that the round does not offer is no tool of the round (plan 9B, decision 20).
         if (Tools.offered(capabilities).none { it.name == name }) return turnedOff(name, capabilities) ?: ParsedCall.Invalid(NO_SUCH_TOOL, CallFault(CallRule.UNKNOWN_TOOL))
         return try {
@@ -255,7 +255,7 @@ object ToolArguments {
 
     /** web_fetch's address (D55): a web result's number or an https address; the safety check judges what it holds. */
     private fun webFetch(r: Reader): AgentCall.WebFetch {
-        val call = AgentCall.WebFetch(r.string("address").trim(), r.optionalInt("page", 1..Int.MAX_VALUE) ?: 1)
+        val call = AgentCall.WebFetch(r.string("address", Tools.ADDRESS_LIMIT).trim(), r.optionalInt("page", 1..Int.MAX_VALUE) ?: 1)
         if (call.number == null && !call.address.startsWith("https://", ignoreCase = true)) {
             r.bad("The argument address must be a result's number, such as w1, or an https address.", CallRule.BAD_FORMAT, "address")
         }

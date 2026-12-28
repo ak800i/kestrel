@@ -94,4 +94,24 @@ class WebToolsTest {
         assertTrue(harness.lastRequestText().contains("Web access is off; the owner can turn it on in Kestrel's settings under Network access."))
         assertTrue(harness.model.requests.all { request -> request.tools.none { it.name.startsWith("web_") } })
     }
+
+    // Review of Task 3: a routine replays without a model, so what the web gave one task never becomes a step of it.
+    @Test
+    fun noWebStepIsRecordedForARoutine() = runTest {
+        val open = call("open_app", null, null, null, "name" to "Viber", "reason" to "Opening Viber")
+        val finish = call("finish", null, null, null, "summary" to "They hover.", "evidence" to listOf(mapOf("step" to 2)))
+        val harness = Harness(
+            Screens.chats(), listOf(call("web_search", null, null, null, "query" to "kestrels"), fetch("w1"), open, finish),
+            AgentSettings(SafetySettings(testMode = false), datamarking = false, network = NetworkAccess.FULL, webSearch = true),
+        )
+        harness.data.answer("web_search", page)
+        harness.data.answer("web_fetch", page)
+        harness.data.webAddresses["w1"] = "https://birds.example/a"
+
+        val report = harness.run("Why do kestrels hover? Then open Viber")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals(2, harness.data.webRequests.size)
+        assertEquals(listOf("open_app"), report.recording!!.steps.map { it.tool })
+    }
 }

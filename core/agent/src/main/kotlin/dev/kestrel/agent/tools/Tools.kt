@@ -100,6 +100,7 @@ object Tools {
     internal const val NAME_LIMIT = 80
     internal const val NUMBER_LIMIT = 40
     internal const val QUERY_LIMIT = 200
+    internal const val ADDRESS_LIMIT = 2_048
     internal const val ENTRY_LIMIT = 1_000
     internal const val MEMORIES_PER_TASK = 2
 
@@ -185,7 +186,7 @@ object Tools {
         LIST_ALARMS,
     )
 
-    /** The tools that reach the web without the screen, which only a round with web access has (D55). */
+    /** The tools that reach the web without the screen, which only a round with web access has, and never a routine (D55). */
     val WEB: Set<String> = setOf(WEB_SEARCH, WEB_FETCH)
 
     val RIDES: Set<String> = ACTING + DATA_AND_INTENT + WEB + FINISH
@@ -564,7 +565,7 @@ object Tools {
             WEB_FETCH,
             "Read a web page's text without opening a browser. Returns its title, its site, its text in pages and its links, each with a number.",
             listOf(
-                "address" to string("A number that a web tool's result gave in this task, such as w1, or an https address."),
+                "address" to string("A number that a web tool's result gave in this task, such as w1, or an https address of at most $ADDRESS_LIMIT characters."),
                 "page" to integer("From 1; a result says how many pages the text has."),
             ),
             listOf("address"),

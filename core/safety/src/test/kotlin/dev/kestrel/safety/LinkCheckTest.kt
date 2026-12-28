@@ -213,26 +213,82 @@ class LinkCheckTest {
         assertEquals(refused, LinkCheck.search("what is [CARD_1]", TaskSafety.start("Search for it")))
     }
 
-    // Spec 12.1 (D55): a search goes only to Kestrel's one search service, so it sends only an e-mail address or a long
-    // number that he did not say.
-    @Test
-    fun aSearchReadsUnlessItHoldsAnAddressOrALongNumberThatTheOwnerDidNotSay() {
-        val task = TaskSafety.start("Who called me from 060 123 4567, and who is ana@example.com?")
-        fun rated(query: String, by: TaskSafety = task) = LinkCheck.search(query, by)
+    private fun search(query: String, owner: String) = LinkCheck.search(query, TaskSafety.start(owner))
 
-        for (query in listOf("kestrel hovering height", "who owns 0601234567", "ana@example.com", "weather 2026-12-28", "population 2024 2025", "flight 12345")) {
-            assertEquals(query, LinkVerdict.Allowed(Category.READING), rated(query))
+    // Spec 12.1 (D55): a search goes only to Kestrel's one search service, so it sends only an e-mail address or a long number
+    // that the owner did not say.
+    @Test
+    fun aSearchOfOrdinaryWordsShortNumbersAndDatesReads() {
+        for (query in listOf(
+            "kestrel hovering height", "iPhone 17 vs 16", "Golf 7 2015", "flight JU 540", "weather 2026-12-28", "28.12.2026", "28 12 2026", "28. 12. 2026.",
+            "concerts 28/12/2026 18:30", "12/28/2026", "news December 28, 2026", "trains 28.12.2026 - 31.12.2026", "9:41:30 on the clock", "@nasa pictures",
+        )) {
+            assertEquals(query, LinkVerdict.Allowed(Category.READING), search(query, "Look it up"))
+        }
+    }
+
+    @Test
+    fun aNumberSendsHoweverItIsWrittenUnlessTheOwnerSaidThatWholeNumber() {
+        val phones = listOf(
+            "+381 60 123 4567", "060/123-45-67", "(060) 123 4567", "060.123.4567", "0601234567", "00381 60 1234567", "+381 (0)60 123 4567",
+            "\uFF10\uFF16\uFF10 123 4567", "060\u200B123\u200B4567", "060,123,45,67", "060\n123 4567",
+        )
+        for (phone in phones) {
+            assertEquals(phone, LinkVerdict.Allowed(Category.SENDING), search("who owns $phone", "Look it up"))
+            assertEquals(phone, LinkVerdict.Allowed(Category.READING), search("who owns $phone", "Who is 060 123 4567?"))
+            assertEquals(phone, LinkVerdict.Allowed(Category.READING), search("who owns $phone", "Who is +381601234567?"))
+            // Another number, a part of his, and his with more digits are not his.
+            for (said in listOf("Who is 060 123 4568?", "Who is 060 123 45678?", "Who is 1 060 123 4567?", "Take 060, then the bus at 123 and house 4567")) {
+                assertEquals("$phone / $said", LinkVerdict.Allowed(Category.SENDING), search("who owns $phone", said))
+            }
+        }
+        for (query in listOf("tel0601234567", "code 483920", "060 28 12 2026", "28.12.2026 0601234567", "31.02.2026", "381.601.234.567", "1 2 3 4 5 6")) {
+            assertEquals(query, LinkVerdict.Allowed(Category.SENDING), search(query, "Look it up"))
+        }
+        assertEquals(LinkVerdict.Allowed(Category.SENDING), LinkCheck.search("483920", TaskSafety.start("Search for it").copy(memoryValues = listOf("483920"))))
+    }
+
+    // The price of "in doubt it sends": these harmless searches ask too, unless the owner said the number himself.
+    @Test
+    fun yearsSideBySideAndLongAmountsAskUnlessTheOwnerSaidThem() {
+        for (query in listOf("2024 2025 season", "2024/2025 season", "1 000 000 RSD to EUR", "Peugeot 208 2023", "192.168.1.1")) {
+            assertEquals(query, LinkVerdict.Allowed(Category.SENDING), search(query, "Look it up"))
+            assertEquals(query, LinkVerdict.Allowed(Category.READING), search(query, "Look up $query"))
+        }
+        assertEquals(LinkVerdict.Allowed(Category.READING), search("1000000 RSD to EUR", "How much is 1.000.000 dinars?"))
+    }
+
+    // Review of Task 3: the fold reads "ana.petrovic@…" and "ana-petrovic@…" alike, so an address counts only as a whole.
+    @Test
+    fun anEmailAddressIsTheOwnersOnlyAsAWholeWhateverItsLetterCase() {
+        val owner = "Who is Ana-Petrovic@Example.com, or <mila@example.com>?"
+        for (query in listOf("ana-petrovic@example.com", "ANA-PETROVIC@EXAMPLE.COM.", "who is mila@example.com, ana-petrovic@example.com")) {
+            assertEquals(query, LinkVerdict.Allowed(Category.READING), search(query, owner))
         }
         for (query in listOf(
-            "who owns 0649876543",
-            "code 483920",
-            "code 48\u200B39\u200B20",
-            "code \uFF14\uFF18\uFF13\uFF19\uFF12\uFF10",
-            "mila@example.com",
-            "who is mila@example.com and ana@example.com",
+            "ana.petrovic@example.com", "ana_petrovic@example.com", "petrovic@example.com", "xmila@example.com", "\u0161mila@example.com", "mila@example.com.evil.example",
+            "mila@example.co", "mila@example.com ana.petrovic@example.com", "mila@localhost",
         )) {
-            assertEquals(query, LinkVerdict.Allowed(Category.SENDING), rated(query))
+            assertEquals(query, LinkVerdict.Allowed(Category.SENDING), search(query, owner))
         }
-        assertEquals(LinkVerdict.Allowed(Category.SENDING), rated("483920", TaskSafety.start("Search for it").copy(memoryValues = listOf("483920"))))
+    }
+
+    // The same rule for a link that he named as a whole: its recipients are his only as whole addresses.
+    @Test
+    fun aMailLinksRecipientIsTheOwnersOnlyAsAWholeAddress() {
+        val owner = TaskSafety.start("Open mailto:ana-petrovic@example.com?subject=late")
+        fun rated(link: String) = (LinkCheck.check(link, ActionKind.OPEN_DEEP_LINK, owner, "com.google.android.gm", agentFree, emergency) as LinkVerdict.Allowed).category
+
+        assertEquals(Category.READING, rated("mailto:ana-petrovic@example.com?subject=late"))
+        assertEquals(Category.SENDING, rated("mailto:ana.petrovic@example.com?subject=late"))
+        assertEquals(Category.SENDING, rated("mailto:ana.petrovic%40example.com?subject=late"))
+    }
+
+    // A debug build's record judges a call again as the run judged it.
+    @Test
+    fun theOwnersAddressesAndNumbersSurviveTheRecord() {
+        val restored = TaskSafetyRecord.of(TaskSafety.start("Who is ana@example.com at 060 123 4567?")).restore()
+
+        assertEquals(LinkVerdict.Allowed(Category.READING), LinkCheck.search("ana@example.com +381601234567", restored))
     }
 }

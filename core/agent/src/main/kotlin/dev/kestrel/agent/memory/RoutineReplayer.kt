@@ -35,7 +35,8 @@ import kotlinx.serialization.json.contentOrNull
  * recorded target without a key or a slot (an OCR line) never replays by its old number: the step fails. Each step that
  * ran gets its `ACTION` entry and its ledger line (D24, D25). A mismatch, or a pause that withdrew a step, returns the
  * step's [ReplayFailure] with its note for the agent, which goes on from the screen as it is (plan 8H). A touch cancels a
- * replay as it cancels a task.
+ * replay as it cancels a task. A routine with a tool that the round does not offer, such as a data tool while "Use data
+ * tools" is off, runs no step at all: the agent takes the task over, and the routine is not counted as failing.
  */
 internal class RoutineReplayer(private val run: TaskRun) {
     /** How a routine's replay ended (spec 11.9 and 22.8.2). */
@@ -63,21 +64,28 @@ internal class RoutineReplayer(private val run: TaskRun) {
         val values = values(match)
         // Whether the step before brought a screen that nobody checked yet.
         var unchecked = false
+        fun failedAt(index: Int, fault: ReplayFault, what: String) = ReplayEnd.Stopped(
+            ReplayFailure(
+                index + 1,
+                total,
+                fault,
+                "Routine ${ScreenText.quote(run.redactor.redact(routine.name), ScreenText.LABEL_LIMIT)} failed at step ${index + 1} of $total: $what.",
+            ),
+        )
+        // The round's own tools bound a routine as they bound the model. This is checked before the first step, so that no
+        // routine stops halfway because of a setting.
+        val offered = Tools.offered(run.capabilities).map { it.name }
+        routine.steps.indexOfFirst { it.tool !in offered }.takeIf { it >= 0 }?.let {
+            return failedAt(it, ReplayFault.TOOL_OFF, "the owner's settings turn its tool off, so none of its steps ran")
+        }
         for ((index, step) in routine.steps.withIndex()) {
-            fun failed(fault: ReplayFault, what: String) = ReplayEnd.Stopped(
-                ReplayFailure(
-                    index + 1,
-                    total,
-                    fault,
-                    "Routine ${ScreenText.quote(run.redactor.redact(routine.name), ScreenText.LABEL_LIMIT)} failed at step ${index + 1} of $total: $what.",
-                ),
-            )
+            fun failed(fault: ReplayFault, what: String) = failedAt(index, fault, what)
             val observation = run.observe(run.fresh(), last = null, targetKey = null)
             if ((step.tool in Tools.ON_SCREEN || unchecked) && step.before != null && !step.before.sameScreen(observation.signature)) {
                 return failed(ReplayFault.SCREEN_BEFORE, "the screen before it was not the recorded one")
             }
             val arguments = arguments(step, routine, values, observation.table) ?: return failed(ReplayFault.NO_ELEMENT, "its element was not on the screen")
-            val call = (ToolArguments.parse(step.tool, arguments, observation.table, run.vault) as? ParsedCall.Valid)?.call
+            val call = (ToolArguments.parse(step.tool, arguments, observation.table, run.vault, run.capabilities) as? ParsedCall.Valid)?.call
                 ?: return failed(ReplayFault.ARGUMENTS, "its arguments did not fit the screen")
             val started = run.ports.clock.elapsedMillis()
             // The step's decisions and its result belong to the routine's own step, which no model chose (plan 8A).

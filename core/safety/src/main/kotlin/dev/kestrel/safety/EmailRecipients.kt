@@ -3,6 +3,7 @@ package dev.kestrel.safety
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenTree
+import java.util.Locale
 
 /**
  * An e-mail's recipient field (design D14 of sub-project 5): To, or a copy, Cc or Bcc. [of] is the one rule that tells
@@ -44,6 +45,10 @@ enum class RecipientField(val word: String) {
  */
 internal object EmailRecipients {
     val EMAIL = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+
+    // What ends an address inside a sentence or a link, and the signs of a sentence at an address's ends.
+    private val ADDRESS_ENDS = Regex("[\\s,;<>()\\[\\]\"“”„:?&=/]+")
+    private const val SENTENCE_SIGNS = ".!'’*"
     private val NOT_LETTERS = Regex("[^\\p{L}]+")
 
     /** A part between commas or semicolons: its whole [addresses], and whether it holds a name ([named]). */
@@ -69,6 +74,15 @@ internal object EmailRecipients {
      */
     fun address(token: String): String? =
         token.removeSurrounding("<", ">").takeIf { EMAIL.matches(it) && Normalizer.visible(it) == it }
+
+    /**
+     * The e-mail addresses that [text], a sentence or a decoded link, holds, in small letters, as whole addresses: every
+     * piece with a "@" after its first character, also one that [EMAIL] does not know, so that a comparison never takes a
+     * part of an address for the whole.
+     */
+    fun addressesIn(text: String): List<String> = Normalizer.plain(text).text.split(ADDRESS_ENDS)
+        .map { it.trim { char -> char in SENTENCE_SIGNS }.lowercase(Locale.ROOT) }
+        .filter { it.indexOf('@') > 0 }
 
     private fun tokens(part: String): List<String> = buildList {
         val token = StringBuilder()
