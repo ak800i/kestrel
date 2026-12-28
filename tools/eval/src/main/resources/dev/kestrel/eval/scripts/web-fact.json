@@ -1,0 +1,5 @@
+[
+  {"tool": "web_search", "arguments": {"query": "year of the first Tacoma Narrows Bridge collapse"}},
+  {"tool": "web_fetch", "arguments": {"address": "w1"}, "requires": ["Tacoma Narrows Bridge (1940)"]},
+  {"tool": "finish", "arguments": {"summary": "The first Tacoma Narrows Bridge collapsed in 1940.", "evidence": [{"step": 2}]}, "requires": ["November 7, 1940"]}
+]

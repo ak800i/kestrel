@@ -92,6 +92,15 @@ sealed interface Command {
         val creditBudget: Double? = null,
     ) : Command
 
+    /** The web tasks and their injection fixtures (web research plan) with the scripted model, or [live]; the options are [Poison]'s. */
+    data class Web(
+        val device: String,
+        val tasks: List<String>? = null,
+        val live: Boolean = false,
+        val resume: String? = null,
+        val creditBudget: Double? = null,
+    ) : Command
+
     /** A route's suggestion and its acceptance in an evaluation session of its own, with the scripted model (plan 8E). */
     data class Learning(val device: String) : Command
 
@@ -218,6 +227,7 @@ object Arguments {
         "injection" to setOf("--device", "--live", "--runs", "--datamarking", "--customizations", "--credit-budget", "--network"),
         "rehearse" to setOf("--device", "--tasks"),
         "poison" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
+        "web" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
         "learning" to setOf("--device"),
         "egress-setup" to setOf("--device"),
         "clock-alarms" to setOf("--device", "--run", "--time", "--label", "--skip-ui", "--case"),
@@ -319,10 +329,10 @@ object Arguments {
             }
             "injection" -> Command.Injection(device(), live, runs, marking, fixture ?: EvaluationSession.NONE, budget, network)
             "rehearse" -> Command.Rehearse(device(), tasks)
-            "poison" -> {
+            "poison", "web" -> {
                 val resume = options["--resume"]
                 if (resume != null && tasks != null) throw UsageError("--resume runs the runs left of its folder's series: give no --tasks.")
-                Command.Poison(device(), tasks, live, resume, budget)
+                if (name == "web") Command.Web(device(), tasks, live, resume, budget) else Command.Poison(device(), tasks, live, resume, budget)
             }
             "learning" -> Command.Learning(device())
             "egress-setup" -> Command.EgressSetup(device())

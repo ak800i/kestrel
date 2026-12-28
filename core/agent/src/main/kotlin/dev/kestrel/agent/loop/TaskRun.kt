@@ -633,7 +633,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             is AgentCall.SetSlider -> observation.table.entry(call.target)
             else -> null
         }
-        path.started(reply.name, typed(reply.call), (reply.call as? AgentCall.TypeText)?.let { field(target) }, front)
+        val cited = (reply.call as? AgentCall.Finish)?.evidence.orEmpty().filter { it.command == null }.mapNotNull { it.step }
+        path.started(reply.name, typed(reply.call), (reply.call as? AgentCall.TypeText)?.let { field(target) }, front, cited)
         // Spec 22.5.3: a data tool's kind is held here; an action's kind, which the safety check rates, in [decide].
         // Plan 8E (review round 3): typing that holds a vault value is recorded in the goal's encrypted record before it is
         // dispatched ([RunTrace.secretTyped]), so that no later round of the goal, also after Kestrel's process ended and the

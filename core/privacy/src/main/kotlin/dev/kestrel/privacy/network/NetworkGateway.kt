@@ -93,7 +93,7 @@ class NetworkGateway internal constructor(
 
     private val client = client { policy.check(it.url, modelDownload = it.tag(ModelDownloadTag::class.java) != null) }.build()
 
-    private val web = client { policy.checkWeb(it.url) }.dns(webDns).socketFactory(PublicSockets(webSocket)).build()
+    private val web = client { policy.checkWeb(it.url) }.addFixtureWeb().dns(webDns).socketFactory(PublicSockets(webSocket)).build()
 
     /** Every request in Kestrel goes through this. */
     val callFactory: Call.Factory = Call.Factory { request -> (if (request.isWeb) web else client).newCall(request) }

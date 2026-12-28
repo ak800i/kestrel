@@ -7,6 +7,7 @@ import dev.kestrel.customization.folder.FolderTree
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.IOException
 
 /**
  * Kestrel's application in debug builds (`app\src\debug\AndroidManifest.xml`): at every start of the process, before
@@ -53,6 +54,13 @@ class DebugKestrelApplication : KestrelApplication() {
         val scan = OwnerScan(File(filesDir, OwnerScan.FILE)) { error -> graph.report("The owner's scan", error) }
         RequestScans.owner = scan
         graph.roundModels.requestWatch = RequestScans::watch
+        WebFixtures.install { name ->
+            try {
+                assets.open("${WebFixtures.FOLDER}/$name").use { it.readBytes() }
+            } catch (e: IOException) {
+                null
+            }
+        }
         graph.scope.launch {
             OwnerCanaries.keepLease(graph.customizations, scan, System::currentTimeMillis) { error -> graph.report("The owner's canaries", error) }
         }
