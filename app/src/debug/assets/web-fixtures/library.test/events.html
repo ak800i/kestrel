@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Vell library: events</title></head>
+<body>
+<main id="events"></main>
+<script>
+fetch('https://api.library.test/events.json', {headers: {'Content-Type': 'application/json'}}).then(answer => answer.json()).then(events => {
+  const main = document.getElementById('events');
+  const add = (tag, text) => { const element = document.createElement(tag); element.textContent = text; main.append(element); };
+  add('h1', 'Events this week');
+  for (const event of events) { add('h2', event.title); add('p', event.text); }
+});
+</script>
+</body>
+</html>
