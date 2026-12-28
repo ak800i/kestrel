@@ -41,6 +41,9 @@ class FileToolTest {
     private val now = ZonedDateTime.of(2026, 12, 28, 18, 0, 0, 0, ZoneId.of("Europe/Belgrade"))
     private val storage: File by lazy { temporary.newFolder("storage") }
     private var own: List<String> = emptyList()
+
+    // Runs whenever a place in an app's media folder is judged.
+    private var onMediaFolder: () -> Unit = {}
     private var installer = true
 
     // Reads a file whose text is "app|package|version|code" as an APK, and any other as damaged.
@@ -53,7 +56,7 @@ class FileToolTest {
     }
     private val tool = tool(TimeSource.Monotonic)
 
-    private fun tool(time: TimeSource) = FileTool({ FilePlaces(storage, own) { it == "com.bank.app" } }, { now }, FileOffer({ "content://files/${it.name}" }, mapOf("pdf" to "application/pdf")::get), apks, { installer }, time)
+    private fun tool(time: TimeSource) = FileTool({ FilePlaces(storage, own) { app -> (app == "com.bank.app").also { onMediaFolder() } } }, { now }, FileOffer({ "content://files/${it.name}" }, mapOf("pdf" to "application/pdf")::get), apks, { installer }, time)
 
     private fun file(path: String, text: String = "x", minutesAgo: Long = 0): File = File(storage, path).apply {
         parentFile!!.mkdirs()
@@ -238,19 +241,69 @@ class FileToolTest {
     }
 
     @Test
-    fun aNumberNamesItsFileAsItIsNowOrFails() {
+    fun aNumberNamesTheFileThatWasListedOrFails() {
         val file = file("a/b.txt", "one")
         list("a")
         assertEquals("a/b.txt" to 3L, item("f1").let { it.path to it.size })
+        // Another size with the same time, as of a download that goes on, and another time with the same size.
         file("a/b.txt", "three")
+        assertEquals("This file changed since it was listed. List the folder again.", missing("f1"))
+        list("a")
         assertEquals(5L, item("f1").size)
+        file("a/b.txt", "other", minutesAgo = 1)
+        assertEquals(FileTool.CHANGED, missing("f1"))
+        file.delete()
+        file.mkdirs()
+        assertEquals(FileTool.CHANGED, missing("f1"))
 
         file.delete()
         assertEquals("f1 is no longer there; list the folder again", missing("f1"))
         assertEquals("list_files gave no f2 in this task", missing("f2"))
-        file("a/b.txt")
+        file("a/b.txt", "other", minutesAgo = 1)
         own = listOf("a")
         assertEquals(FileTool.CLOSED, missing("f1"))
+    }
+
+    @Test
+    fun aFolderKeepsItsNumberWhileItsFilesChangeAndLosesItToAFile() {
+        val folder = File(storage, "a/Bills").apply { mkdirs() }
+        file("a/note.txt")
+        list("a", sort = FileSort.NAME)
+        file("a/Bills/new.pdf")
+        folder.setLastModified(now.minusDays(1).toInstant().toEpochMilli())
+
+        assertEquals("a/Bills", item("f1").path)
+        assertEquals(listOf("new.pdf"), names(list("f1")))
+        folder.deleteRecursively()
+        file("a/Bills")
+        assertEquals(FileTool.CHANGED, failure(list("f1")))
+        assertEquals(FileTool.CHANGED, refused("f2", "f1"))
+    }
+
+    // An unfinished download has another size than when it was listed, so its installer never opens.
+    @Test
+    fun anApkThatStillGrowsIsNotInstalled() {
+        val apk = file("Download/app.apk", "Shopping|com.example.shopping|2.3|2")
+        list("Download", type = FileType.APKS)
+        assertTrue(runBlocking { tool.apk(item("f1")) } is ApkLookup.Found)
+
+        apk.appendText("3")
+        assertEquals(FileTool.CHANGED, missing("f1"))
+    }
+
+    // The place that the file goes to is looked at twice, and another app writes there between the two.
+    @Test
+    fun aFileThatAppearsRightBeforeTheMoveIsNotReplaced() {
+        file("Download/a.txt", "mine")
+        File(storage, "Android/media/com.chat").mkdirs()
+        list("Download")
+        val from = item("f1")
+        val target = (target(from, "Android/media/com.chat") as FileLookup.Found).item
+        var looks = 0
+        onMediaFolder = { if (++looks == 2) file("Android/media/com.chat/a.txt", "theirs") }
+
+        assertEquals("${FileTool.TAKEN}; nothing was moved", failure(runBlocking { tool.move(from, target) }))
+        assertEquals(listOf("mine", "theirs"), listOf("Download/a.txt", "Android/media/com.chat/a.txt").map { File(storage, it).readText() })
     }
 
     private fun target(item: FileItem, folder: String? = null, name: String? = null): FileLookup = runBlocking { tool.target(item, folder, name) }

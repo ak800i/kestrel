@@ -15,12 +15,29 @@ import java.nio.file.attribute.BasicFileAttributes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-/** An entry of a listing: a file or a folder at [path], with its size in bytes and the time that it changed, in milliseconds. */
-internal class Entry(val path: String, val isFolder: Boolean, val size: Long, val modified: Long) {
+/**
+ * An entry of a listing: a file or a folder at [path], with its size in bytes and the time that it changed, in milliseconds,
+ * and the [key] by which the file system knows it, when it gives one.
+ */
+internal class Entry(val path: String, val isFolder: Boolean, val size: Long, val modified: Long, private val key: Any?) {
     val name: String get() = path.substringAfterLast('/')
     val folder: String get() = path.substringBeforeLast('/', "")
 
+    /**
+     * Whether [other], read at the same place, is still this entry and no file that took its place or went on growing. What
+     * goes into a folder changes the folder's time, so a folder is told by its key alone.
+     */
+    fun isStill(other: Entry): Boolean = isFolder == other.isFolder && size == other.size && (isFolder || modified == other.modified) && key == other.key
+
     override fun toString(): String = "Entry(folder=$isFolder)"
+
+    companion object {
+        /** The entry at [file], whose path is [path], without following a link; an [IOException] when there is none. */
+        fun of(path: String, file: Path): Entry = of(path, Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS))
+
+        fun of(path: String, attributes: BasicFileAttributes): Entry =
+            Entry(path, attributes.isDirectory, if (attributes.isDirectory) 0 else attributes.size(), attributes.lastModifiedTime().toMillis(), attributes.fileKey())
+    }
 }
 
 /**
@@ -81,7 +98,7 @@ internal class FileListing(private val places: FilePlaces, name: String?, privat
             return false
         }
         val kind = if (attributes.isDirectory) FileType.FOLDERS else FileKind.of(name).type
-        if ((type == null || kind == type) && matches(name)) found += Entry(path, attributes.isDirectory, if (attributes.isDirectory) 0 else attributes.size(), attributes.lastModifiedTime().toMillis())
+        if ((type == null || kind == type) && matches(name)) found += Entry.of(path, attributes)
         return attributes.isDirectory
     }
 

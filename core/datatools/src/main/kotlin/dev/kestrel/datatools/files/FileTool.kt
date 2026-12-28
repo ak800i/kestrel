@@ -25,10 +25,9 @@ import java.util.Locale
 import kotlin.time.TimeSource
 
 /**
- * The files of one round (D56; spec 11.5): the numbers `f1`, `f2`, … that `list_files` gives, each of which keeps naming
- * its file for the round, and what the file tools do with them. [places] says anew at each call where they may work, [now]
- * is the phone's time in its zone, [offer] gives another app a
- * file, [apks] reads APKs, and [mayOpenInstaller] says whether Android lets Kestrel open the installer.
+ * The files of one round (D56; spec 11.5): the numbers `f1`, `f2`, … that `list_files` gives, each of which names the
+ * file that was listed for the round, and what the file tools do with them. [places] says anew at each call where they may
+ * work, [now] is the phone's time in its zone, [offer] gives another app a file, [apks] reads APKs, and [mayOpenInstaller] says whether Android lets Kestrel open the installer.
  */
 class FileTool(
     private val places: suspend () -> FilePlaces,
@@ -38,13 +37,17 @@ class FileTool(
     private val mayOpenInstaller: () -> Boolean,
     private val time: TimeSource = TimeSource.Monotonic,
 ) {
-    // Each file's number by its path; a number is never given twice.
-    private val numbers = LinkedHashMap<String, String>()
+    /** What [number] names: the [entry] as the newest listing showed it. */
+    private class Listed(val number: String, val entry: Entry)
+
+    // What each number names, by its path; a number is never given twice.
+    private val numbers = LinkedHashMap<String, Listed>()
     private var given = 0
 
     /** `list_files`: page [page] of the folder [folder], a path or a number, or of what [name] finds in it and below it. */
     suspend fun list(folder: String?, name: String?, type: FileType?, sort: FileSort, page: Int): DataResult = withContext(Dispatchers.IO) {
         val places = places()
+        if (replaced(folder, places)) return@withContext DataResult.Failed(CHANGED)
         val start = places.file(folder?.let(::pathOf).orEmpty()) ?: return@withContext DataResult.Failed(CLOSED)
         if (!start.exists()) return@withContext DataResult.Failed(NO_FOLDER)
         if (!start.isDirectory) return@withContext DataResult.Failed("that is a file and no folder")
@@ -65,7 +68,7 @@ class FileTool(
         val size = ByteSize.text(entry.size).takeUnless { entry.isFolder }
         val folder = DataField("in", entry.folder.ifEmpty { "/" }).takeIf { inFolder }
         return DataLine(
-            listOfNotNull(number(entry.path), kind, changed(entry.modified), size).joinToString(" · "),
+            listOfNotNull(number(entry), kind, changed(entry.modified), size).joinToString(" · "),
             listOfNotNull(DataField("name", entry.name), folder),
         )
     }
@@ -88,21 +91,41 @@ class FileTool(
         return "changed $day ${TIME.format(at)}"
     }
 
-    private fun number(path: String): String = numbers.getOrPut(path) { "f${++given}" }
+    // A path keeps its number, which from now on names what this listing shows there.
+    private fun number(entry: Entry): String = (numbers[entry.path]?.number ?: "f${++given}").also { numbers[entry.path] = Listed(it, entry) }
+
+    private fun listed(number: String): Map.Entry<String, Listed>? = numbers.entries.firstOrNull { it.value.number == number }
+
+    private fun entryAt(path: String, places: FilePlaces): Entry? = try {
+        places.file(path)?.let { Entry.of(path, it.toPath()) }
+    } catch (e: IOException) {
+        null
+    }
+
+    // Whether [folder] is a number, and another file or folder took the place of the one that it names.
+    private fun replaced(folder: String?, places: FilePlaces): Boolean {
+        val (path, listed) = folder?.let { listed(it.trim()) } ?: return false
+        return entryAt(path, places)?.isStill(listed.entry) == false
+    }
 
     // A folder that the model names: by its number, or by a path, which it may also write from the phone's root.
     private fun pathOf(folder: String): String {
         val text = folder.trim()
-        numbers.entries.firstOrNull { it.value == text }?.let { return it.key }
+        listed(text)?.let { return it.key }
         return ROOTS.firstOrNull { text == it || text.startsWith("$it/") }?.let(text::removePrefix) ?: text
     }
 
-    /** The file or folder that [number] names, as it is now. */
+    /**
+     * The file or folder that [number] names, while it is still the one that was listed: a download or a sync may have put
+     * another file in its place, or may still be writing it.
+     */
     suspend fun find(number: String): FileLookup = withContext(Dispatchers.IO) {
-        val path = numbers.entries.firstOrNull { it.value == number }?.key ?: return@withContext FileLookup.Failed("list_files gave no $number in this task")
-        val file = places().file(path) ?: return@withContext FileLookup.Failed(CLOSED)
-        if (!file.exists()) return@withContext FileLookup.Failed("$number is no longer there; list the folder again")
-        FileLookup.Found(FileItem(number, path, file.isDirectory, if (file.isDirectory) 0 else file.length(), file.lastModified()))
+        val (path, listed) = listed(number) ?: return@withContext FileLookup.Failed("list_files gave no $number in this task")
+        val places = places()
+        if (places.file(path) == null) return@withContext FileLookup.Failed(CLOSED)
+        val entry = entryAt(path, places) ?: return@withContext FileLookup.Failed("$number is no longer there; list the folder again")
+        if (!entry.isStill(listed.entry)) return@withContext FileLookup.Failed(CHANGED)
+        FileLookup.Found(FileItem(number, path, entry.isFolder, entry.size, entry.modified))
     }
 
     /** `read_file`: the start of the file's text, whole and not redacted, which the agent redacts and pages. */
@@ -127,6 +150,7 @@ class FileTool(
     /** Where [item] would go: into [folder], a path or a number, or where it is, and as [name], or with its own name. */
     suspend fun target(item: FileItem, folder: String?, name: String?): FileLookup = withContext(Dispatchers.IO) {
         val places = places()
+        if (replaced(folder, places)) return@withContext FileLookup.Failed(CHANGED)
         val into = places.file(folder?.let(::pathOf) ?: item.folder) ?: return@withContext FileLookup.Failed(CLOSED)
         val newName = name?.trim() ?: item.name
         when {
@@ -150,19 +174,20 @@ class FileTool(
         return when {
             target.path == item.path -> "it is already there under that name"
             item.isFolder && file != from && file.startsWith(from) -> "a folder cannot go into itself"
-            // On the phone, a name that differs only in its letters' case names the same file.
-            file.exists() && !Files.isSameFile(file.toPath(), from.toPath()) -> TAKEN
+            file.exists() && !isRecased(from, file) -> TAKEN
             else -> null
         }
     }
+
+    // Whether [to] is [from] itself under a name that differs only in its letters' case, which the phone's storage does not tell apart.
+    private fun isRecased(from: File, to: File): Boolean = from.path.equals(to.path, ignoreCase = true) && to.exists() && Files.isSameFile(from.toPath(), to.toPath())
 
     suspend fun move(item: FileItem, target: FileItem): DataResult = unchanged(item) { file, places ->
         refusal(item, target, places)?.let { return@unchanged DataResult.Failed("$it; nothing was moved") }
         val to = checkNotNull(places.file(target.path))
         try {
-            // Never over another file: Files.move fails for a name that was taken since, and does nothing for the
-            // same file under a name that differs in its letters' case only.
-            if (!to.exists()) {
+            // Files.move never replaces a file that took the name since the check, and does nothing when only letters' case changes.
+            if (!isRecased(file, to)) {
                 Files.move(file.toPath(), to.toPath())
             } else if (!file.renameTo(File(to.parentFile, target.name))) {
                 return@unchanged DataResult.Failed(NOT_DONE)
@@ -171,12 +196,14 @@ class FileTool(
             return@unchanged DataResult.Failed("$TAKEN; nothing was moved")
         }
         // The numbers go on naming the moved files.
-        for ((path, number) in numbers.toMap()) {
+        for ((path, listed) in numbers.toMap()) {
             if (path == item.path || path.startsWith("${item.path}/")) {
                 numbers -= path
-                numbers[target.path + path.removePrefix(item.path)] = number
+                numbers[target.path + path.removePrefix(item.path)] = listed
             }
         }
+        // Android copies a file that goes to another file system, which gives it a new key there.
+        entryAt(target.path, places)?.let { numbers[target.path] = Listed(item.number, it) }
         DataResult.Ok(listOf(DataLine("moved ${item.number}", listOf(DataField("name", target.name), DataField("in", target.folder.ifEmpty { "/" })))))
     }
 
@@ -250,6 +277,7 @@ class FileTool(
 
     companion object {
         const val PAGE = 50
+        const val CHANGED = "This file changed since it was listed. List the folder again."
         const val CLOSED = "Kestrel's file tools don't work in this folder"
         const val NO_FOLDER = "there is no such folder; list_files without folder names the ones at the top"
         const val TAKEN = "there is already a file or a folder with that name"
