@@ -700,7 +700,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         val typed = done.typed?.let {
             " It typed \"${it.text}\"${if (it.at == TextPlace.WHOLE) "" else " at the ${it.at.wire}"}." + done.extra?.let { note -> " ${note.text}" }.orEmpty()
         }
-        audits.stepped(line.lineSequence().first() + typed.orEmpty())
+        audits.stepped(line.lineSequence().first() + typed.orEmpty(), (call as? AgentCall.Say)?.text)
         val left = stepsLeft()
         conversation.add(
             Step(
@@ -1390,18 +1390,21 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     private suspend fun finish(call: AgentCall.Finish, ride: ChecklistSteps.RideCheck?): Done {
         answer = call.answer?.let(::spoken)
+        val telling = call.answer?.let { ToldAnswer.of(call.summary, it, said) } ?: call.summary
+        // Whole, because the tool's limits bound both texts, and a cut would take the answer.
+        val told = spokenWhole(telling)
         checklists.finishRefusal(ride)?.let {
             val line = "finish failed: $it."
             return Done(call.tool, result = line, summary = "Step $replies: $line", last = line, repair = CallFault(CallRule.FINISH_OPEN_ITEMS))
         }
         // A lock or a call while the model answered: the check cannot run on the screen that the model saw (D21).
-        if (gate()) throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary), claim = Claim.COMPLETE)
+        if (gate()) throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = told, claim = Claim.COMPLETE)
         // Kestrel's own screen in front is waited for as before every observation; when it stays, the task ends as
         // interrupted (design 10.2 of sub-project 7).
         val fresh = frontCheck.pastKestrel(ports.screen.snapshot()) { ports.screen.snapshot() }
         val front = fresh?.let { ScreenTree.frontWindow(it)?.packageName }
         if (fresh == null || settings.agentFree.isAgentFree(front) || PlayServices.handsOver(fresh)) {
-            throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = spoken(call.summary), claim = Claim.COMPLETE)
+            throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = told, claim = Claim.COMPLETE)
         }
         // The newest observation may still be the result of the step that acted last, whose messages can go away on their own.
         val resultOf = actedResult?.takeIf { it.observation === observation }?.step
@@ -1411,11 +1414,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         )
         when (verdict) {
             Verdict.Passed -> Unit
-            Verdict.Unverifiable -> throw Ended(EndReason.UNVERIFIED, RunCourse.AGENT_FAILED, summary = spoken(call.summary), claim = Claim.COMPLETE)
+            Verdict.Unverifiable -> throw Ended(EndReason.UNVERIFIED, RunCourse.AGENT_FAILED, summary = told, claim = Claim.COMPLETE)
             is Verdict.Missing -> return finishFailed(call, verdict.what, CallFault(verdict.rule, step = verdict.step), after = fresh)
         }
         // Plan 9B, Task 11: the host's check passed; the audit judges whether the evidence shows what the owner asked for.
-        audits.check(call, spoken(call.summary))?.let { return it }
+        audits.check(call, telling, told)?.let { return it }
         ride?.let { checklists.keep(it) }
         // Spec 22.5.7 and 22.8.1: the verified task's memory entries of the owner's own words and its routes go to the
         // context's learning, which returns the suggestions that they made, memory entries first (plan 8H, "Changes to the
@@ -1446,7 +1449,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         if (recording != null && signature != null && recalled(0) { ports.guidance.routineWrites.countSignature(signature) } >= OFFER_AT) {
             recalled(null) { ports.guidance.learning.offerSkill(signature, recording, ports.goal.conversation) }?.let { suggestions = suggestions + it }
         }
-        throw Ended(EndReason.FINISHED, RunCourse.VERIFIED, summary = spoken(call.summary), claim = Claim.COMPLETE)
+        throw Ended(EndReason.FINISHED, RunCourse.VERIFIED, summary = told, claim = Claim.COMPLETE)
     }
 
     // A finish that the run refuses is an invalid call with [fault], whose result says what is missing; [after] is the
@@ -1493,7 +1496,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     fun spoken(text: String): String = vault.spoken(text).let { if (it.length > SPOKEN_LIMIT) it.take(SPOKEN_LIMIT - 1) + "…" else it }
 
     /**
-     * Model text that Kestrel asks as a question that authorizes a write of the owner's memory (D44; plan 8E): placeholders as
+     * Model text that Kestrel asks as a question that authorizes a write of the owner's memory (D44; plan 8E), or tells as the end of a task: placeholders as
      * their kind's words, as [spoken] has them, and never shortened, because the owner's yes authorizes exactly what he
      * heard or read; the writer bounds it by its entries' limit.
      */

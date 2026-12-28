@@ -376,6 +376,7 @@ class FakeAdb(
     }
 
     /** customization-eval do=scan's answer: by default the rounds sent one request, which held no canary of the owner's. */
+    var skillDraft = "drafted=yes staged=2"
     var evaluationScan = "requests=0 hits=0 each=none ownerRequests=1 ownerHits=0 ownerReliable=yes"
 
     /** customization-eval do=learning-state's answer: by default the session learned nothing, and nothing waits (plan 8H). */
@@ -412,6 +413,8 @@ class FakeAdb(
         "canaries" -> "canaries=${extras["text"].orEmpty().split('|').count { it.isNotBlank() }}"
         "scan" -> evaluationScan
         "learning-state" -> learningState
+        "skill-draft" -> skillDraft
+        "draft-approve" -> "approved=2 private=yes"
         // Plan 8D: a session's folder, picked through Kestrel's picker activity, ready, and empty.
         "folder-pick" -> "picking=yes request=session:${extras["session"]} generation=$PICK_GENERATION"
         "folder-state" -> "pick=chosen state=ready"

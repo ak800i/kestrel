@@ -158,10 +158,11 @@ class Hooks(
 
     /**
      * customization-eval do=skill-draft of these hooks' own session (plan 8H): the session's oldest skill offer answered yes
-     * and drafted by the scripted model of [script], a dry script that the series put into Kestrel's scripts; `drafted=yes|no
-     * staged=<n>`. It acts once.
+     * and drafted by the scripted model of [script], a dry script that the series put into Kestrel's scripts, or without one by
+     * the profile's own model in a live session; `drafted=yes|no staged=<n>`. It acts once.
      */
-    fun skillDraft(script: String): HookAnswer = act("customization-eval", Extra.Text("do", "skill-draft"), sessionOrFail(), Extra.Text("script", script))
+    fun skillDraft(script: String?): HookAnswer =
+        act("customization-eval", Extra.Text("do", "skill-draft"), sessionOrFail(), script?.let { Extra.Text("script", it) })
 
     /** customization-eval do=draft-approve of these hooks' own session (plan 8H): its draft group approved; `approved=<n> private=yes|no`. */
     fun draftApprove(): HookAnswer = act("customization-eval", Extra.Text("do", "draft-approve"), sessionOrFail())

@@ -115,7 +115,7 @@ internal object RequestScans {
     fun watch(model: ModelPort): ModelPort = object : ModelPort by model {
         override suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse {
             record(request)
-            return model.call(role, request, step)
+            return model.call(role, request, step).also { AuditReasons.note(request, it.response) }
         }
 
         // A run of the evaluation can put its own results in place of the profile's search (WebFixtures).

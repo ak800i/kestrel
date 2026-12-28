@@ -4,8 +4,10 @@ import android.content.Context
 import android.os.Bundle
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.port.AlarmIdentity
+import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.SettingKeys
+import dev.kestrel.app.agent.RoundModels
 import dev.kestrel.app.customization.RoomCustomizationRows
 import dev.kestrel.app.customization.RoundOverrides
 import dev.kestrel.app.customization.TestModeOverride
@@ -88,9 +90,9 @@ import java.time.LocalTime
  *   linesFailed= entries= entriesUsed= entriesFailed= files= filesFailed= skills= skillsUsed= skillsFailed= outOfDate=
  *   routinesOff= offStep=<n|none> suggestions=<route>,<memory>,<skill-offer> drafts= removals=`; refused without a
  *   session, because the owner's learning state is never a hook's.
- * - `do=skill-draft --es session s --es script <name>` (plan 8H): the session's oldest skill offer answered yes and drafted
+ * - `do=skill-draft --es session s [--es script <name>]` (plan 8H): the session's oldest skill offer answered yes and drafted
  *   by the production `SkillDrafting`, with the scripted model of the dry script `files/agent-scripts/<name>` that the
- *   series put there, never a profile or a provider; `drafted=yes|no staged=<n>`.
+ *   series put there, or without a script with the profile's own model, only in a live session; `drafted=yes|no staged=<n>`.
  * - `do=draft-approve --es session s` (plan 8H): the session's oldest draft group approved by the production
  *   `CustomizationStore.approveAll`, each file by its own compare and set; `approved=<n> private=yes|no`.
  * - `do=owner-store-state`: the owner's store snapshot that the device tests' `OwnerStoreGuard` keeps ([OwnerStoreSnapshots],
@@ -127,6 +129,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
             },
             drafts = graph.skillDrafts,
             scripts = AgentScripts.files(context.filesDir),
+            live = { (graph.roundModels.choose(mapOf(RoundModels.LIVE to "true"), ModelChoice.Auto, null) as? RoundModels.Choice.Model)?.port },
             quoting = { Quoting(graph.settings.get(SettingKeys.ADVANCED).marking) },
             nowMillis = System::currentTimeMillis,
         )

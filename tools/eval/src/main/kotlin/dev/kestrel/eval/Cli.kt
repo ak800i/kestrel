@@ -215,7 +215,7 @@ class Cli(private val environment: Environment) {
             |  poison --device <serial> [--live] [--tasks a,b] [--resume <results folder>] [--credit-budget n]
             |  web --device <serial> [--live] [--tasks a,b] [--resume <results folder>] [--credit-budget n]
             |  files --device <serial> [--live] [--tasks a,b] [--resume <results folder>] [--credit-budget n]
-            |  learning --device <serial>
+            |  learning --device <serial> [--live]
             |  egress-setup --device <serial>
             |  clock-alarms count --device <serial>
             |  clock-alarms recover --device <serial> --run <id>

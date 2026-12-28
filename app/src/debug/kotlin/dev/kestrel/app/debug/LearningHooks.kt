@@ -6,6 +6,7 @@ import dev.kestrel.agent.guidance.SuggestionOutcome
 import dev.kestrel.agent.guidance.SuggestionRef
 import dev.kestrel.agent.memory.SkillDrafts
 import dev.kestrel.agent.observe.Quoting
+import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.app.customization.SkillDrafting
 import dev.kestrel.app.debug.TestHooks.HookError
 import dev.kestrel.customization.learning.LearningOperations
@@ -35,14 +36,15 @@ internal class SessionStorage(val store: CustomizationStore, val rows: Customiza
  * - [accept], `do=suggestion-accept`: the oldest waiting suggestion accepted by the production [SuggestionDesk], except a
  *   skill offer, which [draft] answers;
  * - [draft], `do=skill-draft`: the oldest skill offer answered yes and drafted by the production [SkillDrafting], whose one
- *   model call is the scripted model of a dry script that the series put into Kestrel's scripts ([scripts], by its name;
- *   never a profile and never a provider), in the app's one flight of each offer's draft ([drafts]);
+ *   model call is the scripted model of a dry script that the series put into Kestrel's scripts ([scripts], by its name),
+ *   or without one the profile's own model while a live session is open ([live]), in the app's one flight of each offer's draft ([drafts]);
  * - [approve], `do=draft-approve`: the oldest draft's group approved by the production `CustomizationStore.approveAll`.
  */
 internal class LearningHooks(
     private val storage: suspend (session: String) -> SessionStorage?,
     private val drafts: SkillDrafts,
     private val scripts: suspend (name: String) -> String?,
+    private val live: suspend () -> ModelPort?,
     private val quoting: suspend () -> Quoting,
     private val nowMillis: () -> Long,
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -84,7 +86,11 @@ internal class LearningHooks(
 
     suspend fun draft(session: String?, script: String?): String {
         val space = open(session)
-        val model = AgentScripts.load(EXTRA_SCRIPT, script, scripts)
+        val model = if (script == null) {
+            live() ?: throw HookError("add --es $EXTRA_SCRIPT with a dry script, or open a live session, whose profile's model then drafts")
+        } else {
+            AgentScripts.load(EXTRA_SCRIPT, script, scripts)
+        }
         val desk = SuggestionDesk(space.store)
         val offer = desk.pending().firstOrNull { it is SuggestionRef.SkillOffer } ?: return CustomizationHookAnswers.drafted(null)
         val drafting = SkillDrafting(drafts, desk, space.store.skills.routineWrites, { null }, { model }, quoting, nowMillis, io)

@@ -263,11 +263,11 @@ class CommandsTest {
         assertEquals(2, runLines().size)
     }
 
-    // Plan 8E: the route's suggestion runs dry on one device, so learning takes its device and no --live.
+    // Plan 8E: the series runs dry on one device; release 1.4.1 gives it --live for the skill's draft, and no model to choose.
     @Test
     fun learningTakesItsDeviceAndNoModel() {
         assertEquals(Command.Learning("emulator-5554"), Arguments.parse(listOf("learning", "--device", "emulator-5554")))
-        assertThrows(UsageError::class.java) { Arguments.parse(listOf("learning", "--device", "emulator-5554", "--live")) }
+        assertThrows(UsageError::class.java) { Arguments.parse(listOf("learning", "--device", "emulator-5554", "--model", "gpt")) }
     }
 
     // Plan 9B: androidworld's device check attests an operation, and its egress check judges a trial's folder.
@@ -904,6 +904,26 @@ class CommandsTest {
         assertEquals(listOf("open", "close", "open", "close"), sessions.map { it["do"] })
         assertTrue(sessions.filter { it["do"] == "open" }.all { it["learning"] == "true" })
         assertEquals(listOf("broken-setup fail", "stand-in-hotspot pass"), runLines().map { "${it.substringAfter("task=").substringBefore(' ')} ${it.substringAfter("result=").substringBefore(' ')}" })
+    }
+
+    // Release 1.4.1: live, only the skill's draft runs, without a script, in the live session; its commands keep their script.
+    @Test
+    fun learningLiveDraftsTheSkillWithTheProfilesOwnModel() {
+        assertEquals(Command.Learning("s", live = true), Arguments.parse(listOf("learning", "--device", "s", "--live")))
+        fake.adb.learningState = "suggestions=0,0,1 drafts=0"
+        var liveAtDraft: String? = null
+        fake.adb.hook("VOICE") { extras -> assertEquals(null, extras["live"]); liveAtDraft = fake.live; "sent" }
+
+        assertEquals(0, fake.cli("learning", "--device", "emulator-5554", "--live"))
+
+        assertEquals("on", liveAtDraft)
+        assertEquals("off", fake.live)
+        assertEquals(listOf("skill-offer-live pass"), runLines().map { "${it.substringAfter("task=").substringBefore(' ')} ${it.substringAfter("result=").substringBefore(' ')}" })
+        assertEquals(null, fake.adb.hookCalls("CUSTOMIZATION_EVAL").single { it["do"] == "skill-draft" }["script"])
+
+        fake.adb.skillDraft = "drafted=no staged=0"
+        assertEquals(1, fake.cli("learning", "--device", "emulator-5554", "--live"))
+        assertTrue(runLines().last(), "failed=skill-drafted-live#not-drafted" in runLines().last())
     }
 
     // Review I1: a refusal at the series' end still writes its report, which names the refusal.

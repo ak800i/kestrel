@@ -100,6 +100,9 @@ object CompletionAudits {
         that the evidence does not show, also when nothing contradicts it and the exact answer is right. When the exact answer
         is a separate text, only the wording, form and length of the summary are free from the format that the owner asked for.
         State the specific discrepancy and step.
+        The owner also heard every text that a step said. When his words ask to read something out or to tell it, those texts and the
+        summary together do it, and the summary need not repeat it; check such a text against the evidence too. Otherwise the
+        summary and the exact answer are the agent's last word: an earlier said text that differs from them is no reason to reject.
         For actions, compare earlier source values with the final result; a later screen supersedes an older state.
         Do not invent extra requirements: a task that names an item asks about that item, not about every item of that name,
         unless its words say every or all; a newline need not be a blank line, an informational hint need not be a
@@ -227,9 +230,12 @@ internal class AuditSteps(private val run: TaskRun) {
         while (screenChars > SCREEN_CHARS && screens.size > 1) screenChars -= screens.removeFirst().text.length
     }
 
-    /** A step's result line, as the model read it, which proves what the step did; the newest [STEPS_KEPT] are kept. */
-    fun stepped(line: String) {
-        steps.addLast(line.take(STEP_LIMIT))
+    /**
+     * A step's result line, as the model read it, which proves what the step did, and the whole text that a `say` gave the
+     * owner ([said]), which no screen shows; the newest [STEPS_KEPT] are kept.
+     */
+    fun stepped(line: String, said: String? = null) {
+        steps.addLast(line.take(STEP_LIMIT) + said?.let { " It said \"$it\"." }.orEmpty())
         if (steps.size > STEPS_KEPT) steps.removeFirst()
     }
 
@@ -239,12 +245,12 @@ internal class AuditSteps(private val run: TaskRun) {
     }
 
     /**
-     * The audit of [call], whose host check passed: null when the audit accepted it, the step's [Done] that names what is
+     * The audit of [call], whose host check passed and of which the owner hears [told], [telling] in its spoken form: null when the audit accepted it, the step's [Done] that names what is
      * missing when it rejected it, and [Ended] as unverified when it cannot decide or the run used up its rejections.
      */
-    suspend fun check(call: AgentCall.Finish, summary: String?): Done? {
+    suspend fun check(call: AgentCall.Finish, telling: String, told: String): Done? {
         if (rejections >= CompletionAudits.MAX_REJECTIONS) {
-            throw Ended(EndReason.UNVERIFIED, RunCourse.AGENT_FAILED, summary = summary, claim = Claim.COMPLETE)
+            throw Ended(EndReason.UNVERIFIED, RunCourse.AGENT_FAILED, summary = told, claim = Claim.COMPLETE)
         }
         val evidence = AuditEvidence(
             words = run.task.text,
@@ -252,7 +258,7 @@ internal class AuditSteps(private val run: TaskRun) {
             screens = screens.filterNot { it.text == run.observation.text },
             data = data.toList(),
             answer = call.exact,
-            summary = call.summary,
+            summary = telling,
             image = run.auditImage(),
             steps = steps.toList(),
             today = run.today,
@@ -266,7 +272,7 @@ internal class AuditSteps(private val run: TaskRun) {
             }
             Audit.Unavailable -> {
                 outcome = AuditOutcome.Unavailable
-                throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = summary, claim = Claim.COMPLETE)
+                throw Ended(EndReason.UNVERIFIED, RunCourse.OUTSIDE, summary = told, claim = Claim.COMPLETE)
             }
             is Audit.Rejected -> {
                 rejections++

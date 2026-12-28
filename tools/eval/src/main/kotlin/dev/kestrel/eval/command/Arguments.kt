@@ -106,8 +106,8 @@ sealed interface Command {
         val creditBudget: Double? = null,
     ) : Command
 
-    /** A route's suggestion and its acceptance in an evaluation session of its own, with the scripted model (plan 8E). */
-    data class Learning(val device: String) : Command
+    /** A route's suggestion and its acceptance in an evaluation session of its own, with the scripted model (plan 8E); [live], only a skill's draft by the profile's own model. */
+    data class Learning(val device: String, val live: Boolean = false) : Command
 
     data class EgressSetup(val device: String) : Command
 
@@ -234,7 +234,7 @@ object Arguments {
         "poison" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
         "web" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
         "files" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
-        "learning" to setOf("--device"),
+        "learning" to setOf("--device", "--live"),
         "egress-setup" to setOf("--device"),
         "clock-alarms" to setOf("--device", "--run", "--time", "--label", "--skip-ui", "--case"),
         "offers" to setOf("--device", "--since"),
@@ -340,7 +340,7 @@ object Arguments {
                 if (resume != null && tasks != null) throw UsageError("--resume runs the runs left of its folder's series: give no --tasks.")
                 if (name == "poison") Command.Poison(device(), tasks, live, resume, budget) else Command.SessionRuns(SeriesKind.of(name), device(), tasks, live, resume, budget)
             }
-            "learning" -> Command.Learning(device())
+            "learning" -> Command.Learning(device(), live)
             "egress-setup" -> Command.EgressSetup(device())
             "androidworld" -> {
                 val attest = options["--attest"]
