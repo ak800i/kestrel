@@ -99,7 +99,7 @@ class LearningHooksTest {
             repeat(2) { UseRows.countVerified(tables) }
         }
         val drafted = desk.offerSkill(SIGNATURE, recording, null)!!
-        desk.stageDraft(drafted.id, SkillDraft("Fixture chat", "Opens it.", "Tap it.", Routine("fixture chat", listOf("open my fixture chat"), emptyList(), recording.steps), SIGNATURE))
+        desk.stageDraft(drafted.id, SkillDraft("Fixture chat", "Opens it.", "Tap it.", Routine("fixture chat", listOf("open my saved messages"), emptyList(), recording.steps), SIGNATURE))
         desk.offerSkill("$SIGNATURE.again", recording.copy(signature = "$SIGNATURE.again"), null)!!
         val hooks = hooks(backgroundScope)
 
@@ -153,7 +153,7 @@ class LearningHooksTest {
         refused { hooks.approve(null) }
         assertEquals("approved=2 private=yes", hooks.approve(SESSION))
         assertEquals("approved=0 private=no", hooks.approve(SESSION))
-        assertEquals("match=yes", CustomizationHookAnswers.routineMatch("open my fixture chat", store))
+        assertEquals("match=yes", CustomizationHookAnswers.routineMatch("open my saved messages", store))
     }
 
     private companion object {
@@ -170,7 +170,7 @@ class LearningHooksTest {
                     "instructions" to "Tap Saved Messages.",
                     "slots" to emptyList<Any>(),
                     "uses" to emptyList<Any>(),
-                    "phrasings" to listOf("open my fixture chat", "show my fixture chat", "go to my fixture chat"),
+                    "phrasings" to listOf("open my saved messages", "show my saved messages", "go to my saved messages"),
                 ),
             ),
         ) + "]"

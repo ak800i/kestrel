@@ -25,14 +25,19 @@ object ContactMatcher {
     // A run of one repeated character.
     private val REPEATED = Regex("""(.)\1+""")
 
+    /** The contacts that [spoken] names letter by letter after the fold: by a whole name, else by the first name alone. */
+    fun exact(spoken: String, contacts: List<Contact>): ContactMatch {
+        val said = Normalizer.normalize(spoken)
+        val named = contacts.filter { contact -> contact.names.any { Normalizer.normalize(it) == said } }
+            .ifEmpty { contacts.filter { contact -> contact.names.any { Normalizer.words(it).firstOrNull() == said } } }
+        return if (said.isEmpty() || named.isEmpty()) ContactMatch.None else decide(ranked(named))
+    }
+
     fun find(spoken: String, contacts: List<Contact>): ContactMatch {
         val said = Normalizer.normalize(spoken)
         if (said.isEmpty()) return ContactMatch.None
-        val exact = contacts.filter { contact -> contact.names.any { Normalizer.normalize(it) == said } }
-        if (exact.isNotEmpty()) return decide(ranked(exact))
+        exact(spoken, contacts).takeIf { it != ContactMatch.None }?.let { return it }
         if (' ' !in said) {
-            val first = contacts.filter { contact -> contact.names.any { Normalizer.words(it).firstOrNull() == said } }
-            if (first.isNotEmpty()) return decide(ranked(first))
             val single = singleLetters(said)
             val doubled = contacts.filter { contact ->
                 contact.names.any { name -> Normalizer.words(name).firstOrNull()?.let(::singleLetters) == single }

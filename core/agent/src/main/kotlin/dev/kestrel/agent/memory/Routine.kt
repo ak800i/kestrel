@@ -18,7 +18,8 @@ data class Slot(val name: String, val type: SlotType)
  * signatures before and after it, the typed text (with placeholders, never a vault value), and the arguments of an
  * `open_*` or data tool. In a routine, `{slot}` markers stand in [text] and in the arguments' strings; [labelSlot] names
  * the slot whose value finds the target (a contact's row) and [titleSlot] the slot that the screen's title after the step
- * must equal (the chat's name). Keys and labels are screen content, so toString prints only kinds (D32 item 42).
+ * must equal (the chat's name). [switchedTo] is the state that a tap on a switch, a check box, a radio button or a tile led
+ * to ([SwitchStates], 1.4.1); a routine of an earlier version has none. Keys and labels are screen content, so toString prints only kinds (D32 item 42).
  */
 @Serializable
 data class RoutineStep(
@@ -35,6 +36,7 @@ data class RoutineStep(
     val arguments: JsonObject? = null,
     val labelSlot: String? = null,
     val titleSlot: String? = null,
+    val switchedTo: Boolean? = null,
 ) {
     override fun toString(): String =
         "RoutineStep(tool=$tool, key=${key != null}, text=${text?.length}, labelSlot=${labelSlot != null}, titleSlot=${titleSlot != null})"

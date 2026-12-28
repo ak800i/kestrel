@@ -143,14 +143,14 @@ class AgentTest {
         val harness = Harness(
             Screens.chat("Ana Petrović", "Hi"),
             listOf(
-                call("list_sms", null, null, null, "limit" to 1),
+                call("find_contact", null, null, null, "name" to "Ana"),
                 call("type_text", "Type a message…", null, null, "text" to "I'm\u02C6late", "reason" to "write\u02C6it", "category" to "typing_request"),
                 call("tap", "Send", "Button", null, "reason" to "send it", "category" to "sending"),
                 finish("Sent\u02C6to Ana.", "I'm late"),
             ),
             settings = AgentSettings(safety = SafetySettings(testMode = false), datamarking = true),
         )
-        harness.data.answer("list_sms", DataResult.Ok(listOf(DataLine("SMS 1", listOf(DataField("from", "Ana Test"), DataField("body", "Running late"))))))
+        harness.data.answer("find_contact", DataResult.Ok(listOf(DataLine("contact 1", listOf(DataField("name", "Ana Test"), DataField("email", "ana test"))))))
         harness.screen.onTap("Send", Screens.chat("Ana Petrović", "Hi", "I'm late"))
         harness.owner.confirms += ConfirmEnd.YES
 
@@ -163,13 +163,13 @@ class AgentTest {
         assertTrue(first, "hint \"Type\u02C6a\u02C6message…\"" in first)
         // The owner's own words are never marked.
         assertTrue(first, OwnerLines.task("Send Ana a message that I'm late") in first)
-        assertTrue(harness.requestText(1), "from: \"Ana\u02C6Test\" · body: \"Running\u02C6late\"" in harness.requestText(1))
+        assertTrue(harness.requestText(1), "name: \"Ana\u02C6Test\" · email: \"ana\u02C6test\"" in harness.requestText(1))
         assertEquals("I'm late", harness.screen.actions.filterIsInstance<ScreenAction.SetText>().single().text)
         assertEquals("Sent to Ana.", report.summary)
         assertEquals(listOf("Sent to Ana Petrović on Kestrel fixtures."), report.sends)
         assertTrue(report.ledger.toString(), "typed into \"Type a message…\" in Kestrel fixtures" in report.ledger)
         // The command's record keeps the data note without marks; a later command marks it by its own setting.
-        assertEquals("SMS 1 · from: \"Ana Test\" · body: \"Running late\"", harness.goal.traces.filterIsInstance<TraceEntry.Data>().single().text)
+        assertEquals("contact 1 · name: \"Ana Test\" · email: \"ana test\"", harness.goal.traces.filterIsInstance<TraceEntry.Data>().single().text)
         val typed = report.recording!!.steps.single { it.tool == Tools.TYPE_TEXT }
         assertEquals("\"Type a message…\"", typed.label)
         assertEquals(JsonPrimitive("I'm late"), typed.arguments!!["text"])

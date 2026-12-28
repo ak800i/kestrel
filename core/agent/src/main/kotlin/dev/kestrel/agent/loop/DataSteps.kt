@@ -214,9 +214,10 @@ internal class DataSteps(private val run: TaskRun) {
     }
 
     // Memory's aliases come first (D12, D22): "mom = contact Mama" before `find_contact`, "home = …" before `navigate`.
+    // A routine's step names an alias only by its own words, because no model reads what a likeness found.
     private fun resolved(call: AgentCall): AgentCall = when (call) {
-        is AgentCall.FindContact -> run.memory.alias(call.name)?.let { call.copy(name = it) } ?: call
-        is AgentCall.Navigate -> run.memory.alias(call.to)?.let { call.copy(to = it) } ?: call
+        is AgentCall.FindContact -> run.memory.alias(call.name, exact = run.replaying)?.let { call.copy(name = it) } ?: call
+        is AgentCall.Navigate -> run.memory.alias(call.to, exact = run.replaying)?.let { call.copy(to = it) } ?: call
         else -> call
     }
 

@@ -34,7 +34,9 @@ import dev.kestrel.agent.memory.Recording
 import dev.kestrel.agent.memory.ReplayFault
 import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.agent.memory.RoutineReplayer
+import dev.kestrel.agent.memory.RoutineRequest
 import dev.kestrel.agent.memory.RoutineStep
+import dev.kestrel.agent.memory.SwitchStates
 import dev.kestrel.agent.memory.TaskMemory
 import dev.kestrel.agent.observe.Observation
 import dev.kestrel.agent.observe.ObservationBuilder
@@ -281,6 +283,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     private var routes: RunRoutes? = null
     private val recorded = mutableListOf<RoutineStep>()
 
+    // Whether a tap acted on a switch whose state after it Kestrel could not tell, so that a replay could not either.
+    private var switchUnclear = false
+
     // The run's steps for the evaluation's record (spec 16.5).
     private val path = StepPath()
     private var typedSecret = false
@@ -314,6 +319,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     // Whether the gate before a tool kind holds calls: only the model's, from its first step on; a routine's replay before
     // it runs the owner's recorded steps, which no model chose (spec 22.5.3).
     private var gating = false
+
+    /** Whether a routine's steps run now, which no model chose. */
+    var replaying = false
+        private set
     lateinit var observation: Observation
     lateinit var snapshot: ScreenSnapshot
     var replies = 0
@@ -464,7 +473,10 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 val pinned = routines.first { it.routine === match.routine }
                 fun replay(outcome: ReplayOutcome) = RoutineUse(pinned.path, pinned.revision, outcome)
                 routine = replay(ReplayOutcome.NotCounted)
-                when (val end = RoutineReplayer(this).replay(match)) {
+                replaying = true
+                val end = RoutineReplayer(this).replay(match)
+                replaying = false
+                when (end) {
                     is RoutineReplayer.ReplayEnd.Ran -> {
                         // A replay whose last step brought a screen that the routine did not record ran unchecked (spec 11.9).
                         routine = replay(if (end.checked) ReplayOutcome.Replayed else ReplayOutcome.NotCounted)
@@ -635,6 +647,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             trace.secretTyped()
         }
         if (reply.name in Tools.WEB && !ports.goal.webUsed) trace.webUsed()
+        val switch = (call as? AgentCall.Tap)?.let { target?.key }?.let { SwitchStates.of(snapshot, it) }
         val gated = TaskScope.ofTool(reply.name)?.let(::held)
         val finishing = gated == null && call is AgentCall.Finish
         val riding = if (finishing) reply.ride?.let { checklists.checkRide(it, doneSteps(), finishing = true) } else null
@@ -718,7 +731,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             handle(escalation.invalid(progress, done.tool, replies))
             return
         }
-        if (done.executed) record(reply, target, screen, failed)
+        if (done.executed) record(reply, target, screen, failed, switch)
         if (!done.counted) return
         progress.record(
             done.tool, done.outcome, next?.fingerprint, done.data?.text, added = done.progress == true, targeted = done.target != null,
@@ -782,7 +795,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     // The task's record for routines (D23), the labels that its steps acted on, for route notes (D22), and the apps that
     // they acted in, for the command's record (design 8.1 of sub-project 7).
-    private suspend fun record(reply: Reply.Act, target: TableEntry?, before: Signature?, failed: Boolean) {
+    private suspend fun record(reply: Reply.Act, target: TableEntry?, before: Signature?, failed: Boolean, switch: SwitchStates.Reading?) {
         val call = reply.call
         if (call is AgentCall.TypeText && Vault.PLACEHOLDER.containsMatchIn(call.text)) typedSecret = true
         if (failed || reply.name in UNRECORDED) return
@@ -791,6 +804,13 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         target?.packageName?.let { trace.acted(it) }
         // As Kestrel read them, without datamarking's marks (design D13 of sub-project 6).
         val arguments = reply.arguments
+        val switchedTo = switch?.let { was ->
+            val now = target?.key?.let { SwitchStates.of(snapshot, it) }?.on
+            // A tap on a radio button always chooses it, also when its dialog closes with it.
+            if (was.radio) true else now.takeIf { it != was.on && was.on != null }
+        }
+        val opened = switch?.own == false && before != null && observation.screen?.sameScreen(before) == false
+        if (switch != null && switchedTo == null && !opened) switchUnclear = true
         recorded += RoutineStep(
             tool = reply.name,
             key = target?.key,
@@ -807,6 +827,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             title = observation.title,
             text = (call as? AgentCall.TypeText)?.text,
             arguments = arguments,
+            switchedTo = switchedTo,
         )
     }
 
@@ -1444,10 +1465,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     /**
      * The task's steps for "Kestrel, save that as <name>" and the skill offer, or null when its goal typed a vault value
      * ([learnsFromGoal]) or used a web tool ([GoalPort.webUsed]), or it did nothing (D23; note 8 of plan 8F). What the web
-     * said is in the steps after it, such as an alarm at today's sunrise, and a replay would take it for right on any day.
+     * said is in the steps after it, such as an alarm at today's sunrise, and a replay would take it for right on any day. The
+     * same holds for the data tools that read ([RoutineRequest.UNREPEATABLE]), and a goal that pressed
+     * a switch without a state that Kestrel could read could not be repeated.
      */
     private fun recording(signature: String?): Recording? =
-        if (!learnsFromGoal() || ports.goal.webUsed || recorded.isEmpty()) {
+        if (!learnsFromGoal() || ports.goal.webUsed || recorded.isEmpty() || switchUnclear || recorded.any { it.tool in RoutineRequest.UNREPEATABLE }) {
             null
         } else {
             Recording(request.text, recorded.toList(), signature)

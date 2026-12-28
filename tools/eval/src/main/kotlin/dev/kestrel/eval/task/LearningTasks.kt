@@ -54,7 +54,7 @@ object SkillDraftedAndApproved : Check {
     const val SCRIPT = "skill-draft.json"
 
     /** One of the phrasings that [SCRIPT] drafts. */
-    const val PHRASING = "open my fixture chat"
+    const val PHRASING = "open saved messages with bread and milk"
 
     /** The hooks' answers in their order: the offer's state, the draft, the state after it, the approval and the match. */
     data class Answers(

@@ -18,6 +18,7 @@ import dev.kestrel.agent.guidance.MemoryFile
 import dev.kestrel.agent.loop.Redacted
 import dev.kestrel.agent.loop.TaskText
 import dev.kestrel.agent.memory.Routine
+import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
@@ -42,6 +43,8 @@ import dev.kestrel.safety.HandOverKind
 import dev.kestrel.safety.Mode
 import dev.kestrel.safety.SafetySettings
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -1028,14 +1031,16 @@ class AgentGoalTest {
 
     @Test
     fun aResumedGoalReplaysNoRoutineAndKeepsItsDoneItems() = runTest {
-        val routine = Routine(name = "Mila", phrasings = listOf("reply to mila"), slots = emptyList(), steps = emptyList())
+        val routine = Routine(
+            "Wait", listOf("wait now"), emptyList(), listOf(RoutineStep(Tools.WAIT, arguments = buildJsonObject { put("seconds", 1); put("reason", "wait") })),
+        )
         val fresh = Harness(Screens.chats(), listOf(fail())).apply { guidance.routines += FakeGuidance.pinned(routine) }
         val resumed = Harness(Screens.chats(), listOf(checklist(item("Open Viber", "done", "id" to "c1"), item("Reply", "doing")), fail()))
         resumed.guidance.routines += FakeGuidance.pinned(routine)
         val started = Checklist(listOf(ChecklistItem("c1", "Open Viber", ItemState.DONE, step = 2)))
 
-        assertEquals(EndReason.FINISHED, fresh.run("Reply to Mila").end)
-        val report = resumed.run(TaskRequest(Harness.ID, "Reply to Mila", checklist = started, resume = ResumeNote(ResumeCause.RESTART, listOf("opened Viber"))))
+        assertEquals(EndReason.FINISHED, fresh.run("Wait now").end)
+        val report = resumed.run(TaskRequest(Harness.ID, "Wait now", checklist = started, resume = ResumeNote(ResumeCause.RESTART, listOf("opened Viber"))))
 
         assertEquals(EndReason.FAILED_BY_MODEL, report.end)
         assertEquals(
