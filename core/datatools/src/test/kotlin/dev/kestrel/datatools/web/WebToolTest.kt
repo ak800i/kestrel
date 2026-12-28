@@ -27,7 +27,7 @@ class WebToolTest {
     )
 
     private fun page(address: String, html: String, cut: Boolean = false) =
-        WebAnswer.Page(address, isHtml = true, Charsets.UTF_8, "<html><head><title>Birds</title></head><body>$html</body></html>".toByteArray(), cut)
+        WebAnswer.Page(address, "text/html", Charsets.UTF_8, "<html><head><title>Birds</title></head><body>$html</body></html>".toByteArray(), cut)
 
     private fun reason(result: DataResult) = (result as DataResult.Failed).reason
 

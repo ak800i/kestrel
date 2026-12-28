@@ -16,6 +16,8 @@ val databaseVersion = providers.fileContents(databaseVersionFile).asText.get().t
 android {
     namespace = "dev.kestrel.privacy"
     buildFeatures {
+        // The link between Kestrel's main process and the hidden page reader's (web\PageRenderer.kt).
+        aidl = true
         buildConfig = true
     }
     defaultConfig {
@@ -54,6 +56,7 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     api(libs.okhttp)
     implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.webkit)
     ksp(libs.androidx.room.compiler)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
