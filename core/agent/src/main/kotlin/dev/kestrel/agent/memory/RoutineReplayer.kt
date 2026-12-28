@@ -118,8 +118,8 @@ internal class RoutineReplayer(private val run: TaskRun) {
             done.outcome?.let { outcome -> ReplayFault.of(outcome)?.let { return failed(it, outcome.words(run.quoting)) } }
             // A step that brought up no screen (a wait, or a data tool that opened nothing) recorded the screen that the owner
             // happened to be on, so only a step that acts on the screen or opened one checks the screen after it; the next
-            // step that acts on the screen checks its own screen before it.
-            val after = done.after ?: run.fresh()
+            // step that acts on the screen checks its own screen before it. A screen that is not drawn yet is read once more.
+            val after = (done.after ?: run.fresh()).let { if (ScreenTree.betweenScreens(it)) run.fresh() else it }
             val brought = step.tool in Tools.ON_SCREEN || (step.tool != Tools.WAIT && done.after != null)
             if (brought && step.after != null && !step.after.sameScreen(ScreenSignature.of(after))) {
                 return failed(ReplayFault.SCREEN_AFTER, "the screen after it was not the recorded one")
@@ -193,7 +193,7 @@ internal class RoutineReplayer(private val run: TaskRun) {
     }
 
     // Whether the element with [key] is the only one of its kind: no other element of the screen has the same package, ID,
-    // label and class, and it is no control of a list's row, which another row has when it takes that place.
+    // label and class, and it is no control of a list's row that another row can have too.
     private fun unique(snapshot: ScreenSnapshot, key: String): Boolean {
         val index = snapshot.elements.indexOfFirst { it.key == key }
         if (index < 0) return true
@@ -201,7 +201,10 @@ internal class RoutineReplayer(private val run: TaskRun) {
         if (snapshot.elements.count { it.key.substringBeforeLast('|') == kind } > 1) return false
         val around = ScreenTree.ancestors(snapshot, index).map { snapshot.elements[it] }
         val listed = around.any { it.scrollable || it.listRow != null }
-        return !listed || (around.none { it.clickable } && !RoutineRequest.namesAControl(snapshot.elements[index].label.orEmpty()))
+        val label = snapshot.elements[index].label.orEmpty()
+        // The switch of a settings row bears the row's own name, so it is no other row's.
+        val named = around.filter { it.clickable }.all { row -> row.label == label || row.label.orEmpty().startsWith("$label ") }
+        return !listed || (named && !RoutineRequest.namesAControl(label))
     }
 
     // Whether [value] names [labels], letter by letter after the fold: a contact's first name finds its full name, as

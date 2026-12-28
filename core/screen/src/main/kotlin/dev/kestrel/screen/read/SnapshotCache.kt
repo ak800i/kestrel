@@ -33,8 +33,8 @@ interface PlaceCheck<T> {
     fun betweenScreens(value: T): Boolean
 
     /**
-     * Whether Android's window list shows a screen now, by the same rule as [betweenScreens], read from the windows' active
-     * states alone, without their trees, so that waiting for the new screen costs no build.
+     * Whether Android's window list shows a screen now, by the same rule as [betweenScreens], read from the window list
+     * without the windows' trees, so that waiting for the new screen costs no build.
      */
     suspend fun screenListed(): Boolean
 
