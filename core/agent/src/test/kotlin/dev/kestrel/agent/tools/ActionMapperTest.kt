@@ -222,6 +222,9 @@ class ActionMapperTest {
         override suspend fun navigate(app: NavigationApp, to: String, mode: TravelMode?) = ok.also { calls += "navigate" }
         override suspend fun addContact(name: String, number: String) = ok.also { calls += "addContact" }
         override suspend fun deleteContact(ref: String) = ok.also { calls += "deleteContact $ref" }
+        override suspend fun webSearch(query: String) = ok.also { calls += "webSearch $query" }
+        override suspend fun webFetch(address: String) = ok.also { calls += "webFetch $address" }
+        override fun webAddress(number: String): String? = null
         override fun forgetTask() = Unit
     }
 }

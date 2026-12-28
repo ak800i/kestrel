@@ -157,7 +157,7 @@ class AgentTest {
         val report = harness.run("Send Ana a message that I'm late")
 
         assertEquals(EndReason.FINISHED, report.end)
-        assertEquals(SystemPrompt.of(Capabilities.ALL, marked = true), harness.model.requests.first().system)
+        assertEquals(SystemPrompt.of(Capabilities(dataTools = true), marked = true), harness.model.requests.first().system)
         val first = harness.requestText(0)
         assertTrue(first, "Screen: \"Ana\u02C6Petrović\"" in first)
         assertTrue(first, "hint \"Type\u02C6a\u02C6message…\"" in first)

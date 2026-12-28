@@ -124,6 +124,21 @@ class ToolCallsTest {
         assertTrue(ToolCalls.read(response(call("d", Tools.COMPOSE_SMS, sms)), table, vault, Quoting.OFF, Capabilities.ALL) is Reply.Act)
     }
 
+    // D55: an adapter knows only the tools of the request, so a web tool that is off reaches the run as an unknown one.
+    @Test
+    fun aWebToolThatIsOffIsNamedAsOffAlsoWhenTheAdapterCouldNotUseTheCall() {
+        val sentence = "Web access is off; the owner can turn it on in Kestrel's settings under Network access. Use open_url to open the page on the screen."
+        fun read(tool: String, capabilities: Capabilities) =
+            ToolCalls.read(response(stop = StopReason.END, invalid = InvalidToolCall(InvalidKind.UNKNOWN_TOOL, "{}", tool)), table, vault, Quoting.OFF, capabilities) as Reply.Invalid
+
+        val off = read(Tools.WEB_FETCH, Capabilities(dataTools = true))
+        assertEquals("$sentence Reply with exactly one tool call.", off.reprompt!!.text)
+        assertEquals(CallFault(CallRule.TOOL_OFF), off.fault)
+        for ((tool, capabilities) in listOf("web_browse" to Capabilities(dataTools = true), Tools.WEB_FETCH to Capabilities(dataTools = false))) {
+            assertEquals(CallFault(CallRule.UNKNOWN_TOOL), read(tool, capabilities).fault)
+        }
+    }
+
     @Test
     fun aCallThatTheAdapterCouldNotUseMakesTheReplyInvalidAlsoBesideAUsableCall() {
         val invalid = InvalidToolCall(InvalidKind.ARGUMENTS_NOT_OBJECT, "type_text(\"secret words\")")

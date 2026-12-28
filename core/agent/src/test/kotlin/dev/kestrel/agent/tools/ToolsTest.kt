@@ -1,7 +1,9 @@
 package dev.kestrel.agent.tools
 
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.memory.RoutePath
 import dev.kestrel.agent.prompt.SystemPrompt
+import dev.kestrel.providers.chat.ToolSpec
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -27,6 +29,7 @@ class ToolsTest {
                 "skill",
                 "list_alarms",
                 "repeat",
+                "web_search", "web_fetch",
             ),
             Tools.ALL.map { it.name },
         )
@@ -57,18 +60,39 @@ class ToolsTest {
         assertTrue(SystemPrompt.of(Capabilities.ALL, marked = false).contains(example))
     }
 
+    private fun json(tools: List<ToolSpec>): String = tools.joinToString("\n") { tool ->
+        buildJsonObject {
+            put("name", tool.name)
+            put("description", tool.description)
+            put("parameters", tool.parameters)
+        }.toString()
+    }
+
+    private fun golden(file: String): String = javaClass.getResourceAsStream("/golden/$file")!!.bufferedReader().use { it.readText() }.trimEnd('\n')
+
     @Test
     fun theToolsJsonMatchesItsGoldenFile() {
-        val json = Tools.ALL.joinToString("\n") { tool ->
-            buildJsonObject {
-                put("name", tool.name)
-                put("description", tool.description)
-                put("parameters", tool.parameters)
-            }.toString()
-        }
-        val golden = javaClass.getResourceAsStream("/golden/tools.jsonl")!!.bufferedReader().use { it.readText() }.trimEnd('\n')
+        assertEquals(golden("tools.jsonl"), json(Tools.offered(Capabilities(dataTools = true))))
+    }
 
-        assertEquals(golden, json)
+    // D55: web access adds its two tools at the end of the list and changes no other tool; without it, none is offered.
+    @Test
+    fun webAccessAddsItsTwoToolsAtTheEndOfTheList() {
+        val restricted = Tools.offered(Capabilities.of(dataTools = true, NetworkAccess.RESTRICTED))
+        val full = Tools.offered(Capabilities.of(dataTools = true, NetworkAccess.FULL))
+
+        assertTrue(restricted.none { it.name in Tools.WEB })
+        assertEquals(restricted, full.dropLast(2))
+        assertEquals(listOf("web_search", "web_fetch"), full.takeLast(2).map { it.name })
+        assertEquals(golden("tools-web.jsonl"), json(full))
+    }
+
+    @Test
+    fun fullNetworkAccessWithoutDataToolsOffersNoWebTool() {
+        val capabilities = Capabilities.of(dataTools = false, NetworkAccess.FULL)
+
+        assertEquals(Capabilities(dataTools = false), capabilities)
+        assertTrue(Tools.offered(capabilities).none { it.name in Tools.WEB })
     }
 
     // Plan 9B, decision 20 and R2-7: with "Use data tools" off the round offers every other tool in its order, described
@@ -76,16 +100,9 @@ class ToolsTest {
     @Test
     fun theScreenOnlyToolsLeaveOutTheDataAndIntentToolsAndMatchTheirGoldenFile() {
         val screenOnly = Tools.offered(Capabilities(dataTools = false))
-        val json = screenOnly.joinToString("\n") { tool ->
-            buildJsonObject {
-                put("name", tool.name)
-                put("description", tool.description)
-                put("parameters", tool.parameters)
-            }.toString()
-        }
-        val golden = javaClass.getResourceAsStream("/golden/tools-screen-only.jsonl")!!.bufferedReader().use { it.readText() }.trimEnd('\n')
+        val json = json(screenOnly)
 
-        assertEquals(Tools.ALL.map { it.name }.filter { it !in Tools.DATA_AND_INTENT }, screenOnly.map { it.name })
+        assertEquals(Tools.ALL.map { it.name }.filter { it !in Tools.DATA_AND_INTENT + Tools.WEB }, screenOnly.map { it.name })
         // Plan 9A's list_alarms reads the clock's alarms as data, as list_events reads the calendar's (plan 9B, Task 9M).
         assertFalse(Tools.LIST_ALARMS in screenOnly.map { it.name })
         assertFalse(json.contains("data tool"))
@@ -93,7 +110,7 @@ class ToolsTest {
         for (tool in Tools.DATA_AND_INTENT) assertFalse(tool, Regex("\\b$tool\\b").containsMatchIn(json))
         assertTrue(Tools.OPEN_APP in screenOnly.map { it.name })
         assertEquals(Tools.ALL, Tools.offered(Capabilities.ALL))
-        assertEquals(golden, json)
+        assertEquals(golden("tools-screen-only.jsonl"), json)
     }
 
     // Spec 22.5.5 and 11.4: memory takes remember's place, forget's goes, and every later tool keeps its order.

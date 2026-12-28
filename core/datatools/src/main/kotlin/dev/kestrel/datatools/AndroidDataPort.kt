@@ -159,6 +159,13 @@ class AndroidDataPort(
         }
     }
 
+    // Plan 1.4.0, Task 6 connects the web tools; no release comes before it.
+    override suspend fun webSearch(query: String): DataResult = DataResult.Failed(DataPortRules.NO_WEB)
+
+    override suspend fun webFetch(address: String): DataResult = DataResult.Failed(DataPortRules.NO_WEB)
+
+    override fun webAddress(number: String): String? = null
+
     /** Drops the media table once no `find_media` or `share_media` runs, so after the task's coroutine has stopped. */
     override fun forgetTask() = mediaCalls.request()
 
@@ -188,6 +195,7 @@ class AndroidDataPort(
 /** The rules of [AndroidDataPort] that need no Android, for the JVM tests. */
 internal object DataPortRules {
     const val NO_ITEMS = "share_media takes only item numbers that find_media gave in this task; use find_media first"
+    const val NO_WEB = "web access is not available yet; open the page on the screen with open_url"
     const val REFUSED = "Android did not let Kestrel read this"
 
     /**

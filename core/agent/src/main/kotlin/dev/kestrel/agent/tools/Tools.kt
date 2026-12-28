@@ -61,6 +61,8 @@ object Tools {
     const val SKILL = "skill"
     const val LIST_ALARMS = "list_alarms"
     const val REPEAT = "repeat"
+    const val WEB_SEARCH = "web_search"
+    const val WEB_FETCH = "web_fetch"
 
     /** The tools whose call declares a category: those that act on an element. */
     val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER, REPEAT)
@@ -183,7 +185,10 @@ object Tools {
         LIST_ALARMS,
     )
 
-    val RIDES: Set<String> = ACTING + DATA_AND_INTENT + FINISH
+    /** The tools that reach the web without the screen, which only a round with web access describes and accepts (D55). */
+    val WEB: Set<String> = setOf(WEB_SEARCH, WEB_FETCH)
+
+    val RIDES: Set<String> = ACTING + DATA_AND_INTENT + WEB + FINISH
 
     // Every tool in its order, each description rendered from [capabilities], without the tools that they do not offer.
     private fun specs(capabilities: Capabilities): List<ToolSpec> = listOf(
@@ -548,15 +553,31 @@ object Tools {
             ),
             listOf("list", "effect", "reason", "category"),
         ),
-    ).filter { capabilities.dataTools || it.name !in DATA_AND_INTENT }
+        // D55: the web without the screen. A result's number stands for its address, which the model never copies.
+        tool(
+            WEB_SEARCH,
+            "Search the web without opening a browser. Returns up to 8 results, each with a number such as w1, its title, site and snippet.",
+            listOf("query" to string("What to search for; at most $QUERY_LIMIT characters.")),
+            listOf("query"),
+        ),
+        tool(
+            WEB_FETCH,
+            "Read a web page's text without opening a browser. Returns its title, its site, its text in pages and its links, each with a number.",
+            listOf(
+                "address" to string("The number of a search result or of a page's link, such as w1, or an https address."),
+                "page" to integer("From 1; a result says how many pages the text has."),
+            ),
+            listOf("address"),
+        ),
+    ).filter { (capabilities.dataTools || it.name !in DATA_AND_INTENT) && (capabilities.web || it.name !in WEB) }
 
-    /** Every tool with every capability, in its order: the tools of a round with "Use data tools" on. */
-    val ALL: List<ToolSpec> = specs(Capabilities.ALL)
-
-    private val SCREEN_ONLY: List<ToolSpec> = specs(Capabilities(dataTools = false))
+    private val OFFERED: Map<Capabilities, List<ToolSpec>> = Capabilities.POSSIBLE.associateWith(::specs)
 
     /** The tools that a round with [capabilities] offers the model, in their order (plan 9B, decision 20 and R2-7). */
-    fun offered(capabilities: Capabilities): List<ToolSpec> = if (capabilities.dataTools) ALL else SCREEN_ONLY
+    fun offered(capabilities: Capabilities): List<ToolSpec> = OFFERED.getValue(capabilities)
+
+    /** Every tool with every capability, in its order. */
+    val ALL: List<ToolSpec> = offered(Capabilities.ALL)
 
     private val byName = ALL.associateBy { it.name }
 

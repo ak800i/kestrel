@@ -64,7 +64,16 @@ interface DataPort {
     /** Deletes the contact whose handle [ref] a `find_contact` line of this task carried, with every account's copy of it. */
     suspend fun deleteContact(ref: String): DataResult
 
-    /** Drops the task's media item table. */
+    /** Searches the web for [query] and numbers the results (`w1`, `w2`, …) for the task (D55). */
+    suspend fun webSearch(query: String): DataResult
+
+    /** Reads the page at the https [address], which the safety check has judged, and numbers its links for the task (D55). */
+    suspend fun webFetch(address: String): DataResult
+
+    /** The address behind [number], which a web result of this task has, or null when none has it. The web wrote it (D55). */
+    fun webAddress(number: String): String?
+
+    /** Drops the task's media item table and its web results' numbers. */
     fun forgetTask()
 
     companion object {

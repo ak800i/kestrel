@@ -214,6 +214,26 @@ sealed interface AgentCall {
         override val tool: String get() = Tools.LIST_ALARMS
     }
 
+    data class WebSearch(val query: String) : AgentCall {
+        override val tool: String get() = Tools.WEB_SEARCH
+
+        override fun toString(): String = "WebSearch(query=${query.length} chars)"
+    }
+
+    /** [address] is a web result's number, such as `w1`, or an https address, and [page] a page of its text, from 1 (D55). */
+    data class WebFetch(val address: String, val page: Int = 1) : AgentCall {
+        override val tool: String get() = Tools.WEB_FETCH
+
+        /** The number of a web result of this task that [address] is, or null when the model gave an address itself. */
+        val number: String? get() = address.takeIf(NUMBER::matches)
+
+        override fun toString(): String = "WebFetch(address=${address.length} chars, number=${number != null}, page=$page)"
+
+        private companion object {
+            val NUMBER = Regex("w[0-9]+")
+        }
+    }
+
     data class MediaControl(val action: MediaAction) : AgentCall {
         override val tool: String get() = Tools.MEDIA_CONTROL
     }
