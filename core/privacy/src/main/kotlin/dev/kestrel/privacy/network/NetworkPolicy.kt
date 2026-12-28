@@ -2,6 +2,7 @@ package dev.kestrel.privacy.network
 
 import okhttp3.HttpUrl
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 sealed interface PolicyDecision {
     data object Allowed : PolicyDecision
@@ -12,7 +13,7 @@ sealed interface PolicyDecision {
 /** A model host: a host name, or "*." and a domain, as the allow-model-host rules of audit/rules.txt write it. */
 private val MODEL_HOST = Regex("(\\*\\.)?[a-z0-9-]+(\\.[a-z0-9-]+)+")
 
-/** The host allowlist (design spec, section 13.1). */
+/** The host allowlist and the web lease (design spec, section 13.1). */
 class NetworkPolicy {
     @Volatile
     private var profileHosts: Set<String> = emptySet()
@@ -26,6 +27,8 @@ class NetworkPolicy {
 
     @Volatile
     private var modelHosts: List<Regex> = emptyList()
+
+    private val webLeases = AtomicInteger()
 
     /**
      * The hosts from which Kestrel downloads its model files (release plan): the `downloadHosts` of the models' manifest
@@ -65,6 +68,30 @@ class NetworkPolicy {
      * [setLocalServers] does.
      */
     fun openTemporaryLocalServers(hosts: Collection<String>): AutoCloseable = lease(temporaryLocalServers, localOnly(hosts))
+
+    /**
+     * Opens the web until the returned lease is closed: a round with Full network access holds one (design spec, D55 and
+     * section 13.1). Only a request with [WebTag] may use it, and only for public hosts over HTTPS.
+     */
+    fun openWeb(): AutoCloseable {
+        webLeases.incrementAndGet()
+        val closed = AtomicBoolean(false)
+        return AutoCloseable { if (closed.compareAndSet(false, true)) webLeases.decrementAndGet() }
+    }
+
+    /**
+     * Decides the [url] of a request with [WebTag]. The allowlist does not count here, in either direction. That the
+     * host's address is public is checked where the gateway connects to it ([PublicSocket]).
+     */
+    internal fun checkWeb(url: HttpUrl): PolicyDecision {
+        val host = normalize(url.host)
+        return when {
+            webLeases.get() == 0 -> PolicyDecision.Blocked("Web access is not open for $host")
+            LocalHosts.isLocalName(host) -> PolicyDecision.Blocked("$host is not a public host")
+            !url.isHttps -> PolicyDecision.Blocked("HTTPS is required for $host")
+            else -> PolicyDecision.Allowed
+        }
+    }
 
     /** Decides [url]. [modelDownload]: the request is the model download's, which may also reach the model hosts. */
     fun check(url: HttpUrl, modelDownload: Boolean = false): PolicyDecision {

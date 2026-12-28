@@ -31,6 +31,7 @@ import dev.kestrel.agent.guidance.TaskScope
 import dev.kestrel.agent.loop.clock.ClockApps
 import dev.kestrel.agent.memory.MemoryProposals
 import dev.kestrel.agent.memory.Recording
+import dev.kestrel.agent.memory.ReplayFault
 import dev.kestrel.agent.memory.RoutineMatcher
 import dev.kestrel.agent.memory.RoutineReplayer
 import dev.kestrel.agent.memory.RoutineStep
@@ -226,7 +227,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
     val quoting = settings.quoting.collecting(quoted)
 
     // What the round may use besides the screen, from its effective settings (plan 9B, R2-7): its tools and its prompt.
-    private val capabilities = Capabilities.of(settings)
+    internal val capabilities = Capabilities.of(settings)
 
     // The texts of the run's say calls as the owner heard them (plan 9B).
     val said = mutableListOf<String>()
@@ -471,6 +472,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                     }
                     is RoutineReplayer.ReplayEnd.Stopped -> {
                         routine = replay(end.failure.outcome)
+                        if (end.failure.fault == ReplayFault.TOOL_OFF) talk.say(ROUTINE_TOOL_OFF)
                         routineNote = end.failure.note
                     }
                 }
@@ -619,7 +621,8 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             is AgentCall.SetSlider -> observation.table.entry(call.target)
             else -> null
         }
-        path.started(reply.name, typed(reply.call), (reply.call as? AgentCall.TypeText)?.let { field(target) }, front)
+        val cited = (reply.call as? AgentCall.Finish)?.evidence.orEmpty().filter { it.command == null }.mapNotNull { it.step }
+        path.started(reply.name, typed(reply.call), (reply.call as? AgentCall.TypeText)?.let { field(target) }, front, cited)
         // Spec 22.5.3: a data tool's kind is held here; an action's kind, which the safety check rates, in [decide].
         // Plan 8E (review round 3): typing that holds a vault value is recorded in the goal's encrypted record before it is
         // dispatched ([RunTrace.secretTyped]), so that no later round of the goal, also after Kestrel's process ended and the
@@ -631,6 +634,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             typedSecret = true
             trace.secretTyped()
         }
+        if (reply.name in Tools.WEB && !ports.goal.webUsed) trace.webUsed()
         val gated = TaskScope.ofTool(reply.name)?.let(::held)
         val finishing = gated == null && call is AgentCall.Finish
         val riding = if (finishing) reply.ride?.let { checklists.checkRide(it, doneSteps(), finishing = true) } else null
@@ -868,7 +872,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 val step = replies + 1
                 val priced = ports.model.call(role, request, step)
                 ports.requests.recorded(
-                    RequestRecord.Step(step, role, current.id, request, settings, JudgeInputs(snapshot, observation.table, observation.appLabel, safety)),
+                    RequestRecord.Step(step, role, current.id, request, settings, JudgeInputs(snapshot, observation.table, observation.appLabel, safety, ports.data.webAddresses.toMap())),
                     priced.response,
                 )
                 return priced
@@ -899,6 +903,15 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         return response?.let(CompletionAudits::verdict) ?: Audit.Unavailable
     }
 
+    /**
+     * Counts [answered], what a request beside the run's steps or a web search cost, once as the run's own: for the report
+     * and the round's limit, and for the conversation's transcript.
+     */
+    fun spent(answered: ModelUsage) {
+        usage.add(answered)
+        events.spent(answered)
+    }
+
     // One request beside the run's steps to [role]'s model (plan 9B, Tasks 10 and 11), whose cost counts as the run's; null
     // after a provider's error or a timeout.
     private suspend fun aside(request: ChatRequest, what: String, role: ModelRole): PricedResponse? {
@@ -910,7 +923,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
             return null
         }
         val tokens = priced.response.usage
-        usage.add(ModelUsage(model.id, priced.cost.credits, tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite))
+        spent(ModelUsage(model.id, priced.cost.credits, tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite))
         return priced
     }
 
@@ -1430,10 +1443,11 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
 
     /**
      * The task's steps for "Kestrel, save that as <name>" and the skill offer, or null when its goal typed a vault value
-     * ([learnsFromGoal]) or it did nothing (D23; note 8 of plan 8F).
+     * ([learnsFromGoal]) or used a web tool ([GoalPort.webUsed]), or it did nothing (D23; note 8 of plan 8F). What the web
+     * said is in the steps after it, such as an alarm at today's sunrise, and a replay would take it for right on any day.
      */
     private fun recording(signature: String?): Recording? =
-        if (!learnsFromGoal() || recorded.isEmpty()) {
+        if (!learnsFromGoal() || ports.goal.webUsed || recorded.isEmpty()) {
             null
         } else {
             Recording(request.text, recorded.toList(), signature)
@@ -1587,6 +1601,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         const val APP_STOPPED = "The app stopped; Kestrel went back."
         const val OWNER_DID_IT = "the owner did this step by hand"
         const val OWNER_DID_IT_RESULT = "The owner did this step by hand."
+        const val ROUTINE_TOOL_OFF = "Your saved routine needs a tool that you turned off in Kestrel's settings, so I'll do it step by step."
         const val CALL_PLACED = "You placed the call."
         private val PRESSING = setOf(ActionKind.TAP, ActionKind.LONG_PRESS, ActionKind.TAP_AT)
         private const val OFFER_AT = 2

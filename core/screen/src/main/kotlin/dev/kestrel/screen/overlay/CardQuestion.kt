@@ -2,7 +2,7 @@ package dev.kestrel.screen.overlay
 
 /**
  * A question on Kestrel's card (design 10.3 of sub-project 7): [key] names it, [text] is what the card says, [buttons] are
- * its buttons' labels, in order, and [pad], when it is set, puts a number keypad above them. With [outsideTouch], a touch
+ * its buttons' labels, in order, [more] tells that a long text goes on below what the card shows, and [pad], when it is set, puts a number keypad above them. With [outsideTouch], a touch
  * anywhere outside the card ends it, as the "Ask Kestrel?" offer's card ends (design spec, section 22.7.2). toString
  * prints no words.
  */
@@ -10,6 +10,7 @@ data class CardQuestion(
     val key: Int,
     val text: String,
     val buttons: List<String>,
+    val more: String,
     val pad: NumberPad? = null,
     val outsideTouch: Boolean = false,
 ) {

@@ -7,6 +7,7 @@
 #   allow-native-symbol <library.so> <symbol> <justification>
 #   allow-model-host <host or *.domain> <justification>
 #   allow-model-download-tag <module path> <internal class prefix> <justification>
+#   allow-web-view <module path> <internal class prefix> <justification>
 # "*" matches any run of characters. Deny rules win over allow rules.
 # Every exception needs a written justification.
 
@@ -48,6 +49,10 @@ allow-network-class :core:privacy dev/kestrel/privacy/network/ The network gatew
 allow-network-class :tools:eval dev/kestrel/eval/egress/ReleaseDownload The PC tool downloads PCAPdroid's pinned release; it never ships in the app
 allow-network-class :tools:eval dev/kestrel/eval/androidworld/CaptureCollector The PC tool's collector takes PCAPdroid's capture stream from kestrel-aw on the PC's loopback, through adb reverse (plan 9B, A48); it never ships in the app
 
+# A WebView loads pages through a network of its own, so an allow-network-class rule does not cover it: only the classes
+# of this one package may name a WebView or its client (web research plan, decision 5).
+allow-web-view :core:privacy dev/kestrel/privacy/web/ The hidden page reader (design spec, D55), whose pages load through the network gateway only
+
 # Model downloads (release plan): the downloadHosts of models/manifest.json, which only the app's model download may
 # reach, over HTTPS, after the owner taps Download in the setup checklist (design spec, sections 8.10 and 13.1). A pattern
 # *.domain covers every host below the domain. kestrelCheckModelHosts checks that each downloadHosts entry has a rule
@@ -87,6 +92,9 @@ allow com.google.guava:listenablefuture Apache-2.0
 allow org.snakeyaml:snakeyaml-engine Apache-2.0
 allow io.github.java-diff-utils:java-diff-utils Apache-2.0
 allow org.jspecify:jspecify Apache-2.0
+# jsoup parses the web pages of web_fetch (web research plan, decision 4) and has no dependency of its own. Kestrel never
+# uses its HTTP client: the audit counts jsoup's connection classes as network APIs (NetworkApiRules).
+allow org.jsoup:jsoup MIT
 # sherpa-onnx itself is Apache-2.0. Its library also contains espeak-ng (GPL-3.0-or-later), the only GPL part, so the
 # library as a whole is under the GPL, version 3 or later (THIRD_PARTY_NOTICES.md).
 allow com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime GPL-3.0-or-later

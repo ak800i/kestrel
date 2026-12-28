@@ -160,7 +160,7 @@ class TapTest {
         assertTrue(actions.tap("no such key", dispatch = refusals) is ActionResult.Failed)
         val addToCart = screen.awaitElement { it.label == "ADD TO CART" }
         assertEquals(ActionResult.Failed("It's disabled."), actions.tap(addToCart.key, dispatch = refusals))
-        val answer = async { screen.session.ask(CardQuestion(1, "Delete the test draft?", listOf("Confirm", "Cancel"))) { SystemClock.uptimeMillis() } }
+        val answer = async { screen.session.ask(CardQuestion(1, "Delete the test draft?", listOf("Confirm", "Cancel"), more = "More")) { SystemClock.uptimeMillis() } }
         try {
             withTimeout(5_000) { while (!screen.session.cardShowing) delay(20) }
             assertEquals(ActionResult.CARD_OPEN, actions.tap(send.key, dispatch = refusals))

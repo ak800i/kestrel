@@ -19,15 +19,19 @@ object NetworkApiRules {
         "java/nio/channels/SocketChannel", "java/nio/channels/ServerSocketChannel",
         "java/nio/channels/DatagramChannel", "java/nio/channels/AsynchronousSocketChannel",
         "java/nio/channels/AsynchronousServerSocketChannel",
-        "android/webkit/WebView", "android/app/DownloadManager", "android/location/Geocoder",
+        "android/app/DownloadManager", "android/location/Geocoder",
         // Only the gateway may build an OkHttp client. Other code uses the gateway's Call.Factory.
         "okhttp3/OkHttpClient", "okhttp3/OkHttpClient\$Builder",
         // OkHttp's and Android's name lookups send a host name to the network's resolver outside the gateway's allowlist and log.
         "okhttp3/Dns", "android/net/DnsResolver",
+        // jsoup only parses in Kestrel; its own HTTP client would go past the gateway.
+        "org/jsoup/Connection", "org/jsoup/helper/RequestExecutor", "org/jsoup/helper/RequestDispatch",
+        "org/jsoup/helper/UrlConnectionExecutor",
     )
     private val networkPackages = listOf(
         "java/net/http/", "javax/net/", "android/net/http/", "org/chromium/net/",
         "okhttp3/Dns\$", "okhttp3/android/", "okhttp3/dnsoverhttps/", "android/net/DnsResolver\$",
+        "org/jsoup/Connection\$", "org/jsoup/helper/HttpConnection", "org/jsoup/helper/HttpClientExecutor",
     )
     private val inetAddressLookups = setOf(
         "getByName", "getAllByName", "getLocalHost", "isReachable", "getHostName", "getCanonicalHostName",
@@ -45,9 +49,10 @@ object NetworkApiRules {
         "android/net/Network" to setOf("openConnection", "bindSocket", "getSocketFactory", "getByName", "getAllByName"),
     )
 
-    /** Calls that are network access only with this descriptor: this constructor looks the name up at once. */
+    /** Calls that are network access only with this descriptor: one looks a name up at once, the other fetches a URL. */
     private val networkSignatures = mapOf(
         "java/net/InetSocketAddress" to setOf("<init>(Ljava/lang/String;I)V"),
+        "org/jsoup/Jsoup" to setOf("parse(Ljava/net/URL;I)Lorg/jsoup/nodes/Document;"),
     )
     private val typeInDescriptor = Regex("L([^;]+);")
 
@@ -71,6 +76,19 @@ object ModelDownloadTagRules {
 
     /** Finds every reference to the tag. Its constant LOG_PATH is copied into the classes that use it, so it counts as none. */
     fun scanner() = NetworkApiScanner(isType = { it == TAG }) { owner, _, descriptor -> owner == TAG || descriptor.contains("L$TAG;") }
+}
+
+/**
+ * A WebView has a network of its own, so only the classes that an `allow-web-view` rule names may use one (design spec,
+ * section 13.2). An `allow-network-class` rule does not cover it, and an `allow-web-view` rule covers nothing else.
+ */
+object WebViewRules {
+    // WebView, its client and its other nested and helper types.
+    private const val WEB_VIEW = "android/webkit/WebView"
+
+    fun scanner() = NetworkApiScanner(isType = { it.startsWith(WEB_VIEW) }) { owner, _, descriptor ->
+        owner.startsWith(WEB_VIEW) || descriptor.contains("L$WEB_VIEW")
+    }
 }
 
 /**

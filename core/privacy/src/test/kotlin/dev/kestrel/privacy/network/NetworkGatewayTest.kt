@@ -37,7 +37,7 @@ class NetworkGatewayTest {
     private val starts = CopyOnWriteArrayList<NetworkEvent>()
     private val events = CopyOnWriteArrayList<NetworkEvent>()
     private val policy = NetworkPolicy()
-    private val gateway = NetworkGateway(policy) { start ->
+    private val gateway = NetworkGateway(policy, DeviceNetworkTime, NetworkTrustManager.platformDefault()) { start ->
         starts += start
         NetworkLogEntry { events += it }
     }

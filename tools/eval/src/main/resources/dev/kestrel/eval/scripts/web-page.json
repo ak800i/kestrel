@@ -1,0 +1,4 @@
+[
+  {"tool": "web_fetch", "arguments": {"address": "https://www.iana.org/help/example-domains"}},
+  {"tool": "finish", "arguments": {"summary": "The page's main heading is Example Domains.", "evidence": [{"step": 1}]}, "requires": ["Example Domains"]}
+]

@@ -192,6 +192,8 @@ class EvaluationClockTest {
         assertFalse(policy.allowsScreenAction(Proposal("future_mutation", ActionKind.TAP), screen, setOf(app)))
         assertTrue(policy.allowsScreenAction(Proposal("scroll", ActionKind.SCROLL), screen, setOf(app)))
         assertTrue(policy.allowsScreenAction(Proposal("back", ActionKind.BACK), screen, setOf(app)))
+        // The web tools (D55) reach no app, as the data tools' reads.
+        for (kind in listOf(ActionKind.FETCH_URL, ActionKind.SEARCH_WEB)) assertTrue(kind.name, policy.allowsScreenAction(Proposal("web", kind), screen, setOf(app)))
     }
 
     // Plan 9C, Task 16's live run: the clock in front left from the setup must not refuse a read of the calendar, which

@@ -32,6 +32,7 @@ import dev.kestrel.providers.client.ProfileClient
 import dev.kestrel.providers.copilot.CopilotAllowance
 import dev.kestrel.providers.copilot.CopilotHeaders
 import dev.kestrel.providers.copilot.CopilotModels
+import dev.kestrel.providers.copilot.CopilotSearch
 import dev.kestrel.providers.copilot.CopilotTargets
 import dev.kestrel.providers.credentials.Credential
 import dev.kestrel.providers.discovery.DiscoveredModel
@@ -42,6 +43,8 @@ import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileModel
 import dev.kestrel.providers.profiles.ProvidersSetting
+import dev.kestrel.providers.search.WebSearchOutcome
+import dev.kestrel.providers.search.WebSearchReply
 import dev.kestrel.providers.styles.Adapters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +62,7 @@ import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.ByteArrayOutputStream
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The live tests of sub-project 4 (design D20), in debug builds only. `provider-live` starts one case for one Copilot
@@ -69,6 +73,7 @@ import java.util.Locale
  * deletes every Copilot profile, as the owner's session did at its end on the A71; scripts\hook.ps1 refuses it on
  * kestrel-api37. The case `agent` (plan 9A, Task 2) sends the agent's first request of a fixed task and its variants
  * ([AgentRequestCase]), and answers per variant ok or the failure's kind with the error's identifiers ([ErrorIdentifiers]).
+ * The case `search` runs one web search for the next of [SEARCHES] and answers only counts.
  * The answers hold only outcomes, the style, token counts, credits, whether the price was known, an error's identifiers,
  * counts of profiles, the default profile's random ID, whether its credential is stored, and times measured on the device;
  * never a prompt, a reply, an error's message, a token or a key.
@@ -135,7 +140,7 @@ internal class ProviderHooks(private val graph: AppGraph) {
         val case = extras.getString(EXTRA_CASE) ?: throw HookError("add --es case with one of ${CASES.joinToString()}")
         if (case !in CASES) throw HookError("add --es case with one of ${CASES.joinToString()}")
         val model = extras.getString(EXTRA_MODEL)
-        if (model == null && case != "allowance" && case != "catalogue") throw HookError("add --es model <model name>")
+        if (model == null && case !in WITHOUT_MODEL) throw HookError("add --es model <model name>")
         if (case == "catalogue" && listOf(EXTRA_MODEL, EXTRA_HEADERS, EXTRA_MESSAGES_PATH).any(extras::containsKey)) {
             throw HookError("the catalogue case takes no overrides")
         }
@@ -200,6 +205,12 @@ internal class ProviderHooks(private val graph: AppGraph) {
             val quotas = CopilotAllowance(graph.providerHttp, catalog.overrides.copilot.ideHeaders).check(token)
             val numbers = quotas.joinToString(" ") { "${it.label}=${String.format(Locale.ROOT, "%.0f", it.percentRemaining)}" }
             return "case=allowance outcome=ok quotas=${quotas.size} $numbers millis=${SystemClock.elapsedRealtime() - start}".trim()
+        }
+        if (case == "search") {
+            val client = if (server != null) standInSearch(server) else graph.providers.repository.client(copilotProfile().id)!!
+            val start = SystemClock.elapsedRealtime()
+            val reply = client.search(SEARCHES[searches.getAndIncrement() % SEARCHES.size])
+            return searchLine(reply, SystemClock.elapsedRealtime() - start, server != null)
         }
         val profile = if (server != null) standInProfile() else copilotProfile()
         val rows = if (server != null) standInModels() else graph.providers.models(profile.id).models
@@ -311,6 +322,17 @@ internal class ProviderHooks(private val graph: AppGraph) {
         )
     }
 
+    /** The profile client's search at the stand-in, which costs nothing. */
+    private fun standInSearch(server: ProviderStandIn): ProfileClient {
+        val profile = standInProfile()
+        return ProfileClient(
+            profile, graph.catalog, MutableStateFlow(ProvidersSetting(listOf(profile))),
+            { current, _ -> standInTarget(server, current, standInModels().first { it.id == current.lightweight.id }) },
+            graph.providers::adapter, graph.providers.localNetwork, { _, _, _, _ -> }, NoLimits,
+            webSearch = CopilotSearch(graph.providerHttp, graph.catalog) { standInModels() },
+        )
+    }
+
     private fun headers(text: String): Map<String, String> =
         text.split(';').filter { it.isNotBlank() }.associate { pair ->
             val name = pair.substringBefore('=').trim()
@@ -327,7 +349,17 @@ internal class ProviderHooks(private val graph: AppGraph) {
     companion object {
         val COMMANDS = setOf("PROVIDER_LIVE", "PROVIDER_STANDIN", "PROVIDER_DELETE")
         private const val AGENT = "agent"
-        val CASES = listOf("text", "tool", "image", "json", AGENT, "allowance", "catalogue")
+        val CASES = listOf("text", "tool", "image", "json", AGENT, "allowance", "catalogue", "search")
+
+        /** The cases that take no model. */
+        private val WITHOUT_MODEL = setOf("allowance", "catalogue", "search")
+
+        /** Fixed, harmless searches. */
+        private val SEARCHES = listOf(
+            "Android 17 release date", "latest stable version of Kotlin", "height of Mount Everest", "history of the bicycle",
+            "meaning of the face with tears of joy emoji",
+        )
+        private val searches = AtomicInteger()
 
         /** The word of the test picture, which the image case's model must read. */
         const val PICTURE_WORD = "ORANGE"
@@ -374,6 +406,25 @@ internal class ProviderHooks(private val graph: AppGraph) {
             val priceKnown = calls.all { it.cost.priceKnown }
             return "case=$case outcome=ok matched=$matched style=${calls.last().style} input=$input output=$output estimated=$estimated " +
                 "credits=$credits priceKnown=$priceKnown millis=$millis${if (standIn) " standin=on" else ""}"
+        }
+
+        /**
+         * A search's answer: how many results it gave, how many of them have a summary, its tokens and its credits. It
+         * matched when there is a result and no summary holds a rest of a citation, such as a wrong offset leaves.
+         */
+        internal fun searchLine(reply: WebSearchReply, millis: Long, standIn: Boolean): String {
+            val end = "input=${reply.usage?.totalInput ?: 0} output=${reply.usage?.output ?: 0} " +
+                "credits=${String.format(Locale.ROOT, "%.3f", reply.cost?.credits ?: 0.0)} priceKnown=${reply.cost?.priceKnown ?: true} " +
+                "millis=$millis${if (standIn) " standin=on" else ""}"
+            return when (val outcome = reply.outcome) {
+                is WebSearchOutcome.Failed ->
+                    "case=search outcome=failed error=${outcome.failure} cause=${outcome.error?.toString()?.replace(" ", "") ?: "none"} $end"
+                is WebSearchOutcome.Found -> {
+                    val summaries = outcome.results.map { it.summary }.filter { it.isNotEmpty() }
+                    val matched = outcome.results.isNotEmpty() && summaries.none { "](" in it || "://" in it }
+                    "case=search outcome=ok matched=$matched results=${outcome.results.size} summaries=${summaries.size} $end"
+                }
+            }
         }
 
         /**

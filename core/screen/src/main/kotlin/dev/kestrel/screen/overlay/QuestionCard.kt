@@ -1,6 +1,7 @@
 package dev.kestrel.screen.overlay
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -13,6 +14,7 @@ import android.view.WindowInsets
 import android.view.WindowManager.LayoutParams
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import dev.kestrel.screen.model.IntRect
 import kotlinx.coroutines.CompletableDeferred
@@ -29,8 +31,8 @@ import kotlinx.coroutines.launch
  * new place, and a new card appears no sooner than [CARD_ARMING_MILLIS] after the previous one closed, so that a tap
  * aimed at an old card's button never answers a new one (design D32 item 21 of sub-project 5); that wait runs in
  * [scope], so that it depends on no single caller. A new question replaces the card, whose caller gets
- * [CardEnd.Withdrawn]: `:app`'s card desk gives every question one card, whichever channel asks it. Use it on the main
- * thread.
+ * [CardEnd.Withdrawn]: `:app`'s card desk gives every question one card, whichever channel asks it. A long text scrolls
+ * inside the card, which says so, and never takes its buttons off the screen (spec 12.4). Use it on the main thread.
  */
 internal class QuestionCard(
     private val host: OverlayHost,
@@ -208,12 +210,11 @@ internal class QuestionCard(
                 // Design 12.2 of sub-project 7: a touch that passed through another app's window above the card answers
                 // nothing.
                 filterTouchesWhenObscured = true
+                // Its weight makes the text alone give way when the card would be higher than the screen.
+                val most = (context.resources.displayMetrics.heightPixels * MOST_TEXT).toInt()
                 addView(
-                    TextView(context).apply {
-                        text = question.text
-                        setTextColor(Color.BLACK)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                    },
+                    QuestionText(context, words(question.text, Color.BLACK, 18f), words(question.more, Color.DKGRAY, 14f), most),
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
                 )
                 question.pad?.let { pad -> addView(keypad(pad)) }
                 addView(
@@ -225,6 +226,12 @@ internal class QuestionCard(
                     },
                 )
             }
+        }
+
+        private fun words(words: String, color: Int, size: Float) = TextView(host.context).apply {
+            text = words
+            setTextColor(color)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
         }
 
         // Low, so that it covers little of the numbers: the number as the owner types it with the deletion, the entry
@@ -306,5 +313,46 @@ internal class QuestionCard(
         const val MAX_DIGITS = 3
 
         const val ROW_BUTTONS = 3
+
+        /** The most of the screen's height that a question's text takes. */
+        const val MOST_TEXT = 0.4f
+    }
+}
+
+/**
+ * A question's [text], which scrolls when it is higher than [most] pixels, with the line [more] below it while a part of the
+ * text lies below. The measuring decides whether the line has a place, so that the card has its whole height from its
+ * first layout, and the line keeps its place at the end of the text, so that no button ever moves.
+ */
+@SuppressLint("ViewConstructor")
+private class QuestionText(context: Context, private val text: TextView, private val more: TextView, private val most: Int) : LinearLayout(context) {
+    private val scroll = ScrollView(context).apply {
+        isScrollbarFadingEnabled = false
+        isVerticalFadingEdgeEnabled = true
+        addView(text)
+        addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> tell() }
+        setOnScrollChangeListener { _, _, _, _, _ -> tell() }
+    }
+
+    init {
+        orientation = VERTICAL
+        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 1f))
+        addView(more)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val mode = MeasureSpec.getMode(heightMeasureSpec)
+        val height = if (mode == MeasureSpec.UNSPECIFIED) most else minOf(MeasureSpec.getSize(heightMeasureSpec), most)
+        text.measure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        if (text.measuredHeight <= height) {
+            more.visibility = GONE
+        } else if (more.visibility == GONE) {
+            more.visibility = VISIBLE
+        }
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, if (mode == MeasureSpec.EXACTLY) mode else MeasureSpec.AT_MOST))
+    }
+
+    private fun tell() {
+        if (more.visibility != GONE) more.visibility = if (scroll.canScrollVertically(1)) VISIBLE else INVISIBLE
     }
 }

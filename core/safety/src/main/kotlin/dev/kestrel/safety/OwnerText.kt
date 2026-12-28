@@ -1,5 +1,6 @@
 package dev.kestrel.safety
 
+import dev.kestrel.commands.phone.PhoneNumbers
 import dev.kestrel.commands.text.Normalizer
 import kotlinx.serialization.Serializable
 import java.net.IDN
@@ -8,19 +9,12 @@ import java.util.Locale
 /**
  * The owner's own words in a task (D8 and D13 of sub-project 5; D8 of sub-project 7; spec 12.3): his command, the
  * conversation's earlier commands, his answers and his steering. Each text is kept as its folded words, in their order,
- * as the host names that it holds, and as its digits. Only his own texts are ever added, never one of the screen, a
+ * as the host names, the e-mail addresses and the long numbers that it holds, and as its digits. Only his own texts are ever added, never one of the screen, a
  * data tool or the model, so what it holds is his, and every rule of the safety check that asks for his words reads it:
  * typing his words, a contact's number that he said, a search of his words and a link that he named. toString prints
  * only the count.
  */
-class OwnerText private constructor(private val texts: List<Text>) {
-    // One of his texts: its folded words, the host names that it holds, each as its labels, and its digits.
-    private class Text(val words: List<String>, val hosts: List<List<String>>, val digits: String) {
-        override fun equals(other: Any?): Boolean = other is Text && other.words == words && other.hosts == hosts && other.digits == digits
-
-        override fun hashCode(): Int = 31 * (31 * words.hashCode() + hosts.hashCode()) + digits.hashCode()
-    }
-
+class OwnerText private constructor(private val texts: List<Record>) {
     /** Every folded word of his texts. */
     val words: Set<String> = texts.flatMapTo(mutableSetOf()) { it.words }
 
@@ -28,7 +22,7 @@ class OwnerText private constructor(private val texts: List<Text>) {
     val digits: List<String> = texts.map { it.digits }.filter { it.isNotEmpty() }
 
     /** These words with his [text]. */
-    operator fun plus(text: String): OwnerText = OwnerText(texts + Text(Normalizer.words(text), hosts(text), TaskSafety.digitsOf(text)))
+    operator fun plus(text: String): OwnerText = OwnerText(texts + Record(Normalizer.words(text), hosts(text), TaskSafety.digitsOf(text), EmailRecipients.addressesIn(text), PhoneNumbers.numbers(text)))
 
     /**
      * Whether he named [phrase], a whole link other than an https one, in one of his texts: its folded words in a row
@@ -53,11 +47,30 @@ class OwnerText private constructor(private val texts: List<Text>) {
         return texts.any { text -> text.hosts.any { it.size >= labels.size && it.takeLast(labels.size) == labels } }
     }
 
-    /** One of his texts as [TaskSafetyRecord] keeps it: its folded words, its host names' labels and its digits. */
-    @Serializable
-    data class Record(val words: List<String>, val hosts: List<List<String>>, val digits: String)
+    /**
+     * Whether he said every e-mail address that [text] holds, each as a whole address, whatever its letter case. The fold
+     * drops the signs of an address, so its words alone never tell "ana.petrovic@…" from "ana-petrovic@…".
+     */
+    fun saidAddressesOf(text: String): Boolean = EmailRecipients.addressesIn(text).all { address -> texts.any { address in it.emails } }
 
-    internal fun record(): List<Record> = texts.map { Record(it.words, it.hosts, it.digits) }
+    /** Whether he said every long number that [text] holds ([PhoneNumbers.numbers]), each as a whole number. */
+    fun saidNumbersOf(text: String): Boolean =
+        PhoneNumbers.private(text).all { number -> texts.any { said -> said.numbers.any { PhoneNumbers.sameWhole(number, it) } } }
+
+    /**
+     * One of his texts, as [TaskSafetyRecord] keeps it too: its folded words, its host names' labels, its digits, its e-mail
+     * addresses and its long numbers.
+     */
+    @Serializable
+    data class Record(
+        val words: List<String>,
+        val hosts: List<List<String>>,
+        val digits: String,
+        val emails: List<String> = emptyList(),
+        val numbers: List<String> = emptyList(),
+    )
+
+    internal fun record(): List<Record> = texts
 
     override fun equals(other: Any?): Boolean = other is OwnerText && other.texts == texts
 
@@ -66,7 +79,7 @@ class OwnerText private constructor(private val texts: List<Text>) {
     override fun toString(): String = "OwnerText(texts=${texts.size})"
 
     companion object {
-        internal fun restore(records: List<Record>): OwnerText = OwnerText(records.map { Text(it.words, it.hosts, it.digits) })
+        internal fun restore(records: List<Record>): OwnerText = OwnerText(records)
 
         // A spoken dot between a host's labels, a word that can be no label, the dot that joins typed labels, and a word.
         private const val SPOKEN_DOT = "dot"

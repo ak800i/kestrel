@@ -35,6 +35,12 @@ class Redactor(val vault: Vault) {
         return pass(listOf(line), nearby = neighbours.any { keywordRanges(it).isNotEmpty() }).lines.single().single()
     }
 
+    /** [text] redacted as [redact] does alone, with the place of each secret in it, so that it can be read in parts. */
+    fun placed(text: String): RedactedText {
+        val joined = Joined(listOf(ScreenLine(listOf(ScreenLine.Part(text)), visualLine = 0)), ::prepared)
+        return joined.first(placed(joined, nearby = false))
+    }
+
     /**
      * A screen's [lines], in their reading order (elements and OCR boxes alike), redacted in one pass (spec 12.6): a card,
      * a known value, an IBAN, a JMBG, a token or a code that the texts show, also across several of them, becomes one
@@ -44,6 +50,11 @@ class Redactor(val vault: Vault) {
 
     private fun pass(lines: List<ScreenLine>, nearby: Boolean): ScreenRedaction {
         val joined = Joined(lines, ::prepared)
+        return ScreenRedaction(lines, joined.split(placed(joined, nearby)))
+    }
+
+    // The ranges of [joined]'s plain form that hold a secret, in their order, each with its placeholder.
+    private fun placed(joined: Joined, nearby: Boolean): List<Pair<IntRange, String>> {
         val plain = joined.plain
         // Every secret but the codes, resolved in one step, so that no rule cuts another's match (spec 12.6).
         val blocks = merged(
@@ -52,10 +63,9 @@ class Redactor(val vault: Vault) {
         val masked = masked(plain, blocks)
         val scope = KeywordScope(joined, keywordRanges(masked), nearby)
         val codes = codes(masked, joined, scope) + codeRows(masked, joined, scope)
-        val placed = (blocks + codes).sortedBy { it.range.first }.map { hit ->
+        return (blocks + codes).sortedBy { it.range.first }.map { hit ->
             hit.range to vault.placeholderFor(hit.kind, hit.value ?: joined.value(hit.range))
         }
-        return ScreenRedaction(lines, joined.split(placed))
     }
 
     // [text] as every rule reads it: without hidden characters, and with a literal placeholder of the screen in brackets,

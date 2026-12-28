@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The gateway sends the requests, and reportedNat64 reads the networks' properties. The app declares both too. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application>
+        <!-- The hidden page reader (design spec, D55 and section 13.1), the only code of Kestrel's that runs a WebView. The
+             app's own manifest denies its process INTERNET, because the merger drops a library's <processes>. -->
+        <service
+            android:name=".web.ReaderService"
+            android:exported="false"
+            android:process=":reader" />
+
+        <!-- WebView sends no usage statistics, and asks Google about no address. -->
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
+        <meta-data
+            android:name="android.webkit.WebView.EnableSafeBrowsing"
+            android:value="false" />
+    </application>
+</manifest>

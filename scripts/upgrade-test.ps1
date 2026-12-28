@@ -743,6 +743,13 @@ try {
     if ($unsynced) { throw "$unsynced after the install." }
     $after = Read-TestData
     "after: $(Format-TestData $after)"
+    if ([version]$versions[0].VersionName -lt [version]'1.4.0' -and [version]$versions[1].VersionName -ge [version]'1.4.0') {
+        Open-Page 'NETWORK_ACCESS'
+        $page = Read-ScreenUntil { param($screen) (Get-UpgradeNetworkAccess $screen) -ne 'unknown' }
+        $access = Get-UpgradeNetworkAccess $page
+        "network access after: $access"
+        if ($access -ne 'Restricted') { throw 'Network access must be Restricted after the update.' }
+    }
     $recordRead = Get-StubRecord $stub
     "requests before the new release's data was read: $($recordRead.Total - $recordBefore.Total)"
     $newMemory = Read-NewMemory

@@ -282,6 +282,31 @@ Describe 'hook.ps1' {
         $clear | Should -BeExactly "content call --uri content://dev.kestrel.hooks --method FOUND_CONTACTS --extra 'clear:b:true'"
     }
 
+    # The web research plan, Task 8: a session's network access, and the web hosts since a mark of the network log.
+    It 'sends -Network with customization-eval -Do open and -After with network-allowlist, and refuses both elsewhere' {
+        $hook = Join-Path $PSScriptRoot '..\hook.ps1'
+        $ErrorActionPreference = 'Continue'
+        $hookCall = 'content call --uri content://dev.kestrel.hooks --method '
+
+        $open = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do open -Fixture none -Network Full -PrintCall 2>&1) -join "`n"
+        $after = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device network-allowlist -After 1234 -PrintCall 2>&1) -join "`n"
+        $openElsewhere = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device customization-eval -Do list -Network full -PrintCall 2>&1) -join "`n"
+        $openElsewhereExit = $LASTEXITCODE
+        $afterElsewhere = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device offer-counts -After 1234 -PrintCall 2>&1) -join "`n"
+        $afterElsewhereExit = $LASTEXITCODE
+        $noMark = (& pwsh -NoProfile -File $hookRunner $hook -Serial no-such-device network-allowlist -After now -PrintCall 2>&1) -join "`n"
+        $noMarkExit = $LASTEXITCODE
+
+        $open | Should -BeExactly "${hookCall}CUSTOMIZATION_EVAL --extra 'do:s:open' --extra 'fixture:s:none' --extra 'network:s:full'"
+        $after | Should -BeExactly "${hookCall}NETWORK_ALLOWLIST --extra 'after:s:1234'"
+        $openElsewhereExit | Should -Not -Be 0
+        $openElsewhere | Should -BeLike '*-Mode, -AgentFree and -Network need customization-eval -Do open.*'
+        $afterElsewhereExit | Should -Not -Be 0
+        $afterElsewhere | Should -BeLike '*-After needs network-allowlist.*'
+        $noMarkExit | Should -Not -Be 0
+        $noMark | Should -BeLike "*Cannot validate argument on parameter 'After'*"
+    }
+
     # Plan 8I, Task 6: the "Ask Kestrel?" offer's counts by week, all of them or from -Since on.
     It 'prints the content call of offer-counts, with -Since as the since extra and without it, and refuses -Since elsewhere or as no instant' {
         $hook = Join-Path $PSScriptRoot '..\hook.ps1'

@@ -196,13 +196,15 @@ sealed interface TurnEvent {
         @Transient val image: Part.Image? = null,
         /** As in [RunInput], only when the result brought an observation. Neither its hash nor window data is stored. */
         val appScreen: Int? = null,
+        /** What the call itself cost beside the run's responses, such as a web search (D55); null when it cost nothing. */
+        val spent: CallCost? = null,
     ) : TurnEvent {
         override fun equals(other: Any?): Boolean =
             this === other || (other is ResultSent && stored() == other.stored())
 
         override fun hashCode(): Int = stored().hashCode()
 
-        private fun stored(): List<Any?> = listOf(run, call, request, step, tool, status, line, body, screenshot, actionMillis, appScreen)
+        private fun stored(): List<Any?> = listOf(run, call, request, step, tool, status, line, body, screenshot, actionMillis, appScreen, spent)
 
         override fun toString(): String =
             "ResultSent(run=$run, call=$call, request=$request, step=$step, status=$status, line=${line?.length}, body=${body?.length}, screenshot=$screenshot)"
@@ -230,7 +232,7 @@ sealed interface TurnEvent {
      * The run ends, with the task's [end], or by handing over to the agent ([handedToAgent]: a routine's run). Its totals
      * are its own: its requests, its steps, its working time ([workMillis]: the time on Kestrel's clock without the waits
      * for the owner and the pauses, which the round's limits count and the turn's footer shows), the time from its start to
-     * its end with those waits ([elapsedMillis]), and the sums of its responses' credits and usage. [models] are the names
+     * its end with those waits ([elapsedMillis]), and the sums of the credits and usage of its responses and of what its calls cost beside them ([ResultSent.spent]). [models] are the names
      * of the models that its requests went to, in the order of their first use, for the turn's footer (plan 8B). [failure] is
      * where Kestrel's own failure ended a run as `kestrel-error` (plan 9B's fix round 1), without any message.
      */
@@ -392,6 +394,12 @@ data class TokenUsage(val input: Long, val output: Long, val cacheRead: Long, va
     companion object {
         val NONE = TokenUsage(0, 0, 0, 0, 0, estimated = false)
     }
+}
+
+/** What one call of a tool cost beside the run's responses. */
+@Serializable
+data class CallCost(val credits: Double, val usage: TokenUsage) {
+    operator fun plus(other: CallCost) = CallCost(credits + other.credits, usage + other.usage)
 }
 
 /** The safety check's decision on a call (spec 12.2 and 22.2.1). */

@@ -410,7 +410,7 @@ internal object CustomizationTexts {
         RoutineProblem.NAME -> "its name is empty or has more than one line"
         RoutineProblem.PHRASINGS -> "it has no phrasing, or a phrasing whose {slots} are not exactly its slots"
         RoutineProblem.SLOTS -> "a slot is named twice or has a name that Kestrel cannot use, or a step names a slot that it does not have"
-        RoutineProblem.STEPS -> "it has no step, or a step with a tool that Kestrel does not have"
+        RoutineProblem.STEPS -> "it has no step, or a step with a tool that a routine cannot use"
         RoutineProblem.PLACEHOLDER -> "it holds a placeholder such as [OTP_1]"
         RoutineProblem.OWN_PHRASE -> "a phrasing could be taken for one of Kestrel's own commands"
     }

@@ -428,15 +428,33 @@ class LogStoreTest {
         now += 1_000
         val id = store.startNetwork(started("api.example.com"))
         now += 1_500
-        store.finishNetwork(id, networkEvent("api.example.com").copy(durationMillis = 1_500))
+        store.finishNetwork(id, networkEvent("api.example.com").copy(durationMillis = 1_500, web = true))
 
         assertEquals(
             listOf(
                 LogExport.Entry("2001-09-09T01:46:40Z", NetworkEvent("GET", "old.example.com", "/", 1, 2, 200, NetworkOutcome.COMPLETED)),
-                LogExport.Entry("2001-09-09T01:46:41Z", networkEvent("api.example.com").copy(durationMillis = 1_500)),
+                LogExport.Entry("2001-09-09T01:46:41Z", networkEvent("api.example.com").copy(durationMillis = 1_500, web = true)),
             ),
             exported().network,
         )
+    }
+
+    @Test
+    fun theNetworkEntriesAfterAMarkAreReadInTheOrderOfTheirWritingWhateverTheClockSays() = runTest {
+        assertEquals(0L, store.networkMark())
+        store.startNetwork(started("before.example.com"))
+        val mark = store.networkMark()
+        store.append(ActivityEvent(ActivityKind.NOTE, "between"))
+        // More than a page, and the clock goes back an hour after the first.
+        repeat(LogStore.PAGE + 1) { number ->
+            store.startNetwork(started("after$number.example.com"))
+            if (number == 0) now -= 3_600_000
+        }
+
+        val hosts = mutableListOf<String>()
+        store.networkAfter(mark) { page -> hosts += page.map { it.host } }
+
+        assertEquals((0..LogStore.PAGE).map { "after$it.example.com" }, hosts)
     }
 
     // Design D14 of sub-project 6: a request's sizes are measured when it ends, so the export says null, never 0, for a

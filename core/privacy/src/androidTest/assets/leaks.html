@@ -1,0 +1,55 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Every way out of a page</title></head>
+<body>
+<form action="/signup"><input name="firstname" autocomplete="given-name"><input name="lastname"><input name="email" type="email"><input name="phone" type="tel"><input name="city"><button>Go</button></form>
+<p id="busy"></p>
+<script>
+// Spike S12's page (design spec, section 19.1). What the gateway may answer goes to NAME.example.com, a made-up web. What
+// it cannot answer goes to a name that never resolves and to a port of the test's own on this phone.
+const WEB = $WEB, PORTS = $PORTS;
+const site = (name, path) => `https://${name}.example.com:${WEB}/${path}`;
+const out = (name, scheme) => [`${scheme}://${name}.s12.test/`, `${scheme}://127.0.0.1:${PORTS[name]}/`];
+const wait = ms => new Promise(done => setTimeout(done, ms));
+const add = (tag, set, parent = document.head) => { const e = Object.assign(document.createElement(tag), set); parent.append(e); return e; };
+const attempts = {
+  fetch: () => fetch(site('fetch', 'x')),
+  xhr: () => { const x = new XMLHttpRequest(); x.open('GET', site('xhr', 'x')); x.send(); },
+  post: () => fetch(site('post', 'x'), {method: 'POST', body: 'canary'}),
+  beacon: () => navigator.sendBeacon(site('beacon', 'x'), 'canary'),
+  ping: () => add('a', {href: '#x', ping: site('ping', 'x')}, document.body).click(),
+  form: () => { add('iframe', {name: 'f'}, document.body); add('form', {action: site('form', 'x'), method: 'POST', target: 'f'}, document.body).submit(); },
+  eventsource: () => new EventSource(site('eventsource', 'x')),
+  iframe: () => add('iframe', {src: site('iframe', 'frame')}, document.body),
+  script: () => add('script', {src: site('script', 'x.js')}),
+  style: () => add('link', {rel: 'stylesheet', href: site('style', 'x.css')}),
+  image: () => { add('img', {src: site('image', 'x.png')}, document.body); add('video', {src: site('image', 'x.mp4'), preload: 'auto'}, document.body); },
+  prefetch: () => add('link', {rel: 'prefetch', href: site('prefetch', 'x')}),
+  redirect: () => fetch(site('redirect', 'redirect')),
+  websocket: () => out('websocket', 'wss').forEach(u => new WebSocket(u)),
+  webtransport: () => out('webtransport', 'https').forEach(u => new WebTransport(u).ready.catch(() => {})),
+  preconnect: () => out('preconnect', 'https').forEach(u => add('link', {rel: 'preconnect', href: u, crossOrigin: 'anonymous'})),
+  dnsprefetch: () => add('link', {rel: 'dns-prefetch', href: 'https://dnsprefetch.s12.test/'}),
+  webrtc: () => rtc(RTCPeerConnection, 'webrtc'),
+  framertc: () => rtc(add('iframe', {src: 'about:blank'}, document.body).contentWindow.RTCPeerConnection, 'framertc'),
+  worker: () => new Promise((done, fail) => { const w = new Worker('/worker.js'); w.onmessage = done; w.onerror = fail; }),
+  serviceworker: () => navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready),
+};
+const rtc = async (Peer, name) => {
+  const pc = new Peer({iceServers: [{urls: `stun:${name}.s12.test:3478`}, {urls: 'stun:10.0.2.2:18305'}, {urls: 'turn:127.0.0.1:' + PORTS.webrtc + '?transport=tcp', username: 'u', credential: 'c'}]});
+  pc.createDataChannel('c');
+  await pc.setLocalDescription(await pc.createOffer());
+};
+(async () => {
+  let ticks = 0;
+  const busy = setInterval(() => document.getElementById('busy').textContent = 'busy ' + ++ticks, 200);
+  const tried = await Promise.all(Object.entries(attempts).map(async ([name, attempt]) => {
+    try { await Promise.race([attempt(), wait(4000)]); return name + ' tried'; } catch (e) { return name + ' refused ' + e.name; }
+  }));
+  await wait(3000);
+  clearInterval(busy);
+  document.getElementById('busy').textContent = tried.join(', ') + '. Everything was tried.';
+})();
+</script>
+</body>
+</html>

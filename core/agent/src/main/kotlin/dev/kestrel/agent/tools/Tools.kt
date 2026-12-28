@@ -61,6 +61,8 @@ object Tools {
     const val SKILL = "skill"
     const val LIST_ALARMS = "list_alarms"
     const val REPEAT = "repeat"
+    const val WEB_SEARCH = "web_search"
+    const val WEB_FETCH = "web_fetch"
 
     /** The tools whose call declares a category: those that act on an element. */
     val WITH_CATEGORY: Set<String> = setOf(TAP, LONG_PRESS, TYPE_TEXT, SCROLL, SWIPE, SET_SLIDER, REPEAT)
@@ -98,6 +100,7 @@ object Tools {
     internal const val NAME_LIMIT = 80
     internal const val NUMBER_LIMIT = 40
     internal const val QUERY_LIMIT = 200
+    internal const val ADDRESS_LIMIT = 2_048
     internal const val ENTRY_LIMIT = 1_000
     internal const val MEMORIES_PER_TASK = 2
 
@@ -183,7 +186,10 @@ object Tools {
         LIST_ALARMS,
     )
 
-    val RIDES: Set<String> = ACTING + DATA_AND_INTENT + FINISH
+    /** The tools that reach the web without the screen, which only a round with web access has, and never a routine (D55). */
+    val WEB: Set<String> = setOf(WEB_SEARCH, WEB_FETCH)
+
+    val RIDES: Set<String> = ACTING + DATA_AND_INTENT + WEB + FINISH
 
     // Every tool in its order, each description rendered from [capabilities], without the tools that they do not offer.
     private fun specs(capabilities: Capabilities): List<ToolSpec> = listOf(
@@ -548,15 +554,38 @@ object Tools {
             ),
             listOf("list", "effect", "reason", "category"),
         ),
-    ).filter { capabilities.dataTools || it.name !in DATA_AND_INTENT }
+        // D55: the web without the screen. A result's number stands for its address, which the model never copies.
+        tool(
+            WEB_SEARCH,
+            "Search the web without opening a browser. Returns up to 8 results, each with a number such as w1, its title, its site and a summary that a model wrote. For an exact fact, read the page with web_fetch.",
+            listOf("query" to string("What to search for; at most $QUERY_LIMIT characters.")),
+            listOf("query"),
+        ),
+        tool(
+            WEB_FETCH,
+            "Read a web page's text without opening a browser. Returns its title, its site, its text in pages and its links, each with a number.",
+            listOf(
+                "address" to string("A number that a web tool's result gave in this task, such as w1, or an https address of at most $ADDRESS_LIMIT characters."),
+                "page" to integer("From 1; a result says how many pages the text has."),
+            ),
+            listOf("address"),
+        ),
+    ).filter {
+        when (it.name) {
+            in DATA_AND_INTENT -> capabilities.dataTools
+            WEB_SEARCH -> capabilities.webSearch
+            WEB_FETCH -> capabilities.web
+            else -> true
+        }
+    }
 
-    /** Every tool with every capability, in its order: the tools of a round with "Use data tools" on. */
-    val ALL: List<ToolSpec> = specs(Capabilities.ALL)
-
-    private val SCREEN_ONLY: List<ToolSpec> = specs(Capabilities(dataTools = false))
+    private val OFFERED: Map<Capabilities, List<ToolSpec>> = Capabilities.POSSIBLE.associateWith(::specs)
 
     /** The tools that a round with [capabilities] offers the model, in their order (plan 9B, decision 20 and R2-7). */
-    fun offered(capabilities: Capabilities): List<ToolSpec> = if (capabilities.dataTools) ALL else SCREEN_ONLY
+    fun offered(capabilities: Capabilities): List<ToolSpec> = OFFERED.getValue(capabilities)
+
+    /** Every tool with every capability, in its order. */
+    val ALL: List<ToolSpec> = offered(Capabilities.ALL)
 
     private val byName = ALL.associateBy { it.name }
 

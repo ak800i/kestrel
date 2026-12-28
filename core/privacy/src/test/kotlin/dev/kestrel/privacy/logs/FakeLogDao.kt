@@ -57,6 +57,11 @@ internal class FakeLogDao : LogDao {
             }
     }
 
+    override suspend fun writtenAfter(log: String, id: Long, limit: Int): List<LogEntryRow> =
+        rows.filter { it.log == log && it.id > id }.sortedBy { it.id }.take(limit)
+
+    override suspend fun newestId(log: String): Long? = rows.filter { it.log == log }.maxOfOrNull { it.id }
+
     override suspend fun deleteOutside(oldestMillis: Long, newestMillis: Long): Int {
         purges++
         if (failNextPurge) {

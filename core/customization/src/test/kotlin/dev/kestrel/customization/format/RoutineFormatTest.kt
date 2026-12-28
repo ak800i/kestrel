@@ -113,6 +113,7 @@ class RoutineFormatTest {
         assertEquals(RoutineProblem.SLOTS, problem(valid.copy(steps = listOf(RoutineStep("tap", titleSlot = "who")))))
         assertEquals(RoutineProblem.STEPS, problem(valid.copy(steps = emptyList())))
         assertEquals(RoutineProblem.STEPS, problem(valid.copy(steps = listOf(RoutineStep("run_script")))))
+        for (tool in listOf("web_search", "web_fetch")) assertEquals(tool, RoutineProblem.STEPS, problem(valid.copy(steps = listOf(RoutineStep("back"), RoutineStep(tool)))))
         assertEquals(RoutineProblem.PLACEHOLDER, problem(valid.copy(steps = listOf(RoutineStep("type_text", text = "[OTP_1]")))))
         assertEquals(RoutineProblem.OWN_PHRASE, problem(valid.copy(phrasings = listOf("save that as {contact}"))))
     }

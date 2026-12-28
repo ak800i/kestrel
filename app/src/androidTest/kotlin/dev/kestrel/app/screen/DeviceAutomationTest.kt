@@ -29,7 +29,7 @@ class DeviceAutomationTest {
 
         DeviceAutomation.shell("true")
 
-        val answer = async { screen.session.ask(CardQuestion(1, "Send a test message?", listOf("Confirm", "Cancel"))) { SystemClock.uptimeMillis() } }
+        val answer = async { screen.session.ask(CardQuestion(1, "Send a test message?", listOf("Confirm", "Cancel"), more = "More")) { SystemClock.uptimeMillis() } }
         try {
             val confirm = withTimeoutOrNull(5_000) {
                 var found = screen.overlayButton("Confirm")

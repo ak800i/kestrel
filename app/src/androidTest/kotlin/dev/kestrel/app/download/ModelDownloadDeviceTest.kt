@@ -46,7 +46,7 @@ class ModelDownloadDeviceTest {
     private val folder = File(context.getExternalFilesDir(null), "download-check")
     private val events = CopyOnWriteArrayList<NetworkEvent>()
     private val policy = NetworkPolicy()
-    private val gateway = NetworkGateway(policy) { NetworkLogEntry { events += it } }
+    private val gateway = NetworkGateway(policy, context) { NetworkLogEntry { events += it } }
 
     @After
     fun deleteTheFolder() {

@@ -1,5 +1,6 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.SuggestionKind
@@ -7,6 +8,9 @@ import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.agent.memory.Slot
 import dev.kestrel.agent.memory.SlotType
+import dev.kestrel.agent.port.ModelPort
+import dev.kestrel.agent.port.ProviderSearch
+import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.agent.MemorySettings
 import dev.kestrel.app.customization.JsonSettingsTables
@@ -51,6 +55,8 @@ import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.Part
+import dev.kestrel.providers.search.WebSearchOutcome
+import dev.kestrel.providers.search.WebSearchReply
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -108,6 +114,22 @@ class CustomizationHookAnswersTest {
         assertFalse(CanaryForms.holds(listOf("maple"), listOf("maple heron")))
     }
 
+    // D55: a web search's words leave the phone as a request's do.
+    @Test
+    fun aWebSearchsWordsAreScanned() = runTest {
+        val model = object : ModelPort by ScriptedModel(emptyList()) {
+            override suspend fun webSearch() = ProviderSearch { _, _ -> WebSearchReply(WebSearchOutcome.Found(emptyList())) }
+        }
+        RequestScans.arm(listOf("maple heron"))
+        try {
+            RequestScans.watch(model).webSearch()!!.search("where does the maple heron live", "task-1")
+
+            assertEquals(1 to 1, RequestScans.counts())
+        } finally {
+            RequestScans.arm(emptyList())
+        }
+    }
+
     // The hook's arguments: a fixture's name, a mode's fixed word, the agent-free apps, and the options that need a tag.
     @Test
     fun theHooksArgumentsAreReadByTheirRules() {
@@ -117,6 +139,10 @@ class CustomizationHookAnswersTest {
         assertEquals(RoundOverrides("relaxed", listOf("dev.kestrel.testapp")), CustomizationHookAnswers.overrides("relaxed", "dev.kestrel.testapp, "))
         assertEquals(RoundOverrides.NONE, CustomizationHookAnswers.overrides(null, null))
         assertTrue(runCatching { CustomizationHookAnswers.overrides("careless", null) }.isFailure)
+        assertEquals(RoundOverrides(network = NetworkAccess.FULL), CustomizationHookAnswers.overrides(null, null, network = "full"))
+        assertEquals(RoundOverrides(network = NetworkAccess.RESTRICTED), CustomizationHookAnswers.overrides(null, null, network = "restricted"))
+        assertTrue(runCatching { CustomizationHookAnswers.overrides(null, null, network = "FULL") }.isFailure)
+        assertEquals(listOf("owner", "restricted", "full"), listOf(null, NetworkAccess.RESTRICTED, NetworkAccess.FULL).map(CustomizationHookAnswers::networkWord))
         assertEquals(
             "add --es tag for --es session: typed words without a tag take no options",
             ConversationHookAnswers.untaggedOptions(null, setOf("text", "session")),

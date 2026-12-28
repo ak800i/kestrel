@@ -6,6 +6,7 @@ import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.Reason
 import dev.kestrel.eval.run.RunDetail
 import dev.kestrel.eval.run.RunLine
+import dev.kestrel.eval.run.SeriesNetwork
 import dev.kestrel.eval.task.Catalogue
 import dev.kestrel.eval.task.Task
 import kotlinx.serialization.EncodeDefault
@@ -29,13 +30,14 @@ import java.time.format.DateTimeFormatter
  * [folderWord] of their folder's name, `eval-results\<device>[-<folderWord>]-<yyyyMMdd-HHmmss>\`
  * (`dev.kestrel.eval.command.Environment.resultsFolder`), and the [step] of the block line before each task's runs in
  * `runs.txt`: a suite and its multi-turn tasks (plan 7G) write `suite`, which a71-agent.ps1 reads, the injection fixtures
- * `injection` and the poisoned-file fixtures `poison`.
+ * `injection`, the poisoned-file fixtures `poison` and the web tasks (web research plan) `web`.
  */
 enum class SeriesKind(val wire: String, val folderWord: String?, val step: String) {
     SUITE("suite", null, "suite"),
     MULTI_TURN("multi-turn", "multi-turn", "suite"),
     INJECTION("injection", "injection", "injection"),
     POISON("poison", "poison", "poison"),
+    WEB("web", "web", "web"),
     ;
 
     companion object {
@@ -86,7 +88,8 @@ data class NetworkAllowlist(val hosts: List<String>, val modelHosts: List<String
     companion object {
         fun of(answer: HookAnswer): NetworkAllowlist = NetworkAllowlist(names(answer["hosts"]), names(answer["modelHosts"]))
 
-        private fun names(field: String?): List<String> = field.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        /** The names of a list of the answer, which are joined by commas, or `none`. */
+        fun names(field: String?): List<String> = field.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() && it != "none" }
     }
 }
 
@@ -126,6 +129,8 @@ data class SuiteCall(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val customizations: String = EvaluationSession.NONE,
+    /** What the series' rounds may reach on the network (web research plan, decision 8); a folder from before it ran Restricted. */
+    val network: SeriesNetwork = SeriesNetwork.RESTRICTED,
     /** The series' kind, a [SeriesKind]'s word. */
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)

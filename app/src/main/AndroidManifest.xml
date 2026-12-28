@@ -397,5 +397,16 @@
             android:exported="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- The hidden page reader's process may not use the network (design spec, D55 and section 13.1). The audit fails a
+             release build in which it may (findPageReaderProblems), and the process checks it again before each page
+             (ProcessNetwork). Android accepts only the processes that this list names, so a component in another process
+             needs its process here too. -->
+        <processes>
+            <process android:process="dev.kestrel" />
+            <process android:process=":reader">
+                <deny-permission android:name="android.permission.INTERNET" />
+            </process>
+        </processes>
     </application>
 </manifest>

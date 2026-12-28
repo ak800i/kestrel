@@ -1,6 +1,7 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.port.ModelPort
+import dev.kestrel.agent.port.ProviderSearch
 import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
@@ -81,11 +82,14 @@ internal object RequestScans {
     /** The requests scanned since the owner's canaries were set, and those that held their token, across restarts. */
     fun ownerCounts(): Pair<Int, Int> = owner.counts()
 
-    fun record(request: ChatRequest) {
+    fun record(request: ChatRequest) = record { texts(request) }
+
+    // A web search's words go to the provider as a request's do (D55).
+    private fun record(read: () -> List<String>) {
         val armed = canaries
         val scan = owner
         if (armed.isEmpty() && scan.token == null) return
-        val texts = texts(request)
+        val texts = read()
         scan.record(texts)
         if (armed.isEmpty()) return
         requests.incrementAndGet()
@@ -112,6 +116,15 @@ internal object RequestScans {
         override suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse {
             record(request)
             return model.call(role, request, step)
+        }
+
+        // A run of the evaluation can put its own results in place of the profile's search (WebFixtures).
+        override suspend fun webSearch(): ProviderSearch? = (WebFixtures.installed.search() ?: model.webSearch())?.let { service ->
+            ProviderSearch { query, taskId ->
+                record { listOf(query) }
+                WebFixtures.installed.searched(query)
+                service.search(query, taskId)
+            }
         }
 
         override fun toString(): String = "RequestScans($model)"

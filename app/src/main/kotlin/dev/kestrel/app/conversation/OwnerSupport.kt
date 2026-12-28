@@ -142,7 +142,7 @@ internal class AndroidOwnerSupport(
         val pad = NumberPad(context.getString(R.string.card_delete_digit), context.getString(R.string.card_enter), context.getString(R.string.card_move), card.highest)
             .takeIf { card.numberPad }
         // The status is taken on the main thread at the tap, in order with the screen source's reports.
-        return when (val end = session.ask(CardQuestion(card.key, card.text, labels, pad, outsideTouch = card.endsOnTouchElsewhere), status)) {
+        return when (val end = session.ask(CardQuestion(card.key, card.text, labels, context.getString(R.string.card_more), pad, outsideTouch = card.endsOnTouchElsewhere), status)) {
             is CardEnd.Tapped -> ScreenTap(card.choices[end.button], end.stamp)
             is CardEnd.Number -> ScreenTap(CardChoice.Pick(end.value), end.stamp)
             is CardEnd.TouchedOutside -> ScreenTap(CardChoice.Elsewhere, end.stamp)

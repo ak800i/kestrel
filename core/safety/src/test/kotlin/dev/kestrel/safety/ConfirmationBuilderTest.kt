@@ -440,4 +440,34 @@ class ConfirmationBuilderTest {
 
         assertEquals("Set 'Display brightness' to 30% in Settings?", decision.confirmation.question)
     }
+
+    // Spec 12.1 (D55): the card shows the whole address, which the voice leaves out, so only the card may answer.
+    @Test
+    fun aFetchAsksWithItsHostShowsTheWholeAddressAndTakesNoSpokenYes() {
+        val address = "https://News.example.net/meet-ana?d=nine"
+        val fetch = Proposal("web_fetch", ActionKind.FETCH_URL, link = address, frontAppLabel = "Chat")
+        val settings = SafetySettings(testMode = false)
+
+        val asked = confirmation(SafetyCheck.decide(fetch, TestScreen().snapshot(), task, settings))
+
+        assertEquals("Fetch a page from news.example.net? It sends what the address holds.", asked.spoken)
+        assertEquals("Fetch a page from news.example.net? It sends what the address holds.\n$address", asked.question)
+        assertFalse(asked.saidWhole)
+        assertEquals(listOf("news.example.net"), asked.recipients)
+        assertEquals(address, asked.content)
+        val unasked = confirmation(SafetyCheck.decide(fetch, TestScreen().snapshot(), TaskSafety(TaskAllowance.NONE), settings))
+        assertEquals("You didn't ask me to send anything. Fetch a page from news.example.net? It sends what the address holds.\n$address", unasked.question)
+        assertFalse(unasked.sameAs(asked.copy(content = "https://news.example.net/other")))
+    }
+
+    @Test
+    fun aSearchThatSendsAsksWithItsWholeWords() {
+        val search = Proposal("web_search", ActionKind.SEARCH_WEB, text = "who owns 0649876543", frontAppLabel = "Chat")
+
+        val asked = confirmation(SafetyCheck.decide(search, TestScreen().snapshot(), task, SafetySettings(testMode = false)))
+
+        assertEquals("Search the web for 'who owns 0649876543'? The search service gets these words.", asked.question)
+        assertTrue(asked.saidWhole)
+        assertEquals("who owns 0649876543", asked.content)
+    }
 }

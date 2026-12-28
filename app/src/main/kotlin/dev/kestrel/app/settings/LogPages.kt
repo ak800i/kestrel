@@ -62,20 +62,25 @@ internal fun ActivityLogPage(data: SettingsData, onExport: () -> Unit, onBack: (
  */
 @Composable
 internal fun NetworkLogPage(data: SettingsData, onExport: () -> Unit, onBack: () -> Unit) {
-    LogPage(R.string.settings_network_log, data::networkLog, data, onExport, onBack) { entry ->
-        val event = entry.event
-        EntryCard(
-            heading = stringResource(outcomeLabel(event.outcome)),
-            timeMillis = entry.timestampMillis,
-            lines = listOfNotNull(
-                "${event.method} ${event.host}${event.path}",
-                sizesText(event),
-                event.status?.let { stringResource(R.string.log_network_status, it) },
-                event.detail,
-                event.taskId?.let { stringResource(R.string.log_task, it) },
-            ),
-        )
-    }
+    LogPage(R.string.settings_network_log, data::networkLog, data, onExport, onBack) { NetworkLogEntry(it) }
+}
+
+/** A request's card; one that read the web for a task (D55) is marked as such. */
+@Composable
+internal fun NetworkLogEntry(entry: LogEntry<NetworkEvent>) {
+    val event = entry.event
+    EntryCard(
+        heading = stringResource(outcomeLabel(event.outcome)),
+        timeMillis = entry.timestampMillis,
+        lines = listOfNotNull(
+            stringResource(R.string.log_network_web).takeIf { event.web },
+            "${event.method} ${event.host}${event.path}",
+            sizesText(event),
+            event.status?.let { stringResource(R.string.log_network_status, it) },
+            event.detail,
+            event.taskId?.let { stringResource(R.string.log_task, it) },
+        ),
+    )
 }
 
 /** The bytes that a request sent and received, with its duration when the entry has one; null while they are unknown. */

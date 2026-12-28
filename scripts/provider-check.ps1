@@ -17,7 +17,8 @@
 # ('name=value;name=value') and -MessagesPath are the debug overrides for a retry within the owner's session. -Model needs
 # -Case, and every generation case needs -Model. -Case catalogue reads /models once and reports only the three
 # C3 probes' safe catalogue metadata (with each probe's window as Kestrel stored it, as the list gives it, and the
-# numbers of its capabilities.limits by field name); it sends no prompt and takes no overrides. With
+# numbers of its capabilities.limits by field name); it sends no prompt and takes no overrides. -Case search, which the
+# whole plan leaves out too, runs one web search with a fixed query and reports only counts. With
 # provider-standin on, the cases go to the stand-in on the device and make no request off it; -RequireStandIn fails a
 # case whose answer does not say standin=on, so that a dry run never counts a real case as its own. -PassThru returns one
 # object for each case, for scripts\a71-providers.ps1. It exits with 1 when a case failed. It never prints a prompt, a
@@ -51,7 +52,7 @@ Use-KestrelToolchain
 # The session's cases (design D20): each entry is a case and the models to try in order.
 function Get-LivePlan([string]$Case, [string]$Model) {
     if ($Model -and -not $Case) { throw '-Model needs -Case; without -Case the script runs every case with its own models.' }
-    if ($Case -and $Case -notin 'allowance', 'catalogue' -and -not $Model) { throw "-Case $Case needs -Model, the name of a Copilot model." }
+    if ($Case -and $Case -notin 'allowance', 'catalogue', 'search' -and -not $Model) { throw "-Case $Case needs -Model, the name of a Copilot model." }
     if ($Case) { return @([pscustomobject]@{ Case = $Case; Models = @(if ($Model) { $Model }) }) }
     $lightweight = @('GPT-6 Luna', 'Claude Haiku 5.5')
     $gemini = @('Gemini 3.8 Flash', 'Gemini 4 Hydrogen')

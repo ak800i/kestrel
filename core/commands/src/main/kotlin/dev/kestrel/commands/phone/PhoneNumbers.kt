@@ -1,6 +1,7 @@
 package dev.kestrel.commands.phone
 
 import dev.kestrel.commands.text.Normalizer
+import java.time.YearMonth
 import java.util.Locale
 
 /**
@@ -16,6 +17,46 @@ object PhoneNumbers {
     // An optional "+", then digits with spaces, dashes, dots, slashes or brackets between them, not inside a word or a
     // number. Serbian numbers are often written as 064/123-45-67.
     private val CANDIDATE = Regex("""(?<![\p{L}\p{N}+])\+?[\d(][\d \u00A0\-./()]*\d(?![\p{L}\p{N}])""")
+
+    // The least digits of a number that [find] and [numbers] count.
+    private const val LEAST_DIGITS = 6
+
+    // Digit groups with any sign that people put between them, also inside a word, in a text's plain form.
+    private val LOOSE = Regex("""\+?[0-9(](?:[0-9\s\-./(),:;_]*[0-9])?""")
+    private val TRUNK = Regex("""\(\s*0\s*\)""")
+
+    // A complete date with its year, and a time with a colon.
+    private val DAY_FIRST = Regex("""([0-9]{1,2})([./ -]) ?([0-9]{1,2})\2 ?((?:19|20)[0-9]{2})(?![0-9])\.?""")
+    private val YEAR_FIRST = Regex("""((?:19|20)[0-9]{2})([./ -])([0-9]{1,2})\2([0-9]{1,2})(?![0-9])\.?""")
+    private val TIME = Regex("""(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?![0-9])""")
+    private val BETWEEN_TIMES = Regex("""\s*[,-]?\s*""")
+    private const val MOST_TIMES = 4
+
+    // The numbers that people search for every day ([private]). None starts with 0 but a decimal or a version below 1, and
+    // a month before its year.
+    private const val A_YEAR = "(?:19|20)[0-9]{2}(?![0-9])"
+    private val AMOUNT = Regex("""([1-9][0-9]{0,2}(?:([ .,])[0-9]{3})(?:\2[0-9]{3})*)(?:[.,][0-9]{1,2})?(?![0-9])(?!\2(?!$A_YEAR)[0-9])""")
+    private const val MOST_AMOUNT = 9
+    private const val OCTET = "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
+    private val COMMON = listOf(
+        TIME,
+        Regex("""(?:0?[1-9]|1[0-2])[ ./-]$A_YEAR$"""),
+        Regex("""$OCTET(?:\.$OCTET){3}(?![0-9]|\.[0-9])"""),
+        Regex("""(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,5}){2,}(?![0-9]|\.[0-9])"""),
+        Regex("""(?:0|[1-9][0-9]*)[.,][0-9]+(?![0-9]|\.[0-9])"""),
+        Regex(A_YEAR),
+    )
+
+    // Phone numbers without "+" or 0 at their start: "(202) 555-0143", also after a 1, and "381 60 123 4567".
+    private val LAYOUTS = listOf(
+        Regex("""(?:1[ .-]?)?(?:\([2-9][0-9]{2}\)[ .-]?|[2-9][0-9]{2}[ .-])[2-9][0-9]{2}[ .-][0-9]{4}(?![0-9])"""),
+        Regex("""\(?381\)?(?:[ ./()-]*[0-9]){8,9}(?![0-9])"""),
+    )
+
+    // "December 28, 2026": the month's name before a day and its year.
+    private val MONTH_NAME = Regex("""\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*$""", RegexOption.IGNORE_CASE)
+    private val DAY_AND_YEAR = Regex("""([0-9]{1,2}),? ((?:19|20)[0-9]{2})""")
+    private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
     private const val DAY = """(?:0?[1-9]|[12]\d|3[01])"""
     private const val MONTH = """(?:0?[1-9]|1[0-2])"""
@@ -78,8 +119,124 @@ object PhoneNumbers {
             LEADING_GROUP.find(match.value)?.let { range = range.first + it.value.length..range.last }
         }
         val value = text.substring(range)
-        range.takeIf { value.count(Char::isDigit) in 6..15 && !DATE.matches(value) && !amount(text, range, value) }
+        range.takeIf { value.count(Char::isDigit) in LEAST_DIGITS..15 && !DATE.matches(value) && !amount(text, range, value) }
     }.toList()
+
+    /**
+     * Every number of 6 or more digits that the owner may have said in [text]: each run of digit groups as one number, but
+     * for complete valid dates and times, and the [private] numbers inside such a run. Each is given as "+" and digits
+     * alone, without a bracketed trunk "(0)".
+     */
+    fun numbers(text: String): List<String> {
+        val plain = Normalizer.plain(text).text
+        val whole = runs(plain).filterNot { times(it.value) }.mapNotNull { number(it.value) }
+        return (whole + private(text)).distinct().toList()
+    }
+
+    /**
+     * The numbers of 6 or more digits in [text] that may be a person's, such as a phone number or a code, for a check of
+     * what leaves the phone. Unlike [find], it also takes longer numbers and numbers inside a word. It leaves out what
+     * people search for every day: dates, times, years, amounts in groups of three with at most [MOST_AMOUNT] digits,
+     * decimals, versions and IP addresses ([COMMON]). A number that starts with "+" or 0 or that has a usual phone layout
+     * ([LAYOUTS]) is never taken for one of these. The form is that of [numbers].
+     */
+    fun private(text: String): List<String> = runs(Normalizer.plain(text).text).flatMap { privateIn(it.value) }.toList()
+
+    // The runs of digit groups in [plain], without a day and its year after a month's name.
+    private fun runs(plain: String): Sequence<MatchResult> =
+        LOOSE.findAll(plain).filterNot { dayOfMonthNamed(plain.substring(0, it.range.first), it.value) }
+
+    private fun number(value: String): String? =
+        TRUNK.replace(value, "").filter { it == '+' || it in '0'..'9' }.takeIf { number -> number.count { it != '+' } >= LEAST_DIGITS }
+
+    // Reads [run] group by group: a common number ends the number before it, and one with "+" or 0 goes to the run's end.
+    private fun privateIn(run: String): List<String> {
+        val found = mutableListOf<String?>()
+        var start = 0
+        var at = 0
+        fun take(end: Int) {
+            found += number(run.substring(start, at))
+            at = end
+            start = end
+        }
+        while (at < run.length) {
+            val phone = LAYOUTS.firstNotNullOfOrNull { it.matchAt(run, at) }
+            val common = if (phone == null) common(run, at) else null
+            when {
+                phone != null -> {
+                    take(phone.range.last + 1)
+                    found += number(phone.value)
+                }
+                common != null -> take(common.range.last + 1)
+                run[at] == '+' || run[at] == '0' -> at = run.length
+                run[at] in '0'..'9' -> while (at < run.length && run[at] in '0'..'9') at++
+                else -> at++
+            }
+        }
+        take(run.length)
+        return found.filterNotNull()
+    }
+
+    private fun common(run: String, at: Int): MatchResult? =
+        listOf(DAY_FIRST, YEAR_FIRST).firstNotNullOfOrNull { it.matchAt(run, at)?.takeIf(::isDate) }
+            ?: AMOUNT.matchAt(run, at)?.takeIf { amount -> amount.groupValues[1].count(Char::isDigit) <= MOST_AMOUNT }
+            ?: COMMON.firstNotNullOfOrNull { it.matchAt(run, at) }
+
+    /**
+     * Whether [a] and [b], as [numbers] gives them, are the same whole number: digit for digit, or one with its country
+     * prefix ("+381…", "00381…") and the other without it, with or without its leading 0.
+     */
+    fun sameWhole(a: String, b: String): Boolean {
+        val first = international(a)
+        val second = international(b)
+        return when {
+            a == b -> true
+            first != null && second != null -> first == second
+            first != null -> prefixed(first, b)
+            second != null -> prefixed(second, a)
+            else -> false
+        }
+    }
+
+    private fun international(number: String): String? = when {
+        number.startsWith("+") -> number.drop(1)
+        number.startsWith("00") -> number.drop(2)
+        else -> null
+    }
+
+    // A country prefix has 1 to 3 digits.
+    private fun prefixed(international: String, national: String): Boolean {
+        val local = national.removePrefix("0")
+        return international == national || (local.length >= LEAST_DIGITS && international.endsWith(local) && international.length - local.length in 1..3)
+    }
+
+    // Whether [value] is nothing but dates and times, such as "28.12.2026 18:30" or a range of two dates.
+    private fun times(value: String): Boolean {
+        var at = 0
+        repeat(MOST_TIMES) {
+            val part = TIME.matchAt(value, at) ?: listOf(DAY_FIRST, YEAR_FIRST).firstNotNullOfOrNull { it.matchAt(value, at)?.takeIf(::isDate) } ?: return false
+            at = part.range.last + 1
+            if (at == value.length) return true
+            val gap = BETWEEN_TIMES.matchAt(value, at)?.takeIf { it.value.isNotEmpty() } ?: return false
+            at = gap.range.last + 1
+        }
+        return false
+    }
+
+    private fun isDate(date: MatchResult): Boolean {
+        val (first, sign, second, third) = date.destructured
+        if (first.length == 4) return isDay(first, second, third)
+        return isDay(third, second, first) || (sign == "/" && isDay(third, first, second))
+    }
+
+    private fun dayOfMonthNamed(before: String, value: String): Boolean {
+        val month = MONTH_NAME.find(before)?.groupValues?.get(1)?.lowercase(Locale.ROOT) ?: return false
+        val (day, year) = DAY_AND_YEAR.matchEntire(value)?.destructured ?: return false
+        return isDay(year, "${MONTHS.indexOf(month) + 1}", day)
+    }
+
+    private fun isDay(year: String, month: String, day: String): Boolean =
+        month.toInt() in 1..12 && day.toInt() in 1..YearMonth.of(year.toInt(), month.toInt()).lengthOfMonth()
 
     // Whether the last character before [start], after any spaces, is a letter.
     private fun followsWord(text: String, start: Int): Boolean = text.substring(0, start).trimEnd().lastOrNull()?.isLetter() == true

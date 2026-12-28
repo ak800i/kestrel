@@ -195,6 +195,8 @@ Passes when `git diff --exit-code` prints nothing and ends with 0: the writer ch
 
 ## 14. The pre-release, and the update from the previous release
 
+When the update first adds web access (from before 1.4.0 to 1.4.0 or later), the test also opens Network access without changing it. It must print `network access after: Restricted`. The test reads the selected option, not just the labels of the two choices.
+
 ~~~powershell
 git fetch origin; if ((git rev-parse HEAD) -ne (git rev-parse origin/main)) { Write-Error 'HEAD is not origin/main: push the release commit first' -ErrorAction Stop }; git tag -a v<version>-rc.1 origin/main -m "Kestrel <version>, release candidate 1"; git push origin v<version>-rc.1
 gh run list --repo ak800i/kestrel --workflow release.yml --limit 1

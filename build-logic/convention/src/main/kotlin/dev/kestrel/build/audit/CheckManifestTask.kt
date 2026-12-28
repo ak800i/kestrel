@@ -11,7 +11,10 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 
-/** Fails when a release build's merged manifest declares a test hook (design spec, section 16.1). */
+/**
+ * Fails when a release build's merged manifest declares a test hook (design spec, section 16.1) or lets the hidden page
+ * reader reach the network by itself (section 13.2).
+ */
 abstract class CheckManifestTask : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -25,12 +28,13 @@ abstract class CheckManifestTask : DefaultTask() {
 
     @TaskAction
     fun check() {
-        val hooks = findTestHooks(manifest.get().asFile.readText(), applicationId.get())
+        val text = manifest.get().asFile.readText()
+        val problems = findTestHooks(text, applicationId.get()).map { "Test hook: $it" } + findPageReaderProblems(text, applicationId.get())
         val reportFile = report.get().asFile
         reportFile.parentFile.mkdirs()
-        reportFile.writeText(if (hooks.isEmpty()) "No test hooks.\n" else "Test hooks:\n" + hooks.joinToString("\n", postfix = "\n"))
-        if (hooks.isNotEmpty()) {
-            throw GradleException("A release build must not contain test hooks (report: $reportFile):\n" + hooks.joinToString("\n"))
+        reportFile.writeText(if (problems.isEmpty()) "No test hooks, and the page reader has no network.\n" else problems.joinToString("\n", postfix = "\n"))
+        if (problems.isNotEmpty()) {
+            throw GradleException("A release build's manifest breaks the audit's rules (report: $reportFile):\n" + problems.joinToString("\n"))
         }
     }
 }

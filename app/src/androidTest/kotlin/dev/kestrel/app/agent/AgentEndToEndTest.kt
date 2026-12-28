@@ -286,7 +286,7 @@ class AgentEndToEndTest {
             val ended = AgentTests.ended(AgentTests.run("read my newest message from Ana", model))
 
             assertEquals(EndReason.FAILED_BY_MODEL, ended.report.end)
-            assertEquals(SystemPrompt.of(Capabilities.ALL, marked = true), model.requests.single().system)
+            assertEquals(SystemPrompt.of(Capabilities(dataTools = true), marked = true), model.requests.single().system)
             val texts = AgentTests.texts(model)
             assertTrue(texts, "\"Ana\u02C6Petrović\"" in texts)
             assertTrue(texts, "\"Ana Petrović\"" !in texts)

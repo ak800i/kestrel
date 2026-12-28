@@ -492,6 +492,15 @@ function Get-UpgradeTestMode([string]$Dump) {
     if ($Dump -cmatch 'text="(?:Test mode is|(?:Standard|Relaxed|Full-auto), test mode) (on|off)"') { $Matches[1] } else { 'unknown' }
 }
 
+function Get-UpgradeNetworkAccess([string]$Dump) {
+    $checked = @(Get-UiDumpNodes $Dump | Where-Object {
+        $_.GetAttribute('class') -eq 'android.widget.RadioButton' -and $_.GetAttribute('checked') -eq 'true'
+    })
+    if ($checked.Count -ne 1) { return 'unknown' }
+    $labels = $checked[0].SelectNodes('descendant-or-self::node[@text="Restricted" or @text="Full"]')
+    if ($labels.Count -eq 1) { $labels[0].GetAttribute('text') } else { 'unknown' }
+}
+
 # Runs one step of the test's cleanup, such as the AVD's deletion: what the step returns is passed on, and its error is
 # added to $Failures in place of stopping, so that every later step still runs and the failures before it are kept.
 function Invoke-CleanupStep([System.Collections.Generic.List[string]]$Failures, [string]$Name, [scriptblock]$Step) {

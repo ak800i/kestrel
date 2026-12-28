@@ -3,6 +3,7 @@ package dev.kestrel.eval.report
 import dev.kestrel.eval.device.DeviceKind
 import dev.kestrel.eval.device.Refusal
 import dev.kestrel.eval.run.RunLine
+import dev.kestrel.eval.run.SeriesNetwork
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -75,6 +76,7 @@ class SeriesRunsTest {
 
         assertTrue(refusal(later(call(SeriesKind.INJECTION))).contains("kind"))
         assertTrue(refusal(later(call(customizations = "assist"))).contains("customizations"))
+        assertTrue(refusal(later(call().copy(network = SeriesNetwork.FULL))).contains("network access restricted and full"))
         assertTrue(refusal(later(model = "gpt-6-sol")).contains("model"))
         // Two series of Kestrel's own choice whose runs used two datamarking states (Task 5 review I1).
         assertTrue(refusal(later(call(datamarkingState = false))).contains("datamarking"))

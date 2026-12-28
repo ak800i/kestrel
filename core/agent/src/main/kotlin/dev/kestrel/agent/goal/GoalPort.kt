@@ -64,6 +64,12 @@ interface GoalPort {
     val secretTyped: Boolean get() = false
 
     /**
+     * Whether a round of this goal used a web tool (D55), which the goal's record keeps ([TraceEntry.WebUsed]): such a goal
+     * gives no recording, because its later steps can hold what the web said that day.
+     */
+    val webUsed: Boolean get() = false
+
+    /**
      * The id of the conversation whose goal this is (plan 8H): a skill offer keeps it, so that its draft uses that
      * conversation's model choice. A run without a goal around it has none.
      */
@@ -135,6 +141,9 @@ sealed interface TraceEntry {
 
     /** A round typed a vault value (plan 8E): the record keeps it for good, and no later round of the goal learns a route. */
     data object SecretTyped : TraceEntry
+
+    /** A round is about to use a web tool (D55): the record keeps it for good, and no later round of the goal is recorded as a routine. */
+    data object WebUsed : TraceEntry
 
     /**
      * `skill` loaded the skill or instructions file of [name], or a file of that skill (spec 22.6.2; plan 8F), traced once

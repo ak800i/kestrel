@@ -16,10 +16,17 @@ val databaseVersion = providers.fileContents(databaseVersionFile).asText.get().t
 android {
     namespace = "dev.kestrel.privacy"
     buildFeatures {
+        // The link between Kestrel's main process and the hidden page reader's (web\PageRenderer.kt).
+        aidl = true
         buildConfig = true
     }
     defaultConfig {
         buildConfigField("int", "DATABASE_VERSION", "$databaseVersion")
+    }
+    // FakeWeb, the made-up web, serves the tests on the PC and on a device.
+    sourceSets {
+        named("test") { kotlin.directories.add("src/sharedTest/kotlin") }
+        named("androidTest") { kotlin.directories.add("src/sharedTest/kotlin") }
     }
     testOptions {
         // OkHttp's Android build calls android.util.Log when it starts. On the PC that call would
@@ -49,6 +56,7 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     api(libs.okhttp)
     implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.webkit)
     ksp(libs.androidx.room.compiler)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
@@ -57,4 +65,6 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.room.testing)
+    androidTestImplementation(libs.okhttp.mockwebserver3)
+    androidTestImplementation(libs.okhttp.tls)
 }

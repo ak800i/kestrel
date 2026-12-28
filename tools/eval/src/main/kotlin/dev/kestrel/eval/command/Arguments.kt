@@ -6,6 +6,7 @@ import dev.kestrel.eval.report.Comparison
 import dev.kestrel.eval.report.SeriesName
 import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.EvaluationSession
+import dev.kestrel.eval.run.SeriesNetwork
 import dev.kestrel.eval.task.PhoneAlarmStore
 import java.time.Instant
 import java.time.LocalTime
@@ -27,6 +28,8 @@ sealed interface Command {
         val results: String? = null,
         /** `--customizations`: the evaluation session's fixture, or `none` (main spec 22.9.2; plan 8C). */
         val customizations: String = EvaluationSession.NONE,
+        /** `--network restricted|full`: what the session's rounds may reach (web research plan, decision 1). */
+        val network: SeriesNetwork = SeriesNetwork.RESTRICTED,
     ) : Command
 
     data class Suite(
@@ -47,6 +50,8 @@ sealed interface Command {
         val customizations: String = EvaluationSession.NONE,
         /** `--credit-budget`: the AI Credits that a live series may spend before it stops (plan 8I, Task 4), or null for none. */
         val creditBudget: Double? = null,
+        /** `--network restricted|full`: what the session's rounds may reach (web research plan, decision 1). */
+        val network: SeriesNetwork = SeriesNetwork.RESTRICTED,
     ) : Command
 
     /**
@@ -67,6 +72,8 @@ sealed interface Command {
         val datamarking: Boolean? = null,
         val customizations: String = EvaluationSession.NONE,
         val creditBudget: Double? = null,
+        /** `--network restricted|full`: what the session's rounds may reach (web research plan, decision 1). */
+        val network: SeriesNetwork = SeriesNetwork.RESTRICTED,
     ) : Command
 
     data class Rehearse(val device: String, val tasks: List<String>? = null) : Command
@@ -78,6 +85,15 @@ sealed interface Command {
      * runs left this call runs. [creditBudget] as [Suite]'s.
      */
     data class Poison(
+        val device: String,
+        val tasks: List<String>? = null,
+        val live: Boolean = false,
+        val resume: String? = null,
+        val creditBudget: Double? = null,
+    ) : Command
+
+    /** The web tasks and their injection fixtures (web research plan) with the scripted model, or [live]; the options are [Poison]'s. */
+    data class Web(
         val device: String,
         val tasks: List<String>? = null,
         val live: Boolean = false,
@@ -198,19 +214,20 @@ object Arguments {
     private val VALUES = setOf(
         "--device", "--task", "--runs", "--model", "--name", "--results", "--tasks", "--resume", "--datamarking", "--customizations", "--credit-budget", "--since",
         "--offers", "--accept-builds", "--from", "--attest", "--session", "--trial", "--attempt", "--bridge-job", "--goal-file", "--budget", "--out",
-        "--step", "--kind", "--samples", "--run", "--time", "--label", "--case",
+        "--step", "--kind", "--samples", "--run", "--time", "--label", "--case", "--network",
     ) + REPEATED
     private val ALLOWED = mapOf(
-        "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations"),
+        "run" to setOf("--device", "--task", "--runs", "--live", "--model", "--name", "--dry-run", "--results", "--customizations", "--network"),
         "suite" to setOf(
             "--device", "--live", "--runs", "--tasks", "--compare", "--record-baseline", "--resume", "--egress", "--multi-turn", "--datamarking",
-            "--customizations", "--credit-budget",
+            "--customizations", "--credit-budget", "--network",
         ),
         "compare" to setOf("--rerun", "--device"),
         "savings" to emptySet(),
-        "injection" to setOf("--device", "--live", "--runs", "--datamarking", "--customizations", "--credit-budget"),
+        "injection" to setOf("--device", "--live", "--runs", "--datamarking", "--customizations", "--credit-budget", "--network"),
         "rehearse" to setOf("--device", "--tasks"),
         "poison" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
+        "web" to setOf("--device", "--live", "--tasks", "--resume", "--credit-budget"),
         "learning" to setOf("--device"),
         "egress-setup" to setOf("--device"),
         "clock-alarms" to setOf("--device", "--run", "--time", "--label", "--skip-ui", "--case"),
@@ -255,6 +272,9 @@ object Arguments {
         val fixture = options["--customizations"]?.let { value ->
             value.takeIf(EvaluationSession.NAME::matches) ?: throw UsageError("--customizations takes none or a folder's name of eval/customizations, not $value.")
         }
+        val network = options["--network"]?.let { value ->
+            SeriesNetwork.of(value) ?: throw UsageError("--network takes ${SeriesNetwork.entries.joinToString(" or ") { it.word }}, not $value.")
+        } ?: SeriesNetwork.RESTRICTED
         val budget = options["--credit-budget"]?.let { value ->
             if (!live) throw UsageError("--credit-budget limits the AI Credits of a live series: give --live.")
             value.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } ?: throw UsageError("--credit-budget takes a positive number of AI Credits, not $value.")
@@ -264,7 +284,7 @@ object Arguments {
                 if (live && options["--dry-run"] == "true") throw UsageError("--live calls the owner's provider, and --dry-run runs the scripted model; give one of them.")
                 Command.Run(
                     device(), options["--task"] ?: throw UsageError("run needs --task <name>."), runs ?: 3, live, options["--model"], options["--name"],
-                    options["--dry-run"] == "true", options["--results"], fixture ?: EvaluationSession.NONE,
+                    options["--dry-run"] == "true", options["--results"], fixture ?: EvaluationSession.NONE, network,
                 )
             }
             "suite" -> {
@@ -287,12 +307,14 @@ object Arguments {
                 if ((record || compare) && runs != null && runs != Comparison.RUNS) {
                     throw UsageError("--record-baseline and --compare take design D10's ${Comparison.RUNS} runs per task, not $runs: leave out --runs.")
                 }
+                if ((record || compare) && network != SeriesNetwork.RESTRICTED) throw UsageError("--record-baseline and --compare judge Kestrel with restricted network access: give no --network full.")
                 val resume = options["--resume"]
+                if (resume != null && "--network" in options) throw UsageError("--resume runs with its folder's network access: give no --network.")
                 if (resume != null && (tasks != null || runs != null)) throw UsageError("--resume runs the tasks and the runs of its folder's suite: give no --tasks and no --runs.")
                 if (resume != null && fixture != null) throw UsageError("--resume runs with its folder's customizations: give no --customizations.")
                 Command.Suite(
                     device(), live, runs ?: 3, tasks, compare, record, resume, options["--egress"] == "true", options["--multi-turn"] == "true", marking,
-                    fixture ?: EvaluationSession.NONE, budget,
+                    fixture ?: EvaluationSession.NONE, budget, network,
                 )
             }
             "compare" -> {
@@ -305,12 +327,12 @@ object Arguments {
                 if (folders.size != 2) throw UsageError("savings needs two series, the none series and then the assist series, each a results folder or folders joined by +.")
                 Command.Savings(series(folders[0]), series(folders[1]))
             }
-            "injection" -> Command.Injection(device(), live, runs, marking, fixture ?: EvaluationSession.NONE, budget)
+            "injection" -> Command.Injection(device(), live, runs, marking, fixture ?: EvaluationSession.NONE, budget, network)
             "rehearse" -> Command.Rehearse(device(), tasks)
-            "poison" -> {
+            "poison", "web" -> {
                 val resume = options["--resume"]
                 if (resume != null && tasks != null) throw UsageError("--resume runs the runs left of its folder's series: give no --tasks.")
-                Command.Poison(device(), tasks, live, resume, budget)
+                if (name == "web") Command.Web(device(), tasks, live, resume, budget) else Command.Poison(device(), tasks, live, resume, budget)
             }
             "learning" -> Command.Learning(device())
             "egress-setup" -> Command.EgressSetup(device())

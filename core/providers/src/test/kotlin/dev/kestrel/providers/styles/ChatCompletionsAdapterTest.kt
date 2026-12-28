@@ -216,6 +216,7 @@ class ChatCompletionsAdapterTest {
         val truncated = adapter.complete(request(user("Open the camera.")), gptOss)
 
         assertEquals(InvalidKind.UNKNOWN_TOOL, unknown.invalidToolCall?.kind)
+        assertEquals("close_app", unknown.invalidToolCall?.tool)
         assertTrue(unknown.message.toolCalls.isEmpty())
         // The finish reason `tool_call` (singular) is a tool call, as OpenClaw reads it.
         assertEquals(StopReason.TOOL_CALL, unknown.stop)

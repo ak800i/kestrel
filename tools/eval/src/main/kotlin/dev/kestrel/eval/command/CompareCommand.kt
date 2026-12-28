@@ -14,6 +14,7 @@ import dev.kestrel.eval.report.SeriesRuns
 import dev.kestrel.eval.run.CreditBudget
 import dev.kestrel.eval.run.Datamarking
 import dev.kestrel.eval.run.EvaluationSession
+import dev.kestrel.eval.run.SeriesNetwork
 import dev.kestrel.eval.task.Catalogue
 import java.util.Locale
 
@@ -62,6 +63,8 @@ class CompareCommand(
     private fun judge(merged: Merged, baseline: Baseline): Boolean {
         val report = merged.report
         if (!report.live) throw Refusal("compare judges live results only, and ${report.device}'s were not live.")
+        val network = merged.newest.call.network
+        if (network != SeriesNetwork.RESTRICTED) throw Refusal("compare judges series with ${SeriesNetwork.RESTRICTED.word} network access, as the baseline's, and ${report.device}'s ran with ${network.word}.")
         val label = if (report.multiTurn) "${report.device}-multi-turn" else report.device
         val fixture = report.customizations
         // The main spec's 16.5 and 22.9.2: a series is judged against its device's part of none, the multi-turn tasks against

@@ -180,13 +180,15 @@
 # The live tests of sub-project 4 (scripts\provider-check.ps1 and scripts\a71-providers.ps1 run these):
 #   provider-live -Case <case> -Model 'name' [-Headers 'name=value;name=value'] [-MessagesPath path]
 #                                           starts the case, one of $ProviderLiveCases (scripts\lib\HookCall.ps1) other
-#                                           than allowance or catalogue, with the Copilot model of that name and the default
+#                                           than allowance, catalogue or search, with the Copilot model of that name and the default
 #                                           profile, which must be a Copilot profile, and answers started; -Headers and
 #                                           -MessagesPath are debug overrides for a retry in the owner's session
 #   provider-live -Case allowance           starts Copilot's allowance call for the default profile
 #   provider-live -Case catalogue           reads /models once; only fixed public model identifiers, policy and HTTP paths,
 #                                           the windows that Kestrel stored and that the list gives, and the numbers of
 #                                           each probe's capabilities.limits by field name
+#   provider-live -Case search              runs one web search with the next of the hook's fixed queries, and answers how many
+#                                           results and summaries it gave, never their text
 #   provider-live -Result                   answers running until the case has ended, then its outcome, whether the
 #                                           answer matched, the style, the tokens of all the case's calls and whether
 #                                           they were estimated (estimated=true when the provider sent no usage), the
@@ -350,9 +352,12 @@
 #   agent-approvals [-Revoke package]       the number of stored screenshot approvals, after revoking every one of that
 #                                           app's (design D20); answers approvals=<n> revoked=<n>, never a name
 # sub-project 6B: evaluation hooks
-#   network-allowlist                       the hosts that Kestrel's network gateway may reach: hosts=<a,b> (the provider
+#   network-allowlist [-After <mark>]       the hosts that Kestrel's network gateway may reach: hosts=<a,b> (the provider
 #                                           profiles' hosts and local servers) and modelHosts=<c,d> (the model download's
-#                                           hosts and patterns), or none; :tools:eval's egress check reads it
+#                                           hosts and patterns), or none, and webMark=<n>, the network log's newest entry
+#                                           now; with -After <a webMark of before>, webHosts=<e,f>|none instead, the hosts
+#                                           that the gateway contacted for web requests since then (web research plan);
+#                                           :tools:eval's egress check reads it
 # 1.1: the memory after Off
 #   voice-memory [-Purge] [-Auto true|false]
 #                                           Kestrel's PSS, its native heap's PSS, and the native heap's size and
@@ -414,11 +419,12 @@
 #   conversation-type and voice -Send heard take -Session with -Tag: the evaluation's session whose context the command
 #                                           runs in (plan 8C)
 # sub-project 8: customization hooks (plan 8C; main spec 22.9.1). No answer holds a file's text, a canary or the owner's data:
-#   customization-eval -Do open -Fixture none|<name> [-Mode standard|relaxed|full-auto] [-AgentFree 'a,b']
+#   customization-eval -Do open -Fixture none|<name> [-Mode standard|relaxed|full-auto] [-AgentFree 'a,b'] [-Network restricted|full]
 #   customization-eval -Do clock-policy -Session <session>   (state only)
 #                                           a new evaluation session, with the fixture that :tools:eval pushed to Kestrel's
 #                                           files/customization-fixtures/<name>.zip approved in the session's own store;
-#                                           answers session=<id> fixture=<name> approved=<n>
+#                                           answers session=<id> fixture=<name> approved=<n> network=restricted|full|owner;
+#                                           -Network is the session's own network access, else the owner's choice holds
 #   customization-eval -Do state|close -Session <id>
 #                                           the session's open=yes|no, items, pending and unreadable; close ends it and
 #                                           answers closed=yes, or closed=no for a session that has no file, or
@@ -645,6 +651,7 @@ param(
     [ValidatePattern('^(none|[a-z0-9-]{1,40})$')][string]$Fixture,
     [ValidateSet('standard', 'relaxed', 'full-auto')][string]$Mode,
     [string]$AgentFree,
+    [ValidateSet('restricted', 'full')][string]$Network,
     [string]$ItemPath,
     # plan 8H: the run id of the owner's store snapshot that owner-store-restore puts back
     [string]$Run,
@@ -654,6 +661,8 @@ param(
     [switch]$ReadOnly,
     # plan 8I: the instant from which offer-counts counts, in UTC
     [ValidatePattern('^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$')][string]$Since,
+    # web research: the webMark after which network-allowlist names the web hosts
+    [ValidatePattern('^\d{1,18}$')][string]$After,
     [switch]$PrintCall
 )
 $ErrorActionPreference = 'Stop'
@@ -697,7 +706,7 @@ if ($Do -and $Command -notin @('conversation-control', 'goal-control', 'customiz
 if (($Parent -or $Child) -and -not ($Command -eq 'folder-spike' -and $Do -in @('relation', 'ids'))) { throw '-Parent and -Child need folder-spike -Do relation or ids.' }
 if ($ReadOnly -and -not ($Command -eq 'folder-spike' -and $Do -eq 'pick')) { throw '-ReadOnly needs folder-spike -Do pick.' }
 # Plan 8C: each of customization-eval's actions takes only its own arguments; a session goes with a tagged input or the memory.
-if (($Mode -or $AgentFree) -and -not ($Command -eq 'customization-eval' -and $Do -eq 'open')) { throw '-Mode and -AgentFree need customization-eval -Do open.' }
+if (($Mode -or $AgentFree -or $Network) -and -not ($Command -eq 'customization-eval' -and $Do -eq 'open')) { throw '-Mode, -AgentFree and -Network need customization-eval -Do open.' }
 if ($Fixture -and -not ($Command -eq 'customization-eval' -and $Do -in @('open', 'import'))) { throw '-Fixture needs customization-eval -Do open or import.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'open' -and -not $Fixture) { throw 'customization-eval -Do open needs -Fixture none or a fixture''s name.' }
 if ($Command -eq 'customization-eval' -and $Do -eq 'import' -and -not $Fixture) { throw 'customization-eval -Do import needs -Fixture with the zip''s name.' }
@@ -717,6 +726,7 @@ if ($Channel -and $Command -ne 'agent-answer') { throw '-Channel needs agent-ans
 if ($Datamarking -and $Command -ne 'agent-settings') { throw '-Datamarking needs agent-settings.' }
 if (($Purge -or $Auto) -and $Command -ne 'voice-memory') { throw '-Purge and -Auto need voice-memory.' }
 if ($Since -and $Command -ne 'offer-counts') { throw '-Since needs offer-counts.' }
+if ($After -and $Command -ne 'network-allowlist') { throw '-After needs network-allowlist.' }
 # agent-script's check reads the script that -File names, and installs nothing.
 if ($Check -and -not ($Command -eq 'agent-script' -and $File -and -not $Clear)) { throw '-Check needs agent-script -File, without -Clear.' }
 if ($Command -eq 'clipboard' -and @(@($Save, $Restore, $Clear) | Where-Object { $_ }).Count -ne 1) {
@@ -832,6 +842,7 @@ if ($Fixture) { $extras += Format-HookExtra fixture s $Fixture }
 if ($Run) { $extras += Format-HookExtra run s $Run }
 if ($Mode) { $extras += Format-HookExtra mode s ($Mode.ToLowerInvariant()) }
 if ($PSBoundParameters.ContainsKey('AgentFree')) { $extras += Format-HookExtra agentFree s $AgentFree }
+if ($Network) { $extras += Format-HookExtra network s ($Network.ToLowerInvariant()) }
 if ($ItemPath) { $extras += Format-HookExtra itemPath s $ItemPath }
 # plan 8D: spike S11's extras
 if ($Parent) { $extras += Format-HookExtra parent s $Parent }
@@ -839,6 +850,7 @@ if ($Child) { $extras += Format-HookExtra child s $Child }
 if ($ReadOnly) { $extras += Format-HookExtra readOnly b true }
 # plan 8I: offer-counts' instant
 if ($Since) { $extras += Format-HookExtra since s $Since }
+if ($After) { $extras += Format-HookExtra after s $After }
 
 if ($PrintCall) {
     Format-HookCall -Command $Command -Extras $extras

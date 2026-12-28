@@ -61,7 +61,7 @@ object ConversationTexts {
     const val HISTORY_NOT_DELETED = "I couldn't delete the history."
     const val REMEMBERED = "I'll remember that."
     const val FORGOTTEN = "I've forgotten it."
-    const val NOTHING_TO_SAVE = "There's nothing to save: no task finished in the last 10 minutes."
+    const val NOTHING_TO_SAVE = "There's nothing to save: the last task can't become a routine, or none finished in the last 10 minutes."
     const val COULD_NOT = "Something went wrong in Kestrel, so I stopped."
 
     private val DAY = DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH)

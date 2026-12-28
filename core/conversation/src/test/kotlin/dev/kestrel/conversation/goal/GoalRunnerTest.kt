@@ -463,7 +463,7 @@ class GoalRunnerTest {
 
         assertEquals(EndReason.FINISHED, listener.ends.single().report.end)
         val first = environment.model.requests.first()
-        assertEquals(SystemPrompt.of(Capabilities.ALL, marked = true), first.system)
+        assertEquals(SystemPrompt.of(Capabilities(dataTools = true), marked = true), first.system)
         val context = first.context.orEmpty()
         assertTrue(context, context.contains("  The owner said: \"Who wrote last?\""))
         assertTrue(context, context.contains("  Kestrel answered: \"Mila\u02C6Petrović\u02C6wrote.\""))

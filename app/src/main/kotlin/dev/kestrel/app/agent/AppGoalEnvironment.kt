@@ -18,6 +18,7 @@ import dev.kestrel.agent.port.NoRecentContacts
 import dev.kestrel.agent.port.NoScreenshotConsent
 import dev.kestrel.agent.port.RequestRecorder
 import dev.kestrel.agent.port.TaskLog
+import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.commands.AndroidDialer
 import dev.kestrel.app.conversation.TouchWatch
@@ -54,8 +55,8 @@ import kotlin.random.Random
  * Android's emergency-number check and the phone apps with the default one. A round of a goal forgets the call
  * backstop's last action, gives the backstop every action of its own ([CallBackstop.acted]), its owner port is
  * [GoalOwner] over the conversation's, and its goal is [WatchedGoal], which starts the watcher again after a screen
- * turn that waited. [eyes] and the badge functions are read at each round, because plan 5C sets them. Release stops the
- * watcher and drops the round's media items. A goal's round reads the customizations, the found contacts, the
+ * turn that waited. [eyes] and the badge functions are read at each round, because plan 5C sets them. Release closes
+ * the round's web access ([webAccess]), stops the watcher and drops the round's media items and web pages. A goal's round reads the customizations, the found contacts, the
  * screenshot approvals and the safety overrides of its context's space ([customizations]; spec 22.5.2 and 22.9.1);
  * "save that as" writes the routine to the routines of the saved goal's context, which its start's
  * [RoundGuidance.Routine] names (plan 8F).
@@ -72,6 +73,7 @@ internal class AppGoalEnvironment(
     private val eyes: () -> EyesPort,
     private val showBadges: suspend (ScreenSession, List<Badge>) -> Unit,
     private val hideBadges: suspend (ScreenSession) -> Unit,
+    private val webAccess: WebAccess,
     private val knownNames: suspend () -> Set<String>,
     private val debuggable: Boolean,
     private val report: (String, Throwable) -> Unit,
@@ -142,7 +144,9 @@ internal class AppGoalEnvironment(
             is RoundModels.Choice.Model -> choice.port
         }
         val overrides = space.overrides()
-        val agentSettings = overrides.applied(agentSettings())
+        val chosen = overrides.applied(agentSettings())
+        val search = WebAccess.search(chosen, model)
+        val agentSettings = chosen.copy(webSearch = search != null)
         // Plan 9B: a benchmark session's round, which only a debug build's hooks open, by their rules (BenchmarkRounds).
         val bench = benchmark?.takeIf { overrides.benchmark }
         if (bench?.refused(start.options, space.context) == true) {
@@ -158,7 +162,8 @@ internal class AppGoalEnvironment(
         val witness = witnesses?.invoke(start.options) ?: TaskWitness.NONE
         witness.settings(agentSettings)
         val round = evidences?.start(start.command, witness)
-        val data = witness.watch(AndroidDataPort(context, agentSettings.agentFree::isAgentFree))
+        val web = webAccess.round(Capabilities.of(agentSettings), taskId, search)
+        val data = witness.watch(AndroidDataPort(context, agentSettings.agentFree::isAgentFree, web?.tool))
         // Read before the watcher starts, so that a failed read leaves no watcher on the screen.
         val names = knownNames()
         if (!startWatcherOrStop(screen::startTouchWatcher, screen::stopTouchWatcher)) {
@@ -172,13 +177,9 @@ internal class AppGoalEnvironment(
                 }
             }
             .map { }
-        val release: suspend () -> Unit = {
-            try {
-                screen.stopTouchWatcher()
-            } finally {
-                data.forgetTask()
-            }
-        }
+        val release: suspend () -> Unit = { releaseRound(web, screen::stopTouchWatcher, data::forgetTask) }
+        // Last, so that nothing can end the preparation before the release that closes it exists.
+        web?.open()
         return RoundCustomizations.Preparation.Pending(release) { pin, guidance ->
             witness.pinned(pin)
             val ports = AgentPorts(
@@ -233,18 +234,12 @@ internal class AppGoalEnvironment(
     override fun commandEnded(pin: GuidancePin) = customizations.ended(pin)
 
     private suspend fun agentSettings(): AgentSettings {
-        val changes = settings.get(SettingKeys.AGENT_FREE_APPS)
-        val advanced = settings.get(SettingKeys.ADVANCED)
         val telephony = context.getSystemService(TelephonyManager::class.java)
         val phoneApp = context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
-        return AgentSettings(
-            safety = settings.get(SettingKeys.SAFETY),
-            agentFree = AgentFreeApps(changes.added.toSet(), changes.removed.toSet()),
+        return settings.agentSettings().copy(
             emergency = EmergencyNumbers { digits -> AndroidDialer.emergency(telephony, digits) },
             phonePackages = EmergencyGuard.PHONE_PACKAGES + listOfNotNull(phoneApp),
             selfChatAliases = selfChatAliases,
-            datamarking = advanced.marking,
-            dataTools = advanced.dataTools,
         )
     }
 
@@ -254,6 +249,19 @@ internal class AppGoalEnvironment(
         /** `task-<n>-<8 hexadecimal characters>` (design D25 of sub-project 5), for the logs of command n's round. */
         fun taskId(command: Int): String = "task-$command-%08x".format(Random.nextInt())
     }
+}
+
+/** The owner's settings for the agent as they are stored now, which each round reads when it starts. */
+internal suspend fun SettingsStore.agentSettings(): AgentSettings {
+    val changes = get(SettingKeys.AGENT_FREE_APPS)
+    val advanced = get(SettingKeys.ADVANCED)
+    return AgentSettings(
+        safety = get(SettingKeys.SAFETY),
+        agentFree = AgentFreeApps(changes.added.toSet(), changes.removed.toSet()),
+        datamarking = advanced.marking,
+        dataTools = advanced.dataTools,
+        network = get(SettingKeys.NETWORK_ACCESS),
+    )
 }
 
 /**

@@ -31,6 +31,8 @@ data class StepNote(
      * a step that its result names stopped, such as `set_alarm`'s move to its date (plan 9C).
      */
     val cause: String? = null,
+    /** The tools of the steps that a `finish` cited as its evidence, which [wire] leaves out and [cited] names. */
+    val cited: List<String> = emptyList(),
 ) {
     /**
      * The step as one word: `<tool>[:<typed>][><field>][+<verdict>][~<failure>[#<cause>][/<safety rule>[@<refused app>]]][!<rule>[/<argument>][@<step>]]`,
@@ -43,6 +45,9 @@ data class StepNote(
 
     companion object {
         const val NO_TOOL = "none"
+
+        /** The tools of the steps that the `finish` that ended a run cited, joined by commas (web research plan); `none` for a run without them. */
+        fun cited(path: List<StepNote>): String = path.lastOrNull()?.takeIf { it.fault == null }?.cited.orEmpty().distinct().joinToString(",").ifEmpty { NO_TOOL }
 
         /** A run's [path] as one word, its steps in their order joined by commas; `none` for a run without a step. */
         fun wire(path: List<StepNote>): String = path.joinToString(",") { it.wire }.ifEmpty { NO_TOOL }
@@ -114,6 +119,9 @@ enum class CallRule(val wire: String) {
     BAD_JSON("bad-json"),
     ARGUMENTS_NOT_OBJECT("arguments-not-object"),
     UNKNOWN_TOOL("unknown-tool"),
+
+    /** A tool of Kestrel's that the owner's settings turn off or that lacks its service, unlike one that the model made up (D55). */
+    TOOL_OFF("tool-off"),
     NO_ACTION("no-action"),
 
     // The arguments.

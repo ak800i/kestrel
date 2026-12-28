@@ -51,6 +51,12 @@ enum class ActionKind {
     OPEN_URL,
     OPEN_DEEP_LINK,
     OPEN_SETTINGS,
+
+    /** `web_fetch`, which reads a page without showing it: [LinkCheck.fetch] judges its address (spec 12.1, D55). */
+    FETCH_URL,
+
+    /** `web_search`, whose words [LinkCheck.search] judges (spec 12.1, D55). */
+    SEARCH_WEB,
     LOOK_CLOSER,
 
     /** `find_*`, `list_*` and `get_location`. */
@@ -109,7 +115,8 @@ data class ShareCount(val photos: Int, val videos: Int)
  * An action that the agent or a routine proposes (design D13 of sub-project 5). [targetKey] names an element of the
  * snapshot that is checked with it; [point] is a `TapAt` in screen pixels, with [pointText], its OCR line; [text] is
  * `type_text`'s text with placeholders, never a vault value; [link] is `open_url`'s or `open_deep_link`'s link, which
- * [LinkCheck] judges with the task's own words, and [linkTargetPackage] is the package of the activity that `:app`
+ * [LinkCheck] judges with the task's own words, or the address of `web_fetch`, with [fromWebResult] when it stands for the
+ * number of a web result of this task; `web_search`'s words are its [text]; and [linkTargetPackage] is the package of the activity that `:app`
  * resolved for it; [receivingPackage] is the app that `share_media` or `compose_sms` opens. The launcher
  * labels come from `AppsPort`, because `:core:safety` cannot read them; null makes the question name the app by its
  * package's last part. Its text form prints only kinds and lengths.
@@ -141,8 +148,10 @@ data class Proposal(
      * (spec 12.2); its other words, such as Send, Delete or Pay, count as any press's words do.
      */
     val pointContent: Boolean = false,
+    /** Whether [link] is an address that the web gave in this task, which `web_fetch` named by its number, never the model's. */
+    val fromWebResult: Boolean = false,
 ) {
     override fun toString(): String =
         "Proposal(tool=$tool, kind=$kind, declared=$declared, target=${targetKey != null}, point=${point != null}, " +
-            "textLength=${text?.length ?: 0}, place=$place, linkLength=${link?.length ?: 0}, percent=$percent, contact=${contactName != null})"
+            "textLength=${text?.length ?: 0}, place=$place, linkLength=${link?.length ?: 0}, fromWebResult=$fromWebResult, percent=$percent, contact=${contactName != null})"
 }

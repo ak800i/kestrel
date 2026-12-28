@@ -42,11 +42,9 @@ internal class LookCloser(private val run: TaskRun) {
 
     /**
      * The text step (plan 9B, A78): on a target whose line cut its text ([TableEntry.fullText]), the text that the tree holds,
-     * redacted, in pages of [PAGE] characters, before any OCR or picture; each page reads new characters, so it is progress, as a
-     * list read's page is. A page of a text of lines ends at the end of its last whole line, and the next page begins with the
-     * next line, so that no line, such as a record of a table, is split (plan 9B, A79); a page that holds no line break goes on
-     * where the last page ended, [OVERLAP] characters back, so that the model can join the pages. A text that changed since
-     * starts again at its first character, and says so. Null when the target's line cut nothing, or its text was read to its end.
+     * redacted, in pages of [PAGE] characters ([TextPages]), before any OCR or picture; each page reads new characters, so it is
+     * progress, as a list read's page is. A text that changed since starts again at its first character, and says so. Null when
+     * the target's line cut nothing, or its text was read to its end.
      */
     private suspend fun text(call: AgentCall.LookCloser, target: TableEntry): Done? {
         val whole = target.fullText ?: return null
@@ -55,15 +53,9 @@ internal class LookCloser(private val run: TaskRun) {
         val changed = before != null && before.text != whole
         val from = if (before == null || changed) 0 else before.next
         if (from >= whole.length) return null
-        val limit = safe(whole, minOf(whole.length, from + PAGE))
-        val lineEnd = whole.lastIndexOf('\n', limit - 1).takeIf { limit < whole.length && it >= from }
-        val end = lineEnd?.plus(1) ?: limit
-        // Only a page before the last goes on before its end, so that the model can join the pages; the last page ends the text.
-        val following = when {
-            end >= whole.length -> whole.length
-            lineEnd != null -> end
-            else -> safe(whole, end - OVERLAP)
-        }
+        val page = TextPages.at(whole, from, PAGE)
+        val end = page.end
+        val following = page.next
         readings[key] = Reading(whole, following)
         val again = if (changed) " The text changed since the last read, so this starts again at its first character." else ""
         val next = if (end >= whole.length) "This is the end of the text." else "look_closer on [${target.number}] again reads on from character ${following + 1}."
@@ -76,9 +68,6 @@ internal class LookCloser(private val run: TaskRun) {
             last = "look_closer read characters ${from + 1}–$end of a text",
         )
     }
-
-    // [index] moved back off the second half of a surrogate pair, so that a page never splits a character.
-    private fun safe(text: String, index: Int): Int = if (index in 1 until text.length && text[index].isLowSurrogate()) index - 1 else index
 
     /** Why a capture gave no picture: a secure window, or Kestrel's fixed sentence of `Capture.NotNow`. */
     private class NoCapture(val secure: Boolean, val reason: String) : Exception(null, null, false, false)
@@ -340,9 +329,8 @@ internal class LookCloser(private val run: TaskRun) {
         const val MOVED = "The screen moved while Kestrel captured it, so Kestrel took no screenshot."
         private const val CAPTURES = 2
 
-        // A page of a cut text and the characters that the next page repeats of it (plan 9B, A78).
+        // A page of a cut text (plan 9B, A78).
         const val PAGE = 4_000
-        const val OVERLAP = 100
 
         // Kestrel learns of a move about 150 ms after it: an app's content-change events come at most every 100 ms, and
         // Android delivers them 50 ms later (the service's notificationTimeout). Once the event is in, the snapshot cache

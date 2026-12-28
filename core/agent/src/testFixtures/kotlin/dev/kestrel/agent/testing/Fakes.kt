@@ -1,5 +1,6 @@
 package dev.kestrel.agent.testing
 
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.goal.HistoryPort
@@ -336,6 +337,15 @@ class FakeData : DataPort {
     var calendarsFound: List<CalendarInfo> = emptyList()
     var forgotten = false
 
+    /** The words that each `web_search` and the address that each `web_fetch` got, in order. */
+    val webRequests = mutableListOf<String>()
+
+    /** What each `web_search` costs. */
+    var searchCost: ModelUsage? = null
+
+    /** The addresses behind the numbers of the task's web results. */
+    override val webAddresses = mutableMapOf<String, String>()
+
     /** Runs on every call, before its answer: a test may change the screen here, as an intent would. */
     var onCall: (String) -> Unit = {}
 
@@ -370,6 +380,11 @@ class FakeData : DataPort {
     override suspend fun navigate(app: NavigationApp, to: String, mode: TravelMode?) = next("navigate").also { names += to }
     override suspend fun addContact(name: String, number: String) = next("add_contact").also { names += name }
     override suspend fun deleteContact(ref: String) = next("delete_contact").also { refs += ref }
+    override suspend fun webSearch(query: String, spent: (ModelUsage) -> Unit): DataResult {
+        searchCost?.let(spent)
+        return next("web_search").also { webRequests += query }
+    }
+    override suspend fun webFetch(address: String) = next("web_fetch").also { webRequests += address }
 
     override fun forgetTask() {
         forgotten = true
@@ -561,6 +576,11 @@ class FakeGoal : GoalPort {
     var onTraced: (TraceEntry) -> Unit = {}
 
     override val secretTyped: Boolean get() = earlierSecret || TraceEntry.SecretTyped in traces
+
+    /** An earlier round of the goal, or the record that a restore read, used a web tool (D55). */
+    var earlierWeb = false
+
+    override val webUsed: Boolean get() = earlierWeb || TraceEntry.WebUsed in traces
 
     /** The id of the goal's conversation (plan 8H), none by default. */
     var conversationId: String? = null

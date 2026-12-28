@@ -3,7 +3,9 @@ package dev.kestrel.app.screen
 import android.graphics.Rect
 import android.os.Looper
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.kestrel.app.screen.ScreenServiceRule.Companion.FIXTURES
 import dev.kestrel.screen.act.ActionResult
 import dev.kestrel.screen.act.ScrollDirection
@@ -34,8 +36,9 @@ class QuestionCardTest {
     val screen = ScreenServiceRule()
 
     private val session get() = screen.session
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
-    private fun question(key: Int, text: String, buttons: List<String> = listOf("Confirm", "Cancel")) = CardQuestion(key, text, buttons)
+    private fun question(key: Int, text: String, buttons: List<String> = listOf("Confirm", "Cancel")) = CardQuestion(key, text, buttons, MORE)
 
     // The card's stamp, which it takes on the main thread at the tap (plan 7F): the clock then. An answer whose stamp is
     // no earlier than the clock just before the tap was sent proves that the stamp was taken at the tap, not when the
@@ -151,7 +154,7 @@ class QuestionCardTest {
     @Test
     fun theKeypadGivesTheNumberThatTheOwnerTyped() = runBlocking {
         screen.open("ViewsActivity", "Views fixture")
-        val answer = async { session.ask(CardQuestion(4, "Which number should I use?", listOf("Cancel"), NumberPad("Delete digit", "OK", "Move", highest = 20)), atTap) }
+        val answer = async { session.ask(CardQuestion(4, "Which number should I use?", listOf("Cancel"), MORE, NumberPad("Delete digit", "OK", "Move", highest = 20)), atTap) }
         val one = awaitButton("1")
         delay(CARD_ARMING_MILLIS)
 
@@ -205,7 +208,55 @@ class QuestionCardTest {
         assertEquals(CardEnd.Tapped(2, stampAfter(before, end)), end)
     }
 
+    // Spec 12.4 (review of 1.4.0's Task 3): a question can hold an address of 2,048 characters. Its card keeps every button
+    // on the screen, also with Android's largest font, and says that there is more to read until the owner has reached the end.
+    @Test
+    fun aLongQuestionScrollsAndNeverTakesTheButtonsOffTheScreen() = runBlocking {
+        val before = screen.shell("settings get system font_scale").trim()
+        screen.shell("settings put system font_scale $LARGEST_FONT")
+        try {
+            withTimeout(5_000) { while (context.resources.configuration.fontScale != LARGEST_FONT) delay(50) }
+            screen.open("ViewsActivity", "Views fixture")
+            val text = "Fetch a page from kestrel.example? It sends what the address holds.\nhttps://kestrel.example/" + "a".repeat(2_024)
+            val answer = async { session.ask(question(6, text, listOf("Confirm", "Cancel", "Speak")), atTap) }
+            withTimeout(5_000) { while (!screen.overlayShows(MORE)) delay(20) }
+
+            val display = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+            for (label in listOf("Confirm", "Cancel", "Speak")) {
+                val button = awaitButton(label)
+                assertTrue("$label at $button is not wholly on the screen $display", !button.isEmpty && display.contains(button))
+            }
+            val confirm = awaitButton("Confirm")
+            val step = display.height() / 10
+            withTimeout(20_000) {
+                while (screen.overlayShows(MORE)) {
+                    screen.shell("input swipe ${display.centerX()} ${confirm.top - step} ${display.centerX()} ${confirm.top - 3 * step} 200")
+                    delay(SETTLE_MILLIS)
+                }
+            }
+            assertTrue(answer.isActive)
+            tap(awaitButton("Cancel"))
+            assertTrue(withTimeout(5_000) { answer.await() } is CardEnd.Tapped)
+        } finally {
+            screen.shell(if (before == "null") "settings delete system font_scale" else "settings put system font_scale $before")
+        }
+    }
+
+    @Test
+    fun aShortQuestionSaysNothingOfMoreToRead() = runBlocking {
+        screen.open("ViewsActivity", "Views fixture")
+        val answer = async { session.ask(question(7, "Delete the test draft?"), atTap) }
+        awaitButton("Confirm")
+        delay(SETTLE_MILLIS)
+
+        assertFalse(screen.overlayShows(MORE))
+        answer.cancel()
+    }
+
     private companion object {
+        const val MORE = "Scroll to read the rest"
+        const val LARGEST_FONT = 2.0f
+
         /** How long the test waits for the card to settle after a tap that changes nothing, or a move. */
         const val SETTLE_MILLIS = 500L
     }

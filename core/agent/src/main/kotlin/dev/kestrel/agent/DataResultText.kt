@@ -19,12 +19,15 @@ object DataResultText {
     const val NO_ITEMS = "No items."
 
     fun of(result: DataResult.Ok, redactor: Redactor, quoting: Quoting): Redacted {
-        val lines = result.lines.map { line ->
-            val fields = values(line, redactor, quoting).mapIndexed { index, value -> "${line.fields[index].name}: ${quoting.quote(value, ScreenText.VALUE_LIMIT)}" }
-            (listOf(line.fixed).filter { it.isNotBlank() } + fields).joinToString(" · ")
-        }
+        val lines = result.lines.map { line(it, redactor, quoting) }
         val body = lines.ifEmpty { listOf(NO_ITEMS) } + listOfNotNull(result.footer, result.note)
         return Redacted.kestrel(body.joinToString("\n"))
+    }
+
+    /** One item as its line of a result's text: Kestrel's fixed part, then each field's name and its value. */
+    fun line(line: DataLine, redactor: Redactor, quoting: Quoting): String {
+        val fields = values(line, redactor, quoting).mapIndexed { index, value -> "${line.fields[index].name}: ${quoting.quote(value, ScreenText.VALUE_LIMIT)}" }
+        return (listOf(line.fixed).filter { it.isNotBlank() } + fields).joinToString(" · ")
     }
 
     /** Each field's value of [line] as the result's text holds it before the quoting: cleaned and redacted ([value]). */

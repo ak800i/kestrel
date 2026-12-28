@@ -58,7 +58,7 @@ class RunCommand(private val environment: Environment, private val command: Comm
         val runs = PlannedRuns.count(executed, if (command.dryRun) 1 else command.runs, session.console::warn)
         return session.guarded(live = command.live) {
             session.prepare(listOf(executed), command.live, scripts)
-            val evaluation = session.evaluation(command.customizations)
+            val evaluation = session.evaluation(command.customizations, network = command.network)
             val options = RunOptions(command.live, command.model, command.name)
             // The error lines of a run that ended KESTREL_ERROR go next to the results file, or into eval-results without one.
             val results = command.results?.let { Paths.get(it).toAbsolutePath().parent } ?: environment.root.resolve("eval-results")
