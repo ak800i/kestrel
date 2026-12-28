@@ -168,9 +168,10 @@ internal class HiddenPage(
             "Cache-Control" to "no-store",
             "Content-Security-Policy" to NOT_LOADED,
         )
-        fun response(status: Int, type: String?, charset: String?, body: ByteArray) =
-            WebResourceResponse(type, charset, status, if (status == 200) "OK" else "Refused", headers, ByteArrayInputStream(body))
+        fun response(status: Int, type: String?, charset: String?, body: ByteArray, more: Map<String, String> = emptyMap()) =
+            WebResourceResponse(type, charset, status, if (status == 200) "OK" else "Refused", headers + more, ByteArrayInputStream(body))
         val url = request.url
+        allowedPreflight(request)?.let { return response(204, null, null, ByteArray(0), it) }
         if (request.method != "GET" || url.scheme != "https") return response(if (request.isForMainFrame) STAY else 403, null, null, ByteArray(0))
         if (request.isForMainFrame) {
             return if (pageGiven.compareAndSet(false, true)) response(200, "text/html", charset, html) else response(STAY, null, null, ByteArray(0))
@@ -182,6 +183,20 @@ internal class HiddenPage(
         } finally {
             inFlight.decrementAndGet()
         }
+    }
+
+    /**
+     * The headers that let the page send another site a GET with headers of its own, such as `Content-Type: application/json`,
+     * when [request] is WebView's question for one (an `OPTIONS` "preflight"); otherwise null. The question stays here: the
+     * main process hears only of the GET, and no site gets the page's headers. The names are repeated, because `*` names no
+     * header in a request with credentials.
+     */
+    private fun allowedPreflight(request: WebResourceRequest): Map<String, String>? {
+        fun asked(name: String) = request.requestHeaders.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+        if (request.method != "OPTIONS" || request.isForMainFrame || request.url.scheme != "https") return null
+        if (asked("Access-Control-Request-Method") != "GET") return null
+        return mapOf("Access-Control-Allow-Methods" to "GET") +
+            asked("Access-Control-Request-Headers")?.let { mapOf("Access-Control-Allow-Headers" to it) }.orEmpty()
     }
 
     private fun ask(url: String): Part {

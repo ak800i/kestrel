@@ -101,6 +101,18 @@ class PageRendererTest {
         assertEquals(null, readerPid())
     }
 
+    // WebView asks the other site first whether it takes such a request (an OPTIONS "preflight"), which the reader answers.
+    @Test
+    fun aPageReadsAnotherSitesDataThatNeedsAPreflight() {
+        val data = web.url("data.example.com", "/data")
+        val headers = "{'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'}"
+        val read = "fetch('$data', {credentials: 'include', headers: $headers}).then(r => r.text()).then(t => out.textContent = t, e => out.textContent = 'refused ' + e.name)"
+
+        assertEquals("words from the web", written(render(script(read))))
+        // The gateway saw the one GET and nothing of the question before it.
+        assertEquals(listOf("GET" to "data"), requests)
+    }
+
     /** Ports of the phone's own, one for each feature that the gateway cannot answer. */
     private class Outside : AutoCloseable {
         val contacts = CopyOnWriteArrayList<String>()
