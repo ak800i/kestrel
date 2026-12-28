@@ -89,7 +89,7 @@ Changed on 2026-12-28 after spike S12 (spec 19.1). The first version blocked the
 
 `web_fetch` decides this, not the model: when the page has scripts and gives fewer than 200 characters of text, Kestrel renders it once in a hidden WebView and extracts the text from the result with the same code. The renderer gets the page that was already fetched, so the page itself is not requested twice.
 
-- **Its process has no network.** The WebView runs only in the process `:reader`, to which the manifest denies `INTERNET` (`<processes>`, `<deny-permission>`). Android has this from version 11 on, and Kestrel needs 13. When the process starts, it tries to open a socket. Only when Android refuses with "not permitted" does it load a page, so the lock is never taken for granted.
+- **Its process has no network.** The WebView runs only in the process `:reader`, to which the app's manifest denies `INTERNET` (`<processes>`, `<deny-permission>`). Android has this from version 11 on, and Kestrel needs 13. When the process starts, it tries to open a socket. Only when Android refuses with "not permitted" does it load a page, so the lock is never taken for granted.
 - **The gateway answers for it.** For each page, the main process gives `:reader` one object that can do one thing: ask for a `GET` of an address. The main process decides everything else by decision 4's rules, and treats whatever `:reader` sends as untrusted. The object is dead when the page is done.
   - An address has at most 8,192 characters, and one page may ask for 60 parts, 4 at a time, of 4 MB each and 10 MB in all.
   - A part may also be a script or a style sheet. Images, fonts and media are never loaded.

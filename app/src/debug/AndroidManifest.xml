@@ -88,5 +88,10 @@
             android:name=".debug.ConversionDeathService"
             android:exported="false"
             android:process=":conversion_death" />
+
+        <!-- Android accepts only listed processes (the main manifest). -->
+        <processes>
+            <process android:process=":conversion_death" />
+        </processes>
     </application>
 </manifest>

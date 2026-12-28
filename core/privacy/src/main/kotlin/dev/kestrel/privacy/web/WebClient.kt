@@ -20,13 +20,17 @@ import kotlin.coroutines.resumeWithException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
+private val HTML = setOf("text/html", "application/xhtml+xml")
+
 /** What a web request gave. Only a [Page] holds an address or a text of the web. */
 sealed interface WebAnswer {
     /**
-     * A text page. [address] is where the redirects ended, [charset] the one that the server named, if any, and [cut]
-     * says that the page is longer than [body].
+     * A text page. [address] is where the redirects ended, [mediaType] and [charset] are what the server named, without a
+     * charset when it named none, and [cut] says that the page is longer than [body].
      */
-    class Page(val address: String, val isHtml: Boolean, val charset: Charset?, val body: ByteArray, val cut: Boolean) : WebAnswer
+    class Page(val address: String, val mediaType: String, val charset: Charset?, val body: ByteArray, val cut: Boolean) : WebAnswer {
+        val isHtml: Boolean get() = mediaType in HTML
+    }
 
     /** Something that is not text, such as a PDF, with its size when the server said it. Its body was not read. */
     data class NotText(val mediaType: String?, val bytes: Long?) : WebAnswer
@@ -53,10 +57,15 @@ class WebClient internal constructor(private val gateway: NetworkGateway, privat
     constructor(gateway: NetworkGateway, version: String) : this(gateway, version, TIME_LIMIT)
 
     /** Fetches [address], with its redirects, within the time limit. Cancelling the caller closes the connection. */
-    suspend fun get(address: String, taskId: String? = null): WebAnswer {
+    suspend fun get(address: String, taskId: String? = null): WebAnswer = get(address, taskId, Wanted(MAX_BODY_BYTES))
+
+    /** Fetches a part that a page asked for while it is rendered: as [get], at most [maxBytes], and also a script or a style sheet. */
+    internal suspend fun getPart(address: String, taskId: String?, maxBytes: Long): WebAnswer = get(address, taskId, Wanted(maxBytes, PARTS))
+
+    private suspend fun get(address: String, taskId: String?, wanted: Wanted): WebAnswer {
         val url = address.toHttpUrlOrNull() ?: return WebAnswer.Blocked("This is not a web address")
         return try {
-            withTimeoutOrNull(timeLimit) { follow(url, taskId) } ?: WebAnswer.TimedOut
+            withTimeoutOrNull(timeLimit) { follow(url, taskId, wanted) } ?: WebAnswer.TimedOut
         } catch (e: BlockedRequestException) {
             WebAnswer.Blocked(e.message.orEmpty())
         } catch (e: InterruptedIOException) {
@@ -66,10 +75,10 @@ class WebClient internal constructor(private val gateway: NetworkGateway, privat
         }
     }
 
-    private suspend fun follow(start: HttpUrl, taskId: String?): WebAnswer {
+    private suspend fun follow(start: HttpUrl, taskId: String?, wanted: Wanted): WebAnswer {
         var url = start
         repeat(MAX_REDIRECTS + 1) {
-            when (val step = gateway.callFactory.newCall(request(url, taskId)).await(::read)) {
+            when (val step = gateway.callFactory.newCall(request(url, taskId)).await { read(it, wanted) }) {
                 is Step.Done -> return step.answer
                 is Step.Redirect ->
                     url = step.target ?: return WebAnswer.Blocked("${url.host} redirects to something that is not a web page")
@@ -85,22 +94,23 @@ class WebClient internal constructor(private val gateway: NetworkGateway, privat
         .apply { if (taskId != null) tag(TaskTag::class.java, TaskTag(taskId)) }
         .build()
 
-    private fun read(response: Response): Step {
+    private fun read(response: Response, wanted: Wanted): Step {
         val location = response.header("Location")
         if (response.isRedirect && location != null) return Step.Redirect(response.request.url.resolve(location))
-        return Step.Done(if (response.isSuccessful) page(response) else WebAnswer.Status(response.code))
+        return Step.Done(if (response.isSuccessful) page(response, wanted) else WebAnswer.Status(response.code))
     }
 
-    private fun page(response: Response): WebAnswer {
+    private fun page(response: Response, wanted: Wanted): WebAnswer {
         val type = response.body.contentType()
         val name = type?.run { "${this.type}/$subtype" }
-        val isHtml = name in HTML
-        if (!isHtml && !isText(type)) return WebAnswer.NotText(name, response.body.contentLength().takeIf { it >= 0 })
+        if (name == null || (name !in HTML && name !in wanted.alsoTypes && !isText(type))) {
+            return WebAnswer.NotText(name, response.body.contentLength().takeIf { it >= 0 })
+        }
         val source = response.body.source()
         // Counts the bytes after OkHttp unzipped them, and unzips no more than these.
-        val cut = source.request(MAX_BODY_BYTES + 1)
-        val body = source.readByteArray(minOf(source.buffer.size, MAX_BODY_BYTES))
-        return WebAnswer.Page(response.request.url.toString(), isHtml, type?.charset(), body, cut)
+        val cut = source.request(wanted.maxBytes + 1)
+        val body = source.readByteArray(minOf(source.buffer.size, wanted.maxBytes))
+        return WebAnswer.Page(response.request.url.toString(), name, type.charset(), body, cut)
     }
 
     private fun isText(type: MediaType?): Boolean = when (type?.type) {
@@ -108,6 +118,9 @@ class WebClient internal constructor(private val gateway: NetworkGateway, privat
         "application" -> type.subtype.substringAfterLast('+') in DATA
         else -> false
     }
+
+    /** The most bytes to read, and the types to read besides a page's own. */
+    private class Wanted(val maxBytes: Long, val alsoTypes: Set<String> = emptySet())
 
     private sealed interface Step {
         class Done(val answer: WebAnswer) : Step
@@ -123,7 +136,7 @@ class WebClient internal constructor(private val gateway: NetworkGateway, privat
         const val MAX_BODY_BYTES = 2_000_000L
 
         private val TIME_LIMIT = 20.seconds
-        private val HTML = setOf("text/html", "application/xhtml+xml")
+        private val PARTS = setOf("text/css") + listOf("javascript", "x-javascript", "ecmascript").flatMap { listOf("text/$it", "application/$it") }
         private val TEXT = setOf("plain", "markdown", "x-markdown", "xml")
 
         // Also the types that build on them, such as "rss+xml" and "ld+json".

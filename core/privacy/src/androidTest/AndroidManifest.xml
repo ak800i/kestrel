@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- A page reader whose process may use the network, which must load nothing (PageRendererTest). -->
+        <service
+            android:name="dev.kestrel.privacy.web.NetworkedReaderService"
+            android:exported="false"
+            android:process=":networked" />
+
+        <!-- As in the app's manifest: the merger drops a library's own list. -->
+        <processes>
+            <process android:process="${applicationId}" />
+            <process android:process=":networked" />
+            <process android:process=":reader">
+                <deny-permission android:name="android.permission.INTERNET" />
+            </process>
+        </processes>
+    </application>
+</manifest>
