@@ -10,6 +10,7 @@ android {
 dependencies {
     implementation(project(":core:agent"))
     implementation(project(":core:commands"))
+    implementation(libs.jsoup)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.test.ext.junit)
