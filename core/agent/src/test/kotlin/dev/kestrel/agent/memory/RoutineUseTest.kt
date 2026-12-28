@@ -47,14 +47,23 @@ class RoutineUseTest {
     private fun step(tool: String, on: ScreenSnapshot, label: String, arguments: JsonObject = arguments(), before: ScreenSnapshot? = null, after: ScreenSnapshot? = null) =
         RoutineStep(tool, key = key(on, label), label = label, before = before?.let(ScreenSignature::of), after = after?.let(ScreenSignature::of), arguments = arguments)
 
-    // A routine without slots whose phrasings the request "Run the fixtures check on Ana Petrović with the 3 minute tea timer" matches, and hold what the steps use.
-    private fun check(vararg steps: RoutineStep) =
-        Routine("Check", listOf("run the fixtures check on ana petrovic with the 3 minute tea timer"), emptyList(), steps.toList())
+    // A routine without slots, with the phrasing [said] of its steps.
+    private fun check(vararg steps: RoutineStep) = Routine("Check", listOf(said(steps.toList())), emptyList(), steps.toList())
+
+    private fun said(steps: List<RoutineStep>): String = "now " + steps.filter { it.tool != Tools.WAIT }.joinToString(" and ") { step ->
+        when (step.tool) {
+            Tools.TAP -> "press ${step.label}"
+            Tools.SWIPE -> "swipe left"
+            Tools.SET_TIMER -> "start the 3 minute tea timer"
+            Tools.OPEN_APP -> "open Viber"
+            else -> "go on"
+        }
+    }
 
     // A routine that opens [contact]'s chat by its row, whose title after the tap must name the contact.
     private val openChat = Routine(
         "Open chat",
-        listOf("open {contact} in fixtures now", "fixtures chat with {contact} now", "show {contact} in fixtures now"),
+        listOf("open {contact} in testapp now", "testapp chat with {contact} now", "show {contact} in testapp now"),
         listOf(Slot("contact", SlotType.CONTACT)),
         listOf(RoutineStep(Tools.TAP, key = key(chats, "Ana Petrović"), label = "Ana Petrović", className = "android.view.ViewGroup", arguments = arguments(), labelSlot = "contact", titleSlot = "contact")),
     )
@@ -62,7 +71,7 @@ class RoutineUseTest {
     private suspend fun replay(
         routine: Routine,
         first: ScreenSnapshot,
-        request: String = "Run the fixtures check on Ana Petrović with the 3 minute tea timer",
+        request: String = said(routine.steps),
         replies: List<JsonObject> = listOf(fail),
         settings: AgentSettings = AgentSettings(safety = SafetySettings(testMode = false), datamarking = false),
         setup: Harness.() -> Unit = {},
@@ -103,8 +112,8 @@ class RoutineUseTest {
         replay(check(wait, step(Tools.TAP, chats, "Ana Petrović", after = anaChat)), chats) { screen.onTap("Ana Petrović", chats) }
             .failedAt(2, 2, "the screen after it was not the recorded one")
         val nothing = chats.copy(windows = emptyList(), elements = emptyList())
-        replay(openChat, chats, "Open John in fixtures now") { screen.onTap("John Smith", nothing) }.failedAt(1, 1, "no app was in front")
-        replay(openChat, chats, "Open John in fixtures now") { screen.onTap("John Smith", Screens.chat("Marko Marković", "Hi")) }
+        replay(openChat, chats, "Open John in testapp now") { screen.onTap("John Smith", nothing) }.failedAt(1, 1, "no app was in front")
+        replay(openChat, chats, "Open John in testapp now") { screen.onTap("John Smith", Screens.chat("Marko Marković", "Hi")) }
             .failedAt(1, 1, "the screen's title was not the one asked for")
     }
 

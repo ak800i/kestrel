@@ -826,7 +826,7 @@ class GoalRunnerTest {
             "arguments" to mapOf(
                 "slots" to emptyList<Any>(),
                 "uses" to emptyList<Any>(),
-                "phrasings" to listOf("open the fixtures button", "press open in fixtures", "tap the fixtures open button"),
+                "phrasings" to listOf("press the open button", "press open now", "tap the open button"),
                 "name" to "Fixtures open",
                 "description" to "Opens the fixtures' button.",
                 "instructions" to "Tap Open in Kestrel fixtures.",

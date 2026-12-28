@@ -32,6 +32,8 @@ class RoutineMatcherTest {
     @Test
     fun aContactSlotNeedsOneContactOrAnAlias() {
         assertNull(RoutineMatcher.match("Send Zed a Viber message that hi", listOf(viber), emptySet(), contacts))
+        assertNull(RoutineMatcher.match("Send Ivana a Viber message that hi", listOf(viber), emptySet(), setOf("Ivan")))
+        assertNull(RoutineMatcher.match("Send Ivana a Viber message that hi", listOf(viber), setOf("Ivan"), contacts))
         assertEquals("Zed", RoutineMatcher.match("Send Zed a Viber message that hi", listOf(viber), setOf("Zed"), contacts)!!.values["contact"])
     }
 

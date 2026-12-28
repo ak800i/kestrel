@@ -117,8 +117,8 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
         add(null, top, viewId, parent, className, bottom = bottom, listRow = listRow)
 
     /** A checkbox without a label inside [parent], such as a task's. */
-    fun checkbox(checked: Boolean, top: Int, parent: Int): Int =
-        add(null, top, null, parent, "android.widget.CheckBox", clickable = true, checkable = true, checked = checked, left = 40, right = 120, actions = setOf(ElementAction.CLICK))
+    fun checkbox(checked: Boolean, top: Int, parent: Int, className: String = "android.widget.CheckBox"): Int =
+        add(null, top, null, parent, className, clickable = true, checkable = true, checked = checked, left = 40, right = 120, actions = setOf(ElementAction.CLICK))
 
     /** A tab of a tab bar, from [left] to [right], which shows its page while it is [selected]. */
     fun tab(label: String, top: Int, selected: Boolean, left: Int = 40, right: Int = 540): Int =
