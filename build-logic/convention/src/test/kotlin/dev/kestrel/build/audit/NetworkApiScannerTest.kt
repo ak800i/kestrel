@@ -153,10 +153,29 @@ class NetworkApiScannerTest {
     }
 
     @Test
+    fun classifiesJsoupsHttpClientButNotItsParser() {
+        for (type in listOf(
+            "Connection", "Connection\$Response", "helper/HttpConnection", "helper/HttpConnection\$Request", "helper/RequestExecutor",
+            "helper/RequestDispatch", "helper/UrlConnectionExecutor", "helper/HttpClientExecutor", "helper/HttpClientExecutor\$ProxyWrap",
+        )) {
+            assertTrue(type, NetworkApiRules.isNetworkType("org/jsoup/$type"))
+        }
+        assertTrue(NetworkApiRules.isNetworkCall("org/jsoup/Jsoup", "connect", "(Ljava/lang/String;)Lorg/jsoup/Connection;"))
+        assertTrue(NetworkApiRules.isNetworkCall("org/jsoup/Jsoup", "newSession", "()Lorg/jsoup/Connection;"))
+        assertTrue(NetworkApiRules.isNetworkCall("org/jsoup/Jsoup", "parse", "(Ljava/net/URL;I)Lorg/jsoup/nodes/Document;"))
+        assertTrue(NetworkApiRules.isNetworkCall("org/jsoup/nodes/FormElement", "submit", "()Lorg/jsoup/Connection;"))
+        assertFalse(
+            NetworkApiRules.isNetworkCall(
+                "org/jsoup/Jsoup", "parse", "(Ljava/io/InputStream;Ljava/lang/String;Ljava/lang/String;)Lorg/jsoup/nodes/Document;",
+            ),
+        )
+        assertFalse(NetworkApiRules.isNetworkType("org/jsoup/nodes/Document"))
+    }
+
+    @Test
     fun classifiesLibraryAndAndroidNetworkTypes() {
         assertTrue(NetworkApiRules.isNetworkType("okhttp3/OkHttpClient"))
         assertTrue(NetworkApiRules.isNetworkType("okhttp3/OkHttpClient\$Builder"))
-        assertTrue(NetworkApiRules.isNetworkType("android/webkit/WebView"))
         assertTrue(NetworkApiRules.isNetworkType("android/location/Geocoder"))
         assertTrue(NetworkApiRules.isNetworkType("java/net/http/HttpClient"))
         assertFalse(NetworkApiRules.isNetworkType("okhttp3/Request"))

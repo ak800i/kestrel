@@ -940,7 +940,8 @@ A Gradle task fails the build when:
 
 - a dependency matches the denylist (Firebase, Play services, ML Kit, and analytics, crash-reporting or advertising SDKs);
 - a dependency that ships in the app has a licence that is not on the list of licences that are compatible with GPL-3.0;
-- compiled code outside `:core:privacy` refers to network APIs such as `java.net.Socket`, `URL.openConnection`, `HttpURLConnection` or an OkHttp client;
+- compiled code outside `:core:privacy` refers to network APIs such as `java.net.Socket`, `URL.openConnection`, `HttpURLConnection`, an OkHttp client, or the HTTP client inside jsoup (`Jsoup.connect` and its connection classes), which Kestrel uses only to parse;
+- compiled code uses a WebView or its client outside the one package that an `allow-web-view` rule in `audit/rules.txt` names, `dev.kestrel.privacy.web` in `:core:privacy`, because a WebView has a network of its own; the exceptions for network APIs do not cover it, and that package may use no other network API (2026-12-28, D55);
 - a bundled native library imports socket functions such as `socket`, `connect` or `getaddrinfo`;
 - a native library of a release build carries debug information (a `.debug_*` section) or names a folder of the build machine, the repository's or the Android SDK's, as a whole path (one that begins a string and ends at a separator or the string's end, so that the same name inside another machine's path in a third-party library does not count), in either path separator and any letter case (`kestrelScanNativeLibsRelease`, the plan of 2026-11-28 for release 1.1): such paths would tell who built the release, where, and with which tools;
 - `models/manifest.json` lists a download host without an `allow-model-host` rule in `audit/rules.txt`, or an address whose host its `downloadHosts` do not cover (`kestrelCheckModelHosts`, release plan of 2026-11-23);

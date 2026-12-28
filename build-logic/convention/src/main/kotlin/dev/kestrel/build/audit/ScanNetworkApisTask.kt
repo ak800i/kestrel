@@ -18,8 +18,8 @@ import org.gradle.api.tasks.TaskAction
 import java.util.zip.ZipFile
 
 /**
- * Fails when compiled project code uses network APIs, or the model download's tag (release plan), outside the exceptions
- * in `audit/rules.txt` (design spec, section 13.2).
+ * Fails when compiled project code uses network APIs, the model download's tag (release plan) or a WebView, outside the
+ * exceptions in `audit/rules.txt` (design spec, section 13.2).
  */
 abstract class ScanNetworkApisTask : DefaultTask() {
     /** Android modules: the classes that AGP compiled for the variant. */
@@ -57,13 +57,15 @@ abstract class ScanNetworkApisTask : DefaultTask() {
         val reportFile = report.get().asFile
         reportFile.parentFile.mkdirs()
         val rules = AuditRules.parse(rulesFile.get().asFile.readText())
-        val scanner = NetworkApiScanner()
-        val tagScanner = ModelDownloadTagRules.scanner()
-        val findings = mutableListOf<NetworkFinding>()
-        val tagFindings = mutableListOf<NetworkFinding>()
+        val module = modulePath.get()
+        val apis = Check(NetworkApiScanner()) { rules.isNetworkClassExcepted(module, it) }
+        val restricted = mapOf(
+            "The model download's tag" to Check(ModelDownloadTagRules.scanner()) { rules.isModelDownloadTagExcepted(module, it) },
+            "A WebView" to Check(WebViewRules.scanner()) { rules.isWebViewExcepted(module, it) },
+        )
         fun scan(bytes: ByteArray) {
-            findings += scanner.scan(bytes)
-            tagFindings += tagScanner.scan(bytes)
+            apis.scan(bytes)
+            restricted.values.forEach { it.scan(bytes) }
         }
         val directories = classDirectories.get().map { it.asFile } + extraClassDirectories.files
         directories.filter { it.isDirectory }.forEach { directory ->
@@ -78,41 +80,49 @@ abstract class ScanNetworkApisTask : DefaultTask() {
                     .forEach { entry -> scan(zip.getInputStream(entry).use { it.readBytes() }) }
             }
         }
-        val module = modulePath.get()
-        val (excepted, violations) = findings.distinct().partition { rules.isNetworkClassExcepted(module, it.className) }
-        val (taggers, tagViolations) = tagFindings.distinct().partition { rules.isModelDownloadTagExcepted(module, it.className) }
         reportFile.writeText(
             buildString {
-                appendLine(if (violations.isEmpty()) "No network API use outside the exceptions." else "Violations:")
-                violations.forEach { appendLine(it.toString()) }
-                if (excepted.isNotEmpty()) {
+                appendLine(if (apis.violations.isEmpty()) "No network API use outside the exceptions." else "Violations:")
+                apis.violations.forEach { appendLine(it.toString()) }
+                fun section(title: String, findings: List<NetworkFinding>) {
+                    if (findings.isEmpty()) return
                     appendLine()
-                    appendLine("Allowed by audit/rules.txt:")
-                    excepted.forEach { appendLine(it.toString()) }
+                    appendLine(title)
+                    findings.forEach { appendLine(it.toString()) }
                 }
-                if (tagViolations.isNotEmpty()) {
-                    appendLine()
-                    appendLine("The model download's tag is used outside the exceptions:")
-                    tagViolations.forEach { appendLine(it.toString()) }
-                }
-                if (taggers.isNotEmpty()) {
-                    appendLine()
-                    appendLine("The model download's tag, allowed by audit/rules.txt:")
-                    taggers.forEach { appendLine(it.toString()) }
+                section("Allowed by audit/rules.txt:", apis.excepted)
+                restricted.forEach { (what, check) ->
+                    section("$what is used outside the exceptions:", check.violations)
+                    section("$what, allowed by audit/rules.txt:", check.excepted)
                 }
             },
         )
         val failures = buildList {
-            if (violations.isNotEmpty()) {
-                add("Network APIs are used outside the network gateway (report: $reportFile):\n" + violations.joinToString("\n"))
+            if (apis.violations.isNotEmpty()) {
+                add("Network APIs are used outside the network gateway (report: $reportFile):\n" + apis.violations.joinToString("\n"))
             }
-            if (tagViolations.isNotEmpty()) {
-                add(
-                    "The model download's tag is used outside the classes that audit/rules.txt allows (report: $reportFile):\n" +
-                        tagViolations.joinToString("\n"),
-                )
+            restricted.forEach { (what, check) ->
+                if (check.violations.isNotEmpty()) {
+                    add(
+                        "$what is used outside the classes that audit/rules.txt allows (report: $reportFile):\n" +
+                            check.violations.joinToString("\n"),
+                    )
+                }
             }
         }
         if (failures.isNotEmpty()) throw GradleException(failures.joinToString("\n"))
+    }
+}
+
+/** The findings of one [scanner], split by whether a rule of `audit/rules.txt` names their class. */
+private class Check(private val scanner: NetworkApiScanner, private val isExcepted: (String) -> Boolean) {
+    val violations = mutableListOf<NetworkFinding>()
+    val excepted = mutableListOf<NetworkFinding>()
+
+    fun scan(classBytes: ByteArray) {
+        for (finding in scanner.scan(classBytes)) {
+            val findings = if (isExcepted(finding.className)) excepted else violations
+            if (finding !in findings) findings += finding
+        }
     }
 }
