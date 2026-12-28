@@ -47,7 +47,7 @@ class JsonActions(private val inner: ChatAdapter) : ChatAdapter {
         val text = response.message.parts.filterIsInstance<AssistantPart.Text>().joinToString("") { it.text }
         val action = read(text, request.tools)
         if (action is Action.Bad) {
-            return response.copy(invalidToolCall = InvalidToolCall(action.kind, text))
+            return response.copy(invalidToolCall = InvalidToolCall(action.kind, text, action.tool))
         }
         action as Action.Good
         val id = "json-${maxOf(1, Wire.nextSyntheticNumber(request, "json-"))}"
@@ -59,7 +59,7 @@ class JsonActions(private val inner: ChatAdapter) : ChatAdapter {
     private sealed interface Action {
         class Good(val tool: String, val arguments: JsonObject) : Action
 
-        class Bad(val kind: InvalidKind) : Action
+        class Bad(val kind: InvalidKind, val tool: String? = null) : Action
     }
 
     private fun read(text: String, tools: List<ToolSpec>): Action {
@@ -73,7 +73,7 @@ class JsonActions(private val inner: ChatAdapter) : ChatAdapter {
             null
         } ?: return Action.Bad(InvalidKind.BAD_JSON)
         val name = (action["tool"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return Action.Bad(InvalidKind.BAD_JSON)
-        val tool = tools.firstOrNull { it.name == name } ?: return Action.Bad(InvalidKind.UNKNOWN_TOOL)
+        val tool = tools.firstOrNull { it.name == name } ?: return Action.Bad(InvalidKind.UNKNOWN_TOOL, name)
         val arguments = action["arguments"] as? JsonObject ?: return Action.Bad(InvalidKind.BAD_JSON)
         val required = (tool.parameters["required"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty()
         if (required.any { it !in arguments }) return Action.Bad(InvalidKind.MISSING_ARGUMENT)
