@@ -8,6 +8,7 @@ These components use the MIT License, each with its own copyright notice:
 - Silero VAD: Copyright (c) 2020-present Silero Team
 - Piper's voices: the Piper voices repository states the MIT License, without a copyright line
 - OpenClaw: Copyright (c) 2026 OpenClaw Foundation
+- jsoup: Copyright (c) 2009-2026 Jonathan Hedley <https://jsoup.org/>
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

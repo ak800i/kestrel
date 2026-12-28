@@ -16,6 +16,7 @@ Kestrel's release build includes the libraries below. Their licences are the Apa
 | SnakeYAML Engine 3.2 (`org.snakeyaml:snakeyaml-engine`), which reads the front matter of the owner's instructions files | Apache-2.0 | https://bitbucket.org/snakeyaml/snakeyaml-engine |
 | java-diff-utils 4.18 (`io.github.java-diff-utils:java-diff-utils`), which shows the line diff of a file to review | Apache-2.0 | https://github.com/java-diff-utils/java-diff-utils |
 | JetBrains Markdown (`org.jetbrains:markdown`), which parses the model's text on the conversation screen | Apache-2.0 | https://github.com/JetBrains/markdown |
+| jsoup 1.24.1 (`org.jsoup:jsoup`), which parses the web pages that a task reads, Copyright (c) 2009-2026 Jonathan Hedley | MIT | https://jsoup.org |
 | Public Suffix List, bundled by OkHttp as `assets/PublicSuffixDatabase.list` | MPL-2.0 | https://publicsuffix.org (source: https://github.com/publicsuffix/list) |
 | sherpa-onnx 1.13.8, the Android library with ONNX Runtime linked statically (`com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime`) | Apache-2.0 | https://github.com/k2-fsa/sherpa-onnx |
 | ONNX Runtime 1.28.0, the Android library that runs the OCR models (`com.microsoft.onnxruntime:onnxruntime-android`), Copyright (c) Microsoft Corporation; its own third-party notices are in `licences/onnxruntime-ThirdPartyNotices.txt`. Kestrel's app contains its native libraries, as those of sherpa-onnx, only for arm64-v8a and x86_64 | MIT | https://github.com/microsoft/onnxruntime |
