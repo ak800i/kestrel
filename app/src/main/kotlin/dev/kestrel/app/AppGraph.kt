@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.UseRecordings
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
@@ -313,6 +314,9 @@ object SettingKeys {
 
     /** The Advanced page's settings: the owner's choice for "Mark untrusted text" (design D13 of sub-project 6). */
     val ADVANCED = SettingKey("advanced", AdvancedSettings.serializer(), AdvancedSettings())
+
+    /** The choice of the page "Network access" (spec 15, D55), restricted until the owner changes it. */
+    val NETWORK_ACCESS = SettingKey("network-access", NetworkAccess.serializer(), NetworkAccess.RESTRICTED)
 
     // sub-project 7: keys
 

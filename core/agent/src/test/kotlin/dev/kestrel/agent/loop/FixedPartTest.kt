@@ -17,7 +17,7 @@ class FixedPartTest {
     @Test
     fun theToolsAndThePromptLeaveALocalOllamaModelRoomForAShortTask() {
         val ceiling = HistoryBudget.ceiling(window = null, promptLimit = null, localOllama = true)!!
-        for (capabilities in listOf(Capabilities.ALL, Capabilities(dataTools = false))) {
+        for (capabilities in listOf(Capabilities.ALL, Capabilities(dataTools = true, web = true), Capabilities(dataTools = true), Capabilities(dataTools = false))) {
             for (marked in listOf(false, true)) {
                 val request = ChatRequest(
                     system = SystemPrompt.of(capabilities, marked),
@@ -28,7 +28,7 @@ class FixedPartTest {
                 val fixed = RequestTokens.of(request)
                 val floor = fixed + SHORT_TASK + 2 * ObservationBuilder.TOKEN_CAP + Conversation.MAX_OUTPUT_TOKENS
 
-                assertTrue("data tools ${capabilities.dataTools}, marked $marked: $fixed fixed tokens, floor $floor of $ceiling", ceiling - floor >= SPARE)
+                assertTrue("$capabilities, marked $marked: $fixed fixed tokens, floor $floor of $ceiling", ceiling - floor >= SPARE)
             }
         }
     }

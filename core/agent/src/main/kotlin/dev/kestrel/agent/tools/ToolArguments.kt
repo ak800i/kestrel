@@ -146,7 +146,7 @@ object ToolArguments {
 
     fun parse(name: String, arguments: JsonObject, table: ObservationTable, vault: Vault, capabilities: Capabilities = Capabilities.ALL): ParsedCall {
         // A tool that the round does not offer is no tool of the round (plan 9B, decision 20).
-        if (Tools.offered(capabilities).none { it.name == name }) return ParsedCall.Invalid(NO_SUCH_TOOL, CallFault(CallRule.UNKNOWN_TOOL))
+        if (Tools.offered(capabilities).none { it.name == name }) return turnedOff(name, capabilities) ?: ParsedCall.Invalid(NO_SUCH_TOOL, CallFault(CallRule.UNKNOWN_TOOL))
         return try {
             if (name == Tools.UPDATE_CHECKLIST) return ParsedCall.Valid(checklist(Reader(arguments, table), vault, "items"))
             val metadata = if (name in Tools.RIDES) arguments.filterKeys { it in Tools.CHECKLIST_FIELDS } else emptyMap()
@@ -162,7 +162,24 @@ object ToolArguments {
         }
     }
 
+    /**
+     * The refusal of a call of the web tool [name] that the owner's setting turned off, or that has no search service, with
+     * what the model can do instead; null for any other tool. A round without data tools has no web tool and no open_url either, so there the
+     * call is one of a tool that the round does not have, as its prompt says nothing of web access (D55).
+     */
+    fun turnedOff(name: String, capabilities: Capabilities): ParsedCall.Invalid? {
+        if (name !in Tools.WEB || !capabilities.dataTools) return null
+        val reason = when {
+            !capabilities.web -> WEB_OFF
+            name == Tools.WEB_SEARCH && !capabilities.webSearch -> NO_SEARCH
+            else -> return null
+        }
+        return ParsedCall.Invalid(reason, CallFault(CallRule.TOOL_OFF))
+    }
+
     private const val NO_SUCH_TOOL = "Kestrel has no such tool."
+    private const val WEB_OFF = "Web access is off; the owner can turn it on in Kestrel's settings under Network access. Use open_url to open the page on the screen."
+    private const val NO_SEARCH = "Kestrel has no web search. Open a search on the screen with open_url, or read a page whose address you know with web_fetch."
 
     /**
      * Refuses a placeholder in [arguments] that cannot stand there: one that [vault] does not hold, which the model made up,
@@ -211,6 +228,8 @@ object ToolArguments {
         Tools.LIST_CALLS -> AgentCall.ListCalls(r.optionalInt("limit", 1..Tools.LIST_MAX) ?: Tools.LIST_MAX)
         Tools.GET_LOCATION -> AgentCall.GetLocation
         Tools.LIST_ALARMS -> AgentCall.ListAlarms
+        Tools.WEB_SEARCH -> AgentCall.WebSearch(r.string("query", Tools.QUERY_LIMIT))
+        Tools.WEB_FETCH -> webFetch(r)
         Tools.REPEAT -> AgentCall.Repeat(
             r.target("list"), r.choice("effect", EFFECTS), r.optionalString("control"), r.optionalString("match"),
             r.optionalInt("count", 1..LoopSpec.MAX_ACTIONS), r.optionalString("stop_text"), reason(r), category(r),
@@ -232,6 +251,15 @@ object ToolArguments {
         Tools.SEARCH_CONVERSATIONS -> search(r)
         Tools.SKILL -> skill(r)
         else -> throw Bad(NO_SUCH_TOOL, CallRule.UNKNOWN_TOOL)
+    }
+
+    /** web_fetch's address (D55): a web result's number or an https address; the safety check judges what it holds. */
+    private fun webFetch(r: Reader): AgentCall.WebFetch {
+        val call = AgentCall.WebFetch(r.string("address").trim(), r.optionalInt("page", 1..Int.MAX_VALUE) ?: 1)
+        if (call.number == null && !call.address.startsWith("https://", ignoreCase = true)) {
+            r.bad("The argument address must be a result's number, such as w1, or an https address.", CallRule.BAD_FORMAT, "address")
+        }
+        return call
     }
 
     private fun reason(r: Reader): String = r.string("reason", Tools.REASON_LIMIT)

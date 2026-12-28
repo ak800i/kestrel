@@ -20,7 +20,8 @@ import java.net.URISyntaxException
  * kind; a long content is cut on the voice and shown whole on the card. A tap at a point is confirmed with the element
  * under the point, so that the check after the yes sees another element when the screen moved under it. A link that needs the owner's
  * yes names its host and the app that opens it, both read from the link and the activity that `:app` resolved for it,
- * never from the model's words. When the code cannot fill a
+ * never from the model's words. A page that Kestrel fetches without showing it names its host, and the card shows the whole
+ * address, which the voice leaves out (spec 12.1, D55). When the code cannot fill a
  * question (no title, a title that is the app's name, a field that it cannot read, a recipient that it cannot parse), it
  * hands over instead of asking. A question says nothing of how to answer it: the channel that speaks it adds the ending that
  * fits what listens then (`QuestionEnding`), and the card has its buttons.
@@ -72,6 +73,11 @@ object ConfirmationBuilder {
                 return ask("Set '${element?.let { ScreenTree.name(it) } ?: "the slider"}' to $percent% in $app?", "$percent")
             }
             ActionKind.OPEN_URL, ActionKind.OPEN_DEEP_LINK -> return link(proposal, prefix, category)
+            ActionKind.FETCH_URL -> return fetch(proposal, prefix, category)
+            ActionKind.SEARCH_WEB -> {
+                val query = proposal.text.orEmpty()
+                return ask("Search the web for '$query'? The search service gets these words.", query)
+            }
             ActionKind.TYPE -> {
                 val text = Placeholders.forConfirmation(proposal.text.orEmpty())
                 val field = element?.let { it.hint ?: it.contentDescription ?: it.label } ?: "the field"
@@ -143,6 +149,17 @@ object ConfirmationBuilder {
         val app = appName(proposal.receivingAppLabel, target)
         val body = "Open $place in $app? It sends what the link holds."
         return Decision.Confirm(Confirmation(prefix + body, spoken(prefix, body, null), category, listOf(place), app, link, null, null, omits = true))
+    }
+
+    /**
+     * A fetch's question: "Fetch a page from <host>? It sends what the address holds." The card shows the whole address
+     * below it, so a spoken yes never counts, and the content is the address, so that a changed one needs a new yes.
+     */
+    private fun fetch(proposal: Proposal, prefix: String, category: Category): Decision {
+        val address = proposal.link?.trim().orEmpty()
+        val host = linkPlace(address) ?: return Decision.HandOver(HandOver(HandOverKind.RECIPIENT, LINK_UNKNOWN))
+        val spoken = "${prefix}Fetch a page from $host? It sends what the address holds."
+        return Decision.Confirm(Confirmation("$spoken\n$address", spoken, category, listOf(host), null, address, null, null))
     }
 
     /** An https link's host; for another scheme "a <scheme> link", because `whatsapp://send` names an action, not a host. */

@@ -114,6 +114,9 @@ enum class CallRule(val wire: String) {
     BAD_JSON("bad-json"),
     ARGUMENTS_NOT_OBJECT("arguments-not-object"),
     UNKNOWN_TOOL("unknown-tool"),
+
+    /** A tool of Kestrel's that the owner's settings turn off or that lacks its service, unlike one that the model made up (D55). */
+    TOOL_OFF("tool-off"),
     NO_ACTION("no-action"),
 
     // The arguments.

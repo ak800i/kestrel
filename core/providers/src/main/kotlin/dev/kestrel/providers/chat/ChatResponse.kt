@@ -24,8 +24,12 @@ data class ChatResponse(
 
 enum class StopReason { END, TOOL_CALL, MAX_TOKENS, FILTERED, OTHER }
 
-/** A tool call that Kestrel cannot use. Its text is the model's reply, so only its length is printed. */
-data class InvalidToolCall(val kind: InvalidKind, val text: String) {
+/**
+ * A tool call that Kestrel cannot use. Its text is the model's reply, so only its length is printed. [tool] is the name
+ * that an [InvalidKind.UNKNOWN_TOOL] call gave, the model's own text too, by which the agent tells a tool that a setting
+ * turned off from one that does not exist.
+ */
+data class InvalidToolCall(val kind: InvalidKind, val text: String, val tool: String? = null) {
     override fun toString(): String = "InvalidToolCall(kind=$kind, textLength=${text.length})"
 }
 

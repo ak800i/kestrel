@@ -109,6 +109,7 @@ object RuleStatements {
         CallRule.BAD_JSON to Statement.FormOrType,
         CallRule.ARGUMENTS_NOT_OBJECT to Statement.FormOrType,
         CallRule.UNKNOWN_TOOL to Statement.FormOrType,
+        CallRule.TOOL_OFF to Statement.FormOrType,
         CallRule.NO_ACTION to Statement.FormOrType,
         // The schema's required arguments, and a sentence for the one that the model left out of actions on elements (C4).
         CallRule.MISSING_ARGUMENT to Statement.FormOrTypeBut(stated(null, "category", CATEGORY)),
