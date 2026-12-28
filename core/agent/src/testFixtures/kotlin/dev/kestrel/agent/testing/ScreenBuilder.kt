@@ -10,7 +10,8 @@ import dev.kestrel.screen.model.WindowSummary
 
 /**
  * Builds a one-window snapshot for the JVM tests of `:core:agent` (design D27), with elements at given rows of a
- * 1080 × 2400 screen. Each element's key is `package|viewId|label|class|row`, which is unique within a snapshot, so a
+ * 1080 × 2400 screen. Each element's key is `package|viewId|label|class|position`, as on the phone: the
+ * position counts the look-alikes before it, so the key is unique within a snapshot, and a
  * test can find an element again by its label. Only the parts that a test names are set.
  */
 class ScreenBuilder(private val packageName: String, private val windowTitle: String? = null, private val windowId: Int = 1) {
@@ -162,8 +163,9 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
         selected: Boolean = false,
     ): Int {
         val id = viewId?.let { "$packageName:id/$it" }
+        val base = "$packageName|${viewId.orEmpty()}|${label.orEmpty().take(40)}|$className|"
         elements += ScreenElement(
-            key = "$packageName|${viewId.orEmpty()}|${label.orEmpty().take(40)}|$className|$top",
+            key = base + elements.count { it.key.startsWith(base) },
             windowId = windowId,
             parent = parent,
             packageName = packageName,

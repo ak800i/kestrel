@@ -167,7 +167,7 @@ class ListFormattingTest {
     @Test
     fun aReadThatMakesNoProgressCountsTheRowsOfItsLastScreenOnce() = runTest {
         val items = listOf(Item(0, listOf("One")), Item(1, listOf("Two")))
-        val harness = harness(items, next = listOf(items), shift = 10)
+        val harness = harness(items, next = listOf(items), nextExtra = { text("Synced just now", 2250) })
         harness.ink("One" to red)
 
         harness.run(QUESTION)
@@ -312,14 +312,14 @@ class ListFormattingTest {
         items: List<Item>,
         approved: Boolean = true,
         next: List<List<Item>> = emptyList(),
-        shift: Int = 0,
+        nextExtra: ScreenBuilder.() -> Unit = {},
         call: JsonObject = read(),
         extra: ScreenBuilder.() -> Unit = {},
     ): Harness {
-        val harness = Harness(tasks(items, extra = extra), listOf(call, call("fail", null, null, null, "reason" to "Read only.")))
+        val harness = Harness(tasks(items, extra), listOf(call, call("fail", null, null, null, "reason" to "Read only.")))
         if (approved) harness.screenshots.approvals += APP to ScriptedModel.INFO.providerId
         val pages = ArrayDeque(next)
-        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && pages.isNotEmpty() }) { tasks(pages.removeFirst(), shift) }
+        harness.screen.on({ action, _ -> action is ScreenAction.Scroll && pages.isNotEmpty() }) { tasks(pages.removeFirst(), nextExtra) }
         harness.ink()
         return harness
     }
@@ -347,10 +347,10 @@ class ListFormattingTest {
 
     private fun current(result: String): String = result.substringAfterLast("\nObservation ")
 
-    private fun tasks(items: List<Item>, shift: Int = 0, extra: ScreenBuilder.() -> Unit = {}): ScreenSnapshot = ScreenBuilder.screen(APP, "Tasks") {
+    private fun tasks(items: List<Item>, extra: ScreenBuilder.() -> Unit = {}): ScreenSnapshot = ScreenBuilder.screen(APP, "Tasks") {
         val list = list("Tasks", 200, 2200, viewId = "tasks")
         items.forEachIndexed { index, item ->
-            val top = 200 + index * 200 + shift
+            val top = 200 + index * 200
             val row = if (item.texts.size > 1) namedRow(item.texts, top, list, listRow = item.position) else group("task", top, top + 200, list, listRow = item.position)
             if (item.texts.size == 1) text(item.texts.single(), top + 10, parent = row)
             if (item.texts.isEmpty()) checkbox(false, top + 10, row)
