@@ -43,29 +43,20 @@ sealed interface WebAnswer {
     data class Failed(val error: String) : WebAnswer
 }
 
-/** A key that goes to [host] alone, in the header [header]. A redirect of its request is refused. */
-class WebKey(val host: String, val header: String, val value: String) {
-    init {
-        // OkHttp's own message for a refused header can hold its value.
-        require(value.isNotEmpty() && value.all { it in '!'..'~' }) { "The key holds a character that a header cannot hold" }
-    }
-}
-
 /**
  * Fetches one page for a task (design spec, D55): a `GET` over HTTPS to a public host, which [NetworkGateway] allows only
- * while a lease of `NetworkPolicy.openWeb` is open. It sends no cookie and no `Referer`, and names itself as Kestrel with
- * its [version]. It follows at most [MAX_REDIRECTS] redirects itself, so that the gateway checks and logs each of them as
+ * while a lease of `NetworkPolicy.openWeb` is open. It sends no cookie, no `Referer` and no credential, and names itself as
+ * Kestrel with its [version]. It follows at most [MAX_REDIRECTS] redirects itself, so that the gateway checks and logs each of them as
  * a request of its own.
  */
 class WebClient internal constructor(private val gateway: NetworkGateway, private val version: String, private val timeLimit: Duration) {
     constructor(gateway: NetworkGateway, version: String) : this(gateway, version, TIME_LIMIT)
 
     /** Fetches [address], with its redirects, within the time limit. Cancelling the caller closes the connection. */
-    suspend fun get(address: String, taskId: String? = null, key: WebKey? = null): WebAnswer {
+    suspend fun get(address: String, taskId: String? = null): WebAnswer {
         val url = address.toHttpUrlOrNull() ?: return WebAnswer.Blocked("This is not a web address")
-        require(key == null || key.host == url.host) { "The key belongs to another host" }
         return try {
-            withTimeoutOrNull(timeLimit) { follow(url, taskId, key) } ?: WebAnswer.TimedOut
+            withTimeoutOrNull(timeLimit) { follow(url, taskId) } ?: WebAnswer.TimedOut
         } catch (e: BlockedRequestException) {
             WebAnswer.Blocked(e.message.orEmpty())
         } catch (e: InterruptedIOException) {
@@ -75,28 +66,23 @@ class WebClient internal constructor(private val gateway: NetworkGateway, privat
         }
     }
 
-    private suspend fun follow(start: HttpUrl, taskId: String?, key: WebKey?): WebAnswer {
+    private suspend fun follow(start: HttpUrl, taskId: String?): WebAnswer {
         var url = start
         repeat(MAX_REDIRECTS + 1) {
-            when (val step = gateway.callFactory.newCall(request(url, taskId, key)).await(::read)) {
+            when (val step = gateway.callFactory.newCall(request(url, taskId)).await(::read)) {
                 is Step.Done -> return step.answer
-                is Step.Redirect -> {
-                    if (key != null) return WebAnswer.Blocked("${url.host} redirects a request that has a key")
+                is Step.Redirect ->
                     url = step.target ?: return WebAnswer.Blocked("${url.host} redirects to something that is not a web page")
-                }
             }
         }
         return WebAnswer.Blocked("${start.host} redirects more than $MAX_REDIRECTS times")
     }
 
-    private fun request(url: HttpUrl, taskId: String?, key: WebKey?): Request = Request.Builder()
+    private fun request(url: HttpUrl, taskId: String?): Request = Request.Builder()
         .url(url)
         .header("User-Agent", "Kestrel/$version")
         .tag(WebTag::class.java, WebTag)
-        .apply {
-            if (taskId != null) tag(TaskTag::class.java, TaskTag(taskId))
-            if (key != null) header(key.header, key.value)
-        }
+        .apply { if (taskId != null) tag(TaskTag::class.java, TaskTag(taskId)) }
         .build()
 
     private fun read(response: Response): Step {

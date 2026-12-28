@@ -76,6 +76,7 @@ class ReadableTextTest {
     fun aPageWithoutMainOrArticleOrWithAnEmptyOneGivesItsBody() {
         assertEquals("Opening hours\nFrom 9 to 5", body("<div>Opening hours</div><div>From 9 to 5</div>"))
         assertEquals("Opening hours", body("<div>Opening hours</div><main></main>"))
+        assertEquals("Opening hours", body("<div>Opening hours</div><main><p hidden>Closed</p></main>"))
     }
 
     @Test
@@ -107,6 +108,37 @@ class ReadableTextTest {
                 PageLink("News 1", "https://news.example.com/n1"),
             ),
             page.links.take(3),
+        )
+    }
+
+    // The first link to an address may hold a text that no reader sees.
+    @Test
+    fun aLinksLabelIsOnlyWhatThePageShows() {
+        val page = read(
+            "<a href=/tickets><span hidden>Tickets Sold out</span></a><a href=/tickets>Tickets <b style='display:none'>not </b>Available</a>" +
+                "<a href=/gone><span hidden>Gone</span></a><a href=/card><div>Rain</div><div>All&shy; day</div></a><a hidden href=/a>A</a>",
+        )
+
+        assertEquals(
+            listOf(PageLink("Tickets Available", "https://news.example.com/tickets"), PageLink("Rain All day", "https://news.example.com/card")),
+            page.links,
+        )
+    }
+
+    @Test
+    fun theTitleIsTheFirstOneThatThePageShows() {
+        assertEquals("Open today", read("<head><template><title>Closed</title></template><title>Open to&shy;day</title></head><p>x").title)
+        assertEquals("", read("<head><title hidden>Closed</title></head><p>x").title)
+    }
+
+    @Test
+    fun hiddenPartsOfATableAndTextsOfImagesAreLeftOut() {
+        assertEquals(
+            "Prices\nTea | 2",
+            body(
+                "<table><caption>Prices<i hidden> of 1999</i></caption><tr><td>Tea<span hidden> sold out</span></td><td hidden>0</td>" +
+                    "<td>2<img alt='euros' title='dollars'></td></tr></table>",
+            ),
         )
     }
 

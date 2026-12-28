@@ -108,7 +108,7 @@ class ProviderGraphTest {
     fun start() {
         server.start()
         val policy = NetworkPolicy().apply { setLocalServers(setOf(server.url("/").host)) }
-        val gateway = NetworkGateway(policy) { NetworkLogEntry {} }
+        val gateway = NetworkGateway(policy, context) { NetworkLogEntry {} }
         // Every request goes to the MockWebServer, with its path, as plan 4A's RedirectingCalls does in the JVM tests.
         val calls = object : Call.Factory {
             override fun newCall(request: Request): Call {

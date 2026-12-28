@@ -1,5 +1,7 @@
 package dev.kestrel.privacy.network
 
+import android.content.Context
+import android.net.ConnectivityManager
 import dev.kestrel.privacy.logs.NetworkEvent
 import dev.kestrel.privacy.logs.NetworkOutcome
 import okhttp3.Call
@@ -73,15 +75,15 @@ class NetworkGateway internal constructor(
     time: NetworkTime,
     platform: X509TrustManager,
     webDns: Dns = Dns.SYSTEM,
-    webSocket: () -> PublicSocket = ::PublicSocket,
+    webSocket: () -> PublicSocket = { PublicSocket(PublicAddresses()) },
     private val log: NetworkLogSink,
 ) {
     /**
      * The gateway with the platform's default trust manager. The app knows only this constructor, so that no class outside
      * the gateway's package names a type of the platform's TLS (the audit's rule of the network APIs, audit\rules.txt).
      */
-    constructor(policy: NetworkPolicy, time: NetworkTime = DeviceNetworkTime, log: NetworkLogSink) :
-        this(policy, time, NetworkTrustManager.platformDefault(), log = log)
+    constructor(policy: NetworkPolicy, context: Context, time: NetworkTime = DeviceNetworkTime, log: NetworkLogSink) :
+        this(policy, time, NetworkTrustManager.platformDefault(), webSocket = webSockets(context), log = log)
 
     // The trust manager of every handshake, which chooses per handshake.
     private val trust = NetworkTrustManager(platform, time)
@@ -105,6 +107,14 @@ class NetworkGateway internal constructor(
         .addInterceptor(AllowlistInterceptor(decide))
         .addNetworkInterceptor(ByteCounting(counts))
         .eventListenerFactory { NetworkLogListener(log, counts) }
+
+    private companion object {
+        fun webSockets(context: Context): () -> PublicSocket {
+            val connectivity = context.getSystemService(ConnectivityManager::class.java)
+            val addresses = PublicAddresses(Nat64Prefixes({ Nat64Prefixes.reportedBy(connectivity) }))
+            return { PublicSocket(addresses) }
+        }
+    }
 }
 
 private val Request.isWeb: Boolean get() = tag(WebTag::class.java) != null

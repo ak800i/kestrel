@@ -23,7 +23,10 @@ class ReadablePage(val title: String, val text: String, val links: List<PageLink
 /**
  * Gives the readable text of a page (web research plan, decision 4). It leaves out scripts, styles, navigation, form
  * fields and what the page hides, and takes the page's `main`, else its only `article`, and its whole body when there is
- * neither or it is empty. It keeps the other text of a `form`, because some sites put the whole page into one.
+ * neither or it shows no text. It keeps the other text of a `form`, because some sites put the whole page into one.
+ *
+ * One rule, [isLeftOut], decides what a page shows, and every text of the result comes from a walk that obeys it
+ * ([PageLines]): the title, the lines and the links' labels.
  */
 object ReadableText {
     const val MAX_LINKS = 30
@@ -31,12 +34,12 @@ object ReadableText {
     /** [charset] is the one that the server named; without it the page's own bytes and tags decide. */
     fun ofHtml(body: ByteArray, charset: Charset?, address: String): ReadablePage {
         val document = Jsoup.parse(body.inputStream(), charset?.name(), address)
-        val lines = PageLines(address.withoutFragment())
-        NodeTraversor.filter(lines, content(document))
+        fun read(root: Element) = PageLines(address.withoutFragment()).also { NodeTraversor.filter(it, root) }
+        val content = content(document)?.let(::read)?.takeIf { it.text().isNotEmpty() } ?: read(document.body())
         return ReadablePage(
-            title = document.title(),
-            text = lines.text(),
-            links = lines.links.map { (address, text) -> PageLink(text, address) },
+            title = shown(document.head()) { it.normalName() == "title" }.firstOrNull()?.let { read(it).text() }.orEmpty(),
+            text = content.text(),
+            links = content.links.map { (address, text) -> PageLink(text, address) },
             hasScripts = document.selectFirst("script:not([type*=json])") != null,
         )
     }
@@ -45,21 +48,23 @@ object ReadableText {
     fun ofText(body: ByteArray, charset: Charset?): ReadablePage =
         ReadablePage(title = "", String(body, charset ?: Charsets.UTF_8).removePrefix("\uFEFF"), links = emptyList(), hasScripts = false)
 
-    private fun content(document: Document): Element {
-        var main: Element? = null
-        val articles = mutableListOf<Element>()
+    private fun content(document: Document): Element? =
+        shown(document.body()) { it.normalName() == "main" || it.attr("role") == "main" }.firstOrNull()
+            ?: shown(document.body()) { it.normalName() == "article" }.singleOrNull()
+
+    /** The elements under [root] that the page shows and that match, without those inside another one that does. */
+    private fun shown(root: Element, matches: (Element) -> Boolean): List<Element> {
+        val found = mutableListOf<Element>()
         val finder = NodeFilter { node, _ ->
             when {
                 node !is Element -> FilterResult.CONTINUE
                 isLeftOut(node) -> FilterResult.SKIP_ENTIRELY
-                node.normalName() == "main" || node.attr("role") == "main" -> FilterResult.STOP.also { main = node }
-                // An article inside another one is a part of it, such as a comment.
-                node.normalName() == "article" -> FilterResult.SKIP_CHILDREN.also { articles.add(node) }
+                matches(node) -> FilterResult.SKIP_CHILDREN.also { found.add(node) }
                 else -> FilterResult.CONTINUE
             }
         }
-        NodeTraversor.filter(finder, document.body())
-        return (main ?: articles.singleOrNull())?.takeIf { it.hasText() } ?: document.body()
+        NodeTraversor.filter(finder, root)
+        return found
     }
 }
 
@@ -79,7 +84,11 @@ private fun String.withoutFragment(): String = substringBefore('#')
 
 /** Writes the lines of a page as jsoup walks through it, without recursion, so that deep nesting costs no stack. */
 private class PageLines(private val page: String) : NodeFilter {
+    /** The labels of the links by their address, as the first link with a visible label gives them. */
     val links = LinkedHashMap<String, String>()
+
+    // The links that the walk is in, with the words that it has written since each began. The innermost one gets them.
+    private val openLinks = ArrayDeque<OpenLink>()
 
     private val lines = StringBuilder()
     private val line = StringBuilder()
@@ -128,6 +137,7 @@ private class PageLines(private val page: String) : NodeFilter {
             }
             "td", "th" -> if (rows.isNotEmpty()) {
                 if (rows.last() > 0) line.append(CELL_END)
+                partLabel()
                 rows[rows.lastIndex]++
             }
             "pre" -> {
@@ -135,7 +145,7 @@ private class PageLines(private val page: String) : NodeFilter {
                 preformatted++
             }
             "br" -> endBlock()
-            "a" -> addLink(element)
+            "a" -> openLinks += OpenLink(element.absUrl("href").withoutFragment())
             else -> if (element.isBlock) endBlock()
         }
     }
@@ -155,6 +165,7 @@ private class PageLines(private val page: String) : NodeFilter {
                 endLine()
                 preformatted--
             }
+            "a" -> addLink(openLinks.removeLast())
             "td", "th", "br" -> Unit
             else -> if (element.isBlock) endBlock()
         }
@@ -167,23 +178,38 @@ private class PageLines(private val page: String) : NodeFilter {
         return indent + if (number == null) "- " else "$number. "
     }
 
-    private fun addLink(element: Element) {
-        if (links.size == ReadableText.MAX_LINKS) return
-        val address = element.absUrl("href").withoutFragment()
-        if (!address.startsWith("https://") || address == page || address in links) return
-        val text = element.text()
-        if (text.isNotBlank()) links[address] = text
+    private fun addLink(link: OpenLink) {
+        val label = link.label.trim().toString()
+        val wanted = link.address.startsWith("https://") && link.address != page && label.isNotEmpty()
+        if (wanted && links.size < ReadableText.MAX_LINKS) links.putIfAbsent(link.address, label)
     }
 
     private fun write(text: String) {
         for (char in text) {
             when {
-                char == '\n' && preformatted > 0 -> endLine()
                 char in INVISIBLE -> Unit
-                !char.isWhitespace() || preformatted > 0 -> line.append(char)
-                line.isNotEmpty() && !line.last().isWhitespace() -> line.append(' ')
+                char.isWhitespace() -> {
+                    partLabel()
+                    when {
+                        preformatted == 0 -> line.partWords()
+                        char == '\n' -> endLine()
+                        else -> line.append(char)
+                    }
+                }
+                else -> {
+                    line.append(char)
+                    openLinks.lastOrNull()?.label?.append(char)
+                }
             }
         }
+    }
+
+    private fun partLabel() {
+        openLinks.lastOrNull()?.label?.partWords()
+    }
+
+    private fun StringBuilder.partWords() {
+        if (isNotEmpty() && !last().isWhitespace()) append(' ')
     }
 
     /** The end of a paragraph or another block, which only parts the words inside a table's cell. */
@@ -195,12 +221,17 @@ private class PageLines(private val page: String) : NodeFilter {
     }
 
     private fun endLine() {
+        partLabel()
         if (line.any { !it.isWhitespace() && it != '|' }) {
             lines.append(marker).append(if (preformatted > 0) line.trimEnd() else line.trim()).append('\n')
             marker = ""
             rows.indices.forEach { rows[it] = 0 }
         }
         line.clear()
+    }
+
+    private class OpenLink(val address: String) {
+        val label = StringBuilder()
     }
 
     private companion object {
