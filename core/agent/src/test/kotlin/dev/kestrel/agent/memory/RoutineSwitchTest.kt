@@ -159,18 +159,22 @@ class RoutineSwitchTest {
         for (said in listOf("turn off dark theme", "disable dark theme", "ugasi dark theme", "turn on dark theme and off")) {
             assertEquals(said, false, RoutineRequest.carriedOut(on, said))
         }
+        // An earlier version's step on a switch is known before the first step runs.
+        val old = listOf(switch.step(from = false, to = null))
+        assertEquals(false, RoutineRequest.carriedOut(old, "turn on dark theme"))
+        assertTrue(RoutineRequest.carriedOut(old, "toggle dark theme"))
     }
 
     // The recording: the state that the tap led to, and none for a task whose switch did not tell it.
     @Test
     fun aTapOnASwitchIsRecordedWithTheStateThatItLedTo() = runTest {
-        suspend fun recording(kind: Kind, from: Boolean, next: ScreenSnapshot): Recording? {
+        suspend fun recording(kind: Kind, from: Boolean, next: ScreenSnapshot, ends: Boolean = !from): Recording? {
             val label = kind.element(from).label!!
             val harness = Harness(
                 kind.screen(from),
                 listOf(
                     call("tap", label, null, null, "reason" to "press it", "category" to "reading"),
-                    call("finish", null, null, null, "summary" to "It is set.", "evidence" to listOf(mapOf("target" to mapOf("label" to next.elements.last { it.label != null }.label), "checked" to !from))),
+                    call("finish", null, null, null, "summary" to "It is set.", "evidence" to listOf(mapOf("target" to mapOf("label" to next.elements.last { it.label != null }.label), "checked" to ends))),
                 ),
                 settings,
             )
@@ -182,7 +186,7 @@ class RoutineSwitchTest {
             assertEquals(kind.name, listOf(false), recording(kind, true, kind.screen(false))?.steps?.map { it.switchedTo })
         }
         assertEquals(row.name, listOf(true), recording(row, false, row.screen(true))?.steps?.map { it.switchedTo })
-        assertNull("a switch that did not turn", recording(switch, false, switch.screen(false)))
+        assertNull("a switch that did not turn", recording(switch, false, switch.screen(false), ends = false))
     }
 
     private companion object {
