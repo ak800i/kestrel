@@ -198,6 +198,7 @@ class ProfileClientTest {
             val reply = searching(search).withRoles { it.copy(lightweight = pinned, versatile = pinned) }.search("test")
 
             assertEquals(outcome, reply.outcome)
+            assertEquals("search-model", reply.modelId)
             assertEquals(Usage(1_000, 500), reply.usage)
             assertEquals(0.2, reply.cost!!.credits, 1e-9)
             assertEquals(listOf("search-model"), search.sent)

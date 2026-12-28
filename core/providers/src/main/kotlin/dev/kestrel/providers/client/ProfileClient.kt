@@ -107,7 +107,7 @@ class ProfileClient(
                 val target = targets(searching, ModelRole.LIGHTWEIGHT)
                 Triple(searching, target, provider.search(query, target, meta))
             } ?: return failed(WebSearchFailure.TIMED_OUT)
-            WebSearchReply(answer.outcome, answer.usage, charge(searching, answer.usage, target))
+            WebSearchReply(answer.outcome, target.model.id, answer.usage, charge(searching, answer.usage, target))
         } catch (e: ProviderException) {
             failed(WebSearchFailure.of(e.error), e.error)
         }

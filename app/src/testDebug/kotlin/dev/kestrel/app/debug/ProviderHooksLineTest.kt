@@ -39,7 +39,7 @@ class ProviderHooksLineTest {
     fun theSearchCasesLineGivesCountsAndTheFailureButNoWordOfAResult() {
         fun found(summary: String) = WebSearchReply(
             WebSearchOutcome.Found(listOf(WebSearchResult("Title", "https://a.example/", summary), WebSearchResult("Other", "https://b.example/", ""))),
-            Usage(input = 100, output = 5, cacheRead = 20), Cost(0.001, 0.1, estimated = false, priceKnown = true, planUsage = false),
+            "gpt-6-luna", Usage(input = 100, output = 5, cacheRead = 20), Cost(0.001, 0.1, estimated = false, priceKnown = true, planUsage = false),
         )
 
         assertEquals(

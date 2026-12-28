@@ -63,8 +63,8 @@ sealed interface WebSearchOutcome {
 /** What a provider's search answered, with the tokens that it used, also when it gave no results. */
 data class WebSearchAnswer(val outcome: WebSearchOutcome, val usage: Usage)
 
-/** A search's outcome with its [usage] and [cost], which are null when the provider did not answer. */
-data class WebSearchReply(val outcome: WebSearchOutcome, val usage: Usage? = null, val cost: Cost? = null)
+/** A search's outcome, with the [modelId] that searched and its [usage] and [cost], which are null when the provider did not answer. */
+data class WebSearchReply(val outcome: WebSearchOutcome, val modelId: String? = null, val usage: Usage? = null, val cost: Cost? = null)
 
 /** A provider's own web search, which runs inside a request to one of its models. */
 interface WebSearch {
