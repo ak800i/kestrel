@@ -25,6 +25,9 @@ internal interface DialPart {
     fun click(): Boolean
 
     fun longClick(): Boolean
+
+    /** Empties this field, while it shows exactly [held], by its own set-text action; false when it does not show that it did. */
+    suspend fun clear(held: String): Boolean
 }
 
 /** What [DialPad.of] finds: the [DialPad], or why Kestrel presses nothing. */
@@ -76,28 +79,34 @@ internal data class DialPad(val call: DialPart, val field: DialPart, val deleteK
     /**
      * Empties [field] while it shows [digits], before a DIAL with [digits] (the controller's decision on Task 6's review):
      * Google's phone app keeps its own number empty after a DIAL with the number that its field already shows, and its call
-     * button then calls no one. Kestrel tries [clear], the field's own set-text action; then a long press on the delete key,
+     * button then calls no one. Kestrel tries the field's own set-text action; then a long press on the delete key,
      * which empties Google's field; and only when the app refuses that one, single presses. Each step needs every field exactly
      * as the step before left it, and each single press must take exactly the last character; anything else ends it.
      */
-    suspend fun empty(digits: String, find: suspend () -> FoundPad, clear: suspend () -> Boolean) {
+    suspend fun empty(digits: String, find: suspend () -> FoundPad) {
         var held = look(find) ?: return
-        if (PhoneNumbers.dialable(held.number) != digits || clear()) return
+        if (PhoneNumbers.dialable(held.number) != digits || field.clear(held.number)) return
         val key = deleteKey ?: return
         if (look(find, key) != held) return
         if (key.longClick()) {
-            awaitChange(held.number)
+            firstChange(held.number)
             return
         }
         while (held.number.isNotEmpty() && look(find, key) == held && key.click()) {
-            awaitChange(held.number)
-            held = held.copy(number = held.number.dropLast(1))
+            val left = held.number.dropLast(1)
+            if (firstChange(held.number) != left) return
+            held = held.copy(number = left)
         }
     }
 
-    // Waits until [field] no longer shows [before]; the next [look] decides whether the change is Kestrel's.
-    private suspend fun awaitChange(before: String) {
-        withTimeoutOrNull(CHANGE_MILLIS) { while (field.read() == before) delay(POLL_MILLIS) }
+    // The first text other than [before] that [field] shows, or null when it cannot be read or shows none in time.
+    private suspend fun firstChange(before: String): String? = withTimeoutOrNull(CHANGE_MILLIS) {
+        var now = field.read()
+        while (now == before) {
+            delay(POLL_MILLIS)
+            now = field.read()
+        }
+        now
     }
 
     companion object {
@@ -119,8 +128,8 @@ internal data class DialPad(val call: DialPart, val field: DialPart, val deleteK
             val window = own.filter { it.windowId == field.windowId }
             val calls = window.filter { it.viewId?.endsWith(GOOGLE_CALL_BUTTON) == true }
                 .ifEmpty { window.filter { AndroidDialer.namesOf(snapshot, it).any(CALL_NAMES::contains) } }
-                .let { outermost(snapshot, it) }
-            val deleteKeys = outermost(snapshot, window.filter(SafetyGuard::isNamedDelete))
+                .let { buttons(snapshot, it) }
+            val deleteKeys = buttons(snapshot, window.filter(SafetyGuard::isNamedDelete))
             return when {
                 calls.size > 1 -> SeveralCallButtons
                 calls.isEmpty() || deleteKeys.size > 1 -> NoPad
@@ -133,9 +142,13 @@ internal data class DialPad(val call: DialPart, val field: DialPart, val deleteK
             }
         }
 
-        // A named text or icon inside a named button is that same button, so only the outermost one counts.
-        private fun outermost(snapshot: ScreenSnapshot, found: List<ScreenElement>): List<ScreenElement> = found.filter { element ->
-            generateSequence(element.parent) { snapshot.elements[it].parent }.none { snapshot.elements[it] in found }
+        // The buttons among [found]: a text or an icon inside one of them, which cannot be pressed on its own, is that same
+        // button. Anything else counts, also a disabled button, which may take no touch just now.
+        private fun buttons(snapshot: ScreenSnapshot, found: List<ScreenElement>): List<ScreenElement> = found.filterNot { element ->
+            element.enabled && !pressable(element) &&
+                generateSequence(element.parent) { snapshot.elements[it].parent }.map(snapshot.elements::get).any { it in found && pressable(it) }
         }
+
+        private fun pressable(element: ScreenElement) = element.clickable || element.longClickable || element.actions.isNotEmpty()
     }
 }

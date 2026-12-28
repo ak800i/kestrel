@@ -157,7 +157,7 @@ class TextEditor internal constructor(
         val setsFirst = app == null || app !in inputMethodApps
         if (setsFirst) {
             val shown = shown(field, input = null)
-            val result = write(LiveField(field, setsPassword = true), listOf(WriteWay.NODE), Editor.AGENT, {}) { FieldEdit.whole(it.text, held, text, shown) }
+            val result = write(LiveField(field.node, setsPassword = true), listOf(WriteWay.NODE), Editor.AGENT, {}) { FieldEdit.whole(it.text, held, text, shown) }
             if (result != NOT_TAKEN) return result
             if (app != null) inputMethodApps += app
             // The input method types into the field that has the focus, so the field is checked once more right before.
@@ -167,21 +167,18 @@ class TextEditor internal constructor(
         }
         val input = bind(field) ?: return if (setsFirst) NOT_TAKEN else NOT_CONNECTED
         val shown = shown(field, input)
-        val result = write(LiveField(field, input), listOf(WriteWay.COMMIT), Editor.AGENT, {}) { FieldEdit.whole(it.text, held, text, shown) }
+        val result = write(LiveField(field.node, input), listOf(WriteWay.COMMIT), Editor.AGENT, {}) { FieldEdit.whole(it.text, held, text, shown) }
         // The set-text action went out before, so a text that changed since can be its late effect.
         return if (setsFirst && result is ActionResult.Failed && result.untouched) ActionResult.OTHER_TEXT else result
     }
 
     /**
-     * Empties the field with [key] through its own set-text action, without the focus, while it shows [number], whose
-     * dialable characters count: a phone app's own number field, which need not be a text field.
+     * Empties the field of [node] through its own set-text action, without the focus, while it shows [held]: a phone app's own
+     * number field, which need not be a text field. The caller names the live node, because a key names only a position.
      */
-    suspend fun emptyNumber(key: String, number: String): ActionResult {
-        val field = field(key) ?: return NOT_ON_SCREEN
-        if (!field.node.isEnabled) return DISABLED
-        return write(LiveField(field), listOf(WriteWay.NODE), Editor.OWNER, {}) { now ->
-            FieldEdit(now.text, 0, now.text.length, "", 0, 0).takeIf { FieldText.dialable(now.text) == FieldText.dialable(number) }
-        }
+    suspend fun empty(node: AccessibilityNodeInfo, held: String): ActionResult {
+        if (!node.isEnabled) return DISABLED
+        return write(LiveField(node), listOf(WriteWay.NODE), Editor.OWNER, {}) { FieldEdit.replacing(it.text, held, 0, it.text.length, "") }
     }
 
     // An edit through the input that the field's app starts for it, else through set-text. [plan] is told what the field shows.
@@ -195,7 +192,7 @@ class TextEditor internal constructor(
         if (!field.node.isEnabled) return DISABLED
         val input = bind(field)
         val shown = shown(field, input)
-        return write(LiveField(field, input), ways(input), by, verified) { plan(it, shown) }
+        return write(LiveField(field.node, input), ways(input), by, verified) { plan(it, shown) }
     }
 
     private fun ways(input: InputSession?): List<WriteWay> = if (input == null) listOf(WriteWay.NODE) else listOf(WriteWay.COMMIT, WriteWay.NODE)
@@ -252,7 +249,7 @@ class TextEditor internal constructor(
         // A field that only its editor action "none" makes multi-line gets the line break as text, never the Enter key,
         // which a one-line field may take as "send" (plan 4D).
         val enterKey = field.node.isMultiLine || editor?.let { InputTypes.breakByAction(it.inputType, it.imeOptions) } != true
-        return write(LiveField(field, input, enterKey = enterKey), ways(input), Editor.OWNER, verified) { now ->
+        return write(LiveField(field.node, input, enterKey = enterKey), ways(input), Editor.OWNER, verified) { now ->
             FieldEdit.replacing(now.text, held, now.selectionStart, now.selectionEnd, "\n", shown = Shown.NEW_LINE)
         }
     }
@@ -267,7 +264,7 @@ class TextEditor internal constructor(
         if (!field.node.isEnabled) return DISABLED
         val sent = snapshots.now()
         var done = false
-        writer.act(LiveField(field), held, ownsInput = false) {
+        writer.act(LiveField(field.node), held, ownsInput = false) {
             done = setSelection(field.node, start, end)
             true
         }?.let { return result(it, Editor.OWNER) }
@@ -288,7 +285,7 @@ class TextEditor internal constructor(
         val input = bind(field)
         val connection = input?.connection
         val multiLine = multiLine(field, input?.editor)
-        val target = LiveField(field, input)
+        val target = LiveField(field.node, input)
         val sent = snapshots.now()
         if (connection != null) {
             val action = input.editor.imeOptions and EditorInfo.IME_MASK_ACTION
@@ -365,16 +362,16 @@ class TextEditor internal constructor(
         return when (kind) {
             ClipboardKind.COPY -> {
                 val sent = snapshots.now()
-                when (val stopped = writer.act(LiveField(field), held, ownsInput = false) { field.node.performAction(AccessibilityNodeInfo.ACTION_COPY) }) {
+                when (val stopped = writer.act(LiveField(field.node), held, ownsInput = false) { field.node.performAction(AccessibilityNodeInfo.ACTION_COPY) }) {
                     null -> settled(ActionMethod.ACTION, sent)
                     EditEnd.NotTaken -> ActionResult.Failed("The text field refused the action.")
                     else -> result(stopped, Editor.OWNER)
                 }
             }
-            ClipboardKind.CUT -> write(LiveField(field, action = AccessibilityNodeInfo.ACTION_CUT), listOf(WriteWay.NODE), Editor.OWNER, verified) { now ->
+            ClipboardKind.CUT -> write(LiveField(field.node, action = AccessibilityNodeInfo.ACTION_CUT), listOf(WriteWay.NODE), Editor.OWNER, verified) { now ->
                 FieldEdit.replacing(now.text, held, now.selectionStart, now.selectionEnd, "", shown = shown(field, input = null)).takeIf { now.selectionStart < now.selectionEnd }
             }
-            ClipboardKind.PASTE -> write(LiveField(field, action = AccessibilityNodeInfo.ACTION_PASTE), listOf(WriteWay.NODE), Editor.OWNER, verified) { now ->
+            ClipboardKind.PASTE -> write(LiveField(field.node, action = AccessibilityNodeInfo.ACTION_PASTE), listOf(WriteWay.NODE), Editor.OWNER, verified) { now ->
                 FieldEdit.replacing(now.text, held, now.selectionStart, now.selectionEnd, "", shown = Shown.PASTED)
             }
         }
@@ -406,7 +403,7 @@ class TextEditor internal constructor(
         if (!field.node.isEnabled) return DISABLED
         val input = bind(field) ?: return NOT_CONNECTED
         val shown = shown(field, input)
-        return write(LiveField(field, input), listOf(WriteWay.COMMIT), Editor.OWNER, {}) { plan(it, shown) }
+        return write(LiveField(field.node, input), listOf(WriteWay.COMMIT), Editor.OWNER, {}) { plan(it, shown) }
     }
 
     private class Field(val element: ScreenElement, val node: AccessibilityNodeInfo)
@@ -474,11 +471,11 @@ class TextEditor internal constructor(
         field.node.isMultiLine || editor?.let { InputTypes.multiLine(it.inputType, it.imeOptions) } == true
 
     /**
-     * [field] for [EditWriter], with the [input] that its app started for it, or null. A new line goes to the connection as the
+     * The field of [node] for [EditWriter], with the [input] that its app started for it, or null. A new line goes to the connection as the
      * Enter key ([enterKey]) or as text. [action] is the field's own action that makes the edit, set-text when null.
      */
     private inner class LiveField(
-        private val field: Field,
+        private val node: AccessibilityNodeInfo,
         private val input: InputSession? = null,
         private val enterKey: Boolean = false,
         private val setsPassword: Boolean = false,
@@ -489,10 +486,10 @@ class TextEditor internal constructor(
             private set
 
         override fun read(): FieldNow? {
-            if (!field.node.refresh()) return null
-            val text = field.node.shownText().orEmpty()
-            val (start, end) = selection(field.node, text)
-            return FieldNow(text, start, end, ownsInput = input != null && field.node.isFocused && session?.generation == input.generation)
+            if (!node.refresh()) return null
+            val text = node.shownText().orEmpty()
+            val (start, end) = selection(node, text)
+            return FieldNow(text, start, end, ownsInput = input != null && node.isFocused && session?.generation == input.generation)
         }
 
         override fun send(edit: FieldEdit, way: WriteWay): Boolean {
@@ -516,13 +513,13 @@ class TextEditor internal constructor(
         }
 
         private fun act(edit: FieldEdit): Boolean {
-            if (action != null) return own.node(OwnActions.kindOf(action)) { field.node.performAction(action) }
+            if (action != null) return own.node(OwnActions.kindOf(action)) { node.performAction(action) }
             // The text commands never set a password whole, because they know only its dots; they only empty the field.
             if (edit.shown == Shown.DOTS && !setsPassword && edit.result.isNotEmpty()) return false
             // Compose reads the argument as a String, so it must be one (research r17).
             val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, edit.result) }
-            val set = own.node(OwnActions.Kind.SET_TEXT) { field.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments) }
-            if (set) setSelection(field.node, edit.selectionStart, edit.selectionEnd)
+            val set = own.node(OwnActions.Kind.SET_TEXT) { node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments) }
+            if (set) setSelection(node, edit.selectionStart, edit.selectionEnd)
             return set
         }
     }

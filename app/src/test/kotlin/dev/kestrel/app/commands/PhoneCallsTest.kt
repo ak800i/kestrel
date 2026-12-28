@@ -25,6 +25,8 @@ import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.model.WindowSummary
 import dev.kestrel.screen.overlay.Badge
 import dev.kestrel.screen.overlay.Grid
+import dev.kestrel.screen.read.ScreenChangeTracker
+import dev.kestrel.screen.read.SnapshotCache
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -48,6 +50,7 @@ class PhoneCallsTest {
             override fun ready() = false
             override fun click() = false
             override fun longClick() = false
+            override suspend fun clear(held: String) = false
         }.let { DialPad(call = it, field = it, deleteKey = null, others = emptyList()) }
         const val DIALER = "com.google.android.dialer"
     }
@@ -708,6 +711,15 @@ class PhoneCallsTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aDialPadThatChangedWithoutAnEventIsFoundAsItIsNow() = runTest {
+        var shown: FoundPad = dialPad
+        val snapshots = SnapshotCache(ScreenChangeTracker { testScheduler.currentTime }) { shown }
+        assertEquals(dialPad, snapshots.current())
+        shown = SeveralCallButtons
+        assertEquals(SeveralCallButtons, AndroidDialer.finder(snapshots) { it }())
+    }
+
     @Test
     fun theDialPadIsAwaitedFromWhenThePhoneAppShowsAsAfterAColdStart() = runTest {
         // What the phone app shows [millis] after the start: nothing of it (null), no dial pad yet, or more.

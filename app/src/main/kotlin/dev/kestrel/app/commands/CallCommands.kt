@@ -44,6 +44,7 @@ import dev.kestrel.screen.model.ScreenSnapshot
 import dev.kestrel.screen.model.WindowKind
 import dev.kestrel.screen.read.Labels
 import dev.kestrel.screen.read.LiveSnapshot
+import dev.kestrel.screen.read.SnapshotCache
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -235,9 +236,7 @@ internal class AndroidDialer(private val context: Context, private val screen: (
             val find = finder(session, phoneApp)
             // Through the action of the field itself and of the phone app's delete key, never through a gesture, which could land
             // elsewhere once the screen has changed.
-            (find() as? DialPad)?.let { pad ->
-                pad.empty(digits, find) { session.text.emptyNumber(pad.field.element.key, digits) is ActionResult.Done }
-            }
+            (find() as? DialPad)?.empty(digits, find)
         }
         // Uri.fromParts encodes "#", "*", "," and ";", which a parsed tel: link would cut off or change.
         val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", digits, null))
@@ -246,9 +245,8 @@ internal class AndroidDialer(private val context: Context, private val screen: (
     }
 
     // The dial pad of [phoneApp] on the screen now, with the live nodes behind it.
-    private fun finder(session: ScreenSession, phoneApp: String): suspend () -> FoundPad = {
-        val live = session.snapshots.current()
-        DialPad.of(live.snapshot, phoneApp) { LivePart(it, live.node(it.key)) }
+    private fun finder(session: ScreenSession, phoneApp: String): suspend () -> FoundPad = finder(session.snapshots) { live ->
+        DialPad.of(live.snapshot, phoneApp) { LivePart(it, live.node(it.key), session.text::empty) }
     }
 
     override suspend fun awaitDialPad(): FoundPad {
@@ -310,6 +308,12 @@ internal class AndroidDialer(private val context: Context, private val screen: (
         private const val START_MILLIS = 5_000L
 
         private const val TELECOM = "com.android.server.telecom"
+
+        /**
+         * Finds the dial pad with [read] in a snapshot that is built for it: the one that [snapshots] keeps lacks a button or a
+         * field that came without an event.
+         */
+        fun <T : Any> finder(snapshots: SnapshotCache<T>, read: (T) -> FoundPad): suspend () -> FoundPad = { read(snapshots.reread()) }
 
         /**
          * Waits for the dial pad that [find] gives: up to [APP_MILLIS] until the phone app [shows] an element, as after its cold
@@ -422,8 +426,15 @@ internal fun readFields(live: LiveSnapshot, fields: List<ScreenElement>): Map<St
     return texts
 }
 
-/** A [DialPart] through its accessibility [node]; a node equals another one of the same view. */
-private class LivePart(override val element: ScreenElement, private val node: AccessibilityNodeInfo?) : DialPart {
+/**
+ * A [DialPart] through its accessibility [node], which [empty] empties; a node equals another one of the same view, while the
+ * key of [element] names only a position, which two look-alike fields can swap.
+ */
+internal class LivePart(
+    override val element: ScreenElement,
+    private val node: AccessibilityNodeInfo?,
+    private val empty: suspend (AccessibilityNodeInfo, String) -> ActionResult,
+) : DialPart {
     override fun read(): String? = when {
         node == null || !node.refresh() -> null
         node.isShowingHintText -> ""
@@ -435,6 +446,8 @@ private class LivePart(override val element: ScreenElement, private val node: Ac
     override fun click(): Boolean = node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
 
     override fun longClick(): Boolean = node?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) == true
+
+    override suspend fun clear(held: String): Boolean = node != null && empty(node, held) is ActionResult.Done
 
     override fun equals(other: Any?): Boolean = other is LivePart && node == other.node
 
