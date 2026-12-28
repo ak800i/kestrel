@@ -86,6 +86,21 @@ Describe 'Save-DeviceScreen' {
         ($structure | ConvertTo-Json) | Should -Not -Match 'private'
     }
 
+    It 'reports dial pad control names as flags even on disabled nodes, never as text' {
+        $tree = '<?xml version="1.0"?><hierarchy><node package="com.samsung.android.dialer" text="private">' +
+            '<node package="com.samsung.android.dialer" content-desc="Voice call" enabled="false"/>' +
+            '<node package="com.samsung.android.dialer" text="Delete"/>' +
+            '<node package="com.samsung.android.dialer" text="Call private"/>' +
+            '<node package="other" text="Call"/></node></hierarchy>'
+        Set-FakeDevice -Avd '' -Model 'SM-A715F'
+        Assert-TestDevice -Serial R58N66RVD7Z
+        $structure = @(Get-DeviceStructure -Serial R58N66RVD7Z -Packages 'com.samsung.android.dialer')
+        @($structure | Where-Object CallName).Count | Should -Be 1
+        $structure[1].CallName | Should -BeTrue
+        $structure[2].DeleteName | Should -BeTrue
+        ($structure | ConvertTo-Json) | Should -Not -Match 'private|Voice call'
+    }
+
     It 'refuses a clock pipe not owned by the evaluation before reading a screen' {
         Set-FakeDevice -Avd '' -Model 'SM-A715F'
         { Assert-ClockReader -Reader $PID } | Should -Throw '*evaluation*'
