@@ -48,12 +48,14 @@ object ScreenTree {
      * 9.2): no window of it is active. Every screen has one, an app's window, SystemUI's shade or the keyguard (a device test
      * checks the keyguard on kestrel-api37b), and Kestrel's own overlays,
      * which are never in a snapshot, never take the focus. The snapshots wait for a screen within their check's limit; a
-     * snapshot that still shows none after it is no screen that a routine records (section 11.9).
+     * snapshot that still shows none after it is no screen that a routine records (section 11.9). An app's active window
+     * without a tree shows no screen yet either: on kestrel-api37b, Settings' window had none for about 1.1 s while the
+     * page started again in dark mode (1.4.1).
      */
-    fun betweenScreens(snapshot: ScreenSnapshot): Boolean = betweenScreens(snapshot.windows.map { it.active })
+    fun betweenScreens(snapshot: ScreenSnapshot): Boolean = snapshot.windows.none { shows(it.active, it.kind) { it.packageName != null } }
 
-    /** The same rule over the windows' active states alone, as Android's window list gives them without their trees. */
-    fun betweenScreens(active: List<Boolean>): Boolean = active.none { it }
+    /** Whether a window that is [active] shows a screen; [drawn] tells whether it has a tree, and is asked only when it counts. */
+    inline fun shows(active: Boolean, kind: WindowKind, drawn: () -> Boolean): Boolean = active && (kind != WindowKind.APPLICATION || drawn())
 
     /**
      * The part of [window] that the app can use: its bounds with the bottom raised to the top of a keyboard that covers its

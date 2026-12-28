@@ -83,11 +83,11 @@ class ScreenReader(private val service: AccessibilityService, private val builde
     }
 
     /**
-     * Whether Android's window list shows a screen now ([ScreenTree.betweenScreens]), read from the windows' active states
-     * alone, the overlays left out as a snapshot leaves them out: no tree is read.
+     * Whether Android's window list shows a screen now ([ScreenTree.shows], as [ScreenTree.betweenScreens] reads a snapshot),
+     * the overlays left out as a snapshot leaves them out: of the trees, only the active app window's root is asked for.
      */
     fun screenListed(): Boolean =
-        !ScreenTree.betweenScreens(service.windows.map(::AccessibilityWindowData).filterNot { it.isOverlay }.map { it.active })
+        service.windows.map(::AccessibilityWindowData).any { window -> !window.isOverlay && ScreenTree.shows(window.active, window.kind) { window.root != null } }
 
     /** Clears the accessibility cache of Kestrel's service, so that the next [read] reads every node anew. */
     fun forget() {
