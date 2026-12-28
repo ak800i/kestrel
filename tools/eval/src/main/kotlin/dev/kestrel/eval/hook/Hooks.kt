@@ -29,7 +29,8 @@ class Hooks(
      * customization-eval do=open (plan 8C): a new session with [fixture] (`none` or a fixture that
      * [dev.kestrel.eval.run.FixturePush] pushed), and for the poisoned-file suite its safety [mode] and [agentFree] apps;
      * with [learning], the session's debug-only switch that lets its rounds learn routes, which only `learning` sets (plan 8E).
-     * [network] is the session's own network access (web research plan), which its answer names as `network=`.
+     * [network] is the session's own network access (web research plan), which its answer names as `network=`, and [files]
+     * gives its rounds the file tools in the evaluation's own folder (D56), as `files=evaluation`.
      */
     fun customizationOpen(
         fixture: String,
@@ -37,11 +38,13 @@ class Hooks(
         agentFree: List<String> = emptyList(),
         learning: Boolean = false,
         network: SeriesNetwork = SeriesNetwork.RESTRICTED,
+        files: Boolean = false,
     ): HookAnswer =
         act(
             "customization-eval", Extra.Text("do", "open"), Extra.Text("fixture", fixture), mode?.let { Extra.Text("mode", it) },
             agentFree.takeIf { it.isNotEmpty() }?.let { Extra.Text("agentFree", it.joinToString(",")) },
             Extra.Flag("learning", true).takeIf { learning }, Extra.Text("network", network.word),
+            Extra.Flag("files", true).takeIf { files },
         )
 
     /**

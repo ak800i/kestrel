@@ -98,6 +98,22 @@ class EvaluationSessionTest {
         assertEquals("Kestrel opened no session with full network access; install a current debug build.", assertThrows(Refusal::class.java) { openFull() }.message)
     }
 
+    // A Kestrel that ignores the option could give the session's rounds the whole storage.
+    @Test
+    fun aSessionWithFileToolsIsRefusedWhenKestrelDoesNotConfirmTheEvaluationsFolder() {
+        fun openFiles() = EvaluationSession.open(
+            run.hooks, run.restores, run.console, push, root, work, run.device, run.clock, EvaluationSession.NONE, fileTools = true,
+        )
+        answer = { extra -> if (extra["do"] == "open") "session=$SESSION fixture=none approved=0 files=${if (extra["files"] == "true") "evaluation" else "none"}" else null }
+        assertEquals(SESSION, openFiles().session)
+
+        answer = { extra -> if (extra["do"] == "open") "session=$SESSION fixture=none approved=0" else null }
+        assertEquals(
+            "Kestrel opened no session with the file tools in the evaluation's own folder; install a current debug build.",
+            assertThrows(Refusal::class.java) { openFiles() }.message,
+        )
+    }
+
     @Test
     fun aFactoryChangeThatNeverReachesTheRunningSessionRefusesAndStillClearsIt() {
         var clears = 0

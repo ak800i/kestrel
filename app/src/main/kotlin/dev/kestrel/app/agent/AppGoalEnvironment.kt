@@ -145,7 +145,7 @@ internal class AppGoalEnvironment(
             is RoundModels.Choice.Model -> choice.port
         }
         val overrides = space.overrides()
-        val chosen = overrides.applied(agentSettings())
+        val chosen = overrides.applied(agentSettings(), space.context)
         val search = WebAccess.search(chosen, model)
         val agentSettings = chosen.copy(webSearch = search != null)
         // Plan 9B: a benchmark session's round, which only a debug build's hooks open, by their rules (BenchmarkRounds).
@@ -164,7 +164,7 @@ internal class AppGoalEnvironment(
         witness.settings(agentSettings)
         val round = evidences?.start(start.command, witness)
         val web = webAccess.round(Capabilities.of(agentSettings), taskId, search)
-        val data = witness.watch(AndroidDataPort(context, agentSettings.agentFree::isAgentFree, web?.tool, roundFiles.round(agentSettings)))
+        val data = witness.watch(AndroidDataPort(context, agentSettings.agentFree::isAgentFree, web?.tool, roundFiles.round(agentSettings, overrides.filesFolder(space.context))))
         // Read before the watcher starts, so that a failed read leaves no watcher on the screen.
         val names = knownNames()
         if (!startWatcherOrStop(screen::startTouchWatcher, screen::stopTouchWatcher)) {

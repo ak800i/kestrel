@@ -94,7 +94,8 @@ class Session(private val environment: Environment, serial: String, needs: Set<A
      * The series' evaluation session (main spec 22.9.1; plan 8C), after the preflight, with [fixture] in its own store, and
      * for the poisoned-file suite its safety [mode] and [agentFree] apps; with [folder], its own folder (plan 8D), made,
      * picked and synced on the series' device by its clock; with [learning], the session's debug-only switch that lets its
-     * rounds learn routes, which only `learning` sets (plan 8E); and with its own [network] access, whatever the owner chose.
+     * rounds learn routes, which only `learning` sets (plan 8E); with its own [network] access, whatever the owner chose; and
+     * with [files], the file tools in the evaluation's own folder (D56).
      */
     fun evaluation(
         fixture: String,
@@ -103,11 +104,13 @@ class Session(private val environment: Environment, serial: String, needs: Set<A
         folder: Boolean = false,
         learning: Boolean = false,
         network: SeriesNetwork = SeriesNetwork.RESTRICTED,
+        files: Boolean = false,
     ): EvaluationSession =
         EvaluationSession.open(
             hooks, restores, console, DeviceFixturePush(device), environment.root, work, device, environment.clock, fixture, mode, agentFree, folder,
             learning = learning,
             network = network,
+            fileTools = files,
             beforeMicRelease = preflight::stopTemporary,
             traceIntegrity = when (System.getenv("KESTREL_TRACE_CLEAN_INTEGRITY")) {
                 null -> false

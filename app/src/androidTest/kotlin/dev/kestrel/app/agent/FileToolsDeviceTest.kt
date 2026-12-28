@@ -47,7 +47,7 @@ class FileToolsDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val access = FileAccess(context)
     private val folder = File(Environment.getExternalStorageDirectory(), FOLDER)
-    private val files = AndroidFiles(context, access, { false }, { null }) { SharedFileProvider.address(context, it) }
+    private val files = AndroidFiles(context, access, "", { false }, { null }) { SharedFileProvider.address(context, it) }
 
     @Before
     fun start() {
@@ -85,6 +85,32 @@ class FileToolsDeviceTest {
         assertTrue(files.delete(item("f2")) is DataResult.Ok)
         assertTrue(files.delete(item("f1")) is DataResult.Ok)
         assertEquals(emptyList<String>(), folder.list().orEmpty().toList())
+    }
+
+    // Android's file system gives keys, which this computer's does not: a file of the same size and time is another one.
+    @Test
+    fun aFileThatTookAnothersPlaceIsNotTheOneThatWasListed() = runBlocking {
+        val file = File(folder, "report.pdf").apply { writeText("one") }
+        val time = file.lastModified()
+        list(FOLDER)
+        assertEquals("$FOLDER/report.pdf", item("f1").path)
+
+        File(folder, "new.part").apply { writeText("two") }.let { check(file.delete() && it.renameTo(file)) }
+        check(file.setLastModified(time))
+        assertTrue(files.find("f1") is FileLookup.Failed)
+    }
+
+    // An evaluation session's tools take the evaluation's folder for the whole storage.
+    @Test
+    fun toolsOfOneFolderSeeNothingBesideIt() = runBlocking {
+        File(folder, "Download").mkdirs()
+        File(folder, "Download/inside.txt").writeText("in")
+        val narrowed = AndroidFiles(context, access, FOLDER, { false }, { null }) { SharedFileProvider.address(context, it) }
+        suspend fun names(path: String?) = (narrowed.list(path, null, null, FileSort.NAME, 1) as? DataResult.Ok)?.lines?.map { line -> line.fields.single { it.name == "name" }.value }
+
+        assertEquals(listOf("Download"), names(null))
+        assertEquals(listOf("inside.txt"), names("/sdcard/Download"))
+        for (path in listOf("..", "Download/../..", "DCIM")) assertEquals(path, null, names(path))
     }
 
     @Test

@@ -3,6 +3,7 @@ package dev.kestrel.app.agent
 import android.content.Context
 import dev.kestrel.agent.AgentSettings
 import dev.kestrel.agent.port.FilePort
+import dev.kestrel.agent.port.NoFiles
 import dev.kestrel.datatools.files.AndroidFiles
 import dev.kestrel.datatools.files.FileAccess
 import java.io.File
@@ -14,8 +15,9 @@ import java.io.File
 internal class RoundFiles(private val context: Context, private val access: FileAccess, private val address: (File) -> String, private val ownFolder: suspend () -> String?) {
     fun allowed(): Boolean = access.allFiles()
 
-    /** The file tools of a round with [settings]. */
-    fun round(settings: AgentSettings): FilePort = AndroidFiles(context, access, settings.agentFree::isAgentFree, ownFolder, address)
+    /** The file tools of a round with [settings], which see [folder] as the whole shared storage; none without a folder. */
+    fun round(settings: AgentSettings, folder: String?): FilePort =
+        if (folder == null) NoFiles else AndroidFiles(context, access, folder, settings.agentFree::isAgentFree, ownFolder, address)
 
     override fun toString(): String = "RoundFiles"
 }

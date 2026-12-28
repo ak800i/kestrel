@@ -32,7 +32,8 @@ This plan is `docs/superpowers/plans/2026-12-27-file-access.md`. It follows proc
 > - The file tools have a port of their own, `FilePort`, beside the other data tools, and a class of their own in the loop, `FileSteps`.
 > - `install_apk` opens only an installer whose screens the safety check protects (`AndroidInstaller`), never another app that takes APKs. Its hand-over ends once another app has been in front for more than a second, and Play Protect's questions do not end it.
 > - The device tests skip themselves without the two accesses, because Android ends Kestrel's process, and the test with it, when All-files access is taken back (`docs/testing.md`, "The file tools in tests"). What happens to a goal then needs a check by hand.
-> - `RoundOverrides.filesRoot` comes with Task 7, so until then no evaluation session may run while the phone gives Kestrel All-files access.
+> - `RoundOverrides.filesRoot` became `RoundOverrides.files`, a yes or no: the folder is fixed in the code (`Download/KestrelEvaluation`), so no session can be pointed at another one. A session without it has no file tools, whatever Android allows, and AndroidWorld's sessions on kestrel-aw have the whole storage.
+> - A number names the listed file by its size, time and key, not its path alone, after the review of 28 December 2026.
 
 - **The pattern to reuse.** The round reads its settings fresh in `AppGoalEnvironment.agentSettings()`; `Capabilities.of` turns them into what the round may use; `Tools.offered` and `SystemPrompt.of` read only that. 1.4.0 adds `web` and the refusal `TOOL_OFF` with a sentence for the model. File access is one more capability of the same kind.
 - **Item numbers.** `find_media` gives `m1`, and `delete_contact` deletes only what the task's newest `find_contact` listed. The model never handles addresses.
@@ -154,7 +155,7 @@ Other sections that change:
 - `:core:agent`: `Capabilities.files`; `AgentSettings.allFiles`; six `AgentCall`s; the matching `DataPort` functions; `DataResult.Text` and `TextPages` from 1.4.0; `IntentSpec.ownFile`, which only the file tools set, so that a file of Kestrel's own making is not judged as a link.
 - `:core:datatools`, package `files`: `FileTool` (numbers, listing, moving, deleting), `FilePlaces` (what is closed), `FileText` (text or binary, encoding), `ApkReader`.
 - `:app`: `FilesPage`; the reading of both permissions; a `FileProvider` that is not exported and grants single files for reading; `OwnerSupport`'s end of the installer's hand-over; the two permissions in the manifest.
-- Evaluation: `RoundOverrides.filesRoot` narrows the tools to one fixture folder. Release builds have no such override.
+- Evaluation: `RoundOverrides.files` gives a session the tools in one fixture folder; without it, a session has none. Release builds have no such override.
 
 ## Tasks
 

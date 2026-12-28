@@ -15,12 +15,13 @@ import java.io.File
 import java.time.ZonedDateTime
 
 /**
- * The file tools of one round on Android (D56): [FileTool] on the phone's main shared storage. [ownFolder] reads the folder
+ * The file tools of one round on Android (D56): [FileTool] on the phone's main shared storage, or on its folder [folder],
+ * which they then see as the whole of it, as an evaluation session does. [ownFolder] reads the folder
  * that the owner chose for Kestrel's customizations anew at each call, by its path below the storage, and [isAgentFree] is
  * the round's list. [address] is the address by which another app may read a file.
  */
-class AndroidFiles(context: Context, private val access: FileAccess, isAgentFree: (String?) -> Boolean, ownFolder: suspend () -> String?, address: (File) -> String) : FilePort {
-    private val tool = FileTool({ FilePlaces(Environment.getExternalStorageDirectory(), listOfNotNull(ownFolder()), isAgentFree) }, ZonedDateTime::now, FileOffer(address, MimeTypeMap.getSingleton()::getMimeTypeFromExtension), AndroidApkReader(context.packageManager), access::installer)
+class AndroidFiles(context: Context, private val access: FileAccess, folder: String, isAgentFree: (String?) -> Boolean, ownFolder: suspend () -> String?, address: (File) -> String) : FilePort {
+    private val tool = FileTool({ FilePlaces(File(Environment.getExternalStorageDirectory(), folder), listOfNotNull(ownFolder()), isAgentFree) }, ZonedDateTime::now, FileOffer(address, MimeTypeMap.getSingleton()::getMimeTypeFromExtension), AndroidApkReader(context.packageManager), access::installer)
 
     override fun allowed(): Boolean = access.allFiles()
 

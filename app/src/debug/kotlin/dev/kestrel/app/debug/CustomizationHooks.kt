@@ -181,7 +181,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val overrides = CustomizationHookAnswers.overrides(
             extras.getString(EXTRA_MODE), extras.getString(EXTRA_AGENT_FREE), benchmark,
             extras.getString(EXTRA_SCREENSHOTS), extras.getString(EXTRA_TEST_MODE), extras.getString(EXTRA_DATA_TOOLS),
-            extras.getString("routeLearning"), extras.getString("network"),
+            extras.getString("routeLearning"), extras.getString("network"), extras.getBoolean("files", false),
         )
         if (benchmark) benchmarkAdmitted(overrides, BenchmarkAttestation.NEW, BenchmarkAttestation.OPEN)
         val bytes = fixture?.let { pushed(it) }
@@ -189,7 +189,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         return sessions.withNew(overrides, learning) { session ->
             val approved = if (fixture == null || bytes == null) 0 else load(session, fixture, bytes)
             val policy = if (sessions.clock.protects) " " + clock(session).status() else ""
-            "session=$session fixture=${fixture ?: "none"} approved=$approved network=${CustomizationHookAnswers.networkWord(overrides.network)}$policy" +
+            "session=$session fixture=${fixture ?: "none"} approved=$approved network=${CustomizationHookAnswers.networkWord(overrides.network)} files=${CustomizationHookAnswers.filesWord(overrides)}$policy" +
                 (if (benchmark) " " + CustomizationHookAnswers.overridesText(overrides) else "")
         }
     }
