@@ -3,117 +3,145 @@ package dev.kestrel.app.commands
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
-import dev.kestrel.screen.model.WindowKind
-import dev.kestrel.screen.model.WindowSummary
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The number that a phone app's Call and delete keys act on, read last and right before each press (design spec, section 8.7). */
+/** The dial pad that Kestrel's presses act on, and what it checks right before each of them (design spec, section 8.7). */
 class DialPadTest {
-    private val screen = IntRect(0, 0, 1080, 2400)
-
     private fun field(id: String, phone: Boolean = false, editable: Boolean = true, window: Int = 1) = ScreenElement(
-        key = "$id$window", windowId = window, packageName = DIALER, viewId = "$DIALER:id/$id", editable = editable, phone = phone, bounds = screen,
+        key = "$id$window", windowId = window, packageName = DIALER, viewId = "$DIALER:id/$id", editable = editable, phone = phone,
+        bounds = IntRect(0, 0, 1080, 2400),
     )
 
-    private fun pad(vararg fields: ScreenElement): DialPad? {
-        val windows = fields.map { it.windowId }.distinct().map { WindowSummary(it, WindowKind.APPLICATION, packageName = DIALER, bounds = screen) }
-        return DialPad.of(ScreenSnapshot(0, windows, fields.toList()), DIALER)
+    private fun button(id: String, name: String?, window: Int = 1, live: Boolean = true) =
+        field(id, editable = false, window = window).copy(contentDescription = name, label = name, clickable = live, enabled = live)
+
+    private class Named(override val element: ScreenElement) : DialPart {
+        override fun read() = null
+        override fun ready() = false
+        override fun click() = false
+        override fun longClick() = false
+    }
+
+    // The keys of the parts, or why there is no dial pad.
+    private fun found(vararg elements: ScreenElement): Any = when (val pad = DialPad.of(ScreenSnapshot(0, emptyList(), elements.toList()), DIALER, ::Named)) {
+        is DialPad -> listOfNotNull(pad.call, pad.field, pad.deleteKey).map { it.element.key }
+        else -> pad
+    }
+
+    @Test
+    fun theDialPadHasOneFieldForTheNumber() {
+        val call = button("dial", "Call")
+        assertEquals(listOf("dial1", "digits1"), found(field("search_box", phone = true), field("digits", editable = false), call))
+        // An app without the ID `digits`: only a field for phone numbers, and only one, also when it is not editable.
+        assertEquals(listOf("dial1", "number1"), found(field("search_box"), field("number", phone = true, editable = false), call))
+        assertEquals("no such field", NoPad, found(field("search_box"), call))
+        assertEquals("two", NoPad, found(field("number", phone = true), field("search_box", phone = true), call))
+        assertEquals("two, one not editable", NoPad, found(field("search_box", phone = true), field("number", phone = true, editable = false), call))
+        assertEquals("two windows", NoPad, found(field("digits"), field("digits", window = 2), call))
+    }
+
+    @Test
+    fun theDialPadHasOneCallButtonInTheWindowOfTheNumber() {
+        val digits = field("digits")
+        val row = button("history_call", "Call")
+        val google = button("dialpad_voice_call_button", "dial")
+        for (name in listOf("Call", "dial", "Voice call")) assertEquals(listOf("dial1", "digits1"), found(digits, button("dial", name)))
+        // A row of the call history calls someone else, whichever comes first, and also when the dial pad's own is disabled.
+        assertEquals(SeveralCallButtons, found(digits, row, button("dial", "Call")))
+        assertEquals(SeveralCallButtons, found(button("dial", "Dial"), digits, row))
+        assertEquals("a disabled button", SeveralCallButtons, found(digits, button("dial", "Call", live = false), row))
+        assertEquals("Google's by its ID", listOf("dialpad_voice_call_button1", "digits1"), found(row, digits, google))
+        assertEquals("a row in another window", listOf("dial1", "digits1"), found(button("history_call", "Call", window = 2), digits, button("dial", "Call")))
+        assertEquals("none", NoPad, found(digits))
+        assertEquals("only in another window", NoPad, found(digits, button("history_call", "Call", window = 2)))
+        assertEquals("only Google's in another window", NoPad, found(digits, google.copy(windowId = 2)))
+        // The text inside a button is the same button, and the button is the one that takes the press.
+        val text = button("text", "Call", live = false).copy(parent = 1)
+        assertEquals("its text", listOf("dial1", "digits1"), found(digits, button("dial", "Call"), text))
+    }
+
+    @Test
+    fun theDialPadHasAtMostOneDeleteKeyInTheWindowOfTheNumber() {
+        val digits = field("digits")
+        val call = button("dial", "Call")
+        val key = button("deleteButton", null)
+        val row = button("history_delete", "Delete")
+        assertEquals(listOf("dial1", "digits1", "deleteButton1"), found(digits, call, key))
+        assertEquals("in another window", listOf("dial1", "digits1"), found(digits, call, button("history_delete", "Delete", window = 2)))
+        assertEquals("two", NoPad, found(digits, call, key, row))
+        assertEquals("a disabled one", NoPad, found(digits, call, button("key", "Backspace", live = false), row))
+        // A field in a window without a Call button is no dial pad, so the Delete there is no delete key.
+        assertEquals(NoPad, found(field("digits", window = 2), button("history_delete", "Delete", window = 2), call))
     }
 
     /**
      * A phone app with a dial pad's [number] and a search field's [search], null for a field that Kestrel cannot read, and what
-     * Kestrel [did]. [beforeRead] runs before each read, with the field's name and the number of the read.
+     * Kestrel [did]. [beforeRead] runs before each read with its count: a look reads the search field, a name and the number.
      */
-    private inner class PhoneApp(
+    private class PhoneApp(
         var number: String?,
         var search: String? = "",
         val takesText: Boolean = false,
         val longPress: PhoneApp.() -> Boolean = { false },
         val press: PhoneApp.() -> Boolean = { true.also { this.number = this.number?.dropLast(1) } },
         val ready: PhoneApp.() -> Boolean = { true },
-        val beforeRead: PhoneApp.(String, Int) -> Unit = { _, _ -> },
+        val beforeFind: PhoneApp.(Int) -> Unit = {},
+        val beforeRead: PhoneApp.(Int) -> Unit = {},
     ) {
         val did = mutableListOf<String>()
-        var reads = 0
+        var window = 1
+        private var finds = 0
+        private var reads = 0
 
-        // Other fields come before and after the number's on the screen, which must not decide the order of the reads.
-        val pad = pad(field("search_box"), field("digits"), field("name"))!!
+        private inner class Part(val id: String, val window: Int) : DialPart {
+            override val element = ScreenElement(key = id, windowId = window, viewId = "$DIALER:id/$id", editable = true, bounds = IntRect(0, 0, 1, 1))
 
-        private fun read(field: ScreenElement): String? {
-            val name = field.viewId!!.substringAfter(":id/")
-            beforeRead(name, ++reads)
-            return when (name) {
-                "digits" -> number
-                "search_box" -> search
-                else -> "Ana"
+            override fun read(): String? {
+                beforeRead(++reads)
+                return when (id) {
+                    "digits" -> number
+                    "search_box" -> search
+                    else -> "Ana"
+                }
             }
-        }
 
-        suspend fun call(digits: String, taken: Boolean = true) = pad.press(digits, read = ::read, ready = { ready() }) {
-            did += "call $number"
-            taken
-        }
+            override fun ready() = this@PhoneApp.ready()
 
-        suspend fun empty(digits: String) = pad.empty(
-            digits,
-            read = ::read,
-            clear = { takesText.also { if (it) number = "" } },
-            ready = { ready() },
-            longDelete = {
+            override fun click(): Boolean {
+                did += if (id == "call") "call $number" else "delete"
+                return press()
+            }
+
+            override fun longClick(): Boolean {
                 did += "long"
-                longPress()
-            },
-            delete = {
-                did += "delete"
-                press()
-            },
-        )
-    }
+                return longPress()
+            }
 
-    @Test
-    fun theNumberFieldIsTheOneThatIsIdentifiedWithoutDoubt() {
-        assertEquals("digits1", pad(field("search_box", phone = true), field("digits", editable = false))?.field?.key)
-        // An app without the ID `digits`: only a field that takes a phone number, and only one.
-        assertEquals("number1", pad(field("search_box"), field("number", phone = true))?.field?.key)
-        assertNull("no phone number field", pad(field("search_box")))
-        assertNull("two phone number fields", pad(field("number", phone = true), field("search_box", phone = true)))
-        assertNull("two dial pads", pad(field("digits"), field("digits", window = 2)))
-        assertNull("no field", pad())
-    }
+            override fun equals(other: Any?) = other is Part && id == other.id && window == other.window
 
-    private fun button(id: String, name: String?, window: Int = 1, enabled: Boolean = true) =
-        field(id, editable = false, window = window).copy(contentDescription = name, label = name, clickable = true, enabled = enabled)
+            override fun hashCode() = id.hashCode()
+        }
 
-    private fun callButton(vararg elements: ScreenElement): Any = when (val button = DialPad.callButton(ScreenSnapshot(0, emptyList(), elements.toList()), DIALER)) {
-        is CallButton.One -> button.element.key
-        else -> button
-    }
+        private fun pad() = DialPad(Part("call", window), Part("digits", window), Part("delete", window), listOf(Part("search_box", window), Part("name", window)))
 
-    @Test
-    fun callIsTheOnlySuchButtonInTheWindowOfTheNumber() {
-        val digits = field("digits")
-        val row = button("history_call", "Call")
-        for (name in listOf("Call", "dial", "Voice call")) assertEquals("dial1", callButton(digits, button("dial", name)))
-        // A row of the call history calls someone else, whichever comes first.
-        assertEquals(CallButton.Several, callButton(digits, row, button("dial", "Call")))
-        assertEquals(CallButton.Several, callButton(button("dial", "Dial"), digits, row))
-        assertEquals("a row in another window", "dial1", callButton(button("history_call", "Call", window = 2), digits, button("dial", "Call")))
-        // A disabled button still counts, so a row is never left as the only one.
-        assertEquals("a disabled button", CallButton.Several, callButton(digits, button("dial", "Call", enabled = false), row))
-        assertEquals("only a disabled button", CallButton.None, callButton(digits, button("dial", "Call", enabled = false)))
-        assertEquals("Google's disabled", CallButton.None, callButton(row, digits, button("dialpad_voice_call_button", "dial", enabled = false)))
-        assertEquals("Google's by its ID", "dialpad_voice_call_button1", callButton(row, digits, button("dialpad_voice_call_button", "dial")))
-        assertEquals("only another window has one", CallButton.None, callButton(digits, button("history_call", "Call", window = 2)))
-        assertEquals("only Google's of another window", CallButton.None, callButton(digits, button("dialpad_voice_call_button", "dial", window = 2)))
-        assertEquals("no dial pad", CallButton.None, callButton(field("search_box"), row))
+        private val first = pad()
+
+        private fun find(): FoundPad {
+            beforeFind(++finds)
+            return pad()
+        }
+
+        suspend fun call(digits: String) = first.press(digits, ::find)
+
+        suspend fun empty(digits: String) = first.empty(digits, ::find) { takesText.also { if (it) number = "" } }
     }
 
     @Test
@@ -131,106 +159,129 @@ class DialPadTest {
         assertEquals("the search field cannot be read", Pressed.REFUSED, PhoneApp("12345", search = null).call("12345"))
         assertNull("a name in the search field", PhoneApp("12345", search = "Ana").call("12345"))
         assertEquals("the button cannot be pressed", Pressed.REFUSED, PhoneApp("12345", ready = { false }).call("12345"))
-        assertEquals("the button refused", Pressed.REFUSED, PhoneApp("12345").call("12345", taken = false))
+        assertEquals("the button refused", Pressed.REFUSED, PhoneApp("12345", press = { false }).call("12345"))
     }
 
-    // Each read and the question to the button can wait for 5 s, and the number can change in each of them.
+    // Finding the dial pad again, the question to the button and each read can wait for 5 s, and the number can change in each.
     @Test
-    fun callIsNeverPressedForANumberThatChangedDuringAnyReadBeforeIt() = runTest {
-        for (atRead in 1..6) {
-            val app = PhoneApp("12345", beforeRead = { _, read -> if (read == atRead) number = "54321" })
-            assertEquals("read $atRead", Pressed.OTHER_NUMBER, app.call("12345"))
-            assertEquals("read $atRead", emptyList<String>(), app.did)
+    fun callIsNeverPressedForANumberThatChangedBeforeIt() = runTest {
+        val apps = (1..3).map { at -> PhoneApp("12345", beforeRead = { if (it == at) number = "54321" }) } +
+            PhoneApp("12345", ready = { true.also { number = "54321" } }) + PhoneApp("12345", beforeFind = { number = "54321" })
+        for ((index, app) in apps.withIndex()) {
+            assertEquals("$index", Pressed.OTHER_NUMBER, app.call("12345"))
+            assertEquals("$index", emptyList<String>(), app.did)
         }
-        val asked = PhoneApp("12345", ready = { true.also { number = "54321" } })
-        assertEquals(Pressed.OTHER_NUMBER, asked.call("12345"))
-        assertEquals(emptyList<String>(), asked.did)
     }
 
     @Test
     fun aFieldThatShowsTheNumberIsEmptiedByItsOwnActionElseByTheDeleteKey() = runTest {
         val text = PhoneApp("064 123 4567", takesText = true)
-        assertTrue(text.empty("0641234567"))
+        text.empty("0641234567")
         assertEquals("" to emptyList<String>(), text.number to text.did)
         val long = PhoneApp("112", longPress = { true.also { number = "" } })
-        assertTrue(long.empty("112"))
+        long.empty("112")
         assertEquals("" to listOf("long"), long.number to long.did)
-        // The phone app removes a separator with its own press, and may take the long press for a short one.
-        val keys = PhoneApp("11-2", longPress = { true.also { number = "11-" } })
-        assertTrue(keys.empty("112"))
-        assertEquals("" to listOf("long", "delete", "delete", "delete"), keys.number to keys.did)
-        val plus = PhoneApp("+381")
-        assertTrue(plus.empty("+381"))
-        assertEquals("", plus.number)
-        // Another number, an empty field and one that Kestrel cannot read stay as they are.
+        // An app that refuses the long press gets one press for each character, its separators too.
+        val keys = PhoneApp("+11-2")
+        keys.empty("+112")
+        assertEquals("" to listOf("long") + List(5) { "delete" }, keys.number to keys.did)
+        // Another number, also one that only the search field does not show, an empty field and an unreadable one stay.
         for (number in listOf("064 123 4568", "+064 123 4567", "", null)) {
-            val other = PhoneApp(number, takesText = true)
-            assertEquals("$number", number != null, other.empty("0641234567"))
+            val other = PhoneApp(number, search = "0641234567", takesText = true)
+            other.empty("0641234567")
             assertEquals("$number", number to emptyList<String>(), other.number to other.did)
         }
     }
 
-    // The search field shows the number of the DIAL, and the dial pad another one: the delete key acts on the dial pad.
-    @Test
-    fun theDeleteKeyNeverActsForANumberThatOnlyAnotherFieldShows() = runTest {
-        val app = PhoneApp("54321", search = "12345", takesText = true, longPress = { true.also { number = "" } })
-        assertTrue(app.empty("12345"))
-        assertEquals("54321" to emptyList<String>(), app.number to app.did)
-    }
-
     @Test
     fun theDeleteKeyIsPressedOnlyWhileEachChangeIsKestrelsOwn() = runTest {
-        // What happens before the first read after a step (each look reads three fields, the dial pad last), and what was pressed.
-        fun app(look: Int, change: PhoneApp.() -> Unit, longPress: PhoneApp.() -> Boolean = { false }) =
-            PhoneApp("12345", longPress = longPress, beforeRead = { _, read -> if (read == look * 3 + 1) change() })
+        fun at(read: Int, longPress: PhoneApp.() -> Boolean = { false }, change: PhoneApp.() -> Unit) =
+            PhoneApp("12345", longPress = longPress, beforeRead = { if (it == read) change() })
+        // Reads 1 to 3 come first, 4 to 6 before the long press, 7 to 9 before the first press, and 10 after it.
+        val long = listOf("long")
+        val once = listOf("long", "delete")
         val cases = listOf(
-            Triple("shortened before the first press", app(1, { number = "123" }), emptyList()),
-            Triple("unread before the first press", app(1, { number = null }), emptyList()),
-            Triple("the search field changed", app(1, { search = "1" }), emptyList()),
-            Triple("the search field cannot be read", app(1, { search = null }), emptyList()),
-            Triple("shortened after a long press that was refused", app(2, { number = "123" }), listOf("long")),
-            Triple("another number after an accepted long press", app(2, { number = "923" }, { true }), listOf("long")),
-            Triple("unread after the long press", app(2, { number = null }), listOf("long")),
-            Triple("two digits gone after one press", app(3, { number = "123" }), listOf("long", "delete")),
-            Triple("another number after a press", app(3, { number = "9234" }), listOf("long", "delete")),
-            Triple("the search field changed after a press", app(3, { search = "1" }), listOf("long", "delete")),
+            Triple("shortened before the long press", at(4) { number = "1234" }, emptyList()),
+            Triple("the same digits in another form", at(4) { number = "1234-5" }, emptyList()),
+            Triple("unread before the long press", at(4) { number = null }, emptyList()),
+            Triple("the search field changed", at(4) { search = "1" }, emptyList()),
+            Triple("the search field cannot be read", at(4) { search = null }, emptyList()),
+            Triple("shortened after a refused long press", at(7) { number = "1234" }, long),
+            Triple("a long press that took one character", at(0, { true.also { number = "1234" } }) {}, long),
+            Triple("a long press that took nothing", at(0, { true }) {}, long),
+            Triple("two characters gone after a press", at(10) { number = "123" }, once),
+            Triple("another number after a press", at(10) { number = "9234" }, once),
+            Triple("unread after a press", at(10) { number = null }, once),
+            Triple("the search field changed after a press", at(11) { search = "1" }, once),
+            Triple("shortened between two presses", at(11) { number = "123" }, once),
         )
         for ((name, app, did) in cases) {
             app.empty("12345")
             assertEquals(name, did, app.did)
         }
-        val unread = PhoneApp("12345", search = null)
-        assertFalse(unread.empty("12345"))
-        assertEquals("the search field could not be read at the start", emptyList<String>(), unread.did)
-        val refused = PhoneApp("12345", press = { false })
-        assertFalse(refused.empty("12345"))
-        assertEquals("a refused press ends it", listOf("long", "delete"), refused.did)
+        for (app in listOf(PhoneApp("12345", press = { false }), PhoneApp("12345", press = { true }))) {
+            app.empty("12345")
+            assertEquals("a press that is refused or takes nothing", once, app.did)
+        }
+        // The press of the dash earns no second character later: the number that someone swapped in stays.
+        val swapped = PhoneApp("1234-5", press = { true.also { number = if (number == "1234") "12" else number?.dropLast(1) } })
+        swapped.empty("12345")
+        assertEquals("12", swapped.number)
         val asked = PhoneApp("12345", ready = { false })
         asked.empty("12345")
         assertEquals("the key cannot be pressed", emptyList<String>(), asked.did)
     }
 
-    // The field shows the effect of a press later: two digits then go at once, by two presses of Kestrel's.
     @Test
-    fun aLateEffectOfKestrelsOwnPressesIsExplained() = runTest {
-        var presses = 0
-        val app = PhoneApp("12345", press = { true.also { if (++presses % 2 == 0) number = number?.dropLast(2) } })
-        assertTrue(app.empty("12345"))
-        assertEquals("" to 6, app.number to presses)
+    fun aPressThatShowsLateIsAwaitedForASecond() = runTest {
+        @OptIn(ExperimentalCoroutinesApi::class)
+        fun late(millis: Long): PhoneApp {
+            var pressedAt: Long? = null
+            return PhoneApp(
+                "12345",
+                press = { true.also { pressedAt = currentTime } },
+                beforeRead = {
+                    if (pressedAt?.let { currentTime - it >= millis } == true) {
+                        pressedAt = null
+                        number = number?.dropLast(1)
+                    }
+                },
+            )
+        }
+        val soon = late(500)
+        soon.empty("12345")
+        assertEquals("" to 5, soon.number to soon.did.count { it == "delete" })
+        val never = late(2_000)
+        never.empty("12345")
+        assertEquals("12345" to listOf("long", "delete"), never.number to never.did)
+    }
+
+    // The app can put another screen up between any two steps, with a look-alike at each place.
+    @Test
+    fun nothingIsPressedOnceTheDialPadIsAnotherOne() = runTest {
+        fun moved(at: Int) = PhoneApp("12345", beforeFind = { if (it == at) window = 2 })
+        val call = moved(1)
+        assertEquals(Pressed.REFUSED, call.call("12345"))
+        assertEquals(emptyList<String>(), call.did)
+        for ((at, did) in listOf(1 to emptyList(), 2 to emptyList(), 3 to listOf("long"), 4 to listOf("long", "delete"))) {
+            val app = moved(at)
+            app.empty("12345")
+            assertEquals("look $at", did, app.did)
+        }
     }
 
     @Test
     fun aStoppedCommandPressesNothing() = runTest {
         suspend fun stoppedAt(read: Int, run: suspend PhoneApp.() -> Unit): List<String> {
             var job: Job? = null
-            val app = PhoneApp("12345", longPress = { true }, beforeRead = { _, now -> if (now == read) job!!.cancel() })
+            val app = PhoneApp("12345", beforeRead = { now -> if (now == read) job!!.cancel() })
             launch {
                 job = coroutineContext.job
                 app.run()
             }.join()
             return app.did
         }
-        for (read in 1..6) assertEquals("Call, read $read", emptyList<String>(), stoppedAt(read) { call("12345") })
+        for (read in 1..3) assertEquals("Call, read $read", emptyList<String>(), stoppedAt(read) { call("12345") })
         for (read in 4..6) assertEquals("read $read", emptyList<String>(), stoppedAt(read) { empty("12345") })
         for (read in 7..9) assertEquals("read $read", listOf("long"), stoppedAt(read) { empty("12345") })
     }

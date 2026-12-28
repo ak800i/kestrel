@@ -4,147 +4,138 @@ import dev.kestrel.commands.phone.PhoneNumbers
 import dev.kestrel.screen.model.ScreenElement
 import dev.kestrel.screen.model.ScreenSnapshot
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.kestrel.safety.EmergencyGuard as SafetyGuard
 
-/** The button of a phone app that calls the number of its dial pad, as [DialPad.callButton] finds it. */
-internal sealed interface CallButton {
-    class One(val element: ScreenElement) : CallButton
+/**
+ * One element of a dial pad with the app's live view behind it: two are equal when they are the same view, whatever it shows.
+ * Every read and action asks the app itself, which blocks for up to 5 s, and a "stop" does not interrupt it.
+ */
+internal interface DialPart {
+    val element: ScreenElement
 
-    /** No such button, or no dial pad whose button it could be. */
-    data object None : CallButton
+    /** The exact text that the app shows here now, empty for none, or null when Kestrel cannot read it. */
+    fun read(): String?
 
-    /** More than one button could be it, such as one of a call-history row, which calls someone else. */
-    data object Several : CallButton
+    /** Whether the app shows it now as a button that can be pressed. */
+    fun ready(): Boolean
+
+    fun click(): Boolean
+
+    fun longClick(): Boolean
 }
 
+/** What [DialPad.of] finds: the [DialPad], or why Kestrel presses nothing. */
+internal sealed interface FoundPad
+
+/** No dial pad that is identified without doubt. */
+internal data object NoPad : FoundPad
+
+/** More than one button could be Call, such as one of a call-history row, which calls someone else. */
+internal data object SeveralCallButtons : FoundPad
+
 /**
- * The one [field] of a phone app that holds the number which its Call and delete keys act on, and the app's [others], such as
- * a search field. A press acts on what [field] holds at that moment, so Kestrel reads it last, right before each press: a read
- * is a blocking binder call, which can wait for 5 s, and a "stop" does not interrupt it. Every `read` gives a field's text as
- * the app itself reports it now, empty for none, or null when Kestrel cannot read the field.
+ * The dial pad of a phone app, identified as a whole ([of]): one window with its [call] button, the [field] that holds the
+ * number which that button calls, and its [deleteKey], if any. [others] are the app's other text fields, such as a search
+ * field. Kestrel acts only on these parts, and only after [look] has found the same dial pad again.
  */
-internal class DialPad(val field: ScreenElement, private val others: List<ScreenElement>) {
+internal data class DialPad(val call: DialPart, val field: DialPart, val deleteKey: DialPart?, val others: List<DialPart>) : FoundPad {
+    private data class Shown(val number: String, val others: List<String>)
+
     /**
-     * Presses Call with [click] only while [field] shows exactly [digits], the number that Kestrel announced, and no other
-     * field shows another number: it checks before the button says that it is [ready], and again right before the click. Null
-     * once [click] went through; otherwise how the press ended.
+     * What the fields show, right before an action on [part]: null when [find] no longer gives this dial pad, when [part]
+     * cannot be pressed, or when a field cannot be read. The action takes whatever [field] holds then, so [field] is read last.
      */
-    suspend fun press(digits: String, read: suspend (ScreenElement) -> String?, ready: suspend () -> Boolean, click: suspend () -> Boolean): Pressed? {
-        check(digits, read)?.let { return it }
-        if (!ready()) return Pressed.REFUSED
-        // The phone app may change the number until the click, as after another DIAL or the owner's typing.
-        check(digits, read)?.let { return it }
-        return if (click()) null else Pressed.REFUSED
+    private suspend fun look(find: suspend () -> FoundPad, part: DialPart? = null): Shown? {
+        if (find() != this || part?.ready() == false) return null
+        val around = others.map { it.read() ?: return null }
+        val number = field.read() ?: return null
+        currentCoroutineContext().ensureActive()
+        return Shown(number, around)
     }
 
     /**
-     * Null when the fields show [digits]; REFUSED when one could not be read or [field] is empty, because Kestrel cannot check
-     * the number then; OTHER_NUMBER for any other number, also one that differs only in its "+", "*", "#", pause or wait, while
-     * the phone app's spaces and dashes may differ.
+     * Presses Call only while [field] shows exactly [digits], the number that Kestrel announced, and no other field shows
+     * another number: one that differs only in its "+", "*", "#", pause or wait is another one, while the phone app's spaces
+     * and dashes may differ. Null once the press went through; otherwise how it ended.
      */
-    private suspend fun check(digits: String, read: suspend (ScreenElement) -> String?): Pressed? {
-        val around = others.map { it to read(it) }
-        val number = read(field)
-        currentCoroutineContext().ensureActive()
+    suspend fun press(digits: String, find: suspend () -> FoundPad): Pressed? {
+        val shown = look(find, call) ?: return Pressed.REFUSED
+        fun another(text: String) = PhoneNumbers.dialable(text) != digits
         return when {
-            number.isNullOrBlank() || around.any { (_, text) -> text == null } -> Pressed.REFUSED
-            PhoneNumbers.dialable(number) != digits -> Pressed.OTHER_NUMBER
-            around.any { (other, text) -> AndroidDialer.showsNumber(other, text) && PhoneNumbers.dialable(text.orEmpty()) != digits } -> Pressed.OTHER_NUMBER
-            else -> null
+            shown.number.isBlank() -> Pressed.REFUSED
+            another(shown.number) -> Pressed.OTHER_NUMBER
+            others.zip(shown.others).any { (other, text) -> SafetyGuard.showsNumber(other.element, text) && another(text) } -> Pressed.OTHER_NUMBER
+            call.click() -> null
+            else -> Pressed.REFUSED
         }
     }
 
     /**
      * Empties [field] while it shows [digits], before a DIAL with [digits] (the controller's decision on Task 6's review):
      * Google's phone app keeps its own number empty after a DIAL with the number that its field already shows, and its call
-     * button then calls no one. Kestrel tries [clear], the field's own set-text action; then [longDelete], a long press on the
-     * phone app's delete key, which empties Google's field; and then [delete], one press of that key for each character left.
-     *
-     * A press takes a character of whatever the field holds. So before each one, after the key said that it is [ready], every
-     * other field must show what it showed at the start, and [field] the number as Kestrel's own accepted presses left it: any
-     * other change is someone else's, and Kestrel stops. True when the field no longer shows [digits].
+     * button then calls no one. Kestrel tries [clear], the field's own set-text action; then a long press on the delete key,
+     * which empties Google's field; and only when the app refuses that one, single presses. Each step needs every field exactly
+     * as the step before left it, and each single press must take exactly the last character; anything else ends it.
      */
-    suspend fun empty(
-        digits: String,
-        read: suspend (ScreenElement) -> String?,
-        clear: suspend () -> Boolean,
-        ready: suspend () -> Boolean,
-        longDelete: suspend () -> Boolean,
-        delete: suspend () -> Boolean,
-    ): Boolean {
-        val around = others.map { read(it) }
-        val start = read(field) ?: return false
-        if (PhoneNumbers.dialable(start) != digits) return true
-
-        // What the field shows, null when Kestrel cannot tell, and whether the key may be pressed as far as the rest goes.
-        var number: String? = digits
-        var mayPress = false
-        suspend fun look() {
-            val key = ready()
-            val now = others.map { read(it) }
-            val text = read(field)
-            currentCoroutineContext().ensureActive()
-            // The start of a number, such as "+" alone, is none by itself.
-            number = text?.let { if (it.isBlank()) "" else PhoneNumbers.dialable(it) ?: it.trim().takeIf(digits::startsWith) }
-            mayPress = key && null !in now && now == around
+    suspend fun empty(digits: String, find: suspend () -> FoundPad, clear: suspend () -> Boolean) {
+        var held = look(find) ?: return
+        if (PhoneNumbers.dialable(held.number) != digits || clear()) return
+        val key = deleteKey ?: return
+        if (look(find, key) != held) return
+        if (key.longClick()) {
+            awaitChange(held.number)
+            return
         }
-
-        fun gone() = number != null && number != digits
-        val cleared = clear()
-        look()
-        if (cleared || number != digits || !mayPress) return gone()
-        val held = longDelete()
-        look()
-        var left = number ?: return false
-        if (!(if (held) digits.startsWith(left) else left == digits)) return gone()
-        // Presses that the app took and whose effect the field does not show yet.
-        var unseen = 0
-        var presses = start.length + EXTRA_DELETES
-        while (left.isNotEmpty() && mayPress && presses-- > 0 && delete()) {
-            unseen++
-            look()
-            val now = number ?: return false
-            val taken = left.length - now.length
-            if (!left.startsWith(now) || taken > unseen) return gone()
-            unseen -= taken
-            left = now
+        while (held.number.isNotEmpty() && look(find, key) == held && key.click()) {
+            awaitChange(held.number)
+            held = held.copy(number = held.number.dropLast(1))
         }
-        return gone()
+    }
+
+    // Waits until [field] no longer shows [before]; the next [look] decides whether the change is Kestrel's.
+    private suspend fun awaitChange(before: String) {
+        withTimeoutOrNull(CHANGE_MILLIS) { while (field.read() == before) delay(POLL_MILLIS) }
     }
 
     companion object {
         private const val GOOGLE_CALL_BUTTON = ":id/dialpad_voice_call_button"
         private val CALL_NAMES = setOf("call", "dial", "voice call")
+        private const val CHANGE_MILLIS = 1_000L
+        private const val POLL_MILLIS = 100L
 
         /**
-         * The button that calls the number of [phoneApp]'s dial pad in [snapshot], in the window of its number field: Google's
-         * by its view ID, and only when no element there has that ID, the one clickable element named "Call", "Dial" or "Voice
-         * call" (design D11). A disabled button counts too: the dial pad's own can be the disabled one.
+         * The dial pad of [phoneApp] in [snapshot] (design D11). The app must show exactly one field for the number, by the view
+         * ID `digits`, or when none has it, by an input type for phone numbers. That field's window must have exactly one Call
+         * button, Google's by its view ID, or when none has it, by the name "Call", "Dial" or "Voice call", and at most one
+         * delete key. Each count takes every candidate, also one that is disabled, takes no touch or is not editable, so that
+         * another element is never left as the only one.
          */
-        fun callButton(snapshot: ScreenSnapshot, phoneApp: String): CallButton {
-            val window = of(snapshot, phoneApp)?.field?.windowId ?: return CallButton.None
-            val own = snapshot.elements.filter { it.packageName == phoneApp && it.windowId == window }
-            val buttons = own.filter { it.viewId?.endsWith(GOOGLE_CALL_BUTTON) == true }
-                .ifEmpty { own.filter { it.clickable && AndroidDialer.namesOf(snapshot, it).any { name -> name in CALL_NAMES } } }
-            return when (buttons.size) {
-                0 -> CallButton.None
-                1 -> buttons.single().takeIf { it.enabled }?.let(CallButton::One) ?: CallButton.None
-                else -> CallButton.Several
+        fun of(snapshot: ScreenSnapshot, phoneApp: String, part: (ScreenElement) -> DialPart): FoundPad {
+            val own = snapshot.elements.filter { it.packageName == phoneApp }
+            val field = own.filter(SafetyGuard::isDigits).ifEmpty { own.filter { it.phone } }.singleOrNull() ?: return NoPad
+            val window = own.filter { it.windowId == field.windowId }
+            val calls = window.filter { it.viewId?.endsWith(GOOGLE_CALL_BUTTON) == true }
+                .ifEmpty { window.filter { AndroidDialer.namesOf(snapshot, it).any(CALL_NAMES::contains) } }
+                .let { outermost(snapshot, it) }
+            val deleteKeys = outermost(snapshot, window.filter(SafetyGuard::isNamedDelete))
+            return when {
+                calls.size > 1 -> SeveralCallButtons
+                calls.isEmpty() || deleteKeys.size > 1 -> NoPad
+                else -> DialPad(
+                    part(calls.single()),
+                    part(field),
+                    deleteKeys.singleOrNull()?.let(part),
+                    own.filter { it != field && SafetyGuard.isNumberField(it) }.map(part),
+                )
             }
         }
 
-        // Presses of the delete key beyond the field's length, for a phone app that removes a separator with its own press.
-        private const val EXTRA_DELETES = 2
-
-        /**
-         * The dial pad of [phoneApp] in [snapshot], or null when it is not identified without doubt: its one field with the
-         * view ID `digits`, and only when no field has that ID, its one field that takes a phone number.
-         */
-        fun of(snapshot: ScreenSnapshot, phoneApp: String): DialPad? {
-            val fields = AndroidDialer.numberFields(snapshot, setOf(phoneApp))
-            val field = fields.filter(SafetyGuard::isDigits).ifEmpty { fields.filter { it.phone } }.singleOrNull() ?: return null
-            return DialPad(field, fields - field)
+        // A named text or icon inside a named button is that same button, so only the outermost one counts.
+        private fun outermost(snapshot: ScreenSnapshot, found: List<ScreenElement>): List<ScreenElement> = found.filter { element ->
+            generateSequence(element.parent) { snapshot.elements[it].parent }.none { snapshot.elements[it] in found }
         }
     }
 }
