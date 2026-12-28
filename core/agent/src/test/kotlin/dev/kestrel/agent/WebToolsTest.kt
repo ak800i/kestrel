@@ -95,6 +95,20 @@ class WebToolsTest {
         assertTrue(harness.model.requests.all { request -> request.tools.none { it.name.startsWith("web_") } })
     }
 
+    @Test
+    fun whatASearchCostsCountsForTheTaskAlsoWhenItFails() = runTest {
+        val harness = harness(call("web_search", null, null, null, "query" to "kestrels"))
+        harness.data.searchCost = ModelUsage("searching-model", 0.25, inputTokens = 900, outputTokens = 80)
+        harness.data.answer("web_search", DataResult.Failed("the web search took too long"))
+        harness.data.results.getValue("web_search").removeFirst()
+
+        val report = harness.run("Why do kestrels hover?")
+
+        assertEquals(harness.data.searchCost, report.usage.single { it.modelId == "searching-model" })
+        assertEquals(report.usage.sumOf { it.credits }, report.credits, 1e-9)
+        assertTrue(harness.lastRequestText().contains("failed: the web search took too long"))
+    }
+
     private fun textOf(text: String, vararg links: DataLine, title: String = "Kestrels", cut: Boolean = false) =
         DataResult.Text(DataLine("w1", listOf(DataField("title", title), DataField("site", "birds.example"))), text, links.toList(), cut)
 

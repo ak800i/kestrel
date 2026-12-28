@@ -901,6 +901,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         return response?.let(CompletionAudits::verdict) ?: Audit.Unavailable
     }
 
+    /** Counts [answered], what a web search cost, as the run's own (D55), so that its credits count for the round's limit too. */
+    fun spent(answered: ModelUsage) = usage.add(answered)
+
     // One request beside the run's steps to [role]'s model (plan 9B, Tasks 10 and 11), whose cost counts as the run's; null
     // after a provider's error or a timeout.
     private suspend fun aside(request: ChatRequest, what: String, role: ModelRole): PricedResponse? {

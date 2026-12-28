@@ -144,7 +144,9 @@ internal class AppGoalEnvironment(
             is RoundModels.Choice.Model -> choice.port
         }
         val overrides = space.overrides()
-        val agentSettings = overrides.applied(agentSettings())
+        val chosen = overrides.applied(agentSettings())
+        val search = WebAccess.search(chosen, model)
+        val agentSettings = chosen.copy(webSearch = search != null)
         // Plan 9B: a benchmark session's round, which only a debug build's hooks open, by their rules (BenchmarkRounds).
         val bench = benchmark?.takeIf { overrides.benchmark }
         if (bench?.refused(start.options, space.context) == true) {
@@ -160,7 +162,7 @@ internal class AppGoalEnvironment(
         val witness = witnesses?.invoke(start.options) ?: TaskWitness.NONE
         witness.settings(agentSettings)
         val round = evidences?.start(start.command, witness)
-        val web = webAccess.round(Capabilities.of(agentSettings), taskId)
+        val web = webAccess.round(Capabilities.of(agentSettings), taskId, search)
         val data = witness.watch(AndroidDataPort(context, agentSettings.agentFree::isAgentFree, web?.tool))
         // Read before the watcher starts, so that a failed read leaves no watcher on the screen.
         val names = knownNames()
@@ -238,7 +240,6 @@ internal class AppGoalEnvironment(
             emergency = EmergencyNumbers { digits -> AndroidDialer.emergency(telephony, digits) },
             phonePackages = EmergencyGuard.PHONE_PACKAGES + listOfNotNull(phoneApp),
             selfChatAliases = selfChatAliases,
-            webSearch = webAccess.hasSearch,
         )
     }
 

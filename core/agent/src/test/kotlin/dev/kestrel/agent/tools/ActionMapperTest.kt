@@ -1,5 +1,6 @@
 package dev.kestrel.agent.tools
 
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.observe.ObservationBuilder
 import dev.kestrel.agent.observe.ObservationInput
 import dev.kestrel.agent.observe.Quoting
@@ -222,7 +223,7 @@ class ActionMapperTest {
         override suspend fun navigate(app: NavigationApp, to: String, mode: TravelMode?) = ok.also { calls += "navigate" }
         override suspend fun addContact(name: String, number: String) = ok.also { calls += "addContact" }
         override suspend fun deleteContact(ref: String) = ok.also { calls += "deleteContact $ref" }
-        override suspend fun webSearch(query: String) = ok.also { calls += "webSearch $query" }
+        override suspend fun webSearch(query: String, spent: (ModelUsage) -> Unit) = ok.also { calls += "webSearch $query" }
         override suspend fun webFetch(address: String) = ok.also { calls += "webFetch $address" }
         override val webAddresses = emptyMap<String, String>()
         override fun forgetTask() = Unit

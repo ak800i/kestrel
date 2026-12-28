@@ -96,7 +96,7 @@ internal class DataSteps(private val run: TaskRun) {
                 is Clearance.Go -> clearance
             }
             val front = ScreenTree.frontWindow(before)?.packageName
-            val result = runAllowed(call, front) { ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contact?.ref, resultAddress) } ?: return Done(call.tool, Outcome.PermissionRefused)
+            val result = runAllowed(call, front) { ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contact?.ref, resultAddress, run::spent) } ?: return Done(call.tool, Outcome.PermissionRefused)
             if (result is DataResult.Failed) return Done(call.tool, Outcome.Failed(result.reason), detail = detail(call), data = failedLines(result))
             if (result is DataResult.Text) return page(call, result)
             var scheduled: DataResult.Ok? = null

@@ -172,6 +172,7 @@ import dev.kestrel.privacy.network.NetworkLogWriter
 import dev.kestrel.privacy.network.NetworkPolicy
 import dev.kestrel.privacy.network.TaskTag
 import dev.kestrel.privacy.settings.SettingKey
+import dev.kestrel.privacy.web.PageRenderer
 import dev.kestrel.privacy.web.WebClient
 import dev.kestrel.providers.catalog.Catalog
 import dev.kestrel.providers.chat.CacheFields
@@ -712,8 +713,10 @@ class AppGraph(context: Context) {
     // Built on first use, like the gateway.
     private val webClient: WebClient by lazy { WebClient(network, versionName) }
 
-    /** The web access of a round with Full network access (D55). It has no search service yet. */
-    internal val webAccess = WebAccess(networkPolicy::openWeb, { address, taskId -> webClient.get(address, taskId) })
+    private val pageRenderer: PageRenderer by lazy { PageRenderer(appContext, webClient) }
+
+    /** The web access of a round with Full network access (D55). */
+    private val webAccess = WebAccess(networkPolicy::openWeb, { address, taskId -> webClient.get(address, taskId) }, { page, taskId -> pageRenderer.render(page, taskId) })
 
     /** What each round of a goal needs from Kestrel's parts (design 5.5 and 7.1 of sub-project 7); the debug hooks read it. */
     internal val goalEnvironment: AppGoalEnvironment by lazy {

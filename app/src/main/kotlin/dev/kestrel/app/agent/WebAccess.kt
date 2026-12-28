@@ -1,25 +1,35 @@
 package dev.kestrel.app.agent
 
+import dev.kestrel.agent.AgentSettings
+import dev.kestrel.agent.port.ModelPort
+import dev.kestrel.agent.port.ProviderSearch
 import dev.kestrel.agent.tools.Capabilities
-import dev.kestrel.datatools.web.WebSearch
 import dev.kestrel.datatools.web.WebTool
+import dev.kestrel.privacy.web.Rendering
 import dev.kestrel.privacy.web.WebAnswer
 
 /**
  * What web research (D55) needs from Kestrel's parts: [openLease] opens the network gateway for the web, [fetch] requests
- * one page for a task, and [search] is the search service, which Kestrel does not have yet.
+ * one page for a task, and [render] gives a page as its scripts write it.
  */
 internal class WebAccess(
     private val openLease: () -> AutoCloseable,
     private val fetch: suspend (address: String, taskId: String) -> WebAnswer,
-    private val search: WebSearch? = null,
+    private val render: suspend (page: WebAnswer.Page, taskId: String) -> Rendering,
 ) {
-    val hasSearch: Boolean get() = search != null
-
-    /** The web access of the round [taskId], or null when its [capabilities] have none. It reaches nothing before [RoundWeb.open]. */
-    fun round(capabilities: Capabilities, taskId: String): RoundWeb? {
+    /**
+     * The web access of the round [taskId] with [search], its profile's search, or null when its [capabilities] have none.
+     * It reaches nothing before [RoundWeb.open].
+     */
+    fun round(capabilities: Capabilities, taskId: String, search: ProviderSearch?): RoundWeb? {
         if (!capabilities.web) return null
-        return RoundWeb(WebTool({ address -> fetch(address, taskId) }, search), openLease)
+        val tool = WebTool({ fetch(it, taskId) }, { render(it, taskId) }, search?.let { service -> { query -> service.search(query, taskId) } })
+        return RoundWeb(tool, openLease)
+    }
+
+    companion object {
+        /** The search of a round with [settings] and [model]; a round without web access does not ask for it. */
+        suspend fun search(settings: AgentSettings, model: ModelPort): ProviderSearch? = if (Capabilities.of(settings).web) model.webSearch() else null
     }
 }
 

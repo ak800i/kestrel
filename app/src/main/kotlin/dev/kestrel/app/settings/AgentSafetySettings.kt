@@ -58,7 +58,7 @@ internal fun AgentSafetySettings(data: SettingsData) {
     val current = safety ?: return
     SectionTitle(stringResource(R.string.safety_mode))
     for (choice in MODES) {
-        DetailedChoice(choice.title, choice.detail, selected = current.mode == choice.mode) {
+        DetailedChoice(choice.title, stringResource(choice.detail), selected = current.mode == choice.mode) {
             now(scope) { data.setSafety { it.copy(mode = choice.mode) } }
         }
     }
@@ -79,7 +79,7 @@ internal fun AgentSafetySettings(data: SettingsData) {
 
 /** One of a page's choices with what it does; the whole row is one radio button, so that its title names it for Voice Access and TalkBack. */
 @Composable
-internal fun DetailedChoice(@StringRes title: Int, @StringRes detail: Int, selected: Boolean, enabled: Boolean = true, onChoose: () -> Unit) {
+internal fun DetailedChoice(@StringRes title: Int, detail: String, selected: Boolean, enabled: Boolean = true, onChoose: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -90,7 +90,7 @@ internal fun DetailedChoice(@StringRes title: Int, @StringRes detail: Int, selec
         RadioButton(selected = selected, onClick = null, enabled = enabled)
         Column(Modifier.padding(start = 8.dp)) {
             Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
-            Text(stringResource(detail), style = MaterialTheme.typography.bodySmall)
+            Text(detail, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

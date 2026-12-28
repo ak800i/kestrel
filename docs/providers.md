@@ -13,13 +13,13 @@ Profiles are set up on the page "Providers and profiles" of Kestrel's settings. 
 
 ## Copilot's web search
 
-A Copilot profile can search the web, and no other provider's profile can (`ProfileClient.hasWebSearch` and `search`). The search is a request to one of Copilot's models on `/responses` with OpenAI's hosted tool `web_search`. The profile's lightweight model runs it when Copilot serves that model on `/responses`; otherwise GPT-6 Luna does, when the subscription offers it. A model that is pinned to a conversation does not change this, because it can cost far more. No task uses the search yet.
+A Copilot profile can search the web, and no other provider's profile can (`ProfileClient.hasWebSearch` and `search`). The search is a request to one of Copilot's models on `/responses` with OpenAI's hosted tool `web_search`. The profile's lightweight model runs it when Copilot serves that model on `/responses`; otherwise GPT-6 Luna does, when the subscription offers it. A model that is pinned to a conversation does not change this, because it can cost far more. A task uses it as `web_search` while Network access is on Full.
 
-**GitHub does not document this tool for Copilot's API, so it may stop working at any time.** A search then fails with a reason, and nothing else in Kestrel depends on it.
+**GitHub does not document this tool for Copilot's API, so it may stop working at any time.** A search then fails with a reason, and the agent opens its searches in the browser on the screen.
 
 - **Results.** A search gives up to 8 pages, each with a title, an address and a summary. The title and the `https` address come only from the search's own citations; an address that the model merely wrote is left out. The summary is the model's own sentence about the page, not a quote from it. The search reports no dates.
 - **Failures.** A search that fails names one reason: not available, refused, timed out, unreachable, not searched (the model answered from memory) or unreadable. It has a limit of 30 s and is never tried again.
-- **Cost.** Each search costs tokens like any model request and counts in the month's spending. On 2026-12-28, 18 of 18 searches worked. Seventeen took 2 to 7 s and cost 0.05 to 0.16 AI Credits each by Kestrel's prices; the first took 9 s and cost 0.18. Copilot's replies name no credits, and GitHub's price list names no extra fee for a search (read on 2026-12-28).
+- **Cost.** Each search costs tokens like any model request and counts in the month's spending and in the task's own credits. On 2026-12-28, 18 of 18 searches worked. Seventeen took 2 to 7 s and cost 0.05 to 0.16 AI Credits each by Kestrel's prices; the first took 9 s and cost 0.18. Copilot's replies name no credits, and GitHub's price list names no extra fee for a search (read on 2026-12-28).
 
 Copilot's MCP endpoint (`/mcp/`) is not used: on 2026-12-28 it offered the owner's account 50 GitHub tools and no web search.
 

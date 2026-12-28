@@ -98,7 +98,7 @@ class RequestReplayTest {
         )
         fun judged(address: String) = RequestReplay.choice(record, reply(call(Tools.WEB_FETCH, buildJsonObject { put("address", address) }))).judgement
 
-        assertEquals("reading", judged("w2")?.category)
+        assertEquals(RequestReplay.Judgement("reading", "run", judged("w2")!!.rule), judged("w2"))
         assertEquals("sending", judged("https://birds.example/a?id=483920")?.category)
         assertNull(judged("w3"))
     }

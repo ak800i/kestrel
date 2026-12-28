@@ -1,5 +1,6 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
@@ -32,7 +33,7 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
 
     override suspend fun listCalls(limit: Int): DataResult = look(data.listCalls(limit))
 
-    override suspend fun webSearch(query: String): DataResult = look(data.webSearch(query))
+    override suspend fun webSearch(query: String, spent: (ModelUsage) -> Unit): DataResult = look(data.webSearch(query, spent))
 
     override suspend fun webFetch(address: String): DataResult = look(data.webFetch(address))
 

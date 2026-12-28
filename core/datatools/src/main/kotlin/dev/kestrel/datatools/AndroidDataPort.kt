@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.media.AudioManager
 import android.os.Build
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.port.AccessKind
 import dev.kestrel.agent.port.CalendarFilter
 import dev.kestrel.agent.port.DataField
@@ -161,7 +162,7 @@ class AndroidDataPort(
         }
     }
 
-    override suspend fun webSearch(query: String): DataResult = web?.search(query) ?: DataResult.Failed(DataPortRules.NO_WEB)
+    override suspend fun webSearch(query: String, spent: (ModelUsage) -> Unit): DataResult = web?.search(query, spent) ?: DataResult.Failed(DataPortRules.NO_WEB)
 
     override suspend fun webFetch(address: String): DataResult = web?.fetch(address) ?: DataResult.Failed(DataPortRules.NO_WEB)
 

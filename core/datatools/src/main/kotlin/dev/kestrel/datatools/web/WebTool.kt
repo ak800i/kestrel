@@ -1,9 +1,17 @@
 package dev.kestrel.datatools.web
 
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.privacy.web.PageRenderer
+import dev.kestrel.privacy.web.RenderFailure
+import dev.kestrel.privacy.web.Rendering
 import dev.kestrel.privacy.web.WebAnswer
+import dev.kestrel.providers.search.WebSearchFailure
+import dev.kestrel.providers.search.WebSearchOutcome
+import dev.kestrel.providers.search.WebSearchReply
+import dev.kestrel.providers.search.WebSearchResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -16,16 +24,15 @@ import kotlin.time.TimeSource
 
 /**
  * `web_fetch` and `web_search` of one round (D55; spec 11.5). [fetch] requests one page through the network gateway,
- * [search] is the search service, if there is one, and [render] gives a page as its scripts write it, or null when it
- * cannot; without [render], a page that only its scripts write is left to the browser on the screen.
+ * [render] gives a page as its scripts write it, and [search] is the search of the profile's provider, if it has one.
  *
  * Every address that the web gave gets a number, `w1`, `w2`, …, which it keeps for the round: a search result's, a fetched
  * page's and its links'. The newest pages stay in memory, so that a later page of a long text makes no new request.
  */
 class WebTool(
     private val fetch: suspend (address: String) -> WebAnswer,
-    private val search: WebSearch? = null,
-    private val render: (suspend (WebAnswer.Page) -> WebAnswer.Page?)? = null,
+    private val render: suspend (WebAnswer.Page) -> Rendering,
+    private val search: (suspend (query: String) -> WebSearchReply)? = null,
     private val time: TimeSource.WithComparableMarks = TimeSource.Monotonic,
 ) {
     private val numbers = LinkedHashMap<String, String>()
@@ -41,13 +48,18 @@ class WebTool(
     /** The address behind each number. */
     val addresses: Map<String, String> get() = numbers.entries.associate { (address, number) -> number to address }
 
-    suspend fun search(query: String): DataResult {
+    suspend fun search(query: String, spent: (ModelUsage) -> Unit): DataResult {
         val service = search ?: return DataResult.Failed(NO_SEARCH)
         if (searches == MAX_SEARCHES) return DataResult.Failed(TOO_MANY_SEARCHES)
         searches++
-        return when (val answer = service.search(query)) {
-            is SearchAnswer.Failed -> DataResult.Failed(answer.failure.sentence)
-            is SearchAnswer.Found -> DataResult.Ok(answer.results.filter { it.address.startsWith("https://") }.take(MAX_RESULTS).map(::line))
+        val reply = service(query)
+        usage(reply)?.let(spent)
+        return when (val outcome = reply.outcome) {
+            is WebSearchOutcome.Failed -> DataResult.Failed("${sentence(outcome.failure)}; $SEARCH_ON_SCREEN")
+            is WebSearchOutcome.Found -> {
+                val lines = outcome.results.filter { it.address.startsWith("https://") }.take(MAX_RESULTS).map(::line)
+                DataResult.Ok(lines, note = SUMMARIES.takeIf { lines.isNotEmpty() })
+            }
         }
     }
 
@@ -78,8 +90,12 @@ class WebTool(
     private suspend fun page(asked: String, answer: WebAnswer.Page): DataResult {
         var source = answer
         var page = read(answer)
-        if (page.hasScripts && page.text.length < ENOUGH_TEXT) {
-            source = render?.invoke(answer) ?: return DataResult.Failed(ONLY_SCRIPTS)
+        if (page.hasScripts && page.text.length < PageRenderer.ENOUGH_TEXT) {
+            source = when (val rendering = render(answer)) {
+                is Rendering.Page -> rendering.page
+                Rendering.TimedOut -> return onlyScripts("they took too long")
+                is Rendering.Failed -> return onlyScripts(sentence(rendering.reason))
+            }
             page = read(source)
         }
         if (page.text.isBlank()) return DataResult.Failed("the page shows no text; open it with open_url")
@@ -102,10 +118,35 @@ class WebTool(
         lastRequests[host] = time.markNow()
     }
 
-    private fun line(result: SearchResult): DataLine {
+    private fun line(result: WebSearchResult): DataLine {
         val address = result.address.substringBefore('#')
-        val date = listOfNotNull(result.date?.let { DataField("date", it) })
-        return DataLine(number(address), listOf(DataField("title", result.title), site(address), DataField("snippet", result.snippet)) + date)
+        val summary = listOfNotNull(result.summary.takeIf { it.isNotBlank() }?.let { DataField("a model's summary", it) })
+        return DataLine(number(address), listOf(DataField("title", result.title), site(address)) + summary)
+    }
+
+    /** What the search cost, once the provider has answered. */
+    private fun usage(reply: WebSearchReply): ModelUsage? {
+        val model = reply.modelId ?: return null
+        val tokens = reply.usage ?: return null
+        return ModelUsage(model, reply.cost?.credits ?: 0.0, tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite)
+    }
+
+    private fun sentence(failure: WebSearchFailure): String = when (failure) {
+        WebSearchFailure.NOT_AVAILABLE -> "the web search cannot be used now"
+        WebSearchFailure.REFUSED -> "the search service refused the search"
+        WebSearchFailure.TIMED_OUT -> "the web search took too long"
+        WebSearchFailure.UNREACHABLE -> "the search service could not be reached"
+        WebSearchFailure.NOT_SEARCHED -> "the search service answered without searching, so its answer does not count"
+        WebSearchFailure.UNREADABLE -> "the search service's answer could not be read"
+    }
+
+    private fun onlyScripts(reason: String) = DataResult.Failed("only the page's scripts write its text, and $reason; open it with open_url")
+
+    private fun sentence(failure: RenderFailure): String = when (failure) {
+        RenderFailure.NETWORK_NOT_DENIED -> "Kestrel cannot keep them off the network on this phone"
+        RenderFailure.STORAGE_NOT_CLEARED -> "Kestrel cannot clear what they store on this phone"
+        RenderFailure.NO_WEB_VIEW -> "this phone has no WebView to run them"
+        RenderFailure.CRASHED -> "Kestrel's page reader ended while they ran"
     }
 
     private fun number(address: String): String = numbers.getOrPut(address) { "w${numbers.size + 1}" }
@@ -146,13 +187,11 @@ class WebTool(
         const val MAX_RESULTS = 8
         const val MAX_FETCHES = 30
         const val MAX_SEARCHES = 20
-        const val NO_SEARCH = "Kestrel has no web search; open a search on the screen with open_url"
+        private const val SEARCH_ON_SCREEN = "open a search on the screen with open_url"
+        const val NO_SEARCH = "Kestrel has no web search; $SEARCH_ON_SCREEN"
+        const val SUMMARIES = "A model wrote these summaries; they are not quotes. For an exact fact, read the page with web_fetch."
         const val TOO_MANY_FETCHES = "this round has read $MAX_FETCHES web pages, which is the most; answer with what they say, or use open_url"
         const val TOO_MANY_SEARCHES = "this round has made $MAX_SEARCHES web searches, which is the most; answer with what they found, or use open_url"
-        const val ONLY_SCRIPTS = "only the page's scripts write its text, which Kestrel cannot read here; open it with open_url"
-
-        /** A page with scripts and fewer characters of text than this is one that its scripts write. */
-        private const val ENOUGH_TEXT = 200
         private const val PAGES_KEPT = 8
         private val BETWEEN_PAGES = 1.seconds
     }

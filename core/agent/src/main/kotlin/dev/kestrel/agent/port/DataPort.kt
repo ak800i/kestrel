@@ -1,5 +1,6 @@
 package dev.kestrel.agent.port
 
+import dev.kestrel.agent.ModelUsage
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -64,8 +65,11 @@ interface DataPort {
     /** Deletes the contact whose handle [ref] a `find_contact` line of this task carried, with every account's copy of it. */
     suspend fun deleteContact(ref: String): DataResult
 
-    /** Searches the web for [query], when a search service is available, and numbers the results (`w1`, `w2`, …) for the task (D55). */
-    suspend fun webSearch(query: String): DataResult
+    /**
+     * Searches the web for [query], when the profile's provider has a search, and numbers the results (`w1`, `w2`, …) for
+     * the task (D55). [spent] gets what the search cost as soon as the provider has answered, also when it found nothing.
+     */
+    suspend fun webSearch(query: String, spent: (ModelUsage) -> Unit): DataResult
 
     /**
      * Reads the page at the https [address], which the safety check has judged, and numbers the page and its links for the

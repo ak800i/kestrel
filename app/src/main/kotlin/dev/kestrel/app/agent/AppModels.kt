@@ -9,12 +9,15 @@ import dev.kestrel.agent.port.AppsPort
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.ModelChoice
 import dev.kestrel.agent.port.ModelPort
+import dev.kestrel.agent.port.ProviderSearch
 import dev.kestrel.agent.transcript.RunChoice
 import dev.kestrel.app.providers.ProviderGraph
 import dev.kestrel.providers.client.PlanLimits
 import dev.kestrel.providers.client.ProfileClient
 import dev.kestrel.providers.cost.PriceTable
 import dev.kestrel.providers.discovery.DiscoveredModel
+import dev.kestrel.providers.http.ProviderException
+import dev.kestrel.providers.http.RequestMeta
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProvidersSetting
 import kotlinx.coroutines.Dispatchers
@@ -47,8 +50,11 @@ internal class AppModels(
         val profile = selected.profile
         val info = ModelInfos.of(profile, graph.catalog.provider(profile.providerId), discovered(profile.id), lightweight).copy(choice = selected.choice)
         val chosen = if (lightweight == null) selected.client else withLightweight(graph, profile, lightweight, selected.roles)
-        return AppModelPort(info, cache, chosen::complete)
+        return AppModelPort(info, cache, { searchOf(chosen) }, chosen::complete)
     }
+
+    /** Whether a round of the default profile can search the web now (D55). */
+    suspend fun hasWebSearch(): Boolean = stored().repository.defaultClient()?.let { searchOf(it) } != null
 
     /**
      * How [choice] resolves now, by the rule of [port] ([resolve]); a debug build's installed model takes it, so that its
@@ -147,6 +153,16 @@ internal class AppModels(
             resolution.pinned?.let { return it }
             val fallback = defaultClient() ?: return null
             return Selection(fallback.profile, fallback, resolution.choice) { it }
+        }
+
+        /** The web search of [client]'s profile (D55), or null when it has none, or none that its sign-in may use now. */
+        suspend fun searchOf(client: ProfileClient): ProviderSearch? {
+            val has = try {
+                client.hasWebSearch()
+            } catch (e: ProviderException) {
+                false
+            }
+            return if (has) ProviderSearch { query, taskId -> client.search(query, RequestMeta(taskId, agentStep = true)) } else null
         }
 
         // A comparison run of the debug hook does not mark a ChatGPT plan's limit.

@@ -1,5 +1,6 @@
 package dev.kestrel.agent.testing
 
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.goal.Checklist
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.goal.HistoryPort
@@ -339,6 +340,9 @@ class FakeData : DataPort {
     /** The words that each `web_search` and the address that each `web_fetch` got, in order. */
     val webRequests = mutableListOf<String>()
 
+    /** What each `web_search` costs. */
+    var searchCost: ModelUsage? = null
+
     /** The addresses behind the numbers of the task's web results. */
     override val webAddresses = mutableMapOf<String, String>()
 
@@ -376,7 +380,10 @@ class FakeData : DataPort {
     override suspend fun navigate(app: NavigationApp, to: String, mode: TravelMode?) = next("navigate").also { names += to }
     override suspend fun addContact(name: String, number: String) = next("add_contact").also { names += name }
     override suspend fun deleteContact(ref: String) = next("delete_contact").also { refs += ref }
-    override suspend fun webSearch(query: String) = next("web_search").also { webRequests += query }
+    override suspend fun webSearch(query: String, spent: (ModelUsage) -> Unit): DataResult {
+        searchCost?.let(spent)
+        return next("web_search").also { webRequests += query }
+    }
     override suspend fun webFetch(address: String) = next("web_fetch").also { webRequests += address }
 
     override fun forgetTask() {

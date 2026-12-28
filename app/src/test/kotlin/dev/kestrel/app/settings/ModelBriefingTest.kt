@@ -36,14 +36,13 @@ class ModelBriefingTest {
     // D55: the briefing is what a round with the owner's network access sends.
     @Test
     fun theBriefingFollowsNetworkAccess() {
-        for (access in NetworkAccess.entries) {
-            val capabilities = Capabilities.of(dataTools = true, access)
+        for ((access, search) in NetworkAccess.entries.flatMap { listOf(it to false, it to true) }) {
+            val capabilities = Capabilities.of(dataTools = true, access, search)
             val briefing = ModelBriefing.text(marked = false, capabilities)
 
             assertTrue(briefing.startsWith(SystemPrompt.of(capabilities, marked = false)))
             assertEquals(access == NetworkAccess.FULL, briefing.contains("\n\n${Tools.WEB_FETCH}: "))
-            // No search service is available yet.
-            assertFalse(briefing.contains("\n\n${Tools.WEB_SEARCH}: "))
+            assertEquals(access == NetworkAccess.FULL && search, briefing.contains("\n\n${Tools.WEB_SEARCH}: "))
         }
     }
 }
