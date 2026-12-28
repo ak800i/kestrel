@@ -394,4 +394,6 @@ adb -s <serial> shell appops set --uid dev.kestrel MANAGE_EXTERNAL_STORAGE defau
 adb -s <serial> shell appops set dev.kestrel REQUEST_INSTALL_PACKAGES default
 ```
 
-What no instrumented test can show, because its own process ends: take the access back while a goal runs, and record whether the goal is held as after any other end of the process (main spec 14.4).
+What no instrumented test can show, because its own process ends, is the access taken back while a goal runs. Checked by hand on kestrel-api37b on 28 December 2026: Android ended Kestrel's process ("MANAGE_EXTERNAL_STORAGE changed" in `dumpsys activity exit-info dev.kestrel`), a new one ran within 2 seconds, and `conversation-state` answered `goal=interrupted`, so the goal is held as after any other end of the process (main spec 14.4).
+
+Play Protect asks about the test's APK, because it does not know it, and the test's finger answers "Install without scanning". Nothing is sent to Google. Before you run the installer's test, close an installer that you left open by hand: the hand-over ends only when no installer is in front.

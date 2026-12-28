@@ -18,8 +18,10 @@ import dev.kestrel.app.voice.VoiceTests
 import dev.kestrel.conversation.model.GoalPhase
 import dev.kestrel.datatools.files.AndroidFiles
 import dev.kestrel.datatools.files.FileAccess
+import dev.kestrel.datatools.files.FileTool
 import dev.kestrel.safety.AndroidInstaller
 import dev.kestrel.safety.HandOverKind
+import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenTree
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -115,7 +117,7 @@ class FileToolsDeviceTest {
 
     @Test
     fun kestrelsOwnFolderIsClosedInAnyLetterCase() = runBlocking {
-        for (path in listOf("Documents/Kestrel", "documents/kestrel", "Android/data")) assertTrue(path, files.list(path, null, null, FileSort.NAME, 1) is DataResult.Failed)
+        for (path in listOf("Documents/Kestrel", "documents/kestrel", "Android/data")) assertEquals(path, DataResult.Failed(FileTool.CLOSED), files.list(path, null, null, FileSort.NAME, 1))
     }
 
     @Test
@@ -160,7 +162,7 @@ class FileToolsDeviceTest {
         ) { "The task did not hand over to Android's installer" }
         assertTrue(frontPackage() in AndroidInstaller.PACKAGES)
         tap("Update", "Install")
-        tap("Done")
+        finishInstallation()
         val ended = AgentTests.ended(task)
 
         assertEquals(EndReason.FAILED_BY_MODEL, ended.report.end)
@@ -171,21 +173,36 @@ class FileToolsDeviceTest {
 
     private fun frontPackage(): String? = runBlocking { ScreenTree.frontWindow(screen.session.snapshots.current().snapshot)?.packageName }
 
+    private fun shown(app: Set<String>, labelled: (String) -> Boolean): IntRect? = runBlocking { screen.session.snapshots.current().snapshot }
+        .elements.firstOrNull { it.packageName in app && labelled(it.label.orEmpty()) }?.bounds
+
     // The owner's finger on the installer's button that has one of [labels].
     private fun tap(vararg labels: String) {
-        var bounds: String? = null
+        var bounds: IntRect? = null
+        check(VoiceTests.waitUntil(60_000) { shown(AndroidInstaller.PACKAGES) { label -> labels.any { it.equals(label, ignoreCase = true) } }.also { bounds = it } != null }) {
+            "Android's installer shows no ${labels.joinToString(" or ")}"
+        }
+        screen.shell("input tap ${bounds!!.centerX} ${bounds!!.centerY}")
+    }
+
+    // The owner's finger until the installer says "Done". Play Protect may ask first about an app that it does not know, and
+    // it refuses the app when nobody answers for a minute; its "Install without scanning" is the last line of a longer text.
+    private fun finishInstallation() {
+        val playStore = setOf("com.android.vending")
         check(
-            VoiceTests.waitUntil(60_000) {
-                val snapshot = runBlocking { screen.session.snapshots.current().snapshot }
-                bounds = snapshot.elements.firstOrNull { it.packageName in AndroidInstaller.PACKAGES && it.clickable && labels.any { label -> label.equals(it.label, ignoreCase = true) } }
-                    ?.bounds?.let { "${it.centerX} ${it.centerY}" }
-                bounds != null
+            VoiceTests.waitUntil(90_000) {
+                shown(playStore) { it.equals("More details", ignoreCase = true) }?.let { screen.shell("input tap ${it.centerX} ${it.centerY}") }
+                shown(playStore) { it.endsWith("Install without scanning") }?.let { screen.shell("input tap ${it.centerX} ${it.bottom - LINK_ABOVE_END}") }
+                shown(AndroidInstaller.PACKAGES) { it.equals("Done", ignoreCase = true) } != null
             },
-        ) { "Android's installer shows no ${labels.joinToString(" or ")}" }
-        screen.shell("input tap $bounds")
+        ) { "Android's installer did not finish" }
+        tap("Done")
     }
 
     private companion object {
         const val FOLDER = "Download/KestrelFileToolsTest"
+
+        /** Half of the link's line, in pixels. */
+        const val LINK_ABOVE_END = 26
     }
 }
