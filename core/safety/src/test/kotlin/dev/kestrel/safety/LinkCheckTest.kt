@@ -215,7 +215,7 @@ class LinkCheckTest {
 
     private fun search(query: String, owner: String) = LinkCheck.search(query, TaskSafety.start(owner))
 
-    // Spec 12.1 (D55): a search goes only to Kestrel's one search service, so it sends only an e-mail address or a long number
+    // Spec 12.1 (D55): a search goes only to the profile's own provider, so it sends only an e-mail address or a long number
     // that the owner did not say.
     @Test
     fun aSearchOfOrdinaryWordsShortNumbersAndDatesReads() {
