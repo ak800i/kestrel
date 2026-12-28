@@ -2135,3 +2135,32 @@ The health check delayed closing two captures after the tasks ended (`125635` on
 **Dial pad and read-back at `e79b3f228`.** The same 72 tests and the scripted typing check passed after one expectation changed. When focus moved after a commit, the editor now correctly reported `UNVERIFIED`, not `NOT_TAKEN`. The revised test failed with `NOT_TAKEN` when the old mapping was restored on purpose. All 11 CallCommandsTest cases passed on the first run.
 
 On the Galaxy A71, Samsung's empty dial pad showed one active dialer window with one editable `digits` field, one Call-named button (`dialButton`, not its container) and no delete key. The [structure read](../../testing.md#the-screens-device-tests) counted disabled nodes too. These counts meet `DialPad.of`'s conditions without needing the phone input type. No number was entered and no call was placed. The full alarm inventory matched before and after, and the phone returned to sleep. The check of the structure reader failed with zero matches instead of one when the name “Voice call” was left out on purpose.
+
+**Final device run.** After `8fd49a22`, all 11 CallCommandsTest cases passed. After merging `1bc638ac` at `7f7754ef4`, CallCommandsTest (11), TextEditorTest (17), TextCommandsTest (23) and TypeTest (8) passed again on kestrel-api37b, with no skips. The quick gates passed. The full script checks passed in both shells, with no analysis or line-ending problems.
+
+**AndroidWorld at `7f7754ef4`.** The native platform gate passed. The first attempt to start a pair found no cached app files and ran no task. The setup then populated the cache and verified it against the existing lock. The runs below used `-Command run -Tasks … -Parallel -Configuration b`. Each model ran the two SportsTracker checks first, then the twelve named tasks once. The pairs are separate from the table. All ten captures of the four runs passed the egress check.
+
+The `androidworld-run-20261228-` folders for Opus 5.6 were `025326` (2/2, 77.83 AI Credits) and `030247` (12/12, 471.33). For Astra they were `031527` (1/2, 89.52) and `032123` (9/12, 659.75). Both models passed the weekly activity count in the pair. Only Opus passed the total distance. These small sets are not full trials.
+
+| Task | A93 Opus | Opus now | A91 Astra | Astra now |
+| --- | ---: | ---: | ---: | ---: |
+| RecipeDeleteDuplicateRecipes | 0/1 | Pass | 3/3 | Pass |
+| RecipeDeleteDuplicateRecipes2 | 1/1 | Pass | 3/3 | Pass |
+| RecipeDeleteMultipleRecipesWithConstraint | 0/1 | Pass | 3/3 | Pass |
+| ExpenseDeleteDuplicates | 0/1 | Pass | 2/3 | Pass |
+| RetroPlaylistDuration | 0/1 | Pass | 2/3 | Fail |
+| SportsTrackerLongestDistanceActivity | 0/1 | Pass | 3/3 | Fail |
+| SportsTrackerTotalDistanceForCategoryOverInterval | 1/1 | Pass | 3/3 | Fail |
+| SportsTrackerTotalDurationForCategoryThisWeek | 1/1 | Pass | 3/3 | Pass |
+| SportsTrackerActivitiesCountForWeek | 0/1 | Pass | 2/3 | Pass |
+| TasksDueNextWeek | 1/1 | Pass | 3/3 | Pass |
+| TasksHighPriorityTasksDueOnDate | 1/1 | Pass | 3/3 | Pass |
+| TasksCompletedTasksForDate | 1/1 | Pass | 3/3 | Pass |
+
+**Copilot accepted signed thinking.** In the Opus pair, 11 successful step requests included a signature from an earlier Opus response in that attempt. In the twelve tasks, 92 did. The comparisons used `response.parts` and the next requests' `messages` in `requests\<attempt>.jsonl`. The transcripts had no failed request. This checks acceptance of the returned blocks, not how Copilot used them. No thinking text or signature is reproduced here.
+
+**Steps and answers.** All 28 openings stated the budget. Subsequent step requests showed the remaining steps. All 18 finishes on questions included `answer`. None failed for answer format. All 16 `type_text` calls completed, none with a line break. Opus had no rejected finish. Astra had four: two in the pair and two in the twelve tasks. An audit rejection does not spend a step (`TaskRun.taskSteps` subtracts it). In the distance pair, Astra's twentieth reply failed the audit, so both that request and the twenty-first showed one step left. The last reply was `fail`. No request showed zero left or offered an extra closing step, and no charged total exceeded the task's budget.
+
+**Astra's losses.** For the interval distance, the preliminary finish cited no evidence. The audit then rejected the estimate because the activity types were unconfirmed and the displayed distances were rounded to tens of metres. In the twelve tasks the audit again rejected the precision of that sum. Neither search had a trailing line break. For the longest distance, Astra spent its last actions inspecting one track and could not verify the requested sport. For the playlist it exceeded the duration limit and reached the final step with removal of another song still awaiting confirmation. The trajectories show no failed text edit behind these losses.
+
+**What a pass means.** Both models ended the constrained recipe task with `fail`, yet AndroidWorld passed them. Both saved instances had zero target rows and 29 other rows. Leaving the recipes alone met the database check. Astra also passed ExpenseDeleteDuplicates despite reporting failure: it deleted the duplicate, but the audit rejected its claim because it had not checked dates outside the filter. These are scores for the app's final state, not proof that the model verified completion.
