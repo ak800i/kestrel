@@ -84,7 +84,7 @@ $UpgradeTestAliasValue = 'contact Upgrade Mom'
 $UpgradeTestRoutineName = 'Upgrade views'
 $UpgradeTestSignature = 'fixtures.show.views'
 # RoutineSwitchTest checks these same requests. Only the first can replay a check box saved without its state.
-$UpgradeTestPhrasings = @(Get-Content -LiteralPath "$PSScriptRoot\..\..\core\agent\src\test\resources\upgrade-routine.txt")
+$UpgradeTestPhrasings = [IO.File]::ReadAllLines((Resolve-Path -LiteralPath "$PSScriptRoot\..\..\core\agent\src\test\resources\upgrade-routine.txt").ProviderPath)
 # Datamarking's mark, which stands for a space inside a quoted text of a request (Normalizer.DATAMARK).
 $UpgradeTestDatamark = [char]0x02C6
 
