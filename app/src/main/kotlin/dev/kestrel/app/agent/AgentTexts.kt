@@ -12,7 +12,8 @@ import dev.kestrel.conversation.ConversationTexts
  * finished task's confirmed sends first, also when Kestrel could not check the result, because the model leaves them to
  * Kestrel, then the model's summary; any other end its reason's sentence and then what the task did, from its ledger ("I
  * opened Viber and typed the message."), or [Ledger.nothing]'s sentence. The model's own
- * text comes already in its spoken form (placeholders as their kinds' words, at most 600 characters, D17 and D24).
+ * text comes already in its spoken form (placeholders as their kinds' words, D17 and D24), with an exact answer that the
+ * summary left out after it (spec 11.4).
  */
 internal object AgentTexts {
     const val COULD_NOT_START = "I couldn't start the task."
