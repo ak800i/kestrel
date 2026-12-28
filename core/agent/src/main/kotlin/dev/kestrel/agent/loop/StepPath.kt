@@ -31,10 +31,11 @@ internal class StepPath {
 
     /**
      * A step of [tool] starts; [typed] is where the text that it types came from, [field] the field that it types into, and
-     * [front] the app in front of the screen that the model saw for it.
+     * [front] the app in front of the screen that the model saw for it; [cited] are the numbers of the run's steps that a
+     * `finish` names as its evidence.
      */
-    fun started(tool: String, typed: TypedSource?, field: FieldKind?, front: String?) {
-        steps += StepNote(tool, typed, field, front = front)
+    fun started(tool: String, typed: TypedSource?, field: FieldKind?, front: String?, cited: List<Int> = emptyList()) {
+        steps += StepNote(tool, typed, field, front = front, cited = cited.mapNotNull { steps.getOrNull(it - 1)?.tool })
         open = true
     }
 

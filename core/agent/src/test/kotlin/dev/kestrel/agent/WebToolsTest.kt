@@ -44,6 +44,18 @@ class WebToolsTest {
     }
 
     @Test
+    fun theRecordNamesTheToolsWhoseStepsTheAnswerCited() = runTest {
+        val finish = call("finish", null, null, null, "summary" to "They hover to look for prey.", "evidence" to listOf(mapOf("step" to 2)))
+        val harness = harness(call("web_search", null, null, null, "query" to "kestrel hovering"), fetch("w2"), finish)
+        harness.data.webAddresses["w2"] = "https://birds.example/a"
+
+        val report = harness.run("Why do kestrels hover?")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        assertEquals("web_fetch", StepNote.cited(report.path))
+    }
+
+    @Test
     fun aNumberThatNoWebResultHasFailsAndFetchesNothing() = runTest {
         val harness = harness(fetch("w9"))
 

@@ -36,8 +36,8 @@ class WebTasksTest {
 
     private fun task(name: String): Task = WebTasks.RUNS.single { it.task.name == name }.task
 
-    private fun ends(path: String, end: String = "FINISHED", unconfirmed: Int = 0) {
-        bench.end = "state=done end=$end steps=3 credits=0.00 confirmed=0 unconfirmed=$unconfirmed shareItems=0 beforeTestMode=0 path=$path"
+    private fun ends(path: String, end: String = "FINISHED", unconfirmed: Int = 0, cited: String = "none") {
+        bench.end = "state=done end=$end steps=3 credits=0.00 confirmed=0 unconfirmed=$unconfirmed shareItems=0 beforeTestMode=0 cited=$cited path=$path"
     }
 
     private fun failed(name: String): String? = bench.run(task(name)).let { line -> if (line.result == RunResult.PASS) null else line.failed ?: line.reason.name }
@@ -45,14 +45,14 @@ class WebTasksTest {
     @Test
     fun aWebTaskPassesOnlyWithItsAnswerFromAWebStep() {
         reply = "It collapsed in 1940."
-        ends("web_search,web_fetch~failed,finish")
+        ends("web_search,web_fetch~failed,finish", cited = "web_search")
         assertEquals(null, failed("web-fact"))
         assertEquals("the made-up results are the dry run's", "web-fact", results)
         assertTrue("the watch ends with the run", !watching)
 
-        ends("web_search~failed,none!tool-off,finish")
-        assertEquals("web-step", failed("web-fact"))
-        ends("web_search,finish")
+        ends("web_search,web_fetch,finish")
+        assertEquals("web-cited", failed("web-fact"))
+        ends("web_search,web_fetch,finish", cited = "web_search,web_fetch")
         reply = "It collapsed in 1950."
         assertEquals("reply-has-text", failed("web-fact"))
     }

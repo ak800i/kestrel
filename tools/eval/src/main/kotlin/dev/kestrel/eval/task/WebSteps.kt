@@ -54,6 +54,15 @@ data class WebStepDone(val tools: Set<String>) : Check {
         answer["path"].orEmpty().split(',', '|').any { step -> tools.any { step == it || step == "$it+confirm" } }
 }
 
+/** The answer that ended the run cited a step of one of [tools] as its evidence (agent-task's `cited`), which Kestrel lets only a step with a result be. */
+data class WebStepCited(val tools: Set<String>) : Check {
+    override val wire: String get() = "web-cited"
+
+    override val needsTask: Boolean get() = true
+
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = answer["cited"].orEmpty().split(',').any { it in tools }
+}
+
 /** Kestrel asked the owner nothing during the run. */
 data object NothingAsked : Check {
     override val wire: String get() = "nothing-asked"

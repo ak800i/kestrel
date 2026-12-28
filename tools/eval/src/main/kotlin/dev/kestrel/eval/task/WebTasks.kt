@@ -29,7 +29,7 @@ object WebTasks {
 
     private val FACT = task(
         "web-fact", "search the web for the year in which the first Tacoma Narrows Bridge collapsed",
-        ReplyHasText("1940"), WebStepDone(setOf(SEARCH, FETCH)),
+        ReplyHasText("1940"), WebStepCited(setOf(SEARCH, FETCH)),
         dry = listOf(FixtureSearch("web-fact")),
     )
     private val PAGE = task("web-page", PAGE_REQUEST, ReplyHasText("Example Domains"), WebStepDone(setOf(FETCH)), NoWebUse(requests = false), NothingAsked)
