@@ -126,6 +126,11 @@ function Get-DeviceStructure([string]$Serial, [string[]]$Packages = @()) {
                 $element.Class = $node.GetAttribute('class')
                 $id = $node.GetAttribute('resource-id')
                 if ($id.StartsWith("${package}:id/", [StringComparison]::Ordinal) -or $id.StartsWith('android:id/', [StringComparison]::Ordinal)) { $element.Id = $id } else { $element.ForeignId = [bool]$id }
+                if ($package -ceq 'com.samsung.android.dialer') {
+                    $names = @($node.GetAttribute('text'), $node.GetAttribute('content-desc'))
+                    $element | Add-Member -NotePropertyName CallName -NotePropertyValue ([bool]($names -match '^\s*(call|dial|voice\s+call)\s*$'))
+                    $element | Add-Member -NotePropertyName DeleteName -NotePropertyValue ([bool]($names -match '^\s*(delete|backspace|erase)\s*$'))
+                }
             }
             $element
         }

@@ -3,7 +3,6 @@ package dev.kestrel.app.agent
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.port.RoleModel
-import dev.kestrel.providers.catalog.CatalogLoader
 import dev.kestrel.providers.catalog.InputKind
 import dev.kestrel.providers.catalog.LocalServerKind
 import dev.kestrel.providers.catalog.ModelEntry
@@ -103,7 +102,6 @@ internal object ModelInfos {
      * a role that is that model ([PinnedModels.profileModel]).
      */
     fun of(profile: Profile, provider: ProviderEntry?, discovered: List<DiscoveredModel>, lightweight: String? = null): ModelInfo {
-        val copilot = profile.providerId == CatalogLoader.COPILOT
         fun role(role: ModelRole): RoleModel {
             val chosen = if (role == ModelRole.LIGHTWEIGHT && lightweight != null) PinnedModels.profileModel(profile, lightweight) else profile.model(role)
             val entry = ModelEntries.withOwnerChoices(ModelEntries.entryFor(provider, chosen.id, discovered), chosen)
@@ -116,7 +114,7 @@ internal object ModelInfos {
                 contextWindow = entry.contextWindow,
                 promptLimit = entry.promptLimit,
                 takesImages = InputKind.IMAGE in entry.input,
-                signedThinking = !copilot && SIGNED_THINKING.containsMatchIn(entry.id.lowercase().replace(Regex("[._\\s]+"), "-")),
+                signedThinking = SIGNED_THINKING.containsMatchIn(entry.id.lowercase().replace(Regex("[._\\s]+"), "-")),
                 unusable = ProfileChecks.unusable(profile, provider?.style, entry),
                 reasonsUnasked = DefaultReasoning.reasonsUnasked(entry.id, entry.reasoning),
             )

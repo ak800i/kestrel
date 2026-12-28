@@ -7,6 +7,7 @@ import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Badge
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.Direction
+import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.port.GlobalKind
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.LaunchShown
@@ -100,6 +101,12 @@ internal class AppScreenPort private constructor(
         override fun notDispatched() = Unit
     }
 
+    override suspend fun takesLineBreaks(key: String, expect: Expect): Boolean = withContext(Dispatchers.IO) {
+        val screen = session() ?: return@withContext true
+        afterCard(screen)
+        screen.text.takesLineBreaks(key, AgentScreenChecks.expected(expect))
+    }
+
     override suspend fun resolve(intent: IntentSpec): String? = withContext(Dispatchers.IO) { IntentSpecs.resolve(packageManager, intent) }
 
     override suspend fun handlers(intent: IntentSpec): Set<String> = withContext(Dispatchers.IO) { IntentSpecs.handlers(packageManager, intent) }
@@ -135,10 +142,11 @@ internal class AppScreenPort private constructor(
             is ScreenAction.LongPress -> actions.longPress(action.key, AgentScreenChecks.expected(action.expect), policy(action.press), action.guard, dispatch)
             is ScreenAction.TapAt -> actions.tapAt(action.x, action.y)
             is ScreenAction.TapCell -> actions.tapCell(action.key, AgentScreenChecks.expected(action.expect), dispatch)
-            is ScreenAction.SetText -> when (action.place) {
-                TextPlace.WHOLE -> actions.setText(action.key, action.text, AgentScreenChecks.expected(action.expect))
-                TextPlace.START, TextPlace.END -> withContext(Dispatchers.IO) {
-                    screen.text.insert(action.key, action.place == TextPlace.START, action.text, AgentScreenChecks.expected(action.expect))
+            is ScreenAction.SetText -> withContext(Dispatchers.IO) {
+                val expected = AgentScreenChecks.expected(action.expect)
+                when (action.place) {
+                    TextPlace.WHOLE -> screen.text.setText(action.key, action.text, action.held, expected)
+                    TextPlace.START, TextPlace.END -> screen.text.insert(action.key, action.place == TextPlace.START, action.text, action.held, expected)
                 }
             }
             is ScreenAction.Scroll -> actions.scroll(direction(action.direction), action.key, action.expect?.let(AgentScreenChecks::expected), action.measure, action.fling)
@@ -217,7 +225,7 @@ internal class AppScreenPort private constructor(
         fun outcome(result: ActionResult): ActionOutcome = when (result) {
             is ActionResult.Done -> ActionOutcome(done = true, method = result.method.name.lowercase(), measured = result.measured)
             ActionResult.UNCERTAIN -> ActionOutcome(done = true, uncertain = true)
-            is ActionResult.Failed -> ActionOutcome(done = false, reason = result.reason)
+            is ActionResult.Failed -> ActionOutcome(done = false, reason = result.reason, untouched = result.untouched)
         }
     }
 }

@@ -32,8 +32,8 @@ class SystemPromptTest {
         // popup past 10,000, and A83's one definition of the checklist's fields, which the tools no longer repeat, past 10,300,
         // and A85's rule that a saved name is the owner's whole name past 10,500, and A88's protected category, which names
         // granting Android permissions and leaves out an app's own terms, past 10,700, and 1.3.2's rules for questions and
-        // summaries that work by ear past 10,800.
-        assertTrue(full.length.toString(), full.length in 3_500..10_950)
+        // summaries that work by ear past 10,800, and 1.3.3's exact answer of a question past 10,950.
+        assertTrue(full.length.toString(), full.length in 3_500..11_050)
     }
 
     // Plan 7A: the prompt names the agent's own markers exactly as the run writes them.

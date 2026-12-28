@@ -10,14 +10,25 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 sealed interface CustomizationContext {
+    /**
+     * Whether a round in this context gets one closing reply after its last step, which may only `finish` or `fail` (spec
+     * 11.7): the owner's rounds do, so that a task that is done is reported as done. An evaluation session's do not, because
+     * its step budget is part of what it measures, as a benchmark's is.
+     */
+    val closesRounds: Boolean
+
     @Serializable
     @SerialName("owner")
-    data object Owner : CustomizationContext
+    data object Owner : CustomizationContext {
+        override val closesRounds: Boolean get() = true
+    }
 
     /** The evaluation session [session], whose database, key and old memory are its own (spec 22.9.1). */
     @Serializable
     @SerialName("evaluation")
     data class Evaluation(val session: String) : CustomizationContext {
+        override val closesRounds: Boolean get() = false
+
         init {
             require(SESSION.matches(session)) { "A session's id is 16 to 32 lower-case letters and digits" }
         }

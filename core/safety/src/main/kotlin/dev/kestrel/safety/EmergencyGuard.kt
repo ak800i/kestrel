@@ -65,7 +65,10 @@ object EmergencyGuard {
      * Android's emergency dialer does not make editable.
      */
     fun isNumberField(element: ScreenElement): Boolean =
-        (element.editable && !element.password) || element.viewId?.endsWith(DIGITS) == true
+        (element.editable && !element.password) || isDigits(element)
+
+    /** Whether [element] has the view ID `digits`, the number field of Android's dial pad, which phone apps keep. */
+    fun isDigits(element: ScreenElement): Boolean = element.viewId?.endsWith(DIGITS) == true
 
     /**
      * Whether the number field [element] shows [text] as a number: the field with the view ID `digits` with any text,
@@ -74,7 +77,7 @@ object EmergencyGuard {
      */
     fun showsNumber(element: ScreenElement, text: String?): Boolean {
         if (text.isNullOrBlank() || !isNumberField(element)) return false
-        return element.viewId?.endsWith(DIGITS) == true || text.codePoints().anyMatch { point ->
+        return isDigits(element) || text.codePoints().anyMatch { point ->
             Normalizer.asciiDigit(point) != null || Normalizer.halfWidth(point).let { it == '*'.code || it == '#'.code }
         }
     }
@@ -83,11 +86,14 @@ object EmergencyGuard {
      * Whether [element] is a phone app's delete key: by its view ID, or, when it takes a touch, by a whole name such as
      * "Delete" or "Backspace".
      */
-    fun isDeleteKey(element: ScreenElement): Boolean {
-        if (element.viewId?.substringAfter(":id/")?.let { Normalizer.normalize(it).replace(" ", "") } in DELETE_IDS) return true
-        if (!element.clickable && !element.longClickable) return false
-        return listOfNotNull(element.text, element.contentDescription).any { Normalizer.normalize(it) in DELETE_NAMES }
-    }
+    fun isDeleteKey(element: ScreenElement): Boolean = hasDeleteId(element) || ((element.clickable || element.longClickable) && isNamedDelete(element))
+
+    /** Whether [element] is a delete key by its view ID or its name alone, also one that takes no touch now, such as a disabled one. */
+    fun isNamedDelete(element: ScreenElement): Boolean =
+        hasDeleteId(element) || listOfNotNull(element.text, element.contentDescription).any { Normalizer.normalize(it) in DELETE_NAMES }
+
+    private fun hasDeleteId(element: ScreenElement): Boolean =
+        element.viewId?.substringAfter(":id/")?.let { Normalizer.normalize(it).replace(" ", "") } in DELETE_IDS
 
     /**
      * R2's whole-number rule: whether [element]'s own text or content description is as a whole a number that Android

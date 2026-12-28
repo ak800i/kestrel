@@ -110,7 +110,7 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
             val part = Dictation.insert(state.toTextState(), spoken, password = true).singleOrNull() as? DictationPart.Text
             if (part == null || part.change.replacement.isEmpty()) return CommandResult(Outcome.IGNORED)
             // A password edit is never repeated and never in the history.
-            return when (val result = screen.text.typeAtCursor(field.key, part.change.replacement)) {
+            return when (val result = screen.text.typeAtCursor(field.key, state.text, part.change.replacement)) {
                 is ActionResult.Done -> CommandResult(Outcome.DONE)
                 is ActionResult.Failed -> failed(result)
             }
@@ -119,27 +119,32 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
         val before = state.toTextState()
         val parts = Dictation.insert(before, spoken, password = false, startsUtterance = startsUtterance)
         if (parts.isEmpty()) return CommandResult(Outcome.IGNORED)
-        var wentIn = false
-        try {
-            for ((index, part) in parts.withIndex()) {
-                val result = when (part) {
-                    is DictationPart.Text -> if (index == 0) apply(screen, field, part.change) else atCursor(screen, field, part.change.replacement)
-                    DictationPart.NewLine -> screen.text.newLine(field.key)
-                }
-                if (result is ActionResult.Failed) return failed(result)
-                wentIn = true
+        // What went in before a failure, or before "stop" cancelled the command between two parts, can still be undone.
+        val failure = recorded(screen, field, before) { edits -> typeParts(screen, field, state, parts, edits) }
+        return failure?.let(::failed) ?: CommandResult(Outcome.DONE, repeatable = true)
+    }
+
+    /**
+     * Types [parts], which were planned on [state], one after another: the first by its plan, and each later one at the
+     * cursor, only while the field still shows what the part before left. Null when all went in, else why one did not.
+     */
+    private suspend fun typeParts(
+        screen: ScreenSession,
+        field: ScreenElement,
+        state: FieldState,
+        parts: List<DictationPart>,
+        edits: CommandEdits,
+    ): ActionResult.Failed? {
+        for ((index, part) in parts.withIndex()) {
+            val now = if (index == 0) state else focusedState(screen, field) ?: return ActionResult.Failed(TextCommandTexts.FIELD_GONE)
+            if (!edits.holds(now.text)) return TextEditor.CHANGED
+            val result = when (part) {
+                is DictationPart.Text -> if (index == 0) apply(screen, field, edits, part.change) else atCursor(screen, field, now, edits, part.change.replacement)
+                DictationPart.NewLine -> screen.text.newLine(field.key, now.text, edits::verified)
             }
-            return CommandResult(Outcome.DONE, repeatable = true)
-        } finally {
-            // What went in before a failure, or before "stop" cancelled the command between two parts, can still be undone.
-            // While the first part never went in, as when the text changed while the field connected, the field shows
-            // no edit of Kestrel's, and a record would let "undo" take back the app's change.
-            val first = when (val part = parts.first()) {
-                is DictationPart.Text -> part.change.applyTo(before.text)
-                DictationPart.NewLine -> lineBreak(before)
-            }
-            withContext(NonCancellable) { record(screen, field, before) { wentIn || sameText(it, first) } }
+            if (result is ActionResult.Failed) return result
         }
+        return null
     }
 
     /** A phone number replaces the selection as it is, without the spaces and capitals of dictation. */
@@ -147,9 +152,8 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
         val number = TextFields.phoneNumber(spoken) ?: return CommandResult(Outcome.FAILED, say = TextCommandTexts.PHONE_FIELD)
         val end = state.selectionStart + number.length
         val before = state.toTextState()
-        // The field may format the number, so any change after a cancel counts as the edit.
-        val result = recorded(screen, field, before, took = { it != before.text }) {
-            screen.text.replace(field.key, state.selectionStart, state.selectionEnd, number, end, end)
+        val result = recorded(screen, field, before) { edits ->
+            screen.text.replace(field.key, state.text, state.selectionStart, state.selectionEnd, number, end, end, edits::verified)
         }
         if (result is ActionResult.Failed) return failed(result)
         return CommandResult(Outcome.DONE, repeatable = true)
@@ -194,7 +198,7 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
         val state = focusedState(screen, field) ?: return gone()
         if (editing.password(field, state.password)) return CommandResult(Outcome.FAILED, say = TextCommandTexts.PASSWORD_FIELD)
         val before = state.toTextState()
-        val result = recorded(screen, field, before, took = { sameText(it, lineBreak(before)) }) { screen.text.newLine(field.key) }
+        val result = recorded(screen, field, before) { screen.text.newLine(field.key, before.text, it::verified) }
         if (result is ActionResult.Failed) return failed(result)
         return CommandResult(Outcome.DONE, repeatable = true)
     }
@@ -214,19 +218,16 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
         }
         val current = state.toTextState()
         val target = history.peek(id, current, redo) ?: return CommandResult(Outcome.FAILED, say = TextCommandTexts.textChanged(redo))
-        var took = false
+        val edits = CommandEdits(current)
         try {
-            val result = apply(screen, field, EditModel.between(current.text, target))
-            took = result is ActionResult.Done
-            return when (result) {
+            return when (val result = apply(screen, field, edits, EditModel.between(current.text, target))) {
                 is ActionResult.Done -> CommandResult(Outcome.DONE, repeatable = true)
                 is ActionResult.Failed -> failed(result)
             }
         } finally {
-            // The history moves only when the field took the state: a failed or cancelled edit leaves it as it was, and
-            // one cancelled after the field took it moves it, so that the history still fits the field.
-            if (!took) took = withContext(NonCancellable) { screen.text.read(field.key)?.text == target.text }
-            if (took) history.step(id, redo)
+            // The history moves only when the field took the state, as the editor verified it: a failed edit leaves it as it
+            // was, and one cancelled after the field took it moves it, so that the history still fits the field.
+            if (edits.edited) history.step(id, redo)
         }
     }
 
@@ -236,14 +237,11 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
         if (editing.password(field, state.password)) return passwordEdit(screen, field, command, state)
         val before = state.toTextState()
         return when (val step = EditModel.plan(command, before)) {
-            is EditStep.Change -> {
-                val after = step.applyTo(before.text)
-                when (val result = recorded(screen, field, before, took = { sameText(it, after) }) { apply(screen, field, step) }) {
-                    is ActionResult.Done -> CommandResult(Outcome.DONE, repeatable = true)
-                    is ActionResult.Failed -> failed(result)
-                }
+            is EditStep.Change -> when (val result = recorded(screen, field, before) { apply(screen, field, it, step) }) {
+                is ActionResult.Done -> CommandResult(Outcome.DONE, repeatable = true)
+                is ActionResult.Failed -> failed(result)
             }
-            is EditStep.Select -> when (val result = screen.text.select(field.key, step.start, step.end)) {
+            is EditStep.Select -> when (val result = screen.text.select(field.key, before.text, step.start, step.end)) {
                 is ActionResult.Done -> CommandResult(Outcome.DONE, repeatable = true)
                 is ActionResult.Failed -> failed(result)
             }
@@ -263,8 +261,8 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
      */
     private suspend fun passwordEdit(screen: ScreenSession, field: ScreenElement, command: TextCommand, state: FieldState): CommandResult {
         val result = when (command) {
-            TextCommand.Delete(null) -> screen.text.deleteBeforeCursor(field.key, 1)
-            TextCommand.Delete(TextScope.All) -> screen.text.replace(field.key, 0, state.text.length, "", 0, 0)
+            TextCommand.Delete(null) -> screen.text.deleteBeforeCursor(field.key, state.text, 1)
+            TextCommand.Delete(TextScope.All) -> screen.text.replace(field.key, state.text, 0, state.text.length, "", 0, 0)
             else -> return CommandResult(Outcome.FAILED, say = TextCommandTexts.PASSWORD_FIELD)
         }
         return when (result) {
@@ -283,11 +281,7 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
             ClipboardAction.COPY -> ClipboardKind.COPY
             ClipboardAction.PASTE -> ClipboardKind.PASTE
         }
-        val result = if (kind == ClipboardKind.COPY) {
-            screen.text.clipboard(field.key, kind)
-        } else {
-            recorded(screen, field, before, took = { it != before.text }) { screen.text.clipboard(field.key, kind) }
-        }
+        val result = recorded(screen, field, before) { screen.text.clipboard(field.key, before.text, kind, it::verified) }
         if (result == TextEditor.SELECT_FIRST) return CommandResult(Outcome.FAILED, say = TextEditor.SELECT_FIRST.reason)
         if (result is ActionResult.Failed) return failed(result)
         return CommandResult(Outcome.DONE, repeatable = true)
@@ -359,24 +353,26 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
         if (password || screen.text.phone(field.key) || (state.multiLine && !screen.text.searches(field.key))) {
             return CommandResult(Outcome.FAILED, say = TextCommandTexts.NO_SEARCH_FIELD)
         }
-        var replaced = replaceAll(screen, field, state, text)
+        var edits = CommandEdits(state.toTextState())
+        var replaced = replaceAll(screen, field, state, edits, text)
         if (replaced == TextEditor.CHANGED) {
             // The field has the focus now, and may show another text than before, as a browser's address bar shows the
             // whole address once it has the focus: Kestrel replaces what it shows now.
             state = screen.text.read(field.key) ?: return gone()
-            replaced = replaceAll(screen, field, state, text)
+            edits = CommandEdits(state.toTextState())
+            replaced = replaceAll(screen, field, state, edits, text)
         }
         if (replaced is ActionResult.Failed) return failed(replaced)
-        return when (val submitted = screen.text.submit(field.key)) {
+        return when (val submitted = screen.text.submit(field.key, edits.text)) {
             is ActionResult.Done -> CommandResult(Outcome.DONE, repeatable = true)
             is ActionResult.Failed -> CommandResult(Outcome.FAILED, show = submitted.reason)
         }
     }
 
     /** Replaces the whole text of [field], which showed [state], with [text], and records it. */
-    private suspend fun replaceAll(screen: ScreenSession, field: ScreenElement, state: FieldState, text: String): ActionResult =
-        recorded(screen, field, state.toTextState(), took = { sameText(it, text) }) {
-            screen.text.replace(field.key, 0, state.text.length, text, text.length, text.length)
+    private suspend fun replaceAll(screen: ScreenSession, field: ScreenElement, state: FieldState, edits: CommandEdits, text: String): ActionResult =
+        recorded(screen, field, state.toTextState(), edits) {
+            screen.text.replace(field.key, state.text, 0, state.text.length, text, text.length, text.length, edits::verified)
         }
 
     /**
@@ -413,15 +409,16 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
         }
     }
 
-    /** Applies [change] to the field with the input method first and set-text as the fallback. */
-    private suspend fun apply(screen: ScreenSession, field: ScreenElement, change: EditStep.Change): ActionResult =
-        screen.text.replace(field.key, change.start, change.end, change.replacement, change.selectionStart, change.selectionEnd)
+    /** Applies [change], which was planned on the text of [edits], with the input method first and set-text as the fallback. */
+    private suspend fun apply(screen: ScreenSession, field: ScreenElement, edits: CommandEdits, change: EditStep.Change): ActionResult =
+        screen.text.replace(
+            field.key, edits.text, change.start, change.end, change.replacement, change.selectionStart, change.selectionEnd, edits::verified,
+        )
 
-    /** Inserts [text] at the field's current selection, as a part of a dictation after a new line. */
-    private suspend fun atCursor(screen: ScreenSession, field: ScreenElement, text: String): ActionResult {
-        val state = focusedState(screen, field) ?: return ActionResult.Failed(TextCommandTexts.FIELD_GONE)
+    /** Inserts [text] at the selection of [state], the field's state now, as a part of a dictation after a new line. */
+    private suspend fun atCursor(screen: ScreenSession, field: ScreenElement, state: FieldState, edits: CommandEdits, text: String): ActionResult {
         val end = state.selectionStart + text.length
-        return screen.text.replace(field.key, state.selectionStart, state.selectionEnd, text, end, end)
+        return screen.text.replace(field.key, state.text, state.selectionStart, state.selectionEnd, text, end, end, edits::verified)
     }
 
     /**
@@ -439,38 +436,29 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
     }
 
     /**
-     * Runs [edit] and records Kestrel's edit of [field] from [before] once it is done. When "stop" cancels the command, the
-     * edit is recorded only when [took] says that the field shows its result. A failed edit records nothing, so that
-     * "undo" never takes back a change of the app's, as after `TextEditor.CHANGED`.
+     * Runs [edit] on [field], which held [before], and then records what the editor verified, also when the edit failed at a
+     * later part or "stop" cancelled the command. Nothing is recorded when the editor verified nothing, or when the field
+     * shows another text by now, so that "undo" never takes back a change of the app's.
      */
-    private suspend fun recorded(
+    private suspend fun <T> recorded(
         screen: ScreenSession,
         field: ScreenElement,
         before: TextState,
-        took: (String) -> Boolean,
-        edit: suspend () -> ActionResult,
-    ): ActionResult {
-        var result: ActionResult? = null
-        try {
-            return edit().also { result = it }
-        } finally {
-            when (result) {
-                is ActionResult.Done -> withContext(NonCancellable) { record(screen, field, before) }
-                null -> withContext(NonCancellable) { record(screen, field, before, took) }
-                is ActionResult.Failed -> Unit
+        edits: CommandEdits = CommandEdits(before),
+        edit: suspend (CommandEdits) -> T,
+    ): T = try {
+        edit(edits)
+    } finally {
+        if (edits.edited) {
+            withContext(NonCancellable) {
+                edits.toRecord(screen.text.read(field.key)?.toTextState())?.let { editing.history.record(editing.id(field), before, it) }
             }
         }
     }
 
-    /** Records Kestrel's edit of [field] from [before] to what the field shows now, when [took] accepts that text. */
-    private suspend fun record(screen: ScreenSession, field: ScreenElement, before: TextState, took: (String) -> Boolean = { true }) {
-        val after = screen.text.read(field.key) ?: return
-        if (after.text != before.text && took(after.text)) editing.history.record(editing.id(field), before, after.toTextState())
-    }
-
     // The editor's reasons are fixed texts without the field's words. Kestrel says the one that the owner must act on.
     private fun failed(result: ActionResult.Failed): CommandResult =
-        if (result == TextEditor.NOT_TAKEN) {
+        if (result == TextEditor.NOT_TAKEN || result == TextEditor.UNVERIFIED) {
             CommandResult(Outcome.FAILED, say = result.reason)
         } else {
             CommandResult(Outcome.FAILED, show = result.reason)
@@ -479,12 +467,6 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
     private fun gone() = CommandResult(Outcome.FAILED, show = TextCommandTexts.FIELD_GONE)
 
     private fun FieldState.toTextState() = TextState.of(text, selectionStart, selectionEnd)
-
-    /** [state]'s text with a line break in place of its selection, as the Enter key leaves it. */
-    private fun lineBreak(state: TextState) = state.text.substring(0, state.selectionStart) + "\n" + state.text.substring(state.selectionEnd)
-
-    // Web editors turn a space next to new words into a no-break space, or back, as they balance whitespace.
-    private fun sameText(shown: String, expected: String) = shown.replace('\u00A0', ' ') == expected.replace('\u00A0', ' ')
 
     private companion object {
         const val SEARCH_FIELD_MILLIS = 3_000L

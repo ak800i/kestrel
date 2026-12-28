@@ -239,7 +239,10 @@ class GoalRunner(
         if (plan.resume == null) goal.listener.allowed(TaskAllowance.from(plan.text, ready.knownNames).categories)
         val settings = ready.settings.copy(safety = ready.settings.safety.copy(testMode = plan.testMode && !ready.testModeLifted))
         // The records block is marked as the round's run marks its own data, with or without datamarking (plan 6C).
-        val request = GoalRequests.request(plan, ready.taskId, ready.knownNames, ContextBlock.budget(ready.ports.model.model), settings.quoting, ready.limits ?: plan.limits)
+        val request = GoalRequests.request(
+            plan, ready.taskId, ready.knownNames, ContextBlock.budget(ready.ports.model.model), settings.quoting, ready.limits ?: plan.limits,
+            closes = ready.context.closesRounds,
+        )
         coroutineScope {
             val touches = launch { ready.touches.collect { goal.listener.touched() } }
             try {

@@ -89,15 +89,15 @@ object ActionMapper {
     /**
      * The screen action of [call], or null for a call that is none (the data, dialogue and memory tools, `open_*`, `wait`
      * and `look_closer`, which the loop runs itself). [text] replaces `type_text`'s text: the revealed text after the
-     * owner's yes. An OCR line is tapped at its centre. A `scroll` without a target scrolls the largest scrollable
+     * owner's yes, and [held] is the text of its field that the step was decided on. An OCR line is tapped at its centre. A `scroll` without a target scrolls the largest scrollable
      * element of the front window, else of the observation, or the screen when there is none.
      */
-    fun screenAction(call: AgentCall, table: ObservationTable, text: String? = null, press: Press): ScreenAction? = when (call) {
+    fun screenAction(call: AgentCall, table: ObservationTable, text: String? = null, held: String = "", press: Press): ScreenAction? = when (call) {
         is AgentCall.Tap -> table.entry(call.target)?.let { entry ->
             if (entry.ocr || entry.key == null) ScreenAction.TapAt(entry.bounds.centerX, entry.bounds.centerY) else ScreenAction.Tap(entry.key, entry.expect, press)
         }
         is AgentCall.LongPress -> table.entry(call.target)?.let { entry -> entry.key?.let { ScreenAction.LongPress(it, entry.expect, press) } }
-        is AgentCall.TypeText -> table.entry(call.target)?.let { entry -> entry.key?.let { ScreenAction.SetText(it, entry.expect, text ?: call.text, call.at) } }
+        is AgentCall.TypeText -> table.entry(call.target)?.let { entry -> entry.key?.let { ScreenAction.SetText(it, entry.expect, text ?: call.text, held, call.at) } }
         is AgentCall.Scroll -> {
             val entry = call.target?.let(table::entry) ?: largestScrollable(table)
             ScreenAction.Scroll(entry?.key, call.direction, entry?.expect, fling = call.far)

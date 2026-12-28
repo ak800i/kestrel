@@ -126,6 +126,13 @@ class CompletionCheckTest {
         assertEquals(Verdict.Passed, check(finish(Evidence(switch, null, checked = true)), on))
         assertEquals(CallRule.FINISH_STATE, rule(check(finish(Evidence(switch, null, null)), on, fresh = off, lastChecked = mapOf(key to true))))
         assertEquals(Verdict.Missing("say which state ($switch) should show", CallRule.FINISH_STATE_UNSAID), check(finish(Evidence(switch, null, null)), on))
+
+        // Recorded: the evidence of an answer was a task's row with a radio button, whose state the task had not made. It must
+        // still show what the cited observation showed.
+        val answered = finish(Evidence(switch, null, null)).copy(answer = "on")
+        assertEquals(Verdict.Passed, check(answered, on))
+        assertEquals(CallRule.FINISH_STATE, rule(check(answered, on, fresh = off)))
+        assertEquals(CallRule.FINISH_STATE, rule(check(answered, on, lastChecked = mapOf(key to false))))
     }
 
     @Test

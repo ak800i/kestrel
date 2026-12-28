@@ -67,7 +67,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         val round = graph.goalEnvironment.evidences?.of(number) ?: RoundEvidences.Evidence()
         val ended = AgentHookAnswers.Ended(outcome.report, outcome.answer, round.touches, round.signals, round.witness, round.touchTimes)
         val line = AgentHookAnswers.result(ended, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_RECIPIENT), extras.getString(EXTRA_DIGITS), extras.getString("alarmTimes"))
-        return if (answering) "$line ${BenchmarkAnswer.line(BenchmarkAnswer.of(outcome.report.said, outcome.report.summary))}" else line
+        return if (answering) "$line ${BenchmarkAnswer.line(BenchmarkAnswer.of(outcome.report.answer, outcome.report.summary, outcome.report.said))}" else line
     }
 
     // Refuses unless [tag] names a command of the benchmark session [session] on kestrel-aw (plan 9B).

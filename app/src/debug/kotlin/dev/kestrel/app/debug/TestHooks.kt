@@ -76,7 +76,7 @@ internal class TestHooks(private val graph: AppGraph, private val context: Conte
         return when (command) {
             "SNAPSHOT" -> save(ScreenJson.encode(session.snapshots.current().snapshot))
             "TAP" -> done(tap(session, extras))
-            "TYPE" -> done(actions.setText(target(session, extras), extras.requiredText()))
+            "TYPE" -> target(session, extras).let { key -> done(session.text.setText(key, extras.requiredText(), held = session.text.read(key)?.text.orEmpty())) }
             "SCROLL" -> done(actions.scroll(extras.choice<ScrollDirection>(EXTRA_DIRECTION), optionalTarget(session, extras)))
             "GLOBAL" -> done(actions.global(extras.choice<GlobalAction>(EXTRA_ACTION)))
             "OVERLAY" -> {

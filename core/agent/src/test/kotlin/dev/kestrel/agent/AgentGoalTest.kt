@@ -991,7 +991,7 @@ class AgentGoalTest {
                 "Look at the screen afresh; it may have changed.\n" +
                 "Today is Friday, 20 November 2026, 10:20.\n" +
                 "This task may send messages after the owner confirms.\n" +
-                "This round may take up to 500 steps; each result names its step, and each action of a repeat is a step of its own.",
+                "This round may take up to 500 steps; each result says how many are left, and each action of a repeat is a step of its own.",
             firstMessage(harness),
         )
         assertTrue(harness.goal.traces.none { it is TraceEntry.Requested })

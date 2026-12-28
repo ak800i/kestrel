@@ -37,13 +37,13 @@ object RuleStatements {
     internal const val KNOWN_PLACEHOLDERS = "Use only the placeholders that Kestrel showed in this task, exactly as written."
 
     /**
-     * The one argument of each tool where a placeholder may stand: typed after the owner's yes, spoken as its kind, or, in
+     * The arguments of each tool where a placeholder may stand: typed after the owner's yes, spoken as its kind, or, in
      * `list_events`' `calendar`, matched as the calendars' line showed it and never revealed (plan 9A). [ToolArguments]
      * refuses a placeholder anywhere else.
      */
-    internal val PLACEHOLDER_ARGUMENTS: Map<String, String> = mapOf(
-        Tools.TYPE_TEXT to "text", Tools.SAY to "text", Tools.FINISH to "summary", Tools.FAIL to "reason", Tools.UPDATE_CHECKLIST to "items",
-        Tools.LIST_EVENTS to "calendar",
+    internal val PLACEHOLDER_ARGUMENTS: Map<String, List<String>> = mapOf(
+        Tools.TYPE_TEXT to listOf("text"), Tools.SAY to listOf("text"), Tools.FINISH to listOf("summary", "answer"), Tools.FAIL to listOf("reason"),
+        Tools.UPDATE_CHECKLIST to listOf("items"), Tools.LIST_EVENTS to listOf("calendar"),
     )
 
     internal val PLACEHOLDER_PLACES: String = places(PLACEHOLDER_ARGUMENTS)
@@ -55,8 +55,8 @@ object RuleStatements {
     internal fun placeholderPlaces(capabilities: Capabilities): String =
         if (capabilities.dataTools) PLACEHOLDER_PLACES else places(PLACEHOLDER_ARGUMENTS.filterKeys { it !in Tools.DATA_AND_INTENT })
 
-    private fun places(arguments: Map<String, String>): String =
-        arguments.map { (tool, argument) -> "the $argument of $tool" }.let { "A placeholder may stand only in ${it.dropLast(1).joinToString(", ")} and ${it.last()}." }
+    private fun places(arguments: Map<String, List<String>>): String =
+        arguments.map { (tool, names) -> "the ${names.joinToString(" and ")} of $tool" }.let { "A placeholder may stand only in ${it.dropLast(1).joinToString(", ")} and ${it.last()}." }
 
     // set_slider, search_conversations and skill.
     internal const val SLIDER = "Put a slider of the newest observation at a percent of its range."

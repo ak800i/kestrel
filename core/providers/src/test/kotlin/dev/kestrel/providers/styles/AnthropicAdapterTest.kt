@@ -192,18 +192,17 @@ class AnthropicAdapterTest {
     }
 
     @Test
-    fun copilotStripsThinkingRewritesIdsAndUsesItsMessagesPath() = runBlocking {
+    fun copilotRewritesIdsAndUsesItsMessagesPath() = runBlocking {
         bench.reply("anthropic/copilot-tool-call.sse")
         bench.reply("anthropic/text.sse")
         val copilot = target(
             "github-copilot", RequestStyle.ANTHROPIC, "https://api.individual.githubcopilot.com",
             ModelEntry("claude-haiku-4.5", "Claude Haiku 4.5", reasoning = true),
-            options = StyleOptions(stripThinking = true, sanitizeToolCallIds = true, messagesPath = "/messages"),
+            options = StyleOptions(sanitizeToolCallIds = true, messagesPath = "/messages"),
         )
 
-        val first = adapter.complete(request(user("Open the camera.")) { copy(reasoning = ReasoningLevel.LOW) }, copilot)
+        adapter.complete(request(user("Open the camera.")) { copy(reasoning = ReasoningLevel.LOW) }, copilot)
 
-        assertEquals(listOf(AssistantPart.ToolCall("toolu_c", "open_app", obj("""{"name":"Camera"}"""))), first.message.parts)
         val history = request(
             user("Open the camera and the clock."),
             ChatMessage.Assistant(
@@ -231,27 +230,31 @@ class AnthropicAdapterTest {
     }
 
     @Test
-    fun copilotSendsAutoAndNoTemperatureToAClaudeModelThatThinksByDefaultButStillStripsItsThinking() = runBlocking {
+    fun copilotGetsClaudesThinkingBackAsItSentIt() = runBlocking {
         bench.reply("anthropic/copilot-tool-call.sse")
         bench.reply("anthropic/text.sse")
         val copilot = target(
             "github-copilot", RequestStyle.ANTHROPIC, "https://api.individual.githubcopilot.com",
             ModelEntry("claude-sonnet-5", "Claude Sonnet 5", reasoning = true),
-            options = StyleOptions(stripThinking = true, sanitizeToolCallIds = true, messagesPath = "/messages"),
+            options = StyleOptions(sanitizeToolCallIds = true, messagesPath = "/messages"),
         )
 
         val first = adapter.complete(request(user("Open the camera.")) { copy(toolChoice = ToolChoice.REQUIRED, temperature = 0.2) }, copilot)
-        adapter.complete(request(user("Open the camera."), first.message, ChatMessage.ToolResult("toolu_c", "open_app", "Opened.")), copilot)
+        val history = arrayOf(user("Open the camera."), first.message, ChatMessage.ToolResult("toolu_c", "open_app", "Opened."))
+        adapter.complete(request(*history) { copy(reasoning = ReasoningLevel.LOW) }, copilot)
 
-        // OpenClaw's Copilot replay policy strips replayed thinking for every Claude model, Claude 5 included.
-        assertEquals(listOf(AssistantPart.ToolCall("toolu_c", "open_app", obj("""{"name":"Camera"}"""))), first.message.parts)
         val firstBody = bench.body(bench.take())
         assertNull(firstBody["thinking"])
         assertNull(firstBody["temperature"])
         assertEquals(json("""{"type":"auto","disable_parallel_tool_use":true}"""), firstBody["tool_choice"])
-        val replayed = bench.body(bench.take())["messages"]!!.jsonArray[1].jsonObject["content"]!!.jsonArray
-        assertEquals(1, replayed.size)
-        assertEquals(json(""""tool_use""""), replayed[0].jsonObject["type"])
+        val second = bench.body(bench.take())
+        assertEquals(json("""{"type":"adaptive"}"""), second["thinking"])
+        assertEquals(json("""{"effort":"low"}"""), second["output_config"])
+        // The block's text is empty when the provider leaves it out; its signature alone goes back, as VS Code's client sends it.
+        assertEquals(
+            json("""[{"type":"thinking","thinking":"","signature":"c2ln"},{"type":"tool_use","id":"toolu_c","name":"open_app","input":{"name":"Camera"}}]"""),
+            second["messages"]!!.jsonArray[1].jsonObject["content"],
+        )
     }
 
     @Test
@@ -450,8 +453,7 @@ class AnthropicAdapterTest {
     }
 
     @Test
-    fun thinkingGoesBackOnlyToTheSameStyleProviderAndModelAndNeverOnCopilotsRoute() = runBlocking {
-        bench.reply("anthropic/text.sse")
+    fun thinkingGoesBackOnlyToTheSameStyleProviderAndModel() = runBlocking {
         bench.reply("anthropic/text.sse")
         val thinking = obj("""{"type":"thinking","thinking":"Open it.","signature":"c2ln"}""")
         val call = AssistantPart.ToolCall("toolu_1", "open_app", obj("""{"name":"Camera"}"""))
@@ -460,25 +462,42 @@ class AnthropicAdapterTest {
             ChatMessage.Assistant(states.map { AssistantPart.Reasoning(it) } + call),
             ChatMessage.ToolResult("toolu_1", "open_app", "Opened."),
         )
-        val copilot = target(
-            "github-copilot", RequestStyle.ANTHROPIC, "https://api.individual.githubcopilot.com",
-            ModelEntry("claude-haiku-4.5", "Claude Haiku 4.5", reasoning = true),
-            options = StyleOptions(stripThinking = true, sanitizeToolCallIds = true, messagesPath = "/messages"),
-        )
 
         adapter.complete(
             history(
                 ReasoningState(RequestStyle.ANTHROPIC, "anthropic", "claude-opus-5", thinking),
                 ReasoningState(RequestStyle.ANTHROPIC, "minimax", "claude-sonnet-5", thinking),
+                ReasoningState(RequestStyle.ANTHROPIC, "github-copilot", "claude-sonnet-5", thinking),
                 ReasoningState(RequestStyle.RESPONSES, "anthropic", "claude-sonnet-5", thinking),
             ),
             anthropic,
         )
-        adapter.complete(history(ReasoningState(RequestStyle.ANTHROPIC, "github-copilot", "claude-haiku-4.5", thinking)), copilot)
 
         val toolUseOnly = json("""[{"type":"tool_use","id":"toolu_1","name":"open_app","input":{"name":"Camera"}}]""")
         assertEquals(toolUseOnly, bench.body(bench.take())["messages"]!!.jsonArray[1].jsonObject["content"])
-        assertEquals(toolUseOnly, bench.body(bench.take())["messages"]!!.jsonArray[1].jsonObject["content"])
+    }
+
+    // The thinking's tokens are a part of the output's, as VS Code's client reads them.
+    @Test
+    fun theThinkingsTokensAreCountedAsReasoning() = runBlocking {
+        bench.status(
+            200,
+            stream(*toolUse, stop = "tool_use").replace(""""output_tokens":5""", """"output_tokens":25,"output_tokens_details":{"thinking_tokens":20}"""),
+            "Content-Type" to "text/event-stream",
+        )
+
+        assertEquals(Usage(input = 10, output = 25, reasoning = 20), adapter.complete(request(user("Open the camera.")), anthropic).usage)
+    }
+
+    @Test
+    fun aRecordsThinkingKeepsItsSignatureAndNoText() {
+        fun state(style: RequestStyle, payload: String) = ReasoningState(style, "github-copilot", "claude-opus-5.6", obj(payload))
+        assertEquals(
+            state(RequestStyle.ANTHROPIC, """{"type":"thinking","thinking":"","signature":"c2ln"}"""),
+            state(RequestStyle.ANTHROPIC, """{"type":"thinking","thinking":"Open it.","signature":"c2ln"}""").withoutThinkingText(),
+        )
+        val redacted = state(RequestStyle.ANTHROPIC, """{"type":"redacted_thinking","data":"EmwK"}""")
+        assertEquals(redacted, redacted.withoutThinkingText())
     }
 
     @Test

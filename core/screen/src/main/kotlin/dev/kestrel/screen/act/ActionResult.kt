@@ -24,7 +24,8 @@ enum class ActionMethod {
 sealed interface ActionResult {
     data class Done(val method: ActionMethod, val measured: MeasuredScroll? = null) : ActionResult
 
-    data class Failed(val reason: String) : ActionResult
+    /** [untouched] says that Kestrel's own check stopped the action before anything went to the app. */
+    data class Failed(val reason: String, val untouched: Boolean = false) : ActionResult
 
     companion object {
         /** What `ScreenActions.scroll` gives when nothing on the screen scrolls in the asked direction. */
@@ -38,6 +39,27 @@ sealed interface ActionResult {
          * (design spec, section 9.2). The instant commands say "The screen changed. Say it again." for it.
          */
         val CHANGED = Failed("The element changed.")
+
+        /** [CHANGED] for a text field, which Kestrel checked before it typed anything. */
+        val FIELD_CHANGED = Failed("The element changed.", untouched = true)
+
+        /**
+         * A text that Kestrel did not type, because the field no longer held the text that the step was decided on, such as an
+         * app's draft that came back with the focus, or because the input was no longer the field's.
+         */
+        val HELD_CHANGED = Failed("The field's text changed before the typing, so nothing was typed. Read its text now and decide again.", untouched = true)
+
+        /**
+         * Android gives only the first part of a very long text, so Kestrel can neither place an edit in it nor check one, and
+         * a write of the whole field would lose the rest.
+         */
+        val TOO_LONG = Failed("The field's text is too long for Kestrel to edit safely, so nothing was changed.", untouched = true)
+
+        /**
+         * Kestrel added a text to a field, which then showed another text than the two together: its app changed the text in
+         * the moment of the write, or rewrote what came in.
+         */
+        val OTHER_TEXT = Failed("The field's text changed during the typing, so it is not the text that was asked for. Read its text now and correct it.")
 
         /**
          * A press that may or may not have worked: Android answered the node action with false, although apps sometimes

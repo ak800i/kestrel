@@ -137,7 +137,7 @@ class QuestionCardTest {
             assertEquals(ActionResult.CARD_OPEN, session.actions.tap(send.key))
             assertEquals(ActionResult.CARD_OPEN, session.actions.longPress(send.key))
             assertEquals(ActionResult.CARD_OPEN, session.actions.tapAt(send.bounds.centerX, send.bounds.centerY))
-            assertEquals(ActionResult.CARD_OPEN, session.actions.setText(field.key, "Hello"))
+            assertEquals(ActionResult.CARD_OPEN, session.text.setText(field.key, "Hello", held = ""))
             assertEquals(ActionResult.CARD_OPEN, session.actions.scroll(ScrollDirection.DOWN))
         } finally {
             answer.cancel()

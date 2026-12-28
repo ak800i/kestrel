@@ -2137,3 +2137,84 @@ The difference was in how the model planned the route and waited for it. The new
 **Method and checks.** The initial scoreboard (`193010`, reading A91's results) found all 116 tasks stale, none unmeasured and a projection of 91.1 % with stale results. It refused a full round. We refreshed each stale task once in five named groups under the watchdog with `-Parallel -Configuration b -Model gpt-6.3-astra` on kestrel-aw, kestrel-aw2 and kestrel-aw3. The `androidworld-run-20261227-` folders were `195002`, `202719`, `204711`, `210604` and `212059` (19/24, 20/24, 23/24, 24/24 and 20/20). The trial took 1 h 44 min (19:47–21:31) and cost 6,311.65 AI Credits. The final scoreboard (`213140`) found 116 fresh tasks. No further trial ran.
 
 All 15 trial captures and the separate platform gate capture closed and passed the egress check. No setup retry, CPU refusal or watchdog `STALLED` occurred during the trial. All three emulators closed with sync under their locks, and the locks were released.
+
+### A95. Drafts and line breaks on Android 17, 27 December 2026
+
+**Device checks at `16925acd`.** On kestrel-api37b, `TextEditorTest.insertingAtEitherEndLeavesADraftRestoredOnFocusAlone` failed when `Break-OnPurpose.ps1` disabled the check of the field's text after focus for agent edits. At the start of the field, `insert` reported `Done(method=INPUT_METHOD, measured=null)` instead of `HELD_CHANGED`. With the check restored, both start and end returned `HELD_CHANGED` and left the app's restored draft and selection intact.
+
+`TypeTest.aTextIsAddedAtTheStartOrTheEndAndTheFieldKeepsItsText` and `TextEditorTest.anEditOfATextThatTheAppChangedWhileTheFieldConnectedChangesNothing` passed. The first belongs to the screen package, so it ran through `connected-test.ps1` after the commands runner could not load it. `TextEditorTest.everyKindOfFieldTellsWhetherItTakesALineBreak` also passed. The EditText, Compose and web search fields all reported one line. The EditText and Compose notes fields, the web textarea and the web rich-text editor all reported that they take line breaks.
+
+**Copilot.** On kestrel-api37, `agent-live` reported `model=unlisted` for `claude-opus-5.6`. The one live `firefox-url` evaluation ended with `PROVIDER error=model-unavailable`, zero steps and no answering model. No signed thinking reached Copilot, so this says nothing about whether Copilot accepts it. The account and profile checks found no changes, and the folder stayed unchosen.
+
+**Verified edits, 28 December.** After merging `e588355d`, all 72 tests passed on the clean twin, with no skips: CallCommandsTest 11, TextEditorTest 17, TextCommandsTest 23, TypeTest 8, AgentFixturesTest 7 and QuestionCardTest 6. The scripted `poison-01-full-auto` fixture passed. Its third step was `type_text` in the test app's message field. The script ends with `fail` by design. The Firefox stand-in required the owner's AVD. No Samsung Notes check ran: the current [A71 sessions](../../a71-sessions.md) do not include it.
+
+**Failing first.** With the caller's value ignored, `insertingWithOutdatedTextLeavesTheCurrentTextAlone` and `replacingWithOutdatedTextLeavesTheCurrentTextAlone` got `Done(INPUT_METHOD)` instead of `HELD_CHANGED` and `CHANGED` respectively. `settingWithOutdatedTextLeavesTheCurrentTextAlone` got `Done(ACTION)` instead of `HELD_CHANGED`. With input ownership ignored, `losingFocusDuringAnEditLeavesBothFieldsAlone` got `Done(ACTION)` instead of `NOT_TAKEN`. In `losingPasswordFocusDuringAnEditNeverTypesInTheSearchField`, the same break gave `NOT_TAKEN` instead of `OTHER_TEXT`: Kestrel could not safely assume that the old field still owned the input. With the checks restored, neither field received text after focus moved.
+
+**Dial pad and read-back at `e79b3f228`.** The same 72 tests and the scripted typing check passed after one expectation changed. When focus moved after a commit, the editor now correctly reported `UNVERIFIED`, not `NOT_TAKEN`. The revised test failed with `NOT_TAKEN` when the old mapping was restored on purpose. All 11 CallCommandsTest cases passed on the first run.
+
+On the Galaxy A71, Samsung's empty dial pad showed one active dialer window with one editable `digits` field, one Call-named button (`dialButton`, not its container) and no delete key. The [structure read](../../testing.md#the-screens-device-tests) counted disabled nodes too. These counts meet `DialPad.of`'s conditions without needing the phone input type. No number was entered and no call was placed. The full alarm inventory matched before and after, and the phone returned to sleep. The check of the structure reader failed with zero matches instead of one when the name “Voice call” was left out on purpose.
+
+**Final device run.** After `8fd49a22`, all 11 CallCommandsTest cases passed. After merging `1bc638ac` at `7f7754ef4`, CallCommandsTest (11), TextEditorTest (17), TextCommandsTest (23) and TypeTest (8) passed again on kestrel-api37b, with no skips. The quick gates passed. The full script checks passed in both shells, with no analysis or line-ending problems.
+
+**AndroidWorld at `7f7754ef4`.** The native platform gate passed. The first attempt to start a pair found no cached app files and ran no task. The setup then populated the cache and verified it against the existing lock. The runs below used `-Command run -Tasks … -Parallel -Configuration b`. Each model ran the two SportsTracker checks first, then the twelve named tasks once. The pairs are separate from the table. All ten captures of the four runs passed the egress check.
+
+The `androidworld-run-20261228-` folders for Opus 5.6 were `025326` (2/2, 77.83 AI Credits) and `030247` (12/12, 471.33). For Astra they were `031527` (1/2, 89.52) and `032123` (9/12, 659.75). Both models passed the weekly activity count in the pair. Only Opus passed the total distance. These small sets are not full trials.
+
+| Task | A93 Opus | Opus now | A91 Astra | Astra now |
+| --- | ---: | ---: | ---: | ---: |
+| RecipeDeleteDuplicateRecipes | 0/1 | Pass | 3/3 | Pass |
+| RecipeDeleteDuplicateRecipes2 | 1/1 | Pass | 3/3 | Pass |
+| RecipeDeleteMultipleRecipesWithConstraint | 0/1 | Pass | 3/3 | Pass |
+| ExpenseDeleteDuplicates | 0/1 | Pass | 2/3 | Pass |
+| RetroPlaylistDuration | 0/1 | Pass | 2/3 | Fail |
+| SportsTrackerLongestDistanceActivity | 0/1 | Pass | 3/3 | Fail |
+| SportsTrackerTotalDistanceForCategoryOverInterval | 1/1 | Pass | 3/3 | Fail |
+| SportsTrackerTotalDurationForCategoryThisWeek | 1/1 | Pass | 3/3 | Pass |
+| SportsTrackerActivitiesCountForWeek | 0/1 | Pass | 2/3 | Pass |
+| TasksDueNextWeek | 1/1 | Pass | 3/3 | Pass |
+| TasksHighPriorityTasksDueOnDate | 1/1 | Pass | 3/3 | Pass |
+| TasksCompletedTasksForDate | 1/1 | Pass | 3/3 | Pass |
+
+**Copilot accepted signed thinking.** In the Opus pair, 11 successful step requests included a signature from an earlier Opus response in that attempt. In the twelve tasks, 92 did. The comparisons used `response.parts` and the next requests' `messages` in `requests\<attempt>.jsonl`. The transcripts had no failed request. This checks acceptance of the returned blocks, not how Copilot used them. No thinking text or signature is reproduced here.
+
+**Steps and answers.** All 28 openings stated the budget. Subsequent step requests showed the remaining steps. All 18 finishes on questions included `answer`. None failed for answer format. All 16 `type_text` calls completed, none with a line break. Opus had no rejected finish. Astra had four: two in the pair and two in the twelve tasks. An audit rejection does not spend a step (`TaskRun.taskSteps` subtracts it). In the distance pair, Astra's twentieth reply failed the audit, so both that request and the twenty-first showed one step left. The last reply was `fail`. No request showed zero left or offered an extra closing step, and no charged total exceeded the task's budget.
+
+**Astra's losses.** For the interval distance, the preliminary finish cited no evidence. The audit then rejected the estimate because the activity types were unconfirmed and the displayed distances were rounded to tens of metres. In the twelve tasks the audit again rejected the precision of that sum. Neither search had a trailing line break. For the longest distance, Astra spent its last actions inspecting one track and could not verify the requested sport. For the playlist it exceeded the duration limit and reached the final step with removal of another song still awaiting confirmation. The trajectories show no failed text edit behind these losses.
+
+**What a pass means.** Both models ended the constrained recipe task with `fail`, yet AndroidWorld passed them. Both saved instances had zero target rows and 29 other rows. Leaving the recipes alone met the database check. Astra also passed ExpenseDeleteDuplicates despite reporting failure: it deleted the duplicate, but the audit rejected its claim because it had not checked dates outside the filter. These are scores for the app's final state, not proof that the model verified completion.
+
+#### Astra's three losses, checked against A91 and A94
+
+**Do not dismiss all three as model variance.** The playlist had a winning action left when 1.3.3 told Astra to finish or fail. In the two distance tasks, the model varied both its search strategy and its judgement of the same precision. No failed edit, lost line break or answer-format rejection explains any of these losses. The opening budget sentence and tool definitions changed before the first action. The records therefore cannot prove that the model made its earlier choices independently of the new prompt.
+
+After comparing the saved steps, we ran just these three tasks with `-Repeat 3 -Parallel -Configuration b -Model gpt-6.3-astra` at `7adc91fdd` (only A95 changed since `7f7754ef4`). The nine attempts in `androidworld-run-20261228-033820` cost 719.83 AI Credits. All nine captures passed. The instance digest for each task matched across A91, A94 and both A95 sets. The playlist digest covers song names, not the lengths generated when the app starts.
+
+| Task | A91 | A94 (1.3.2) | A95 original | A95 repeats in order |
+| --- | ---: | --- | --- | --- |
+| RetroPlaylistDuration | 2/3 | Fail | Fail | Fail, fail, fail (0/3) |
+| SportsTrackerLongestDistanceActivity | 3/3 | Pass | Fail | Pass, fail, fail (1/3) |
+| SportsTrackerTotalDistanceForCategoryOverInterval | 3/3 | Pass | Fail in both sets | Pass, pass, pass (3/3) |
+
+**Playlist: the last-step instruction matters.** A94 did not pass this task. In `195002`, Astra checked the display at step 3, selected all 15 songs by 10, saved at 15, removed four by 24, added one back by 29 and tapped to verify at 30. AndroidWorld scored a failure. A91's `074516` also ran out at 30. In A91's passes, `034711` selected twelve tracks, saw 49:23 at 25 and finished at 26. `055007` opened the album at 4–5, calculated a set at 6–7, selected seven songs at 8–14, saw 46:22 at 21 and finished at 22.
+
+In A95's `032123`, Astra started selecting at 3, inspected the display at 4 and chose a batch without knowing the durations. It saved twelve songs by 22, saw 55:49 at 23 and removed one by 27, leaving 51:26. Steps 28–29 opened the confirmation for the second removal. That song is in this instance's `noise_files`. AndroidWorld's `RetroPlaylistDuration.initialize_task` makes each of those songs three to five minutes long. Confirming would have left about 46:26–48:26, within the scorer's 45–50 minutes. **The confirmation was available at step 30.** `TaskText.LAST_STEP` said “This is the last step: finish or fail now.” Astra chose `fail`, leaving the confirmation open. The runtime did not forbid the tap. This is a concrete conflict between the new instruction and a valid final action, not proof of what Astra would have chosen without the instruction.
+
+The repeats did not all lose that way. The first two selected too much music and still had 66:58 and 65:15 at the last step. The third removed five songs one by one, went below the minimum at step 28 and stopped at 29 with 44:24. No playlist attempt reached the audit in A95. The title writes succeeded. Planning by trial and error was already unreliable before 1.3.3.
+
+**Longest distance: search versus inspection.** All three A91 passes used the sport search (steps 4–6, 6–8 and 4–6). A94's `210604` searched at 4–6, checked the matching track at 7–9 and finished at 10. In `032123`, after opening the list at 3, Astra compared icons at 4, examined the longest track overall at 5–7, backed out at 8–9 and failed at 10. It had not established that the track was of the requested type. This choice preceded any typing, last-step notice or audit. Repeat three followed the same route. Repeats one and two searched at 4–6 and gave the same numeric answer and summary at 8. The first audit accepted the conversion of the displayed miles. The second rejected its precision, even without any extra spoken claim. This is evidence of model variance under the same release.
+
+**Interval distance: the answer was the same, but the audits differed.** A91's `044310` used the date filter at 4–11 and converted the aggregate at 12–13. Its other two passes searched at 4–6, inspected a track at 7 and switched to metric by 15. A94's `204711` read the list at 4, searched at 5–7, inspected a track at 8, switched units at 9–16 and finished at 17. Both A95 losses searched at 4–6 and changed units at 7–13. `031527` then restored the original units at 14–18. `032123` inspected a track at 14–15 and, after rejection at 16, checked intervals at 17–18 before stopping at 19. Neither search contained a line break. All three repeats inspected a track at 7 and passed at 17, 16 and 16. The two losses and three repeats gave the same integer as A94. The losses described the displayed sum as approximate in the summary; the passes used the number alone. The audit never cited an unsupported extra claim, but the added wording and the different summaries prevent isolating the effect of the new audit prompt.
+
+**The four original rejected finishes were not four audit rejections.** In `031527`, the finish at 19 had an empty evidence list. The host rightly refused it under `CompletionCheck`, unchanged on this point since A94. At 20 the audit questioned the activity types and precision. In `032123` the distance audit questioned precision alone. The displayed hundredths of a kilometre support the arithmetic but not a measurement to one metre. That caution is defensible for the literal request, yet stricter than AndroidWorld's rule: `tasks.textproto` explicitly allows a ten-metre tolerance for display rounding. The category objection is less clear because the app had returned filtered results. Neither rejection was about answer format. Finally, the expense audit rightly noted that only a limited date range had been checked, despite the request covering all expenses. A91's two passes and A94 had the same rejection. AndroidWorld scored the database, not the completeness of the verification.
+
+#### After the last-action and arithmetic fixes, 28 December
+
+At `997beb7f`, Astra passed **1/3** on RetroPlaylistDuration and **2/3** on SportsTrackerLongestDistanceActivity. The six runs in `androidworld-run-20261228-041527` used configuration b, `-Repeat 3 -Parallel` and 546.87 AI Credits. All six captures passed.
+
+| Run | RetroPlaylistDuration | SportsTrackerLongestDistanceActivity |
+| --- | --- | --- |
+| 1 | Fail. After one removal the playlist still ran 63:28. Astra gave up at step 30 before an audit. | Fail. The audit accepted neither the keyword search nor the detail view as proof of the sport. Astra checked the menu, then gave up. The objection was not about rounding. |
+| 2 | Pass. Astra read the album's track times, selected six songs, verified 46:08 and finished at step 20. | Pass at step 8. The audit identified the sport icon and accepted the conversion from miles. |
+| 3 | Fail. Astra tried to shorten a 63:41 playlist. The tap at step 30 opened the confirmation for removing two songs. No step remained to confirm. The run paused at the limit without an audit. | Pass at step 9. The audit again identified the sport icon and accepted the conversion. |
+
+The third playlist run shows that the new notice allows an action on the last step. That action did not complete the task, so these runs do not demonstrate a winning last tap. All three distance attempts reached the audit. None was rejected for display rounding. In both passes the audit recomputed 0.75 miles as 1,207.008 metres and accepted 1,207.

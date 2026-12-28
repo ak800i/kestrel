@@ -94,7 +94,31 @@ internal object TaskText {
 
     // The round's step budget in Kestrel's words: the result lines name each step, and a loop's actions count one by one.
     private fun steps(steps: Int): String =
-        "This round may take up to $steps steps; each result names its step, and each action of a repeat is a step of its own."
+        "This round may take up to $steps steps; each result says how many are left, and each action of a repeat is a step of its own."
+
+    /**
+     * How many of the round's [of] steps are [left], which every step's result ends with (spec 11.2), and on the round's
+     * last reply, that it is the last. A round that [closes] has one reply after its steps, which may only end the task
+     * ([TaskRequest.closes]), so that reply is its last.
+     */
+    fun stepsLeft(left: Int, of: Int, closes: Boolean): Redacted {
+        val last = when {
+            closes && left == 0 -> " $CLOSING"
+            !closes && left == 1 -> " $LAST_STEP"
+            else -> ""
+        }
+        return Redacted.kestrel("Steps left: $left of $of.$last")
+    }
+
+    /** The notice of a round that does not close, which leaves the choice to the model: its last action may complete the task. */
+    const val LAST_STEP = "This is the last action: the run ends right after it, and nothing can be checked or reported afterwards. " +
+        "If one more action completes the task, take it; otherwise finish or fail now."
+
+    /** The notice of a closing reply, which runs no action any more; the last action came before it, without a notice. */
+    const val CLOSING = "This is the last step: finish if the task is done, or fail if it cannot be done. Any other call is not run, " +
+        "and Kestrel asks the owner whether to go on."
+    const val NOT_RUN_AT_LIMIT = "Not run: the steps are used up."
+    const val NEXT_ROUND = "The owner agreed to go on."
 
     // The owner's [words] on the line that [line] builds (spec 22.6.3 and 22.5.4; plan 8F, fix 93). A skill's name is its
     // author's words, never his, so the record keeps it apart from them: when the run's context holds the skill that he

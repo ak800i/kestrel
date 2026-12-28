@@ -40,8 +40,7 @@ import okhttp3.HttpUrl
  * and model. Adaptive thinking (`output_config.effort`) goes only to the Claude models that take it. While thinking is on,
  * and always for a model that thinks by default ([AnthropicModels.thinksByDefault]), a forced tool choice becomes `auto`
  * (except for Claude Haiku 5.5, [AnthropicModels.keepsForcedToolChoice]), as OpenClaw sends it, and no temperature is
- * sent. A route that strips thinking (Copilot's) keeps no thinking blocks, also for a model that thinks by default, as
- * OpenClaw's Copilot replay policy does. Every request rewrites the tool-use IDs of its history to Anthropic's pattern
+ * sent. Every request rewrites the tool-use IDs of its history to Anthropic's pattern
  * ([Wire.toolUseId]), and a thinking block without a signature goes back as text. The end of the system prompt and
  * the last tool carry Anthropic's default cache marker (design D4). [complete] with `vertex` is the form of Claude on
  * Vertex (design D4, research r35): no streaming, `anthropic_version` in the body and the model in the URL.
@@ -71,10 +70,9 @@ internal class AnthropicAdapter(private val http: ProviderHttp) : ChatAdapter {
     }
 
     private fun body(request: ChatRequest, target: ModelTarget, vertex: Boolean, stream: Boolean): JsonObject = buildJsonObject {
-        val strip = target.options.stripThinking
         val compat = target.model.compat
         val tools = request.tools.isNotEmpty() && compat.supportsTools != false
-        val level = if (strip) null else Wire.level(request, target.model, compat)
+        val level = Wire.level(request, target.model, compat)
         val thinks = level != null && AnthropicModels.adaptive(target.sentModelId)
         val thinking = thinks || AnthropicModels.thinksByDefault(target.sentModelId)
         if (vertex) put("anthropic_version", VERTEX_VERSION) else put("model", target.sentModelId)
@@ -191,13 +189,12 @@ internal class AnthropicAdapter(private val http: ProviderHttp) : ChatAdapter {
     }
 
     private fun JsonArrayBuilder.assistant(message: ChatMessage.Assistant, target: ModelTarget, tools: Boolean, mark: Boolean) {
-        val keep = keepsThinking(target)
         val blocks = buildJsonArray {
             for (part in message.parts) {
                 when (part) {
                     is AssistantPart.Reasoning -> {
                         val state = part.state
-                        if (keep && state.style == RequestStyle.ANTHROPIC && state.providerId == target.providerId && state.modelId == target.sentModelId) {
+                        if (state.style == RequestStyle.ANTHROPIC && state.providerId == target.providerId && state.modelId == target.sentModelId) {
                             (state.payload as? JsonObject)?.let(::replayed)?.let { add(it) }
                         }
                     }
@@ -319,7 +316,6 @@ internal class AnthropicAdapter(private val http: ProviderHttp) : ChatAdapter {
             val whole = message
             if (whole != null && whole["content"] !is JsonArray) throw ProviderException(ProviderError.Malformed)
             val reply = ReplyBuilder(request)
-            val keep = keepsThinking(target)
             var reasoningChars = 0
             // A streamed tool call's input goes to ReplyBuilder as the model's text, so that input that does not parse
             // reaches InvalidToolCall as it came.
@@ -333,9 +329,7 @@ internal class AnthropicAdapter(private val http: ProviderHttp) : ChatAdapter {
                     "text" -> block.str("text")?.takeIf { it.isNotBlank() }?.let(reply::text)
                     "thinking", "redacted_thinking" -> {
                         reasoningChars += block.str("thinking")?.length ?: 0
-                        if (keep) {
-                            reply.reasoning(ReasoningState(RequestStyle.ANTHROPIC, target.providerId, target.sentModelId, block))
-                        }
+                        reply.reasoning(ReasoningState(RequestStyle.ANTHROPIC, target.providerId, target.sentModelId, block))
                     }
                     "tool_use" -> if (rawInput != null) {
                         reply.call(block.str("id").orEmpty(), block.str("name").orEmpty(), rawInput)
@@ -379,12 +373,13 @@ internal class AnthropicAdapter(private val http: ProviderHttp) : ChatAdapter {
             else -> block.start
         }
 
-        /** Design D6: Anthropic's input already excludes the cache. */
+        /** Design D6: Anthropic's input already excludes the cache, and its output includes the thinking. */
         private fun usageOf(usage: JsonObject): Usage = Usage(
             input = usage.long("input_tokens") ?: 0,
             output = usage.long("output_tokens") ?: 0,
             cacheRead = usage.long("cache_read_input_tokens") ?: 0,
             cacheWrite = usage.long("cache_creation_input_tokens") ?: 0,
+            reasoning = usage.obj("output_tokens_details")?.long("thinking_tokens") ?: 0,
         )
     }
 
@@ -392,9 +387,6 @@ internal class AnthropicAdapter(private val http: ProviderHttp) : ChatAdapter {
         private val THINKING_BLOCKS = setOf("thinking", "redacted_thinking")
 
         private val EPHEMERAL = buildJsonObject { put("type", "ephemeral") }
-
-        /** Whether thinking blocks are kept and replayed: never on a route that strips thinking (Copilot's, design D12). */
-        private fun keepsThinking(target: ModelTarget): Boolean = !target.options.stripThinking
 
         /** The version that OpenClaw's working paths send (design D4). */
         const val VERSION = "2023-06-01"

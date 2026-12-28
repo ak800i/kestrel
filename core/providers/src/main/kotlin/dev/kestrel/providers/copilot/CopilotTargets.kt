@@ -25,9 +25,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Copilot's targets (design D12): each model's style from its `supported_endpoints`, the base that [CopilotDiscovery] finds
  * before the first Copilot request in each process, the runtime headers with `x-initiator` and the vision header, and the
- * GitHub token as the bearer. Anthropic Messages goes to the exact advertised path with `stripThinking` (no thinking blocks for
- * any Claude model, as OpenClaw's Copilot replay policy does) and with sanitised
- * tool-call IDs; Chat Completions uses Copilot's compat flags; every Copilot request streams. When the base differs from
+ * GitHub token as the bearer. Anthropic Messages goes to the exact advertised path, with Claude's thinking as on Anthropic's
+ * own route, which VS Code's Copilot client sends and gets back too (OpenClaw strips it), and with sanitised tool-call IDs; Chat Completions uses Copilot's compat flags; every Copilot request streams. When the base differs from
  * the profile's stored one, [updateBase] stores it and waits until the allowlist holds its host; when discovery fails
  * for lack of network, the stored base is used for this process. The base is kept per profile for the process, so that a
  * client that sub-project 5 keeps uses the new base too. Requests of one profile that start together run discovery once:
@@ -100,7 +99,7 @@ class CopilotTargets(
          * [compat], which keeps the rest, such as its reasoning efforts.
          */
         fun options(style: RequestStyle, compat: CompatFlags = CompatFlags()): StyleOptions = when (style) {
-            RequestStyle.ANTHROPIC -> StyleOptions(stripThinking = true, sanitizeToolCallIds = true, stream = true)
+            RequestStyle.ANTHROPIC -> StyleOptions(sanitizeToolCallIds = true, stream = true)
             RequestStyle.CHAT_COMPLETIONS -> StyleOptions(
                 compat = compat.copy(
                     supportsStore = COMPAT.supportsStore,

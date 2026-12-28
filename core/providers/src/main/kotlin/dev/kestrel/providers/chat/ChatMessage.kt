@@ -2,6 +2,7 @@ package dev.kestrel.providers.chat
 
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** A message of a conversation (design D3). Their toString prints only kinds, counts and lengths (design D22). */
 sealed interface ChatMessage {
@@ -60,6 +61,17 @@ sealed interface AssistantPart {
  * back only to the same style, provider and model; plain reasoning text of Chat Completions goes back to the same provider.
  */
 data class ReasoningState(val style: RequestStyle, val providerId: String, val modelId: String, val payload: JsonElement) {
+    /**
+     * This state without the readable text of Claude's signed thinking, for a record on disk, which never holds thinking
+     * text: the signature stays, with which Anthropic takes the block back also when its text is empty, so that a replay of
+     * the record still sends it. Any other state is as it is.
+     */
+    fun withoutThinkingText(): ReasoningState {
+        val block = payload as? JsonObject
+        if (style != RequestStyle.ANTHROPIC || block == null || "thinking" !in block) return this
+        return copy(payload = JsonObject(block + ("thinking" to JsonPrimitive(""))))
+    }
+
     override fun toString(): String =
         "ReasoningState(style=$style, provider=$providerId, modelIdLength=${modelId.length}, payloadLength=${payload.toString().length})"
 }

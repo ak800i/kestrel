@@ -145,7 +145,7 @@ class CopilotTargetsTest {
 
         assertEquals(RequestStyle.ANTHROPIC, claude.style)
         assertEquals("/messages", claude.requestPath)
-        assertTrue(claude.options.stripThinking && claude.options.sanitizeToolCallIds && claude.options.stream == true)
+        assertTrue(claude.options.sanitizeToolCallIds && claude.options.stream == true)
         assertEquals(RequestStyle.CHAT_COMPLETIONS, gemini.style)
         assertEquals(CopilotTargets.COMPAT, gemini.options.compat)
         assertEquals("https://api.individual.githubcopilot.com/", gemini.baseUrl.toString())

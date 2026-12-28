@@ -275,7 +275,7 @@ internal class ScreenSteps(private val run: TaskRun) {
     }
 
     private suspend fun perform(
-        call: AgentCall,
+        given: AgentCall,
         entry: TableEntry?,
         proposal: Proposal,
         before: ScreenSnapshot,
@@ -285,6 +285,18 @@ internal class ScreenSteps(private val run: TaskRun) {
         still: ((ScreenSnapshot) -> Boolean)? = null,
         pressed: () -> Unit = {},
     ): Done {
+        val field = entry?.key
+        // The field's text that this step decides on; the port types nothing into a field with another one ([ScreenAction.SetText]).
+        val held = field?.let(before::element)?.text.orEmpty()
+        val oneLine = given is AgentCall.TypeText && field != null && OneLineText.hasBreak(given.text) &&
+            !run.ports.screen.takesLineBreaks(field, entry.expect)
+        val call = if (given is AgentCall.TypeText && oneLine) {
+            val text = OneLineText.of(given.text, held, given.at)
+                ?: return Done(given.tool, Outcome.Failed(OneLineText.REFUSED), entry, after = run.fresh())
+            given.copy(text = text)
+        } else {
+            given
+        }
         val revealed = (call as? AgentCall.TypeText)?.let { typed ->
             // A value of the vault that Kestrel types is named by its kind in every later question (D14, D17).
             Vault.PLACEHOLDER.findAll(typed.text).map { it.value }.distinct().forEach { placeholder ->
@@ -293,7 +305,7 @@ internal class ScreenSteps(private val run: TaskRun) {
             run.vault.reveal(typed.text)
         }
         val press = ActionMapper.press(category, confirmed)
-        val action = ActionMapper.screenAction(call, run.observation.table, revealed, press)
+        val action = ActionMapper.screenAction(call, run.observation.table, revealed, held, press)
             ?: return Done(call.tool, Outcome.Failed(NOTHING_TO_ACT_ON), entry, after = before)
         val requested = if (action is ScreenAction.Scroll) action.copy(measure = run.scrollMeasure) else action
         var outcome = run.acting(changes = call !is AgentCall.Scroll && call !is AgentCall.Back && call !is AgentCall.Home) {
@@ -318,7 +330,8 @@ internal class ScreenSteps(private val run: TaskRun) {
             after = run.fresh()
             changed = Changes.outcome(before, after, key, run.settings::closed)
         }
-        var safety = SafetyCheck.afterAction(acted, before, after, run.safety)
+        // A step that the port stopped before anything went to the app typed nothing that the check before a send may expect.
+        var safety = if (outcome.untouched) run.safety else SafetyCheck.afterAction(acted, before, after, run.safety)
         // A share target can show the chat that a press sent to only after the press has settled, such as a chat that opens
         // in a new activity on a slow phone, and the screens in between show neither (D14, D24). So a press of share flow
         // [shareFlow] is judged on the first screen that ends the flow or changes within the same screen, as a row that only
@@ -353,9 +366,11 @@ internal class ScreenSteps(private val run: TaskRun) {
         val extra = when {
             result == Outcome.Uncertain -> UNCERTAIN
             paged -> PAGED
+            oneLine && outcome.done -> OneLineText.LEFT_OUT
             else -> null
         }?.let(Redacted::kestrel)
-        return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra, measured = outcome.measured, readout = readout)
+        val typed = (call as? AgentCall.TypeText)?.takeIf { outcome.done }
+        return Done(call.tool, result, entry, detail = detail(call), after = after, extra = extra, measured = outcome.measured, readout = readout, typed = typed)
     }
 
     // A press carries the checks that the port runs again on the snapshot that it presses on, because the screen can change

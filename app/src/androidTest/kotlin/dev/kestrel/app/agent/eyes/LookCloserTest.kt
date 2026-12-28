@@ -16,6 +16,7 @@ import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.Answer
 import dev.kestrel.agent.port.AnswerKind
 import dev.kestrel.agent.port.Badge
+import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.port.ScreenAction
@@ -73,6 +74,8 @@ class LookCloserTest {
             }
             else -> ActionOutcome(done = false, reason = "This test taps only at points.")
         }
+
+        override suspend fun takesLineBreaks(key: String, expect: Expect): Boolean = true
 
         override suspend fun resolve(intent: IntentSpec): String? = null
 

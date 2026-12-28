@@ -49,6 +49,7 @@ import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
@@ -154,11 +155,19 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
         return gate.run { perform(action) }
     }
 
+    /** The keys of the fields that have one line, which keep a line break that is set into them, as Android's do. */
+    val oneLineFields = mutableSetOf<String>()
+
+    override suspend fun takesLineBreaks(key: String, expect: Expect): Boolean = key !in oneLineFields
+
     private fun perform(action: ScreenAction): ActionOutcome {
         actions += action
         val result = outcome(action)
         if (!result.done) return result
         val screen = current ?: return result
+        if (action is ScreenAction.SetText && screen.element(action.key)?.text.orEmpty() != action.held) {
+            return ActionOutcome(done = false, reason = HELD_CHANGED, untouched = true)
+        }
         val rule = rules.firstOrNull { it.matches(action, screen) }
         current = when {
             rule != null -> rule.next(screen)
@@ -216,6 +225,9 @@ class FakeScreen(first: ScreenSnapshot?) : ScreenPort {
     override fun toString(): String = "FakeScreen(actions=${actions.size})"
 
     companion object {
+        /** Why nothing was typed into a field whose text changed after Kestrel read it. */
+        const val HELD_CHANGED = "The field's text changed."
+
         /** [screen] with [text] in the field with [key], as Android shows a typed field. */
         fun typed(screen: ScreenSnapshot, key: String, text: String, place: TextPlace = TextPlace.WHOLE): ScreenSnapshot = screen.copy(
             elements = screen.elements.map { field ->

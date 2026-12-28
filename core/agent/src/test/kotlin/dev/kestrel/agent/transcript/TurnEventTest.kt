@@ -176,7 +176,7 @@ class TurnEventTest {
         )
         pinned(
             serializer<MessageKind>(), MessageKind.entries, MessageKind.STEERING to "steering", MessageKind.RESUMED to "resumed",
-            MessageKind.REPROMPT to "reprompt", MessageKind.STUCK_SWITCH to "stuck-switch",
+            MessageKind.REPROMPT to "reprompt", MessageKind.STUCK_SWITCH to "stuck-switch", MessageKind.STEPS_LEFT to "steps-left",
         )
         pinned(
             serializer<RequestFailure>(), RequestFailure.entries,

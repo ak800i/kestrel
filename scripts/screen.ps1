@@ -7,6 +7,7 @@
 # the repository and out of every report.
 # -Structure returns the screen's structure without any text; with -Packages, the nodes of those packages also name
 # their class and their own or Android's view id (Get-DeviceStructure), from which an allowlist of the scrubber is made.
+# For Samsung's dialer, CallName and DeleteName mark the fixed button names even on disabled nodes, without printing text.
 # Example: scripts\screen.ps1 -Serial emulator-5554 -Folder <session folder>\screens -Name clock-list
 param(
     [Parameter(Mandatory = $true)][string]$Serial,

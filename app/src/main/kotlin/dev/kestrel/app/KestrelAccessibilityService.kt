@@ -2,10 +2,12 @@ package dev.kestrel.app
 
 import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.InputMethod
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import dev.kestrel.app.orchestrator.Event
 import dev.kestrel.screen.ScreenSession
+import dev.kestrel.screen.act.SessionInputMethod
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -46,6 +48,8 @@ class KestrelAccessibilityService : AccessibilityService() {
         // After a restart of Kestrel's process or of the phone, listening comes back from here (sections 8.5 and 14.4).
         graph.listening.onAccessibilityServiceConnected()
     }
+
+    override fun onCreateInputMethod(): InputMethod = SessionInputMethod(this)
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         session?.onAccessibilityEvent(event)

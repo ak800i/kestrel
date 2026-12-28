@@ -236,12 +236,25 @@ sealed interface AgentCall {
         override fun toString(): String = "Say(text=${text.length} chars)"
     }
 
-    /** [memory] holds at most 2 entries for the owner's memory, made of his own words (spec 22.8.1; plan 8H). */
-    data class Finish(val summary: String, val evidence: List<Evidence>, val signature: String?, val notes: List<NoteDraft>, val memory: List<String>) : AgentCall {
+    /**
+     * [summary] is what the owner hears, and [answer] the exact answer of a task that asks for one (spec 11.4). [memory] holds
+     * at most 2 entries for the owner's memory, made of his own words (spec 22.8.1; plan 8H).
+     */
+    data class Finish(
+        val summary: String,
+        val evidence: List<Evidence>,
+        val signature: String?,
+        val notes: List<NoteDraft>,
+        val memory: List<String>,
+        val answer: String? = null,
+    ) : AgentCall {
         override val tool: String get() = Tools.FINISH
 
+        /** What the completion audit checks as the task's answer, and a benchmark gets: [answer], else the [summary] (spec 11.8). */
+        val exact: String get() = answer ?: summary
+
         override fun toString(): String =
-            "Finish(summary=${summary.length} chars, evidence=${evidence.size}, signature=${signature?.length ?: 0} chars, notes=${notes.size}, memory=${memory.size})"
+            "Finish(summary=${summary.length} chars, answer=${answer?.length ?: 0} chars, evidence=${evidence.size}, signature=${signature?.length ?: 0} chars, notes=${notes.size}, memory=${memory.size})"
     }
 
     data class Fail(override val reason: String) : AgentCall {

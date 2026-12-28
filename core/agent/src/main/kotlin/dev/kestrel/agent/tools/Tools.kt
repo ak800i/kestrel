@@ -88,6 +88,7 @@ object Tools {
     internal const val QUESTION_LIMIT = 200
     internal const val SAY_LIMIT = 600
     internal const val SUMMARY_LIMIT = 300
+    internal const val ANSWER_LIMIT = 600
     internal const val FAIL_LIMIT = 200
     internal const val NOTE_LIMIT = 200
     internal const val NOTES_PER_APP = 3
@@ -372,6 +373,10 @@ object Tools {
                     "What was done and the key result, as the owner will hear it without seeing the screen: one or two sentences, at most " +
                         "$SUMMARY_LIMIT characters. No element or step numbers, IDs, links, lists or Markdown, unless he asked for them. Leave out a " +
                         "send that he confirmed, because Kestrel names it itself.",
+                ),
+                "answer" to string(
+                    "For a task that asks a question: only the exact answer, in the form that he asked for, without a sentence around it; at " +
+                        "most $ANSWER_LIMIT characters. Leave it out for any other task.",
                 ),
                 "evidence" to array(
                     if (capabilities.dataTools) {

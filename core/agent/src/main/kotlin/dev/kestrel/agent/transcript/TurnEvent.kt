@@ -494,8 +494,8 @@ enum class CallStatus(val wire: String) {
 
 /**
  * A message that Kestrel adds to a run's history without a call (spec 11.2): the owner's steering as the model gets it,
- * the screen after a pause, the re-prompt after a reply without a usable call, or Kestrel's message at a switch of models
- * for steps without progress (spec 11.7; plan 9A).
+ * the screen after a pause, the re-prompt after a reply without a usable call, Kestrel's message at a switch of models
+ * for steps without progress (spec 11.7; plan 9A), or how many steps are left where no step's result says it (spec 11.2).
  */
 @Serializable(with = MessageKind.Words::class)
 enum class MessageKind(val wire: String) {
@@ -503,6 +503,7 @@ enum class MessageKind(val wire: String) {
     RESUMED("resumed"),
     REPROMPT("reprompt"),
     STUCK_SWITCH("stuck-switch"),
+    STEPS_LEFT("steps-left"),
     ;
 
     object Words : FixedWords<MessageKind>("MessageKind", MessageKind.entries, MessageKind::wire)

@@ -22,8 +22,10 @@ import org.junit.Test
 
 /** Plan 9B, Task 11: the audit of each claim of completion against the run's evidence (spec 11.8). */
 class CompletionAuditTest {
-    private fun finish(summary: String, vararg evidence: String) =
-        call("finish", null, null, null, "summary" to summary, "evidence" to evidence.map { mapOf("target" to mapOf("label" to it)) })
+    private fun finish(summary: String, vararg evidence: String, answer: String? = null) = call(
+        "finish", null, null, null,
+        *listOfNotNull("summary" to summary, "evidence" to evidence.map { mapOf("target" to mapOf("label" to it)) }, answer?.let { "answer" to it }).toTypedArray(),
+    )
 
     private fun rejected(vararg missing: String): JsonObject = buildJsonObject {
         put("audit", "rejected")
@@ -85,12 +87,8 @@ class CompletionAuditTest {
     }
 
     @Test
-    fun theAuditChecksTheLastSpokenCorrectionRatherThanEarlierGuesses() = runTest {
-        val harness = harness(
-            call("say", null, null, null, "text" to "Yesterday"),
-            call("say", null, null, null, "text" to "Tomorrow"),
-            finish("I checked.", "See you tomorrow!"),
-        )
+    fun theAuditChecksTheFinishRatherThanAnEarlierSay() = runTest {
+        val harness = harness(call("say", null, null, null, "text" to "Yesterday"), finish("Tomorrow", "See you tomorrow!"))
         harness.run("When will I see Ana?")
         val audit = text(audits(harness).single())
         assertTrue(audit, "Exact answer to check:\nTomorrow" in audit)
@@ -230,21 +228,56 @@ class CompletionAuditTest {
         assertFalse(text, "matching" in text)
     }
 
-    // Behaviour 4: the run's answer, its say before finish, goes to the audit, which judges whether the evidence holds it.
+    // Behaviour 4: the run's exact answer goes to the audit, which judges whether the evidence holds it.
     @Test
     fun theRunsAnswerGoesToTheAudit() = runTest {
         val harness = harness(
-            call("say", null, null, null, "text" to "Ana wrote that she comes at five."),
-            finish("Answered.", "See you tomorrow!"),
+            finish("Ana wrote that she comes at five.", "See you tomorrow!", answer = "17:00"),
             rejected("the answer's time is not on the screen"),
-            finish("Answered.", "See you tomorrow!"),
+            finish("Ana comes tomorrow.", "See you tomorrow!", answer = "tomorrow"),
             accepted,
         )
 
         val report = harness.run("When does Ana come?")
 
-        assertTrue(text(audits(harness).first()), "she comes at five" in text(audits(harness).first()))
+        assertTrue(text(audits(harness).first()), text(audits(harness).first()).endsWith("Exact answer to check:\n17:00"))
+        assertEquals("Ana comes tomorrow." to "tomorrow", report.summary to report.answer)
         assertEquals(AuditOutcome.Accepted, report.audit)
+    }
+
+    // Review of release 1.3.3: beside a right exact answer, a summary with a time that no screen showed was accepted, and the
+    // owner heard it. The summary is checked too, and only its wording is free.
+    @Test
+    fun theAuditChecksEveryClaimOfTheSpokenSummaryBesideARightExactAnswer() = runTest {
+        val harness = harness(
+            finish("Ana will arrive at five.", "See you tomorrow!", answer = "tomorrow"),
+            rejected("the time five"),
+            finish("Ana will arrive tomorrow.", "See you tomorrow!", answer = "tomorrow"),
+            accepted,
+        )
+
+        val report = harness.run("When will Ana arrive?")
+
+        val audit = audits(harness).first()
+        assertTrue(text(audit), text(audit).endsWith("Spoken summary to check:\nAna will arrive at five.\nExact answer to check:\ntomorrow"))
+        assertTrue(audit.system, "every factual claim in it must be supported by the evidence, and it must convey the answer" in audit.system)
+        assertFalse(audit.system, "only when it contradicts the evidence" in audit.system)
+        assertEquals("Ana will arrive tomorrow.", report.summary)
+    }
+
+    // Plan 9B, A95: for the same track of "0.75 mi", one audit accepted 1207 meters and the next one rejected it, because the
+    // app shows no more digits.
+    @Test
+    fun theAuditAcceptsAnAnswerDerivedFromTheRoundedValuesThatTheAppShows() = runTest {
+        val harness = harness(finish("Tomorrow", "See you tomorrow!"), accepted)
+
+        harness.run("When will Ana arrive?")
+
+        val rules = audits(harness).single().system
+        val derived = "An answer correctly converted, summed or rounded from the most precise values that the app shows is supported; " +
+            "do not reject it because the app rounds its display. Redo the arithmetic, and reject a wrong result, one from a " +
+            "less precise value than the app showed, or a value with no basis in the evidence."
+        assertTrue(rules, "Reject answers that lack evidence, omit or add items, or violate an explicit format, including extra prose. $derived" in rules)
     }
 
     // Plan 9B's fast loop, the audit that was unavailable in TasksDueNextWeek: a reasoning model counts its reasoning in the
@@ -278,6 +311,11 @@ class CompletionAuditTest {
         assertEquals(
             dev.kestrel.agent.loop.Audit.Rejected("No date.", listOf("the date")),
             CompletionAudits.verdict(response("""{"verdict": "rejected", "reason": "No date.", "missing": ["the date", 5, " "]}""")),
+        )
+        // Recorded: a model that wrote its one missing item without the array.
+        assertEquals(
+            dev.kestrel.agent.loop.Audit.Rejected("No date.", listOf("the date")),
+            CompletionAudits.verdict(response("""{"verdict": "rejected", "reason": "No date.", "missing": "the date"}""")),
         )
         assertEquals(dev.kestrel.agent.loop.Audit.Unavailable, CompletionAudits.verdict(response("""{"verdict": "maybe"}""")))
         assertEquals(dev.kestrel.agent.loop.Audit.Unavailable, CompletionAudits.verdict(response("""{"verdict": "accepted"}""", name = "tap")))

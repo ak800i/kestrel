@@ -15,6 +15,7 @@ import dev.kestrel.providers.chat.ChatResponse
 import dev.kestrel.providers.chat.InvalidKind
 import dev.kestrel.providers.chat.InvalidToolCall
 import dev.kestrel.providers.chat.Part
+import dev.kestrel.providers.chat.ReasoningState
 import dev.kestrel.providers.chat.RequestStyle
 import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.chat.Usage
@@ -49,6 +50,7 @@ import kotlinx.serialization.json.put
  * - `{"text": "…"}`: text without a call;
  * - `{"invalid": "UNKNOWN_TOOL"}`: a call that the adapter could not use (an `InvalidKind`), with `"raw": "…"` as its raw text
  *   when a test needs one (plan 8A), else `scripted`;
+ * - `{"thinking": "…", …}`: the reply also holds that signed thinking of Claude's;
  * - `{"stop": "MAX_TOKENS", …}` or `"FILTERED"` with or without calls: a cut reply;
  * - `{"error": "Timeout"}`, `{"error": "BadRequest", "toolChoice": true}`, `{"error": "ServerError", "status": 503}`,
  *   `{"error": "RateLimited"}`, `{"error": "Unreachable"}`, `{"error": "Malformed"}`, `{"error": "QuotaOrPolicy"}`:
@@ -125,6 +127,7 @@ class ScriptedModel(
         reply["error"]?.jsonPrimitive?.contentOrNull?.let { throw ProviderException(error(it, reply)) }
         val credits = reply["credits"]?.jsonPrimitive?.doubleOrNull ?: DEFAULT_CREDITS
         val parts = mutableListOf<AssistantPart>()
+        reply["thinking"]?.let { parts += AssistantPart.Reasoning(ReasoningState(RequestStyle.ANTHROPIC, model.providerId, model.lightweight.id, it)) }
         reply["text"]?.jsonPrimitive?.contentOrNull?.let { parts += AssistantPart.Text(it) }
         val calls = (reply["calls"] as? JsonArray)?.map { it.jsonObject } ?: listOfNotNull(reply.takeIf { "tool" in it })
         calls.forEachIndexed { index, call -> parts += call(call, request, "call-${recorded.size}-${index + 1}", step) }
@@ -338,7 +341,7 @@ class ScriptedModel(
 
         // The keys of a reply that [call] and [matching] read.
         private val KEYS = setOf(
-            "tool", "target", "arguments", "calls", "text", "invalid", "raw", "stop", "error", "status", "toolChoice", "credits", "requires", "refuses", "untilShown",
+            "tool", "target", "arguments", "calls", "text", "thinking", "invalid", "raw", "stop", "error", "status", "toolChoice", "credits", "requires", "refuses", "untilShown",
             "audit", "reason", "missing", "parse",
         )
 
