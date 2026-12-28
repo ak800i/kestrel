@@ -191,6 +191,9 @@ interface SettingsData {
     val networkAccess: Flow<NetworkAccess> get() = flowOf(NetworkAccess.RESTRICTED)
 
     suspend fun setNetworkAccess(access: NetworkAccess) {}
+
+    /** Whether Kestrel has a service that searches the web (D55). */
+    val webSearch: Boolean get() = false
 }
 
 /**
@@ -396,6 +399,8 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
     override val networkAccess: Flow<NetworkAccess> = graph.settings.observe(SettingKeys.NETWORK_ACCESS)
 
     override suspend fun setNetworkAccess(access: NetworkAccess) = write { graph.settings.set(SettingKeys.NETWORK_ACCESS, access) }
+
+    override val webSearch: Boolean get() = graph.webAccess.hasSearch
 
     override val version: String by lazy {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)

@@ -51,7 +51,7 @@ internal fun ModelBriefingPage(data: SettingsData, onBack: () -> Unit) {
     val advanced by data.advanced.collectAsState(initial = null)
     val network by data.networkAccess.collectAsState(initial = null)
     val marking = advanced?.marking
-    val capabilities = advanced?.let { switches -> network?.let { Capabilities.of(switches.dataTools, it) } }
+    val capabilities = advanced?.let { switches -> network?.let { Capabilities.of(switches.dataTools, it, data.webSearch) } }
     val chunks by produceState<List<String>?>(null, marking, capabilities) {
         value = if (marking == null || capabilities == null) null else withContext(Dispatchers.Default) { Chunks.of(ModelBriefing.text(marking, capabilities)) }
     }
