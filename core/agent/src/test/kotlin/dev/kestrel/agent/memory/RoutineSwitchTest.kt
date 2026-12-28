@@ -32,6 +32,14 @@ class RoutineSwitchTest {
     private val row = Kind("a row with a switch in it", "Dark theme") { on ->
         ScreenBuilder.screen(SETTINGS) { checkbox(on, 420, namedRow(listOf("Dark theme"), 400, list("Display", 300, 2000)), "android.widget.Switch") }
     }
+
+    // As Android 17's Display page shows its dark theme: the row opens a page, and its switch bears the row's name.
+    private val named = Kind("a row's switch with the row's name", "Dark theme") { on ->
+        ScreenBuilder.screen(SETTINGS) {
+            val row = namedRow(listOf("Dark theme", if (on) "Will turn off at sunrise" else "Will turn on at sunset"), 400, list("Display", 300, 2000))
+            checkbox(on, 420, row, "android.widget.Switch", label = "Dark theme")
+        }
+    }
     private val box = Kind("a check box", "Remember me") { on ->
         ScreenBuilder.screen(NOTES) { switch("Remember me", on, 400) }.let { it.copy(elements = it.elements.map { box -> box.copy(className = "android.widget.CheckBox") }) }
     }
@@ -43,9 +51,9 @@ class RoutineSwitchTest {
     private val described = Kind("a control with a state description", "Shuffle") { on ->
         ScreenBuilder.screen(NOTES) { button("Shuffle", 400) }.let { it.copy(elements = it.elements.map { button -> button.copy(stateDescription = if (on) "On" else "Off") }) }
     }
-    private val kinds = listOf(switch, row, box, tile, described)
+    private val kinds = listOf(switch, row, named, box, tile, described)
 
-    private fun Kind.element(on: Boolean) = screen(on).elements.first { it.label.orEmpty().startsWith(label) }
+    private fun Kind.element(on: Boolean) = screen(on).elements.run { firstOrNull { it.checkable && it.label == label } ?: first { it.label.orEmpty().startsWith(label) } }
 
     private fun Kind.step(from: Boolean, to: Boolean?, after: ScreenSnapshot = screen(!from)) = element(from).let {
         RoutineStep(
@@ -124,6 +132,20 @@ class RoutineSwitchTest {
             guidance.routines = listOf(FakeGuidance.pinned(Routine("Switch", listOf("turn on bluetooth"), emptyList(), listOf(tile.step(from = false, to = true)))))
             screen.onSnapshot = { if (screen.actions.isNotEmpty() && ++reads == 2) screen.current = tile.screen(true) }
             run(TaskRequest(Harness.ID, "Turn on Bluetooth", emptySet()))
+        }
+        assertEquals(ReplayOutcome.Replayed, harness.outcome())
+    }
+
+    // As when Settings starts its page again in dark mode: its window has no tree for about a second.
+    @Test
+    fun aScreenThatIsNotDrawnYetAfterTheTapIsReadAgain() = runTest {
+        var reads = 0
+        val drawn = switch.screen(true)
+        val harness = Harness(switch.screen(false), listOf(fail), settings).apply {
+            guidance.routines = listOf(FakeGuidance.pinned(Routine("Switch", listOf("turn on dark theme"), emptyList(), listOf(switch.step(from = false, to = true)))))
+            screen.on({ _, _ -> true }) { drawn.copy(windows = drawn.windows.map { it.copy(packageName = null) }, elements = emptyList()) }
+            screen.onSnapshot = { if (screen.actions.isNotEmpty() && ++reads == 2) screen.current = drawn }
+            run(TaskRequest(Harness.ID, "Turn on dark theme", emptySet()))
         }
         assertEquals(ReplayOutcome.Replayed, harness.outcome())
     }
