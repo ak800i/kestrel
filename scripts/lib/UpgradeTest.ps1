@@ -494,10 +494,10 @@ function Get-UpgradeTestMode([string]$Dump) {
 
 function Get-UpgradeNetworkAccess([string]$Dump) {
     $checked = @(Get-UiDumpNodes $Dump | Where-Object {
-        $_.GetAttribute('class') -eq 'android.widget.RadioButton' -and $_.GetAttribute('checked') -eq 'true'
+        $_.GetAttribute('checked') -eq 'true' -and $_.SelectSingleNode('node[@class="android.widget.RadioButton"]')
     })
     if ($checked.Count -ne 1) { return 'unknown' }
-    $labels = $checked[0].SelectNodes('descendant-or-self::node[@text="Restricted" or @text="Full"]')
+    $labels = $checked[0].SelectNodes('node[@text="Restricted" or @text="Full"]')
     if ($labels.Count -eq 1) { $labels[0].GetAttribute('text') } else { 'unknown' }
 }
 

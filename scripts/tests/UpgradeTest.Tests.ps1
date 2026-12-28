@@ -11,12 +11,11 @@ BeforeAll {
 
 Describe 'The upgrade test' {
     It 'reads only the checked choice on the Network access page after the update' {
-        $restricted = '<node class="android.widget.RadioButton" checked="true"><node text="Restricted"/></node>'
-        $full = '<node class="android.widget.RadioButton" checked="false"><node text="Full"/></node>'
-        Get-UpgradeNetworkAccess "<hierarchy>$restricted$full</hierarchy>" | Should -BeExactly 'Restricted'
-        Get-UpgradeNetworkAccess "<hierarchy>$($restricted.Replace('true','false'))$($full.Replace('false','true'))</hierarchy>" |
-            Should -BeExactly 'Full'
-        Get-UpgradeNetworkAccess "<hierarchy>$restricted$($full.Replace('false','true'))</hierarchy>" | Should -BeExactly 'unknown'
+        $row = '<node class="android.view.View" checked="{0}"><node text="{1}"/><node class="android.widget.RadioButton" checked="false"/></node>'
+        $page = '<hierarchy>' + ($row -f '{0}', 'Restricted') + ($row -f '{1}', 'Full') + '</hierarchy>'
+        Get-UpgradeNetworkAccess ($page -f 'true', 'false') | Should -BeExactly 'Restricted'
+        Get-UpgradeNetworkAccess ($page -f 'false', 'true') | Should -BeExactly 'Full'
+        Get-UpgradeNetworkAccess ($page -f 'true', 'true') | Should -BeExactly 'unknown'
         Get-UpgradeNetworkAccess '<hierarchy><node text="Restricted"/></hierarchy>' | Should -BeExactly 'unknown'
     }
 
