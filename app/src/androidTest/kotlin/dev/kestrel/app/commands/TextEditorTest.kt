@@ -161,7 +161,7 @@ class TextEditorTest {
         val other = checkNotNull(editor.read(search))
         assertTrue(other.focused)
         assertEquals("", other.text)
-        assertEquals(TextEditor.NOT_TAKEN, result)
+        assertEquals(TextEditor.UNVERIFIED, result)
         assertEquals("", checkNotNull(editor.read(legacy)).text)
     }
 
