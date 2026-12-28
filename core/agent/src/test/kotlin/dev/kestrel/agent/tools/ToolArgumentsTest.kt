@@ -12,6 +12,8 @@ import dev.kestrel.agent.observe.ObservationInput
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.Quoting
 import dev.kestrel.agent.observe.TestTree
+import dev.kestrel.agent.port.FileSort
+import dev.kestrel.agent.port.FileType
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Category
@@ -457,6 +459,42 @@ class ToolArgumentsTest {
         )
         assertTrue(refused("web_fetch", Capabilities.of(dataTools = true, NetworkAccess.FULL)) is ParsedCall.Valid)
         assertEquals(CallFault(CallRule.UNKNOWN_TOOL), (refused("web_browse", Capabilities(dataTools = true)) as ParsedCall.Invalid).fault)
+    }
+
+    // D56: a file is named by its number, never by a path; only a folder may be a path.
+    @Test
+    fun theFileToolsTakeAListedFilesNumber() {
+        assertEquals(AgentCall.ListFiles(null, null, null, FileSort.NEWEST), valid("list_files", "{}"))
+        assertEquals(
+            AgentCall.ListFiles("Download", "shopping", FileType.APKS, FileSort.LARGEST, 2),
+            valid("list_files", """{"folder": "Download", "name": "shopping", "type": "apks", "sort": "largest", "page": 2}"""),
+        )
+        assertEquals(AgentCall.ReadFile("f12", 3), valid("read_file", """{"file": " f12 ", "page": 3}"""))
+        assertEquals(AgentCall.OpenFile("f1", "Files"), valid("open_file", """{"file": "f1", "app": "Files"}"""))
+        assertEquals(AgentCall.MoveFile("f1", "/", null), valid("move_file", """{"file": "f1", "folder": "/", "name": ""}"""))
+        assertEquals(AgentCall.DeleteFile("f1"), valid("delete_file", """{"file": "f1"}"""))
+        assertEquals(AgentCall.InstallApk("f1"), valid("install_apk", """{"file": "f1"}"""))
+        for (tool in Tools.FILES - Tools.LIST_FILES) {
+            for (file in listOf("Download/report.pdf", "1", "m1", "f1 f2")) {
+                assertEquals("$tool $file", CallFault(CallRule.BAD_FORMAT, "file"), fault(tool, """{"file": "$file", "name": "a"}"""))
+            }
+        }
+        assertEquals(CallFault(CallRule.MISSING_ARGUMENT, "folder"), fault("move_file", """{"file": "f1"}"""))
+        assertEquals(CallFault(CallRule.NOT_IN_LIST, "type"), fault("list_files", """{"type": "secrets"}"""))
+    }
+
+    // D56: without the access, each file tool names the setting that turns it on; without data tools, the round has none.
+    @Test
+    fun aFileToolWithoutAllFilesAccessNamesTheSetting() {
+        fun refused(name: String, capabilities: Capabilities) =
+            ToolArguments.parse(name, Json.parseToJsonElement("""{"file": "f1", "name": "a"}""").jsonObject, table, vault, capabilities)
+
+        val off = ParsedCall.Invalid("All-files access is off; the owner can turn it on in Kestrel's settings under All files access.", CallFault(CallRule.TOOL_OFF))
+        for (tool in Tools.FILES) {
+            assertEquals(off, refused(tool, Capabilities.of(dataTools = true, NetworkAccess.FULL)))
+            assertEquals(CallFault(CallRule.UNKNOWN_TOOL), (refused(tool, Capabilities.of(dataTools = false, NetworkAccess.FULL, allFiles = true)) as ParsedCall.Invalid).fault)
+            assertTrue(refused(tool, Capabilities.of(dataTools = true, NetworkAccess.RESTRICTED, allFiles = true)) is ParsedCall.Valid)
+        }
     }
 
     // Plan 9A: finish cites an earlier command's data note by its command and step, and a command only with its step.

@@ -15,7 +15,8 @@ import dev.kestrel.safety.SafetySettings
  * sub-project 6), which has no default here: its one default is :app's `AdvancedSettings.DATAMARKING_DEFAULT`, so every
  * caller names the state that its rounds use, and [dataTools], the switch "Use data tools" (plan 9B, decision 20), on by
  * default, off when Kestrel works only through the screen (`Capabilities`), and [network], the choice of the page "Network access"
- * (D55), restricted by default, and [webSearch], whether the round's profile can search the web. toString prints no name and no address (D25).
+ * (D55), restricted by default, and [webSearch], whether the round's profile can search the web, and
+ * [allFiles], whether Android gives Kestrel All-files access when the round starts (D56). toString prints no name and no address (D25).
  */
 data class AgentSettings(
     val safety: SafetySettings = SafetySettings(),
@@ -27,6 +28,7 @@ data class AgentSettings(
     val dataTools: Boolean = true,
     val network: NetworkAccess = NetworkAccess.RESTRICTED,
     val webSearch: Boolean = false,
+    val allFiles: Boolean = false,
 ) {
     /** How a run with these settings quotes untrusted text, and a round its records block (design D13 of sub-project 6). */
     val quoting: Quoting get() = Quoting(datamarking)
@@ -45,5 +47,5 @@ data class AgentSettings(
 
     override fun toString(): String =
         "AgentSettings(safety=$safety, agentFree=${agentFree.effective.size}, phonePackages=${phonePackages.size}, " +
-            "selfChatAliases=${selfChatAliases.size}, datamarking=$datamarking, dataTools=$dataTools, network=$network, webSearch=$webSearch)"
+            "selfChatAliases=${selfChatAliases.size}, datamarking=$datamarking, dataTools=$dataTools, network=$network, webSearch=$webSearch, allFiles=$allFiles)"
 }

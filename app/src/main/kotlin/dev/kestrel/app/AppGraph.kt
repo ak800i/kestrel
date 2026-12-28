@@ -160,6 +160,7 @@ import dev.kestrel.customization.learning.SuggestionDesk
 import dev.kestrel.customization.store.CustomizationRows
 import dev.kestrel.customization.store.CustomizationStore
 import dev.kestrel.customization.store.Ids
+import dev.kestrel.datatools.files.FileAccess
 import dev.kestrel.privacy.PrivacyStore
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.ActivityKind
@@ -733,6 +734,7 @@ class AppGraph(context: Context) {
             showBadges = { session, badges -> showAgentBadges(session, badges) },
             hideBadges = { session -> hideAgentBadges(session) },
             webAccess = webAccess,
+            fileAccess = FileAccess(appContext),
             knownNames = { contacts.contacts().orEmpty().flatMap { it.names }.toSet() },
             debuggable = debuggable,
             report = reportFailure,

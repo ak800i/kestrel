@@ -83,6 +83,9 @@ interface DataPort {
      */
     val webAddresses: Map<String, String>
 
+    /** The files of the phone's shared storage (D56). */
+    val files: FilePort
+
     /** Drops the task's media item table and its web results' numbers. */
     fun forgetTask()
 

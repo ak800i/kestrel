@@ -212,6 +212,19 @@ class BenchmarkTest {
         assertEquals(NetworkAccess.RESTRICTED to false, network(line.replace(",\"network\":\"full\",\"webSearch\":true", "").also { assertFalse("network" in it) }))
     }
 
+    // D56: the same for the file tools; a record from before 1.5.0 names no access, and its round had none.
+    @Test
+    fun aRequestsRecordKeepsTheRoundsAllFilesAccess() {
+        val judge = JudgeInputs(ScreenSnapshot(0, emptyList(), emptyList()), ObservationTable(emptyList()), null, TaskSafety.start("Read it"), emptyMap())
+        val request = ChatRequest(system = "", messages = emptyList(), maxOutputTokens = 1)
+        fun allFiles(line: String) = (BenchmarkRequests.decode(line, EmergencyNumbers.UNKNOWN).record as RequestRecord.Step).settings.allFiles
+
+        val line = BenchmarkRequests.encode(RequestRecord.Step(1, ModelRole.LIGHTWEIGHT, "model", request, AgentSettings(datamarking = true, allFiles = true), judge), null)
+
+        assertTrue(allFiles(line))
+        assertFalse(allFiles(line.replace(",\"allFiles\":true", "").also { assertFalse("allFiles" in it) }))
+    }
+
     @Test
     fun aSessionsBenchmarkOverridesAreRefusedWithoutBenchmarkAndAnsweredForTheManifest() {
         assertThrows(HookError::class.java) { CustomizationHookAnswers.overrides("full-auto", null, screenshots = "all") }

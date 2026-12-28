@@ -26,6 +26,7 @@ import dev.kestrel.app.settings.SetupStatus
 import dev.kestrel.app.settings.SetupStatusReader
 import dev.kestrel.app.settings.StoredSettingsData
 import dev.kestrel.app.settings.writeLogExport
+import dev.kestrel.datatools.files.FileAccess
 import dev.kestrel.datatools.notifications.KestrelNotificationListener
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -135,6 +136,9 @@ class MainActivity : ComponentActivity() {
             SetupAction.CHOOSE_FOLDER -> CustomizationsActivity.open(this, choose = true)
             // Spec 8.4: the class of a Bluetooth device tells earbuds from a speaker or a car.
             SetupAction.EARBUDS_PERMISSION -> permissions.ask(Manifest.permission.BLUETOOTH_CONNECT)
+            // D56: Android's pages for the file tools' two accesses, which nothing else opens.
+            SetupAction.ALL_FILES_ACCESS -> startActivity(FileAccess(this).allFilesPage())
+            SetupAction.INSTALLER_ACCESS -> startActivity(FileAccess(this).installerPage())
             SetupAction.EARBUDS_PERMISSION_ONCE -> permissions.askOnce(Manifest.permission.BLUETOOTH_CONNECT)
         }
     }

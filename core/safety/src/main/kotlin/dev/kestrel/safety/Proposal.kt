@@ -73,6 +73,12 @@ enum class ActionKind {
     /** `delete_contact`: deleting (design D19 of sub-project 6). */
     DELETE_CONTACT,
 
+    /** The file tools that do more than list and read (D56). */
+    MOVE_FILE,
+    DELETE_FILE,
+    OPEN_FILE,
+    INSTALL_APK,
+
     /** `ask_user`, `say`, `finish` and `fail`. */
     DIALOGUE,
 

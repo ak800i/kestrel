@@ -30,6 +30,7 @@ class ToolsTest {
                 "list_alarms",
                 "repeat",
                 "web_search", "web_fetch",
+                "list_files", "read_file", "open_file", "move_file", "delete_file", "install_apk",
             ),
             Tools.ALL.map { it.name },
         )
@@ -91,12 +92,27 @@ class ToolsTest {
         assertEquals(golden("tools-web-search.jsonl"), json(searching))
     }
 
+    // D56: All-files access adds the six file tools at the end of the list, whatever the web access, and changes no other tool.
     @Test
-    fun fullNetworkAccessWithoutDataToolsOffersNoWebTool() {
-        val capabilities = Capabilities.of(dataTools = false, NetworkAccess.FULL, webSearch = true)
+    fun allFilesAccessAddsItsSixToolsAtTheEndOfTheList() {
+        for (search in listOf(false, true)) {
+            for (network in NetworkAccess.entries) {
+                val without = Tools.offered(Capabilities.of(dataTools = true, network, search))
+                val with = Tools.offered(Capabilities.of(dataTools = true, network, search, allFiles = true))
+
+                assertTrue(without.none { it.name in Tools.FILES })
+                assertEquals(without, with.dropLast(6))
+                assertEquals(golden("tools-files.jsonl"), json(with.takeLast(6)))
+            }
+        }
+    }
+
+    @Test
+    fun fullNetworkAndAllFilesAccessWithoutDataToolsOfferNoneOfTheirTools() {
+        val capabilities = Capabilities.of(dataTools = false, NetworkAccess.FULL, webSearch = true, allFiles = true)
 
         assertEquals(Capabilities(dataTools = false), capabilities)
-        assertTrue(Tools.offered(capabilities).none { it.name in Tools.WEB })
+        assertTrue(Tools.offered(capabilities).none { it.name in Tools.WEB + Tools.FILES })
     }
 
     // Plan 9B, decision 20 and R2-7: with "Use data tools" off the round offers every other tool in its order, described
@@ -106,7 +122,7 @@ class ToolsTest {
         val screenOnly = Tools.offered(Capabilities(dataTools = false))
         val json = json(screenOnly)
 
-        assertEquals(Tools.ALL.map { it.name }.filter { it !in Tools.DATA_AND_INTENT + Tools.WEB }, screenOnly.map { it.name })
+        assertEquals(Tools.ALL.map { it.name }.filter { it !in Tools.DATA_AND_INTENT + Tools.WEB + Tools.FILES }, screenOnly.map { it.name })
         // Plan 9A's list_alarms reads the clock's alarms as data, as list_events reads the calendar's (plan 9B, Task 9M).
         assertFalse(Tools.LIST_ALARMS in screenOnly.map { it.name })
         assertFalse(json.contains("data tool"))

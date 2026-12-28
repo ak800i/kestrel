@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The settings page "All files access" (spec 15, D56). -->
+<resources>
+    <string name="settings_files">All files access</string>
+    <string name="files_on">On</string>
+    <string name="files_off">Off</string>
+    <string name="files_all">Files on this phone</string>
+    <string name="files_all_off_detail">Kestrel has no file tools.</string>
+    <string name="files_all_on_detail">Kestrel can list, read, open, move and delete files in the phone\'s shared storage. File names, and the text of files that it reads for a task, go to your AI provider.</string>
+    <string name="files_all_limit">Kestrel cannot tell a bank statement in Download from any other file. It hides card numbers, IBANs, codes and tokens from your AI provider, but not a balance.</string>
+    <string name="files_all_open">Open Android\'s page for all files</string>
+    <string name="files_installer">Android\'s installer</string>
+    <string name="files_installer_detail">While this is on, Kestrel can open the installer for an APK file. You always tap Install yourself.</string>
+    <string name="files_installer_open">Open Android\'s page for unknown apps</string>
+</resources>

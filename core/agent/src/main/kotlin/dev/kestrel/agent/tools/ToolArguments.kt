@@ -13,6 +13,9 @@ import dev.kestrel.agent.loop.RowEffect
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.ScreenText
 import dev.kestrel.agent.port.Direction
+import dev.kestrel.agent.port.FilePort
+import dev.kestrel.agent.port.FileSort
+import dev.kestrel.agent.port.FileType
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
@@ -140,7 +143,10 @@ object ToolArguments {
     private val NAVIGATION = mapOf("waze" to NavigationApp.WAZE, "google_maps" to NavigationApp.GOOGLE_MAPS)
     private val MODES = mapOf("drive" to TravelMode.DRIVE, "bicycle" to TravelMode.BICYCLE, "walk" to TravelMode.WALK, "two_wheeler" to TravelMode.TWO_WHEELER)
     private val DAYS = Tools.DAYS.zip(DayOfWeek.values()).toMap()
+    private val FILE_TYPES = FileType.entries.associateBy { it.wire }
+    private val FILE_SORTS = FileSort.entries.associateBy { it.wire }
     private val ITEM = Regex("m[0-9]+")
+    private val FILE = Regex("f[0-9]+")
     private val SHOWN_NUMBER = Regex("\\s*\\[(\\d+)]\\s*")
     private val ANY_DAY = LocalDate.of(2000, 1, 1)
 
@@ -163,14 +169,15 @@ object ToolArguments {
     }
 
     /**
-     * The refusal of a call of the web tool [name] that the owner's setting turned off, or that has no search service, with
-     * what the model can do instead; null for any other tool. A round without data tools has no web tool and no open_url either, so there the
-     * call is one of a tool that the round does not have, as its prompt says nothing of web access (D55).
+     * The refusal of a call of the web tool or the file tool [name] that the owner's setting turned off, or that has no search
+     * service, with what the model can do instead; null for any other tool. A round without data tools has none of them and no
+     * open_url either, so there the call is one of a tool that the round does not have, as its prompt says nothing of them (D55, D56).
      */
     fun turnedOff(name: String, capabilities: Capabilities): ParsedCall.Invalid? {
-        if (name !in Tools.WEB || !capabilities.dataTools) return null
+        if (!capabilities.dataTools) return null
         val reason = when {
-            !capabilities.web -> WEB_OFF
+            name in Tools.FILES && !capabilities.files -> FilePort.OFF
+            name in Tools.WEB && !capabilities.web -> WEB_OFF
             name == Tools.WEB_SEARCH && !capabilities.webSearch -> NO_SEARCH
             else -> return null
         }
@@ -218,7 +225,7 @@ object ToolArguments {
         Tools.FIND_CONTACT -> AgentCall.FindContact(r.string("name"))
         Tools.FIND_MEDIA -> AgentCall.FindMedia(day(r, "day")!!, day(r, "until"), r.optionalChoice("kinds", KINDS) ?: MediaKinds.BOTH)
         Tools.SHARE_MEDIA -> AgentCall.ShareMedia(r.string("app"), items(r))
-        Tools.LIST_EVENTS -> AgentCall.ListEvents(day(r, "from")!!, day(r, "to")!!, r.optionalString("calendar", ScreenText.VALUE_LIMIT), r.optionalInt("page", 1..Int.MAX_VALUE) ?: 1)
+        Tools.LIST_EVENTS -> AgentCall.ListEvents(day(r, "from")!!, day(r, "to")!!, r.optionalString("calendar", ScreenText.VALUE_LIMIT), page(r))
         Tools.CREATE_EVENT -> AgentCall.CreateEvent(r.string("title"), dateTime(r, "start")!!, dateTime(r, "end"), r.optionalString("location"))
         Tools.SET_ALARM -> alarm(r)
         Tools.SET_TIMER -> AgentCall.SetTimer(r.int("seconds", 1..Tools.TIMER_MAX), r.optionalString("label"))
@@ -230,6 +237,15 @@ object ToolArguments {
         Tools.LIST_ALARMS -> AgentCall.ListAlarms
         Tools.WEB_SEARCH -> AgentCall.WebSearch(r.string("query", Tools.QUERY_LIMIT))
         Tools.WEB_FETCH -> webFetch(r)
+        Tools.LIST_FILES -> AgentCall.ListFiles(
+            r.optionalString("folder"), r.optionalString("name", Tools.QUERY_LIMIT), r.optionalChoice("type", FILE_TYPES),
+            r.optionalChoice("sort", FILE_SORTS) ?: FileSort.NEWEST, page(r),
+        )
+        Tools.READ_FILE -> AgentCall.ReadFile(file(r), page(r))
+        Tools.OPEN_FILE -> AgentCall.OpenFile(file(r), r.optionalString("app"))
+        Tools.MOVE_FILE -> moveFile(r)
+        Tools.DELETE_FILE -> AgentCall.DeleteFile(file(r))
+        Tools.INSTALL_APK -> AgentCall.InstallApk(file(r))
         Tools.REPEAT -> AgentCall.Repeat(
             r.target("list"), r.choice("effect", EFFECTS), r.optionalString("control"), r.optionalString("match"),
             r.optionalInt("count", 1..LoopSpec.MAX_ACTIONS), r.optionalString("stop_text"), reason(r), category(r),
@@ -255,10 +271,24 @@ object ToolArguments {
 
     /** web_fetch's address (D55): a web result's number or an https address; the safety check judges what it holds. */
     private fun webFetch(r: Reader): AgentCall.WebFetch {
-        val call = AgentCall.WebFetch(r.string("address", Tools.ADDRESS_LIMIT).trim(), r.optionalInt("page", 1..Int.MAX_VALUE) ?: 1)
+        val call = AgentCall.WebFetch(r.string("address", Tools.ADDRESS_LIMIT).trim(), page(r))
         if (call.number == null && !call.address.startsWith("https://", ignoreCase = true)) {
             r.bad("The argument address must be a result's number, such as w1, or an https address.", CallRule.BAD_FORMAT, "address")
         }
+        return call
+    }
+
+    private fun page(r: Reader): Int = r.optionalInt("page", 1..Int.MAX_VALUE) ?: 1
+
+    private fun file(r: Reader): String {
+        val number = r.string("file").trim()
+        if (!FILE.matches(number)) r.bad("The argument file must be a number that list_files gave, such as f1.", CallRule.BAD_FORMAT, "file")
+        return number
+    }
+
+    private fun moveFile(r: Reader): AgentCall.MoveFile {
+        val call = AgentCall.MoveFile(file(r), r.optionalString("folder"), r.optionalString("name"))
+        if (call.folder == null && call.name == null) r.bad("Give move_file a folder, a name or both.", CallRule.MISSING_ARGUMENT, "folder")
         return call
     }
 

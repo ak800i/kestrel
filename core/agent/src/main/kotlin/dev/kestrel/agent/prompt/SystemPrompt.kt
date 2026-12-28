@@ -17,7 +17,7 @@ import dev.kestrel.agent.tools.Tools
  * Every sentence that depends on what Kestrel may use is rendered from the round's [Capabilities] (plan 9B, R2-7), the
  * same input that decides which tools the round offers ([Tools.offered]): with "Use data tools" off, the prompt names no
  * data tool and no intent tool, and sends the model to the screen instead. With data tools, one line says whether web
- * access is on, and how to use it or what to do without it (D55). A golden file fixes each of the eight texts.
+ * access is on, and how to use it or what to do without it (D55), and the next one says the same of All-files access (D56).
  */
 object SystemPrompt {
     /**
@@ -140,13 +140,19 @@ object SystemPrompt {
     private const val WEB_OFF = "- Web access is off: ${Tools.WEB_SEARCH} and ${Tools.WEB_FETCH} are not available. Open a page on the screen with ${Tools.OPEN_URL}. " +
         "When only web access would do, tell the owner that he can turn it on in Kestrel's settings under Network access."
 
+    // D56: the line on All-files access, right after the one on web access.
+    private const val FILES_ON = "- All-files access is on. Find a file with ${Tools.LIST_FILES} and use its number, such as f1, with ${Tools.READ_FILE}, ${Tools.OPEN_FILE}, " +
+        "${Tools.MOVE_FILE}, ${Tools.DELETE_FILE} or ${Tools.INSTALL_APK}, never a file manager's screen. The latest file is the newest one; when two could be meant, ask. In Android's installer the owner taps Install himself; never tap there."
+    private const val FILES_OFF = "- All-files access is off: Kestrel has no file tools. Never ask the owner for it; when a task needs it, tell him that he can turn it on in " +
+        "Kestrel's settings under All files access."
+
     private val PLAIN: Map<Capabilities, String> = Capabilities.POSSIBLE.associateWith {
-        when {
-            !it.dataTools -> SCREEN_ONLY
-            it.webSearch -> inserted(FULL, OPENING_RULE, WEB_SEARCH_ON)
-            it.web -> inserted(FULL, OPENING_RULE, WEB_ON)
-            else -> inserted(FULL, OPENING_RULE, WEB_OFF)
+        val web = when {
+            it.webSearch -> WEB_SEARCH_ON
+            it.web -> WEB_ON
+            else -> WEB_OFF
         }
+        if (it.dataTools) inserted(FULL, OPENING_RULE, "$web\n${if (it.files) FILES_ON else FILES_OFF}") else SCREEN_ONLY
     }
 
     /**

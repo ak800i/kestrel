@@ -356,12 +356,14 @@ internal object BenchmarkRequests {
         // A record from before 1.4.0 has none, and its round had no web access.
         val network: NetworkAccess = NetworkAccess.RESTRICTED,
         val webSearch: Boolean = false,
+        // A record from before 1.5.0 has none, and its round had no file tools.
+        val allFiles: Boolean = false,
     ) {
-        fun restore(emergency: EmergencyNumbers) = AgentSettings(safety, AgentFreeApps(agentFreeAdded, agentFreeRemoved), emergency, phonePackages, selfChatAliases, datamarking, dataTools, network, webSearch)
+        fun restore(emergency: EmergencyNumbers) = AgentSettings(safety, AgentFreeApps(agentFreeAdded, agentFreeRemoved), emergency, phonePackages, selfChatAliases, datamarking, dataTools, network, webSearch, allFiles)
 
         companion object {
             fun of(settings: AgentSettings) =
-                Settings(settings.safety, settings.agentFree.added, settings.agentFree.removed, settings.phonePackages, settings.selfChatAliases, settings.datamarking, settings.dataTools, settings.network, settings.webSearch)
+                Settings(settings.safety, settings.agentFree.added, settings.agentFree.removed, settings.phonePackages, settings.selfChatAliases, settings.datamarking, settings.dataTools, settings.network, settings.webSearch, settings.allFiles)
         }
     }
 

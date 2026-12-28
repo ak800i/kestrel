@@ -24,6 +24,11 @@ This plan is `docs/superpowers/plans/2026-12-27-file-access.md`. It follows proc
 
 ## What exists
 
+> **Changes while it was built (2026-12-28).** The code had moved since the plan was written, and the owner decided two points. Where this list and the text below differ, this list counts.
+> - The owner: a delete is confirmed in every mode, Full-auto included, because it is final. A needless question, or a defence against an exotic attack, is worse for him than the risk.
+> - The six tools' texts are shorter than planned and leave out the `checklist` field, because they took a local Ollama model's room for a task (decision 2's "fewer tools cost fewer tokens").
+> - 1.4.1's routine rule covers the file tools: none is ever replayed (`Tools.NOT_IN_ROUTINES`).
+
 - **The pattern to reuse.** The round reads its settings fresh in `AppGoalEnvironment.agentSettings()`; `Capabilities.of` turns them into what the round may use; `Tools.offered` and `SystemPrompt.of` read only that. 1.4.0 adds `web` and the refusal `TOOL_OFF` with a sentence for the model. File access is one more capability of the same kind.
 - **Item numbers.** `find_media` gives `m1`, and `delete_contact` deletes only what the task's newest `find_contact` listed. The model never handles addresses.
 - **The launch check** (`CheckedLaunch`) judges every app that a tool opens, and refuses agent-free apps, Kestrel and Play services. `IntentSpec` can already grant another app read access to an item, as `share_media` does.

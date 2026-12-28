@@ -253,6 +253,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         private set
     private val screenSteps = ScreenSteps(this)
     private val dataSteps = DataSteps(this)
+    private val fileSteps = FileSteps(this)
     private val looks = LookCloser(this)
     private val audits = AuditSteps(this)
 
@@ -847,6 +848,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         is AgentCall.SearchConversations -> searches.search(call)
         is AgentCall.Skill -> skills.step(call)
         is AgentCall.Repeat -> repeats.step(call)
+        is AgentCall.OnFiles -> fileSteps.run(call)
         else -> dataSteps.run(call)
     }
 

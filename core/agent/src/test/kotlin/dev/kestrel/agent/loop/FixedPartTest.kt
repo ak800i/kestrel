@@ -17,7 +17,7 @@ class FixedPartTest {
     @Test
     fun theToolsAndThePromptLeaveALocalOllamaModelRoomForAShortTask() {
         val ceiling = HistoryBudget.ceiling(window = null, promptLimit = null, localOllama = true)!!
-        for (capabilities in listOf(Capabilities.ALL, Capabilities(dataTools = true, web = true), Capabilities(dataTools = true), Capabilities(dataTools = false))) {
+        for (capabilities in CAPABILITIES) {
             for (marked in listOf(false, true)) {
                 val request = ChatRequest(
                     system = SystemPrompt.of(capabilities, marked),
@@ -28,7 +28,7 @@ class FixedPartTest {
                 val fixed = RequestTokens.of(request)
                 val floor = fixed + SHORT_TASK + 2 * ObservationBuilder.TOKEN_CAP + Conversation.MAX_OUTPUT_TOKENS
 
-                assertTrue("$capabilities, marked $marked: $fixed fixed tokens, floor $floor of $ceiling", ceiling - floor >= SPARE)
+                assertTrue("$capabilities, marked $marked: $fixed fixed tokens, floor $floor of $ceiling", ceiling - floor >= if (capabilities.files) SPARE_WITH_FILES else SPARE)
             }
         }
     }
@@ -37,5 +37,14 @@ class FixedPartTest {
         // The context and the task message of a short command: LimitsTest's "Open Ana's chat" holds 74 tokens.
         const val SHORT_TASK = 200
         const val SPARE = 1_000
+
+        // The six tools of All-files access, which the owner turns on himself (D56), take a part of what is spare.
+        const val SPARE_WITH_FILES = 600
+
+        // Only Copilot's profile has a web search, so no local model gets it beside the file tools.
+        val CAPABILITIES = listOf(
+            Capabilities(dataTools = true, web = true, webSearch = true), Capabilities(dataTools = true, web = true), Capabilities(dataTools = true),
+            Capabilities(dataTools = false), Capabilities(dataTools = true, files = true), Capabilities(dataTools = true, web = true, files = true),
+        )
     }
 }

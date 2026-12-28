@@ -15,6 +15,7 @@ import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.MediaAction
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.agent.port.NavigationApp
+import dev.kestrel.agent.port.NoFiles
 import dev.kestrel.agent.port.OcrLine
 import dev.kestrel.agent.port.Press
 import dev.kestrel.agent.port.ScreenAction
@@ -226,6 +227,7 @@ class ActionMapperTest {
         override suspend fun webSearch(query: String, spent: (ModelUsage) -> Unit) = ok.also { calls += "webSearch $query" }
         override suspend fun webFetch(address: String) = ok.also { calls += "webFetch $address" }
         override val webAddresses = emptyMap<String, String>()
+        override val files = NoFiles
         override fun forgetTask() = Unit
     }
 }

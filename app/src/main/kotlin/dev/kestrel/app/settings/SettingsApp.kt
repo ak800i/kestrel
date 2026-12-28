@@ -34,7 +34,7 @@ import dev.kestrel.safety.SafetySettings
 import dev.kestrel.voice.VoiceChoice
 
 /** The pages of the settings app (design spec, section 15). Later sub-projects add their own pages. */
-enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, ACTIVITY_LOG, NETWORK_LOG, ABOUT, PROVIDERS, CONVERSATIONS, ADVANCED, NETWORK_ACCESS }
+enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, ACTIVITY_LOG, NETWORK_LOG, ABOUT, PROVIDERS, CONVERSATIONS, ADVANCED, NETWORK_ACCESS, FILES }
 
 /**
  * A request to show [page], from an intent that opened the settings app, such as "What can I say?" (design spec, section
@@ -58,6 +58,8 @@ enum class SetupAction {
     CHOOSE_FOLDER,
     EARBUDS_PERMISSION,
     EARBUDS_PERMISSION_ONCE,
+    ALL_FILES_ACCESS,
+    INSTALLER_ACCESS,
 }
 
 /**
@@ -115,7 +117,7 @@ fun SettingsApp(
     val home = { page = SettingsPage.HOME }
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         when (page) {
-            SettingsPage.HOME -> ScrollingPage { HomePage(states, data) { page = it } }
+            SettingsPage.HOME -> ScrollingPage { HomePage(states, status, data) { page = it } }
             SettingsPage.CHECKLIST -> ScrollingPage {
                 ChecklistPage(
                     states,
@@ -140,11 +142,12 @@ fun SettingsApp(
             SettingsPage.CONVERSATIONS -> ScrollingPage { ConversationsPage(data, home) }
             SettingsPage.ADVANCED -> ScrollingPage { AdvancedPage(data, home) }
             SettingsPage.NETWORK_ACCESS -> ScrollingPage { NetworkAccessPage(data, home) }
+            SettingsPage.FILES -> ScrollingPage { FilesPage(status, onAction, home) }
             SettingsPage.ACTIVITY_LOG -> ActivityLogPage(data, onExportLogs, home)
             SettingsPage.NETWORK_LOG -> NetworkLogPage(data, onExportLogs, home)
             SettingsPage.ABOUT -> when (val shown = licence) {
                 null -> if (briefing) {
-                    ModelBriefingPage(data) { briefing = false }
+                    ModelBriefingPage(data, status.allFiles) { briefing = false }
                 } else {
                     ScrollingPage { AboutPage(data, status.models, { briefing = true }, { licence = it }, home) }
                 }
@@ -161,7 +164,7 @@ private fun ScrollingPage(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun HomePage(states: Map<SetupStep, StepState>, data: SettingsData, onOpen: (SettingsPage) -> Unit) {
+private fun HomePage(states: Map<SetupStep, StepState>, status: SetupStatus, data: SettingsData, onOpen: (SettingsPage) -> Unit) {
     val done = states.values.count { it == StepState.DONE }
     val safety by data.safety.collectAsState(initial = null)
     val voice by data.voiceOptions.collectAsState(initial = null)
@@ -185,6 +188,9 @@ private fun HomePage(states: Map<SetupStep, StepState>, data: SettingsData, onOp
     PageEntry(stringResource(R.string.settings_safety), safetySummary(safety)) { onOpen(SettingsPage.SAFETY) }
     PageEntry(stringResource(R.string.settings_network_access), network?.let { stringResource(networkTitle(it)) }.orEmpty()) {
         onOpen(SettingsPage.NETWORK_ACCESS)
+    }
+    PageEntry(stringResource(R.string.settings_files), stringResource(if (status.allFiles) R.string.files_on else R.string.files_off)) {
+        onOpen(SettingsPage.FILES)
     }
     PageEntry(stringResource(R.string.settings_conversations), stringResource(R.string.settings_conversations_summary)) {
         onOpen(SettingsPage.CONVERSATIONS)

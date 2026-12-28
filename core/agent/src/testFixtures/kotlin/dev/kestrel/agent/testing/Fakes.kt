@@ -52,6 +52,7 @@ import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.port.EyesPort
+import dev.kestrel.agent.port.FilePort
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.IntentSpec
@@ -386,11 +387,23 @@ class FakeData : DataPort {
     }
     override suspend fun webFetch(address: String) = next("web_fetch").also { webRequests += address }
 
+    override val files = FakeFiles()
+
     override fun forgetTask() {
         forgotten = true
     }
 
     override fun toString(): String = "FakeData(calls=${calls.size})"
+}
+
+/** The file tools as the tests script them. */
+class FakeFiles : FilePort {
+    /** Whether Android gives All-files access now, which a test may take back during a run. */
+    var access = true
+
+    override fun allowed(): Boolean = access
+
+    override fun toString(): String = "FakeFiles(access=$access)"
 }
 
 class FakeApps(val apps: List<LauncherApp> = DEFAULT) : AppsPort {

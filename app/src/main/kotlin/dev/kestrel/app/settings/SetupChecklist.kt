@@ -61,6 +61,8 @@ sealed interface ModelCheck {
  * Kokoro for the download of the models, so its files must be on the phone too (release plan). [folderChosen]: the owner has
  * chosen Kestrel's folder (spec 22.4.1). [bluetoothAllowed]: Kestrel may read a Bluetooth device's class (BLUETOOTH_CONNECT),
  * which tells earbuds from a speaker or a car (spec 8.4).
+ * [allFiles] and [installerAllowed]: Android's two accesses of the file tools (D56), which the page "All files access" shows and no
+ * step of the checklist asks for.
  */
 data class SetupStatus(
     val serviceOn: Boolean,
@@ -82,6 +84,8 @@ data class SetupStatus(
     val kokoroWanted: Boolean = false,
     val folderChosen: Boolean = false,
     val bluetoothAllowed: Boolean = false,
+    val allFiles: Boolean = false,
+    val installerAllowed: Boolean = false,
 )
 
 /** Decides the state of each step of the setup checklist (design spec, section 15). */
