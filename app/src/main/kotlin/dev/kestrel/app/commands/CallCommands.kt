@@ -35,7 +35,6 @@ import dev.kestrel.datatools.contacts.ContactsReader
 import dev.kestrel.datatools.contacts.contactsAccess
 import dev.kestrel.screen.ScreenSession
 import dev.kestrel.screen.act.ActionResult
-import dev.kestrel.screen.act.FieldText
 import dev.kestrel.screen.act.GesturePaths
 import dev.kestrel.screen.act.ScreenEdge
 import dev.kestrel.screen.act.ScrollDirection
@@ -55,7 +54,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import dev.kestrel.safety.EmergencyGuard as SafetyGuard
 
 /** How a press of the phone app's call button ended. */
-internal enum class Pressed { CALLING, CHOOSE_SIM, REFUSED, OTHER_NUMBER }
+internal enum class Pressed { CALLING, CHOOSE_SIM, REFUSED, OTHER_NUMBER, SEVERAL_BUTTONS }
 
 /**
  * What "call X" does with a number (design D11 and the controller's decisions): [CALL] after the countdown, [EMERGENCY]
@@ -71,8 +70,11 @@ internal interface Dialer {
     /** Opens the default phone app with [digits]; false when it could not. */
     suspend fun open(digits: String): Boolean
 
-    /** Waits for the phone app to show, also after its cold start, and then up to 3 s for its call button; false when none shows. */
-    suspend fun awaitCallButton(): Boolean
+    /**
+     * Waits for the phone app to show, also after its cold start, and then up to 3 s for its one call button; what it showed
+     * last when that did not come.
+     */
+    suspend fun awaitCallButton(): CallButton
 
     /**
      * Presses the call button, unless the phone app already shows the call, or its number field, as the phone app reports
@@ -119,7 +121,11 @@ internal class CallCommands(
             return CommandResult(Outcome.DONE, say = PhoneCommandTexts.tapCallYourself(whom))
         }
         if (!dialer.open(digits)) return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.NO_PHONE_APP)
-        if (!dialer.awaitCallButton()) return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.OPENED_TAP_CALL)
+        when (dialer.awaitCallButton()) {
+            is CallButton.One -> Unit
+            CallButton.None -> return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.OPENED_TAP_CALL)
+            CallButton.Several -> return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.SEVERAL_CALL_BUTTONS)
+        }
         conversation.say(PhoneCommandTexts.calling(whom))
         if (rule == DialRule.EMERGENCY) {
             // Never through the countdown alone: an emergency number needs the owner's "yes, call".
@@ -139,6 +145,7 @@ internal class CallCommands(
             Pressed.CHOOSE_SIM -> CommandResult(Outcome.DONE, show = PhoneCommandTexts.CHOOSE_SIM)
             Pressed.REFUSED -> CommandResult(Outcome.FAILED, say = PhoneCommandTexts.COULD_NOT_PRESS)
             Pressed.OTHER_NUMBER -> CommandResult(Outcome.FAILED, say = PhoneCommandTexts.OTHER_NUMBER)
+            Pressed.SEVERAL_BUTTONS -> CommandResult(Outcome.FAILED, say = PhoneCommandTexts.SEVERAL_CALL_BUTTONS)
         }
     }
 
@@ -231,18 +238,16 @@ internal class AndroidDialer(private val context: Context, private val screen: (
         return session.system.start(intent) is ActionResult.Done
     }
 
-    // Empties the number fields of [phoneApp] that show [digits] now, through the actions of the field itself and of the
+    // Empties the number field of [phoneApp] when it shows [digits] now, through the action of the field itself and of the
     // phone app's delete key, never through a gesture, which could land elsewhere once the screen has changed.
     private suspend fun emptyShownNumber(session: ScreenSession, phoneApp: String, digits: String) {
         val live = session.snapshots.current()
-        val fields = numberFields(live.snapshot, setOf(phoneApp))
-        if (fields.isEmpty()) return
-        val deleteKey = deleteKey(live.snapshot, phoneApp, fields)
-        emptyFields(
-            fields,
+        val pad = DialPad.of(live.snapshot, phoneApp) ?: return
+        val deleteKey = deleteKey(live.snapshot, phoneApp, pad.field)
+        pad.empty(
             digits,
-            read = { readFields(live, fields) },
-            clear = { field -> session.text.emptyNumber(field.key, digits) is ActionResult.Done },
+            read = { field -> readField(live, field) },
+            clear = { session.text.emptyNumber(pad.field.key, digits) is ActionResult.Done },
             ready = { deleteKey != null && ready(live, deleteKey) },
             longDelete = { deleteKey != null && live.node(deleteKey.key)?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) == true },
             delete = { deleteKey != null && live.node(deleteKey.key)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true },
@@ -256,27 +261,34 @@ internal class AndroidDialer(private val context: Context, private val screen: (
         return node.refresh() && node.isVisibleToUser && node.isEnabled
     }
 
-    override suspend fun awaitCallButton(): Boolean {
-        val session = screen() ?: return false
-        val phoneApp = telecom?.defaultDialerPackage ?: return false
-        return awaitCallButton(phoneApp) { session.snapshots.current().snapshot } != null
+    override suspend fun awaitCallButton(): CallButton {
+        val session = screen() ?: return CallButton.None
+        val phoneApp = telecom?.defaultDialerPackage ?: return CallButton.None
+        return awaitCallButton(phoneApp) { session.snapshots.current().snapshot }
     }
 
     override suspend fun press(digits: String): Pressed {
         val session = screen() ?: return Pressed.REFUSED
         val phoneApp = telecom?.defaultDialerPackage ?: return Pressed.REFUSED
-        val live = awaitButton(session, phoneApp)
-            ?: return if (inCall(session.snapshots.current().snapshot)) Pressed.CALLING else Pressed.REFUSED
-        val button = callButton(live.snapshot, phoneApp) ?: return Pressed.REFUSED
-        // The phone app may keep digits that were typed before, so Kestrel presses Call only while the number field shows the
-        // number that it announced, as the phone app itself reports it now, past Android's node cache.
-        val fields = numberFields(live.snapshot, setOf(phoneApp))
-        // The button's own click action, as Google's call button and the named buttons that callButton() finds take it; a
+        // The phone app's call button again after the countdown, with the live nodes behind it.
+        var live = session.snapshots.current()
+        val found = awaitOne(AGAIN_MILLIS) {
+            live = session.snapshots.current()
+            DialPad.callButton(live.snapshot, phoneApp)
+        }
+        val button = when (found) {
+            is CallButton.One -> found.element
+            CallButton.None -> return if (inCall(session.snapshots.current().snapshot)) Pressed.CALLING else Pressed.REFUSED
+            CallButton.Several -> return if (inCall(session.snapshots.current().snapshot)) Pressed.CALLING else Pressed.SEVERAL_BUTTONS
+        }
+        // The phone app may keep digits that were typed before, so Kestrel presses Call only while the number field that the
+        // button acts on shows the number that it announced, as the phone app itself reports it now, past Android's node cache.
+        val pad = DialPad.of(live.snapshot, phoneApp) ?: return Pressed.REFUSED
+        // The button's own click action, as Google's call button and the named buttons that DialPad.callButton() finds take it; a
         // gesture's fallback could reach another control once the screen has changed.
-        pressChecked(
-            fields,
+        pad.press(
             digits,
-            read = { readFields(live, fields) },
+            read = { field -> readField(live, field) },
             ready = { ready(live, button) && live.node(button.key)?.isClickable == true },
         ) { live.node(button.key)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }?.let { pressed ->
             return if (pressed == Pressed.REFUSED && inCall(session.snapshots.current().snapshot)) Pressed.CALLING else pressed
@@ -291,16 +303,6 @@ internal class AndroidDialer(private val context: Context, private val screen: (
     override suspend fun callStarted(): Boolean? {
         if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return null
         return awaitCall(AndroidCallMonitor(context))
-    }
-
-    // The snapshot that shows the phone app's call button again after the countdown, with the live nodes behind it.
-    private suspend fun awaitButton(session: ScreenSession, phoneApp: String): LiveSnapshot? = withTimeoutOrNull(AGAIN_MILLIS) {
-        var found: LiveSnapshot? = null
-        while (found == null) {
-            val live = session.snapshots.current()
-            if (callButton(live.snapshot, phoneApp) != null) found = live else delay(POLL_MILLIS)
-        }
-        found
     }
 
     // The phone app's in-call screen shows an "End call" control.
@@ -329,113 +331,31 @@ internal class AndroidDialer(private val context: Context, private val screen: (
         /** How long a call may take to start after the press (the controller's decision on Task 6's review). */
         private const val START_MILLIS = 5_000L
 
-        // Presses of the delete key beyond the field's length, for a phone app that removes a separator with its own press.
-        private const val EXTRA_DELETES = 2
-        private const val GOOGLE_CALL_BUTTON = ":id/dialpad_voice_call_button"
         private const val TELECOM = "com.android.server.telecom"
-        private val CALL_NAMES = setOf("call", "dial", "voice call")
 
         /**
-         * The call button of [phoneApp] in [snapshot]: Google's by its view ID, and only when no element has that ID, a
-         * clickable element named "Call", "Dial" or "Voice call" (design D11).
+         * Waits for [phoneApp]'s one call button in the snapshots that [read] gives: up to [APP_MILLIS] until the phone app
+         * shows an element, as after its cold start, and from then up to 3 s for the button (design D11). What it showed last
+         * when that did not come in time.
          */
-        fun callButton(snapshot: ScreenSnapshot, phoneApp: String): ScreenElement? {
-            val own = snapshot.elements.filter { it.enabled && it.packageName == phoneApp }
-            return own.firstOrNull { it.viewId?.endsWith(GOOGLE_CALL_BUTTON) == true }
-                ?: own.firstOrNull { it.clickable && namesOf(snapshot, it).any { name -> name in CALL_NAMES } }
-        }
-
-        /**
-         * Waits for [phoneApp]'s call button in the snapshots that [read] gives: up to [APP_MILLIS] until the phone app shows
-         * an element, as after its cold start, and from then up to 3 s for the button (design D11). Null when neither shows
-         * in time.
-         */
-        suspend fun awaitCallButton(phoneApp: String, read: suspend () -> ScreenSnapshot): ScreenElement? {
+        suspend fun awaitCallButton(phoneApp: String, read: suspend () -> ScreenSnapshot): CallButton {
             withTimeoutOrNull(APP_MILLIS) {
                 while (read().elements.none { it.packageName == phoneApp }) delay(POLL_MILLIS)
-            } ?: return null
-            return withTimeoutOrNull(BUTTON_MILLIS) {
-                var found: ScreenElement? = null
-                while (found == null) {
-                    found = callButton(read(), phoneApp)
-                    if (found == null) delay(POLL_MILLIS)
+            } ?: return CallButton.None
+            return awaitOne(BUTTON_MILLIS) { DialPad.callButton(read(), phoneApp) }
+        }
+
+        // The one button that [find] gives within [millis], else what it gave last: a list that is going can still show its own.
+        private suspend fun awaitOne(millis: Long, find: suspend () -> CallButton): CallButton {
+            var found: CallButton = CallButton.None
+            withTimeoutOrNull(millis) {
+                while (true) {
+                    found = find()
+                    if (found is CallButton.One) break
+                    delay(POLL_MILLIS)
                 }
-                found
             }
-        }
-
-        /**
-         * Presses Call with [click] only while [fields], the phone app's number fields, show exactly [digits], the number
-         * that Kestrel announced: [read] gives what each field's key shows now, as the phone app itself reports it, and
-         * leaves out a field that it cannot read. It reads right before the decision and again right before the click, after
-         * the button said that it is [ready], and a cancel that came during the reads stops it before the click. Null once
-         * [click] went through; otherwise how the press ended.
-         */
-        suspend fun pressChecked(
-            fields: List<ScreenElement>,
-            digits: String,
-            read: suspend () -> Map<String, String?>,
-            ready: suspend () -> Boolean,
-            click: suspend () -> Boolean,
-        ): Pressed? {
-            fieldCheck(fields, read(), digits)?.let { return it }
-            if (!ready()) return Pressed.REFUSED
-            // The phone app may change the number until the click, as after another DIAL or the owner's typing.
-            fieldCheck(fields, read(), digits)?.let { return it }
-            // The reads are blocking binder calls, which a "stop" does not interrupt.
-            currentCoroutineContext().ensureActive()
-            return if (click()) null else Pressed.REFUSED
-        }
-
-        /**
-         * Empties those of [fields], the phone app's number fields, that show [digits] now, before a DIAL with [digits]
-         * (the controller's decision on Task 6's review): Google's phone app keeps its own number empty after a DIAL with
-         * the number that its field already shows, and its call button then calls no one. [read] gives what each field
-         * shows now, as the phone app itself reports it, and leaves out a field that it cannot read, which stays as it is.
-         * Kestrel tries [clear], the field's own set-text action; then [longDelete], a long press on the phone app's delete
-         * key, which empties Google's field; and then [delete], one press of that key for each character left. It reads the
-         * fields again after each step and stops once they are empty, or once it cannot read one or one shows a number that the
-         * step does not explain, which someone else typed: a press takes a character of whatever the field holds. A command
-         * that was cancelled during a read presses nothing more. Before each
-         * read, the delete key says whether it is [ready], so that nothing waits between the read and the press. True when no field shows [digits] any more.
-         */
-        suspend fun emptyFields(
-            fields: List<ScreenElement>,
-            digits: String,
-            read: suspend () -> Map<String, String?>,
-            clear: suspend (ScreenElement) -> Boolean,
-            ready: suspend () -> Boolean,
-            longDelete: suspend () -> Boolean,
-            delete: suspend () -> Boolean,
-        ): Boolean {
-            var fresh = read()
-            val showing = fields.filter { field -> fresh[field.key]?.let(PhoneNumbers::dialable) == digits }
-            if (showing.isEmpty()) return true
-            var left = showing.associate { it.key to FieldText.dialable(digits) }
-            var pressable = false
-
-            // Reads what is left in each field, and tells whether [step] explains each change from before.
-            suspend fun explained(step: (before: String, now: String) -> Boolean): Boolean {
-                pressable = ready()
-                fresh = read()
-                currentCoroutineContext().ensureActive()
-                if (showing.any { it.key !in fresh }) return false
-                val before = left
-                left = showing.associate { it.key to FieldText.dialable(fresh[it.key].orEmpty()) }
-                return left.all { (key, now) -> step(before.getValue(key), now) }
-            }
-
-            fun gone() = showing.all { it.key in fresh && left[it.key] != FieldText.dialable(digits) }
-            showing.forEach { clear(it) }
-            if (!explained { before, now -> now == before || now.isEmpty() } || left.values.all(String::isEmpty) || !pressable) return gone()
-            longDelete()
-            // A long press empties the field, or takes one character or more from its end, as the phone app decides.
-            if (!explained { before, now -> before.startsWith(now) }) return gone()
-            var presses = showing.maxOf { fresh[it.key]?.length ?: 0 } + EXTRA_DELETES
-            while (left.values.any(String::isNotEmpty) && pressable && presses-- > 0 && delete()) {
-                if (!explained { before, now -> now == before || now == before.dropLast(1) }) return gone()
-            }
-            return gone()
+            return found
         }
 
         /**
@@ -460,19 +380,6 @@ internal class AndroidDialer(private val context: Context, private val screen: (
         }
 
         /**
-         * Whether [fields] show exactly [digits] in [fresh], their texts now by key: null when they do; REFUSED when a field
-         * could not be read or none shows a number, because Kestrel cannot check the number then; OTHER_NUMBER for any other
-         * number, also one that differs only in its "+", "*", "#", pause or wait, while the phone app's spaces and dashes
-         * may differ.
-         */
-        fun fieldCheck(fields: List<ScreenElement>, fresh: Map<String, String?>, digits: String): Pressed? {
-            if (fields.isEmpty() || fields.any { it.key !in fresh }) return Pressed.REFUSED
-            val shown = fields.mapNotNull { field -> fresh[field.key]?.takeIf { showsNumber(field, it) } }
-            if (shown.isEmpty()) return Pressed.REFUSED
-            return if (shown.all { PhoneNumbers.dialable(it) == digits }) null else Pressed.OTHER_NUMBER
-        }
-
-        /**
          * Whether [element] is a phone app's number field: a text field, or a field with the view ID `digits`, which
          * Android's emergency dialer does not make editable.
          */
@@ -483,14 +390,11 @@ internal class AndroidDialer(private val context: Context, private val screen: (
             snapshot.elements.filter { it.packageName in phoneApps && isNumberField(it) }
 
         /**
-         * The enabled delete key of [phoneApp] in the window of one of [fields], its number fields, so that a "Delete" of
-         * another window of the phone app, such as a call-history dialog, never gets the presses.
+         * The one enabled delete key of [phoneApp] in the window of its number field [field], so that a "Delete" of another
+         * window of the phone app, such as a call-history dialog, never gets the presses. Null when there is none or more.
          */
-        fun deleteKey(snapshot: ScreenSnapshot, phoneApp: String, fields: List<ScreenElement>): ScreenElement? {
-            val windows = fields.mapTo(HashSet()) { it.windowId }
-            return snapshot.elements.firstOrNull {
-                it.packageName == phoneApp && it.windowId in windows && it.enabled && EmergencyGuard.isDeleteKey(it)
-            }
+        fun deleteKey(snapshot: ScreenSnapshot, phoneApp: String, field: ScreenElement): ScreenElement? = snapshot.elements.singleOrNull {
+            it.packageName == phoneApp && it.windowId == field.windowId && it.enabled && EmergencyGuard.isDeleteKey(it)
         }
 
         /**
@@ -530,7 +434,7 @@ internal class AndroidDialer(private val context: Context, private val screen: (
             }
         }
 
-        private fun namesOf(snapshot: ScreenSnapshot, element: ScreenElement): List<String> =
+        fun namesOf(snapshot: ScreenSnapshot, element: ScreenElement): List<String> =
             (ScreenTargets.names(snapshot, element) + listOfNotNull(element.contentDescription)).map { Normalizer.normalize(it) }
     }
 }
@@ -550,6 +454,10 @@ internal fun readFields(live: LiveSnapshot, fields: List<ScreenElement>): Map<St
     }
     return texts
 }
+
+/** The text that [field] shows now, empty for none, or null when Kestrel cannot read it again ([readFields]). */
+internal fun readField(live: LiveSnapshot, field: ScreenElement): String? =
+    readFields(live, listOf(field)).let { texts -> if (field.key in texts) texts[field.key].orEmpty() else null }
 
 /**
  * What Kestrel does with a command by voice that may call an emergency number (the owner's decision, decision 13 of

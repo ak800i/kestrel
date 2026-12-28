@@ -105,6 +105,7 @@ internal object PhoneCommandTexts {
     const val OPENED_TAP_CALL = "I opened the phone app. Tap Call yourself."
     const val NO_PHONE_APP = "I couldn't open the phone app."
     const val COULD_NOT_PRESS = "I couldn't press Call. Tap Call yourself."
+    const val SEVERAL_CALL_BUTTONS = "The phone app shows more than one Call button, so I didn't press any. Tap Call yourself."
     const val OTHER_NUMBER = "The phone app shows another number, so I didn't press Call."
 
     /**

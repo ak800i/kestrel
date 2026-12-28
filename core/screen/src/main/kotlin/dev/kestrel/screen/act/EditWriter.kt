@@ -65,9 +65,9 @@ internal sealed interface EditEnd {
  * cancelled meanwhile. Android offers no write that depends on the field's text, so a change in that very moment shows only in
  * the read-back.
  *
- * A command that was cancelled by the end of a read writes nothing: the read can take longer than a cancelled command keeps the
- * screen. A text that Android may have cut ([FieldText.mayBeCut]) is no base for an edit, and one so long is no result, because
- * no read-back could verify it.
+ * A command that was cancelled before the write writes nothing: the read can take longer than a cancelled command keeps the
+ * screen. A text that Android may have cut ([FieldText.mayBeCut]) is no base for an edit, one so long is no result, and a
+ * read-back of one verifies nothing.
  *
  * All of it runs on [io], a dispatcher for blocking calls: a read of the field waits up to 5 s for an app that does not
  * answer, and the calls of the input connection may come from any thread. The read-back reads again every [pollMillis], up to
@@ -118,21 +118,24 @@ internal class EditWriter(private val io: CoroutineDispatcher, private val tries
         plan: (FieldNow) -> FieldEdit?,
         send: (FieldEdit) -> Boolean,
     ): Attempt {
-        val now = field.read()
-        context.ensureActive()
-        if (now == null) return Attempt.Stopped(EditEnd.Gone)
+        val now = field.read() ?: return Attempt.Stopped(EditEnd.Gone)
         if (ownsInput && !now.ownsInput) return Attempt.Stopped(EditEnd.Changed)
         if (FieldText.mayBeCut(now.text)) return Attempt.Stopped(EditEnd.TooLong)
         val edit = plan(now) ?: return Attempt.Stopped(EditEnd.Changed)
         if (FieldText.mayBeCut(edit.result)) return Attempt.Stopped(EditEnd.TooLong)
+        // The last thing before the write: nothing that takes time may stand in between.
+        context.ensureActive()
         return Attempt.Sent(edit, send(edit))
     }
 
     private suspend fun shown(field: EditedField, edit: FieldEdit): String? {
         repeat(tries) {
-            field.read()?.text?.takeIf(edit::matches)?.let { return it }
+            read(field, edit)?.let { return it }
             delay(pollMillis)
         }
-        return field.read()?.text?.takeIf(edit::matches)
+        return read(field, edit)
     }
+
+    // The field's text when it shows [edit]; a text that may be cut shows nothing of its end.
+    private fun read(field: EditedField, edit: FieldEdit): String? = field.read()?.text?.takeIf { !FieldText.mayBeCut(it) && edit.matches(it) }
 }

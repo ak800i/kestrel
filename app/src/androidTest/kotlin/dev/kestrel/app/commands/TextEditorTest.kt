@@ -248,7 +248,7 @@ class TextEditorTest {
 
         // The field takes the input method's text in capitals, so it never shows what Kestrel expects. It no longer shows
         // the text from before the edit either, so the set-text fallback leaves the field's own text.
-        assertEquals(TextEditor.NOT_TAKEN, editor.replace(capitals, "", 0, 0, "typed", 5, 5))
+        assertEquals(TextEditor.UNVERIFIED, editor.replace(capitals, "", 0, 0, "typed", 5, 5))
         screen.awaitLine("Capitals: \"TYPED\" 5-5")
     }
 

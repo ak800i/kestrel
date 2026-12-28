@@ -458,7 +458,7 @@ internal class TextCommands(private val environment: CommandEnvironment) : Comma
 
     // The editor's reasons are fixed texts without the field's words. Kestrel says the one that the owner must act on.
     private fun failed(result: ActionResult.Failed): CommandResult =
-        if (result == TextEditor.NOT_TAKEN) {
+        if (result == TextEditor.NOT_TAKEN || result == TextEditor.UNVERIFIED) {
             CommandResult(Outcome.FAILED, say = result.reason)
         } else {
             CommandResult(Outcome.FAILED, show = result.reason)
