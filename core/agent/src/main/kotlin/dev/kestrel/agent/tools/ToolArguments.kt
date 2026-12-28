@@ -131,7 +131,7 @@ object ToolArguments {
         }
     }
 
-    private val CATEGORIES = Category.ACTIONS.associateBy { it.wire }
+    private val CATEGORIES = Category.DECLARED.associateBy { it.wire }
     private val DIRECTIONS = mapOf("up" to Direction.UP, "down" to Direction.DOWN, "left" to Direction.LEFT, "right" to Direction.RIGHT)
     private val BROWSERS = Browser.entries.associateBy { it.wire }
     private val PLACES = TextPlace.entries.associateBy { it.wire }

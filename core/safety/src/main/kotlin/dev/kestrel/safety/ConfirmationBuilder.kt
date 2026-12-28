@@ -1,5 +1,6 @@
 package dev.kestrel.safety
 
+import dev.kestrel.commands.text.ByteSize
 import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.screen.model.IntRect
 import dev.kestrel.screen.model.ScreenElement
@@ -28,6 +29,7 @@ import java.net.URISyntaxException
  */
 object ConfirmationBuilder {
     private const val SPOKEN_LIMIT = 200
+    private val BREAKS = Regex("[\\p{Cntrl}\\p{Cf}\u2028\u2029]+")
     private const val LINK_UNKNOWN = "I can't tell where this link goes. Please open it yourself if you want it, then say 'Kestrel, continue'."
 
     fun build(proposal: Proposal, screen: ScreenSnapshot, category: Category, task: TaskSafety, why: String? = null): Decision {
@@ -68,6 +70,8 @@ object ConfirmationBuilder {
                 val name = proposal.contactName.orEmpty()
                 return ask("Delete the contact '$name'${proposal.contactNumber?.let { " ($it)" }.orEmpty()}?", name)
             }
+            ActionKind.MOVE_FILE -> return ask(moves(proposal.file), proposal.file?.name?.let(::oneLine))
+            ActionKind.DELETE_FILE -> return ask(deletes(proposal.file), proposal.file?.name?.let(::oneLine))
             ActionKind.SET_SLIDER -> {
                 val percent = proposal.percent ?: 0
                 return ask("Set '${element?.let { ScreenTree.name(it) } ?: "the slider"}' to $percent% in $app?", "$percent")
@@ -161,6 +165,28 @@ object ConfirmationBuilder {
         val spoken = "${prefix}Fetch a page from $host? It sends what the address holds."
         return Decision.Confirm(Confirmation("$spoken\n$address", spoken, category, listOf(host), null, address, null, null))
     }
+
+    private fun moves(file: FileFacts?): String {
+        if (file == null) return "Move a file?"
+        val what = (if (file.isFolder) "the folder " else "") + "'${oneLine(file.name)}'"
+        val name = "'${oneLine(file.toName)}'"
+        return when {
+            file.toFolder == file.folder -> "Rename $what in ${place(file.folder)} to $name?"
+            file.toName == file.name -> "Move $what from ${place(file.folder)} to ${place(file.toFolder)}?"
+            else -> "Move $what from ${place(file.folder)} to ${place(file.toFolder)} as $name?"
+        }
+    }
+
+    private fun deletes(file: FileFacts?): String {
+        if (file == null) return "Delete a file? It can't be undone."
+        val what = if (file.isFolder) "the empty folder '${oneLine(file.name)}'" else "'${oneLine(file.name)}' (${ByteSize.text(file.size)})"
+        return "Delete $what from ${place(file.folder)}? It can't be undone."
+    }
+
+    private fun place(folder: String): String = oneLine(folder).ifEmpty { "the top folder" }
+
+    // A file's name may hold a line break, which would look like a line of Kestrel's own.
+    private fun oneLine(name: String): String = name.replace(BREAKS, " ")
 
     /** An https link's host; for another scheme "a <scheme> link", because `whatsapp://send` names an action, not a host. */
     private fun linkPlace(link: String): String? {

@@ -25,6 +25,14 @@ class AndroidFiles(private val access: FileAccess, isAgentFree: (String?) -> Boo
 
     override suspend fun read(item: FileItem): DataResult = tool.read(item)
 
+    override suspend fun target(item: FileItem, folder: String?, name: String?): FileLookup = tool.target(item, folder, name)
+
+    override suspend fun move(item: FileItem, target: FileItem): DataResult = tool.move(item, target)
+
+    override suspend fun undeletable(item: FileItem): String? = tool.undeletable(item)
+
+    override suspend fun delete(item: FileItem): DataResult = tool.delete(item)
+
     override fun forget() = tool.forget()
 
     override fun toString(): String = "AndroidFiles($tool)"

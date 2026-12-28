@@ -324,7 +324,7 @@ class ToolArgumentsTest {
     fun aTapWithoutItsCategoryIsRefusedWithTheListOfCategories() {
         assertEquals(
             ParsedCall.Invalid(
-                "The argument category is missing; give one of: ${Category.ACTIONS.joinToString(", ") { it.wire }}.",
+                "The argument category is missing; give one of: ${Category.DECLARED.joinToString(", ") { it.wire }}.",
                 CallFault(CallRule.MISSING_ARGUMENT, "category"),
             ),
             parse("tap", """{"target": 1, "reason": "r"}"""),

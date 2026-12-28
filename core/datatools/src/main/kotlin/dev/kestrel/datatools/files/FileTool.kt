@@ -10,7 +10,11 @@ import dev.kestrel.agent.port.FileType
 import dev.kestrel.commands.text.ByteSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
+import java.nio.file.DirectoryNotEmptyException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -27,7 +31,9 @@ class FileTool(
     private val now: () -> ZonedDateTime,
     private val time: TimeSource = TimeSource.Monotonic,
 ) {
+    // Each file's number by its path; a number is never given twice.
     private val numbers = LinkedHashMap<String, String>()
+    private var given = 0
 
     /** `list_files`: page [page] of the folder [folder], a path or a number, or of what [name] finds in it and below it. */
     suspend fun list(folder: String?, name: String?, type: FileType?, sort: FileSort, page: Int): DataResult = withContext(Dispatchers.IO) {
@@ -75,7 +81,7 @@ class FileTool(
         return "changed $day ${TIME.format(at)}"
     }
 
-    private fun number(path: String): String = numbers.getOrPut(path) { "f${numbers.size + 1}" }
+    private fun number(path: String): String = numbers.getOrPut(path) { "f${++given}" }
 
     // A folder that the model names: by its number, or by a path, which it may also write from the phone's root.
     private fun pathOf(folder: String): String {
@@ -111,6 +117,95 @@ class FileTool(
         }
     }
 
+    /** Where [item] would go: into [folder], a path or a number, or where it is, and as [name], or with its own name. */
+    suspend fun target(item: FileItem, folder: String?, name: String?): FileLookup = withContext(Dispatchers.IO) {
+        val places = places()
+        val into = places.file(folder?.let(::pathOf) ?: item.folder) ?: return@withContext FileLookup.Failed(CLOSED)
+        val newName = name?.trim() ?: item.name
+        when {
+            item.isFolder && places.fixed(item.path) -> FileLookup.Failed("this folder stays where it is: Android's or Kestrel's own files are in it")
+            !into.exists() -> FileLookup.Failed(NO_FOLDER)
+            !into.isDirectory -> FileLookup.Failed("the place to move to is a file and no folder")
+            !isName(newName) -> FileLookup.Failed("that is no name for a file")
+            else -> {
+                val target = item.copy(path = listOf(places.path(into), newName).filter { it.isNotEmpty() }.joinToString("/"))
+                refusal(item, target, places)?.let { FileLookup.Failed(it) } ?: FileLookup.Found(target)
+            }
+        }
+    }
+
+    private fun isName(name: String) = name.isNotEmpty() && name != "." && name != ".." && name.none { it == '/' || it.isISOControl() } && name.toByteArray().size <= NAME_BYTES
+
+    // Why [item] cannot become [target], or null.
+    private fun refusal(item: FileItem, target: FileItem, places: FilePlaces): String? {
+        val file = places.file(target.path) ?: return CLOSED
+        val from = places.file(item.path) ?: return CLOSED
+        return when {
+            target.path == item.path -> "it is already there under that name"
+            item.isFolder && file != from && file.startsWith(from) -> "a folder cannot go into itself"
+            // On the phone, a name that differs only in its letters' case names the same file.
+            file.exists() && !Files.isSameFile(file.toPath(), from.toPath()) -> TAKEN
+            else -> null
+        }
+    }
+
+    suspend fun move(item: FileItem, target: FileItem): DataResult = unchanged(item) { file, places ->
+        refusal(item, target, places)?.let { return@unchanged DataResult.Failed("$it; nothing was moved") }
+        val to = checkNotNull(places.file(target.path))
+        try {
+            // Never over another file: Files.move fails for a name that was taken since, and does nothing for the
+            // same file under a name that differs in its letters' case only.
+            if (!to.exists()) {
+                Files.move(file.toPath(), to.toPath())
+            } else if (!file.renameTo(File(to.parentFile, target.name))) {
+                return@unchanged DataResult.Failed(NOT_DONE)
+            }
+        } catch (e: FileAlreadyExistsException) {
+            return@unchanged DataResult.Failed("$TAKEN; nothing was moved")
+        }
+        // The numbers go on naming the moved files.
+        for ((path, number) in numbers.toMap()) {
+            if (path == item.path || path.startsWith("${item.path}/")) {
+                numbers -= path
+                numbers[target.path + path.removePrefix(item.path)] = number
+            }
+        }
+        DataResult.Ok(listOf(DataLine("moved ${item.number}", listOf(DataField("name", target.name), DataField("in", target.folder.ifEmpty { "/" })))))
+    }
+
+    /** Why [item] cannot be deleted, or null: only a file or an empty folder can. */
+    suspend fun undeletable(item: FileItem): String? = withContext(Dispatchers.IO) {
+        val file = places().file(item.path)
+        when {
+            file == null -> CLOSED
+            item.isFolder && file.list()?.isEmpty() != true -> FULL
+            else -> null
+        }
+    }
+
+    suspend fun delete(item: FileItem): DataResult = unchanged(item) { file, _ ->
+        try {
+            Files.delete(file.toPath())
+        } catch (e: DirectoryNotEmptyException) {
+            return@unchanged DataResult.Failed(FULL)
+        }
+        numbers -= item.path
+        DataResult.Ok(listOf(DataLine("deleted ${item.number}", listOf(DataField("name", item.name)))))
+    }
+
+    // Runs [change] on the file of [item] when it is still as the owner agreed to it.
+    private suspend fun unchanged(item: FileItem, change: (File, FilePlaces) -> DataResult): DataResult {
+        if ((find(item.number) as? FileLookup.Found)?.item != item) return DataResult.Failed("${item.number} changed or went meanwhile; nothing was done. List the folder again")
+        return withContext(Dispatchers.IO) {
+            val places = places()
+            try {
+                places.file(item.path)?.let { change(it, places) } ?: DataResult.Failed(CLOSED)
+            } catch (e: IOException) {
+                DataResult.Failed(NOT_DONE)
+            }
+        }
+    }
+
     private fun isApk(item: FileItem) = !item.isFolder && FileKind.of(item.name) == FileKind.APK
 
     /** Drops every number of the round. */
@@ -122,6 +217,10 @@ class FileTool(
         const val PAGE = 50
         const val CLOSED = "Kestrel's file tools don't work in this folder"
         const val NO_FOLDER = "there is no such folder; list_files without folder names the ones at the top"
+        const val TAKEN = "there is already a file or a folder with that name"
+        const val FULL = "the folder is not empty, also when it holds only hidden files; Kestrel deletes only an empty one"
+        private const val NOT_DONE = "Android did not let Kestrel do this; nothing was done"
+        private const val NAME_BYTES = 255
         const val IS_FOLDER = "that is a folder; list it with list_files"
         const val GUESSED = "Kestrel guessed the text's encoding."
         const val UNREADABLE = "Android does not let Kestrel read this folder"

@@ -24,7 +24,7 @@ class SystemPromptTest {
     @Test
     fun thePromptNamesEveryCategoryAndHoldsNothingThatChangesPerTask() {
         val full = SystemPrompt.of(RESTRICTED, marked = false)
-        Category.ACTIONS.forEach { assertTrue(it.wire, full.contains(it.wire)) }
+        Category.DECLARED.forEach { assertTrue(it.wire, full.contains(it.wire)) }
         assertFalse(Regex("""\d{1,2}:\d{2}|20\d\d""").containsMatchIn(full))
         // Plan 8C's section on the owner's instructions took the prompt past 7,500 characters, plan 8F's skills past 8,500, plan 9A's
         // alarm rule, which names the clock app that the owner names, past 9,000, and plan 9B's checklist that rides along with

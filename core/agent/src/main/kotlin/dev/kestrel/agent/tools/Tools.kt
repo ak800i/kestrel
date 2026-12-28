@@ -152,7 +152,7 @@ object Tools {
     )
 
     // The system prompt says what each category covers, once for every tool that declares one.
-    private val category = "category" to string("${RuleStatements.CATEGORY} Kestrel's code checks it.", Category.ACTIONS.map { it.wire })
+    private val category = "category" to string("${RuleStatements.CATEGORY} Kestrel's code checks it.", Category.DECLARED.map { it.wire })
     private val direction = "direction" to string("Which way to move the content's view: up, down, left or right.", DIRECTIONS)
 
     private val file = "file" to string("Its number from list_files.")

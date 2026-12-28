@@ -80,7 +80,7 @@ enum class Source { DECLARED, FIXED, LABEL_WORDS, COMPOSE, PHONE_APP, SHARE_FLOW
  * The rule that made a decision or a refusal, by a fixed word of its own (main spec 22.9.3; plan 8C's amendment of
  * 2026-12-02), so that a record shows why the floor stopped an action, never by Kestrel's sentence: the mode's answer for
  * the category, the task's allowance (the owner never asked for it), a placeholder, the floor's payments, credentials,
- * protected screens and calls, Android's permission dialog, a question whose recipient the screen does not name, a link,
+ * protected screens and calls, a delete that nothing brings back, Android's permission dialog, a question whose recipient the screen does not name, a link,
  * an agent-free app, Play services, test mode, and a screen that changed or a window that covers the point.
  */
 enum class SafetyRule(val wire: String) {
@@ -91,6 +91,7 @@ enum class SafetyRule(val wire: String) {
     CREDENTIALS("credentials"),
     PROTECTED("protected"),
     CALL("call"),
+    FINAL_DELETE("final-delete"),
     PERMISSION_DIALOG("permission-dialog"),
     RECIPIENT("recipient"),
     LINK("link"),

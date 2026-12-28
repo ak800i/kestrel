@@ -1,12 +1,14 @@
 package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.DataResultText
+import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.FileItem
 import dev.kestrel.agent.port.FileLookup
 import dev.kestrel.agent.port.FilePort
 import dev.kestrel.agent.tools.ActionMapper
 import dev.kestrel.agent.tools.AgentCall
+import dev.kestrel.safety.FileFacts
 import dev.kestrel.safety.Proposal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,6 +53,16 @@ internal class FileSteps(private val run: TaskRun) {
     private suspend fun prepare(call: AgentCall.OnFiles): Prepared = when (call) {
         is AgentCall.ListFiles -> Prepared.Step(proposal(call)) { result(call, files.list(call.folder, call.name, call.type, call.sort, call.page)) }
         is AgentCall.ReadFile -> found(call, call.file) { item -> Prepared.Step(proposal(call)) { read(call, item) } }
+        is AgentCall.MoveFile -> found(call, call.file) { item ->
+            when (val target = files.target(item, call.folder, call.name)) {
+                is FileLookup.Failed -> Prepared.Stop(failed(call, target.reason))
+                is FileLookup.Found -> Prepared.Step(proposal(call, item, target.item)) { change(call, moved(item, target.item)) { files.move(item, target.item) } }
+            }
+        }
+        is AgentCall.DeleteFile -> found(call, call.file) { item ->
+            files.undeletable(item)?.let { Prepared.Stop(failed(call, it)) }
+                ?: Prepared.Step(proposal(call, item)) { change(call, "deleted ${shown(item.name)} from ${place(item.folder)}") { files.delete(item) } }
+        }
         else -> Prepared.Stop(failed(call, "Kestrel cannot do this yet"))
     }
 
@@ -76,7 +88,28 @@ internal class FileSteps(private val run: TaskRun) {
         return Done(call.tool, Outcome.DataOk(1), detail = detail(call), data = page)
     }
 
-    private fun proposal(call: AgentCall.OnFiles): Proposal = ActionMapper.proposal(call, run.observation.table, run.observation.appLabel)
+    private fun proposal(call: AgentCall.OnFiles, item: FileItem? = null, target: FileItem? = item): Proposal =
+        ActionMapper.proposal(call, run.observation.table, run.observation.appLabel)
+            .copy(file = if (item == null || target == null) null else FileFacts(item.name, item.folder, item.isFolder, item.size, target.folder, target.name))
+
+    // Runs [change], which the owner agreed to or his mode allows; the ledger's [line] and so the report name it.
+    private suspend fun change(call: AgentCall.OnFiles, line: String, change: suspend () -> DataResult): Done {
+        lateinit var result: DataResult
+        run.acting(changes = true) {
+            result = change()
+            ActionOutcome(done = result is DataResult.Ok)
+        }
+        if (result is DataResult.Ok) run.ledger.add(line)
+        return result(call, result)
+    }
+
+    private fun moved(item: FileItem, target: FileItem): String =
+        if (item.folder == target.folder) "renamed ${shown(item.name)} to ${shown(target.name)}" else "moved ${shown(item.name)} to ${place(target.folder)}${if (item.name == target.name) "" else " as ${shown(target.name)}"}"
+
+    private fun place(folder: String): String = if (folder.isEmpty()) "the top folder" else shown(folder)
+
+    // A name as the model saw it, without datamarking's marks, which the ledger and so the record keep.
+    private fun shown(name: String): String = run.redactor.redact(run.quoting.clean(name))
 
     private fun result(call: AgentCall.OnFiles, result: DataResult): Done = when (result) {
         is DataResult.Ok -> Done(

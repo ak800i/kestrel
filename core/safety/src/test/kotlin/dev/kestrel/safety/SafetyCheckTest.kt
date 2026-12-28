@@ -323,6 +323,31 @@ class SafetyCheckTest {
         assertEquals(Decision.Run, SafetyCheck.decide(slide(brightness), settings.snapshot(), nothing, standard.copy(testMode = true)))
     }
 
+    private fun fileStep(kind: ActionKind, tool: String) = Proposal(tool, kind, frontAppLabel = "Chat", file = FileFacts("report.pdf", "Download", isFolder = false, size = 1_200_000, toFolder = "Bills"))
+
+    // D56: a move asks in Standard only, whatever the owner's words were, and a delete, which nothing brings back, in every mode.
+    @Test
+    fun aFilesMoveAsksInStandardAndItsDeleteInEveryMode() {
+        val screen = TestScreen()
+        val move = fileStep(ActionKind.MOVE_FILE, "move_file")
+        val delete = fileStep(ActionKind.DELETE_FILE, "delete_file")
+        val nothing = TaskSafety.start("What is in Downloads?")
+        val deleting = TaskSafety.start("Delete the report")
+
+        for (task in listOf(nothing, deleting)) assertEquals(listOf("confirm", "run", "run"), Mode.entries.map { decide(move, screen, task, it) })
+        for (mode in Mode.entries) {
+            fun asked(task: TaskSafety) = SafetyCheck.assess(delete, screen.snapshot(), task, standard.copy(mode = mode))
+            val agreed = asked(deleting)
+            assertEquals(Category.DELETING to SafetyRule.FINAL_DELETE, agreed.category to agreed.rule)
+            assertEquals("Delete 'report.pdf' (1.2 MB) from Download? It can't be undone.", (agreed.decision as Decision.Confirm).confirmation.question)
+            assertEquals("You didn't ask me to delete anything. Delete 'report.pdf' (1.2 MB) from Download? It can't be undone.", (asked(nothing).decision as Decision.Confirm).confirmation.question)
+        }
+        assertEquals(Decision.Run, SafetyCheck.decide(fileStep(ActionKind.OPEN_FILE, "open_file"), screen.snapshot(), nothing, standard))
+        assertEquals("moving_files", Category.MOVING_FILES.wire)
+        assertEquals(Category.TYPING_SCREEN_TEXT, Category.entries[Category.MOVING_FILES.ordinal - 1])
+        assertEquals(Category.ACCEPTING_TERMS, Category.entries[Category.MOVING_FILES.ordinal + 1])
+    }
+
     @Test
     fun theContactToolsAreTypingAndDeletingTestModeLetsThemThroughAndAContactsAppStaysACall() {
         val screen = TestScreen()

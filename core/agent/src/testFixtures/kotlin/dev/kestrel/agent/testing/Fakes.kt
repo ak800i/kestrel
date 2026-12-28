@@ -48,6 +48,7 @@ import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.ConfirmEnd
+import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Expect
@@ -434,6 +435,21 @@ class FakeFiles : FilePort {
         onRead()
         return if (texts.size > 1) texts.removeFirst() else texts.first()
     }
+
+    /** Why `move_file` or `delete_file` cannot run, which a test sets. */
+    var refusal: String? = null
+
+    /** What `move_file` and `delete_file` answer. */
+    var changed: DataResult = DataResult.Ok(listOf(DataLine("done", emptyList())))
+
+    override suspend fun target(item: FileItem, folder: String?, name: String?): FileLookup =
+        refusal?.let { FileLookup.Failed(it) } ?: FileLookup.Found(item.copy(path = "${folder ?: item.folder}/${name ?: item.name}"))
+
+    override suspend fun move(item: FileItem, target: FileItem): DataResult = changed.also { calls += "move ${item.path} ${target.path}" }
+
+    override suspend fun undeletable(item: FileItem): String? = refusal
+
+    override suspend fun delete(item: FileItem): DataResult = changed.also { calls += "delete ${item.path}" }
 
     override fun forget() = Unit
 

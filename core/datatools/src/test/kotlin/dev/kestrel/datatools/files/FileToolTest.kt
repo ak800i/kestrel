@@ -240,6 +240,103 @@ class FileToolTest {
         assertEquals(FileTool.CLOSED, missing("f1"))
     }
 
+    private fun target(item: FileItem, folder: String? = null, name: String? = null): FileLookup = runBlocking { tool.target(item, folder, name) }
+
+    private fun move(number: String, folder: String? = null, name: String? = null): DataResult = item(number).let { from ->
+        runBlocking { tool.move(from, (target(from, folder, name) as FileLookup.Found).item) }
+    }
+
+    private fun refused(number: String, folder: String? = null, name: String? = null): String = (target(item(number), folder, name) as FileLookup.Failed).reason
+
+    @Test
+    fun aMoveAndARenameKeepTheFileAndItsNumber() {
+        file("Download/report.pdf", "content")
+        File(storage, "Documents/Bills").mkdirs()
+        list("Download")
+
+        assertEquals(DataResult.Ok(listOf(DataLine("moved f1", listOf(DataField("name", "report.pdf"), DataField("in", "Documents/Bills"))))), move("f1", "Documents/Bills"))
+        assertEquals("content", File(storage, "Documents/Bills/report.pdf").readText())
+        move("f1", "/", "bill.pdf")
+        assertEquals("bill.pdf", item("f1").path)
+        move("f1", name = "Bill.pdf")
+        assertEquals(listOf("Bill.pdf"), storage.list()!!.filter { it.endsWith("pdf") })
+        assertEquals("Bill.pdf", item("f1").path)
+    }
+
+    @Test
+    fun aMovedFoldersFilesKeepTheirNumbers() {
+        file("Download/Trip/a.jpg", "a")
+        File(storage, "Pictures").mkdirs()
+        list("Download/Trip")
+        list("Download")
+
+        move("f2", "Pictures")
+
+        assertEquals("Pictures/Trip/a.jpg", item("f1").path)
+    }
+
+    @Test
+    fun aMoveNeverReplacesAFileAndNeverLeavesTheOpenPlaces() {
+        file("Download/a.txt", "a")
+        file("Documents/a.txt", "other")
+        file("Documents/Kestrel/rules.md")
+        File(storage, "Download/Trip/Deep").mkdirs()
+        list("Download", sort = FileSort.NAME)
+        list(null, sort = FileSort.NAME)
+
+        assertEquals(FileTool.TAKEN, refused("f1", "Documents"))
+        assertEquals(FileTool.CLOSED, refused("f1", "Documents/Kestrel"))
+        assertEquals(FileTool.CLOSED, refused("f1", "../"))
+        assertEquals(FileTool.CLOSED, refused("f2", "Documents", "kestrel"))
+        assertEquals(FileTool.NO_FOLDER, refused("f1", "Bills"))
+        assertEquals("the place to move to is a file and no folder", refused("f1", "Documents/a.txt"))
+        assertEquals("a folder cannot go into itself", refused("f2", "Download/Trip/Deep"))
+        assertEquals("it is already there under that name", refused("f1", "Download"))
+        for (name in listOf("..", "a/b", "a\nb", "x".repeat(256))) assertEquals(name, "that is no name for a file", refused("f1", name = name))
+        assertEquals("f3", (list(null, sort = FileSort.NAME) as DataResult.Ok).lines.first { it.fields.first().value == "Documents" }.fixed.substringBefore(' '))
+        assertEquals("this folder stays where it is: Android's or Kestrel's own files are in it", refused("f3", "Download"))
+        assertEquals("other", File(storage, "Documents/a.txt").readText())
+    }
+
+    // The owner agreed to this file at this place, so a change since then stops the step.
+    @Test
+    fun aFileThatChangedAfterTheYesIsNeitherMovedNorDeleted() {
+        file("Download/a.txt", "one")
+        File(storage, "Documents").mkdirs()
+        list("Download")
+        val agreed = item("f1")
+        val target = (target(agreed, "Documents") as FileLookup.Found).item
+
+        file("Documents/a.txt", "taken")
+        assertEquals("${FileTool.TAKEN}; nothing was moved", failure(runBlocking { tool.move(agreed, target) }))
+        file("Download/a.txt", "longer")
+        val changed = "f1 changed or went meanwhile; nothing was done. List the folder again"
+        assertEquals(changed, failure(runBlocking { tool.move(agreed, target) }))
+        assertEquals(changed, failure(runBlocking { tool.delete(agreed) }))
+        File(storage, "Download/a.txt").delete()
+        assertEquals(changed, failure(runBlocking { tool.delete(agreed) }))
+        assertEquals("taken", File(storage, "Documents/a.txt").readText())
+    }
+
+    @Test
+    fun onlyAFileOrAnEmptyFolderIsDeletedAndItsNumberNamesNothingLater() {
+        file("Download/a.txt")
+        file("Download/Full/.hidden")
+        File(storage, "Download/Old").mkdirs()
+        list("Download", sort = FileSort.NAME)
+
+        assertEquals(FileTool.FULL, runBlocking { tool.undeletable(item("f2")) })
+        assertEquals(FileTool.FULL, failure(runBlocking { tool.delete(item("f2")) }))
+        for (number in listOf("f1", "f3")) {
+            assertNull(runBlocking { tool.undeletable(item(number)) })
+            assertTrue(runBlocking { tool.delete(item(number)) } is DataResult.Ok)
+        }
+        assertEquals(listOf("Full"), File(storage, "Download").list()!!.toList())
+        file("Download/a.txt", "another")
+        assertEquals("list_files gave no f1 in this task", missing("f1"))
+        assertEquals("f4", (list("Download", name = "a.txt") as DataResult.Ok).lines.single().fixed.substringBefore(' '))
+    }
+
     // A folder that holds Kestrel's or Android's own stays where it is.
     @Test
     fun aFolderAroundAClosedPlaceIsFixed() {

@@ -20,6 +20,21 @@ interface FilePort {
     /** `read_file`: the text of [item], whole and not redacted ([DataResult.Text]). */
     suspend fun read(item: FileItem): DataResult
 
+    /**
+     * Where `move_file` would put [item]: in [folder], a path or a number, or where it is when null, and as [name], or with its
+     * own name when null; or why it cannot go there.
+     */
+    suspend fun target(item: FileItem, folder: String?, name: String?): FileLookup
+
+    /** Moves [item] to [target], both as the owner agreed to them; when either changed since, nothing happens. */
+    suspend fun move(item: FileItem, target: FileItem): DataResult
+
+    /** Why [item] cannot be deleted, or null. */
+    suspend fun undeletable(item: FileItem): String?
+
+    /** Deletes [item] for good, as the owner agreed to it; when it changed since, nothing happens. */
+    suspend fun delete(item: FileItem): DataResult
+
     /** Drops the round's numbers. */
     fun forget()
 
@@ -38,6 +53,14 @@ object NoFiles : FilePort {
     override suspend fun find(number: String): FileLookup = FileLookup.Failed(FilePort.OFF)
 
     override suspend fun read(item: FileItem): DataResult = DataResult.Failed(FilePort.OFF)
+
+    override suspend fun target(item: FileItem, folder: String?, name: String?): FileLookup = FileLookup.Failed(FilePort.OFF)
+
+    override suspend fun move(item: FileItem, target: FileItem): DataResult = DataResult.Failed(FilePort.OFF)
+
+    override suspend fun undeletable(item: FileItem): String = FilePort.OFF
+
+    override suspend fun delete(item: FileItem): DataResult = DataResult.Failed(FilePort.OFF)
 
     override fun forget() = Unit
 }

@@ -1,10 +1,12 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.FileItem
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.safety.Mode
 import dev.kestrel.safety.SafetySettings
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -89,6 +91,64 @@ class FileToolsTest {
         assertTrue(harness.requestText(2).contains("read_file f1, page 2 → failed: the file changed since you read it; read it again from page 1"))
         assertTrue(harness.requestText(3).contains("page 1 of 1 · f1"))
         assertEquals(2, harness.data.files.calls.size)
+    }
+
+    private fun withReport(harness: Harness): Harness = harness.apply {
+        data.files.items["f1"] = FileItem("f1", "Download/report.pdf", isFolder = false, size = 1_200_000, modified = 1)
+    }
+
+    @Test
+    fun aDeleteAsksInEveryModeAndTheReportNamesIt() = runTest {
+        for (mode in Mode.entries) {
+            val safety = SafetySettings(testMode = false, mode = mode)
+            val refused = withReport(harness(file("delete_file", "file" to "f1"), safety = safety))
+            assertEquals(EndReason.DECLINED, refused.run("Delete the report in Downloads").end)
+            assertTrue(refused.data.files.calls.isEmpty())
+
+            val agreed = withReport(harness(file("delete_file", "file" to "f1"), safety = safety))
+            agreed.owner.confirms += ConfirmEnd.YES
+            val report = agreed.run("Delete the report in Downloads")
+            assertEquals("Delete 'report.pdf' (1.2 MB) from Download? It can't be undone.", agreed.owner.confirmations.single().question)
+            assertEquals(listOf("delete Download/report.pdf"), agreed.data.files.calls)
+            assertTrue(report.ledger.contains("deleted report.pdf from Download"))
+        }
+    }
+
+    @Test
+    fun aMoveAsksOnlyInStandard() = runTest {
+        for (mode in Mode.entries) {
+            val harness = withReport(harness(file("move_file", "file" to "f1", "folder" to "Documents/Bills", "name" to "bill.pdf"), safety = SafetySettings(testMode = false, mode = mode)))
+            harness.owner.confirms += ConfirmEnd.YES
+
+            val report = harness.run("Put the report into my bills as bill.pdf")
+
+            assertEquals(
+                if (mode == Mode.STANDARD) listOf("Move 'report.pdf' from Download to Documents/Bills as 'bill.pdf'?") else emptyList(),
+                harness.owner.confirmations.map { it.question },
+            )
+            assertEquals(listOf("move Download/report.pdf Documents/Bills/bill.pdf"), harness.data.files.calls)
+            assertTrue(report.ledger.contains("moved report.pdf to Documents/Bills as bill.pdf"))
+        }
+    }
+
+    // What cannot be done is said to the model, and the owner is not asked for it.
+    @Test
+    fun aChangeThatCannotBeAsksNothingAndOneThatFailedIsNotReported() = runTest {
+        for (tool in listOf("move_file", "delete_file")) {
+            val call = file(tool, "file" to "f1", "name" to "bill.pdf")
+            val impossible = withReport(harness(call))
+            impossible.data.files.refusal = "the folder is not empty"
+            impossible.run("Delete it")
+            assertTrue(impossible.owner.confirmations.isEmpty() && impossible.data.files.calls.isEmpty())
+            assertTrue(impossible.lastRequestText().contains("$tool f1 → failed: the folder is not empty"))
+
+            val changed = withReport(harness(call))
+            changed.owner.confirms += ConfirmEnd.YES
+            changed.data.files.changed = DataResult.Failed("f1 changed or went meanwhile; nothing was done")
+            val report = changed.run("Delete it")
+            assertTrue(changed.lastRequestText().contains("$tool f1 → failed: f1 changed or went meanwhile; nothing was done"))
+            assertTrue(report.ledger.none { "report.pdf" in it })
+        }
     }
 
     // 1.4.1's rule: what a task looked up can be another file tomorrow, so its steps are never replayed.
