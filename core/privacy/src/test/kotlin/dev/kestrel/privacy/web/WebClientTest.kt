@@ -159,6 +159,22 @@ class WebClientTest {
     }
 
     @Test
+    fun aPartOfAPageMayAlsoBeAScriptOrAStyleSheetAndHasItsOwnLimit() {
+        fun part(maxBytes: Long = 5) = runBlocking { client.getPart(web.url(HOST), "task-1", maxBytes) }
+        for (type in listOf("text/css", "text/javascript", "application/javascript", "application/x-javascript", "application/json", "text/html")) {
+            web.answer("12345", "Content-Type" to type)
+            val part = part() as WebAnswer.Page
+            assertEquals(listOf(type, 5, false), listOf(part.mediaType, part.body.size, part.cut))
+        }
+        web.answer("12345", "Content-Type" to "text/css")
+        assertEquals(4 to true, (part(maxBytes = 4) as WebAnswer.Page).run { body.size to cut })
+        for (type in listOf("image/png", "font/woff2", "video/mp4", "application/octet-stream")) {
+            web.answer("12345", "Content-Type" to type)
+            assertEquals(WebAnswer.NotText(type, 5), part())
+        }
+    }
+
+    @Test
     fun anErrorStatusIsGivenWithoutARetry() {
         for (code in listOf(401, 403, 404, 429, 500, 503)) {
             web.answer("no", "Content-Type" to "text/html", "Retry-After" to "1", code = code)

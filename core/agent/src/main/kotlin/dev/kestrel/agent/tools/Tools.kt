@@ -557,7 +557,7 @@ object Tools {
         // D55: the web without the screen. A result's number stands for its address, which the model never copies.
         tool(
             WEB_SEARCH,
-            "Search the web without opening a browser. Returns up to 8 results, each with a number such as w1, its title, site and snippet.",
+            "Search the web without opening a browser. Returns up to 8 results, each with a number such as w1, its title, its site and a summary that a model wrote. For an exact fact, read the page with web_fetch.",
             listOf("query" to string("What to search for; at most $QUERY_LIMIT characters.")),
             listOf("query"),
         ),

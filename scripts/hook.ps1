@@ -180,13 +180,15 @@
 # The live tests of sub-project 4 (scripts\provider-check.ps1 and scripts\a71-providers.ps1 run these):
 #   provider-live -Case <case> -Model 'name' [-Headers 'name=value;name=value'] [-MessagesPath path]
 #                                           starts the case, one of $ProviderLiveCases (scripts\lib\HookCall.ps1) other
-#                                           than allowance or catalogue, with the Copilot model of that name and the default
+#                                           than allowance, catalogue or search, with the Copilot model of that name and the default
 #                                           profile, which must be a Copilot profile, and answers started; -Headers and
 #                                           -MessagesPath are debug overrides for a retry in the owner's session
 #   provider-live -Case allowance           starts Copilot's allowance call for the default profile
 #   provider-live -Case catalogue           reads /models once; only fixed public model identifiers, policy and HTTP paths,
 #                                           the windows that Kestrel stored and that the list gives, and the numbers of
 #                                           each probe's capabilities.limits by field name
+#   provider-live -Case search              runs one web search with the next of the hook's fixed queries, and answers how many
+#                                           results and summaries it gave, never their text
 #   provider-live -Result                   answers running until the case has ended, then its outcome, whether the
 #                                           answer matched, the style, the tokens of all the case's calls and whether
 #                                           they were estimated (estimated=true when the provider sent no usage), the

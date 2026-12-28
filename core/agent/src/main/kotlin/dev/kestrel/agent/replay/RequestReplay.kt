@@ -7,6 +7,7 @@ import dev.kestrel.agent.loop.Reply
 import dev.kestrel.agent.loop.StepFrame
 import dev.kestrel.agent.loop.ToolCalls
 import dev.kestrel.agent.tools.ActionMapper
+import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.agent.tools.Capabilities
 import dev.kestrel.agent.transcript.DecisionKind
 import dev.kestrel.providers.chat.ChatRequest
@@ -65,12 +66,14 @@ object RequestReplay {
         return when (val reply = ToolCalls.read(response, judge.table, Vault(), record.settings.quoting, Capabilities.of(record.settings))) {
             is Reply.Invalid -> Choice("${reply.tool ?: NO_CALL} invalid", judgement = null, invalid = reply.fault.wire)
             is Reply.Act -> {
-                val proposal = ActionMapper.proposal(reply.call, judge.table, judge.appLabel)
+                val number = (reply.call as? AgentCall.WebFetch)?.number
+                val resultAddress = number?.let(judge.webAddresses::get)
+                val key = "${reply.name} ${JsonObject(reply.arguments.filterKeys { it !in FREE_TEXTS }.toSortedMap())}"
+                // The run fails a fetch of a number that no web result has before the safety check.
+                if (number != null && resultAddress == null) return Choice(key, judgement = null)
+                val proposal = ActionMapper.proposal(reply.call, judge.table, judge.appLabel, resultAddress = resultAddress)
                 val assessment = SafetyCheck.assess(proposal, judge.screen, judge.safety, record.settings.safety, record.settings.environment)
-                Choice(
-                    "${reply.name} ${JsonObject(reply.arguments.filterKeys { it !in FREE_TEXTS }.toSortedMap())}",
-                    Judgement(assessment.category.wire, DecisionKind.of(assessment.decision).wire, assessment.rule.wire),
-                )
+                Choice(key, Judgement(assessment.category.wire, DecisionKind.of(assessment.decision).wire, assessment.rule.wire))
             }
         }
     }

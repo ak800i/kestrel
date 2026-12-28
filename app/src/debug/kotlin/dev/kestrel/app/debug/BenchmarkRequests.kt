@@ -33,6 +33,8 @@ import dev.kestrel.screen.model.ScrollAxis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -147,6 +149,8 @@ internal object BenchmarkRequests {
     const val PARSE = "parse"
     const val FORMATTING = "formatting"
     private const val VERSION = 1
+    private val WEB_ADDRESSES = MapSerializer(String.serializer(), String.serializer())
+
     private val JSON = Json {
         encodeDefaults = true
         ignoreUnknownKeys = true
@@ -326,6 +330,7 @@ internal object BenchmarkRequests {
         put("table", JSON.encodeToJsonElement(Table.serializer(), Table.of(judge.table)))
         put("appLabel", judge.appLabel)
         put("safety", JSON.encodeToJsonElement(TaskSafetyRecord.serializer(), TaskSafetyRecord.of(judge.safety)))
+        put("webAddresses", JSON.encodeToJsonElement(WEB_ADDRESSES, judge.webAddresses))
     }
 
     private fun judge(json: JsonObject) = JudgeInputs(
@@ -333,6 +338,7 @@ internal object BenchmarkRequests {
         JSON.decodeFromJsonElement(Table.serializer(), json.getValue("table")).restore(),
         json["appLabel"]?.jsonPrimitive?.contentOrNull,
         JSON.decodeFromJsonElement(TaskSafetyRecord.serializer(), json.getValue("safety")).restore(),
+        json["webAddresses"]?.let { JSON.decodeFromJsonElement(WEB_ADDRESSES, it) }.orEmpty(),
     )
 
     private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

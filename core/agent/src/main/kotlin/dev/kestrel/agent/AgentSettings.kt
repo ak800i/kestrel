@@ -15,7 +15,7 @@ import dev.kestrel.safety.SafetySettings
  * sub-project 6), which has no default here: its one default is :app's `AdvancedSettings.DATAMARKING_DEFAULT`, so every
  * caller names the state that its rounds use, and [dataTools], the switch "Use data tools" (plan 9B, decision 20), on by
  * default, off when Kestrel works only through the screen (`Capabilities`), and [network], the choice of the page "Network access"
- * (D55), restricted by default, and [webSearch], whether Kestrel has a search service, which it has not yet. toString prints no name and no address (D25).
+ * (D55), restricted by default, and [webSearch], whether the round's profile can search the web. toString prints no name and no address (D25).
  */
 data class AgentSettings(
     val safety: SafetySettings = SafetySettings(),

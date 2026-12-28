@@ -43,6 +43,15 @@ internal enum class ExitReason {
 /** The end of a process of Kestrel's: [reason], at [timestamp] in wall-clock milliseconds. */
 internal data class ExitRecord(val reason: ExitReason, val timestamp: Long)
 
+/** The [record] of the process [name], such as `dev.kestrel:reader`. */
+internal data class ProcessEnd(val name: String, val record: ExitRecord)
+
+/**
+ * The newest of [ends], which come newest first, of Kestrel's main process, which has the app's [packageName] as its name.
+ * Another process of Kestrel's, such as the page reader's, ends while Kestrel goes on, so its end says nothing.
+ */
+internal fun newestOf(ends: List<ProcessEnd>, packageName: String): ExitRecord? = ends.firstOrNull { it.name == packageName }?.record
+
 /** Reads Android's records of how Kestrel's processes ended. */
 internal fun interface ExitRecords {
     /** The newest record, or null when Android has none. A reboot leaves no record of its own. */
@@ -87,12 +96,12 @@ internal class PreviousExit(private val exits: ExitRecords, private val report: 
  */
 internal class AndroidExitRecords(private val context: Context) : ExitRecords {
     override suspend fun newest(): ExitRecord? = withContext(Dispatchers.IO) {
-        val record = context.getSystemService(ActivityManager::class.java)
-            .getHistoricalProcessExitReasons(context.packageName, 0, 1)
-            .firstOrNull()
-            ?: return@withContext null
         val updated = context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0)).lastUpdateTime
-        ExitRecord(exitReasonOf(record.reason, record.timestamp, Build.VERSION.SDK_INT, updated), record.timestamp)
+        // All of them, because Android has no records of one process alone.
+        val ends = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(context.packageName, 0, 0).map {
+            ProcessEnd(it.processName, ExitRecord(exitReasonOf(it.reason, it.timestamp, Build.VERSION.SDK_INT, updated), it.timestamp))
+        }
+        newestOf(ends, context.packageName)
     }
 }
 

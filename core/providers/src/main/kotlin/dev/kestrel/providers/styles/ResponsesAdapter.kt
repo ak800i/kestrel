@@ -11,14 +11,11 @@ import dev.kestrel.providers.chat.ModelTarget
 import dev.kestrel.providers.chat.Part
 import dev.kestrel.providers.chat.ReasoningState
 import dev.kestrel.providers.chat.RequestStyle
-import dev.kestrel.providers.chat.StopReason
 import dev.kestrel.providers.chat.ToolChoice
-import dev.kestrel.providers.chat.Usage
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.http.ProviderException
 import dev.kestrel.providers.http.ProviderHttp
 import dev.kestrel.providers.styles.Wire.arr
-import dev.kestrel.providers.styles.Wire.long
 import dev.kestrel.providers.styles.Wire.obj
 import dev.kestrel.providers.styles.Wire.objects
 import dev.kestrel.providers.styles.Wire.str
@@ -68,16 +65,16 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
         val plan = target.options.chatgptPlan
         val stream = plan || target.options.stream != false
         val url = target.endpoint("responses")
-        val gather = Gather(request, target)
+        val events = ResponsesEvents(target)
         try {
             val post = Wire.post(url, body(request, target, stream), target, request, stream)
             if (stream) {
                 http.stream(post, target.auth) { event ->
                     // OpenAI's SDK ignores a closing `data: [DONE]`, which some servers send after response.completed.
-                    if (event.data.trim() != "[DONE]") gather.event(Wire.parse(event.data), event.event)
+                    if (event.data.trim() != "[DONE]") events.event(Wire.parse(event.data), event.event)
                 }
             } else {
-                gather.final(Wire.parse(http.send(post, target.auth).text()))
+                events.final(Wire.parse(http.send(post, target.auth).text()))
             }
         } catch (e: ProviderException) {
             if (!plan) throw e
@@ -91,7 +88,7 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
                 },
             )
         }
-        return gather.finish()
+        return answer(events, request, target)
     }
 
     private fun body(request: ChatRequest, target: ModelTarget, stream: Boolean): JsonObject = buildJsonObject {
@@ -298,121 +295,44 @@ internal class ResponsesAdapter(private val http: ProviderHttp, private val azur
             },
         )
 
-    /** One reply, gathered from the stream's events or from one complete response object. */
-    private class Gather(private val request: ChatRequest, private val target: ModelTarget) {
-        private val items = mutableListOf<Pair<Int, JsonObject>>()
-        private val deltaText = StringBuilder()
-        private var response: JsonObject? = null
-        private var stop: StopReason? = null
-
-        // The reasoning's deltas by their part: its kind (a summary's or the reasoning's own text), its item and its index.
-        private val deltaReasoning = LinkedHashMap<Triple<String, Long, Long>, StringBuilder>()
-        private val limit = GatherLimit()
-
-        /** One event; a server that leaves out `type` names the event in the SSE `event:` line instead. */
-        fun event(event: JsonObject, name: String? = null) {
-            when (val type = event.str("type") ?: name) {
-                "response.output_item.done" -> event.obj("item")?.let { item ->
-                    limit.add(item.toString().length)
-                    items += (event.long("output_index")?.toInt() ?: Int.MAX_VALUE) to item
-                }
-                "response.output_text.delta" -> event.str("delta")?.let {
-                    limit.add(it.length)
-                    deltaText.append(it)
-                }
-                "response.reasoning_summary_text.delta", "response.reasoning_text.delta" -> event.str("delta")?.let {
-                    limit.add(it.length)
-                    val index = if (type == "response.reasoning_summary_text.delta") event.long("summary_index") else event.long("content_index")
-                    deltaReasoning.getOrPut(Triple(type, event.long("output_index") ?: 0, index ?: 0)) { StringBuilder() }.append(it)
-                }
-                "response.completed" -> final(event.obj("response") ?: JsonObject(emptyMap()))
-                "response.incomplete" -> final(event.obj("response") ?: JsonObject(emptyMap()), incomplete = true)
-                "response.failed" -> {
-                    val error = event.obj("response")?.obj("error")
-                    throw ProviderException(failure(error?.str("code")))
-                }
-                "error" -> throw ProviderException(failure(event.str("code") ?: event.obj("error")?.str("code")))
-            }
-        }
-
-        /**
-         * A final reply; an incomplete one keeps its output and usage and stops by its reason (OpenAI's "Models and
-         * inference"), and a failed one fails with its error's code, or as Malformed without an error.
-         */
-        fun final(reply: JsonObject, incomplete: Boolean = reply.str("status") == "incomplete") {
-            if (reply.str("status") == "failed") {
-                val error = reply.obj("error") ?: throw ProviderException(ProviderError.Malformed)
-                throw ProviderException(failure(error.str("code")))
-            }
-            response = reply
-            stop = if (!incomplete) {
-                StopReason.END
-            } else {
-                when (reply.obj("incomplete_details")?.str("reason")) {
-                    "max_output_tokens" -> StopReason.MAX_TOKENS
-                    "content_filter" -> StopReason.FILTERED
-                    else -> StopReason.OTHER
-                }
-            }
-        }
-
-        /** The plan's codes are mapped once, in [send]'s catch, which also sees the errors before the stream. */
-        private fun failure(code: String?): ProviderError = Wire.streamError(null, code, target)
-
-        fun finish(): ChatResponse {
-            val reply = response ?: throw ProviderException(ProviderError.Malformed)
-            // A final event without output: the `output_item.done` items by their `output_index`, else the text deltas.
-            val output = reply.arr("output").objects().ifEmpty { items.sortedBy { it.first }.map { it.second } }
-            val builder = ReplyBuilder(request)
-            val itemReasoning = mutableListOf<String>()
-            for (item in output) {
-                when (item.str("type")) {
-                    "reasoning" -> {
-                        // As OpenClaw's Copilot replay keeps them: a non-empty encrypted content, a status that is absent
-                        // or `completed`, and no null status.
-                        val status = item["status"]
-                        val usable = status == null || status is JsonNull || (status as? JsonPrimitive)?.content == "completed"
-                        if (!item.str("encrypted_content").isNullOrEmpty() && usable) {
-                            val payload = if (status is JsonNull) item - "id" - "status" else item - "id"
-                            builder.reasoning(ReasoningState(RequestStyle.RESPONSES, target.providerId, target.sentModelId, JsonObject(payload)))
-                        }
-                        itemReasoning += (item.arr("summary").objects() + item.arr("content").objects()).mapNotNull { it.str("text") }
+    /** The [ChatResponse] of the reply that [events] gathered. */
+    private fun answer(events: ResponsesEvents, request: ChatRequest, target: ModelTarget): ChatResponse {
+        val reply = events.reply()
+        val output = events.output()
+        val builder = ReplyBuilder(request)
+        val itemReasoning = mutableListOf<String>()
+        for (item in output) {
+            when (item.str("type")) {
+                "reasoning" -> {
+                    // As OpenClaw's Copilot replay keeps them: a non-empty encrypted content, a status that is absent
+                    // or `completed`, and no null status.
+                    val status = item["status"]
+                    val usable = status == null || status is JsonNull || (status as? JsonPrimitive)?.content == "completed"
+                    if (!item.str("encrypted_content").isNullOrEmpty() && usable) {
+                        val payload = if (status is JsonNull) item - "id" - "status" else item - "id"
+                        builder.reasoning(ReasoningState(RequestStyle.RESPONSES, target.providerId, target.sentModelId, JsonObject(payload)))
                     }
-                    "message" -> for (content in item.arr("content").objects()) {
-                        content.str("text")?.let(builder::text)
-                        content.str("refusal")?.let(builder::text)
-                    }
-                    "function_call" -> {
-                        val namespace = item.str("namespace")
-                        val name = item.str("name").orEmpty()
-                        builder.call(item.str("call_id") ?: item.str("id").orEmpty(), if (namespace == null || namespace == NAMESPACE) name else "$namespace.$name", item.str("arguments").orEmpty())
-                    }
+                    itemReasoning += (item.arr("summary").objects() + item.arr("content").objects()).mapNotNull { it.str("text") }
+                }
+                "message" -> for (content in item.arr("content").objects()) {
+                    content.str("text")?.let(builder::text)
+                    content.str("refusal")?.let(builder::text)
+                }
+                "function_call" -> {
+                    val namespace = item.str("namespace")
+                    val name = item.str("name").orEmpty()
+                    builder.call(item.str("call_id") ?: item.str("id").orEmpty(), if (namespace == null || namespace == NAMESPACE) name else "$namespace.$name", item.str("arguments").orEmpty())
                 }
             }
-            if (output.isEmpty()) builder.text(deltaText.toString())
-            // The stream sends the reasoning both as deltas and in its items, so the summary and the estimate take it once,
-            // each part as a text of its own, which the builder joins. A reasoning item's summary and text are plain beside
-            // its encrypted content (spec 22.2.1; plan 8A).
-            val reasoningTexts = if (deltaReasoning.isNotEmpty()) deltaReasoning.values.map { it.toString() } else itemReasoning
-            reasoningTexts.forEach(builder::summary)
-            val usage = reply.obj("usage")?.let(::usageOf) ?: Wire.estimate(request, builder.replyChars, reasoningTexts.sumOf { it.length }, target.model.reasoning)
-            return builder.response(stop ?: StopReason.END, usage, reply.str("model") ?: target.sentModelId)
         }
-
-        /** Design D6, research r41. */
-        private fun usageOf(usage: JsonObject): Usage {
-            val input = usage.long("input_tokens") ?: 0
-            val details = usage.obj("input_tokens_details")
-            val cached = details?.long("cached_tokens") ?: 0
-            val written = details?.long("cache_write_tokens") ?: 0
-            return Usage(
-                input = Wire.minus(input, cached, written),
-                output = usage.long("output_tokens") ?: 0,
-                cacheRead = cached,
-                cacheWrite = written,
-                reasoning = usage.obj("output_tokens_details")?.long("reasoning_tokens") ?: 0,
-            )
-        }
+        if (output.isEmpty()) builder.text(events.deltaText.toString())
+        // The stream sends the reasoning both as deltas and in its items, so the summary and the estimate take it once,
+        // each part as a text of its own, which the builder joins. A reasoning item's summary and text are plain beside
+        // its encrypted content (spec 22.2.1; plan 8A).
+        val reasoningTexts = if (events.deltaReasoning.isNotEmpty()) events.deltaReasoning.values.map { it.toString() } else itemReasoning
+        reasoningTexts.forEach(builder::summary)
+        val usage = events.usage() ?: Wire.estimate(request, builder.replyChars, reasoningTexts.sumOf { it.length }, target.model.reasoning)
+        return builder.response(events.stop, usage, reply.str("model") ?: target.sentModelId)
     }
 
     companion object {

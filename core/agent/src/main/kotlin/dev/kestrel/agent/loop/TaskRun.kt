@@ -870,7 +870,7 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
                 val step = replies + 1
                 val priced = ports.model.call(role, request, step)
                 ports.requests.recorded(
-                    RequestRecord.Step(step, role, current.id, request, settings, JudgeInputs(snapshot, observation.table, observation.appLabel, safety)),
+                    RequestRecord.Step(step, role, current.id, request, settings, JudgeInputs(snapshot, observation.table, observation.appLabel, safety, ports.data.webAddresses.toMap())),
                     priced.response,
                 )
                 return priced
@@ -900,6 +900,9 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         ports.requests.recorded(RequestRecord.Audit(replies, ModelRole.LIGHTWEIGHT, roleModel(ModelRole.LIGHTWEIGHT).id, request, evidence), response)
         return response?.let(CompletionAudits::verdict) ?: Audit.Unavailable
     }
+
+    /** Counts [answered], what a web search cost, as the run's own (D55), so that its credits count for the round's limit too. */
+    fun spent(answered: ModelUsage) = usage.add(answered)
 
     // One request beside the run's steps to [role]'s model (plan 9B, Tasks 10 and 11), whose cost counts as the run's; null
     // after a provider's error or a timeout.

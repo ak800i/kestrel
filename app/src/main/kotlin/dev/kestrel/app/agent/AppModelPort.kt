@@ -2,6 +2,7 @@ package dev.kestrel.app.agent
 
 import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.ModelPort
+import dev.kestrel.agent.port.ProviderSearch
 import dev.kestrel.agent.port.RoleModel
 import dev.kestrel.providers.catalog.InputKind
 import dev.kestrel.providers.catalog.LocalServerKind
@@ -22,14 +23,17 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The default profile's two models for one task (design D1, D5 and D7 of sub-project 5): [complete] is the profile's
- * `ProfileClient.complete`. Each call carries the cache fields that [cache] gives for the role's model, and its answer
+ * `ProfileClient.complete`, and [search] gives its web search. Each call carries the cache fields that [cache] gives for the role's model, and its answer
  * tells [cache] whether the explicit Responses mode worked.
  */
 internal class AppModelPort(
     override val model: ModelInfo,
     private val cache: CacheState,
+    private val search: suspend () -> ProviderSearch? = { null },
     private val complete: suspend (ModelRole, ChatRequest) -> PricedResponse,
 ) : ModelPort {
+    override suspend fun webSearch(): ProviderSearch? = search()
+
     override suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse {
         val id = (if (role == ModelRole.LIGHTWEIGHT) model.lightweight else model.versatile).id
         val fields = cache.fields(id)

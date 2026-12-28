@@ -1,5 +1,6 @@
 package dev.kestrel.agent.tools
 
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.observe.ObservationTable
 import dev.kestrel.agent.observe.TableEntry
 import dev.kestrel.agent.port.CalendarFilter
@@ -33,7 +34,7 @@ object ActionMapper {
      * The proposal for the safety check. `share_media`'s [Proposal.shareCount] is left to the loop, which knows the kinds
      * of the task's media items. For `open_url` and `open_deep_link`, [receivingAppLabel] is the label of the app that
      * opens the link, which the link's question names. For `web_fetch` with a web result's number, [resultAddress] is the
-     * address behind it ([DataPort.webAddress]), which the safety check judges as the web's own (spec 12.1, D55).
+     * address behind it ([DataPort.webAddresses]), which the safety check judges as the web's own (spec 12.1, D55).
      */
     fun proposal(
         call: AgentCall,
@@ -139,7 +140,7 @@ object ActionMapper {
     /**
      * Runs a data tool, or returns null for a call that is none. `share_media` needs [sharePackage], the package that the
      * loop resolved from the app's name, and `delete_contact` [contactRef], the handle of the found contact that it names.
-     * `web_fetch` reads [resultAddress], when it named a web result, so that it fetches the address that the check judged.
+     * [spent] gets the cost of a `web_search`. `web_fetch` reads [resultAddress], when it named a web result, so that it fetches the address that the check judged.
      * [shown] gives a result line's values as the request would show them, which `list_events`' `calendar` is matched
      * against ([CalendarPick]). [now] is the phone's time when the call runs, from which its days and set_alarm's plan
      * ([AlarmPlan]) are read.
@@ -152,6 +153,7 @@ object ActionMapper {
         sharePackage: String? = null,
         contactRef: String? = null,
         resultAddress: String? = null,
+        spent: (ModelUsage) -> Unit = {},
     ): DataResult? {
         val today = now.toLocalDate()
         return when (call) {
@@ -189,7 +191,7 @@ object ActionMapper {
             AgentCall.ListAlarms -> DataResult.Opens(port.showAlarms(), LIST_ALARMS_DONE)
             is AgentCall.MediaControl -> port.mediaControl(call.action)
             is AgentCall.Navigate -> port.navigate(call.app, call.to, call.mode)
-            is AgentCall.WebSearch -> port.webSearch(call.query)
+            is AgentCall.WebSearch -> port.webSearch(call.query, spent)
             is AgentCall.WebFetch -> port.webFetch(resultAddress ?: call.address)
             else -> null
         }

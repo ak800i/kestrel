@@ -34,6 +34,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -191,6 +192,9 @@ interface SettingsData {
     val networkAccess: Flow<NetworkAccess> get() = flowOf(NetworkAccess.RESTRICTED)
 
     suspend fun setNetworkAccess(access: NetworkAccess) {}
+
+    /** Whether the default profile's provider can search the web (D55). */
+    val webSearch: Flow<Boolean> get() = flowOf(false)
 }
 
 /**
@@ -396,6 +400,9 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
     override val networkAccess: Flow<NetworkAccess> = graph.settings.observe(SettingKeys.NETWORK_ACCESS)
 
     override suspend fun setNetworkAccess(access: NetworkAccess) = write { graph.settings.set(SettingKeys.NETWORK_ACCESS, access) }
+
+    override val webSearch: Flow<Boolean>
+        get() = graph.providers.stored.map { it?.defaultProfile }.distinctUntilChanged().map { graph.appModels.hasWebSearch() }.flowOn(Dispatchers.IO)
 
     override val version: String by lazy {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)

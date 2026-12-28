@@ -6,6 +6,7 @@ import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.RequestStyle
 import dev.kestrel.providers.client.PricedResponse
 import dev.kestrel.providers.profiles.ModelRole
+import dev.kestrel.providers.search.WebSearchReply
 import java.time.ZonedDateTime
 
 /**
@@ -17,6 +18,14 @@ interface ModelPort {
     val model: ModelInfo
 
     suspend fun call(role: ModelRole, request: ChatRequest, step: Int): PricedResponse
+
+    /** The web search of the profile's provider (D55), or null when it has none that can be used now. */
+    suspend fun webSearch(): ProviderSearch? = null
+}
+
+/** Runs one web search for a task. A model of the provider searches, so each search costs what its tokens cost. */
+fun interface ProviderSearch {
+    suspend fun search(query: String, taskId: String): WebSearchReply
 }
 
 /**

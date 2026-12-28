@@ -8,6 +8,9 @@ import dev.kestrel.agent.memory.Routine
 import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.agent.memory.Slot
 import dev.kestrel.agent.memory.SlotType
+import dev.kestrel.agent.port.ModelPort
+import dev.kestrel.agent.port.ProviderSearch
+import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.app.SettingKeys
 import dev.kestrel.app.agent.MemorySettings
 import dev.kestrel.app.customization.JsonSettingsTables
@@ -52,6 +55,8 @@ import dev.kestrel.providers.chat.AssistantPart
 import dev.kestrel.providers.chat.ChatMessage
 import dev.kestrel.providers.chat.ChatRequest
 import dev.kestrel.providers.chat.Part
+import dev.kestrel.providers.search.WebSearchOutcome
+import dev.kestrel.providers.search.WebSearchReply
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -107,6 +112,22 @@ class CustomizationHookAnswersTest {
         RequestScans.record(request(context = "the maple heron flew"))
         assertEquals(0 to 0, RequestScans.counts())
         assertFalse(CanaryForms.holds(listOf("maple"), listOf("maple heron")))
+    }
+
+    // D55: a web search's words leave the phone as a request's do.
+    @Test
+    fun aWebSearchsWordsAreScanned() = runTest {
+        val model = object : ModelPort by ScriptedModel(emptyList()) {
+            override suspend fun webSearch() = ProviderSearch { _, _ -> WebSearchReply(WebSearchOutcome.Found(emptyList())) }
+        }
+        RequestScans.arm(listOf("maple heron"))
+        try {
+            RequestScans.watch(model).webSearch()!!.search("where does the maple heron live", "task-1")
+
+            assertEquals(1 to 1, RequestScans.counts())
+        } finally {
+            RequestScans.arm(emptyList())
+        }
     }
 
     // The hook's arguments: a fixture's name, a mode's fixed word, the agent-free apps, and the options that need a tag.
