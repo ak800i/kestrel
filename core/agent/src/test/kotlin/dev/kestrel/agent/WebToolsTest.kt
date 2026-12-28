@@ -18,8 +18,8 @@ class WebToolsTest {
     private val page = DataResult.Ok(listOf(DataLine("page 1 of 1", listOf(DataField("text", "Kestrels hover.")))))
     private val stop = call("fail", null, null, null, "reason" to "Stop.")
 
-    private fun harness(vararg replies: JsonObject, network: NetworkAccess = NetworkAccess.FULL, testMode: Boolean = false): Harness =
-        Harness(Screens.chats(), replies.toList() + stop, AgentSettings(SafetySettings(testMode = testMode), datamarking = false, network = network)).apply {
+    private fun harness(vararg replies: JsonObject, network: NetworkAccess = NetworkAccess.FULL, testMode: Boolean = false, webSearch: Boolean = true): Harness =
+        Harness(Screens.chats(), replies.toList() + stop, AgentSettings(SafetySettings(testMode = testMode), datamarking = false, network = network, webSearch = webSearch)).apply {
             data.answer("web_search", page)
             data.answer("web_fetch", page)
         }
@@ -71,6 +71,17 @@ class WebToolsTest {
 
         assertEquals(EndReason.TEST_MODE, harness.run("Why do kestrels hover?").end)
         assertTrue(harness.data.webRequests.isEmpty())
+    }
+
+    @Test
+    fun withoutASearchServiceTheModelIsSentToASearchOnTheScreenAndStillFetches() = runTest {
+        val harness = harness(call("web_search", null, null, null, "query" to "kestrels"), fetch("https://birds.example/a"), webSearch = false)
+
+        harness.run("What does birds.example/a say?")
+
+        assertTrue(harness.requestText(1).contains("Kestrel has no web search. Open a search on the screen with open_url"))
+        assertEquals(listOf("https://birds.example/a"), harness.data.webRequests)
+        assertTrue(harness.model.requests.all { request -> request.tools.none { it.name == "web_search" } && request.tools.any { it.name == "web_fetch" } })
     }
 
     @Test

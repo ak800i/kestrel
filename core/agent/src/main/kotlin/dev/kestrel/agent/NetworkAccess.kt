@@ -13,7 +13,7 @@ enum class NetworkAccess {
     @SerialName("restricted")
     RESTRICTED,
 
-    /** Also web searches and the pages that a task reads. */
+    /** Also the pages that a task reads, and web searches when a search service is available. */
     @SerialName("full")
     FULL,
 }

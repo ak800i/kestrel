@@ -17,7 +17,7 @@ class FixedPartTest {
     @Test
     fun theToolsAndThePromptLeaveALocalOllamaModelRoomForAShortTask() {
         val ceiling = HistoryBudget.ceiling(window = null, promptLimit = null, localOllama = true)!!
-        for (capabilities in listOf(Capabilities.ALL, Capabilities(dataTools = true), Capabilities(dataTools = false))) {
+        for (capabilities in listOf(Capabilities.ALL, Capabilities(dataTools = true, web = true), Capabilities(dataTools = true), Capabilities(dataTools = false))) {
             for (marked in listOf(false, true)) {
                 val request = ChatRequest(
                     system = SystemPrompt.of(capabilities, marked),

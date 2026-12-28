@@ -446,6 +446,12 @@ class ToolArgumentsTest {
             assertEquals(off, refused(tool, Capabilities.of(dataTools = true, NetworkAccess.RESTRICTED)))
             assertEquals(CallFault(CallRule.UNKNOWN_TOOL), (refused(tool, Capabilities.of(dataTools = false, NetworkAccess.FULL)) as ParsedCall.Invalid).fault)
         }
+        // Full access without a search service: the search goes to the screen, and web_fetch works.
+        assertEquals(
+            ParsedCall.Invalid("Kestrel has no web search. Open a search on the screen with open_url, or read a page whose address you know with web_fetch.", CallFault(CallRule.TOOL_OFF)),
+            refused("web_search", Capabilities.of(dataTools = true, NetworkAccess.FULL)),
+        )
+        assertTrue(refused("web_fetch", Capabilities.of(dataTools = true, NetworkAccess.FULL)) is ParsedCall.Valid)
         assertEquals(CallFault(CallRule.UNKNOWN_TOOL), (refused("web_browse", Capabilities(dataTools = true)) as ParsedCall.Invalid).fault)
     }
 

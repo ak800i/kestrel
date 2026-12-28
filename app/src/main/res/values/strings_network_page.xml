@@ -5,11 +5,5 @@
     <string name="network_restricted">Restricted</string>
     <string name="network_restricted_detail">Kestrel reaches only your AI provider and the hosts of its own downloads.</string>
     <string name="network_full">Full</string>
-    <string name="network_full_detail">Kestrel may also search the web and read web pages for a task. The search service gets the search words. Each site sees your phone\'s internet address and the address that Kestrel asks for.</string>
-    <string name="network_key">Search key (Brave)</string>
-    <string name="network_key_saved">A key is saved. Kestrel never shows it again.</string>
-    <string name="network_key_none">No key is saved. Without one, Kestrel can read web pages but not search the web.</string>
-    <string name="network_key_save">Save</string>
-    <string name="network_key_remove">Remove</string>
-    <string name="network_key_page">Get a key from Brave</string>
+    <string name="network_full_detail">Kestrel may also read web pages for a task. Each site sees your phone\'s internet address and the address that Kestrel asks for.</string>
 </resources>

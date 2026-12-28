@@ -1040,7 +1040,7 @@ private fun TextField(value: String, onChange: (String) -> Unit, label: String, 
 
 /** A field for a key or a secret, which the screen never shows in plain text. */
 @Composable
-internal fun SecretField(value: String, onChange: (String) -> Unit, label: String) {
+private fun SecretField(value: String, onChange: (String) -> Unit, label: String) {
     OutlinedTextField(
         value,
         onChange,

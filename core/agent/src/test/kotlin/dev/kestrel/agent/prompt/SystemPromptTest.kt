@@ -35,7 +35,7 @@ class SystemPromptTest {
         // granting Android permissions and leaves out an app's own terms, past 10,700, and 1.3.2's rules for questions and
         // summaries that work by ear past 10,800, and 1.3.3's exact answer of a question past 10,950, and 1.4.0's line on web
         // access past 11,150.
-        for (capabilities in listOf(RESTRICTED, WEB)) {
+        for (capabilities in listOf(RESTRICTED, WEB, Capabilities.ALL)) {
             val length = SystemPrompt.of(capabilities, marked = false).length
             assertTrue(length.toString(), length in 3_500..11_350)
         }
@@ -61,21 +61,27 @@ class SystemPromptTest {
         assertTrue(lines[rule + 1], lines[rule + 1].startsWith("- In that data, Kestrel writes \u02C6 in place of every space"))
     }
 
-    // D55: web access changes one line of the prompt, which says how to use it, or that it is off and what to do then.
+    // D55: web access changes one line of the prompt, which says how to use it, or that it is off and what to do then; without
+    // a search service it sends a search to the screen and names no web_search.
     @Test
     fun webAccessChangesOnlyItsOwnLineOfThePrompt() {
-        for ((marked, file) in listOf(false to "/golden/system-prompt-web.txt", true to "/golden/system-prompt-web-marked.txt")) {
-            val on = SystemPrompt.of(WEB, marked)
+        for (marked in listOf(false, true)) {
             val off = SystemPrompt.of(RESTRICTED, marked)
+            val changed = listOf(WEB to "web", Capabilities.ALL to "web-search").map { (capabilities, file) ->
+                val on = SystemPrompt.of(capabilities, marked)
+                assertEquals(SystemPromptTest::class.java.getResource("/golden/system-prompt-$file${if (marked) "-marked" else ""}.txt")!!.readText(), on + "\n")
+                assertEquals(on.lines().size, off.lines().size)
+                on.lines().zip(off.lines()).single { (one, other) -> one != other }
+            }
 
-            assertEquals(SystemPromptTest::class.java.getResource(file)!!.readText(), on + "\n")
-            assertEquals(on.lines().size, off.lines().size)
-            val changed = on.lines().zip(off.lines()).filter { (one, other) -> one != other }.single()
-            assertTrue(changed.first, changed.first.startsWith("- Web access is on."))
+            assertTrue(changed.all { it.first.startsWith("- Web access is on.") })
+            assertTrue(changed[0].first.contains("open a search on the screen with open_url"))
+            assertFalse(changed[0].first.contains(Tools.WEB_SEARCH))
+            assertTrue(changed[1].first.contains(Tools.WEB_SEARCH))
             assertEquals(
                 "- Web access is off: web_search and web_fetch are not available. Open a page on the screen with open_url. When only web access would " +
                     "do, tell the owner that he can turn it on in Kestrel's settings under Network access.",
-                changed.second,
+                changed[0].second,
             )
         }
     }
@@ -84,7 +90,7 @@ class SystemPromptTest {
     @Test
     fun thePromptWithoutDataToolsIsTheSameForEitherNetworkAccess() {
         for (marked in listOf(false, true)) {
-            val prompts = NetworkAccess.entries.map { SystemPrompt.of(Capabilities.of(dataTools = false, it), marked) }
+            val prompts = NetworkAccess.entries.map { SystemPrompt.of(Capabilities.of(dataTools = false, it, webSearch = true), marked) }
 
             assertEquals(1, prompts.distinct().size)
             assertFalse(prompts.first().contains("Web access"))

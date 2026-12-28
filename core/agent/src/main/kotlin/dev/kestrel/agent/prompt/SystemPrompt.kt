@@ -17,7 +17,7 @@ import dev.kestrel.agent.tools.Tools
  * Every sentence that depends on what Kestrel may use is rendered from the round's [Capabilities] (plan 9B, R2-7), the
  * same input that decides which tools the round offers ([Tools.offered]): with "Use data tools" off, the prompt names no
  * data tool and no intent tool, and sends the model to the screen instead. With data tools, one line says whether web
- * access is on, and how to use it or what to do without it (D55). A golden file fixes each of the six texts.
+ * access is on, and how to use it or what to do without it (D55). A golden file fixes each of the eight texts.
  */
 object SystemPrompt {
     /**
@@ -131,14 +131,22 @@ object SystemPrompt {
 
     // D55: what the round's web access changes in the prompt, right after the line on opening apps and pages.
     private const val OPENING_RULE = "- Open apps with ${Tools.OPEN_APP}, web pages with ${Tools.OPEN_URL}"
-    private const val WEB_ON = "- Web access is on. To look something up, call ${Tools.WEB_SEARCH}, then read a result with ${Tools.WEB_FETCH} by its number, such as w1; " +
+    private const val WEB_ON = "- Web access is on. To search the web, open a search on the screen with ${Tools.OPEN_URL}. When you know a page's address, such as " +
+        "one on a site that the owner named, read it with ${Tools.WEB_FETCH}, and its links by their numbers, such as w1. Use ${Tools.OPEN_URL} when the owner wants to " +
+        "see the page, when it needs a sign-in, or when ${Tools.WEB_FETCH} says that it cannot read it."
+    private const val WEB_SEARCH_ON = "- Web access is on. To look something up, call ${Tools.WEB_SEARCH}, then read a result with ${Tools.WEB_FETCH} by its number, such as w1; " +
         "give ${Tools.WEB_FETCH} an address only for a site that the owner named. Use ${Tools.OPEN_URL} when the owner wants to see the page, when it needs a sign-in, " +
         "or when ${Tools.WEB_FETCH} says that it cannot read it."
     private const val WEB_OFF = "- Web access is off: ${Tools.WEB_SEARCH} and ${Tools.WEB_FETCH} are not available. Open a page on the screen with ${Tools.OPEN_URL}. " +
         "When only web access would do, tell the owner that he can turn it on in Kestrel's settings under Network access."
 
     private val PLAIN: Map<Capabilities, String> = Capabilities.POSSIBLE.associateWith {
-        if (it.dataTools) inserted(FULL, after = OPENING_RULE, line = if (it.web) WEB_ON else WEB_OFF) else SCREEN_ONLY
+        when {
+            !it.dataTools -> SCREEN_ONLY
+            it.webSearch -> inserted(FULL, OPENING_RULE, WEB_SEARCH_ON)
+            it.web -> inserted(FULL, OPENING_RULE, WEB_ON)
+            else -> inserted(FULL, OPENING_RULE, WEB_OFF)
+        }
     }
 
     /**

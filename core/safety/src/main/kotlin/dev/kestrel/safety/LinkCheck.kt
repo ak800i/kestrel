@@ -110,7 +110,7 @@ object LinkCheck {
     }
 
     /**
-     * Checks the words of a web search (spec 12.1, D55), which go only to the service that the owner chose, so they read,
+     * Checks the words of a web search (spec 12.1, D55), which go only to Kestrel's one search service, never to a host that a page chose, so they read,
      * unless they hold an e-mail address or a run of 6 or more digits that he did not say himself.
      */
     fun search(query: String, task: TaskSafety): LinkVerdict {

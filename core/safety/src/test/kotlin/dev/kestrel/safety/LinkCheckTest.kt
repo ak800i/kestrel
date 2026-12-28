@@ -213,7 +213,7 @@ class LinkCheckTest {
         assertEquals(refused, LinkCheck.search("what is [CARD_1]", TaskSafety.start("Search for it")))
     }
 
-    // Spec 12.1 (D55): a search goes only to the service that the owner chose, so it sends only an e-mail address or a long
+    // Spec 12.1 (D55): a search goes only to Kestrel's one search service, so it sends only an e-mail address or a long
     // number that he did not say.
     @Test
     fun aSearchReadsUnlessItHoldsAnAddressOrALongNumberThatTheOwnerDidNotSay() {

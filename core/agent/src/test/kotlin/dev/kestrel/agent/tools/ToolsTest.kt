@@ -75,21 +75,25 @@ class ToolsTest {
         assertEquals(golden("tools.jsonl"), json(Tools.offered(Capabilities(dataTools = true))))
     }
 
-    // D55: web access adds its two tools at the end of the list and changes no other tool; without it, none is offered.
+    // D55: web access adds its tools at the end of the list and changes no other tool; web_search needs a search service too.
     @Test
-    fun webAccessAddsItsTwoToolsAtTheEndOfTheList() {
-        val restricted = Tools.offered(Capabilities.of(dataTools = true, NetworkAccess.RESTRICTED))
+    fun webAccessAddsItsToolsAtTheEndOfTheListAndASearchOnlyWithAService() {
+        val restricted = Tools.offered(Capabilities.of(dataTools = true, NetworkAccess.RESTRICTED, webSearch = true))
         val full = Tools.offered(Capabilities.of(dataTools = true, NetworkAccess.FULL))
+        val searching = Tools.offered(Capabilities.of(dataTools = true, NetworkAccess.FULL, webSearch = true))
 
         assertTrue(restricted.none { it.name in Tools.WEB })
-        assertEquals(restricted, full.dropLast(2))
-        assertEquals(listOf("web_search", "web_fetch"), full.takeLast(2).map { it.name })
+        assertEquals(restricted, full.dropLast(1))
+        assertEquals("web_fetch", full.last().name)
+        assertEquals(restricted, searching.dropLast(2))
+        assertEquals(listOf("web_search", "web_fetch"), searching.takeLast(2).map { it.name })
         assertEquals(golden("tools-web.jsonl"), json(full))
+        assertEquals(golden("tools-web-search.jsonl"), json(searching))
     }
 
     @Test
     fun fullNetworkAccessWithoutDataToolsOffersNoWebTool() {
-        val capabilities = Capabilities.of(dataTools = false, NetworkAccess.FULL)
+        val capabilities = Capabilities.of(dataTools = false, NetworkAccess.FULL, webSearch = true)
 
         assertEquals(Capabilities(dataTools = false), capabilities)
         assertTrue(Tools.offered(capabilities).none { it.name in Tools.WEB })

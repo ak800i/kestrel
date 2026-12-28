@@ -185,7 +185,7 @@ object Tools {
         LIST_ALARMS,
     )
 
-    /** The tools that reach the web without the screen, which only a round with web access describes and accepts (D55). */
+    /** The tools that reach the web without the screen, which only a round with web access has (D55). */
     val WEB: Set<String> = setOf(WEB_SEARCH, WEB_FETCH)
 
     val RIDES: Set<String> = ACTING + DATA_AND_INTENT + WEB + FINISH
@@ -564,12 +564,19 @@ object Tools {
             WEB_FETCH,
             "Read a web page's text without opening a browser. Returns its title, its site, its text in pages and its links, each with a number.",
             listOf(
-                "address" to string("The number of a search result or of a page's link, such as w1, or an https address."),
+                "address" to string("A number that a web tool's result gave in this task, such as w1, or an https address."),
                 "page" to integer("From 1; a result says how many pages the text has."),
             ),
             listOf("address"),
         ),
-    ).filter { (capabilities.dataTools || it.name !in DATA_AND_INTENT) && (capabilities.web || it.name !in WEB) }
+    ).filter {
+        when (it.name) {
+            in DATA_AND_INTENT -> capabilities.dataTools
+            WEB_SEARCH -> capabilities.webSearch
+            WEB_FETCH -> capabilities.web
+            else -> true
+        }
+    }
 
     private val OFFERED: Map<Capabilities, List<ToolSpec>> = Capabilities.POSSIBLE.associateWith(::specs)
 

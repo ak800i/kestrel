@@ -41,7 +41,9 @@ class ModelBriefingTest {
             val briefing = ModelBriefing.text(marked = false, capabilities)
 
             assertTrue(briefing.startsWith(SystemPrompt.of(capabilities, marked = false)))
-            assertEquals(access == NetworkAccess.FULL, Tools.WEB.all { briefing.contains("\n\n$it: ") })
+            assertEquals(access == NetworkAccess.FULL, briefing.contains("\n\n${Tools.WEB_FETCH}: "))
+            // No search service is available yet.
+            assertFalse(briefing.contains("\n\n${Tools.WEB_SEARCH}: "))
         }
     }
 }

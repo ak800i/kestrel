@@ -163,15 +163,23 @@ object ToolArguments {
     }
 
     /**
-     * The refusal of a call of the tool [name] that Kestrel has and the owner's setting turned off, with what the model can
-     * do instead; null for any other tool. A round without data tools has no web tool and no open_url either, so there the
+     * The refusal of a call of the web tool [name] that the owner's setting turned off, or that has no search service, with
+     * what the model can do instead; null for any other tool. A round without data tools has no web tool and no open_url either, so there the
      * call is one of a tool that the round does not have, as its prompt says nothing of web access (D55).
      */
-    fun turnedOff(name: String, capabilities: Capabilities): ParsedCall.Invalid? =
-        if (name in Tools.WEB && capabilities.dataTools && !capabilities.web) ParsedCall.Invalid(WEB_OFF, CallFault(CallRule.TOOL_OFF)) else null
+    fun turnedOff(name: String, capabilities: Capabilities): ParsedCall.Invalid? {
+        if (name !in Tools.WEB || !capabilities.dataTools) return null
+        val reason = when {
+            !capabilities.web -> WEB_OFF
+            name == Tools.WEB_SEARCH && !capabilities.webSearch -> NO_SEARCH
+            else -> return null
+        }
+        return ParsedCall.Invalid(reason, CallFault(CallRule.TOOL_OFF))
+    }
 
     private const val NO_SUCH_TOOL = "Kestrel has no such tool."
     private const val WEB_OFF = "Web access is off; the owner can turn it on in Kestrel's settings under Network access. Use open_url to open the page on the screen."
+    private const val NO_SEARCH = "Kestrel has no web search. Open a search on the screen with open_url, or read a page whose address you know with web_fetch."
 
     /**
      * Refuses a placeholder in [arguments] that cannot stand there: one that [vault] does not hold, which the model made up,

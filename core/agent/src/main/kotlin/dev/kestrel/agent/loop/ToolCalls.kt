@@ -78,7 +78,7 @@ object ToolCalls {
         // The adapter leaves an unusable call out of the message and keeps the others, so a usable call beside it may be the
         // model's second one: no call of such a reply runs. The unusable call's tool is unknown.
         response.invalidToolCall?.let { unusable ->
-            // The adapter knows only the request's tools, so a tool that a setting turned off is unknown to it (D55).
+            // The adapter knows only the request's tools, so a web tool that is off is unknown to it (D55).
             val off = unusable.tool?.let { ToolArguments.turnedOff(it, capabilities) }
             val what = off?.reason ?: sentence(unusable.kind)
             return invalid(response, if (calls.isEmpty()) what else "$OTHER_UNUSABLE $what", null, off?.fault ?: CallFault(rule(unusable.kind)))
