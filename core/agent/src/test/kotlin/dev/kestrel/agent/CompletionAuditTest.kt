@@ -265,6 +265,21 @@ class CompletionAuditTest {
         assertEquals("Ana will arrive tomorrow.", report.summary)
     }
 
+    // Plan 9B, A95: for the same track of "0.75 mi", one audit accepted 1207 meters and the next one rejected it, because the
+    // app shows no more digits.
+    @Test
+    fun theAuditAcceptsAnAnswerDerivedFromTheRoundedValuesThatTheAppShows() = runTest {
+        val harness = harness(finish("Tomorrow", "See you tomorrow!"), accepted)
+
+        harness.run("When will Ana arrive?")
+
+        val rules = audits(harness).single().system
+        val derived = "An answer correctly converted, summed or rounded from the most precise values that the app shows is supported; " +
+            "do not reject it because the app rounds its display. Redo the arithmetic, and reject a wrong result, one from a " +
+            "less precise value than the app showed, or a value with no basis in the evidence."
+        assertTrue(rules, "Reject answers that lack evidence, omit or add items, or violate an explicit format, including extra prose. $derived" in rules)
+    }
+
     // Plan 9B's fast loop, the audit that was unavailable in TasksDueNextWeek: a reasoning model counts its reasoning in the
     // output limit, and with six read pages of evidence it reasoned through 1,024 tokens without a verdict. The audit's
     // model has the limit that the run's steps give the same model.

@@ -93,8 +93,10 @@ object CompletionAudits {
         its state (a checkbox can identify a task even when unchecked). When the answer gives an attribute of items, such as their
         types or categories, find for each item the field, label or heading that shows that attribute; reject when the evidence
         shows only their names or titles. Reject answers that lack evidence, omit or
-        add items, or violate an explicit format, including extra prose. The spoken summary is what the owner hears, so check
-        it too: every factual claim in it must be supported by the evidence, and it must convey the answer. Reject a claim
+        add items, or violate an explicit format, including extra prose. An answer correctly converted, summed or rounded from
+        the most precise values that the app shows is supported; do not reject it because the app rounds its display. Redo the
+        arithmetic, and reject a wrong result, one from a less precise value than the app showed, or a value with no basis in
+        the evidence. The spoken summary is what the owner hears, so check it too: every factual claim in it must be supported by the evidence, and it must convey the answer. Reject a claim
         that the evidence does not show, also when nothing contradicts it and the exact answer is right. When the exact answer
         is a separate text, only the wording, form and length of the summary are free from the format that the owner asked for.
         State the specific discrepancy and step.
