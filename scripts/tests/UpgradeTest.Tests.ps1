@@ -339,6 +339,8 @@ Describe 'The memory of the update from 1.1.x' {
         @($routine.Arguments.slots).Count | Should -Be 0
         @($routine.Arguments.phrasings).Count | Should -BeGreaterOrEqual 3
         foreach ($phrasing in $routine.Arguments.phrasings) { $phrasing | Should -Match 'kestrel fixtures' }
+        $sent = ConvertTo-Json -InputObject $routine.Arguments -Depth 2 | ConvertFrom-Json
+        foreach ($phrase in $sent.phrasings) { $phrase | Should -BeOfType ([string]) }
         (Get-UpgradeModelReply (New-ChatRequest @('A title') @()) (New-UpgradeModelCourse)).Kind | Should -BeExactly 'other'
     }
 
