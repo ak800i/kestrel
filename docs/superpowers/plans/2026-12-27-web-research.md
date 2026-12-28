@@ -21,7 +21,7 @@ This plan is `docs/superpowers/plans/2026-12-27-web-research.md`. It follows pro
 |---|---|---|
 | 1 | Which search service? | **Brave's Search API with the owner's own key** (decision 2). It costs $5 per 1,000 searches, with $5 of free credit each month, and needs a credit card. Without a key, `web_fetch` still works |
 | 2 | What if the hidden WebView cannot be locked into the gateway (Task 1)? | **Ship 1.4.0 without it.** Such pages then open in the browser on the screen. The alternative is a WebView with its own network access, which makes the network log and the egress check incomplete |
-| 3 | Obey a site's `robots.txt`? | **Yes.** Some sites then refuse Kestrel, and it uses the browser on the screen for them |
+| 3 | Obey a site's `robots.txt`? | **No** (the owner's decision of 2026-12-28; decision 4). Kestrel reads only the pages that a task of his asks for, and never crawls |
 
 The owner's own steps: create the Brave key, then enter it on his phone and in kestrel-api37 for the live tests.
 
@@ -53,7 +53,7 @@ The owner's own steps: create the Brave key, then enter it on his phone and in k
 |---|---|---|
 | The model provider's own web search | No second account. OpenAI's Responses API and Anthropic's Messages API document one | The owner's provider is GitHub Copilot, and I found no documentation that its API offers one; OpenClaw's documentation lists native search for Anthropic, OpenAI and Codex, not for Copilot. The search also runs inside the model's request, so its text reaches the model without Kestrel's redaction, marks and log. Each provider needs its own code |
 | **A search API with the owner's key** | The same for every model. Returns titles, addresses and snippets that Kestrel treats like any data result. One fixed host | One more account and key; the service sees the search words |
-| Reading a search engine's result page | No key | **Refused.** It breaks whenever the page changes, it meets bot checks, and `robots.txt` commonly forbids it |
+| Reading a search engine's result page | No key | **Refused.** It breaks whenever the page changes, and it meets bot checks |
 
 **Chosen: Brave's Search API** (`GET https://api.search.brave.com/res/v1/web/search`, key in the `X-Subscription-Token` header). [Its prices](https://api-dashboard.search.brave.com/documentation/pricing) were read on 2026-12-27. Only Brave is built: a second service would be a second adapter behind the same function, added when the owner needs it.
 
@@ -79,7 +79,7 @@ Task 1 also sends one small request to find out whether Copilot accepts a hosted
 - **Content:** HTML, plain text, Markdown, JSON and XML. Anything else gives its type and size: "This is a PDF (1.2 MB); web_fetch reads only text. Open it with open_url."
 - **Limits:** 2 MB after decompression, 20 s per page, and 40,000 characters of text; the result says when something was cut. One round makes at most 30 fetches and 20 searches, with at least 1 s between two pages of one host.
 - **Errors the model can act on:** 401 or 403 says "This page needs a sign-in or refuses Kestrel. Open it with open_url." 429 and 503 say that the site asks to wait. Kestrel does not retry.
-- **`robots.txt`:** read once per host and round, for the group `Kestrel`, else `*`, by RFC 9309. A missing file allows everything.
+- **`robots.txt` is not read** (the owner's decision of 2026-12-28). The file is meant for crawlers. Kestrel fetches a page only because a task of the owner needs it, follows no links by itself, names itself honestly in its user agent and keeps to the limits above.
 - **Readable text:** jsoup parses the page. Kestrel drops scripts, styles, navigation, forms and hidden elements, takes `main` or `article` when there is one and otherwise the body, and writes headings, paragraphs, lists and table rows as lines.
 - jsoup is a new dependency (1.24.1, MIT). It contains an HTTP client of its own, which Kestrel must never use, so the audit learns to refuse `Jsoup.connect` and its connection classes in Kestrel's code.
 
@@ -142,7 +142,7 @@ PDF text, downloads, forms and POST, pages behind a sign-in, a second search ser
   - `DataResult.Text(header, text, items)`: a long untrusted text. The loop redacts it whole and then pages it.
   - `TextPages`: the paging that `look_closer` has today, moved out so that both use one rule. Plan 1.5.0 uses it for files.
 - `:core:privacy`: `NetworkPolicy.openWeb(): AutoCloseable`; `web/WebClient` (one `GET` with decision 4's limits); `web/PageRenderer` (the WebView); `NetworkEvent.web`, false by default, so that stored entries still read. The web tag is `internal`, so no other module can use it.
-- `:core:datatools`, package `web`: `WebTool` (numbers, limits, the fallback), `ReadableText`, `RobotsRules`, `BraveSearch`.
+- `:core:datatools`, package `web`: `WebTool` (numbers, limits, the fallback), `ReadableText`, `BraveSearch`.
 - `:app`: the page `NetworkAccessPage`, the setting `network-access`, and `RoundOverrides.network` for evaluation sessions, so that a live test never changes the owner's setting.
 
 ## Spec changes, by section
@@ -199,7 +199,7 @@ Each task is test-first, ends with `scripts\quick-gate.ps1` green and one commit
 - The size limit on a compressed body; the time limit; a cancelled task closes the call; no cookie, `Referer` or key on any other host.
 - The log entry has the web mark and no query. The audit fails on `Jsoup.connect` and on a WebView outside its package.
 
-**Task 5. Readable text and `robots.txt`.** `ReadableText`, `RobotsRules`, plain Kotlin with fixture pages. Tests: an article, a list, a table, a page without `main`, hidden text left out, Cyrillic and `windows-1250` pages, 2 MB of nested tags within a time limit; `robots.txt` groups, `Allow` against `Disallow`, wildcards, a missing file, a server error.
+**Task 5. Readable text.** `ReadableText`, plain Kotlin with fixture pages. Tests: an article, a list, a table, a page without `main`, hidden text left out, Cyrillic and `windows-1250` pages, 2 MB of nested tags within a time limit.
 
 **Task 6. `web_fetch` and `web_search` in the loop.** `WebTool`, `BraveSearch`, `DataSteps`, `ActionMapper`, `DataResultText`, `TextPages`. Tests with the scripted model:
 - Search, fetch by number, page 2 without a second request, and `finish` citing the step.
