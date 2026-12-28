@@ -233,18 +233,12 @@ internal class AppGoalEnvironment(
     override fun commandEnded(pin: GuidancePin) = customizations.ended(pin)
 
     private suspend fun agentSettings(): AgentSettings {
-        val changes = settings.get(SettingKeys.AGENT_FREE_APPS)
-        val advanced = settings.get(SettingKeys.ADVANCED)
         val telephony = context.getSystemService(TelephonyManager::class.java)
         val phoneApp = context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
-        return AgentSettings(
-            safety = settings.get(SettingKeys.SAFETY),
-            agentFree = AgentFreeApps(changes.added.toSet(), changes.removed.toSet()),
+        return settings.agentSettings().copy(
             emergency = EmergencyNumbers { digits -> AndroidDialer.emergency(telephony, digits) },
             phonePackages = EmergencyGuard.PHONE_PACKAGES + listOfNotNull(phoneApp),
             selfChatAliases = selfChatAliases,
-            datamarking = advanced.marking,
-            dataTools = advanced.dataTools,
         )
     }
 
@@ -254,6 +248,19 @@ internal class AppGoalEnvironment(
         /** `task-<n>-<8 hexadecimal characters>` (design D25 of sub-project 5), for the logs of command n's round. */
         fun taskId(command: Int): String = "task-$command-%08x".format(Random.nextInt())
     }
+}
+
+/** The owner's settings for the agent as they are stored now, which each round reads when it starts. */
+internal suspend fun SettingsStore.agentSettings(): AgentSettings {
+    val changes = get(SettingKeys.AGENT_FREE_APPS)
+    val advanced = get(SettingKeys.ADVANCED)
+    return AgentSettings(
+        safety = get(SettingKeys.SAFETY),
+        agentFree = AgentFreeApps(changes.added.toSet(), changes.removed.toSet()),
+        datamarking = advanced.marking,
+        dataTools = advanced.dataTools,
+        network = get(SettingKeys.NETWORK_ACCESS),
+    )
 }
 
 /**

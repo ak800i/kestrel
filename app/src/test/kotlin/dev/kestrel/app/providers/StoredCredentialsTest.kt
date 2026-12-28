@@ -2,8 +2,6 @@ package dev.kestrel.app.providers
 
 import dev.kestrel.privacy.credentials.CredentialStore
 import dev.kestrel.privacy.crypto.AesGcmFieldCipher
-import dev.kestrel.privacy.db.CredentialRow
-import dev.kestrel.privacy.db.CredentialsDao
 import dev.kestrel.providers.credentials.Credential
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
@@ -49,19 +47,5 @@ class StoredCredentialsTest {
         assertTrue(other.contains("test-1"))
         assertFalse(other.contains("test-2"))
         assertEquals(listOf("test-1"), dao.ids())
-    }
-
-    private class MapCredentialsDao : CredentialsDao {
-        val rows = sortedMapOf<String, CredentialRow>()
-
-        override suspend fun get(id: String): CredentialRow? = rows[id]
-
-        override suspend fun put(row: CredentialRow) {
-            rows[row.id] = row
-        }
-
-        override suspend fun delete(id: String): Int = if (rows.remove(id) != null) 1 else 0
-
-        override suspend fun ids(): List<String> = rows.keys.toList()
     }
 }

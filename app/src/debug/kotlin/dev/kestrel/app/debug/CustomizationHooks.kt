@@ -491,7 +491,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         private const val EXTRA_DATA_TOOLS = "dataTools"
         private const val EXTRA_RUN = "run"
 
-        private val SETTINGS_KEYS = listOf(SettingKeys.SAFETY, SettingKeys.AGENT_FREE_APPS, SettingKeys.ADVANCED, SettingKeys.SCREENSHOT_APPROVALS)
+        private val SETTINGS_KEYS = listOf(SettingKeys.SAFETY, SettingKeys.AGENT_FREE_APPS, SettingKeys.ADVANCED, SettingKeys.NETWORK_ACCESS, SettingKeys.SCREENSHOT_APPROVALS)
     }
 }
 

@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.UseRecordings
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
@@ -127,6 +128,7 @@ import dev.kestrel.app.phone.AndroidScreenSource
 import dev.kestrel.app.phone.PhoneSignals
 import dev.kestrel.app.providers.BundledCatalog
 import dev.kestrel.app.providers.ProviderAllowlist
+import dev.kestrel.app.providers.SearchKey
 import dev.kestrel.app.providers.StoredCredentials
 import dev.kestrel.app.settings.AdvancedSettings
 import dev.kestrel.conversation.engine.AllPastDeletion
@@ -314,6 +316,9 @@ object SettingKeys {
     /** The Advanced page's settings: the owner's choice for "Mark untrusted text" (design D13 of sub-project 6). */
     val ADVANCED = SettingKey("advanced", AdvancedSettings.serializer(), AdvancedSettings())
 
+    /** The choice of the page "Network access" (spec 15, D55), restricted until the owner changes it. */
+    val NETWORK_ACCESS = SettingKey("network-access", NetworkAccess.serializer(), NetworkAccess.RESTRICTED)
+
     // sub-project 7: keys
 
     /**
@@ -408,6 +413,9 @@ class AppGraph(context: Context) {
 
     /** The providers' credentials, encrypted under their own key (design spec, section 10.7). */
     val credentialVault: CredentialVault by lazy { StoredCredentials(store.credentials) }
+
+    /** The owner's key for the web search service, kept as the providers' credentials are (D55). */
+    internal val searchKey: SearchKey by lazy { SearchKey(credentialVault) }
 
     // sub-project 7C: archive
 

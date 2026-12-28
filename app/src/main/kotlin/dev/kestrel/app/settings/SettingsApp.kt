@@ -34,7 +34,7 @@ import dev.kestrel.safety.SafetySettings
 import dev.kestrel.voice.VoiceChoice
 
 /** The pages of the settings app (design spec, section 15). Later sub-projects add their own pages. */
-enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, ACTIVITY_LOG, NETWORK_LOG, ABOUT, PROVIDERS, CONVERSATIONS, ADVANCED }
+enum class SettingsPage { HOME, CHECKLIST, LISTENING, VOICE, COMMANDS, SAFETY, ACTIVITY_LOG, NETWORK_LOG, ABOUT, PROVIDERS, CONVERSATIONS, ADVANCED, NETWORK_ACCESS }
 
 /**
  * A request to show [page], from an intent that opened the settings app, such as "What can I say?" (design spec, section
@@ -139,6 +139,7 @@ fun SettingsApp(
             SettingsPage.SAFETY -> ScrollingPage { SafetyPage(data, home) }
             SettingsPage.CONVERSATIONS -> ScrollingPage { ConversationsPage(data, home) }
             SettingsPage.ADVANCED -> ScrollingPage { AdvancedPage(data, home) }
+            SettingsPage.NETWORK_ACCESS -> ScrollingPage { NetworkAccessPage(data, home) }
             SettingsPage.ACTIVITY_LOG -> ActivityLogPage(data, onExportLogs, home)
             SettingsPage.NETWORK_LOG -> NetworkLogPage(data, onExportLogs, home)
             SettingsPage.ABOUT -> when (val shown = licence) {
@@ -164,6 +165,7 @@ private fun HomePage(states: Map<SetupStep, StepState>, data: SettingsData, onOp
     val done = states.values.count { it == StepState.DONE }
     val safety by data.safety.collectAsState(initial = null)
     val voice by data.voiceOptions.collectAsState(initial = null)
+    val network by data.networkAccess.collectAsState(initial = null)
     val logsSummary = stringResource(R.string.settings_logs_summary)
     Text(stringResource(R.string.settings_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
     PageEntry(
@@ -181,6 +183,9 @@ private fun HomePage(states: Map<SetupStep, StepState>, data: SettingsData, onOp
         onOpen(SettingsPage.PROVIDERS)
     }
     PageEntry(stringResource(R.string.settings_safety), safetySummary(safety)) { onOpen(SettingsPage.SAFETY) }
+    PageEntry(stringResource(R.string.settings_network_access), network?.let { stringResource(networkTitle(it)) }.orEmpty()) {
+        onOpen(SettingsPage.NETWORK_ACCESS)
+    }
     PageEntry(stringResource(R.string.settings_conversations), stringResource(R.string.settings_conversations_summary)) {
         onOpen(SettingsPage.CONVERSATIONS)
     }

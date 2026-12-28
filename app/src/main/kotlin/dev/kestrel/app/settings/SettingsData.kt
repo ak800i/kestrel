@@ -3,6 +3,7 @@ package dev.kestrel.app.settings
 import android.content.Context
 import android.content.pm.LauncherApps
 import android.os.Process
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.app.AppGraph
 import dev.kestrel.app.R
@@ -24,6 +25,7 @@ import dev.kestrel.conversation.model.ConversationSettings
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.logs.LogEntry
 import dev.kestrel.privacy.logs.NetworkEvent
+import dev.kestrel.providers.credentials.Credential
 import dev.kestrel.safety.AgentFreeChanges
 import dev.kestrel.safety.SafetySettings
 import dev.kestrel.voice.VoiceChoice
@@ -183,6 +185,20 @@ interface SettingsData {
 
     /** Stores the Advanced settings that [change] makes of the stored ones. */
     suspend fun setAdvanced(change: (AdvancedSettings) -> AdvancedSettings) {}
+
+    // 1.4.0: the page "Network access"
+
+    /** What Kestrel may reach on the network for a task (spec 15, D55). */
+    val networkAccess: Flow<NetworkAccess> get() = flowOf(NetworkAccess.RESTRICTED)
+
+    suspend fun setNetworkAccess(access: NetworkAccess) {}
+
+    /** Whether a key for the web search service is stored; the page never gets the key itself. */
+    val searchKeySaved: Flow<Boolean> get() = flowOf(false)
+
+    suspend fun saveSearchKey(key: Credential.ApiKey) {}
+
+    suspend fun removeSearchKey() {}
 }
 
 /**
@@ -382,6 +398,18 @@ class StoredSettingsData(private val graph: AppGraph, private val context: Conte
     override suspend fun setAdvanced(change: (AdvancedSettings) -> AdvancedSettings) = write {
         graph.settings.set(SettingKeys.ADVANCED, change(graph.settings.get(SettingKeys.ADVANCED)))
     }
+
+    // 1.4.0: the stored network access and the search service's key
+
+    override val networkAccess: Flow<NetworkAccess> = graph.settings.observe(SettingKeys.NETWORK_ACCESS)
+
+    override suspend fun setNetworkAccess(access: NetworkAccess) = write { graph.settings.set(SettingKeys.NETWORK_ACCESS, access) }
+
+    override val searchKeySaved: Flow<Boolean> get() = graph.searchKey.saved.flowOn(Dispatchers.IO)
+
+    override suspend fun saveSearchKey(key: Credential.ApiKey) = write { graph.searchKey.save(key) }
+
+    override suspend fun removeSearchKey() = write { graph.searchKey.remove() }
 
     override val version: String by lazy {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)

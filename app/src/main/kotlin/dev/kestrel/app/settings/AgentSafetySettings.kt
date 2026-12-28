@@ -58,21 +58,8 @@ internal fun AgentSafetySettings(data: SettingsData) {
     val current = safety ?: return
     SectionTitle(stringResource(R.string.safety_mode))
     for (choice in MODES) {
-        // The whole row is one radio button, so that its title names it for Voice Access and TalkBack.
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .selectable(selected = current.mode == choice.mode, role = Role.RadioButton) {
-                    now(scope) { data.setSafety { it.copy(mode = choice.mode) } }
-                }
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(selected = current.mode == choice.mode, onClick = null)
-            Column(Modifier.padding(start = 8.dp)) {
-                Text(stringResource(choice.title), style = MaterialTheme.typography.titleSmall)
-                Text(stringResource(choice.detail), style = MaterialTheme.typography.bodySmall)
-            }
+        DetailedChoice(choice.title, choice.detail, selected = current.mode == choice.mode) {
+            now(scope) { data.setSafety { it.copy(mode = choice.mode) } }
         }
     }
     Text(stringResource(R.string.safety_floor), style = MaterialTheme.typography.bodyMedium)
@@ -88,6 +75,24 @@ internal fun AgentSafetySettings(data: SettingsData) {
     }
     Text(stringResource(R.string.safety_viber_unchecked), style = MaterialTheme.typography.bodySmall)
     AgentFreeList(data)
+}
+
+/** One of a page's choices with what it does; the whole row is one radio button, so that its title names it for Voice Access and TalkBack. */
+@Composable
+internal fun DetailedChoice(@StringRes title: Int, @StringRes detail: Int, selected: Boolean, enabled: Boolean = true, onChoose: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onChoose)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Column(Modifier.padding(start = 8.dp)) {
+            Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(detail), style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
 
 private const val VIBER_DEFAULT = "My Notes"

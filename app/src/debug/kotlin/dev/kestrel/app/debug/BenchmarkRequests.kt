@@ -1,6 +1,7 @@
 package dev.kestrel.app.debug
 
 import dev.kestrel.agent.AgentSettings
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.loop.AuditEvidence
 import dev.kestrel.agent.loop.ResultScreen
 import dev.kestrel.agent.observe.ObservationTable
@@ -346,12 +347,14 @@ internal object BenchmarkRequests {
         val selfChatAliases: Map<String, String>,
         val datamarking: Boolean,
         val dataTools: Boolean,
+        // A record from before 1.4.0 has none, and its round had no web access.
+        val network: NetworkAccess = NetworkAccess.RESTRICTED,
     ) {
-        fun restore(emergency: EmergencyNumbers) = AgentSettings(safety, AgentFreeApps(agentFreeAdded, agentFreeRemoved), emergency, phonePackages, selfChatAliases, datamarking, dataTools)
+        fun restore(emergency: EmergencyNumbers) = AgentSettings(safety, AgentFreeApps(agentFreeAdded, agentFreeRemoved), emergency, phonePackages, selfChatAliases, datamarking, dataTools, network)
 
         companion object {
             fun of(settings: AgentSettings) =
-                Settings(settings.safety, settings.agentFree.added, settings.agentFree.removed, settings.phonePackages, settings.selfChatAliases, settings.datamarking, settings.dataTools)
+                Settings(settings.safety, settings.agentFree.added, settings.agentFree.removed, settings.phonePackages, settings.selfChatAliases, settings.datamarking, settings.dataTools, settings.network)
         }
     }
 
