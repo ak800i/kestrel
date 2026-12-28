@@ -74,6 +74,29 @@ class WebAccessTest {
         assertEquals(listOf("kestrels" to "task-1"), searched)
     }
 
+    // Review of Task 7: the page reader's process starts only when it is asked for a page, so a round that never asks starts none.
+    @Test
+    fun aRestrictedRoundStartsNoPartOfTheWebAndAFullOneNoPageReaderBeforeItNeedsIt() = runTest {
+        val started = mutableListOf<String>()
+        val plain = WebAnswer.Page("https://birds.example/", "text/html", Charsets.UTF_8, "<p>They hover.</p>".toByteArray(), cut = false)
+        val access = WebAccess({ lease().also { started += "lease" } }, { _, _ -> plain.also { started += "client" } }, { _, _ -> Rendering.TimedOut.also { started += "page reader" } })
+        val model = object : ModelPort by ScriptedModel(emptyList()) {
+            override suspend fun webSearch(): ProviderSearch? = null.also { started += "search" }
+        }
+        suspend fun round(network: NetworkAccess) {
+            val settings = AgentSettings(datamarking = false, network = network)
+            val web = access.round(Capabilities.of(settings), "task-1", WebAccess.search(settings, model))
+            web?.open()
+            web?.tool?.fetch("https://birds.example/")
+            releaseRound(web, stopWatcher = {}, forgetTask = {})
+        }
+
+        round(NetworkAccess.RESTRICTED)
+        assertEquals(emptyList<String>(), started)
+        round(NetworkAccess.FULL)
+        assertEquals(listOf("search", "lease", "client"), started)
+    }
+
     @Test
     fun aPageThatItsScriptsWriteIsRenderedForItsTask() = runTest {
         val page = WebAnswer.Page("https://birds.example/", "text/html", Charsets.UTF_8, "<script>write()</script>".toByteArray(), cut = false)

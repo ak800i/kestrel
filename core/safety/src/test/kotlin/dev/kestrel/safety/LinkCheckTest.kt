@@ -215,7 +215,7 @@ class LinkCheckTest {
 
     private fun search(query: String, owner: String) = LinkCheck.search(query, TaskSafety.start(owner))
 
-    // Spec 12.1 (D55): a search goes only to Kestrel's one search service, so it sends only an e-mail address or a long number
+    // Spec 12.1 (D55): a search goes only to the profile's own provider, so it sends only an e-mail address or a long number
     // that the owner did not say.
     @Test
     fun aSearchOfOrdinaryWordsShortNumbersAndDatesReads() {
@@ -242,19 +242,19 @@ class LinkCheckTest {
                 assertEquals("$phone / $said", LinkVerdict.Allowed(Category.SENDING), search("who owns $phone", said))
             }
         }
-        for (query in listOf("tel0601234567", "code 483920", "060 28 12 2026", "28.12.2026 0601234567", "31.02.2026", "381.601.234.567", "1 2 3 4 5 6")) {
+        for (query in listOf("tel0601234567", "code 483920", "060 28 12 2026", "28.12.2026 0601234567", "381.601.234.567", "1 2 3 4 5 6")) {
             assertEquals(query, LinkVerdict.Allowed(Category.SENDING), search(query, "Look it up"))
         }
         assertEquals(LinkVerdict.Allowed(Category.SENDING), LinkCheck.search("483920", TaskSafety.start("Search for it").copy(memoryValues = listOf("483920"))))
     }
 
-    // The price of "in doubt it sends": these harmless searches ask too, unless the owner said the number himself.
+    // The owner's wish of 2026-12-28: everyday numbers never make a search ask.
     @Test
-    fun yearsSideBySideAndLongAmountsAskUnlessTheOwnerSaidThem() {
-        for (query in listOf("2024 2025 season", "2024/2025 season", "1 000 000 RSD to EUR", "Peugeot 208 2023", "192.168.1.1")) {
-            assertEquals(query, LinkVerdict.Allowed(Category.SENDING), search(query, "Look it up"))
-            assertEquals(query, LinkVerdict.Allowed(Category.READING), search(query, "Look up $query"))
+    fun yearsAmountsDecimalsVersionsAndIpAddressesDoNotAsk() {
+        for (query in listOf("2024 2025 season", "2024/2025 season", "1 000 000 RSD to EUR", "250.000 RSD", "Peugeot 208 2023", "44.812345, 20.461234", "Chrome 159.0.8154.107", "192.168.1.1")) {
+            assertEquals(query, LinkVerdict.Allowed(Category.READING), search(query, "Look it up"))
         }
+        assertEquals(LinkVerdict.Allowed(Category.SENDING), search("1000000 RSD to EUR", "Look it up"))
         assertEquals(LinkVerdict.Allowed(Category.READING), search("1000000 RSD to EUR", "How much is 1.000.000 dinars?"))
     }
 

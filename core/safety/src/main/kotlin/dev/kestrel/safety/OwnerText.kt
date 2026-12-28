@@ -55,7 +55,7 @@ class OwnerText private constructor(private val texts: List<Record>) {
 
     /** Whether he said every long number that [text] holds ([PhoneNumbers.numbers]), each as a whole number. */
     fun saidNumbersOf(text: String): Boolean =
-        PhoneNumbers.numbers(text).all { number -> texts.any { said -> said.numbers.any { PhoneNumbers.sameWhole(number, it) } } }
+        PhoneNumbers.private(text).all { number -> texts.any { said -> said.numbers.any { PhoneNumbers.sameWhole(number, it) } } }
 
     /**
      * One of his texts, as [TaskSafetyRecord] keeps it too: its folded words, its host names' labels, its digits, its e-mail

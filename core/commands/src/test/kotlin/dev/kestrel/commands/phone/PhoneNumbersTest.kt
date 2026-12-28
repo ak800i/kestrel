@@ -119,14 +119,34 @@ class PhoneNumbersTest {
         for (text in listOf("\u20E3112", "x\u0332112", "112,\u0332")) assertNull(text, PhoneNumbers.dialable(text))
     }
 
-    // 1.4.0: what leaves the phone counts every long number, also those that "Copy this phone number" leaves out.
+    // 1.4.0: what the owner said counts in every reading, also those that "Copy this phone number" leaves out.
     @Test
-    fun everyLongNumberCountsButForCompleteValidDatesAndTimes() {
+    fun everyLongNumberThatTheOwnerSaidCountsButForCompleteValidDatesAndTimes() {
         assertEquals(listOf("+381601234567", "0112345678"), PhoneNumbers.numbers("+381 (0)60 123-45-67 or 011/234 5678"))
         assertEquals(listOf("1250000", "44812345"), PhoneNumbers.numbers("1.250.000 at 44.812345"))
         assertEquals(listOf("06028122026"), PhoneNumbers.numbers("060 28 12 2026"))
         assertEquals(listOf("30022026"), PhoneNumbers.numbers("30.02.2026"))
         assertEquals(emptyList<String>(), PhoneNumbers.numbers("29.02.2028, 2026-12-28 10:30, May 3, 2026 and room 12345"))
+    }
+
+    // The owner's wish of 2026-12-28: a needless question is worse than an exotic risk, so everyday numbers are not private.
+    @Test
+    fun everydayNumbersAreNotPrivate() {
+        val everyday = listOf(
+            "2024 2025 season", "2024/2025", "Peugeot 208 2023", "1914-1918, 1939-1945", "05/2025", "31.02.2026", "1 000 000 RSD", "250.000", "1,250,000.50", "5 000 2023",
+            "250 000 - 300 000", "999 999 999", "44.812345, 20.461234", "3,14159265", "0.123456", "159.0.8154.107", "17.0.1", "192.168.1.1", "28.12.2026 18:30", "iPhone 17 vs 16",
+        )
+        for (text in everyday) assertEquals(text, emptyList<String>(), PhoneNumbers.private(text))
+    }
+
+    @Test
+    fun aNumberThatMayBeAPersonsIsPrivateAlsoBesideEverydayOnes() {
+        val private = mapOf(
+            "+381 60 2024 2025" to "+3816020242025", "060 28 12 2026" to "06028122026", "011 2023 2024" to "01120232024", "060.123.4567" to "0601234567", "28.12.2026 0601234567" to "0601234567",
+            "(202) 555-0143" to "2025550143", "1-202-555-2023" to "12025552023", "202.555.0143" to "2025550143", "381.601.234.567" to "381601234567", "381 60 2023 456" to "381602023456",
+            "1 060 123 4567" to "10601234567", "code 483920 2026" to "483920", "601234567" to "601234567", "1 000 000 000" to "1000000000",
+        )
+        for ((text, number) in private) assertEquals(text, listOf(number), PhoneNumbers.private(text))
     }
 
     @Test
