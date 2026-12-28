@@ -23,12 +23,13 @@ import kotlin.time.TimeSource
 
 /**
  * The files of one round (D56; spec 11.5): the numbers `f1`, `f2`, … that `list_files` gives, each of which keeps naming
- * its file for the round, and what the file tools do with them. [places] says anew at each call where they may work, and
- * [now] is the phone's time in its zone.
+ * its file for the round, and what the file tools do with them. [places] says anew at each call where they may work, [now]
+ * is the phone's time in its zone, and [offer] gives another app a file.
  */
 class FileTool(
     private val places: suspend () -> FilePlaces,
     private val now: () -> ZonedDateTime,
+    private val offer: FileOffer,
     private val time: TimeSource = TimeSource.Monotonic,
 ) {
     // Each file's number by its path; a number is never given twice.
@@ -203,6 +204,17 @@ class FileTool(
             } catch (e: IOException) {
                 DataResult.Failed(NOT_DONE)
             }
+        }
+    }
+
+    /** `open_file`: the intent that shows the file in an app. */
+    suspend fun open(item: FileItem): DataResult = withContext(Dispatchers.IO) {
+        val file = places().file(item.path)
+        when {
+            file == null -> DataResult.Failed(CLOSED)
+            item.isFolder -> DataResult.Failed(IS_FOLDER)
+            isApk(item) -> DataResult.Failed("${item.number} is an APK; use install_apk")
+            else -> DataResult.Opens(offer.view(file), "Kestrel opened the file.")
         }
     }
 

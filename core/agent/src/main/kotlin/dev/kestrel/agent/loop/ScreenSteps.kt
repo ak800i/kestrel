@@ -9,7 +9,6 @@ import dev.kestrel.agent.port.Capture
 import dev.kestrel.agent.port.CaptureTarget
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.IntentSpec
-import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.agent.tools.ActionMapper
 import dev.kestrel.agent.tools.AgentCall
@@ -444,10 +443,10 @@ internal class ScreenSteps(private val run: TaskRun) {
         val installed = run.ports.apps.launcherApps().map { it.packageName }.toSet()
         val browserPackage = browser.packages.firstOrNull { it in installed }
         if (browser != Browser.DEFAULT && browserPackage == null) return Done(call.tool, Outcome.Failed(if (browser == Browser.FIREFOX) "Firefox is not installed" else "Chrome is not installed"))
-        val packageName = when (val app = (call as? AgentCall.OpenDeepLink)?.app?.let { linkApp(it, link) }) {
+        val packageName = when (val app = (call as? AgentCall.OpenDeepLink)?.app?.let { run.launches.opener(it, IntentSpec(IntentSpec.VIEW, link, browsable = true), "this link") }) {
             null -> browserPackage
-            is LinkApp.Found -> app.packageName
-            is LinkApp.Missing -> return Done(call.tool, Outcome.Failed(app.reason))
+            is Launches.Opener.Found -> app.packageName
+            is Launches.Opener.Missing -> return Done(call.tool, Outcome.Failed(app.reason))
         }
         val spec = IntentSpec(IntentSpec.VIEW, link, packageName, browsable = true)
         val launch = when (val checked = run.launches.intent(spec, kind)) {
@@ -461,37 +460,6 @@ internal class ScreenSteps(private val run: TaskRun) {
         val target = launch.target
         if (!sentLink || target == null || target !in Browser.FIREFOX.packages || done.after == null) return done
         return firefox(call, done, spec, kind, target)
-    }
-
-    private sealed interface LinkApp {
-        data class Found(val packageName: String) : LinkApp
-
-        data class Missing(val reason: String) : LinkApp
-    }
-
-    // The app that `open_deep_link`'s `app` names (spec 11.4): the one rule that names an installed app ([AppNames]), among
-    // the apps that open the link, which one query finds; an installed package that opens the link names that app also when
-    // the launcher does not show it. The link then opens only in that app (the intent names its package); when two of its
-    // activities take the link, Android asks which one, among that app's activities only. The launch check judges that app
-    // as the link's target.
-    private suspend fun linkApp(name: String, link: String): LinkApp {
-        val wanted = name.trim()
-        val handlers = run.ports.screen.handlers(IntentSpec(IntentSpec.VIEW, link, browsable = true))
-        if (wanted in handlers) return LinkApp.Found(wanted)
-        val apps = run.ports.apps.launcherApps()
-        return when (val pick = AppNames.resolve(wanted, apps, among = handlers)) {
-            is AppPick.One -> LinkApp.Found(pick.app.packageName)
-            is AppPick.Several -> LinkApp.Missing(AppNames.several(pick.candidates, ::quoted))
-            AppPick.None -> LinkApp.Missing(notOpening(wanted, apps))
-        }
-    }
-
-    // Why [wanted] names no app that opens the link, by the same rule over all the launcher's [apps]: the app or the apps
-    // that it names don't open it, also when a near name that opens it exists, or it names no installed app.
-    private fun notOpening(wanted: String, apps: List<LauncherApp>): String = when (val pick = AppNames.resolve(wanted, apps)) {
-        is AppPick.One -> "${quoted(pick.app.label)} doesn't open this link"
-        is AppPick.Several -> "none of the apps named ${quoted(wanted)} opens this link"
-        AppPick.None -> if (AppNames.isPackageName(wanted)) "no installed app ${quoted(wanted)} opens this link" else AppNames.none(wanted, ::quoted)
     }
 
     // Firefox's web area can stay empty (r57's bug 2023734): wait for it, send the intent once more, then say so (D11).

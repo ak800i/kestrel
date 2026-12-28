@@ -451,6 +451,14 @@ class FakeFiles : FilePort {
 
     override suspend fun delete(item: FileItem): DataResult = changed.also { calls += "delete ${item.path}" }
 
+    /** What `open_file` answers: a PDF's intent unless a test sets another answer. */
+    var opens: DataResult = DataResult.Opens(
+        IntentSpec(IntentSpec.VIEW, "content://dev.kestrel.files/storage/a.pdf", type = "application/pdf", readable = listOf("content://dev.kestrel.files/storage/a.pdf"), ownFile = true),
+        "Kestrel opened the file.",
+    )
+
+    override suspend fun open(item: FileItem): DataResult = opens
+
     override fun forget() = Unit
 
     override fun toString(): String = "FakeFiles(access=$access)"

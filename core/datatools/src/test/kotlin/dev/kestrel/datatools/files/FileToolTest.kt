@@ -7,6 +7,7 @@ import dev.kestrel.agent.port.FileItem
 import dev.kestrel.agent.port.FileLookup
 import dev.kestrel.agent.port.FileSort
 import dev.kestrel.agent.port.FileType
+import dev.kestrel.agent.port.IntentSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -40,7 +41,7 @@ class FileToolTest {
     private var own: List<String> = emptyList()
     private val tool = tool(TimeSource.Monotonic)
 
-    private fun tool(time: TimeSource) = FileTool({ FilePlaces(storage, own) { it == "com.bank.app" } }, { now }, time)
+    private fun tool(time: TimeSource) = FileTool({ FilePlaces(storage, own) { it == "com.bank.app" } }, { now }, FileOffer({ "content://files/${it.name}" }, mapOf("pdf" to "application/pdf")::get), time)
 
     private fun file(path: String, text: String = "x", minutesAgo: Long = 0): File = File(storage, path).apply {
         parentFile!!.mkdirs()
@@ -335,6 +336,22 @@ class FileToolTest {
         file("Download/a.txt", "another")
         assertEquals("list_files gave no f1 in this task", missing("f1"))
         assertEquals("f4", (list("Download", name = "a.txt") as DataResult.Ok).lines.single().fixed.substringBefore(' '))
+    }
+
+    // The app that opens the file may read that file and no other.
+    @Test
+    fun aFileIsOfferedAloneWithItsTypeAndAnApkOnlyToTheInstaller() {
+        for (name in listOf("1.PDF", "2.xyz", "3.apk")) file("a/$name")
+        File(storage, "a/4").mkdirs()
+        list("a", sort = FileSort.NAME)
+        fun open(number: String) = runBlocking { tool.open(item(number)) }
+
+        for ((number, name, type) in listOf(Triple("f1", "1.PDF", "application/pdf"), Triple("f2", "2.xyz", FileOffer.UNKNOWN))) {
+            val address = "content://files/$name"
+            assertEquals(IntentSpec("android.intent.action.VIEW", address, type = type, readable = listOf(address), ownFile = true), (open(number) as DataResult.Opens).intent)
+        }
+        assertEquals("f3 is an APK; use install_apk", failure(open("f3")))
+        assertEquals(FileTool.IS_FOLDER, failure(open("f4")))
     }
 
     // A folder that holds Kestrel's or Android's own stays where it is.

@@ -5,6 +5,7 @@ import dev.kestrel.agent.port.ActionOutcome
 import dev.kestrel.agent.port.CheckedLaunch
 import dev.kestrel.agent.port.IntentSpec
 import dev.kestrel.agent.port.LaunchShown
+import dev.kestrel.agent.port.LauncherApp
 import dev.kestrel.agent.port.ScreenAction
 import dev.kestrel.safety.ActionKind
 import dev.kestrel.safety.LinkCheck
@@ -24,6 +25,39 @@ internal class Launches(private val run: TaskRun) {
         class Go(val launch: CheckedLaunch) : Launch
 
         class Stop(val outcome: Outcome) : Launch
+    }
+
+    /** The app that a tool's `app` names to open something. */
+    sealed interface Opener {
+        data class Found(val packageName: String) : Opener
+
+        data class Missing(val reason: String) : Opener
+    }
+
+    /**
+     * The app that [name] names among those that open [spec], which [thing] calls in a refusal (spec 11.4): the one rule that
+     * names an installed app ([AppNames]), among the apps that one query finds; an installed package that opens it names that
+     * app also when the launcher does not show it. It then opens only in that app (the intent names its package); when two of
+     * the app's activities take it, Android asks which one, among them only. The launch check judges the app as the target.
+     */
+    suspend fun opener(name: String, spec: IntentSpec, thing: String): Opener {
+        val wanted = name.trim()
+        val handlers = run.ports.screen.handlers(spec)
+        if (wanted in handlers) return Opener.Found(wanted)
+        val apps = run.ports.apps.launcherApps()
+        return when (val pick = AppNames.resolve(wanted, apps, among = handlers)) {
+            is AppPick.One -> Opener.Found(pick.app.packageName)
+            is AppPick.Several -> Opener.Missing(AppNames.several(pick.candidates, ::quoted))
+            AppPick.None -> Opener.Missing(notOpening(wanted, apps, thing))
+        }
+    }
+
+    // Why [wanted] names no app that opens [thing], by the same rule over all the launcher's [apps]: the app or the apps
+    // that it names don't open it, also when a near name that opens it exists, or it names no installed app.
+    private fun notOpening(wanted: String, apps: List<LauncherApp>, thing: String): String = when (val pick = AppNames.resolve(wanted, apps)) {
+        is AppPick.One -> "${quoted(pick.app.label)} doesn't open $thing"
+        is AppPick.Several -> "none of the apps named ${quoted(wanted)} opens $thing"
+        AppPick.None -> if (AppNames.isPackageName(wanted)) "no installed app ${quoted(wanted)} opens $thing" else AppNames.none(wanted, ::quoted)
     }
 
     /** [packageName] as its launcher icon opens it. */

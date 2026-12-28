@@ -150,6 +150,11 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="mailto" />
         </intent>
+        <!-- The apps that open a file of any type, for open_file, and Android's installer among them. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="*/*" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.SENDTO" />
             <data android:scheme="smsto" />
@@ -270,6 +275,17 @@
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/customization_shares" />
+        </provider>
+
+        <!-- open_file and install_apk (design spec, D56): not exported; the app that opens a file gets a read grant on that file. -->
+        <provider
+            android:name=".agent.SharedFileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_files" />
         </provider>
 
         <!-- Reads the screen and acts on it (design spec, sections 7.2 and 9.1). -->

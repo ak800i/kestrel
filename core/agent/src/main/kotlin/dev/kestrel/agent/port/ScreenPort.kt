@@ -148,7 +148,8 @@ data class Expect(
  * links and pages and the data tools' app screens, as plain values that `:core:datatools`' `IntentSpecs.toIntent` turns
  * into Android's intent, so that the intent that the launch check resolves is the intent that opens. [type] is the
  * data's MIME type, [extras] are typed, and [readable] holds the content URIs that the app that opens it may read, which
- * go into the clip data with a read grant.
+ * go into the clip data with a read grant. [ownFile] says that [data] is a file that Kestrel's own code offers by its number
+ * (D56) and no address that the model or an app wrote; only the file tools set it.
  */
 data class IntentSpec(
     val action: String,
@@ -158,13 +159,14 @@ data class IntentSpec(
     val extras: Map<String, IntentExtra> = emptyMap(),
     val type: String? = null,
     val readable: List<String> = emptyList(),
+    val ownFile: Boolean = false,
 ) {
-    /** A VIEW intent with data is a link, which LinkCheck judges wherever it comes from (spec 12.1). */
-    val isLink: Boolean get() = action == VIEW && data != null
+    /** A VIEW intent with data is a link, which LinkCheck judges wherever it comes from (spec 12.1), unless it opens an [ownFile]. */
+    val isLink: Boolean get() = action == VIEW && data != null && !ownFile
 
     override fun toString(): String =
         "IntentSpec(action=$action, data=${data?.length ?: 0} chars, package=${packageName != null}, browsable=$browsable, " +
-            "extras=${extras.size}, type=${type != null}, readable=${readable.size})"
+            "extras=${extras.size}, type=${type != null}, readable=${readable.size}, ownFile=$ownFile)"
 
     companion object {
         const val VIEW = "android.intent.action.VIEW"

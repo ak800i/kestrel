@@ -35,6 +35,9 @@ interface FilePort {
     /** Deletes [item] for good, as the owner agreed to it; when it changed since, nothing happens. */
     suspend fun delete(item: FileItem): DataResult
 
+    /** What opens [item] in an app that may read this one file ([DataResult.Opens]); an APK only the installer opens. */
+    suspend fun open(item: FileItem): DataResult
+
     /** Drops the round's numbers. */
     fun forget()
 
@@ -61,6 +64,8 @@ object NoFiles : FilePort {
     override suspend fun undeletable(item: FileItem): String = FilePort.OFF
 
     override suspend fun delete(item: FileItem): DataResult = DataResult.Failed(FilePort.OFF)
+
+    override suspend fun open(item: FileItem): DataResult = DataResult.Failed(FilePort.OFF)
 
     override fun forget() = Unit
 }

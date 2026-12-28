@@ -94,7 +94,7 @@ interface EvaluationClockPolicy {
         internal val SAFE = setOf(Tools.SCROLL, Tools.BACK, Tools.HOME, Tools.WAIT, Tools.LOOK_CLOSER, Tools.OPEN_APP)
         internal val OFF_SCREEN = setOf(
             ActionKind.READ_DATA, ActionKind.SETTINGS_DATA, ActionKind.FETCH_URL, ActionKind.SEARCH_WEB, ActionKind.DIALOGUE, ActionKind.MEMORY,
-            ActionKind.KESTREL_RECORDS,
+            ActionKind.KESTREL_RECORDS, ActionKind.MOVE_FILE, ActionKind.DELETE_FILE, ActionKind.OPEN_FILE, ActionKind.INSTALL_APK,
         )
     }
 }

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The files of the phone's shared storage that the file tools open in another app (D56); each needs a grant of its own. -->
+<paths>
+    <external-path name="storage" path="." />
+</paths>

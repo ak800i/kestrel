@@ -131,6 +131,55 @@ class FileToolsTest {
         }
     }
 
+    private fun opening(vararg arguments: Pair<String, Any?>): Harness = withReport(harness(file("open_file", "file" to "f1", *arguments)))
+
+    @Test
+    fun aFileOpensInItsAppOrInTheAppThatTheOwnerNamed() = runTest {
+        for ((arguments, target) in listOf(emptyArray<Pair<String, Any?>>() to "org.mozilla.firefox", arrayOf<Pair<String, Any?>>("app" to "Viber") to "com.viber.voip")) {
+            val harness = opening(*arguments)
+            harness.screen.resolver = { it.packageName ?: "org.mozilla.firefox" }
+
+            val report = harness.run("Open the report")
+
+            val sent = harness.screen.sent.single()
+            assertEquals(target, sent.packageName)
+            assertEquals(listOf(sent.data), sent.readable)
+            assertTrue(harness.owner.confirmations.isEmpty())
+            assertTrue(harness.lastRequestText().contains("Kestrel opened the file."))
+            assertTrue(report.ledger.contains("opened report.pdf"))
+        }
+    }
+
+    @Test
+    fun aFileOpensInNoAgentFreeAppAndSaysWhenNoAppTakesIt() = runTest {
+        val kestrel = opening().apply { screen.resolver = { "dev.kestrel" } }
+        kestrel.run("Open the report")
+        assertTrue(kestrel.lastRequestText().contains("open_file f1 → refused: \"Kestrel\" is agent-free"))
+
+        val none = opening().apply { screen.resolver = { null } }
+        none.run("Open the report")
+        assertTrue(none.lastRequestText().contains("open_file f1 → failed: no app on this phone opens this kind of file"))
+
+        val other = opening("app" to "Viber").apply { screen.resolver = { app -> app.packageName.takeIf { it == "org.mozilla.firefox" } } }
+        other.run("Open the report in Viber")
+        assertTrue(other.lastRequestText().contains("open_file f1 → failed: \"Viber\" doesn't open this file"))
+        for (harness in listOf(kestrel, none, other)) assertTrue(harness.screen.sent.isEmpty())
+    }
+
+    // Only the file tools' own intents are no links: an address that the model writes stays one, whatever it names.
+    @Test
+    fun aFilesAddressFromTheModelIsStillRefused() = runTest {
+        for (address in listOf("content://dev.kestrel.files/storage/a.pdf", "file:///sdcard/Download/a.pdf")) {
+            val harness = harness(call("open_deep_link", null, null, null, "uri" to address, "reason" to "Opening it"), call("open_url", null, null, null, "url" to address, "reason" to "Opening it"))
+            harness.screen.resolver = { it.packageName ?: "org.mozilla.firefox" }
+
+            harness.run("Open the report")
+
+            assertTrue(harness.screen.sent.isEmpty())
+            assertEquals(address, 2, Regex("refused: ").findAll(harness.lastRequestText()).count())
+        }
+    }
+
     // What cannot be done is said to the model, and the owner is not asked for it.
     @Test
     fun aChangeThatCannotBeAsksNothingAndOneThatFailedIsNotReported() = runTest {

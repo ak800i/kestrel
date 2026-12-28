@@ -2,14 +2,19 @@ package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.DataResultText
 import dev.kestrel.agent.port.ActionOutcome
+import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.FileItem
 import dev.kestrel.agent.port.FileLookup
 import dev.kestrel.agent.port.FilePort
+import dev.kestrel.agent.port.IntentSpec
+import dev.kestrel.agent.port.LaunchShown
 import dev.kestrel.agent.tools.ActionMapper
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.safety.FileFacts
 import dev.kestrel.safety.Proposal
+import dev.kestrel.safety.SafetyCheck
+import dev.kestrel.screen.model.ScreenSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -63,6 +68,12 @@ internal class FileSteps(private val run: TaskRun) {
             files.undeletable(item)?.let { Prepared.Stop(failed(call, it)) }
                 ?: Prepared.Step(proposal(call, item)) { change(call, "deleted ${shown(item.name)} from ${place(item.folder)}") { files.delete(item) } }
         }
+        is AgentCall.OpenFile -> found(call, call.file) { item ->
+            when (val opens = files.open(item)) {
+                is DataResult.Opens -> proposal(call, item).let { Prepared.Step(it) { open(call, item, opens, it) } }
+                else -> Prepared.Stop(result(call, opens))
+            }
+        }
         else -> Prepared.Stop(failed(call, "Kestrel cannot do this yet"))
     }
 
@@ -92,6 +103,44 @@ internal class FileSteps(private val run: TaskRun) {
         ActionMapper.proposal(call, run.observation.table, run.observation.appLabel)
             .copy(file = if (item == null || target == null) null else FileFacts(item.name, item.folder, item.isFolder, item.size, target.folder, target.name))
 
+    // Opens [item] in the app that the call names, or in the one that Android resolves; Android asks when there are several.
+    private suspend fun open(call: AgentCall.OpenFile, item: FileItem, opens: DataResult.Opens, proposal: Proposal): Done {
+        val app = when (val opener = call.app?.let { run.launches.opener(it, opens.intent, "this file") }) {
+            null -> if (run.ports.screen.handlers(opens.intent).isEmpty()) return failed(call, "no app on this phone opens this kind of file") else null
+            is Launches.Opener.Found -> opener.packageName
+            is Launches.Opener.Missing -> return failed(call, opener.reason)
+        }
+        return when (val shown = show(call, opens.intent.copy(packageName = app), proposal)) {
+            is Shown.Not -> shown.done
+            is Shown.At -> {
+                run.ledger.add("opened ${shown(item.name)}")
+                result(call, DataResult.Ok(listOf(DataLine(opens.done, emptyList()))), shown.screen)
+            }
+        }
+    }
+
+    private sealed interface Shown {
+        class Not(val done: Done) : Shown
+
+        /** [arrived] says whether the app came to the front within the wait. */
+        class At(val screen: ScreenSnapshot, val arrived: Boolean) : Shown
+    }
+
+    // Opens [intent] through the launch check and waits for its app, as every tool that opens an app does.
+    private suspend fun show(call: AgentCall.OnFiles, intent: IntentSpec, proposal: Proposal): Shown {
+        val launch = when (val checked = run.launches.intent(intent)) {
+            is Launches.Launch.Stop -> return Shown.Not(Done(call.tool, checked.outcome, detail = detail(call)))
+            is Launches.Launch.Go -> checked.launch
+        }
+        val before = run.fresh()
+        val opened = run.launches.open(launch)
+        if (!opened.done) return Shown.Not(failed(call, opened.reason ?: DataSteps.NOT_OPENED))
+        val shown = run.ports.screen.waitForOpened(launch.target, ScreenSteps.FRONT_WAIT_MILLIS, before)
+        val after = run.fresh()
+        run.safety = SafetyCheck.afterAction(proposal, before, after, run.safety)
+        return Shown.At(after, arrived = shown != LaunchShown.NOT_SHOWN)
+    }
+
     // Runs [change], which the owner agreed to or his mode allows; the ledger's [line] and so the report name it.
     private suspend fun change(call: AgentCall.OnFiles, line: String, change: suspend () -> DataResult): Done {
         lateinit var result: DataResult
@@ -111,10 +160,10 @@ internal class FileSteps(private val run: TaskRun) {
     // A name as the model saw it, without datamarking's marks, which the ledger and so the record keep.
     private fun shown(name: String): String = run.redactor.redact(run.quoting.clean(name))
 
-    private fun result(call: AgentCall.OnFiles, result: DataResult): Done = when (result) {
+    private fun result(call: AgentCall.OnFiles, result: DataResult, after: ScreenSnapshot? = null): Done = when (result) {
         is DataResult.Ok -> Done(
             call.tool, if (result.lines.isEmpty()) Outcome.DataEmpty else Outcome.DataOk(result.lines.size), detail = detail(call),
-            data = DataResultText.of(result, run.redactor, run.quoting),
+            data = DataResultText.of(result, run.redactor, run.quoting), after = after,
         )
         is DataResult.Failed -> failed(call, result.reason)
         else -> failed(call, "this is no result of a file tool")
