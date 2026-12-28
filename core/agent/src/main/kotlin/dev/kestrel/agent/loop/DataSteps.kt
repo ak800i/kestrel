@@ -89,7 +89,7 @@ internal class DataSteps(private val run: TaskRun) {
         // The phone's time of the call, which its days and set_alarm's plan are read from, once (plan 9A).
         val now = run.ports.clock.now().toLocalDateTime()
         while (true) {
-            if (run.gate()) return Done(call.tool, result = ScreenSteps.PAUSED, summary = "Step ${run.replies}: the task was paused; nothing was done.", last = "paused; nothing was done", after = run.fresh(), progress = false, executed = false)
+            if (run.gate()) return run.paused(call.tool)
             val before = run.fresh()
             var proposal = ActionMapper.proposal(call, run.observation.table, run.observation.appLabel, receivingPackage = sharePackage, receivingAppLabel = receivingLabel, resultAddress = resultAddress)
             if (call is AgentCall.ShareMedia) proposal = proposal.copy(shareCount = count(call.items))

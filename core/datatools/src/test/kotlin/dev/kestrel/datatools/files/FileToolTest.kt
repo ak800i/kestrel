@@ -1,0 +1,211 @@
+package dev.kestrel.datatools.files
+
+import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.FileSort
+import dev.kestrel.agent.port.FileType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNoException
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
+import java.nio.file.FileSystemException
+import java.nio.file.Files
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+/** The file tools on a folder of the computer that stands for the phone's shared storage (D56). */
+class FileToolTest {
+    @get:Rule
+    val temporary = TemporaryFolder()
+
+    private val now = ZonedDateTime.of(2026, 12, 28, 18, 0, 0, 0, ZoneId.of("Europe/Belgrade"))
+    private val storage: File by lazy { temporary.newFolder("storage") }
+    private var own: List<String> = emptyList()
+    private val tool = tool(TimeSource.Monotonic)
+
+    private fun tool(time: TimeSource) = FileTool({ FilePlaces(storage, own) { it == "com.bank.app" } }, { now }, time)
+
+    private fun file(path: String, text: String = "x", minutesAgo: Long = 0): File = File(storage, path).apply {
+        parentFile!!.mkdirs()
+        writeText(text)
+        setLastModified(now.minusMinutes(minutesAgo).toInstant().toEpochMilli())
+    }
+
+    private fun list(folder: String? = null, name: String? = null, type: FileType? = null, sort: FileSort = FileSort.NEWEST, page: Int = 1): DataResult =
+        runBlocking { tool.list(folder, name, type, sort, page) }
+
+    private fun names(result: DataResult): List<String> = (result as DataResult.Ok).lines.map { line -> line.fields.first { it.name == "name" }.value }
+
+    private fun failure(result: DataResult): String = (result as DataResult.Failed).reason
+
+    // The owner's example: the latest APK of the Downloads folder comes first, with its date and its size.
+    @Test
+    fun theNewestApkOfDownloadComesFirst() {
+        file("Download/shopping-2.2.apk", minutesAgo = 60 * 24)
+        file("Download/shopping-2.3.apk", "y".repeat(1_200), minutesAgo = 238)
+        file("Download/newer.pdf", minutesAgo = 1)
+        file("Download/older/hidden-below.apk")
+
+        val result = list("Download", type = FileType.APKS) as DataResult.Ok
+
+        assertEquals(listOf("shopping-2.3.apk", "shopping-2.2.apk"), names(result))
+        assertEquals(listOf("f1 · APK · changed today 14:02 · 1 KB", "f2 · APK · changed yesterday 18:00 · 1 B"), result.lines.map { it.fixed })
+        assertNull(result.footer)
+    }
+
+    @Test
+    fun aFolderListsItsOwnEntriesInTheOrderAskedForAndASearchGoesBelowIt() {
+        file("Documents/Bills/Struja račun.pdf", "abc", minutesAgo = 3)
+        file("Documents/report.txt", "abcdef", minutesAgo = 2)
+        file("Documents/Album.jpg", "a", minutesAgo = 1)
+
+        assertEquals(setOf("Bills", "report.txt", "Album.jpg"), names(list("Documents")).toSet())
+        assertEquals(listOf("Album.jpg", "Bills", "report.txt"), names(list("/Documents/", sort = FileSort.NAME)))
+        assertEquals("report.txt", names(list("/sdcard/Documents", sort = FileSort.LARGEST)).first())
+        assertEquals(listOf("Bills"), names(list("Documents", type = FileType.FOLDERS)))
+        assertEquals(listOf("Album.jpg"), names(list("Documents", type = FileType.IMAGES)))
+        val found = list(name = "racun struja") as DataResult.Ok
+        assertEquals(listOf("Struja račun.pdf"), names(found))
+        assertEquals("Documents/Bills", found.lines.single().fields.single { it.name == "in" }.value)
+    }
+
+    @Test
+    fun aNumberNamesTheSameEntryInEveryListingAndAsAFolder() {
+        file("Documents/Bills/a.pdf")
+        val folder = (list("Documents") as DataResult.Ok).lines.single().fixed.substringBefore(' ')
+
+        assertEquals(listOf("a.pdf"), names(list(folder)))
+        assertEquals(folder, (list("Documents", name = "bills") as DataResult.Ok).lines.first().fixed.substringBefore(' '))
+        assertEquals("that is a file and no folder", failure(list("f2")))
+        tool.forget()
+        assertEquals(FileTool.NO_FOLDER, failure(list(folder)))
+    }
+
+    @Test
+    fun aLongFolderIsReadInPages() {
+        for (number in 1..120) file("Download/%03d.txt".format(number), minutesAgo = number.toLong())
+
+        val second = list("Download", page = 2) as DataResult.Ok
+
+        assertEquals((51..100).map { "%03d.txt".format(it) }, names(second))
+        assertEquals("Page 2 of 3, 120 entries in all; page 3 goes on.", second.footer)
+        assertEquals("Page 3 of 3, 120 entries in all.", (list("Download", page = 3) as DataResult.Ok).footer)
+        assertEquals("the list has only 3 pages", failure(list("Download", page = 4)))
+    }
+
+    @Test
+    fun anEmptyAndAMissingFolderAreToldApart() {
+        File(storage, "Empty").mkdirs()
+
+        assertEquals(DataResult.Ok(emptyList()), list("Empty"))
+        assertEquals(FileTool.NO_FOLDER, failure(list("Downloads")))
+    }
+
+    // Each place that the file tools stay out of, for a listing of it and for one that passes it.
+    @Test
+    fun theClosedPlacesAnswerSoAndASearchPassesOverThem() {
+        own = listOf("Notes/Kestrel rules")
+        val closed = listOf("Documents/Kestrel", "Notes/Kestrel rules", "Android/data/com.a", "Android/obb/com.a", "Android/media/com.bank.app")
+        for (folder in closed) file("$folder/secret.txt")
+        file("Android/media/com.chat.app/secret.txt")
+        file("Documents/Kestrel notes/secret.txt")
+        File(temporary.root, "outside").mkdirs()
+
+        for (folder in closed + "documents/KESTREL" + "Download/../Documents/Kestrel" + "../outside") {
+            assertEquals(folder, FileTool.CLOSED, failure(list(folder)))
+        }
+        val found = list(name = "secret") as DataResult.Ok
+        assertEquals(setOf("Android/media/com.chat.app", "Documents/Kestrel notes"), found.lines.map { line -> line.fields.single { it.name == "in" }.value }.toSet())
+        assertEquals("Kestrel left out 5 entries that are hidden or closed to its file tools.", found.footer)
+    }
+
+    @Test
+    fun aLinkThatLeadsOutIsNeitherListedNorFollowed() {
+        val outside = temporary.newFolder("outside").also { File(it, "secret.txt").writeText("x") }
+        file("Download/a.txt")
+        try {
+            Files.createSymbolicLink(File(storage, "Download/link").toPath(), outside.toPath())
+        } catch (e: FileSystemException) {
+            assumeNoException("This computer lets no test make a link", e)
+        }
+
+        assertEquals(listOf("a.txt"), names(list("Download")))
+        assertEquals(emptyList<String>(), names(list(name = "secret")))
+        assertEquals(FileTool.CLOSED, failure(list("Download/link")))
+    }
+
+    @Test
+    fun hiddenFilesAreLeftOutAndCounted() {
+        file("Download/.nomedia")
+        file("Download/.thumbnails/a.jpg")
+        file("Download/a.jpg")
+
+        val result = list("Download", name = "a") as DataResult.Ok
+
+        assertEquals(listOf("a.jpg"), names(result))
+        assertEquals("Kestrel left out 2 entries that are hidden or closed to its file tools.", result.footer)
+    }
+
+    @Test
+    fun aSearchThatTakesTooLongSaysThatItIsNotComplete() {
+        for (number in 1..9) file("Download/$number.txt")
+        // Each entry that the search passes takes a second: the folder, then its files.
+        val result = runBlocking { tool(Clock { 1.seconds }).list(null, "txt", null, FileSort.NEWEST, 1) } as DataResult.Ok
+
+        assertEquals(4, names(result).size)
+        assertTrue(result.footer!!.startsWith("The list is not complete: Kestrel stopped after 5 s or 20,000 entries."))
+    }
+
+    @Test
+    fun aCancelledSearchStops() {
+        for (number in 1..50) file("Download/$number.txt")
+        var read = 0
+        lateinit var searching: Deferred<DataResult>
+        val stopping = Clock { 0.seconds.also { if (++read == 3) searching.cancel() } }
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                searching = async { tool(stopping).list(null, "txt", null, FileSort.NEWEST, 1) }
+                searching.await()
+            }
+        }
+        assertEquals(3, read)
+    }
+
+    /** A clock on which [step] passes between two readings. */
+    private class Clock(private val step: () -> Duration) : TimeSource {
+        override fun markNow() = object : TimeMark {
+            private var passed = 0.seconds
+
+            override fun elapsedNow() = passed.also { passed += step() }
+        }
+    }
+
+    // A folder that holds Kestrel's or Android's own stays where it is.
+    @Test
+    fun aFolderAroundAClosedPlaceIsFixed() {
+        val places = FilePlaces(storage, listOf("Notes/Kestrel")) { false }
+
+        for (path in listOf("Documents", "Notes", "Android", "Android/media", "Android/media/com.chat.app")) assertTrue(path, places.fixed(path))
+        for (path in listOf("Download", "Documents/Bills", "Android/media/com.chat.app/Media")) assertTrue(path, !places.fixed(path))
+    }
+
+    @Test
+    fun aFolderThatCannotBeReadSaysSo() {
+        val listing = FileListing(FilePlaces(storage, emptyList()) { false }, null, null, TimeSource.Monotonic)
+
+        assertThrows(IOException::class.java) { runBlocking { listing.read(File(storage, "gone"), FileSort.NAME) } }
+    }
+}

@@ -4,6 +4,7 @@ import android.Manifest
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.MediaKinds
+import dev.kestrel.commands.text.ByteSize
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -58,13 +59,7 @@ object MediaQuery {
 
     /** "m2 · photo · 2026-11-19 12:05 · 2.2 MB": Kestrel's own words, so the line has no untrusted field. */
     fun line(id: String, video: Boolean, takenMillis: Long, sizeBytes: Long, zone: ZoneId): String =
-        "$id · ${if (video) "video" else "photo"} · ${TIME.format(Instant.ofEpochMilli(takenMillis).atZone(zone))} · ${size(sizeBytes)}"
-
-    fun size(bytes: Long): String = when {
-        bytes >= 1_000_000 -> String.format(Locale.ROOT, "%.1f MB", bytes / 1_000_000.0)
-        bytes >= 1_000 -> "${bytes / 1_000} KB"
-        else -> "$bytes B"
-    }
+        "$id · ${if (video) "video" else "photo"} · ${TIME.format(Instant.ofEpochMilli(takenMillis).atZone(zone))} · ${ByteSize.text(sizeBytes)}"
 
     /**
      * `find_media`'s result of [found], which is in time order: the newest [MAX_ITEMS] items, still oldest first, so that

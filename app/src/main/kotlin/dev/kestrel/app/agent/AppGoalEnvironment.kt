@@ -30,8 +30,6 @@ import dev.kestrel.conversation.goal.RoundGuidance
 import dev.kestrel.conversation.goal.RoundSetup
 import dev.kestrel.conversation.goal.RoundStart
 import dev.kestrel.datatools.AndroidDataPort
-import dev.kestrel.datatools.files.AndroidFiles
-import dev.kestrel.datatools.files.FileAccess
 import dev.kestrel.privacy.logs.ActivityEvent
 import dev.kestrel.privacy.settings.SettingsStore
 import dev.kestrel.safety.AgentFreeApps
@@ -53,7 +51,7 @@ import kotlin.random.Random
  * the service it cannot start, and when the watcher's window cannot be added it does not run; both end the goal as
  * [EndReason.NO_SCREEN]. "Save that as" ([RoundGuidance.Routine]) needs only the model and the routines. [models]
  * chooses the model, and a round without one ends as [EndReason.NO_PROFILE]. The settings come from the encrypted store
- * when the round starts, and Android's All-files access is asked anew ([fileAccess], D56): the mode, test mode and the owner's names, the agent-free apps with the owner's changes,
+ * when the round starts, and Android's All-files access is asked anew ([roundFiles], D56): the mode, test mode and the owner's names, the agent-free apps with the owner's changes,
  * Android's emergency-number check and the phone apps with the default one. A round of a goal forgets the call
  * backstop's last action, gives the backstop every action of its own ([CallBackstop.acted]), its owner port is
  * [GoalOwner] over the conversation's, and its goal is [WatchedGoal], which starts the watcher again after a screen
@@ -76,7 +74,7 @@ internal class AppGoalEnvironment(
     private val showBadges: suspend (ScreenSession, List<Badge>) -> Unit,
     private val hideBadges: suspend (ScreenSession) -> Unit,
     private val webAccess: WebAccess,
-    private val fileAccess: FileAccess,
+    private val roundFiles: RoundFiles,
     private val knownNames: suspend () -> Set<String>,
     private val debuggable: Boolean,
     private val report: (String, Throwable) -> Unit,
@@ -166,7 +164,7 @@ internal class AppGoalEnvironment(
         witness.settings(agentSettings)
         val round = evidences?.start(start.command, witness)
         val web = webAccess.round(Capabilities.of(agentSettings), taskId, search)
-        val data = witness.watch(AndroidDataPort(context, agentSettings.agentFree::isAgentFree, web?.tool, AndroidFiles(fileAccess)))
+        val data = witness.watch(AndroidDataPort(context, agentSettings.agentFree::isAgentFree, web?.tool, roundFiles.round(agentSettings)))
         // Read before the watcher starts, so that a failed read leaves no watcher on the screen.
         val names = knownNames()
         if (!startWatcherOrStop(screen::startTouchWatcher, screen::stopTouchWatcher)) {
@@ -239,7 +237,7 @@ internal class AppGoalEnvironment(
     private suspend fun agentSettings(): AgentSettings {
         val telephony = context.getSystemService(TelephonyManager::class.java)
         val phoneApp = context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
-        return settings.agentSettings(fileAccess::allFiles).copy(
+        return settings.agentSettings(roundFiles::allowed).copy(
             emergency = EmergencyNumbers { digits -> AndroidDialer.emergency(telephony, digits) },
             phonePackages = EmergencyGuard.PHONE_PACKAGES + listOfNotNull(phoneApp),
             selfChatAliases = selfChatAliases,

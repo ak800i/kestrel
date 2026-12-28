@@ -1135,6 +1135,12 @@ internal class TaskRun(given: AgentPorts, val settings: AgentSettings, val task:
         }
     }
 
+    /** The step of a call that a pause met: nothing ran, and the model sees the screen again. */
+    suspend fun paused(tool: String, target: TableEntry? = null): Done = Done(
+        tool, result = ScreenSteps.PAUSED, summary = "Step $replies: the task was paused; nothing was done.", last = "paused; nothing was done", target = target,
+        after = fresh(), progress = false, executed = false,
+    )
+
     // --- The owner ---
 
     /**

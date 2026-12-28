@@ -174,6 +174,7 @@ class AndroidDataPort(
     /** Drops the media table once no `find_media` or `share_media` runs, so after the task's coroutine has stopped. */
     override fun forgetTask() {
         web?.forget()
+        files.forget()
         mediaCalls.request()
     }
 

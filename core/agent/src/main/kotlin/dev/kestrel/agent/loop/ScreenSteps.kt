@@ -61,7 +61,7 @@ internal class ScreenSteps(private val run: TaskRun) {
             else -> null
         }
         while (true) {
-            if (run.gate()) return paused(call.tool, entry)
+            if (run.gate()) return run.paused(call.tool, entry)
             val before = run.fresh()
             if (entry != null && !entry.ocr && !fits(entry, before)) return Done(call.tool, Outcome.Failed(CHANGED_BEFORE), entry, after = before)
             if (still?.invoke(before) == false) return Done(call.tool, Outcome.Failed(CHANGED_BEFORE), entry, after = before)
@@ -545,7 +545,7 @@ internal class ScreenSteps(private val run: TaskRun) {
         val link = linkOf(call)
         val linkTarget = launch.target.takeIf { link != null }
         while (true) {
-            if (run.gate()) return paused(call.tool, null)
+            if (run.gate()) return run.paused(call.tool)
             val before = run.fresh()
             // A link's question names the app that opens it by its launcher label (D32 item 12).
             val proposal = ActionMapper.proposal(
@@ -583,9 +583,6 @@ internal class ScreenSteps(private val run: TaskRun) {
         }
         return Done(call.tool, outcome, after = now)
     }
-
-    private suspend fun paused(tool: String, entry: TableEntry?): Done =
-        Done(tool, result = PAUSED, summary = "Step ${run.replies}: the task was paused; nothing was done.", last = "paused; nothing was done", target = entry, after = run.fresh(), progress = false, executed = false)
 
     // The element still shows what the observation showed (D32 item 27).
     private fun fits(entry: TableEntry, screen: ScreenSnapshot): Boolean {

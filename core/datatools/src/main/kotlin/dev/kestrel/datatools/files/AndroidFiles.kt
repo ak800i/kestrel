@@ -1,10 +1,25 @@
 package dev.kestrel.datatools.files
 
+import android.os.Environment
+import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.FilePort
+import dev.kestrel.agent.port.FileSort
+import dev.kestrel.agent.port.FileType
+import java.time.ZonedDateTime
 
-/** The file tools of one round on Android (D56). */
-class AndroidFiles(private val access: FileAccess) : FilePort {
+/**
+ * The file tools of one round on Android (D56): [FileTool] on the phone's main shared storage. [ownFolder] reads the folder
+ * that the owner chose for Kestrel's customizations anew at each call, by its path below the storage, and [isAgentFree] is
+ * the round's list.
+ */
+class AndroidFiles(private val access: FileAccess, isAgentFree: (String?) -> Boolean, ownFolder: suspend () -> String?) : FilePort {
+    private val tool = FileTool({ FilePlaces(Environment.getExternalStorageDirectory(), listOfNotNull(ownFolder()), isAgentFree) }, ZonedDateTime::now)
+
     override fun allowed(): Boolean = access.allFiles()
 
-    override fun toString(): String = "AndroidFiles"
+    override suspend fun list(folder: String?, name: String?, type: FileType?, sort: FileSort, page: Int): DataResult = tool.list(folder, name, type, sort, page)
+
+    override fun forget() = tool.forget()
+
+    override fun toString(): String = "AndroidFiles($tool)"
 }

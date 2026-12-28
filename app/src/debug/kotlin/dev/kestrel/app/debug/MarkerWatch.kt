@@ -6,6 +6,9 @@ import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.FilePort
+import dev.kestrel.agent.port.FileSort
+import dev.kestrel.agent.port.FileType
 import dev.kestrel.agent.port.MediaKinds
 import dev.kestrel.commands.text.Normalizer
 import java.time.LocalDate
@@ -36,6 +39,10 @@ internal class MarkerWatch(private val data: DataPort, private val marker: Strin
     override suspend fun webSearch(query: String, spent: (ModelUsage) -> Unit): DataResult = look(data.webSearch(query, spent))
 
     override suspend fun webFetch(address: String): DataResult = look(data.webFetch(address))
+
+    override val files: FilePort = object : FilePort by data.files {
+        override suspend fun list(folder: String?, name: String?, type: FileType?, sort: FileSort, page: Int): DataResult = look(data.files.list(folder, name, type, sort, page))
+    }
 
     override fun alarmsRead(result: DataResult.Ok) {
         look(result)

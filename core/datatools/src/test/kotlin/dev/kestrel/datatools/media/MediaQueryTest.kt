@@ -2,6 +2,7 @@ package dev.kestrel.datatools.media
 
 import android.Manifest
 import dev.kestrel.agent.port.MediaKinds
+import dev.kestrel.commands.text.ByteSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,7 +41,7 @@ class MediaQueryTest {
 
         assertEquals("m2 · photo · 2026-11-19 12:05 · 2.2 MB", line)
         assertEquals("m3 · video · 2026-11-19 12:00 · 640 KB", MediaQuery.line("m3", true, millis("2026-11-19T12:00"), 640_000, belgrade))
-        assertEquals("900 B", MediaQuery.size(900))
+        assertEquals("900 B", ByteSize.text(900))
         assertFalse("jpg" in line || "/" in line)
     }
 

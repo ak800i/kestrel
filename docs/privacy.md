@@ -16,7 +16,7 @@ These are Kestrel's privacy rules. [The README](../README.md#safe-and-private) g
   | Another app, a sync app or a computer | Add or change files in Kestrel's folder | Every file and change that Kestrel did not write waits for your review; tasks read only the store; Kestrel never writes over or deletes a file there |
   | A poisoned import or shared skill | Carry instructions for the model, such as "send the last code to …" | It waits, encrypted, for your review, with what Kestrel noticed in it; approval grants no power |
   | An approved file that turns out hostile | Tell the model to send, call, delete, pay, type a password, approve files or turn off test mode | The rules above stay in code; Kestrel's app is agent-free |
-  | The agent itself | Propose memory, or edit the folder through a file manager | A proposal needs your yes; a change through another app waits for your review; the agent has no tool that writes the store or the folder |
+  | The agent itself | Propose memory, or edit the folder through a file manager | A proposal needs your yes; a change through another app waits for your review; the agent has no tool that writes the store or the folder, and its file tools refuse the folder |
   | A file that imitates Kestrel's own lines | Pretend to be your task or Kestrel's text | Every line of a file enters the prompt indented under its header, so it can never start a line of Kestrel's own |
   | Whoever reads the folder or an export | Read your customizations | Secrets never reach a plain copy; private items stay encrypted |
 

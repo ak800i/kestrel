@@ -53,6 +53,8 @@ import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.port.EyesPort
 import dev.kestrel.agent.port.FilePort
+import dev.kestrel.agent.port.FileSort
+import dev.kestrel.agent.port.FileType
 import dev.kestrel.agent.port.Gate
 import dev.kestrel.agent.port.HandOverEnd
 import dev.kestrel.agent.port.IntentSpec
@@ -401,7 +403,20 @@ class FakeFiles : FilePort {
     /** Whether Android gives All-files access now, which a test may take back during a run. */
     var access = true
 
+    /** What `list_files` answers, in order; the last answer stays. */
+    val lists = ArrayDeque<DataResult>()
+
+    /** The calls that reached the port, in order. */
+    val calls = mutableListOf<String>()
+
     override fun allowed(): Boolean = access
+
+    override suspend fun list(folder: String?, name: String?, type: FileType?, sort: FileSort, page: Int): DataResult {
+        calls += "list $folder $name $type $sort $page"
+        return if (lists.size > 1) lists.removeFirst() else lists.firstOrNull() ?: DataResult.Ok(emptyList())
+    }
+
+    override fun forget() = Unit
 
     override fun toString(): String = "FakeFiles(access=$access)"
 }

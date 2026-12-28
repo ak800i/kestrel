@@ -24,6 +24,7 @@ import dev.kestrel.app.agent.CallBackstop
 import dev.kestrel.app.agent.LogTaskLog
 import dev.kestrel.app.agent.PermissionActivity
 import dev.kestrel.app.agent.Permissions
+import dev.kestrel.app.agent.RoundFiles
 import dev.kestrel.app.agent.RoundModels
 import dev.kestrel.app.agent.WebAccess
 import dev.kestrel.app.assist.KestrelAssistantService
@@ -151,6 +152,7 @@ import dev.kestrel.conversation.store.HistorySearch
 import dev.kestrel.conversation.store.Retention
 import dev.kestrel.conversation.transcript.TranscriptStore
 import dev.kestrel.customization.conversion.ConvertedDomain
+import dev.kestrel.customization.folder.ExternalStorageIds
 import dev.kestrel.customization.folder.FolderChoice
 import dev.kestrel.customization.folder.FolderOwnership
 import dev.kestrel.customization.folder.FolderSync
@@ -719,6 +721,9 @@ class AppGraph(context: Context) {
     /** The web access of a round with Full network access (D55). */
     private val webAccess = WebAccess(networkPolicy::openWeb, { address, taskId -> webClient.get(address, taskId) }, { page, taskId -> pageRenderer.render(page, taskId) })
 
+    /** The file tools of a round, which stay out of the folder that the owner chose for his customizations (D56). */
+    private val roundFiles = RoundFiles(FileAccess(appContext)) { SettingsFolderStore(settings).setting().record?.let { ExternalStorageIds.primaryPath(it.tree) } }
+
     /** What each round of a goal needs from Kestrel's parts (design 5.5 and 7.1 of sub-project 7); the debug hooks read it. */
     internal val goalEnvironment: AppGoalEnvironment by lazy {
         AppGoalEnvironment(
@@ -734,7 +739,7 @@ class AppGraph(context: Context) {
             showBadges = { session, badges -> showAgentBadges(session, badges) },
             hideBadges = { session -> hideAgentBadges(session) },
             webAccess = webAccess,
-            fileAccess = FileAccess(appContext),
+            roundFiles = roundFiles,
             knownNames = { contacts.contacts().orEmpty().flatMap { it.names }.toSet() },
             debuggable = debuggable,
             report = reportFailure,
