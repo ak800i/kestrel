@@ -1,7 +1,6 @@
 package dev.kestrel.privacy.network
 
 import java.io.IOException
-import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -18,7 +17,7 @@ internal class NotPublicAddressException : IOException("The address is not publi
  * a name's lookup or from a numeric host in any spelling, so a name that resolves to another address between a check and
  * the connection (DNS rebinding) gains nothing.
  */
-internal open class PublicSocket(private val addresses: PublicAddresses = PublicAddresses()) : Socket() {
+internal open class PublicSocket(private val addresses: PublicAddresses) : Socket() {
     final override fun connect(endpoint: SocketAddress?, timeout: Int) {
         val address = (endpoint as? InetSocketAddress)?.address
         if (address == null || !addresses.contains(address)) throw NotPublicAddressException()
@@ -46,22 +45,28 @@ internal class PublicSockets(private val create: () -> PublicSocket) : SocketFac
 
 /**
  * The addresses that belong to the public internet, by IANA's registries of special-purpose addresses: for IPv4 all but
- * the special ranges, and for IPv6 only global unicast without its special ranges. An IPv6 address that stands for an
- * IPv4 one counts as that one. A home network gives its devices global IPv6 addresses too, so the phone's
- * [ownNetworks] are not public either.
+ * the special ranges, and for IPv6 only global unicast without its special ranges. An IPv6 address that leads to an IPv4
+ * one, as an IPv4-mapped address or through a NAT64, counts as that one. The networks that the phone is on
+ * ([ownNetworks]) are not public in either family, because some give their devices public addresses.
  */
-internal class PublicAddresses(private val ownNetworks: () -> List<AddressRange> = ::connectedIpv6Networks) {
+internal class PublicAddresses(
+    private val nat64: Nat64Prefixes = Nat64Prefixes(),
+    private val ownNetworks: () -> List<AddressRange> = ::connectedNetworks,
+) {
     fun contains(address: InetAddress): Boolean {
         val bytes = address.address
-        return when {
-            bytes.size == IPV4_BYTES -> isPublicIpv4(bytes)
-            bytes in IPV4_MAPPED || bytes in NAT64 -> isPublicIpv4(bytes.copyOfRange(bytes.size - IPV4_BYTES, bytes.size))
-            else -> bytes in GLOBAL_UNICAST && SPECIAL_IPV6.none { bytes in it } && ownNetworks().none { bytes in it }
+        if (bytes.size == IPV4_BYTES) return isPublicIpv4(bytes)
+        val translations = if (bytes in IPV4_MAPPED) listOf(IPV4_MAPPED) else (nat64.current() + WELL_KNOWN_NAT64).filter { bytes in it }
+        return if (translations.isEmpty()) {
+            bytes in GLOBAL_UNICAST && isOutside(SPECIAL_IPV6, bytes)
+        } else {
+            translations.all { isPublicIpv4(it.embeddedIpv4(bytes)) }
         }
     }
 
-    private fun isPublicIpv4(bytes: ByteArray): Boolean = SPECIAL_IPV4.none { bytes in it }
+    private fun isPublicIpv4(bytes: ByteArray): Boolean = isOutside(SPECIAL_IPV4, bytes)
 
+    private fun isOutside(special: List<AddressRange>, bytes: ByteArray): Boolean = (special + ownNetworks()).none { bytes in it }
     private companion object {
         const val IPV4_BYTES = 4
 
@@ -75,8 +80,7 @@ internal class PublicAddresses(private val ownNetworks: () -> List<AddressRange>
         // ::ffff:0:0/96. Java reads its text form as an IPv4 address, so it is written as bytes.
         val IPV4_MAPPED = AddressRange(ByteArray(16).also { it.fill(-1, 10, 12) }, 96)
 
-        // The well-known prefix through which a network with IPv6 alone reaches IPv4 hosts.
-        val NAT64 = AddressRange.of("64:ff9b::/96")
+        val WELL_KNOWN_NAT64 = AddressRange.of("64:ff9b::/96")
 
         val GLOBAL_UNICAST = AddressRange.of("2000::/3")
 
@@ -90,6 +94,9 @@ internal class AddressRange(private val prefix: ByteArray, private val bits: Int
     operator fun contains(address: ByteArray): Boolean =
         address.size == prefix.size && (0 until bits).all { bit(address, it) == bit(prefix, it) }
 
+    /** The IPv4 address that [address] holds behind this prefix (RFC 6052, section 2.2, which leaves out the ninth byte). */
+    fun embeddedIpv4(address: ByteArray): ByteArray = (bits / 8 until address.size).filter { it != 8 }.take(4).map { address[it] }.toByteArray()
+
     private fun bit(bytes: ByteArray, index: Int): Int = bytes[index / 8].toInt() shr (7 - index % 8) and 1
 
     companion object {
@@ -98,9 +105,8 @@ internal class AddressRange(private val prefix: ByteArray, private val bits: Int
     }
 }
 
-/** The IPv6 networks that the phone's interfaces are on. */
-private fun connectedIpv6Networks(): List<AddressRange> =
+/** The networks of the phone's interfaces, also of a hotspot that it opens itself. */
+internal fun connectedNetworks(): List<AddressRange> =
     NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
         .flatMap { it.interfaceAddresses }
-        .filter { it.address is Inet6Address }
         .map { AddressRange(it.address.address, it.networkPrefixLength.toInt()) }

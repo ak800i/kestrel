@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * A made-up web for the tests: one HTTPS server on the PC that answers for every host below example.com. The gateway's
+ * A made-up web for the tests on the PC and on a device: one HTTPS server on its loopback address that answers for every host below example.com. The gateway's
  * own checks run unchanged; only a socket that passed them is led to the server, and its address is noted in [reached].
  */
 internal class FakeWeb : AutoCloseable {
@@ -30,12 +30,19 @@ internal class FakeWeb : AutoCloseable {
     val events = CopyOnWriteArrayList<NetworkEvent>()
     val policy = NetworkPolicy()
 
+    /** The networks that the phone is on. */
+    var ownNetworks = emptyList<AddressRange>()
+
+    /** What the network answers for the name that gives a DNS64 away; an IPv6 address when it has one. */
+    var probeAnswer = "192.0.0.170"
+
     private val sites = ConcurrentHashMap<String, MutableList<List<String>>>()
     private val loopback = InetAddress.getByName("127.0.0.1")
     private val root = HeldCertificate.Builder().certificateAuthority(0).commonName("Kestrel test root").build()
 
     private val dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
+            if (hostname == Nat64Prefixes.PROBE) return listOf(InetAddress.getByName(probeAnswer))
             lookups += hostname
             val answers = sites[hostname] ?: throw UnknownHostException(hostname)
             val answer = if (answers.size > 1) answers.removeAt(0) else answers.single()
@@ -43,7 +50,7 @@ internal class FakeWeb : AutoCloseable {
         }
     }
 
-    private inner class ServerSocket : PublicSocket() {
+    private inner class ServerSocket : PublicSocket(PublicAddresses(Nat64Prefixes(dns = dns)) { ownNetworks }) {
         override fun connectChecked(endpoint: InetSocketAddress, timeout: Int) {
             reached += endpoint.address.hostAddress!!
             super.connectChecked(InetSocketAddress(loopback, endpoint.port), timeout)

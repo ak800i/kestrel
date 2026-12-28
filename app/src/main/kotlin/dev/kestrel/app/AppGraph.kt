@@ -374,7 +374,7 @@ class AppGraph(context: Context) {
     // Built on first use: building the HTTP client on the main thread made Kestrel miss Android's start-up deadline
     // on a busy emulator just after it booted. Its log writes each request's entry at the request's start and completes
     // it at its end, in [scope] (design D14 of sub-project 6).
-    val network: NetworkGateway by lazy { NetworkGateway(networkPolicy, networkClock, log = NetworkLogWriter(logs, scope)) }
+    val network: NetworkGateway by lazy { NetworkGateway(networkPolicy, appContext, networkClock, log = NetworkLogWriter(logs, scope)) }
 
     /**
      * The app's one network time (plan 9B, decision 8): the time against which the gateway checks certificates and the
