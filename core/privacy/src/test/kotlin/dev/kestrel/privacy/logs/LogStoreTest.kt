@@ -428,12 +428,12 @@ class LogStoreTest {
         now += 1_000
         val id = store.startNetwork(started("api.example.com"))
         now += 1_500
-        store.finishNetwork(id, networkEvent("api.example.com").copy(durationMillis = 1_500))
+        store.finishNetwork(id, networkEvent("api.example.com").copy(durationMillis = 1_500, web = true))
 
         assertEquals(
             listOf(
                 LogExport.Entry("2001-09-09T01:46:40Z", NetworkEvent("GET", "old.example.com", "/", 1, 2, 200, NetworkOutcome.COMPLETED)),
-                LogExport.Entry("2001-09-09T01:46:41Z", networkEvent("api.example.com").copy(durationMillis = 1_500)),
+                LogExport.Entry("2001-09-09T01:46:41Z", networkEvent("api.example.com").copy(durationMillis = 1_500, web = true)),
             ),
             exported().network,
         )

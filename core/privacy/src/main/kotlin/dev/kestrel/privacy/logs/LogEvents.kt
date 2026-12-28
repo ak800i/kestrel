@@ -28,7 +28,8 @@ enum class NetworkOutcome { COMPLETED, FAILED, BLOCKED, RUNNING, UNFINISHED }
  * One request in the network log. It never contains the query string, headers or bodies. [requestBytes],
  * [responseBytes] and [durationMillis] are measured when the request ends, so they are null while it runs and for a
  * request that Kestrel's process cut off. The sizes have no default, so that the stored entry and the export always say
- * them, as null when they are unknown; entries written before [durationMillis] existed read it as null.
+ * them, as null when they are unknown; entries written before [durationMillis] existed read it as null. [web] marks a
+ * search or a page request of a task (design spec, D55); an entry without it is none.
  */
 @Serializable
 data class NetworkEvent(
@@ -42,4 +43,5 @@ data class NetworkEvent(
     val taskId: String? = null,
     val detail: String? = null,
     val durationMillis: Long? = null,
+    val web: Boolean = false,
 )

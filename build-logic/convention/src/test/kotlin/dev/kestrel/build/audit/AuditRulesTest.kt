@@ -72,6 +72,16 @@ class AuditRulesTest {
     }
 
     @Test
+    fun projectRulesLetOnlyTheWebPackageOfCorePrivacyUseAWebView() {
+        val projectRules = AuditRules.parse(File("../../audit/rules.txt").readText())
+
+        assertTrue(projectRules.isWebViewExcepted(":core:privacy", "dev/kestrel/privacy/web/PageRenderer"))
+        assertFalse(projectRules.isWebViewExcepted(":core:privacy", "dev/kestrel/privacy/network/NetworkGateway"))
+        assertFalse(projectRules.isWebViewExcepted(":app", "dev/kestrel/privacy/web/PageRenderer"))
+        assertFalse(projectRules.isNetworkClassExcepted(":core:privacy", "dev/kestrel/privacy/web/PageRenderer"))
+    }
+
+    @Test
     fun aModelDownloadTagRuleNeedsAModuleAClassPrefixAndAJustification() {
         val error = runCatching { AuditRules.parse("allow-model-download-tag dev/kestrel/app/ Downloads\n") }.exceptionOrNull()
 

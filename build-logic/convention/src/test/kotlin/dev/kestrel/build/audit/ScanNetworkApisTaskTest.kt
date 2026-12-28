@@ -7,6 +7,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 import java.io.File
 
@@ -19,14 +20,15 @@ class ScanNetworkApisTaskTest {
     private val other = "dev/kestrel/privacy/Other"
     private val tag = "dev/kestrel/privacy/network/ModelDownloadTag"
     private val download = "dev/kestrel/app/download/GatewayDownloaderKt"
+    private val pageReader = "dev/kestrel/privacy/web/PageRenderer"
 
-    /** A class whose one method creates a java.net.Socket. The scanner only reads it, so it need not verify. */
-    private fun classUsingASocket(internalName: String): ByteArray {
+    /** A class whose one method, "open", has the body [code]. The scanner only reads it, so it need not verify. */
+    private fun classWith(internalName: String, code: MethodVisitor.() -> Unit): ByteArray {
         val writer = ClassWriter(0)
         writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", null)
         writer.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "open", "()Ljava/lang/Object;", null, null).apply {
             visitCode()
-            visitTypeInsn(Opcodes.NEW, "java/net/Socket")
+            code()
             visitInsn(Opcodes.ARETURN)
             visitMaxs(1, 0)
             visitEnd()
@@ -35,20 +37,14 @@ class ScanNetworkApisTaskTest {
         return writer.toByteArray()
     }
 
-    /** A class whose one method reads the model download's tag, as `request.tag(ModelDownloadTag::class.java, ModelDownloadTag)` does. */
-    private fun classUsingTheTag(internalName: String): ByteArray {
-        val writer = ClassWriter(0)
-        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", null)
-        writer.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "tag", "()Ljava/lang/Object;", null, null).apply {
-            visitCode()
-            visitFieldInsn(Opcodes.GETSTATIC, tag, "INSTANCE", "L$tag;")
-            visitInsn(Opcodes.ARETURN)
-            visitMaxs(1, 0)
-            visitEnd()
-        }
-        writer.visitEnd()
-        return writer.toByteArray()
-    }
+    private fun classUsingASocket(internalName: String): ByteArray = classWith(internalName) { visitTypeInsn(Opcodes.NEW, "java/net/Socket") }
+
+    private fun classUsingAWebView(internalName: String): ByteArray =
+        classWith(internalName) { visitTypeInsn(Opcodes.NEW, "android/webkit/WebView") }
+
+    /** A class that reads the model download's tag, as `request.tag(ModelDownloadTag::class.java, ModelDownloadTag)` does. */
+    private fun classUsingTheTag(internalName: String): ByteArray =
+        classWith(internalName) { visitFieldInsn(Opcodes.GETSTATIC, tag, "INSTANCE", "L$tag;") }
 
     /** Runs the task over [classes] as the module [modulePath]: the task's failure, if any, and its report. */
     private fun scan(modulePath: String, vararg classes: String): Pair<GradleException?, String> =
@@ -63,7 +59,8 @@ class ScanNetworkApisTaskTest {
             writeText(
                 "allow-network-class :core:privacy dev/kestrel/privacy/network/ The gateway\n" +
                     "allow-model-download-tag :core:privacy dev/kestrel/privacy/network/ The gateway\n" +
-                    "allow-model-download-tag :app $download The model download\n",
+                    "allow-model-download-tag :app $download The model download\n" +
+                    "allow-web-view :core:privacy dev/kestrel/privacy/web/ The hidden page reader\n",
             )
         }
         val report = File(temporary.newFolder(), "network-apis.txt")
@@ -112,18 +109,56 @@ class ScanNetworkApisTaskTest {
         val graph = "dev/kestrel/app/AppGraph"
         val (failure, report) = scanClasses(":app", mapOf(download to classUsingTheTag(download), graph to classUsingTheTag(graph)))
 
-        assertEquals("$graph.tag uses $tag.INSTANCE", failure?.message?.substringAfter("\n"))
+        assertEquals("$graph.open uses $tag.INSTANCE", failure?.message?.substringAfter("\n"))
         assertEquals(
             "No network API use outside the exceptions.\n\n" +
-                "The model download's tag is used outside the exceptions:\n$graph.tag uses $tag.INSTANCE\n\n" +
-                "The model download's tag, allowed by audit/rules.txt:\n$download.tag uses $tag.INSTANCE\n",
+                "The model download's tag is used outside the exceptions:\n$graph.open uses $tag.INSTANCE\n\n" +
+                "The model download's tag, allowed by audit/rules.txt:\n$download.open uses $tag.INSTANCE\n",
             report,
         )
         assertEquals(null, scanClasses(":core:privacy", mapOf("$tag\$User" to classUsingTheTag("$tag\$User"))).first)
         // A rule holds in its own module only.
         assertEquals(
-            "$download.tag uses $tag.INSTANCE",
+            "$download.open uses $tag.INSTANCE",
             scanClasses(":core:voice", mapOf(download to classUsingTheTag(download))).first?.message?.substringAfter("\n"),
         )
+    }
+
+    // The gateway's own package may open sockets, but no WebView, whose loads would go past the gateway.
+    @Test
+    fun onlyThePageReadersPackageMayUseAWebView() {
+        val (failure, report) = scanClasses(
+            ":core:privacy",
+            mapOf(pageReader to classUsingAWebView(pageReader), gateway to classUsingAWebView(gateway)),
+        )
+
+        assertEquals("$gateway.open uses android/webkit/WebView", failure?.message?.substringAfter("\n"))
+        assertEquals(
+            "No network API use outside the exceptions.\n\n" +
+                "A WebView is used outside the exceptions:\n$gateway.open uses android/webkit/WebView\n\n" +
+                "A WebView, allowed by audit/rules.txt:\n$pageReader.open uses android/webkit/WebView\n",
+            report,
+        )
+        assertEquals(
+            "$pageReader.open uses android/webkit/WebView",
+            scanClasses(":app", mapOf(pageReader to classUsingAWebView(pageReader))).first?.message?.substringAfter("\n"),
+        )
+    }
+
+    @Test
+    fun thePageReadersPackageMayUseNoOtherNetworkApi() {
+        assertEquals("$pageReader.open uses java/net/Socket", scan(":core:privacy", pageReader).first?.message?.substringAfter("\n"))
+    }
+
+    @Test
+    fun jsoupsHttpClientFailsTheBuild() {
+        val reader = "dev/kestrel/datatools/web/ReadableText"
+        val connecting = classWith(reader) {
+            visitMethodInsn(Opcodes.INVOKESTATIC, "org/jsoup/Jsoup", "connect", "(Ljava/lang/String;)Lorg/jsoup/Connection;", false)
+        }
+
+        val (failure, _) = scanClasses(":core:datatools", mapOf(reader to connecting))
+
+        assertEquals("$reader.open uses org/jsoup/Jsoup.connect", failure?.message?.substringAfter("\n"))
     }
 }
