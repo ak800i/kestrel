@@ -52,6 +52,8 @@ import dev.kestrel.agent.port.DataPort
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.port.Expect
 import dev.kestrel.agent.port.EyesPort
+import dev.kestrel.agent.port.FileItem
+import dev.kestrel.agent.port.FileLookup
 import dev.kestrel.agent.port.FilePort
 import dev.kestrel.agent.port.FileSort
 import dev.kestrel.agent.port.FileType
@@ -414,6 +416,23 @@ class FakeFiles : FilePort {
     override suspend fun list(folder: String?, name: String?, type: FileType?, sort: FileSort, page: Int): DataResult {
         calls += "list $folder $name $type $sort $page"
         return if (lists.size > 1) lists.removeFirst() else lists.firstOrNull() ?: DataResult.Ok(emptyList())
+    }
+
+    /** The files as they are now, by their numbers. */
+    val items = mutableMapOf<String, FileItem>()
+
+    /** What `read_file` answers, in order; the last answer stays. */
+    val texts = ArrayDeque<DataResult>()
+
+    /** Runs at each reading: a test may change the file here. */
+    var onRead: () -> Unit = {}
+
+    override suspend fun find(number: String): FileLookup = items[number]?.let { FileLookup.Found(it) } ?: FileLookup.Failed("list_files gave no $number in this task")
+
+    override suspend fun read(item: FileItem): DataResult {
+        calls += "read ${item.path}"
+        onRead()
+        return if (texts.size > 1) texts.removeFirst() else texts.first()
     }
 
     override fun forget() = Unit

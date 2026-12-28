@@ -2,10 +2,14 @@ package dev.kestrel.agent.loop
 
 import dev.kestrel.agent.DataResultText
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.FileItem
+import dev.kestrel.agent.port.FileLookup
 import dev.kestrel.agent.port.FilePort
 import dev.kestrel.agent.tools.ActionMapper
 import dev.kestrel.agent.tools.AgentCall
 import dev.kestrel.safety.Proposal
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The file tools (D56). The owner can take All-files access back during a round, so each call asks for it anew. A call is
@@ -13,6 +17,11 @@ import dev.kestrel.safety.Proposal
  */
 internal class FileSteps(private val run: TaskRun) {
     private val files: FilePort get() = run.ports.data.files
+
+    // The texts that the round read, by their files' numbers, with each file as it was then.
+    private val texts = mutableMapOf<String, Kept>()
+
+    private class Kept(val item: FileItem, val text: LongText)
 
     private sealed interface Prepared {
         /** The call cannot run. */
@@ -39,9 +48,32 @@ internal class FileSteps(private val run: TaskRun) {
         }
     }
 
-    private fun prepare(call: AgentCall.OnFiles): Prepared = when (call) {
+    private suspend fun prepare(call: AgentCall.OnFiles): Prepared = when (call) {
         is AgentCall.ListFiles -> Prepared.Step(proposal(call)) { result(call, files.list(call.folder, call.name, call.type, call.sort, call.page)) }
+        is AgentCall.ReadFile -> found(call, call.file) { item -> Prepared.Step(proposal(call)) { read(call, item) } }
         else -> Prepared.Stop(failed(call, "Kestrel cannot do this yet"))
+    }
+
+    // What [prepared] makes of the file that [number] names, as it is now.
+    private suspend fun found(call: AgentCall.OnFiles, number: String, prepared: suspend (FileItem) -> Prepared): Prepared = when (val found = files.find(number)) {
+        is FileLookup.Failed -> Prepared.Stop(failed(call, found.reason))
+        is FileLookup.Found -> prepared(found.item)
+    }
+
+    // A page of a file's text. The round keeps the text, so a later page is another part of the one that the model read
+    // before; when the file changed since, its pages no longer fit together, and the model starts over.
+    private suspend fun read(call: AgentCall.ReadFile, item: FileItem): Done {
+        val kept = texts[call.file]
+        if (kept != null && !kept.item.sameContent(item)) {
+            texts -= call.file
+            if (call.page > 1) return failed(call, CHANGED_TEXT)
+        }
+        val text = texts[call.file]?.text ?: when (val result = files.read(item)) {
+            is DataResult.Text -> withContext(Dispatchers.Default) { LongText(result, run.redactor, run.quoting) }.also { texts[call.file] = Kept(item, it) }
+            else -> return result(call, result)
+        }
+        val page = withContext(Dispatchers.Default) { text.page(call.page, call.tool) } ?: return failed(call, text.lastPage)
+        return Done(call.tool, Outcome.DataOk(1), detail = detail(call), data = page)
     }
 
     private fun proposal(call: AgentCall.OnFiles): Proposal = ActionMapper.proposal(call, run.observation.table, run.observation.appLabel)
@@ -69,5 +101,9 @@ internal class FileSteps(private val run: TaskRun) {
         is AgentCall.InstallApk -> call.file
     }
 
-    override fun toString(): String = "FileSteps"
+    override fun toString(): String = "FileSteps(texts=${texts.size})"
+
+    private companion object {
+        const val CHANGED_TEXT = "the file changed since you read it; read it again from page 1"
+    }
 }

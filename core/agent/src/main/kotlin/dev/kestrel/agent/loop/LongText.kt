@@ -34,6 +34,9 @@ internal class LongText(private val result: DataResult.Text, private val redacto
     /** How many pages the text has. */
     val size: Int get() = pages.size
 
+    /** Why a page past the end cannot be read. */
+    val lastPage: String get() = if (size == 1) "the text has only 1 page" else "the text has only $size pages"
+
     /** Page [number], from 1, as the result of [tool], or null when the text has none. Only the first page names the result's items. */
     fun page(number: Int, tool: String): Redacted? {
         val page = pages.getOrNull(number - 1) ?: return null
@@ -44,6 +47,7 @@ internal class LongText(private val result: DataResult.Text, private val redacto
             quoting.quoteWhole(redactor.placed(text).part(page.from, page.end)),
             "$tool with $name and page ${number + 1} reads on.".takeIf { number < size },
             BEGINNING.takeIf { cut },
+            result.note,
         )
         val items = if (number == 1) result.items.map { DataResultText.line(it, redactor, quoting) } else emptyList()
         return Redacted.kestrel((lines + listOfNotNull(LINKS.takeIf { items.isNotEmpty() }) + items).joinToString("\n"))

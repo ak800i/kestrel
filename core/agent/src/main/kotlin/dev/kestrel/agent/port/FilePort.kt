@@ -14,6 +14,12 @@ interface FilePort {
      */
     suspend fun list(folder: String?, name: String?, type: FileType?, sort: FileSort, page: Int): DataResult
 
+    /** The file or folder that [number] names, as it is now. */
+    suspend fun find(number: String): FileLookup
+
+    /** `read_file`: the text of [item], whole and not redacted ([DataResult.Text]). */
+    suspend fun read(item: FileItem): DataResult
+
     /** Drops the round's numbers. */
     fun forget()
 
@@ -29,7 +35,34 @@ object NoFiles : FilePort {
 
     override suspend fun list(folder: String?, name: String?, type: FileType?, sort: FileSort, page: Int): DataResult = DataResult.Failed(FilePort.OFF)
 
+    override suspend fun find(number: String): FileLookup = FileLookup.Failed(FilePort.OFF)
+
+    override suspend fun read(item: FileItem): DataResult = DataResult.Failed(FilePort.OFF)
+
     override fun forget() = Unit
+}
+
+/**
+ * The file or folder that [number] names, as it was when Kestrel looked: its [path] below the shared storage, its [size] in
+ * bytes and the time that it was [modified], in milliseconds. Its name is untrusted text.
+ */
+data class FileItem(val number: String, val path: String, val isFolder: Boolean, val size: Long, val modified: Long) {
+    val name: String get() = path.substringAfterLast('/')
+
+    /** The path of the folder that it is in, empty for the storage itself. */
+    val folder: String get() = path.substringBeforeLast('/', "")
+
+    /** Whether [other] is a file with the same content, as far as its size and its time tell. */
+    fun sameContent(other: FileItem): Boolean = size == other.size && modified == other.modified
+
+    override fun toString(): String = "FileItem(number=$number, path=${path.length} chars, folder=$isFolder)"
+}
+
+sealed interface FileLookup {
+    data class Found(val item: FileItem) : FileLookup
+
+    /** [reason] is one of Kestrel's sentences and holds no name. */
+    data class Failed(val reason: String) : FileLookup
 }
 
 /** What `list_files` narrows a folder's entries to, by its fixed words. */

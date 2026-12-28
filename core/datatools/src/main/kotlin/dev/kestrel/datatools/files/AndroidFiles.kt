@@ -2,6 +2,8 @@ package dev.kestrel.datatools.files
 
 import android.os.Environment
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.FileItem
+import dev.kestrel.agent.port.FileLookup
 import dev.kestrel.agent.port.FilePort
 import dev.kestrel.agent.port.FileSort
 import dev.kestrel.agent.port.FileType
@@ -18,6 +20,10 @@ class AndroidFiles(private val access: FileAccess, isAgentFree: (String?) -> Boo
     override fun allowed(): Boolean = access.allFiles()
 
     override suspend fun list(folder: String?, name: String?, type: FileType?, sort: FileSort, page: Int): DataResult = tool.list(folder, name, type, sort, page)
+
+    override suspend fun find(number: String): FileLookup = tool.find(number)
+
+    override suspend fun read(item: FileItem): DataResult = tool.read(item)
 
     override fun forget() = tool.forget()
 

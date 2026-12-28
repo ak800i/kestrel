@@ -3,6 +3,8 @@ package dev.kestrel.datatools.files
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.FileItem
+import dev.kestrel.agent.port.FileLookup
 import dev.kestrel.agent.port.FileSort
 import dev.kestrel.agent.port.FileType
 import dev.kestrel.commands.text.ByteSize
@@ -82,6 +84,35 @@ class FileTool(
         return ROOTS.firstOrNull { text == it || text.startsWith("$it/") }?.let(text::removePrefix) ?: text
     }
 
+    /** The file or folder that [number] names, as it is now. */
+    suspend fun find(number: String): FileLookup = withContext(Dispatchers.IO) {
+        val path = numbers.entries.firstOrNull { it.value == number }?.key ?: return@withContext FileLookup.Failed("list_files gave no $number in this task")
+        val file = places().file(path) ?: return@withContext FileLookup.Failed(CLOSED)
+        if (!file.exists()) return@withContext FileLookup.Failed("$number is no longer there; list the folder again")
+        FileLookup.Found(FileItem(number, path, file.isDirectory, if (file.isDirectory) 0 else file.length(), file.lastModified()))
+    }
+
+    /** `read_file`: the start of the file's text, whole and not redacted, which the agent redacts and pages. */
+    suspend fun read(item: FileItem): DataResult = withContext(Dispatchers.IO) {
+        if (item.isFolder) return@withContext DataResult.Failed(IS_FOLDER)
+        val file = places().file(item.path) ?: return@withContext DataResult.Failed(CLOSED)
+        val named = listOf(DataField("name", item.name))
+        try {
+            when (val text = FileText.of(file)) {
+                is FileText.Plain -> DataResult.Text(DataLine(item.number, named), text.text, cut = text.cut, note = GUESSED.takeIf { text.guessed })
+                FileText.Empty -> DataResult.Ok(listOf(DataLine("${item.number} is empty", named)))
+                FileText.PrivateKey -> DataResult.Failed("the file holds a private key, which Kestrel gives to no AI provider")
+                FileText.Binary -> DataResult.Failed(
+                    "${item.number} is ${FileKind.of(item.name).one} (${ByteSize.text(item.size)}); read_file reads only plain text. Open it with ${if (isApk(item)) "install_apk" else "open_file and read the screen"}",
+                )
+            }
+        } catch (e: IOException) {
+            DataResult.Failed("Android does not let Kestrel read this file")
+        }
+    }
+
+    private fun isApk(item: FileItem) = !item.isFolder && FileKind.of(item.name) == FileKind.APK
+
     /** Drops every number of the round. */
     fun forget() = numbers.clear()
 
@@ -91,6 +122,8 @@ class FileTool(
         const val PAGE = 50
         const val CLOSED = "Kestrel's file tools don't work in this folder"
         const val NO_FOLDER = "there is no such folder; list_files without folder names the ones at the top"
+        const val IS_FOLDER = "that is a folder; list it with list_files"
+        const val GUESSED = "Kestrel guessed the text's encoding."
         const val UNREADABLE = "Android does not let Kestrel read this folder"
 
         // The names of the shared storage from the phone's root, which a path can start with.

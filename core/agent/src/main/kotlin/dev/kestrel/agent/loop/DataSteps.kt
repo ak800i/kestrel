@@ -165,7 +165,7 @@ internal class DataSteps(private val run: TaskRun) {
     // redaction of a long text takes up to seconds, so it never runs on the round's own thread.
     private suspend fun page(call: AgentCall, text: LongText): Done {
         val page = withContext(Dispatchers.Default) { text.page((call as? AgentCall.WebFetch)?.page ?: 1, call.tool) }
-            ?: return Done(call.tool, Outcome.Failed(if (text.size == 1) "the text has only 1 page" else "the text has only ${text.size} pages"), detail = detail(call))
+            ?: return Done(call.tool, Outcome.Failed(text.lastPage), detail = detail(call))
         return Done(call.tool, Outcome.DataOk(1), detail = detail(call), data = page)
     }
 

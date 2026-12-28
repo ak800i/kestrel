@@ -165,10 +165,11 @@ sealed interface DataResult {
     /**
      * One long untrusted [text], whole and not redacted: the agent redacts it, cuts it and gives the model one page of it
      * (D55). [header] names it: its fixed part is what a call for another page names it by, such as `w5`. [items] are what
-     * the text leads to, such as a web page's links, and [cut] says that the text is only the beginning of a longer one.
+     * the text leads to, such as a web page's links, [cut] says that the text is only the beginning of a longer one, and
+     * [note] is Kestrel's own sentence about the text, which every page repeats.
      */
-    data class Text(val header: DataLine, val text: String, val items: List<DataLine> = emptyList(), val cut: Boolean = false) : DataResult {
-        override fun toString(): String = "Text(text=${text.length} chars, items=${items.size}, cut=$cut)"
+    data class Text(val header: DataLine, val text: String, val items: List<DataLine> = emptyList(), val cut: Boolean = false, val note: String? = null) : DataResult {
+        override fun toString(): String = "Text(text=${text.length} chars, items=${items.size}, cut=$cut, note=${note != null})"
     }
 
     data class NeedsPermission(val permissions: List<String>) : DataResult

@@ -1,6 +1,10 @@
 package dev.kestrel.datatools.files
 
+import dev.kestrel.agent.port.DataField
+import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
+import dev.kestrel.agent.port.FileItem
+import dev.kestrel.agent.port.FileLookup
 import dev.kestrel.agent.port.FileSort
 import dev.kestrel.agent.port.FileType
 import kotlinx.coroutines.CancellationException
@@ -191,6 +195,49 @@ class FileToolTest {
 
             override fun elapsedNow() = passed.also { passed += step() }
         }
+    }
+
+    private fun item(number: String): FileItem = (runBlocking { tool.find(number) } as FileLookup.Found).item
+
+    private fun missing(number: String): String = (runBlocking { tool.find(number) } as FileLookup.Failed).reason
+
+    private fun read(number: String): DataResult = runBlocking { tool.read(item(number)) }
+
+    // The content decides what is read, not the name.
+    @Test
+    fun aTextIsReadByItsContentAndAnythingElseSaysWhatItIs() {
+        file("a/1 notes", "Kestrels hover.")
+        file("a/2 bill.txt", "%PDF-1.7")
+        file("a/3 app.apk", "PK\u0000")
+        file("a/4 empty.txt", "")
+        file("a/5 id_rsa", "-----BEGIN RSA PRIVATE KEY-----")
+        File(storage, "a/6 folder").mkdirs()
+        File(storage, "a/7 old.txt").writeBytes(byteArrayOf(0x8A.toByte(), 'a'.code.toByte()))
+        list("a", sort = FileSort.NAME)
+
+        assertEquals(DataResult.Text(DataLine("f1", listOf(DataField("name", "1 notes"))), "Kestrels hover."), read("f1"))
+        assertEquals("f2 is a document (8 B); read_file reads only plain text. Open it with open_file and read the screen", failure(read("f2")))
+        assertEquals("f3 is an APK (3 B); read_file reads only plain text. Open it with install_apk", failure(read("f3")))
+        assertEquals(DataResult.Ok(listOf(DataLine("f4 is empty", listOf(DataField("name", "4 empty.txt"))))), read("f4"))
+        assertEquals("the file holds a private key, which Kestrel gives to no AI provider", failure(read("f5")))
+        assertEquals(FileTool.IS_FOLDER, failure(read("f6")))
+        assertEquals("Ša" to FileTool.GUESSED, (read("f7") as DataResult.Text).let { it.text to it.note })
+    }
+
+    @Test
+    fun aNumberNamesItsFileAsItIsNowOrFails() {
+        val file = file("a/b.txt", "one")
+        list("a")
+        assertEquals("a/b.txt" to 3L, item("f1").let { it.path to it.size })
+        file("a/b.txt", "three")
+        assertEquals(5L, item("f1").size)
+
+        file.delete()
+        assertEquals("f1 is no longer there; list the folder again", missing("f1"))
+        assertEquals("list_files gave no f2 in this task", missing("f2"))
+        file("a/b.txt")
+        own = listOf("a")
+        assertEquals(FileTool.CLOSED, missing("f1"))
     }
 
     // A folder that holds Kestrel's or Android's own stays where it is.
