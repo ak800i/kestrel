@@ -407,6 +407,9 @@ class SnapshotBuilderTest {
 
         assertTrue(build(statusBar).let { LiveSnapshot(it.snapshot, it.nodes, it.anchors) }.betweenScreens)
         assertFalse(build(statusBar, app).let { LiveSnapshot(it.snapshot, it.nodes, it.anchors) }.betweenScreens)
+        // What it listed for about 1.1 s while Settings started its page again in dark mode: the page's window without a tree.
+        val empty = FakeWindow(null, id = 2, layer = 1, active = true)
+        assertTrue(build(statusBar, empty).let { LiveSnapshot(it.snapshot, it.nodes, it.anchors) }.betweenScreens)
         assertFalse(build(statusBar, shade).let { LiveSnapshot(it.snapshot, it.nodes, it.anchors) }.betweenScreens)
     }
 
