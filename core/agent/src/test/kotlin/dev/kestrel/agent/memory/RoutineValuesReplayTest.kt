@@ -5,6 +5,7 @@ import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.Harness
 import dev.kestrel.agent.Screens
 import dev.kestrel.agent.TaskRequest
+import dev.kestrel.agent.guidance.ReplayOutcome
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
@@ -68,6 +69,7 @@ class RoutineValuesReplayTest {
         val lines = harness.goal.events.filterIsInstance<TurnEvent.ResultSent>().mapNotNull { it.body }
         assertTrue("$lines", harness.data.calls.isEmpty())
         assertEquals(1, harness.model.requests.size)
+        assertEquals(ReplayOutcome.NotCounted, harness.guidance.uses.recorded.single().routine!!.outcome)
     }
 
     @Test

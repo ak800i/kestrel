@@ -53,6 +53,7 @@ class RoutineValuesTest {
         "show {place} on the map" to step(Tools.OPEN_DEEP_LINK, "uri" to "geo:0,0?q={place}"),
         "find {contact}" to step(Tools.FIND_CONTACT, "name" to "{contact}"),
         "write buy milk" to step(Tools.TYPE_TEXT, "text" to "Buy milk"),
+        "write chapter five" to step(Tools.TYPE_TEXT, "text" to "Chapter 5"),
         "pause the music" to step(Tools.MEDIA_CONTROL, "action" to "pause"),
     )
 
@@ -64,6 +65,8 @@ class RoutineValuesTest {
         "set an alarm for 7" to step(Tools.SET_ALARM, "hour" to 7, "minute" to 0, "date" to "tomorrow"),
         "set an alarm for 7 on friday" to step(Tools.SET_ALARM, "hour" to 7, "minute" to 0, "date" to "2026-11-27"),
         "set an alarm for 7" to step(Tools.SET_ALARM, "hour" to 7, "minute" to 0, "label" to "Stand-up"),
+        "wake me at 6 on my office days" to step(Tools.SET_ALARM, "hour" to 6, "minute" to 0, "days" to listOf("tuesday")),
+        "wake me at 6 on weekdays" to step(Tools.SET_ALARM, "hour" to 6, "minute" to 0, "days" to listOf("saturday")),
         "start my tea timer" to step(Tools.SET_TIMER, "seconds" to 180),
         "dim the screen" to step(Tools.SET_SLIDER, "percent" to 20),
         "text {contact} that {text}" to step(Tools.COMPOSE_SMS, "number" to "0641234567", "text" to "{text}"),
@@ -85,7 +88,8 @@ class RoutineValuesTest {
             "turn on the flashlight" to tap(quick, "Flashlight"),
             "turn on dark mode" to tap(ScreenBuilder.screen("com.android.settings") { button("Display", 300) }, "Display"),
             // Outside every list, under an ID of its own.
-            "send the draft" to tap(Screens.chat("Ana Petrović", "Hi"), "Navigate up"),
+            "put the note away" to tap(ScreenBuilder.screen("com.example.notes") { button("Archive", 300, viewId = "archive") }, "Archive"),
+            // Named by the request, or a control's common word.
             "save the note" to tap(compose, "Save"),
             "open the chat of ana petrovic" to tap(Screens.chats(), "Ana Petrović"),
             "open {contact}" to tap(Screens.chats(), "Ana Petrović").copy(labelSlot = "contact"),
