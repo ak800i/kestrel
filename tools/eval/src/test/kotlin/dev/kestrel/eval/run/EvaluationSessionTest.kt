@@ -83,6 +83,21 @@ class EvaluationSessionTest {
         assertTrue("The own input was not read back", polls >= 3)
     }
 
+    // The web research plan, Task 8: a Kestrel that ignores the option would run the rounds without web access.
+    @Test
+    fun aSessionWithFullNetworkAccessAsksForItAndIsRefusedWhenKestrelDoesNotConfirmIt() {
+        fun openFull() = EvaluationSession.open(
+            run.hooks, run.restores, run.console, push, root, work, run.device, run.clock, EvaluationSession.NONE, network = SeriesNetwork.FULL,
+        )
+        answer = { extra -> if (extra["do"] == "open") "session=$SESSION fixture=none approved=0 network=${extra["network"]}" else null }
+
+        assertEquals(SESSION, openFull().session)
+        assertEquals("full", run.adb.hookCalls("CUSTOMIZATION_EVAL").single { it["do"] == "open" }["network"])
+
+        answer = { extra -> if (extra["do"] == "open") "session=$SESSION fixture=none approved=0" else null }
+        assertEquals("Kestrel opened no session with full network access; install a current debug build.", assertThrows(Refusal::class.java) { openFull() }.message)
+    }
+
     @Test
     fun aFactoryChangeThatNeverReachesTheRunningSessionRefusesAndStillClearsIt() {
         var clears = 0
@@ -231,7 +246,7 @@ class EvaluationSessionTest {
 
         assertEquals(listOf(mapOf("do" to "close", "session" to STALE)), run.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "close" })
         assertEquals(listOf("assist" to listOf("instructions/kestrel-instructions.md", "instructions/settings.instructions.md")), pushed)
-        assertEquals(mapOf("do" to "open", "fixture" to "assist"), run.adb.hookCalls("CUSTOMIZATION_EVAL").single { it["do"] == "open" })
+        assertEquals(mapOf("do" to "open", "fixture" to "assist", "network" to "restricted"), run.adb.hookCalls("CUSTOMIZATION_EVAL").single { it["do"] == "open" })
         assertEquals(SESSION, run.adb.hookCalls("CONVERSATION_TYPE").single()["session"])
     }
 

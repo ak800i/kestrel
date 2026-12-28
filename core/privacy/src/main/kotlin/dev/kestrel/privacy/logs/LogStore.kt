@@ -142,6 +142,24 @@ class LogStore(
     suspend fun network(limit: Int = DEFAULT_LIMIT): List<LogEntry<NetworkEvent>> =
         withContext(dispatcher) { read(NETWORK, NetworkEvent.serializer(), limit) }
 
+    /** The ID of the network log's newest entry, or 0 without one: a mark for [networkAfter]. */
+    suspend fun networkMark(): Long = withContext(dispatcher) { dao.newestId(NETWORK) ?: 0 }
+
+    /**
+     * Gives [page] the network entries written after [mark], a page of [PAGE] at a time. It goes by the entries' IDs and not
+     * by their times, because an evaluation may set the device's clock; the debug hook of the egress check reads the web
+     * hosts so (web research plan, decision 8). An entry that cannot be read is left out, so that the check misses its host.
+     */
+    suspend fun networkAfter(mark: Long, page: suspend (List<NetworkEvent>) -> Unit): Unit = withContext(dispatcher) {
+        var after = mark
+        while (true) {
+            val rows = dao.writtenAfter(NETWORK, after, PAGE)
+            page(rows.mapNotNull { decodeOrNull(NETWORK, NetworkEvent.serializer(), it) })
+            if (rows.size < PAGE) return@withContext
+            after = rows.last().id
+        }
+    }
+
     /**
      * Reads the activity log from [fromMillis] on (every entry with [Long.MIN_VALUE]), oldest first, and gives it to [page]
      * one page of [PAGE] entries at a time, so that a reader that keeps only what it needs never holds the whole log, which

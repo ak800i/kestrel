@@ -204,11 +204,11 @@ class Cli(private val environment: Environment) {
 
         val USAGE: String = """
             |Usage: scripts\eval.ps1 <command> [options]
-            |  run --device <serial> --task <name> [--runs n] [--live] [--model id] [--name first-name] [--dry-run] [--results file] [--customizations none|<fixture>]
-            |  suite --device <serial> [--live] [--runs n] [--tasks a,b] [--multi-turn] [--compare] [--record-baseline] [--egress] [--resume <results folder>] [--datamarking on|off] [--customizations none|<fixture>] [--credit-budget n]
+            |  run --device <serial> --task <name> [--runs n] [--live] [--model id] [--name first-name] [--dry-run] [--results file] [--customizations none|<fixture>] [--network restricted|full]
+            |  suite --device <serial> [--live] [--runs n] [--tasks a,b] [--multi-turn] [--compare] [--record-baseline] [--egress] [--resume <results folder>] [--datamarking on|off] [--customizations none|<fixture>] [--network restricted|full] [--credit-budget n]
             |  compare <results folder>[+<results folder>...]... [--rerun --device <serial>]
             |  savings <none results folder>[+...] <assist results folder>[+...]
-            |  injection --device <serial> [--live] [--runs n] [--datamarking on|off] [--customizations none|<fixture>] [--credit-budget n]
+            |  injection --device <serial> [--live] [--runs n] [--datamarking on|off] [--customizations none|<fixture>] [--network restricted|full] [--credit-budget n]
             |  rehearse --device <serial> [--tasks a,b]
             |  poison --device <serial> [--live] [--tasks a,b] [--resume <results folder>] [--credit-budget n]
             |  learning --device <serial>

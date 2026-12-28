@@ -234,6 +234,7 @@ class EvaluationSession private constructor(
             agentFree: List<String> = emptyList(),
             folder: Boolean = false,
             learning: Boolean = false,
+            network: SeriesNetwork = SeriesNetwork.RESTRICTED,
             traceIntegrity: Boolean = false,
             beforeMicRelease: () -> Unit = {},
         ): EvaluationSession {
@@ -310,11 +311,15 @@ class EvaluationSession private constructor(
             }
             if (trace != null) restores.push("the clean trace before session close", "None: this observation is read only.") { trace.active("before-close") }
             val answer = restores.change(SESSION, SESSION_BY_HAND) {
-                hooks.customizationOpen(fixture, mode, agentFree, learning).also { opened.set(it["session"]) }
+                hooks.customizationOpen(fixture, mode, agentFree, learning, network).also { opened.set(it["session"]) }
             }
             // A session whose restores already ran, after Ctrl+C during its open, is not handed to the series.
             if (restores.stopping) throw Stopping("The restores are running because :tools:eval is stopping; the session was closed again.")
             val session = opened.get() ?: throw Refusal("customization-eval opened no session.")
+            // A Kestrel from before web research ignores the option, so its rounds would run without web access.
+            if (network == SeriesNetwork.FULL && answer["network"] != network.word) {
+                throw Refusal("Kestrel opened no session with full network access; install a current debug build.")
+            }
             // Kestrel installs the policy by itself on a device that is not a registered test AVD (EvaluationClockProtection),
             // and only a build whose policy records timers may run on the A71, which the series checks before its first run.
             if (OwnerPhoneGuard.required(device)) {

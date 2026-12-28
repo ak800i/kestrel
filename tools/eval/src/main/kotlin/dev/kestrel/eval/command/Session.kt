@@ -32,6 +32,7 @@ import dev.kestrel.eval.run.ScriptAccessibilitySettings
 import dev.kestrel.eval.run.ScriptCheck
 import dev.kestrel.eval.run.ScriptInstaller
 import dev.kestrel.eval.run.SeriesGate
+import dev.kestrel.eval.run.SeriesNetwork
 import dev.kestrel.eval.task.PhoneAlarmStore
 import dev.kestrel.eval.task.Task
 import dev.kestrel.testavds.AvdRole
@@ -93,12 +94,20 @@ class Session(private val environment: Environment, serial: String, needs: Set<A
      * The series' evaluation session (main spec 22.9.1; plan 8C), after the preflight, with [fixture] in its own store, and
      * for the poisoned-file suite its safety [mode] and [agentFree] apps; with [folder], its own folder (plan 8D), made,
      * picked and synced on the series' device by its clock; with [learning], the session's debug-only switch that lets its
-     * rounds learn routes, which only `learning` sets (plan 8E).
+     * rounds learn routes, which only `learning` sets (plan 8E); and with its own [network] access, whatever the owner chose.
      */
-    fun evaluation(fixture: String, mode: String? = null, agentFree: List<String> = emptyList(), folder: Boolean = false, learning: Boolean = false): EvaluationSession =
+    fun evaluation(
+        fixture: String,
+        mode: String? = null,
+        agentFree: List<String> = emptyList(),
+        folder: Boolean = false,
+        learning: Boolean = false,
+        network: SeriesNetwork = SeriesNetwork.RESTRICTED,
+    ): EvaluationSession =
         EvaluationSession.open(
             hooks, restores, console, DeviceFixturePush(device), environment.root, work, device, environment.clock, fixture, mode, agentFree, folder,
             learning = learning,
+            network = network,
             beforeMicRelease = preflight::stopTemporary,
             traceIntegrity = when (System.getenv("KESTREL_TRACE_CLEAN_INTEGRITY")) {
                 null -> false

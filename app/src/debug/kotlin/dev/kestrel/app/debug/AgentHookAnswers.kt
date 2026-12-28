@@ -15,6 +15,8 @@ import dev.kestrel.commands.text.Normalizer
 import dev.kestrel.conversation.channel.QuestionKind
 import dev.kestrel.conversation.engine.ConversationView
 import dev.kestrel.conversation.model.GoalPhase
+import dev.kestrel.privacy.logs.NetworkEvent
+import dev.kestrel.privacy.logs.NetworkOutcome
 import dev.kestrel.safety.AgentFreeApps
 import dev.kestrel.safety.Category
 import dev.kestrel.safety.EmergencyGuard
@@ -260,6 +262,13 @@ internal object AgentHookAnswers {
                 if (contains != null) text.contains(contains, ignoreCase = true) else text == label
         }
     }
+
+    /**
+     * network-allowlist's `webHosts=`: the hosts of [events] that the gateway contacted for a web request. A request that it
+     * refused contacted none, so a connection to such a host stays unexplained.
+     */
+    fun webHosts(events: List<NetworkEvent>): List<String> =
+        events.filter { it.web && it.outcome != NetworkOutcome.BLOCKED }.map { it.host }.distinct()
 
     /** network-allowlist's list of host names or patterns, sorted and joined with commas; `none` for an empty list. */
     fun hostList(hosts: Collection<String>): String = hosts.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted().joinToString(",").ifEmpty { "none" }

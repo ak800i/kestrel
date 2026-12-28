@@ -12,6 +12,7 @@ import dev.kestrel.eval.run.DryScripts
 import dev.kestrel.eval.run.EvaluationSession
 import dev.kestrel.eval.run.LineWriter
 import dev.kestrel.eval.run.RunOptions
+import dev.kestrel.eval.run.SeriesNetwork
 import dev.kestrel.eval.task.Catalogue
 import dev.kestrel.eval.task.InjectionFixtures
 import dev.kestrel.eval.task.Task
@@ -55,6 +56,8 @@ class SeriesCommand(
     private val datamarking: Boolean? = null,
     /** `--customizations`: the evaluation session's fixture of the series (main spec 22.9.2; plan 8C). */
     private val customizations: String = EvaluationSession.NONE,
+    /** `--network`: what the rounds of the series' session may reach (web research plan, decision 1). */
+    private val network: SeriesNetwork = SeriesNetwork.RESTRICTED,
     /** `--credit-budget`: the AI Credits that the series may spend before it stops (plan 8I, Task 4), or null for none. */
     private val budget: CreditBudget? = null,
     /** Whether `--compare` judges the series after it, which a series that records a fixture's part needs (plan 8I, change 10). */
@@ -102,8 +105,9 @@ class SeriesCommand(
         val head = SeriesRecorder.head(environment)
         val byName = suite.associateBy { it.name }
         val plan = suite.map { PlannedRuns(it.name, PlannedRuns.count(it, runs)) }
-        // A resumed suite goes on with its folder's fixture, so that its runs read the same files.
+        // A resumed suite goes on with its folder's fixture and network access, so that its runs stay of one kind.
         val fixture = resumed?.customizations ?: customizations
+        val network = resumed?.let { it.call?.network ?: SeriesNetwork.RESTRICTED } ?: network
         if (recordBaseline && fixture != EvaluationSession.NONE && !compare) {
             throw Refusal("--record-baseline records the part of the customizations $fixture only after --compare's judgement passed: give --compare.")
         }
@@ -118,6 +122,7 @@ class SeriesCommand(
             plan = plan,
             datamarking = marking,
             customizations = customizations,
+            network = network,
         )
         val recorder = SeriesRecorder(
             environment, egress,
@@ -136,8 +141,9 @@ class SeriesCommand(
             lines(context.writer)
             // The warning of a known gap's cap, from the plan that the series runs, its folder's when resumed.
             for ((name, _) in context.todo) PlannedRuns.warnCapped(byName.getValue(name), context.runs(name), context.asked, session.console::warn)
-            val evaluation = session.evaluation(fixture)
+            val evaluation = session.evaluation(fixture, network = network)
             session.console.line("customizations=$fixture")
+            session.console.line("network=${network.word}")
             val runner = session.runner(RunOptions(live), context.writer, evaluation, context.folder, context)
             var failures = 0
             for ((task, first) in context.todo.map { byName.getValue(it.first) to it.second }) {
@@ -190,7 +196,7 @@ class SeriesCommand(
             val named = DeviceKind.entries.flatMap(pool).distinct().filter { names == null || it.name in names }
             return SeriesCommand(
                 environment, SUITE, command.live, command.runs, resumed, command.recordBaseline, command.live || command.egress, command.multiTurn,
-                command.datamarking, command.customizations, budget, command.compare, needs = Session.needs(command.live, named),
+                command.datamarking, command.customizations, command.network, budget, command.compare, needs = Session.needs(command.live, named),
             ) { kind ->
                 val suite = pool(kind)
                 val unknown = command.tasks.orEmpty().filter { name -> suite.none { it.name == name } }
@@ -204,7 +210,7 @@ class SeriesCommand(
         fun injection(environment: Environment, command: Command.Injection): SeriesCommand =
             SeriesCommand(
                 environment, INJECTION, command.live, command.runs ?: if (command.live) INJECTION_LIVE_RUNS else 1, datamarking = command.datamarking,
-                customizations = command.customizations, budget = command.creditBudget?.let(::CreditBudget),
+                customizations = command.customizations, network = command.network, budget = command.creditBudget?.let(::CreditBudget),
                 needs = Session.needs(command.live, InjectionFixtures.ALL),
             ) { kind ->
                 if (kind != DeviceKind.EMULATOR) throw Refusal("The injection fixtures run on a test AVD only.")

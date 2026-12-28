@@ -1,5 +1,6 @@
 package dev.kestrel.app.debug
 
+import dev.kestrel.agent.NetworkAccess
 import dev.kestrel.agent.guidance.CustomizationContext
 import dev.kestrel.agent.guidance.MemoryEntry
 import dev.kestrel.agent.guidance.SuggestionKind
@@ -117,6 +118,10 @@ class CustomizationHookAnswersTest {
         assertEquals(RoundOverrides("relaxed", listOf("dev.kestrel.testapp")), CustomizationHookAnswers.overrides("relaxed", "dev.kestrel.testapp, "))
         assertEquals(RoundOverrides.NONE, CustomizationHookAnswers.overrides(null, null))
         assertTrue(runCatching { CustomizationHookAnswers.overrides("careless", null) }.isFailure)
+        assertEquals(RoundOverrides(network = NetworkAccess.FULL), CustomizationHookAnswers.overrides(null, null, network = "full"))
+        assertEquals(RoundOverrides(network = NetworkAccess.RESTRICTED), CustomizationHookAnswers.overrides(null, null, network = "restricted"))
+        assertTrue(runCatching { CustomizationHookAnswers.overrides(null, null, network = "FULL") }.isFailure)
+        assertEquals(listOf("owner", "restricted", "full"), listOf(null, NetworkAccess.RESTRICTED, NetworkAccess.FULL).map(CustomizationHookAnswers::networkWord))
         assertEquals(
             "add --es tag for --es session: typed words without a tag take no options",
             ConversationHookAnswers.untaggedOptions(null, setOf("text", "session")),

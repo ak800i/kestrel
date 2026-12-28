@@ -19,6 +19,7 @@ import dev.kestrel.eval.report.TaskReport
 import dev.kestrel.eval.report.Tokens
 import dev.kestrel.eval.report.Totals
 import dev.kestrel.eval.run.BudgetReached
+import dev.kestrel.eval.run.SeriesNetwork
 import dev.kestrel.eval.task.FakeConversation
 import dev.kestrel.eval.task.StandIns
 import org.junit.Assert.assertEquals
@@ -83,6 +84,17 @@ class CompareCommandTest {
         assertTrue(fake.output.contains("compare=a71 result=pass rate=100.0 baseline=100.0 tasks=10"))
         assertTrue(fake.output.contains("compare=total passes=59 runs=60 credits=12.00"))
         assertEquals(Report.read(fake.root.resolve("eval-results").resolve("a71-20261124-140000").resolve("report.json")), report("a71", "m1"))
+    }
+
+    // The baseline is Kestrel's with restricted network access (web research plan, Task 8).
+    @Test
+    fun aSeriesWithWebAccessIsNotJudgedAgainstTheBaseline() {
+        baseline("kestrel-api37")
+        val folder = Path.of(folder("kestrel-api37-20261228-100000", report("kestrel-api37", "m1")))
+        SuiteCall.read(folder)!!.copy(network = SeriesNetwork.FULL).write(folder)
+
+        assertEquals(Cli.EXIT_REFUSED, fake.cli("compare", folder.toString()))
+        assertTrue(fake.output, "compare judges series with restricted network access" in fake.output)
     }
 
     @Test

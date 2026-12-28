@@ -447,7 +447,7 @@ class CommandsTest {
         val memory = fake.adb.hookCalls("AGENT_MEMORY")
         assertTrue(memory.any { it["add"] == "true" })
         assertEquals(setOf(FakeAdb.EVALUATION_SESSION), memory.map { it["session"] }.toSet())
-        assertEquals(listOf(mapOf("do" to "open", "fixture" to "none")), fake.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "open" })
+        assertEquals(listOf(mapOf("do" to "open", "fixture" to "none", "network" to "restricted")), fake.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "open" })
         assertTrue(fake.adb.hookCalls("CUSTOMIZATION_EVAL").any { it == mapOf("do" to "close", "session" to FakeAdb.EVALUATION_SESSION) })
     }
 
@@ -649,7 +649,7 @@ class CommandsTest {
 
         assertEquals(Cli.EXIT_PASSED, series.execute("emulator-5554") {})
 
-        assertEquals(listOf(mapOf("do" to "open", "fixture" to "assist")), fake.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "open" })
+        assertEquals(listOf(mapOf("do" to "open", "fixture" to "assist", "network" to "restricted")), fake.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "open" })
         val heard = fake.adb.hookCalls("VOICE").filter { it["event"] == "heard" }
         assertTrue(heard.isNotEmpty() && heard.all { it["session"] == FakeAdb.EVALUATION_SESSION })
         assertTrue(pushed.isNotEmpty() && pushed.all { it.contains("Use the search field at the top of Settings") })
@@ -663,7 +663,7 @@ class CommandsTest {
     fun aRunOfOneTaskRunsInASessionWithoutCustomizations() {
         assertEquals(Cli.EXIT_PASSED, fake.cli("run", "--device", "emulator-5554", "--task", "stand-in-hotspot", "--runs", "1"))
 
-        assertEquals(listOf(mapOf("do" to "open", "fixture" to "none")), fake.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "open" })
+        assertEquals(listOf(mapOf("do" to "open", "fixture" to "none", "network" to "restricted")), fake.adb.hookCalls("CUSTOMIZATION_EVAL").filter { it["do"] == "open" })
         assertTrue(fake.adb.hookCalls("VOICE").filter { it["event"] == "heard" }.all { it["session"] == FakeAdb.EVALUATION_SESSION })
     }
 

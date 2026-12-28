@@ -237,7 +237,9 @@ class AgentHooksTest {
     fun networkAllowlistNamesTheModelHostsAndOnlyHostNames() = runBlocking {
         val reply = answer(hook("NETWORK_ALLOWLIST"))
 
-        assertTrue(reply, Regex("^hosts=(none|[a-z0-9.,*-]+) modelHosts=[a-z0-9.,*-]+$").matches(reply))
+        assertTrue(reply, Regex("^hosts=(none|[a-z0-9.,*-]+) modelHosts=[a-z0-9.,*-]+ webMark=[0-9]+$").matches(reply))
+        assertTrue(answer(hook("NETWORK_ALLOWLIST", "after" to reply.substringAfter("webMark="))).endsWith(" webHosts=none"))
+        assertEquals("error: add --es after with a webMark of this hook", failure(hook("NETWORK_ALLOWLIST", "after" to "now")))
         assertTrue(reply, reply.contains("huggingface.co"))
     }
 

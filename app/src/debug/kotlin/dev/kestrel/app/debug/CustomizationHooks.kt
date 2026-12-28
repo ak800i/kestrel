@@ -30,10 +30,12 @@ import java.time.LocalTime
 /**
  * The evaluation's hook `customization-eval` (main spec 22.9.1 and 22.9.3; plan 8C). Its answers hold ids, counts and
  * hashes only, never a file's text, a canary or a value of the owner's:
- * - `do=open --es fixture none|<name> [--es mode m] [--es agentFree a,b] [--ez learning true]`: a new session, with the
+ * - `do=open --es fixture none|<name> [--es mode m] [--es agentFree a,b] [--es network restricted|full] [--ez learning
+ *   true]`: a new session, with the
  *   fixture that the script pushed to `files/customization-fixtures/<name>.zip` staged and approved in the session's own
  *   store; the zip goes. `learning` is the session's debug-only switch that lets its rounds learn routes (plan 8E; spec
  *   22.8.3's amendment), which only `scripts\eval.ps1 learning` sends.
+ *   `network` is the session's own network access (D55), which the answer names: `network=restricted|full|owner`.
  *   Plan 9B: `--ez benchmark true` with `--es screenshots all`, `--es testMode off` and `--es dataTools off|on` opens a
  *   benchmark session, only on a verified kestrel-aw (`BenchmarkDevice`), and with test mode off only after the device's
  *   attestation of the open (`benchmark-attest --es session new --es bound open`); it answers its `overrides=` too.
@@ -179,7 +181,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         val overrides = CustomizationHookAnswers.overrides(
             extras.getString(EXTRA_MODE), extras.getString(EXTRA_AGENT_FREE), benchmark,
             extras.getString(EXTRA_SCREENSHOTS), extras.getString(EXTRA_TEST_MODE), extras.getString(EXTRA_DATA_TOOLS),
-            extras.getString("routeLearning"),
+            extras.getString("routeLearning"), extras.getString("network"),
         )
         if (benchmark) benchmarkAdmitted(overrides, BenchmarkAttestation.NEW, BenchmarkAttestation.OPEN)
         val bytes = fixture?.let { pushed(it) }
@@ -187,7 +189,7 @@ internal class CustomizationHooks(private val graph: AppGraph, private val conte
         return sessions.withNew(overrides, learning) { session ->
             val approved = if (fixture == null || bytes == null) 0 else load(session, fixture, bytes)
             val policy = if (sessions.clock.protects) " " + clock(session).status() else ""
-            "session=$session fixture=${fixture ?: "none"} approved=$approved$policy" +
+            "session=$session fixture=${fixture ?: "none"} approved=$approved network=${CustomizationHookAnswers.networkWord(overrides.network)}$policy" +
                 (if (benchmark) " " + CustomizationHookAnswers.overridesText(overrides) else "")
         }
     }

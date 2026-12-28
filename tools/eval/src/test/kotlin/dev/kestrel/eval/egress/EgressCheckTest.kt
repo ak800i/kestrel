@@ -86,6 +86,70 @@ class EgressCheckTest {
         assertEquals(listOf("example.org is not on the allowlist"), kestrels.failures)
     }
 
+    // The web research plan, decision 8: what the gateway recorded is web traffic, and anything else fails as before.
+    @Test
+    fun inASeriesWithWebAccessTheGatewaysWebHostsStandApartAndAHostThatItDidNotRecordFails() {
+        val packets = PcapReader.read(
+            PcapBuilder().apply {
+                udp("10.215.173.2", 53, "10.215.173.1", 33000, PcapBuilder.dnsAnswer("plain.example.com", null, "18.66.1.1"), 1051)
+                tcp("10.215.173.1", 40001, "140.82.112.3", 443, PcapBuilder.clientHello("api.githubcopilot.com"), kestrel)
+                tcp("10.215.173.1", 40002, "93.184.216.34", 443, PcapBuilder.clientHello("news.example.com"), kestrel)
+                tcp("10.215.173.1", 40003, "18.66.1.1", 443, byteArrayOf(0), kestrel)
+                // Pages that a task named by their addresses have no server name.
+                tcp("10.215.173.1", 40004, "1.1.1.1", 443, byteArrayOf(0), kestrel)
+                tcp("fd00:2:fd00:1:fd00:1:fd00:1", 40005, "2606:4700:0:0:0:0:0:1111", 443, byteArrayOf(0), kestrel)
+                udp("10.215.173.1", 33001, Pcapdroid.DNS_V4, 53, PcapBuilder.dnsQuery("news.example.com"), kestrel)
+                udp("10.215.173.1", 33002, Pcapdroid.DNS_V4, 53, PcapBuilder.dnsQuery("api.githubcopilot.com"), kestrel)
+            }.bytes(),
+        )
+        val recorded = listOf("news.example.com", "plain.example.com", "1.1.1.1", "2606:4700::1111", "api.githubcopilot.com")
+        fun judge(web: WebAccess) = EgressCheck.judge(packets, kestrel, listOf("api.githubcopilot.com"), emptyList(), web = web)
+
+        val whole = judge(WebAccess(true, recorded))
+
+        assertTrue(whole.failures.toString(), whole.passed)
+        // The provider's host stays the provider's, also when a page was read there.
+        assertEquals(mapOf("api.githubcopilot.com" to 1), whole.hosts)
+        assertEquals(mapOf("1.1.1.1" to 1, "2606:4700:0:0:0:0:0:1111" to 1, "news.example.com" to 1, "plain.example.com" to 1), whole.webHosts)
+        assertEquals(EgressSummary(true, 5, 0, hosts = whole.hosts, webHosts = whole.webHosts), whole.summary())
+        assertTrue(whole.text(), whole.text().startsWith("host api.githubcopilot.com connections=1 "))
+        assertTrue(whole.text(), "\ndns api.githubcopilot.com queries=1\nweb-host 1.1.1.1 connections=1 bytes=41\n" in whole.text())
+        assertTrue(whole.text(), whole.text().endsWith("\nweb-dns news.example.com queries=1\nresult pass connections=5 failures=0\n"))
+
+        val unrecorded = "is not on the allowlist and is no web host that the gateway recorded"
+        assertEquals(
+            listOf("news.example.com $unrecorded", "tcp 1.1.1.1 port 443 has no name", "a DNS query of Kestrel's for news.example.com, which $unrecorded"),
+            judge(WebAccess(true, recorded - listOf("news.example.com", "1.1.1.1"))).failures,
+        )
+    }
+
+    @Test
+    fun aRecordedWebHostFailsASeriesWithoutWebAccessAndOpensNothingThere() {
+        fun judge(packets: PcapBuilder.() -> Unit) =
+            EgressCheck.judge(PcapReader.read(PcapBuilder().apply(packets).bytes()), kestrel, emptyList(), emptyList(), web = WebAccess(false, listOf("news.example.com")))
+        val recorded = "the gateway recorded web requests in a series without web access: news.example.com"
+
+        assertEquals(listOf(recorded), judge {}.failures)
+        assertEquals(
+            listOf(recorded, "news.example.com is not on the allowlist"),
+            judge { tcp("10.215.173.1", 40002, "93.184.216.34", 443, PcapBuilder.clientHello("news.example.com"), kestrel) }.failures,
+        )
+    }
+
+    // Spike S12: WebView's own package contacted Google once, under its own UID.
+    @Test
+    fun webViewsOwnPackageIsNamedAndNeverJudgedAndOnlyItsUidDecidesThat() {
+        fun judge(uid: Int) = EgressCheck.judge(
+            PcapReader.read(PcapBuilder().apply { tcp("10.215.173.1", 40002, "142.250.180.3", 443, PcapBuilder.clientHello("clientservices.googleapis.com"), uid) }.bytes()),
+            kestrel, emptyList(), emptyList(), OtherUids.Recorded, WebAccess(true, emptyList()),
+        )
+
+        val webView = judge(10150)
+        assertTrue(webView.failures.toString(), webView.passed)
+        assertEquals("other UID 10150 clientservices.googleapis.com port 443 connections=1\nresult pass connections=0 failures=0\n", webView.text())
+        assertEquals(listOf("clientservices.googleapis.com is not on the allowlist and is no web host that the gateway recorded"), judge(kestrel).failures)
+    }
+
     @Test
     fun aConnectionWithoutANameOrOutsideTheAllowlistAndAnotherUidFail() {
         val packets = PcapReader.read(
@@ -227,9 +291,9 @@ class EgressCheckTest {
 
         val folder = Files.createTempDirectory("eval-egress")
         EgressParts.put(folder, EgressPart("20261208-100000", EgressSummary(true, 3, 0, hosts = mapOf("api.githubcopilot.com" to 2, "cdn-lfs.hf.co" to 1))))
-        EgressParts.put(folder, EgressPart("20261208-120000", EgressSummary(true, 2, 0, hosts = mapOf("api.githubcopilot.com" to 2))))
+        EgressParts.put(folder, EgressPart("20261208-120000", EgressSummary(true, 3, 0, hosts = mapOf("api.githubcopilot.com" to 2), webHosts = mapOf("news.example.com" to 1))))
         assertEquals(
-            EgressSummary(true, 5, 0, hosts = mapOf("api.githubcopilot.com" to 4, "cdn-lfs.hf.co" to 1)),
+            EgressSummary(true, 6, 0, hosts = mapOf("api.githubcopilot.com" to 4, "cdn-lfs.hf.co" to 1), webHosts = mapOf("news.example.com" to 1)),
             EgressParts.summary(EgressParts.read(folder)),
         )
     }
