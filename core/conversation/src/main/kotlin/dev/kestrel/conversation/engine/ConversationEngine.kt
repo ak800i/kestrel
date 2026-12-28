@@ -785,7 +785,7 @@ class ConversationEngine(
         val id = checkNotNull(state.id) { "A goal resumes in an open conversation" }
         val held = checkNotNull(state.goal) { "Only an open goal resumes" }
         val record = goalRecord(id, held)
-        val goal = running ?: RunningGoal(held.record, effect.command, emptyMap(), emptyList(), listener(id, held.record), secretTyped = record.secretTyped).also { running = it }
+        val goal = running ?: RunningGoal(held.record, effect.command, emptyMap(), emptyList(), listener(id, held.record), secretTyped = record.secretTyped, webUsed = record.webUsed).also { running = it }
         goal.command = effect.command
         effect.input?.let { goal.options = it.options }
         (effect.input?.id ?: effect.tap)?.let(goal::actedFor)
@@ -1218,6 +1218,7 @@ class ConversationEngine(
             RunningGoal(
                 goal.record, 0, emptyMap(), snapshot.steering.map(SteeringMessage::restored), listener(snapshot.id, goal.record),
                 secretTyped = snapshot.records.getOrNull(goal.record - 1)?.secretTyped == true,
+                webUsed = snapshot.records.getOrNull(goal.record - 1)?.webUsed == true,
             )
         }
     }

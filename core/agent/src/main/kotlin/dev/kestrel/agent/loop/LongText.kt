@@ -7,15 +7,29 @@ import dev.kestrel.agent.port.DataResult
 import dev.kestrel.safety.Redactor
 
 /**
- * A tool's long text for the model (D55; spec 11.5). The whole text is cleaned and redacted before anything is cut, so that
- * no cut hides a part of a secret from the redactor. Then its first [LIMIT] characters are read in pages of [PAGE]
- * characters ([TextPages]), each quoted as one untrusted text. The redaction reads the text alone and not beside the
+ * A tool's long text for the model (D55; spec 11.5), kept for the round. The whole text is cleaned and redacted before
+ * anything is cut, so that no cut hides a part of a secret from the redactor. Its first [LIMIT] characters are read in
+ * pages of [PAGE] characters ([TextPages]), each quoted as one untrusted text.
+ *
+ * The pages are places in the text before its redaction, set once, so no page ever starts elsewhere. Each page is redacted
+ * when it is read, over the whole kept text, so that a value that the round learned to be secret after an earlier page is
+ * hidden from then on, also where it lies across a page's end, and no line moves. The redaction reads the text alone and not beside the
  * result's title: a title such as "PIN codes" is near no number of a long text, and would hide every year in it.
  */
 internal class LongText(private val result: DataResult.Text, private val redactor: Redactor, private val quoting: Quoting) {
-    private val whole = redactor.redact(quoting.clean(result.text))
-    private val text = whole.take(TextPages.safe(whole, minOf(whole.length, LIMIT)))
-    private val pages = TextPages.all(text, PAGE)
+    private val text: String
+    private val pages: List<TextPages.Page>
+    private val cut: Boolean
+
+    init {
+        val whole = quoting.clean(result.text)
+        val end = TextPages.safe(whole, minOf(whole.length, LIMIT))
+        // What follows the last page shows whether a secret goes on there.
+        val kept = redactor.placed(whole).after(minOf(whole.length, end + MARGIN))
+        text = whole.take(kept)
+        pages = TextPages.all(whole.take(end), PAGE)
+        cut = result.cut || end < whole.length
+    }
 
     /** How many pages the text has. */
     val size: Int get() = pages.size
@@ -27,9 +41,9 @@ internal class LongText(private val result: DataResult.Text, private val redacto
         val header = DataLine("page $number of $size · $name", result.header.fields)
         val lines = listOfNotNull(
             DataResultText.line(header, redactor, quoting),
-            quoting.quoteWhole(text.substring(page.from, page.end)),
+            quoting.quoteWhole(redactor.placed(text).part(page.from, page.end)),
             "$tool with $name and page ${number + 1} reads on.".takeIf { number < size },
-            BEGINNING.takeIf { result.cut || text.length < whole.length },
+            BEGINNING.takeIf { cut },
         )
         val items = if (number == 1) result.items.map { DataResultText.line(it, redactor, quoting) } else emptyList()
         return Redacted.kestrel((lines + listOfNotNull(LINKS.takeIf { items.isNotEmpty() }) + items).joinToString("\n"))
@@ -40,6 +54,7 @@ internal class LongText(private val result: DataResult.Text, private val redacto
     companion object {
         const val PAGE = 8_000
         const val LIMIT = 40_000
+        private const val MARGIN = 1_000
         const val BEGINNING = "These pages hold only the beginning of a longer text."
         private const val LINKS = "Its links:"
     }

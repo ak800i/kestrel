@@ -49,6 +49,7 @@ object RecordBuilder {
         is TraceEntry.Pinned -> record.copy(pin = entry.pin)
         TraceEntry.Acted -> record.copy(acted = true)
         TraceEntry.SecretTyped -> record.copy(secretTyped = true)
+        TraceEntry.WebUsed -> record.copy(webUsed = true)
         is TraceEntry.Loaded -> loaded(record, cut(entry.name))
         TraceEntry.SkillStarted -> record.copy(skillStarted = true)
     }

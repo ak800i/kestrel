@@ -33,6 +33,21 @@ class RedactorTest {
 
     private fun Redactor.screened(vararg texts: String): List<String> = screened(texts.toList())
 
+    // A long text is read in parts whose places never move, also when the vault learns a value between two readings.
+    @Test
+    fun aPlacedTextGivesItsPartsWithEverySecretWhole() {
+        val redactor = redactor()
+        val text = "one 483920 two 483920"
+        assertEquals(text, redactor.placed(text).part(0, text.length))
+        redactor.redact("Your code is 483920")
+
+        val placed = redactor.placed(text)
+
+        assertEquals("one [OTP_1] two [OTP_1]", placed.part(0, text.length))
+        assertEquals(listOf("one [OTP_1]", "[OTP_1] two ", "[OTP_1]"), listOf(placed.part(0, 7), placed.part(7, 15), placed.part(5, 8)))
+        assertEquals(listOf(4, 10, 10, 12), listOf(placed.after(4), placed.after(5), placed.after(10), placed.after(12)))
+    }
+
     @Test
     fun aCodeNearItsKeywordInEitherOrderAndBothScripts() {
         val redactor = redactor()

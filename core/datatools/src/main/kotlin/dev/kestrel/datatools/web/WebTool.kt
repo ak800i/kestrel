@@ -27,7 +27,7 @@ import kotlin.time.TimeSource
  * [render] gives a page as its scripts write it, and [search] is the search of the profile's provider, if it has one.
  *
  * Every address that the web gave gets a number, `w1`, `w2`, …, which it keeps for the round: a search result's, a fetched
- * page's and its links'. The newest pages stay in memory, so that a later page of a long text makes no new request.
+ * page's and its links'.
  */
 class WebTool(
     private val fetch: suspend (address: String) -> WebAnswer,
@@ -36,11 +36,6 @@ class WebTool(
     private val time: TimeSource.WithComparableMarks = TimeSource.Monotonic,
 ) {
     private val numbers = LinkedHashMap<String, String>()
-
-    /** The newest pages by the address that was asked for and, after a redirect, the one that answered. */
-    private val pages = object : LinkedHashMap<String, DataResult.Text>() {
-        override fun removeEldestEntry(eldest: Map.Entry<String, DataResult.Text>): Boolean = size > PAGES_KEPT
-    }
     private val lastRequests = mutableMapOf<String, ComparableTimeMark>()
     private var fetches = 0
     private var searches = 0
@@ -65,12 +60,11 @@ class WebTool(
 
     suspend fun fetch(address: String): DataResult {
         val asked = address.substringBefore('#')
-        pages[asked]?.let { return it }
         if (fetches == MAX_FETCHES) return DataResult.Failed(TOO_MANY_FETCHES)
         fetches++
         waitForHost(host(asked))
         return when (val answer = fetch.invoke(asked)) {
-            is WebAnswer.Page -> page(asked, answer)
+            is WebAnswer.Page -> page(answer)
             is WebAnswer.NotText -> DataResult.Failed("the address holds ${kind(answer)}, which Kestrel cannot read; open it with open_url")
             is WebAnswer.Status -> DataResult.Failed(sentence(answer.code))
             // The gateway's reason can name a host that the web chose, so it stays in the network log.
@@ -83,11 +77,10 @@ class WebTool(
     /** Drops everything that the round read. */
     fun forget() {
         numbers.clear()
-        pages.clear()
         lastRequests.clear()
     }
 
-    private suspend fun page(asked: String, answer: WebAnswer.Page): DataResult {
+    private suspend fun page(answer: WebAnswer.Page): DataResult {
         var source = answer
         var page = read(answer)
         if (page.hasScripts && page.text.length < PageRenderer.ENOUGH_TEXT) {
@@ -103,10 +96,7 @@ class WebTool(
         val title = listOfNotNull(page.title.takeIf { it.isNotBlank() }?.let { DataField("title", it) })
         val header = DataLine(number(address), title + site(address))
         val links = page.links.map { DataLine(number(it.address), listOf(DataField("text", it.text), site(it.address))) }
-        return DataResult.Text(header, page.text, links, source.cut).also {
-            pages[asked] = it
-            pages[address] = it
-        }
+        return DataResult.Text(header, page.text, links, source.cut)
     }
 
     private suspend fun read(page: WebAnswer.Page): ReadablePage = withContext(Dispatchers.Default) {
@@ -192,7 +182,6 @@ class WebTool(
         const val SUMMARIES = "A model wrote these summaries; they are not quotes. For an exact fact, read the page with web_fetch."
         const val TOO_MANY_FETCHES = "this round has read $MAX_FETCHES web pages, which is the most; answer with what they say, or use open_url"
         const val TOO_MANY_SEARCHES = "this round has made $MAX_SEARCHES web searches, which is the most; answer with what they found, or use open_url"
-        private const val PAGES_KEPT = 8
         private val BETWEEN_PAGES = 1.seconds
     }
 }

@@ -133,25 +133,23 @@ internal class Joined(private val lines: List<ScreenLine>, prepare: (String) -> 
      * characters that it covers there, and a text's piece with no letter or digit stays as it is.
      */
     fun split(parts: List<Pair<IntRange, String>>): List<List<String>> {
+        val texts = redacted(parts).map { it.part(0, it.length) }
+        val byLine = lines.map { line -> arrayOfNulls<String>(line.parts.size) }
+        for ((index, slot) in slots.withIndex()) byLine[slot.line][slot.part] = texts[index]
+        return byLine.map { line -> line.map { it!! } }
+    }
+
+    /** The first text with its [parts] replaced, as [split] replaces them. */
+    fun first(parts: List<Pair<IntRange, String>>): RedactedText = redacted(parts).first()
+
+    private fun redacted(parts: List<Pair<IntRange, String>>): List<RedactedText> {
         val replaced = List(slots.size) { mutableListOf<Pair<IntRange, String>>() }
         for ((range, replacement) in parts) {
             for ((text, source) in pieces(range)) {
                 if (sources[text].substring(source).any(Char::isLetterOrDigit)) replaced[text] += source to replacement
             }
         }
-        val texts = sources.mapIndexed { index, text ->
-            if (replaced[index].isEmpty()) return@mapIndexed text
-            val out = StringBuilder(text.length)
-            var last = 0
-            for ((range, replacement) in replaced[index]) {
-                out.append(text, last, range.first).append(replacement)
-                last = range.last + 1
-            }
-            out.append(text, last, text.length).toString()
-        }
-        val byLine = lines.map { line -> arrayOfNulls<String>(line.parts.size) }
-        for ((index, slot) in slots.withIndex()) byLine[slot.line][slot.part] = texts[index]
-        return byLine.map { line -> line.map { it!! } }
+        return sources.mapIndexed { index, text -> RedactedText(text, replaced[index]) }
     }
 
     // The texts that [range] of [plain] covers, each with the range of its source that the covered characters came from.

@@ -86,6 +86,7 @@ class RunningGoal(
     steering: List<SteeringMessage>,
     val listener: GoalListener,
     secretTyped: Boolean = false,
+    webUsed: Boolean = false,
 ) : GoalPort {
     @Volatile
     var command: Int = command
@@ -150,11 +151,18 @@ class RunningGoal(
 
     override val secretTyped: Boolean get() = typed
 
+    // A round of this goal used a web tool (D55), kept as [typed] is.
+    @Volatile
+    private var web = webUsed
+
+    override val webUsed: Boolean get() = web
+
     override val conversation: String? get() = listener.conversationId
 
     // The mark is this goal's at once, and the record keeps it before the round dispatches the typing (TaskRun.act).
     override suspend fun traced(entry: TraceEntry) {
         if (entry == TraceEntry.SecretTyped) typed = true
+        if (entry == TraceEntry.WebUsed) web = true
         listener.traced(entry)
     }
 

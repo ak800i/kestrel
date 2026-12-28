@@ -270,8 +270,8 @@ class GoalRunner(
             }
             if (GoalHold.of(result) != null || ready == null) return
             val recording = result.recording
-            // Only a round that ran has steps to keep, in the context that it ran in.
-            if (recording != null) kept = Kept(recording, clock.wallMillis(), ready.context)
+            // "That" is the newest finished goal: one without a recording leaves nothing to save, never an older goal's steps.
+            if (result.end == EndReason.FINISHED) kept = recording?.let { Kept(it, clock.wallMillis(), ready.context) }
             // Spec 22.5.7 and 22.8.1 (plan 8E): a verified round's suggestions join its turn, on every channel; the end
             // carries them, so that the transcript takes them after the turn's answer.
             if (!stopped) end = end.copy(suggestions = result.suggestions.map { it.id })

@@ -133,8 +133,8 @@ data class TurnSummary(
             )
             is TurnEvent.ResultSent -> TurnSummary(
                 request = run.request, step = run.step, call = run.call, tool = run.tool, status = run.status,
-                text = run.line?.let(::short), millis = run.actionMillis, cut = cut,
-            )
+                text = run.line?.let(::short), millis = run.actionMillis, cut = cut, credits = run.spent?.credits,
+            ).let { summary -> run.spent?.let { summary.withTokens(it.usage) } ?: summary }
             is TurnEvent.MessageSent -> TurnSummary(message = run.kind, afterStep = run.afterStep, text = short(run.text), cut = cut)
             is TurnEvent.GuidanceArrived -> TurnSummary(afterStep = run.afterStep, references = run.references, cut = cut)
             is TurnEvent.RunEnded -> TurnSummary(

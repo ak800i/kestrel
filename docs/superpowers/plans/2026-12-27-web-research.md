@@ -65,7 +65,7 @@ The owner has no steps of his own to take.
 
 - Numbers work as `find_media`'s `m1` does. The model never copies a long address, and Kestrel knows that a number is an address that the web gave in this task. The table goes when the task ends.
 - A call of `web_search` without a search service gets, by the rule `TOOL_OFF`: "Kestrel has no web search. Open a search on the screen with open_url, or read a page whose address you know with web_fetch."
-- Both tools go at the end of the tool list (spec 11.4). They are never recorded in a routine.
+- Both tools go at the end of the tool list (spec 11.4). A task that used one is never recorded as a routine.
 - They ask no permission and open nothing on the screen, so the owner can keep using the phone's current app.
 
 ### 4. How a page is fetched
