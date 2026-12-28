@@ -310,7 +310,7 @@ The scoreboard writes only task names, numbers, commits and the names of trial f
 
 ## The learning series
 
-`scripts\eval.ps1 learning --device $serial` runs the learning loop's checks (design spec, sections 22.5.7 and 22.8) dry on a test AVD, kestrel-api37 or its clean twin kestrel-api37b ([The test AVDs](testing.md#the-test-avds)), with the scripted model and never live. Each task runs in an evaluation session of its own, which learns by its debug-only switch (`customization-eval -Do open` with `--ez learning true`), never in your context. Before the first run, the series checks that every dry script of its runs and checks is there. Its five tasks, in their order:
+`scripts\eval.ps1 learning --device $serial` runs the learning loop's checks (design spec, sections 22.5.7 and 22.8) dry on a test AVD, kestrel-api37 or its clean twin kestrel-api37b ([The test AVDs](testing.md#the-test-avds)), with the scripted model. `--live`, on kestrel-api37 only, runs one check alone, `skill-offer-live`: the two commands of `skill-offer` with their script, and then the draft by the profile's own model, one request. Kestrel stages a draft only when at least one phrasing of it is one that the routine carries out word for word, so the check passes when the model writes such phrasings; a failure names its step (`#no-offer`, `#not-drafted` or `#not-approved`). Each task runs in an evaluation session of its own, which learns by its debug-only switch (`customization-eval -Do open` with `--ez learning true`), never in your context. Before the first run, the series checks that every dry script of its runs and checks is there. Its five tasks, in their order:
 
 | Task | Fixture | Commands and dry script | What its check reads |
 |---|---|---|---|
