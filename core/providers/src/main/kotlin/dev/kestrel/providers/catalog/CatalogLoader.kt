@@ -97,10 +97,11 @@ object CatalogLoader {
     /** The Copilot price of a model, by its ID first and then by its normalised name (design D12). */
     fun copilotPrice(copilot: CopilotOverrides, modelId: String, modelName: String?): CopilotPrice? =
         copilot.models.firstOrNull { it.id == modelId }
-            ?: copilot.models.firstOrNull { entry ->
-                val name = normalise(entry.name)
-                name == normalise(modelId) || (modelName != null && name == normalise(modelName))
-            }
+            ?: copilot.models.firstOrNull { isNamed(it.name, modelId, modelName) }
+
+    /** Whether [name] is the normalised ID or name of a model. */
+    fun isNamed(name: String, modelId: String, modelName: String?): Boolean =
+        normalise(name).let { it == normalise(modelId) || (modelName != null && it == normalise(modelName)) }
 
     /** Lower case, with spaces, hyphens and underscores removed: "GPT-6.1 Terra" and "gpt-6.1-terra" both give "gpt6.1terra". */
     fun normalise(name: String): String = name.lowercase().filterNot { it == ' ' || it == '-' || it == '_' }

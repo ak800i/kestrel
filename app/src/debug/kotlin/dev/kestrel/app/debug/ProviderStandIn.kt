@@ -10,7 +10,7 @@ import mockwebserver3.RecordedRequest
  * answers Copilot's three routes and its model list with copies of plan 4C's Copilot fixtures, held in code because the
  * APK has no JVM test resources. It calls only `start`, its dispatcher, `url` and `close`, so that it names no type that
  * the audit flags. Each answer fits the live cases of the hook provider-live: a short text, a call of `get_number` and
- * then a final answer with the number, the word of the test picture, and a JSON action. It reads a request's body only to
+ * then a final answer with the number, the word of the test picture, a JSON action, and a web search with one cited page. It reads a request's body only to
  * choose the answer, and never logs it; MockWebServer keeps each request, with its body, in memory until the stand-in
  * closes, and those bodies hold only the hook's fixed test prompts and picture.
  */
@@ -29,7 +29,7 @@ internal class ProviderStandIn : AutoCloseable {
                 val body = request.body?.utf8().orEmpty()
                 return when (request.url.encodedPath) {
                     "/models" -> json(MODELS)
-                    "/responses" -> events(responses(answer(body)))
+                    "/responses" -> events(if ("\"web_search\"" in body) SEARCH else responses(answer(body)))
                     "/chat/completions" -> events(chatCompletions(answer(body)))
                     "/v1/messages" -> events(anthropic(answer(body)))
                     else -> MockResponse.Builder().code(404).build()
@@ -106,6 +106,12 @@ internal class ProviderStandIn : AutoCloseable {
     }
 
     companion object {
+        private const val SEARCH = """data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","model":"stand-in","output":[""" +
+            """{"type":"web_search_call","status":"completed","action":{"type":"search","sources":[{"type":"url","url":"https://a.example/"}]}},""" +
+            """{"type":"message","content":[{"type":"output_text","text":"A page. ([a.example](https://a.example/))","annotations":[""" +
+            """{"type":"url_citation","title":"A","url":"https://a.example/","start_index":8,"end_index":41}]}]}],""" +
+            """"usage":{"input_tokens":120,"output_tokens":8}}}""" + "\n\n"
+
         /** The number that `get_number` returns and the final answer must contain. */
         const val NUMBER = 4721
 

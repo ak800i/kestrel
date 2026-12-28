@@ -110,6 +110,7 @@ internal class AppModels(
         NO_LIMITS,
         report = report,
         roles = { current -> roles(current).let { it.copy(lightweight = PinnedModels.profileModel(it, lightweight)) } },
+        webSearch = graph.webSearch,
     )
 
     override fun toString(): String = "AppModels"
