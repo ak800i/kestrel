@@ -11,6 +11,20 @@ Kestrel sends each profile's requests in its provider's request style, one of ei
 <!-- Plan 4B: request styles -->
 Profiles are set up on the page "Providers and profiles" of Kestrel's settings. A profile signs in with an API key; with a device code (GitHub Copilot, xAI and MiniMax: the page shows a code, and you approve it in a browser on any device); with a browser sign-in in a Custom Tab (the ChatGPT plan, through OpenAI's Sign in with ChatGPT for open-source apps, and OpenRouter), which redirects to a temporary server on the phone's loopback address; with an imported credential (Bedrock's keys, or a Vertex service-account file, of which Kestrel keeps only the four fields that it needs); or with a server address (Ollama, LM Studio and the other local servers). Every sign-in runs in a foreground service whose notification has a Cancel action. "Check" tries the profile before it is saved, and the page then offers the models for the lightweight and the versatile role. The sign-ins of Copilot, xAI and MiniMax borrow another program's client, so each has a switch on the page with the links to its provider's terms; only Copilot's is on until you turn the others on. The ChatGPT plan's sign-in and requests are tested against mock servers only, so whether OpenAI accepts Kestrel's registration is untested. Each profile's page shows its models, the cost this month and last month, and for Copilot the remaining allowance when you tap "Check allowance". The page says when the profile's model list was read; "Refresh models" reads it again from the provider, says which models are new, and says when a chosen model is not offered any more, which stays chosen until you choose another. Tap a role's model to choose another in the model picker, which has a search field and shows each model's context window, price and abilities (design spec, section 10.6).
 
+## Copilot's web search
+
+A Copilot profile can search the web, and no other provider's profile can (`ProfileClient.hasWebSearch` and `search`). The search is a request to one of Copilot's models on `/responses` with OpenAI's hosted tool `web_search`. The profile's lightweight model runs it when Copilot serves that model on `/responses`; otherwise GPT-6 Luna does, when the subscription offers it. A model that is pinned to a conversation does not change this, because it can cost far more. No task uses the search yet.
+
+**GitHub does not document this tool for Copilot's API, so it may stop working at any time.** A search then fails with a reason, and nothing else in Kestrel depends on it.
+
+- **Results.** A search gives up to 8 pages, each with a title, an address and a summary. The title and the `https` address come only from the search's own citations; an address that the model merely wrote is left out. The summary is the model's own sentence about the page, not a quote from it. The search reports no dates.
+- **Failures.** A search that fails names one reason: not available, refused, timed out, unreachable, not searched (the model answered from memory) or unreadable. It has a limit of 30 s and is never tried again.
+- **Cost.** Each search costs tokens like any model request and counts in the month's spending. On 2026-12-28, 18 of 18 searches worked. Seventeen took 2 to 7 s and cost 0.05 to 0.16 AI Credits each by Kestrel's prices; the first took 9 s and cost 0.18. Copilot's replies name no credits, and GitHub's price list names no extra fee for a search (read on 2026-12-28).
+
+Copilot's MCP endpoint (`/mcp/`) is not used: on 2026-12-28 it offered the owner's account 50 GitHub tools and no web search.
+
+`scripts\provider-check.ps1 -Serial <serial> -Case search` runs one search with a fixed query and prints only counts, tokens, credits and the time.
+
 ## Testing the providers live
 
 **Catalogue only (plan 9A, C3).** With this debug build installed, the `kestrel-api37` lock held, the emulator's serial verified and the stand-in off, run on the owner's PC:

@@ -63,6 +63,11 @@ Describe 'The helpers of the live cases of sub-project 4' {
         @(Get-LivePlan -Case '' -Model '').Case | Should -Not -Contain 'catalogue'
     }
 
+    It 'runs the search without a model, and leaves it out of the whole plan' {
+        @(Get-LivePlan -Case 'search' -Model '').Case | Should -Be 'search'
+        @(Get-LivePlan -Case '' -Model '').Case | Should -Not -Contain 'search'
+    }
+
     It 'tries the next model only when the subscription does not offer one, and writes one line per case' {
         Test-ModelMissing (ConvertFrom-LiveAnswer 'case=text outcome=failed error=the-subscription-does-not-offer-this-model') | Should -BeTrue
         Test-ModelMissing (ConvertFrom-LiveAnswer 'case=text outcome=failed error=Timeout') | Should -BeFalse

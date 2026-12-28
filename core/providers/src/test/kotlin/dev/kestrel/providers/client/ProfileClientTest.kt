@@ -19,10 +19,17 @@ import dev.kestrel.providers.cost.Price
 import dev.kestrel.providers.http.NoAuth
 import dev.kestrel.providers.http.ProviderError
 import dev.kestrel.providers.http.ProviderException
+import dev.kestrel.providers.http.RequestMeta
 import dev.kestrel.providers.profiles.ModelRole
 import dev.kestrel.providers.profiles.Profile
 import dev.kestrel.providers.profiles.ProfileModel
 import dev.kestrel.providers.profiles.ProvidersSetting
+import dev.kestrel.providers.search.WebSearch
+import dev.kestrel.providers.search.WebSearchAnswer
+import dev.kestrel.providers.search.WebSearchFailure
+import dev.kestrel.providers.search.WebSearchOutcome
+import dev.kestrel.providers.search.WebSearchReply
+import dev.kestrel.providers.search.WebSearchResult
 import dev.kestrel.providers.signin.SignInFixtures.catalog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -156,6 +163,82 @@ class ProfileClientTest {
         // 1,000 input tokens at $10 and 500 output tokens at $20 per million: $0.02, the pinned model's price.
         assertEquals(0.02, light.cost.usd, 1e-9)
         assertEquals("test-model", client.profile.lightweight.id)
+    }
+
+    /** A search with [model], whose calls run [answer]; it records the model that each target names. */
+    private class FakeSearch(private val model: ProfileModel?, private val answer: suspend () -> WebSearchAnswer) : WebSearch {
+        val sent = mutableListOf<String>()
+
+        override suspend fun model(profile: Profile): ProfileModel? = model
+
+        override suspend fun search(query: String, target: ModelTarget, meta: RequestMeta): WebSearchAnswer {
+            sent += target.sentModelId
+            return answer()
+        }
+    }
+
+    private fun searching(search: WebSearch?): ProfileClient {
+        val stored = profile()
+        return ProfileClient(
+            stored, catalog, MutableStateFlow(ProvidersSetting(listOf(stored))),
+            { current, role -> target().copy(model = ModelEntry(current.model(role).id, "Model"), sentModelId = current.model(role).id) }, { error("no chat request") }, { true },
+            spend = { id, _, credits, tokens -> spent += Triple(id, credits, tokens) }, limits = NoLimits, clock = { 1_800_000_000_000L }, webSearch = search,
+        )
+    }
+
+    @Test
+    fun aSearchRunsWithTheSearchsModelAlsoUnderAPinAndCountsItsCostEvenWithoutResults() = runTest {
+        val found = WebSearchOutcome.Found(listOf(WebSearchResult("Page", "https://a.example/", "A summary.")))
+        val pinned = ProfileModel("pinned-model", price = Price(input = 10.0, output = 20.0))
+        val model = ProfileModel("search-model", price = Price(input = 1.0, output = 2.0))
+        for (outcome in listOf(found, WebSearchOutcome.Failed(WebSearchFailure.NOT_SEARCHED))) {
+            spent.clear()
+            val search = FakeSearch(model) { WebSearchAnswer(outcome, Usage(1_000, 500)) }
+
+            val reply = searching(search).withRoles { it.copy(lightweight = pinned, versatile = pinned) }.search("test")
+
+            assertEquals(outcome, reply.outcome)
+            assertEquals(Usage(1_000, 500), reply.usage)
+            assertEquals(0.2, reply.cost!!.credits, 1e-9)
+            assertEquals(listOf("search-model"), search.sent)
+            assertEquals(1_500L, spent.single().third)
+        }
+    }
+
+    @Test
+    fun onlyAProfileWhoseProviderNamesASearchModelHasASearch() = runTest {
+        val without = FakeSearch(null) { error("no search") }
+
+        assertTrue(searching(FakeSearch(ProfileModel("search-model")) { error("not called") }).hasWebSearch())
+        for (search in listOf(null, without)) {
+            assertEquals(false, searching(search).hasWebSearch())
+            val outcome = searching(search).search("test").outcome as WebSearchOutcome.Failed
+            assertEquals(WebSearchFailure.NOT_AVAILABLE, outcome.failure)
+        }
+        assertEquals(emptyList<String>(), without.sent)
+    }
+
+    @Test
+    fun aSearchThatFailsOrTakesTooLongIsNotTriedAgainAndCostsNothing() = runTest {
+        val slow = FakeSearch(ProfileModel("search-model")) { awaitCancellation() }
+        assertEquals(WebSearchReply(WebSearchOutcome.Failed(WebSearchFailure.TIMED_OUT)), searching(slow).search("test"))
+        assertEquals(30_000L, currentTime)
+        assertEquals(1, slow.sent.size)
+
+        for ((error, failure) in listOf(
+            ProviderError.QuotaOrPolicy(403) to WebSearchFailure.REFUSED,
+            ProviderError.BadRequest(400, null) to WebSearchFailure.REFUSED,
+            ProviderError.RateLimited(null) to WebSearchFailure.REFUSED,
+            ProviderError.Timeout to WebSearchFailure.TIMED_OUT,
+            ProviderError.ServerError(503) to WebSearchFailure.UNREACHABLE,
+            ProviderError.Malformed to WebSearchFailure.UNREADABLE,
+        )) {
+            val search = FakeSearch(ProfileModel("search-model")) { throw ProviderException(error) }
+            assertEquals(WebSearchReply(WebSearchOutcome.Failed(failure, error)), searching(search).search("test"))
+            assertEquals(1, search.sent.size)
+        }
+        assertEquals(30_000L, currentTime)
+        assertEquals(emptyList<Triple<String, Double, Long>>(), spent)
     }
 
     @Test
