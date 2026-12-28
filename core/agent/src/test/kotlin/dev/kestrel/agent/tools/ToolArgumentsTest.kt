@@ -54,7 +54,7 @@ class ToolArgumentsTest {
     }
 
     private fun parse(name: String, json: String, table: ObservationTable = this.table): ParsedCall =
-        ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, table, vault)
+        ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, table, vault, Capabilities.ALL)
 
     private fun valid(name: String, json: String): AgentCall = (parse(name, json) as ParsedCall.Valid).call
 
@@ -268,7 +268,7 @@ class ToolArgumentsTest {
 
     @Test
     fun aSlidersTargetMustBeASliderAndItsPercentFrom0To100() {
-        fun parse(name: String, json: String) = ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, sliders, vault)
+        fun parse(name: String, json: String) = ToolArguments.parse(name, Json.parseToJsonElement(json).jsonObject, sliders, vault, Capabilities.ALL)
 
         assertEquals(
             ParsedCall.Valid(AgentCall.SetSlider(2, 30, "dim it", Category.ORDINARY_SETTINGS)),
@@ -414,6 +414,10 @@ class ToolArgumentsTest {
         assertEquals(AgentCall.WebFetch("w12", 3) to "w12", numbered to numbered.number)
         val typed = valid("web_fetch", """{"address": " https://kestrel.example/a "}""") as AgentCall.WebFetch
         assertEquals(AgentCall.WebFetch("https://kestrel.example/a", 1) to null, typed to typed.number)
+        val longest = "https://kestrel.example/".padEnd(2_048, 'a')
+        assertEquals(AgentCall.WebFetch(longest), valid("web_fetch", """{"address": "$longest"}"""))
+        assertEquals("The argument address is longer than 2048 characters.", invalid("web_fetch", """{"address": "${longest}a"}"""))
+        assertEquals(CallFault(CallRule.TOO_LONG, "address"), fault("web_fetch", """{"address": "${longest}a"}"""))
         assertEquals(CallFault(CallRule.OUT_OF_RANGE, "page"), fault("web_fetch", """{"address": "w1", "page": 0}"""))
         for (address in listOf("http://kestrel.example/", "kestrel.example", "w", "w1 w2", "m1", "file:///sdcard/a.txt")) {
             assertEquals(address, CallFault(CallRule.BAD_FORMAT, "address"), fault("web_fetch", """{"address": "$address"}"""))

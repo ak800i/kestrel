@@ -42,7 +42,6 @@ object LinkCheck {
     private const val HTTPS_ONLY = "Only https links."
     private const val UNREADABLE = "The link cannot be read."
     private const val PLACEHOLDER = "Kestrel never sends a placeholder's value to the web."
-    private val LONG_NUMBER = Regex("[0-9]{6,}")
 
     /** The hosts whose links can send a message by themselves, with every host below them. */
     private val MESSENGER_HOSTS = setOf(
@@ -111,13 +110,11 @@ object LinkCheck {
 
     /**
      * Checks the words of a web search (spec 12.1, D55), which go only to Kestrel's one search service, never to a host that a page chose, so they read,
-     * unless they hold an e-mail address or a run of 6 or more digits that he did not say himself.
+     * unless they hold an e-mail address or a number of 6 or more digits, however it is written, that he did not say himself.
      */
     fun search(query: String, task: TaskSafety): LinkVerdict {
         if (Placeholders.holdsOne(query)) return LinkVerdict.Refused(PLACEHOLDER)
-        val plain = Normalizer.plain(query).text
-        val his = EmailRecipients.EMAIL.findAll(plain).all { task.owner.names(it.value) } &&
-            LONG_NUMBER.findAll(plain).all { number -> task.owner.digits.any { number.value in it } }
+        val his = task.owner.saidAddressesOf(query) && task.owner.saidNumbersOf(query)
         return LinkVerdict.Allowed(if (his) Category.READING else Category.SENDING)
     }
 
@@ -125,13 +122,14 @@ object LinkCheck {
      * Whether the owner named [link] himself (D32 item 12; spec 12.3), in his own words, which never hold a text of the
      * screen, a data tool or the model: an https link by its host's labels ([OwnerText.namesHost]), the host that `URI`
      * reads after any userinfo; any other link as a whole ([OwnerText.names]), because in `whatsapp://send?…`,
-     * `viber://forward?…` or `tg://share?…` the "host" is an action word that most messaging requests hold (D12).
+     * `viber://forward?…` or `tg://share?…` the "host" is an action word that most messaging requests hold (D12). An e-mail
+     * address in such a link counts as his only as a whole address ([OwnerText.saidAddressesOf]).
      */
     internal fun fromOwner(link: String, owner: OwnerText): Boolean {
         val text = link.trim()
         val https = SCHEME.find(text)?.groupValues?.get(1).equals("https", ignoreCase = true)
         val host = if (https) hostOf(text) else null
-        return if (host != null) owner.namesHost(host) else owner.names(text)
+        return if (host != null) owner.namesHost(host) else owner.names(text) && owner.saidAddressesOf(decode(text, plusIsSpace = false) ?: text)
     }
 
     /**

@@ -118,4 +118,24 @@ class PhoneNumbersTest {
         assertEquals("*#06#", PhoneNumbers.dialable("*\u20E3#\u20E306#"))
         for (text in listOf("\u20E3112", "x\u0332112", "112,\u0332")) assertNull(text, PhoneNumbers.dialable(text))
     }
+
+    // 1.4.0: what leaves the phone counts every long number, also those that "Copy this phone number" leaves out.
+    @Test
+    fun everyLongNumberCountsButForCompleteValidDatesAndTimes() {
+        assertEquals(listOf("+381601234567", "0112345678"), PhoneNumbers.numbers("+381 (0)60 123-45-67 or 011/234 5678"))
+        assertEquals(listOf("1250000", "44812345"), PhoneNumbers.numbers("1.250.000 at 44.812345"))
+        assertEquals(listOf("06028122026"), PhoneNumbers.numbers("060 28 12 2026"))
+        assertEquals(listOf("30022026"), PhoneNumbers.numbers("30.02.2026"))
+        assertEquals(emptyList<String>(), PhoneNumbers.numbers("29.02.2028, 2026-12-28 10:30, May 3, 2026 and room 12345"))
+    }
+
+    @Test
+    fun aNumberIsTheSameWithAndWithoutItsCountryPrefixAndNeverByAPart() {
+        for ((a, b) in listOf("+381601234567" to "0601234567", "00381601234567" to "+381601234567", "+12025550143" to "2025550143", "381601234567" to "+381601234567")) {
+            assertTrue("$a $b", PhoneNumbers.sameWhole(a, b) && PhoneNumbers.sameWhole(b, a))
+        }
+        for ((a, b) in listOf("0601234567" to "1234567", "+381601234567" to "1234567", "0601234567" to "0601234568", "+381601234567" to "+382601234567")) {
+            assertFalse("$a $b", PhoneNumbers.sameWhole(a, b) || PhoneNumbers.sameWhole(b, a))
+        }
+    }
 }

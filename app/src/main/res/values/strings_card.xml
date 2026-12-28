@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The buttons of Kestrel's question card (design 10.3 of sub-project 7; plan 7F). -->
 <resources>
+    <string name="card_more">Scroll to read the rest ↓</string>
     <string name="card_yes">Yes</string>
     <string name="card_always">Always for this app</string>
     <string name="card_no">No</string>

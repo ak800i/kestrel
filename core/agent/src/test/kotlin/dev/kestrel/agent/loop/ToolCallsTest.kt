@@ -154,7 +154,7 @@ class ToolCallsTest {
 
     @Test
     fun aCallWhoseArgumentsAreWrongGetsAFailedResultWithWhatWasWrong() {
-        val expected = ToolArguments.parse(Tools.TAP, tap(9), table, vault) as ParsedCall.Invalid
+        val expected = ToolArguments.parse(Tools.TAP, tap(9), table, vault, Capabilities.ALL) as ParsedCall.Invalid
 
         val reply = ToolCalls.read(response(call("a", Tools.TAP, tap(9)), call("b", Tools.TAP, tap(1))), table, vault, Quoting.OFF)
 
