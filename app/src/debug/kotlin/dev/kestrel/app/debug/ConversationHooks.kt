@@ -112,7 +112,7 @@ internal class ConversationHooks(private val graph: AppGraph, private val contex
         // The open conversation's transcript by kinds and counts only (plan 8A), which :tools:eval's restart task reads.
         Control.TRANSCRIPT_CHECK -> ConversationHookAnswers.transcript(transcriptOf(graph.conversations.view.value.id))
         // A run of :tools:eval begins its ledger before its first command (plan 8F's fix 91), which drops earlier runs'.
-        Control.REQUESTS_BEGIN -> if (RunLedger.begin()) "ledger=begun" else throw HookError("the hooks' rule has not started")
+        Control.REQUESTS_BEGIN -> if (RunLedger.begin()) "ledger=begun".also { AuditReasons.begin() } else throw HookError("the hooks' rule has not started")
         // The requests of the run's conversations in its ledger (plan 8F's fix 91), also those that an act of the owner's
         // reached, which a run of :tools:eval reads before its restores delete them, whatever conversation is open now.
         Control.REQUESTS_CHECK -> ConversationHookAnswers.requests(RunLedger.reads { transcriptOf(it) })

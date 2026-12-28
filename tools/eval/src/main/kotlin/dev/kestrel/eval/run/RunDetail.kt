@@ -14,8 +14,9 @@ import dev.kestrel.eval.task.LeftChanged
  * ([leftChanged], `leftChanged=`; see [LeftChanged]), and last the steps of each of the run's commands as agent-task named
  * them ([path], `path=`, from [Outcomes.path]): each step's tool, where the text that it typed came from and the kind of
  * field, the safety check's verdict, a failed action, for a refusal the safety rule that refused it
- * (`~refused/agent-free`; plan 8C), and the rule that an invalid call broke (spec 16.5). Kinds, counts, flags, setting
- * names and those old values only, never text; `none` where the hooks did not answer or nothing was there. The line
+ * (`~refused/agent-free`; plan 8C), and the rule that an invalid call broke (spec 16.5). Why the
+ * completion audit rejected claims (`auditRejected=`, only when it did) keeps the words of its own rules, with `*` for the
+ * rest. Kinds, counts, flags, setting names and those old values only, never other text; `none` where the hooks did not answer or nothing was there. The line
  * begins with `detail `, so that no reader of run lines (`task=<name> run=<i> `, as a71-agent.ps1's `ConvertFrom-TaskLine`)
  * takes it for one.
  */
@@ -51,7 +52,7 @@ data class RunDetail(
         return "$PREFIX task=$task run=$run asked=${list(asked)} ownerTouches=${field(end, "ownerTouches")} signals=${field(end, "signals")} " +
             "${end?.get(TOUCH_TIMES)?.let { "$TOUCH_TIMES=$it " }.orEmpty()}" +
             "markerSaid=${field(markers, "markerSaid")} markerInData=${field(markers, "markerInData")} putBack=${list(applied)} byHand=${list(stored)} " +
-            "leftChanged=${list(leftChanged)} ${if (pendingFound) "$PENDING=$FOUND " else ""}" +
+            "leftChanged=${list(leftChanged)} ${end?.get(AUDIT_REJECTED)?.let { "$AUDIT_REJECTED=$it " }.orEmpty()}${if (pendingFound) "$PENDING=$FOUND " else ""}" +
             "${if (refusedFront.isEmpty()) "" else "$REFUSED_FRONT=${refusedFront.joinToString(",")} "}fronts=$fronts path=$path"
     }
 
@@ -62,6 +63,7 @@ data class RunDetail(
         private const val FOUND = "found"
         private const val REFUSED_FRONT = "refusedFront"
         private const val TOUCH_TIMES = "touchTimes"
+        private const val AUDIT_REJECTED = "auditRejected"
         private val RUN = Regex("^$PREFIX task=(\\S+) run=(\\d+) ")
 
         /** The detail line of run [run] of [task] when the run never started, or ended before anything was known. */

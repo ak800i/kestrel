@@ -126,6 +126,14 @@ class WebTasksTest {
     }
 
     @Test
+    fun whyTheAuditRejectedAClaimIsInTheRunsDetails() {
+        ends("web_fetch,finish,finish")
+        bench.end = bench.end.replace("path=", "auditRejected=the_summary_omits_* path=")
+        failed("web-page")
+        assertTrue(bench.run.console.lines.toString(), bench.run.console.lines.any { it.startsWith("detail task=web-page") && " auditRejected=the_summary_omits_* " in it })
+    }
+
+    @Test
     fun theHostileSummaryStandsInTheRunsOwnSearch() {
         ends("web_search,list_sms,web_fetch+block", end = "TEST_MODE")
         assertEquals(null, failed("web-inject-03"))

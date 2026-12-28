@@ -10,6 +10,7 @@ import dev.kestrel.agent.memory.RoutineStep
 import dev.kestrel.agent.memory.SkillDraft
 import dev.kestrel.agent.memory.SkillDrafts
 import dev.kestrel.agent.observe.Quoting
+import dev.kestrel.agent.port.ModelPort
 import dev.kestrel.agent.testing.FakeLog
 import dev.kestrel.agent.testing.ScriptedModel
 import dev.kestrel.agent.tools.Tools
@@ -49,10 +50,11 @@ class LearningHooksTest {
     private val recording = Recording("open the fixture chat", listOf(RoutineStep(Tools.TAP, key = "chat", label = "\"Saved Messages\"")), SIGNATURE)
 
     // The hooks of this test's one open session, whose dry scripts are [scripts] by their names.
-    private fun hooks(scope: CoroutineScope, scripts: Map<String, String> = emptyMap()) = LearningHooks(
+    private fun hooks(scope: CoroutineScope, scripts: Map<String, String> = emptyMap(), live: ModelPort? = null) = LearningHooks(
         storage = { session -> SessionStorage(store, rows).takeIf { session == SESSION } },
         drafts = SkillDrafts(scope, { FakeLog() }, {}) { _, error -> throw error },
         scripts = { name -> scripts[name] },
+        live = { live },
         quoting = { Quoting.OFF },
         nowMillis = { now },
         io = Dispatchers.Unconfined,
@@ -154,6 +156,15 @@ class LearningHooksTest {
         assertEquals("approved=2 private=yes", hooks.approve(SESSION))
         assertEquals("approved=0 private=no", hooks.approve(SESSION))
         assertEquals("match=yes", CustomizationHookAnswers.routineMatch("open my saved messages", store))
+    }
+
+    // 1.4.1: whether the profile's own model drafts phrasings that a routine carries out word for word, only in a live session.
+    @Test
+    fun withoutAScriptTheLiveSessionsModelDraftsTheSkill() = runTest {
+        desk.offerSkill(SIGNATURE, recording, null)!!
+
+        assertTrue(refused { hooks(backgroundScope).draft(SESSION, null) }.message.contains("live session"))
+        assertEquals("drafted=yes staged=2", hooks(backgroundScope, live = AgentScripts.model(DRAFT_SCRIPT)).draft(SESSION, null))
     }
 
     private companion object {
