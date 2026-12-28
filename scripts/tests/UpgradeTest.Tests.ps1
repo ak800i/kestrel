@@ -10,6 +10,16 @@ BeforeAll {
 }
 
 Describe 'The upgrade test' {
+    It 'reads only the checked choice on the Network access page after the update' {
+        $restricted = '<node class="android.widget.RadioButton" checked="true"><node text="Restricted"/></node>'
+        $full = '<node class="android.widget.RadioButton" checked="false"><node text="Full"/></node>'
+        Get-UpgradeNetworkAccess "<hierarchy>$restricted$full</hierarchy>" | Should -BeExactly 'Restricted'
+        Get-UpgradeNetworkAccess "<hierarchy>$($restricted.Replace('true','false'))$($full.Replace('false','true'))</hierarchy>" |
+            Should -BeExactly 'Full'
+        Get-UpgradeNetworkAccess "<hierarchy>$restricted$($full.Replace('false','true'))</hierarchy>" | Should -BeExactly 'unknown'
+        Get-UpgradeNetworkAccess '<hierarchy><node text="Restricted"/></hierarchy>' | Should -BeExactly 'unknown'
+    }
+
     It 'accepts only its own disposable AVD' {
         Test-UpgradeTestAvdAnswer @('kestrel-release-test', 'OK') | Should -BeTrue
         Test-UpgradeTestAvdAnswer @('kestrel-api37', 'OK') | Should -BeFalse
