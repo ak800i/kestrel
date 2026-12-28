@@ -156,24 +156,24 @@ class RoutineRequestReplayTest {
     // Review of 1.4.1, 4: a row's button has no name of its own, so another row's stands in its place another day.
     @Test
     fun anElementThatIsNotUniqueOnItsScreenIsNeverPressed() = runTest {
-        fun screen(rows: Int, clickable: Boolean = false) = ScreenBuilder.screen(Screens.MESSENGER) {
+        fun screen(rows: Int, clickable: Boolean = false, label: String = "Join") = ScreenBuilder.screen(Screens.MESSENGER) {
             val list = list("Messages", 300, 2000, viewId = "messages")
-            repeat(rows) { index -> button("Join", 320 + index * 140, parent = if (clickable) row("Row $index", 320 + index * 140, list) else list) }
+            repeat(rows) { index -> button(label, 320 + index * 140, parent = if (clickable) row("Row $index", 320 + index * 140, list) else list) }
         }
-        fun routine(on: ScreenSnapshot) = Routine(
-            "Join", listOf("press join"), emptyList(),
-            listOf(RoutineStep(Tools.TAP, key = on.elements.first { it.label == "Join" }.key, label = "Join", className = "android.widget.Button", arguments = tap)),
+        fun routine(on: ScreenSnapshot, label: String) = Routine(
+            "Press", listOf("press $label"), emptyList(),
+            listOf(RoutineStep(Tools.TAP, key = on.elements.first { it.label == label }.key, label = label, className = "android.widget.Button", arguments = tap)),
         )
         val alone = ScreenBuilder.screen(Screens.MESSENGER) { button("Join", 320) }
         val two = ScreenBuilder.screen(Screens.MESSENGER) { repeat(2) { button("Join", 320 + it * 140) } }
 
-        for (screen in listOf(screen(1), screen(1, clickable = true), screen(2), two)) {
-            val harness = replay(routine(screen), screen, "Press join")
+        for ((screen, label) in listOf(screen(1) to "Join", screen(1, clickable = true, "Reschedule") to "Reschedule", screen(2) to "Join", two to "Join")) {
+            val harness = replay(routine(screen, label), screen, "Press $label")
             assertTrue("$screen", harness.screen.actions.isEmpty())
             assertEquals(ReplayOutcome.NotCounted, harness.guidance.uses.recorded.single().routine!!.outcome)
             assertTrue(harness.requestText(0).contains("its element is one of several like it"))
         }
-        assertEquals(1, replay(routine(alone), alone, "Press join").screen.actions.size)
+        assertEquals(1, replay(routine(alone, "Join"), alone, "Press join").screen.actions.size)
     }
 
     private companion object {

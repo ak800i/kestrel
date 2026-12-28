@@ -127,8 +127,9 @@ class RoutineMakerTest {
         assertEquals(SaveResult.NotSaved(RoutineMaker.OTHER_NEXT_TIME), maker(unsaid, store).save("Meeting", alarm, "task-1-0a1b2c3d", owner))
         assertTrue(store.routines.isEmpty() && owner.asked.isEmpty())
 
-        val said = ScriptedModel(listOf(reply("set an alarm for 7:30", "wake me at half past seven", "alarm at 7:30 please")))
+        val said = ScriptedModel(listOf(reply("set an alarm for 7:30", "wake me at half past seven", "alarm at 7:30 before work")))
         assertTrue(maker(said, store).save("Early", alarm.copy(request = "Set an alarm for 7:30"), "task-1-0a1b2c3d", owner) is SaveResult.Saved)
+        assertEquals("a phrasing for more than the steps do goes", listOf("set an alarm for 7:30", "wake me at half past seven"), store.routines.single().phrasings)
     }
 
     // The owner's request, a typed text and a screen's title are data for the model that writes the template: none of them

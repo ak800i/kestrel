@@ -41,6 +41,7 @@ class RoutineRequestTest {
         true,
         "set an alarm for 7" to step(Tools.SET_ALARM, "hour" to 7, "minute" to 0),
         "wake me at half past seven tomorrow" to step(Tools.SET_ALARM, "hour" to 7, "minute" to 30, "date" to "tomorrow"),
+        "wake me at seven o'clock" to step(Tools.SET_ALARM, "hour" to 7, "minute" to 0),
         "alarm at 7:30 pm tonight" to step(Tools.SET_ALARM, "hour" to 19, "minute" to 30, "date" to "today"),
         "wake me at 6 on weekdays" to step(Tools.SET_ALARM, "hour" to 6, "minute" to 0, "days" to WEEKDAYS),
         "gym alarm at 6 on mondays" to step(Tools.SET_ALARM, "hour" to 6, "minute" to 0, "label" to "Gym", "days" to listOf("monday")),
