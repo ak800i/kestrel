@@ -71,10 +71,10 @@ internal interface Dialer {
     suspend fun open(digits: String): Boolean
 
     /**
-     * Waits for the phone app to show, also after its cold start, and then up to 3 s for its one call button; what it showed
+     * Waits for the phone app to show, also after its cold start, and then up to 3 s for its dial pad; what it showed
      * last when that did not come.
      */
-    suspend fun awaitCallButton(): CallButton
+    suspend fun awaitDialPad(): FoundPad
 
     /**
      * Presses the call button, unless the phone app already shows the call, or its number field, as the phone app reports
@@ -121,10 +121,10 @@ internal class CallCommands(
             return CommandResult(Outcome.DONE, say = PhoneCommandTexts.tapCallYourself(whom))
         }
         if (!dialer.open(digits)) return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.NO_PHONE_APP)
-        when (dialer.awaitCallButton()) {
-            is CallButton.One -> Unit
-            CallButton.None -> return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.OPENED_TAP_CALL)
-            CallButton.Several -> return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.SEVERAL_CALL_BUTTONS)
+        when (dialer.awaitDialPad()) {
+            is DialPad -> Unit
+            NoPad -> return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.OPENED_TAP_CALL)
+            SeveralCallButtons -> return CommandResult(Outcome.FAILED, say = PhoneCommandTexts.SEVERAL_CALL_BUTTONS)
         }
         conversation.say(PhoneCommandTexts.calling(whom))
         if (rule == DialRule.EMERGENCY) {
@@ -231,67 +231,46 @@ internal class AndroidDialer(private val context: Context, private val screen: (
         // Google's phone app keeps its own number empty after a DIAL with the number that its field already shows, and its
         // call button then calls no one, so a field on the screen that shows the number is emptied first. One that is not on
         // the screen cannot be read; callStarted() then tells that the call did not start.
-        if (phoneApp != null) emptyShownNumber(session, phoneApp, digits)
+        if (phoneApp != null) {
+            val find = finder(session, phoneApp)
+            // Through the action of the field itself and of the phone app's delete key, never through a gesture, which could land
+            // elsewhere once the screen has changed.
+            (find() as? DialPad)?.let { pad ->
+                pad.empty(digits, find) { session.text.emptyNumber(pad.field.element.key, digits) is ActionResult.Done }
+            }
+        }
         // Uri.fromParts encodes "#", "*", "," and ";", which a parsed tel: link would cut off or change.
         val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", digits, null))
         phoneApp?.let { intent.setPackage(it) }
         return session.system.start(intent) is ActionResult.Done
     }
 
-    // Empties the number field of [phoneApp] when it shows [digits] now, through the action of the field itself and of the
-    // phone app's delete key, never through a gesture, which could land elsewhere once the screen has changed.
-    private suspend fun emptyShownNumber(session: ScreenSession, phoneApp: String, digits: String) {
+    // The dial pad of [phoneApp] on the screen now, with the live nodes behind it.
+    private fun finder(session: ScreenSession, phoneApp: String): suspend () -> FoundPad = {
         val live = session.snapshots.current()
-        val pad = DialPad.of(live.snapshot, phoneApp) ?: return
-        val deleteKey = deleteKey(live.snapshot, phoneApp, pad.field)
-        pad.empty(
-            digits,
-            read = { field -> readField(live, field) },
-            clear = { session.text.emptyNumber(pad.field.key, digits) is ActionResult.Done },
-            ready = { deleteKey != null && ready(live, deleteKey) },
-            longDelete = { deleteKey != null && live.node(deleteKey.key)?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) == true },
-            delete = { deleteKey != null && live.node(deleteKey.key)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true },
-        )
+        DialPad.of(live.snapshot, phoneApp) { LivePart(it, live.node(it.key)) }
     }
 
-    // Whether [element], as its app reports it now, can be pressed. The question can wait for 5 s for an app that does not
-    // answer, so it comes before the read of the number and never between that read and the press.
-    private fun ready(live: LiveSnapshot, element: ScreenElement): Boolean {
-        val node = live.node(element.key) ?: return false
-        return node.refresh() && node.isVisibleToUser && node.isEnabled
-    }
-
-    override suspend fun awaitCallButton(): CallButton {
-        val session = screen() ?: return CallButton.None
-        val phoneApp = telecom?.defaultDialerPackage ?: return CallButton.None
-        return awaitCallButton(phoneApp) { session.snapshots.current().snapshot }
+    override suspend fun awaitDialPad(): FoundPad {
+        val session = screen() ?: return NoPad
+        val phoneApp = telecom?.defaultDialerPackage ?: return NoPad
+        return awaitDialPad({ session.snapshots.current().snapshot.elements.any { it.packageName == phoneApp } }, finder(session, phoneApp))
     }
 
     override suspend fun press(digits: String): Pressed {
         val session = screen() ?: return Pressed.REFUSED
         val phoneApp = telecom?.defaultDialerPackage ?: return Pressed.REFUSED
-        // The phone app's call button again after the countdown, with the live nodes behind it.
-        var live = session.snapshots.current()
-        val found = awaitOne(AGAIN_MILLIS) {
-            live = session.snapshots.current()
-            DialPad.callButton(live.snapshot, phoneApp)
+        val find = finder(session, phoneApp)
+        // The phone app may keep digits that were typed before, so Kestrel presses Call only while the dial pad shows the
+        // number that it announced. The press is the button's own click action; a gesture's fallback could reach another
+        // control once the screen has changed.
+        val ended = when (val pad = awaitPad(AGAIN_MILLIS, find)) {
+            is DialPad -> pad.press(digits, find)
+            NoPad -> Pressed.REFUSED
+            SeveralCallButtons -> Pressed.SEVERAL_BUTTONS
         }
-        val button = when (found) {
-            is CallButton.One -> found.element
-            CallButton.None -> return if (inCall(session.snapshots.current().snapshot)) Pressed.CALLING else Pressed.REFUSED
-            CallButton.Several -> return if (inCall(session.snapshots.current().snapshot)) Pressed.CALLING else Pressed.SEVERAL_BUTTONS
-        }
-        // The phone app may keep digits that were typed before, so Kestrel presses Call only while the number field that the
-        // button acts on shows the number that it announced, as the phone app itself reports it now, past Android's node cache.
-        val pad = DialPad.of(live.snapshot, phoneApp) ?: return Pressed.REFUSED
-        // The button's own click action, as Google's call button and the named buttons that DialPad.callButton() finds take it; a
-        // gesture's fallback could reach another control once the screen has changed.
-        pad.press(
-            digits,
-            read = { field -> readField(live, field) },
-            ready = { ready(live, button) && live.node(button.key)?.isClickable == true },
-        ) { live.node(button.key)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }?.let { pressed ->
-            return if (pressed == Pressed.REFUSED && inCall(session.snapshots.current().snapshot)) Pressed.CALLING else pressed
+        if (ended != null) {
+            return if (ended != Pressed.OTHER_NUMBER && inCall(session.snapshots.current().snapshot)) Pressed.CALLING else ended
         }
         val chooser = withTimeoutOrNull(SIM_MILLIS) {
             while (!simChooser(session.snapshots.current().snapshot)) delay(POLL_MILLIS)
@@ -299,7 +278,6 @@ internal class AndroidDialer(private val context: Context, private val screen: (
         }
         return if (chooser == true) Pressed.CHOOSE_SIM else Pressed.CALLING
     }
-
     override suspend fun callStarted(): Boolean? {
         if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return null
         return awaitCall(AndroidCallMonitor(context))
@@ -334,24 +312,21 @@ internal class AndroidDialer(private val context: Context, private val screen: (
         private const val TELECOM = "com.android.server.telecom"
 
         /**
-         * Waits for [phoneApp]'s one call button in the snapshots that [read] gives: up to [APP_MILLIS] until the phone app
-         * shows an element, as after its cold start, and from then up to 3 s for the button (design D11). What it showed last
-         * when that did not come in time.
+         * Waits for the dial pad that [find] gives: up to [APP_MILLIS] until the phone app [shows] an element, as after its cold
+         * start, and from then up to 3 s for the dial pad (design D11). What [find] gave last when that did not come in time.
          */
-        suspend fun awaitCallButton(phoneApp: String, read: suspend () -> ScreenSnapshot): CallButton {
-            withTimeoutOrNull(APP_MILLIS) {
-                while (read().elements.none { it.packageName == phoneApp }) delay(POLL_MILLIS)
-            } ?: return CallButton.None
-            return awaitOne(BUTTON_MILLIS) { DialPad.callButton(read(), phoneApp) }
+        suspend fun awaitDialPad(shows: suspend () -> Boolean, find: suspend () -> FoundPad): FoundPad {
+            withTimeoutOrNull(APP_MILLIS) { while (!shows()) delay(POLL_MILLIS) } ?: return NoPad
+            return awaitPad(BUTTON_MILLIS, find)
         }
 
-        // The one button that [find] gives within [millis], else what it gave last: a list that is going can still show its own.
-        private suspend fun awaitOne(millis: Long, find: suspend () -> CallButton): CallButton {
-            var found: CallButton = CallButton.None
+        // The dial pad that [find] gives within [millis], else what it gave last: a list that is going can still show its own Call.
+        private suspend fun awaitPad(millis: Long, find: suspend () -> FoundPad): FoundPad {
+            var found: FoundPad = NoPad
             withTimeoutOrNull(millis) {
                 while (true) {
                     found = find()
-                    if (found is CallButton.One) break
+                    if (found is DialPad) break
                     delay(POLL_MILLIS)
                 }
             }
@@ -388,14 +363,6 @@ internal class AndroidDialer(private val context: Context, private val screen: (
         /** The number fields of the [phoneApps] in [snapshot], also those that show nothing yet. */
         fun numberFields(snapshot: ScreenSnapshot, phoneApps: Set<String>): List<ScreenElement> =
             snapshot.elements.filter { it.packageName in phoneApps && isNumberField(it) }
-
-        /**
-         * The one enabled delete key of [phoneApp] in the window of its number field [field], so that a "Delete" of another
-         * window of the phone app, such as a call-history dialog, never gets the presses. Null when there is none or more.
-         */
-        fun deleteKey(snapshot: ScreenSnapshot, phoneApp: String, field: ScreenElement): ScreenElement? = snapshot.elements.singleOrNull {
-            it.packageName == phoneApp && it.windowId == field.windowId && it.enabled && EmergencyGuard.isDeleteKey(it)
-        }
 
         /**
          * Whether the number field [element] shows [text] as a number: the field with the view ID `digits` with any text,
@@ -455,9 +422,24 @@ internal fun readFields(live: LiveSnapshot, fields: List<ScreenElement>): Map<St
     return texts
 }
 
-/** The text that [field] shows now, empty for none, or null when Kestrel cannot read it again ([readFields]). */
-internal fun readField(live: LiveSnapshot, field: ScreenElement): String? =
-    readFields(live, listOf(field)).let { texts -> if (field.key in texts) texts[field.key].orEmpty() else null }
+/** A [DialPart] through its accessibility [node]; a node equals another one of the same view. */
+private class LivePart(override val element: ScreenElement, private val node: AccessibilityNodeInfo?) : DialPart {
+    override fun read(): String? = when {
+        node == null || !node.refresh() -> null
+        node.isShowingHintText -> ""
+        else -> node.text?.toString().orEmpty()
+    }
+
+    override fun ready(): Boolean = node != null && node.refresh() && node.isVisibleToUser && node.isEnabled && node.isClickable
+
+    override fun click(): Boolean = node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+
+    override fun longClick(): Boolean = node?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) == true
+
+    override fun equals(other: Any?): Boolean = other is LivePart && node == other.node
+
+    override fun hashCode(): Int = node.hashCode()
+}
 
 /**
  * What Kestrel does with a command by voice that may call an emergency number (the owner's decision, decision 13 of

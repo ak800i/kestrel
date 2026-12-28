@@ -86,11 +86,14 @@ object EmergencyGuard {
      * Whether [element] is a phone app's delete key: by its view ID, or, when it takes a touch, by a whole name such as
      * "Delete" or "Backspace".
      */
-    fun isDeleteKey(element: ScreenElement): Boolean {
-        if (element.viewId?.substringAfter(":id/")?.let { Normalizer.normalize(it).replace(" ", "") } in DELETE_IDS) return true
-        if (!element.clickable && !element.longClickable) return false
-        return listOfNotNull(element.text, element.contentDescription).any { Normalizer.normalize(it) in DELETE_NAMES }
-    }
+    fun isDeleteKey(element: ScreenElement): Boolean = hasDeleteId(element) || ((element.clickable || element.longClickable) && isNamedDelete(element))
+
+    /** Whether [element] is a delete key by its view ID or its name alone, also one that takes no touch now, such as a disabled one. */
+    fun isNamedDelete(element: ScreenElement): Boolean =
+        hasDeleteId(element) || listOfNotNull(element.text, element.contentDescription).any { Normalizer.normalize(it) in DELETE_NAMES }
+
+    private fun hasDeleteId(element: ScreenElement): Boolean =
+        element.viewId?.substringAfter(":id/")?.let { Normalizer.normalize(it).replace(" ", "") } in DELETE_IDS
 
     /**
      * R2's whole-number rule: whether [element]'s own text or content description is as a whole a number that Android
