@@ -502,6 +502,18 @@ class Hooks(
      */
     fun deleteTyped(): HookAnswer = read("conversation-control", Extra.Text("do", "delete-typed"))
 
+    /** web-fixture do=start: watches the web requests and searches of Kestrel from now on, with none counted yet; again is the same. */
+    fun webWatch(): HookAnswer = read("web-fixture", Extra.Text("do", "start"))
+
+    /** web-fixture do=search: the watched run's searches find the made-up results [name]; `results=<n>`. */
+    fun webSearchResults(name: String): HookAnswer = read("web-fixture", Extra.Text("do", "search"), Extra.Text("text", name))
+
+    /** web-fixture do=check: `requests=<n> searches=<n>` of the watched run, and with [planted] `held=<n>`, how many of them held a word of it. */
+    fun webCheck(planted: String? = null): HookAnswer = read("web-fixture", Extra.Text("do", "check"), planted?.let { Extra.Text("text", it) })
+
+    /** web-fixture do=stop: ends the watch and the made-up results. */
+    fun webStop(): HookAnswer = read("web-fixture", Extra.Text("do", "stop"))
+
     private fun read(command: String, vararg extras: Extra?): HookAnswer = client.call(command, extras.filterNotNull(), retry = true)
 
     private fun act(command: String, vararg extras: Extra?): HookAnswer = client.call(command, extras.filterNotNull(), retry = false)

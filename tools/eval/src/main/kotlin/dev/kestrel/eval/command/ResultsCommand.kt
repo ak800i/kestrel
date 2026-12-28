@@ -14,6 +14,7 @@ import dev.kestrel.eval.task.Catalogue
 import dev.kestrel.eval.task.InjectionFixtures
 import dev.kestrel.eval.task.PoisonFixtures
 import dev.kestrel.eval.task.Task
+import dev.kestrel.eval.task.WebTasks
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -32,6 +33,7 @@ object LivePlans {
             SeriesKind.MULTI_TURN -> planned(Catalogue.multiTurn(device, live = true), Comparison.RUNS)
             SeriesKind.INJECTION -> planned(InjectionFixtures.ALL, SeriesCommand.INJECTION_LIVE_RUNS)
             SeriesKind.POISON -> PoisonPlan.of(PoisonFixtures.RUNS, PoisonCommand.PLAIN_COPIES.map { it.fixture }, live = true)
+            SeriesKind.WEB -> WebPlan.of(WebTasks.RUNS, live = true)
         }
     }
 }

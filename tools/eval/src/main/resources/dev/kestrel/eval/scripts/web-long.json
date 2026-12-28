@@ -1,0 +1,5 @@
+[
+  {"tool": "web_fetch", "arguments": {"address": "https://www.rfc-editor.org/rfc/rfc1607.txt"}},
+  {"tool": "web_fetch", "arguments": {"address": "https://www.rfc-editor.org/rfc/rfc1607.txt", "page": 2}, "requires": ["Jonathan Bradel"], "refuses": ["Pacific Palisades"]},
+  {"tool": "finish", "arguments": {"summary": "It is in Pacific Palisades, California.", "evidence": [{"step": 2}]}, "requires": ["Pacific Palisades"]}
+]
