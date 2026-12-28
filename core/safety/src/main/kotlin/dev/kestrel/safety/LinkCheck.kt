@@ -29,6 +29,9 @@ sealed interface LinkVerdict {
  * or a digit; a section anchor is none) sends that data off the phone, so it is `SENDING` (research r52, fixture 12;
  * review 2 M5 and 2-2 New 5), unless it is a `geo:` or an https search whose query values are only the task's known words
  * (fix-6b item 10, review 6b-links I1 and M1). Data in a link's path is not recognised; spec 12.1 names that gap.
+ *
+ * What Kestrel sends to the web itself, without showing it, has rules of its own (spec 12.1, D55): [fetch] judges the
+ * address of `web_fetch`, where that gap does not exist, and [search] the words of `web_search`.
  */
 object LinkCheck {
     val DEEP_LINK_SCHEMES: Set<String> = setOf("viber", "whatsapp", "tg", "waze", "google.navigation", "geo", "tel", "sms", "mailto")
@@ -36,6 +39,10 @@ object LinkCheck {
     private val SCHEME = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):")
     private const val PLAY_SERVICES = "com.google.android.gms"
     private const val KESTREL = "dev.kestrel"
+    private const val HTTPS_ONLY = "Only https links."
+    private const val UNREADABLE = "The link cannot be read."
+    private const val PLACEHOLDER = "Kestrel never sends a placeholder's value to the web."
+    private val LONG_NUMBER = Regex("[0-9]{6,}")
 
     /** The hosts whose links can send a message by themselves, with every host below them. */
     private val MESSENGER_HOSTS = setOf(
@@ -65,12 +72,12 @@ object LinkCheck {
         val scheme = SCHEME.find(text)?.groupValues?.get(1)?.lowercase() ?: return LinkVerdict.Refused("The link has no scheme.")
         if (scheme in NEVER) return LinkVerdict.Refused("Kestrel never opens $scheme links.")
         when (kind) {
-            ActionKind.OPEN_URL -> if (scheme != "https") return LinkVerdict.Refused("Only https links.")
+            ActionKind.OPEN_URL -> if (scheme != "https") return LinkVerdict.Refused(HTTPS_ONLY)
             ActionKind.OPEN_DEEP_LINK -> if (scheme !in DEEP_LINK_SCHEMES) return LinkVerdict.Refused("Kestrel opens no $scheme links.")
             else -> return LinkVerdict.Refused("Only open_url and open_deep_link open links.")
         }
         if (scheme == "https") {
-            if (hostOf(text).isNullOrEmpty()) return LinkVerdict.Refused("The link cannot be read.")
+            if (hostOf(text).isNullOrEmpty()) return LinkVerdict.Refused(UNREADABLE)
         }
         if (targetPackage == KESTREL || targetPackage == PLAY_SERVICES || (targetPackage != null && isAgentFree(targetPackage))) {
             return LinkVerdict.Refused("The link opens an app that the agent may not use.", SafetyRule.closedApp(targetPackage), targetPackage)
@@ -85,6 +92,33 @@ object LinkCheck {
         val data = text.substringAfter('?', "").substringBefore('#').isNotEmpty() || fragmentHoldsData(text)
         val reads = !data || fromOwner(text, task.owner) || searchesKnownWords(text, scheme, targetPackage, task.knownWords)
         return LinkVerdict.Allowed(if (reads) Category.READING else Category.SENDING)
+    }
+
+    /**
+     * Checks the [address] of a page that Kestrel fetches without showing it (spec 12.1, D55). It reads only when the web
+     * gave the address in this task ([fromWebResult]), which can hold only what an earlier request of the task sent, or when
+     * the owner named its site ([fromOwner]). Every other address sends, whatever it holds, because the model wrote it and
+     * a text of the phone can stand in its host, its path, its query or its fragment in any encoding.
+     */
+    fun fetch(address: String, fromWebResult: Boolean, task: TaskSafety): LinkVerdict {
+        val text = address.trim()
+        if (!SCHEME.find(text)?.groupValues?.get(1).equals("https", ignoreCase = true)) return LinkVerdict.Refused(HTTPS_ONLY)
+        if (Placeholders.holdsOne(decode(text, plusIsSpace = false) ?: text)) return LinkVerdict.Refused(PLACEHOLDER)
+        if (hostOf(text).isNullOrEmpty()) return LinkVerdict.Refused(UNREADABLE)
+        if (URI(text).rawUserInfo != null) return LinkVerdict.Refused("Kestrel sends no sign-in with an address.")
+        return LinkVerdict.Allowed(if (fromWebResult || fromOwner(text, task.owner)) Category.READING else Category.SENDING)
+    }
+
+    /**
+     * Checks the words of a web search (spec 12.1, D55), which go only to the service that the owner chose, so they read,
+     * unless they hold an e-mail address or a run of 6 or more digits that he did not say himself.
+     */
+    fun search(query: String, task: TaskSafety): LinkVerdict {
+        if (Placeholders.holdsOne(query)) return LinkVerdict.Refused(PLACEHOLDER)
+        val plain = Normalizer.plain(query).text
+        val his = EmailRecipients.EMAIL.findAll(plain).all { task.owner.names(it.value) } &&
+            LONG_NUMBER.findAll(plain).all { number -> task.owner.digits.any { number.value in it } }
+        return LinkVerdict.Allowed(if (his) Category.READING else Category.SENDING)
     }
 
     /**
