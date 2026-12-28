@@ -76,7 +76,8 @@ class SessionRunsCommand(
         for (number in first..context.runs(run.task.name)) {
             if (!context.allowsRun()) break
             if (run.files != FileTools.NONE) access.set(run.files == FileTools.ALLOWED)
-            val evaluation = session.evaluation(EvaluationSession.NONE, network = run.network, files = run.files != FileTools.NONE)
+            val files = run.files != FileTools.NONE
+            val evaluation = session.evaluation(EvaluationSession.NONE, agentFree = if (files) FileTasks.FILES_APPS else emptyList(), network = run.network, files = files)
             val runner = session.runner(RunOptions(command.live), context.writer, evaluation, context.folder, context)
             failures += runner.runAll(run.task, scripts, runs = number, first = number)
             context.end(evaluation, rounds = runner.reachedRounds)

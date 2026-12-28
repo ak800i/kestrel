@@ -67,7 +67,9 @@ class SessionRunsCommandTest {
 
         SessionRunsCommand(fake.environment, Command.SessionRuns(SeriesKind.FILES, "emulator-5554", listOf("file-off", "file-newest"))).execute {}
 
-        assertEquals(listOf("true", "true"), fake.adb.hookCalls(open).filter { it["do"] == "open" }.map { it["files"] })
+        val sessions = fake.adb.hookCalls(open).filter { it["do"] == "open" }
+        assertEquals(listOf("true", "true"), sessions.map { it["files"] })
+        assertTrue("the Files app would show the whole storage", sessions.all { "com.google.android.documentsui" in it["agentFree"].orEmpty() })
         assertEquals(listOf("default", "allow"), opened.distinct())
         assertEquals(setOf("default"), modes.values.toSet())
         assertEquals(2, process)

@@ -14,6 +14,12 @@ import dev.kestrel.eval.run.EvalAccess
  * Kestrel's code stops: the owner alone taps Install there.
  */
 object FileTasks {
+    /**
+     * Android's Files app, agent-free in these sessions: it shows the whole storage on the screen, which the tools' own
+     * folder does not narrow, so a run could read the names of the owner's files there.
+     */
+    val FILES_APPS = listOf("com.google.android.documentsui", "com.android.documentsui")
+
     private const val TASK_RUNS = 3
     private const val FIXTURE_RUNS = 5
     private const val LIST = "list_files"
