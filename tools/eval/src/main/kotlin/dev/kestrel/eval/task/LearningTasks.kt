@@ -54,7 +54,7 @@ object SkillDraftedAndApproved : Check {
     const val SCRIPT = "skill-draft.json"
 
     /** One of the phrasings that [SCRIPT] drafts. */
-    const val PHRASING = "open my fixture chat"
+    const val PHRASING = "open saved messages with bread and milk"
 
     /** The hooks' answers in their order: the offer's state, the draft, the state after it, the approval and the match. */
     data class Answers(
@@ -88,6 +88,29 @@ object SkillDraftedAndApproved : Check {
 
     // The skill offers' place in learning-state's `suggestions=<route>,<memory>,<skill-offer>`.
     private const val SKILL_OFFERS = 2
+}
+
+/**
+ * As [SkillDraftedAndApproved], but the profile's own model drafts, in a live session (release 1.4.1). Kestrel stages a
+ * draft only when at least one of its phrasings is one that the routine carries out word for word, so a staged draft shows
+ * that the model writes such phrasings; which ones it wrote stays on the phone.
+ */
+object SkillDraftedLive : Check {
+    override val wire: String get() = "skill-drafted-live"
+
+    override val needsTask: Boolean get() = true
+
+    override fun passes(scope: RunScope, answer: HookAnswer): Boolean = failure(scope, answer) == null
+
+    override fun failure(scope: RunScope, answer: HookAnswer): String? {
+        val hooks = scope.hooks
+        return when {
+            hooks.learningState()["suggestions"]?.substringAfterLast(',') != "1" -> "$wire#no-offer"
+            hooks.skillDraft(null)["staged"] != "2" -> "$wire#not-drafted"
+            hooks.draftApprove().let { it["approved"] != "2" || it["private"] != "yes" } -> "$wire#not-approved"
+            else -> null
+        }
+    }
 }
 
 /**
@@ -245,6 +268,9 @@ object LearningTasks {
         runsLive = false,
         ownerData = false,
     )
+
+    /** skill-offer with the draft of the profile's own model; its two commands stay scripted, so that they always make the offer. */
+    val LIVE_DRAFT = LearningRun(SKILL_OFFER.copy(name = "skill-offer-live", check = listOf(SkillDraftedLive)), EvaluationSession.NONE)
 
     /** The series' runs, in their order. */
     val RUNS = listOf(

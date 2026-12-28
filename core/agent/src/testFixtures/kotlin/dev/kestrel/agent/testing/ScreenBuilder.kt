@@ -10,7 +10,8 @@ import dev.kestrel.screen.model.WindowSummary
 
 /**
  * Builds a one-window snapshot for the JVM tests of `:core:agent` (design D27), with elements at given rows of a
- * 1080 × 2400 screen. Each element's key is `package|viewId|label|class|row`, which is unique within a snapshot, so a
+ * 1080 × 2400 screen. Each element's key is `package|viewId|label|class|position`, as on the phone: the
+ * position counts the look-alikes before it, so the key is unique within a snapshot, and a
  * test can find an element again by its label. Only the parts that a test names are set.
  */
 class ScreenBuilder(private val packageName: String, private val windowTitle: String? = null, private val windowId: Int = 1) {
@@ -115,9 +116,9 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
     fun group(viewId: String, top: Int, bottom: Int, parent: Int? = null, className: String = "android.view.ViewGroup", listRow: Int? = null): Int =
         add(null, top, viewId, parent, className, bottom = bottom, listRow = listRow)
 
-    /** A checkbox without a label inside [parent], such as a task's. */
-    fun checkbox(checked: Boolean, top: Int, parent: Int): Int =
-        add(null, top, null, parent, "android.widget.CheckBox", clickable = true, checkable = true, checked = checked, left = 40, right = 120, actions = setOf(ElementAction.CLICK))
+    /** A checkbox inside [parent], such as a task's without a [label], or a settings row's switch that bears the row's name. */
+    fun checkbox(checked: Boolean, top: Int, parent: Int, className: String = "android.widget.CheckBox", label: String? = null): Int =
+        add(label, top, null, parent, className, clickable = true, checkable = true, checked = checked, left = 40, right = 120, actions = setOf(ElementAction.CLICK))
 
     /** A tab of a tab bar, from [left] to [right], which shows its page while it is [selected]. */
     fun tab(label: String, top: Int, selected: Boolean, left: Int = 40, right: Int = 540): Int =
@@ -162,8 +163,9 @@ class ScreenBuilder(private val packageName: String, private val windowTitle: St
         selected: Boolean = false,
     ): Int {
         val id = viewId?.let { "$packageName:id/$it" }
+        val base = "$packageName|${viewId.orEmpty()}|${label.orEmpty().take(40)}|$className|"
         elements += ScreenElement(
-            key = "$packageName|${viewId.orEmpty()}|${label.orEmpty().take(40)}|$className|$top",
+            key = base + elements.count { it.key.startsWith(base) },
             windowId = windowId,
             parent = parent,
             packageName = packageName,

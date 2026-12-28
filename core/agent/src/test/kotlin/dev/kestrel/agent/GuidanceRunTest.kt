@@ -240,7 +240,7 @@ class GuidanceRunTest {
         val row = chats.elements.first { it.label == "Ana Petrović" }
         val routine = Routine(
             name = "Fixtures chat",
-            phrasings = listOf("open the fixtures chat", "show the fixtures chat", "fixtures chat"),
+            phrasings = listOf("open the testapp chat with ana petrovic", "show the testapp chat with ana petrovic", "testapp chat with ana petrovic"),
             slots = emptyList(),
             steps = listOf(
                 RoutineStep(
@@ -257,7 +257,7 @@ class GuidanceRunTest {
             screen.onTap("Ana Petrović", Screens.app("org.telegram.messenger", "Chats"))
         }
 
-        harness.run("Open the fixtures chat")
+        harness.run("Open the testapp chat with Ana Petrović")
 
         assertEquals(RunCause.ROUTINE_FAILED, harness.goal.events.filterIsInstance<TurnEvent.RunStarted>().last().cause)
         assertEquals(entered(telegram), harness.part(InputPartKind.GUIDANCE))

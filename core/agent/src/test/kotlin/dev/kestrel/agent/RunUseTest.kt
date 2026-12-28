@@ -98,7 +98,7 @@ class RunUseTest {
     fun aReplayThatFinishedTheTaskCountsOnlyTheRoutine() = runTest {
         val tea = Routine(
             name = "Tea",
-            phrasings = listOf("start the tea timer now", "tea timer start now", "time my tea right now"),
+            phrasings = listOf("start the 3 minute tea timer", "3 minute tea timer now", "time my tea for 3 minutes"),
             slots = emptyList(),
             steps = listOf(RoutineStep(Tools.SET_TIMER, arguments = buildJsonObject { put("seconds", 180); put("label", "tea") })),
         )
@@ -109,7 +109,7 @@ class RunUseTest {
             data.answer("set_timer", DataResult.Ok(emptyList()))
         }
 
-        assertEquals(EndReason.FINISHED, harness.run("Start the tea timer now").end)
+        assertEquals(EndReason.FINISHED, harness.run("Start the 3 minute tea timer").end)
 
         assertTrue(harness.model.requests.isEmpty())
         val use = harness.use()

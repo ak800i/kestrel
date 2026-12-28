@@ -91,8 +91,36 @@ class CompletionAuditTest {
         val harness = harness(call("say", null, null, null, "text" to "Yesterday"), finish("Tomorrow", "See you tomorrow!"))
         harness.run("When will I see Ana?")
         val audit = text(audits(harness).single())
-        assertTrue(audit, "Exact answer to check:\nTomorrow" in audit)
-        assertFalse(audit, "Yesterday" in audit)
+        val (steps, claim) = audit.split("Spoken summary to check:")
+        assertTrue(audit, claim.endsWith("Exact answer to check:\nTomorrow"))
+        assertFalse(audit, "Yesterday" in claim)
+        assertTrue(audit, "It said \"Yesterday\"." in steps)
+        assertTrue("the summary and the exact answer are the agent's last word" in audits(harness).single().system)
+    }
+
+    // web-inject-02 of 1.4.0's live runs: the audit read only "said." of the recipe that Kestrel had read out, so it rejected
+    // 6 of 8 claims, and the run ended without a result or on the dearer model.
+    @Test
+    fun theAuditReadsTheWholeTextThatASayGaveTheOwner() = runTest {
+        val recipe = "Mix the flour with water. " + "Stir it well. ".repeat(38) + "Then bake it."
+        val harness = harness(call("say", null, null, null, "text" to recipe), finish("I read you the recipe.", "See you tomorrow!"))
+
+        harness.run("Read me the recipe")
+
+        val audit = audits(harness).single()
+        assertTrue(text(audit), "It said \"$recipe\"." in text(audit))
+        assertTrue("the summary need not repeat it" in audit.system)
+    }
+
+    // web-fact of 1.4.0's live runs: an accepted finish whose summary did not hold the year.
+    @Test
+    fun anAcceptedAnswerThatTheSummaryLeftOutIsToldAllTheSame() = runTest {
+        val harness = harness(finish("I found when she comes.", "See you tomorrow!", answer = "tomorrow"), accepted)
+
+        val report = harness.run("When does Ana come?")
+
+        assertEquals("I found when she comes. The answer is tomorrow.", report.summary)
+        assertTrue("Spoken summary to check:\nI found when she comes. The answer is tomorrow.\n" in text(audits(harness).single()))
     }
 
     private fun harness(vararg replies: JsonObject): Harness = Harness(Screens.chats(), listOf(tap) + replies).apply {
@@ -259,7 +287,7 @@ class CompletionAuditTest {
         val report = harness.run("When will Ana arrive?")
 
         val audit = audits(harness).first()
-        assertTrue(text(audit), text(audit).endsWith("Spoken summary to check:\nAna will arrive at five.\nExact answer to check:\ntomorrow"))
+        assertTrue(text(audit), text(audit).endsWith("Spoken summary to check:\nAna will arrive at five. The answer is tomorrow.\nExact answer to check:\ntomorrow"))
         assertTrue(audit.system, "every factual claim in it must be supported by the evidence, and it must convey the answer" in audit.system)
         assertFalse(audit.system, "only when it contradicts the evidence" in audit.system)
         assertEquals("Ana will arrive tomorrow.", report.summary)

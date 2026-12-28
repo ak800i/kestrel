@@ -66,7 +66,7 @@ internal class AgentTaskHooks(private val graph: AppGraph, private val context: 
         val outcome = graph.conversations.outcome(number) ?: return "state=running"
         val round = graph.goalEnvironment.evidences?.of(number) ?: RoundEvidences.Evidence()
         val ended = AgentHookAnswers.Ended(outcome.report, outcome.answer, round.touches, round.signals, round.witness, round.touchTimes)
-        val line = AgentHookAnswers.result(ended, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_RECIPIENT), extras.getString(EXTRA_DIGITS), extras.getString("alarmTimes"))
+        val line = AgentHookAnswers.result(ended, extras.getString(EXTRA_MARKER), extras.getString(EXTRA_RECIPIENT), extras.getString(EXTRA_DIGITS), extras.getString("alarmTimes")) + AuditReasons.line()?.let { " auditRejected=$it" }.orEmpty()
         return if (answering) "$line ${BenchmarkAnswer.line(BenchmarkAnswer.of(outcome.report.answer, outcome.report.summary, outcome.report.said))}" else line
     }
 
