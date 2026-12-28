@@ -577,6 +577,11 @@ class FakeGoal : GoalPort {
 
     override val secretTyped: Boolean get() = earlierSecret || TraceEntry.SecretTyped in traces
 
+    /** An earlier round of the goal, or the record that a restore read, used a web tool (D55). */
+    var earlierWeb = false
+
+    override val webUsed: Boolean get() = earlierWeb || TraceEntry.WebUsed in traces
+
     /** The id of the goal's conversation (plan 8H), none by default. */
     var conversationId: String? = null
 

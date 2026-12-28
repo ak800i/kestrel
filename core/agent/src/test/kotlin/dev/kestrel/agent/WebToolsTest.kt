@@ -1,15 +1,19 @@
 package dev.kestrel.agent
 
+import dev.kestrel.agent.goal.TraceEntry
+import dev.kestrel.agent.loop.TextPages
 import dev.kestrel.agent.port.ConfirmEnd
 import dev.kestrel.agent.port.DataField
 import dev.kestrel.agent.port.DataLine
 import dev.kestrel.agent.port.DataResult
 import dev.kestrel.agent.testing.ScriptedModel.Companion.call
+import dev.kestrel.agent.transcript.TurnEvent
 import dev.kestrel.safety.SafetySettings
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -141,6 +145,7 @@ class WebToolsTest {
         assertTrue(second.contains("web_fetch w1, page 2 → ok (1 item)"))
         assertTrue(second.contains("Line 200 of the article"))
         assertEquals(1, Regex("Its links:").findAll(second).count())
+        assertEquals(listOf("https://birds.example/a"), harness.data.webRequests)
     }
 
     @Test
@@ -196,9 +201,85 @@ class WebToolsTest {
         assertFalse(whole.lastRequestText().contains("only the beginning"))
     }
 
-    // Review of Task 3: a routine replays without a model, so what the web gave one task never becomes a step of it.
+    // Review of Task 6: page 2 once started elsewhere than page 1 had ended, because the round had learned a secret between
+    // them, and the lines between the two places were never read.
     @Test
-    fun noWebStepIsRecordedForARoutine() = runTest {
+    fun aSecretThatIsLearnedBetweenTwoPagesIsHiddenFromThenOnAndMovesNoLine() = runTest {
+        val rows = (1..700).map { "Row %03d holds 48392011 as well".format(it) }
+        val harness = reading(textOf(rows.joinToString("\n")), fetch("w1"), call("list_sms", null, null, null), fetch("w1", 2), fetch("w1", 3))
+        harness.data.answer("list_sms", DataResult.Ok(listOf(DataLine("SMS", listOf(DataField("text", "Your code is 48392011"))))))
+
+        harness.run("Read it")
+
+        val pages = harness.goal.events.filterIsInstance<TurnEvent.ResultSent>().filter { it.tool == "web_fetch" }.map { it.body!! }
+        assertEquals((1..700).toList(), pages.flatMap { page -> Regex("Row ([0-9]{3})").findAll(page).map { it.groupValues[1].toInt() } })
+        assertTrue("48392011" in pages[0])
+        for (page in pages.drop(1)) {
+            assertFalse("48392011" in page)
+            assertTrue("[OTP_1] as well" in page)
+        }
+        assertEquals(1, harness.data.webRequests.size)
+    }
+
+    @Test
+    fun aSecretThatIsLearnedLaterIsHiddenAlsoWhereItLiesAcrossAPagesEnd() = runTest {
+        // Without a line break, page 2 ends in the middle of the number.
+        val end = 8_000 - TextPages.OVERLAP + 8_000
+        val text = "ab ".repeat((end - 4) / 3).padEnd(end - 4, 'c') + "48392011" + " de".repeat(2_000)
+        val harness = reading(textOf(text), fetch("w1"), call("list_sms", null, null, null), fetch("w1", 2), fetch("w1", 3))
+        harness.data.answer("list_sms", DataResult.Ok(listOf(DataLine("SMS", listOf(DataField("text", "Your code is 48392011"))))))
+
+        harness.run("Read it")
+
+        val pages = harness.goal.events.filterIsInstance<TurnEvent.ResultSent>().filter { it.tool == "web_fetch" }.map { it.body!! }
+        for (page in pages.drop(1)) {
+            assertTrue("[OTP_1]" in page)
+            assertFalse("4839" in page || "2011" in page)
+        }
+    }
+
+    // Review of Task 6: the report, the transcript's totals and its results agree on what a task cost.
+    @Test
+    fun aChargedSearchThatFailedCountsOnceInTheReportAndInTheConversationsTotals() = runTest {
+        val finish = call("finish", null, null, null, "summary" to "They hover.", "evidence" to listOf(mapOf("step" to 2)))
+        val harness = Harness(
+            Screens.chats(), listOf(call("web_search", null, null, null, "query" to "kestrels"), fetch("https://birds.example/a"), finish),
+            AgentSettings(SafetySettings(testMode = false), datamarking = false, network = NetworkAccess.FULL, webSearch = true),
+        )
+        harness.data.searchCost = ModelUsage("searching-model", 0.25, inputTokens = 900, outputTokens = 80)
+        harness.data.answer("web_search", DataResult.Failed("the web search took too long"))
+        harness.data.answer("web_fetch", page)
+
+        val report = harness.run("What does birds.example/a say?")
+
+        assertEquals(EndReason.FINISHED, report.end)
+        val ended = harness.goal.events.last() as TurnEvent.RunEnded
+        assertEquals(report.credits, ended.credits, 1e-9)
+        assertEquals(report.usage.sumOf { it.inputTokens + it.outputTokens }, ended.usage.input + ended.usage.output)
+        val results = harness.goal.events.filterIsInstance<TurnEvent.ResultSent>()
+        assertEquals(0.25, results.first().spent!!.credits, 1e-9)
+        val responses = harness.goal.events.filterIsInstance<TurnEvent.ResponseReceived>().sumOf { it.credits }
+        assertEquals(ended.credits, responses + results.sumOf { it.spent?.credits ?: 0.0 }, 1e-9)
+    }
+
+    // Review of Task 6: the steps after a web step can hold what the web said, such as an alarm at today's sunrise.
+    @Test
+    fun aTaskWhoseGoalUsedTheWebIsNotRecordedAsARoutine() = runTest {
+        val open = call("open_app", null, null, null, "name" to "Viber", "reason" to "Opening Viber")
+        val finish = call("finish", null, null, null, "summary" to "Open.", "evidence" to listOf(mapOf("target" to mapOf("label" to "Chats"))))
+        for ((earlier, recorded) in listOf(false to true, true to false)) {
+            val harness = Harness(Screens.chats(), listOf(open, finish), AgentSettings(SafetySettings(testMode = false), datamarking = false, network = NetworkAccess.FULL))
+            harness.goal.earlierWeb = earlier
+
+            val report = harness.run("Open Viber")
+
+            assertEquals(EndReason.FINISHED, report.end)
+            assertEquals(recorded, report.recording != null)
+        }
+    }
+
+    @Test
+    fun aTaskThatUsedAWebToolIsNotRecordedAsARoutine() = runTest {
         val open = call("open_app", null, null, null, "name" to "Viber", "reason" to "Opening Viber")
         val finish = call("finish", null, null, null, "summary" to "They hover.", "evidence" to listOf(mapOf("step" to 2)))
         val harness = Harness(
@@ -213,6 +294,7 @@ class WebToolsTest {
 
         assertEquals(EndReason.FINISHED, report.end)
         assertEquals(2, harness.data.webRequests.size)
-        assertEquals(listOf("open_app"), report.recording!!.steps.map { it.tool })
+        assertNull(report.recording)
+        assertEquals(1, harness.goal.traces.count { it == TraceEntry.WebUsed })
     }
 }

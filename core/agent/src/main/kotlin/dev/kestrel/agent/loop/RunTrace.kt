@@ -51,6 +51,9 @@ internal class RunTrace(
      */
     suspend fun secretTyped() = traced(TraceEntry.SecretTyped)
 
+    /** The run is about to use a web tool (D55), which the goal's record keeps as it keeps [secretTyped]'s mark. */
+    suspend fun webUsed() = traced(TraceEntry.WebUsed)
+
     /** The run did something that can change the phone, which its goal's record keeps for the goal's later rounds and its end. */
     suspend fun changed() = traced(TraceEntry.Acted)
 

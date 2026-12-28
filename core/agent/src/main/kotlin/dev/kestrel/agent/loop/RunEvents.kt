@@ -3,6 +3,7 @@ package dev.kestrel.agent.loop
 import dev.kestrel.agent.EndReason
 import dev.kestrel.agent.ErrorTrace
 import dev.kestrel.agent.ModelSwitch
+import dev.kestrel.agent.ModelUsage
 import dev.kestrel.agent.TaskReport
 import dev.kestrel.agent.goal.GoalPort
 import dev.kestrel.agent.guidance.GuidanceReference
@@ -12,6 +13,7 @@ import dev.kestrel.agent.port.ModelInfo
 import dev.kestrel.agent.port.RoleModel
 import dev.kestrel.agent.port.TaskLog
 import dev.kestrel.agent.transcript.BeforeTestMode
+import dev.kestrel.agent.transcript.CallCost
 import dev.kestrel.agent.transcript.CallStatus
 import dev.kestrel.agent.transcript.DecisionAnswer
 import dev.kestrel.agent.transcript.DecisionKind
@@ -71,6 +73,7 @@ internal class RunEvents(
     // step, the other calls of its reply, which no step runs, and the confirmation's question while it shows.
     private class Call(val id: String, val tool: String, val request: Int?, val step: Int, val others: List<ResultText>) {
         var asking: Question? = null
+        var spent: CallCost? = null
     }
 
     // A confirmation's question on the open call, with the safety check's category.
@@ -146,6 +149,19 @@ internal class RunEvents(
     }
 
     /**
+     * The run paid [answered] beside its responses, such as for a web search: it joins the run's totals, and the result of
+     * the call that caused it, so that the totals of a run that the end of Kestrel's process cut know it too.
+     */
+    fun spent(answered: ModelUsage) {
+        val cost = CallCost(answered.credits, TokenUsage(answered.inputTokens, answered.outputTokens, answered.cacheRead, answered.cacheWrite, 0, estimated = false))
+        run?.let {
+            it.credits += cost.credits
+            it.usage += cost.usage
+        }
+        call?.let { it.spent = it.spent?.plus(cost) ?: cost }
+    }
+
+    /**
      * Call [id] of [tool] starts at step [step]: the newest response's call when [ofResponse], else a routine's step.
      * [others] are the other calls of its reply, which no step runs (section 11.2).
      */
@@ -183,7 +199,7 @@ internal class RunEvents(
         emit(
             TurnEvent.ResultSent(
                 open.id, current.id, current.request, current.step, current.tool, status, line, observation?.text ?: data, screenshot != null,
-                actionMillis, image = screenshot, appScreen = observation?.let(open::appScreen),
+                actionMillis, image = screenshot, appScreen = observation?.let(open::appScreen), spent = current.spent,
             ),
         )
         for (other in current.others) emit(other(open, other, current.request, current.step))
@@ -211,7 +227,7 @@ internal class RunEvents(
                 call = null
                 current.asking?.let { add(decision(open, current, it.category, DecisionKind.CONFIRM, it.text, DecisionAnswer.CANCELLED, it.rule, before = null)) }
                 open.steps++
-                add(TurnEvent.ResultSent(open.id, current.id, current.request, current.step, current.tool, CallStatus.atEnd(end), null, null, screenshot = false, actionMillis = null))
+                add(TurnEvent.ResultSent(open.id, current.id, current.request, current.step, current.tool, CallStatus.atEnd(end), null, null, screenshot = false, actionMillis = null, spent = current.spent))
                 for (other in current.others) add(other(open, other, current.request, current.step))
             }
             request?.let { number ->

@@ -45,6 +45,17 @@ class RecordBuilderTest {
         assertNull(Json.decodeFromString(CommandRecord.serializer(), """{"number":1,"atWall":0,"channel":"TEXT","request":"x"}""").pin)
     }
 
+    // D55: a goal that used the web keeps the mark for good, also in the record's stored form.
+    @Test
+    fun aUsedWebToolMarksTheRecordForGood() {
+        val later = RecordBuilder.traced(RecordBuilder.traced(started(), TraceEntry.WebUsed, InputChannel.TEXT), TraceEntry.Did("opened Gmail"), InputChannel.TEXT)
+
+        assertFalse(started().webUsed)
+        assertTrue(Json.decodeFromString(CommandRecord.serializer(), Json.encodeToString(CommandRecord.serializer(), later)).webUsed)
+        val older = Json.encodeToString(CommandRecord.serializer(), started()).replace(Regex(",\"webUsed\":(true|false)"), "")
+        assertFalse(Json.decodeFromString(CommandRecord.serializer(), older).webUsed)
+    }
+
     // Plan 8E (review round 3): a typed vault value marks the record for good, and the mark survives the record's stored form;
     // a record of an earlier build, without the field, has none.
     @Test

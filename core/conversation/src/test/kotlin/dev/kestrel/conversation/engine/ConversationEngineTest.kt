@@ -1180,7 +1180,7 @@ class ConversationEngineTest {
         )
         for (typed in listOf(true, false)) {
             val id = ConversationId(if (typed) "0123456789abcdef0123456789abcdef" else "fedcba9876543210fedcba9876543210")
-            val record = CommandRecord(1, now - 60_000, InputChannel.TEXT, "Read my latest SMS", secretTyped = typed)
+            val record = CommandRecord(1, now - 60_000, InputChannel.TEXT, "Read my latest SMS", secretTyped = typed, webUsed = typed)
             // Each round of the loop restores from an archive of its own, as each start of Kestrel reads its one store.
             val own = MemoryArchive()
             ArchivedConversationStore(own, backgroundScope) {}
@@ -1194,6 +1194,7 @@ class ConversationEngineTest {
 
             assertEquals(EndReason.FINISHED, engine.view.value.records.single().end)
             assertEquals(typed, environment.starts.single().goal.secretTyped)
+            assertEquals(typed, environment.starts.single().goal.webUsed)
             assertEquals(typed, engine.view.value.records.single().secretTyped)
             assertEquals(typed, environment.guidance.learning.proposed.isEmpty())
         }

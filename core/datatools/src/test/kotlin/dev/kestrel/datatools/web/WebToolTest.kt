@@ -81,16 +81,13 @@ class WebToolTest {
     }
 
     @Test
-    fun anotherPageOfTheSameTextMakesNoSecondRequestAlsoAfterARedirect() = runTest {
+    fun aRedirectedPageHasTheNumberOfTheAddressThatAnswered() = runTest {
         answers["https://birds.example/old"] = page("https://birds.example/new", "<p>They hover.</p>")
         val tool = tool()
 
         val first = tool.fetch("https://birds.example/old") as DataResult.Text
 
         assertEquals("https://birds.example/new", tool.addresses[first.header.fixed])
-        assertEquals(first, tool.fetch("https://birds.example/old"))
-        assertEquals(first, tool.fetch("https://birds.example/new#part"))
-        assertEquals(listOf("https://birds.example/old"), requests)
     }
 
     @Test
@@ -108,14 +105,13 @@ class WebToolTest {
     }
 
     @Test
-    fun aRoundEndsItsFetchesAndSearchesAtTheirLimitsAndStillGivesAPageThatItHas() = runTest {
+    fun aRoundEndsItsFetchesAndSearchesAtTheirLimits() = runTest {
         val tool = tool()
         repeat(WebTool.MAX_FETCHES) { assertTrue(tool.fetch("https://birds$it.example/") is DataResult.Text) }
         repeat(WebTool.MAX_SEARCHES) { assertTrue(tool.search("bird $it") is DataResult.Ok) }
 
         assertEquals("this round has read 30 web pages, which is the most; answer with what they say, or use open_url", reason(tool.fetch("https://birds.example/")))
         assertEquals("this round has made 20 web searches, which is the most; answer with what they found, or use open_url", reason(tool.search("one more")))
-        assertTrue(tool.fetch("https://birds29.example/") is DataResult.Text)
         assertEquals(30, requests.size)
         assertEquals(20, searched.size)
     }

@@ -41,6 +41,10 @@ internal class DataSteps(private val run: TaskRun) {
     // The newest find_contact's contacts, by their number there, with Kestrel's handles (design D19 of sub-project 6).
     private var found: List<FoundContact> = emptyList()
 
+    // The web pages that the round read, by the address that was asked for and the one that answered: another page of a text
+    // is another part of the same one and makes no new request.
+    private val texts = mutableMapOf<String?, LongText>()
+
     // [name] is the phone's, which the owner's confirmation shows; [redacted] is the name as the model saw it (without
     // datamarking's mark and redacted with its line's other values as its neighbours, as `DataResultText` does, but never
     // marked), which the ledger and so the record name (design D13 of sub-project 6).
@@ -95,10 +99,16 @@ internal class DataSteps(private val run: TaskRun) {
                 is Clearance.Stop -> return clearance.done
                 is Clearance.Go -> clearance
             }
+            val address = (call as? AgentCall.WebFetch)?.let { (resultAddress ?: it.address).substringBefore('#') }
+            texts[address]?.let { return page(call, it) }
             val front = ScreenTree.frontWindow(before)?.packageName
             val result = runAllowed(call, front) { ActionMapper.runData(call, run.ports.data, now, ::shown, sharePackage, contact?.ref, resultAddress, run::spent) } ?: return Done(call.tool, Outcome.PermissionRefused)
             if (result is DataResult.Failed) return Done(call.tool, Outcome.Failed(result.reason), detail = detail(call), data = failedLines(result))
-            if (result is DataResult.Text) return page(call, result)
+            if (result is DataResult.Text) {
+                val text = withContext(Dispatchers.Default) { LongText(result, run.redactor, run.quoting) }
+                for (at in listOfNotNull(address, run.ports.data.webAddresses[result.header.fixed])) texts[at] = text
+                return page(call, text)
+            }
             var scheduled: DataResult.Ok? = null
             var stop: String? = null
             // The app's screen that the tool prepared opens only through the launch check (plan 6B-basefix).
@@ -152,10 +162,9 @@ internal class DataSteps(private val run: TaskRun) {
     }
 
     // The page of a long text that [call] asks for. Each page is a step of its own, so that `finish` can name it. The
-    // redaction of a text of 2 MB takes seconds, so it never runs on the round's own thread.
-    private suspend fun page(call: AgentCall, result: DataResult.Text): Done {
-        val text = withContext(Dispatchers.Default) { LongText(result, run.redactor, run.quoting) }
-        val page = text.page((call as? AgentCall.WebFetch)?.page ?: 1, call.tool)
+    // redaction of a long text takes up to seconds, so it never runs on the round's own thread.
+    private suspend fun page(call: AgentCall, text: LongText): Done {
+        val page = withContext(Dispatchers.Default) { text.page((call as? AgentCall.WebFetch)?.page ?: 1, call.tool) }
             ?: return Done(call.tool, Outcome.Failed(if (text.size == 1) "the text has only 1 page" else "the text has only ${text.size} pages"), detail = detail(call))
         return Done(call.tool, Outcome.DataOk(1), detail = detail(call), data = page)
     }

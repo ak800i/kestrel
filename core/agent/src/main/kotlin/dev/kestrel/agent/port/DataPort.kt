@@ -73,7 +73,7 @@ interface DataPort {
 
     /**
      * Reads the page at the https [address], which the safety check has judged, and numbers the page and its links for the
-     * task (D55). The agent reads the whole text in pages, so a call for a later page asks for the same address again.
+     * task (D55). The agent keeps the text and reads it in pages, so it asks for each page once.
      */
     suspend fun webFetch(address: String): DataResult
 
