@@ -165,7 +165,7 @@ class WebAccessTest {
     // A network's NAT64 leads to the IPv4 address that an IPv6 one holds, here 192.168.1.1 and then a public one.
     @Test
     fun anAddressBehindTheNetworksNat64IsJudgedAsItsIpv4Address() {
-        web.probeAnswer = "2001:67c:2960:6464::c000:aa"
+        web.nat64 = listOf(AddressRange.of("2001:67c:2960:6464::/96"))
         web.site("home.example.com", "192.168.1.1", "2001:67c:2960:6464::c0a8:101")
         web.site("news.example.com", "2001:67c:2960:6464::5db8:d822")
         web.answer("hello")

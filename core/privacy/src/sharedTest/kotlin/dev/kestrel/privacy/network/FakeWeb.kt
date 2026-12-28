@@ -33,8 +33,8 @@ internal class FakeWeb : AutoCloseable {
     /** The networks that the phone is on. */
     var ownNetworks = emptyList<AddressRange>()
 
-    /** What the network answers for the name that gives a DNS64 away; an IPv6 address when it has one. */
-    var probeAnswer = "192.0.0.170"
+    /** The NAT64 prefixes that Android reports. */
+    var nat64 = emptyList<AddressRange>()
 
     private val sites = ConcurrentHashMap<String, MutableList<List<String>>>()
     private val loopback = InetAddress.getByName("127.0.0.1")
@@ -42,7 +42,6 @@ internal class FakeWeb : AutoCloseable {
 
     private val dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
-            if (hostname == Nat64Prefixes.PROBE) return listOf(InetAddress.getByName(probeAnswer))
             lookups += hostname
             val answers = sites[hostname] ?: throw UnknownHostException(hostname)
             val answer = if (answers.size > 1) answers.removeAt(0) else answers.single()
@@ -50,7 +49,7 @@ internal class FakeWeb : AutoCloseable {
         }
     }
 
-    private inner class ServerSocket : PublicSocket(PublicAddresses(Nat64Prefixes(dns = dns)) { ownNetworks }) {
+    private inner class ServerSocket : PublicSocket(PublicAddresses({ nat64 }) { ownNetworks }) {
         override fun connectChecked(endpoint: InetSocketAddress, timeout: Int) {
             reached += endpoint.address.hostAddress!!
             super.connectChecked(InetSocketAddress(loopback, endpoint.port), timeout)

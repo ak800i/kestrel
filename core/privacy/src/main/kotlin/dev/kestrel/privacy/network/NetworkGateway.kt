@@ -75,7 +75,7 @@ class NetworkGateway internal constructor(
     time: NetworkTime,
     platform: X509TrustManager,
     webDns: Dns = Dns.SYSTEM,
-    webSocket: () -> PublicSocket = { PublicSocket(PublicAddresses()) },
+    webSocket: () -> PublicSocket = { PublicSocket(PublicAddresses(nat64 = { emptyList() })) },
     private val log: NetworkLogSink,
 ) {
     /**
@@ -111,7 +111,7 @@ class NetworkGateway internal constructor(
     private companion object {
         fun webSockets(context: Context): () -> PublicSocket {
             val connectivity = context.getSystemService(ConnectivityManager::class.java)
-            val addresses = PublicAddresses(Nat64Prefixes({ Nat64Prefixes.reportedBy(connectivity) }))
+            val addresses = PublicAddresses(nat64 = { reportedNat64(connectivity) })
             return { PublicSocket(addresses) }
         }
     }

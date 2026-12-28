@@ -1,26 +1,14 @@
 package dev.kestrel.privacy.network
 
-import okhttp3.Dns
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.Inet6Address
 import java.net.InetAddress
-import java.net.UnknownHostException
 
 class PublicAddressesTest {
-    private val noDns64 = Nat64Prefixes(dns = Answers("192.0.0.170", "192.0.0.171"))
-    private val addresses = PublicAddresses(noDns64) { listOf("2a02:1234:5678:9a00::5/64", "198.17.5.77/24").map(AddressRange::of) }
-
-    /** Gives [answers] for every name and counts the lookups. */
-    private class Answers(vararg answers: String) : Dns {
-        private val answers = answers.map(InetAddress::getByName)
-        var lookups = 0
-
-        override fun lookup(hostname: String): List<InetAddress> = answers.also { lookups++ }
-    }
+    private val addresses = PublicAddresses({ emptyList() }) { listOf("2a02:1234:5678:9a00::5/64", "198.17.5.77/24").map(AddressRange::of) }
 
     private fun publicOnes(vararg texts: String, among: PublicAddresses = addresses): List<String> =
         texts.filter { among.contains(InetAddress.getByName(it)) }
@@ -111,42 +99,16 @@ class PublicAddressesTest {
 
     @Test
     fun aNat64ThatAndroidReportsIsJudgedByTheIpv4AddressBehindIt() {
-        val dns = Answers("192.0.0.170")
-        val reported = Nat64Prefixes.Reported(listOf(AddressRange.of("2001:67c:2960:6464::/96")), ofDefaultNetwork = true)
-        val judged = PublicAddresses(Nat64Prefixes({ reported }, dns)) { emptyList() }
+        val reported = listOf("2001:67c:2960:6464::/96", "fd00:64::/96").map(AddressRange::of)
+        val judged = PublicAddresses({ reported }) { emptyList() }
 
         assertEquals(
-            listOf("2001:67c:2960:6464::5db8:d822", "2606:4700:4700::1111"),
-            publicOnes("2001:67c:2960:6464::c0a8:101", "2001:67c:2960:6464::7f00:1", "2001:67c:2960:6464::5db8:d822", "2606:4700:4700::1111", among = judged),
+            listOf("2001:67c:2960:6464::5db8:d822", "fd00:64::5db8:d822", "2606:4700:4700::1111"),
+            publicOnes(
+                "2001:67c:2960:6464::c0a8:101", "2001:67c:2960:6464::7f00:1", "2001:67c:2960:6464::5db8:d822", "fd00:64::5db8:d822",
+                "fd00:65::5db8:d822", "2606:4700:4700::1111",
+                among = judged,
+            ),
         )
-        assertEquals(0, dns.lookups)
-    }
-
-    // Android looks for no NAT64 on a network that has IPv4 too, and may report one of another network alone.
-    @Test
-    fun withoutOneOfTheDefaultNetworkTheDns64sOwnAnswerGivesThePrefix() {
-        val other = AddressRange.of("2001:db8:1::/96")
-        val reported = Nat64Prefixes.Reported(listOf(other), ofDefaultNetwork = false)
-        for ((answer, inside, outside) in listOf(
-            Triple("2001:67c:2960:6464::c000:aa", "2001:67c:2960:6464::1", "2001:67c:2960:6465::1"),
-            Triple("2001:67c:2960:6464:c0:0:ab00::", "2001:67c:2960:6464:ffff::1", "2001:67c:2960:6465::1"),
-        )) {
-            val current = Nat64Prefixes({ reported }, Answers(answer, "192.0.0.170")).current()
-
-            assertEquals(answer, 2, current.size)
-            assertTrue(answer, other in current && InetAddress.getByName(inside).address in current.last())
-            assertFalse(answer, InetAddress.getByName(outside).address in current.last())
-        }
-    }
-
-    @Test
-    fun whenTheLookupOfTheDns64FailsNoIpv6AddressPasses() {
-        val failing = object : Dns {
-            override fun lookup(hostname: String): List<InetAddress> = throw UnknownHostException(hostname)
-        }
-        val judged = PublicAddresses(Nat64Prefixes(dns = failing)) { emptyList() }
-
-        assertThrows(UnknownHostException::class.java) { judged.contains(InetAddress.getByName("2606:4700:4700::1111")) }
-        assertTrue(judged.contains(InetAddress.getByName("93.184.216.34")))
     }
 }
