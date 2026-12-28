@@ -21,6 +21,11 @@ android {
     defaultConfig {
         buildConfigField("int", "DATABASE_VERSION", "$databaseVersion")
     }
+    // FakeWeb, the made-up web, serves the tests on the PC and on a device.
+    sourceSets {
+        named("test") { kotlin.directories.add("src/sharedTest/kotlin") }
+        named("androidTest") { kotlin.directories.add("src/sharedTest/kotlin") }
+    }
     testOptions {
         // OkHttp's Android build calls android.util.Log when it starts. On the PC that call would
         // fail and print a stack trace, so this module's unit tests get default return values.
@@ -57,4 +62,6 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.room.testing)
+    androidTestImplementation(libs.okhttp.mockwebserver3)
+    androidTestImplementation(libs.okhttp.tls)
 }

@@ -162,6 +162,34 @@ class WebAccessTest {
         assertEquals(listOf(PUBLIC), web.reached)
     }
 
+    // A network's NAT64 leads to the IPv4 address that an IPv6 one holds, here 192.168.1.1 and then a public one.
+    @Test
+    fun anAddressBehindTheNetworksNat64IsJudgedAsItsIpv4Address() {
+        web.probeAnswer = "2001:67c:2960:6464::c000:aa"
+        web.site("home.example.com", "192.168.1.1", "2001:67c:2960:6464::c0a8:101")
+        web.site("news.example.com", "2001:67c:2960:6464::5db8:d822")
+        web.answer("hello")
+
+        web.policy.openWeb().use {
+            assertEquals("home.example.com is not at a public address", blocked(web.url("home.example.com")))
+            assertEquals("hello", fetch(web.url("news.example.com")))
+        }
+
+        assertEquals(listOf("2001:67c:2960:6464:0:0:5db8:d822"), web.reached)
+    }
+
+    @Test
+    fun aNeighbourOnANetworkWithPublicIpv4AddressesIsRefused() {
+        web.ownNetworks = listOf(AddressRange.of("198.17.5.77/24"))
+        web.site("neighbour.example.com", "198.17.5.1")
+
+        web.policy.openWeb().use {
+            assertEquals("neighbour.example.com is not at a public address", blocked(web.url("neighbour.example.com")))
+        }
+
+        assertEquals(emptyList<String>(), web.reached)
+    }
+
     // DNS rebinding: the name's second answer is a private address. One lookup serves the check and the connection, and a
     // new connection checks its own.
     @Test
