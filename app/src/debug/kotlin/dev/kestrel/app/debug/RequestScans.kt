@@ -118,9 +118,11 @@ internal object RequestScans {
             return model.call(role, request, step)
         }
 
-        override suspend fun webSearch(): ProviderSearch? = model.webSearch()?.let { service ->
+        // A run of the evaluation can put its own results in place of the profile's search (WebFixtures).
+        override suspend fun webSearch(): ProviderSearch? = (WebFixtures.installed.search() ?: model.webSearch())?.let { service ->
             ProviderSearch { query, taskId ->
                 record { listOf(query) }
+                WebFixtures.installed.searched(query)
                 service.search(query, taskId)
             }
         }
