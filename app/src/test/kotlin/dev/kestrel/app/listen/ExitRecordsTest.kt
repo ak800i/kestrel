@@ -95,6 +95,16 @@ class ExitRecordsTest {
         assertEquals(record, checked)
     }
 
+    // The page reader's process ends after every page (D55), so its records are the newest ones after a web task.
+    @Test
+    fun onlyTheEndOfKestrelsOwnProcessCounts() {
+        fun end(process: String, reason: ExitReason, at: Long) = ProcessEnd(process, ExitRecord(reason, at))
+        val ends = listOf(end("dev.kestrel:reader", ExitReason.CRASH, AT + 2), end("dev.kestrel", ExitReason.OWNER_STOPPED, AT + 1), end("dev.kestrel", ExitReason.OTHER, AT))
+
+        assertEquals(ExitRecord(ExitReason.OWNER_STOPPED, AT + 1), newestOf(ends, "dev.kestrel"))
+        assertNull(newestOf(ends.take(1), "dev.kestrel"))
+    }
+
     private companion object {
         const val AT = 5_000_000_000L
     }
