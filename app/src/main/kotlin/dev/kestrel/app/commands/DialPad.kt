@@ -7,6 +7,17 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import dev.kestrel.safety.EmergencyGuard as SafetyGuard
 
+/** The button of a phone app that calls the number of its dial pad, as [DialPad.callButton] finds it. */
+internal sealed interface CallButton {
+    class One(val element: ScreenElement) : CallButton
+
+    /** No such button, or no dial pad whose button it could be. */
+    data object None : CallButton
+
+    /** More than one button could be it, such as one of a call-history row, which calls someone else. */
+    data object Several : CallButton
+}
+
 /**
  * The one [field] of a phone app that holds the number which its Call and delete keys act on, and the app's [others], such as
  * a search field. A press acts on what [field] holds at that moment, so Kestrel reads it last, right before each press: a read
@@ -103,6 +114,26 @@ internal class DialPad(val field: ScreenElement, private val others: List<Screen
     }
 
     companion object {
+        private const val GOOGLE_CALL_BUTTON = ":id/dialpad_voice_call_button"
+        private val CALL_NAMES = setOf("call", "dial", "voice call")
+
+        /**
+         * The button that calls the number of [phoneApp]'s dial pad in [snapshot], in the window of its number field: Google's
+         * by its view ID, and only when no element there has that ID, the one clickable element named "Call", "Dial" or "Voice
+         * call" (design D11). A disabled button counts too: the dial pad's own can be the disabled one.
+         */
+        fun callButton(snapshot: ScreenSnapshot, phoneApp: String): CallButton {
+            val window = of(snapshot, phoneApp)?.field?.windowId ?: return CallButton.None
+            val own = snapshot.elements.filter { it.packageName == phoneApp && it.windowId == window }
+            val buttons = own.filter { it.viewId?.endsWith(GOOGLE_CALL_BUTTON) == true }
+                .ifEmpty { own.filter { it.clickable && AndroidDialer.namesOf(snapshot, it).any { name -> name in CALL_NAMES } } }
+            return when (buttons.size) {
+                0 -> CallButton.None
+                1 -> buttons.single().takeIf { it.enabled }?.let(CallButton::One) ?: CallButton.None
+                else -> CallButton.Several
+            }
+        }
+
         // Presses of the delete key beyond the field's length, for a phone app that removes a separator with its own press.
         private const val EXTRA_DELETES = 2
 

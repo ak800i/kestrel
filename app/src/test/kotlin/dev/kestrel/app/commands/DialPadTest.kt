@@ -89,6 +89,33 @@ class DialPadTest {
         assertNull("no field", pad())
     }
 
+    private fun button(id: String, name: String?, window: Int = 1, enabled: Boolean = true) =
+        field(id, editable = false, window = window).copy(contentDescription = name, label = name, clickable = true, enabled = enabled)
+
+    private fun callButton(vararg elements: ScreenElement): Any = when (val button = DialPad.callButton(ScreenSnapshot(0, emptyList(), elements.toList()), DIALER)) {
+        is CallButton.One -> button.element.key
+        else -> button
+    }
+
+    @Test
+    fun callIsTheOnlySuchButtonInTheWindowOfTheNumber() {
+        val digits = field("digits")
+        val row = button("history_call", "Call")
+        for (name in listOf("Call", "dial", "Voice call")) assertEquals("dial1", callButton(digits, button("dial", name)))
+        // A row of the call history calls someone else, whichever comes first.
+        assertEquals(CallButton.Several, callButton(digits, row, button("dial", "Call")))
+        assertEquals(CallButton.Several, callButton(button("dial", "Dial"), digits, row))
+        assertEquals("a row in another window", "dial1", callButton(button("history_call", "Call", window = 2), digits, button("dial", "Call")))
+        // A disabled button still counts, so a row is never left as the only one.
+        assertEquals("a disabled button", CallButton.Several, callButton(digits, button("dial", "Call", enabled = false), row))
+        assertEquals("only a disabled button", CallButton.None, callButton(digits, button("dial", "Call", enabled = false)))
+        assertEquals("Google's disabled", CallButton.None, callButton(row, digits, button("dialpad_voice_call_button", "dial", enabled = false)))
+        assertEquals("Google's by its ID", "dialpad_voice_call_button1", callButton(row, digits, button("dialpad_voice_call_button", "dial")))
+        assertEquals("only another window has one", CallButton.None, callButton(digits, button("history_call", "Call", window = 2)))
+        assertEquals("only Google's of another window", CallButton.None, callButton(digits, button("dialpad_voice_call_button", "dial", window = 2)))
+        assertEquals("no dial pad", CallButton.None, callButton(field("search_box"), row))
+    }
+
     @Test
     fun callIsPressedOnlyWhileTheNumberFieldShowsExactlyTheAnnouncedNumber() = runTest {
         for (shown in listOf("064 123 4567", "064-123-4567")) assertNull(PhoneApp(shown).call("0641234567"))
