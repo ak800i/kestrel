@@ -48,7 +48,7 @@ class FileTool(
     suspend fun list(folder: String?, name: String?, type: FileType?, sort: FileSort, page: Int): DataResult = withContext(Dispatchers.IO) {
         val places = places()
         if (replaced(folder, places)) return@withContext DataResult.Failed(CHANGED)
-        val start = places.file(folder?.let(::pathOf).orEmpty()) ?: return@withContext DataResult.Failed(CLOSED)
+        val start = places.file(folder?.let { pathOf(it, places) }.orEmpty()) ?: return@withContext DataResult.Failed(CLOSED)
         if (!start.exists()) return@withContext DataResult.Failed(NO_FOLDER)
         if (!start.isDirectory) return@withContext DataResult.Failed("that is a file and no folder")
         val listing = FileListing(places, name, type, time)
@@ -59,8 +59,9 @@ class FileTool(
         }
         val pages = entries.chunked(PAGE)
         if (page > maxOf(1, pages.size)) return@withContext DataResult.Failed(if (pages.size < 2) "the list has only 1 page" else "the list has only ${pages.size} pages")
-        val lines = pages.getOrNull(page - 1).orEmpty().map { line(it, inFolder = name != null) }
-        DataResult.Ok(lines, footer = footer(listing, entries.size, page, pages.size))
+        val shown = pages.getOrNull(page - 1).orEmpty()
+        val downloads = (listOf(places.path(start)) + shown.map { it.path }).any { it.substringBefore('/') == DOWNLOAD }
+        DataResult.Ok(shown.map { line(it, inFolder = name != null) }, footer = footer(listing, entries.size, page, pages.size, downloads))
     }
 
     private fun line(entry: Entry, inFolder: Boolean): DataLine {
@@ -73,7 +74,9 @@ class FileTool(
         )
     }
 
-    private fun footer(listing: FileListing, count: Int, page: Int, pages: Int): String? = listOfNotNull(
+    private fun footer(listing: FileListing, count: Int, page: Int, pages: Int, downloads: Boolean): String? = listOfNotNull(
+        // Without it, the completion audit took this folder for another one than the owner's "Downloads".
+        "\"$DOWNLOAD\" is the phone's Downloads folder.".takeIf { downloads },
         "Page $page of $pages, $count entries in all${if (page < pages) "; page ${page + 1} goes on" else ""}.".takeIf { pages > 1 },
         "Kestrel left out ${if (listing.leftOut == 1) "1 entry that is" else "${listing.leftOut} entries that are"} hidden or closed to its file tools.".takeIf { listing.leftOut > 0 },
         "The list is not complete: Kestrel stopped after ${FileListing.LIMIT.inWholeSeconds} s or ${"%,d".format(Locale.ROOT, FileListing.MAX_ENTRIES)} entries. Look in a folder further down.".takeIf { listing.stopped },
@@ -108,11 +111,14 @@ class FileTool(
         return entryAt(path, places)?.isStill(listed.entry) == false
     }
 
-    // A folder that the model names: by its number, or by a path, which it may also write from the phone's root.
-    private fun pathOf(folder: String): String {
+    // A folder that the model names: by its number, or by a path, which it may also write from the phone's root, and with the
+    // name "Downloads" that people give Android's folder Download.
+    private fun pathOf(folder: String, places: FilePlaces): String {
         val text = folder.trim()
         listed(text)?.let { return it.key }
-        return ROOTS.firstOrNull { text == it || text.startsWith("$it/") }?.let(text::removePrefix) ?: text
+        val path = (ROOTS.firstOrNull { text == it || text.startsWith("$it/") }?.let(text::removePrefix) ?: text).removePrefix("/")
+        val top = path.substringBefore('/')
+        return if (top.equals(DOWNLOADS, ignoreCase = true) && places.file(top)?.exists() != true) DOWNLOAD + path.removePrefix(top) else path
     }
 
     /**
@@ -151,7 +157,7 @@ class FileTool(
     suspend fun target(item: FileItem, folder: String?, name: String?): FileLookup = withContext(Dispatchers.IO) {
         val places = places()
         if (replaced(folder, places)) return@withContext FileLookup.Failed(CHANGED)
-        val into = places.file(folder?.let(::pathOf) ?: item.folder) ?: return@withContext FileLookup.Failed(CLOSED)
+        val into = places.file(folder?.let { pathOf(it, places) } ?: item.folder) ?: return@withContext FileLookup.Failed(CLOSED)
         val newName = name?.trim() ?: item.name
         when {
             item.isFolder && places.fixed(item.path) -> FileLookup.Failed("this folder stays where it is: Android's or Kestrel's own files are in it")
@@ -291,6 +297,8 @@ class FileTool(
 
         // The names of the shared storage from the phone's root, which a path can start with.
         private val ROOTS = listOf("/storage/emulated/0", "/sdcard")
+        private const val DOWNLOAD = "Download"
+        private const val DOWNLOADS = "Downloads"
         private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
     }
 }

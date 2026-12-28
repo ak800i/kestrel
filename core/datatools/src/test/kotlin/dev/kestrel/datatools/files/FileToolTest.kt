@@ -83,7 +83,7 @@ class FileToolTest {
 
         assertEquals(listOf("shopping-2.3.apk", "shopping-2.2.apk"), names(result))
         assertEquals(listOf("f1 · APK · changed today 14:02 · 1 KB", "f2 · APK · changed yesterday 18:00 · 1 B"), result.lines.map { it.fixed })
-        assertNull(result.footer)
+        assertEquals(DOWNLOADS, result.footer)
     }
 
     @Test
@@ -121,8 +121,8 @@ class FileToolTest {
         val second = list("Download", page = 2) as DataResult.Ok
 
         assertEquals((51..100).map { "%03d.txt".format(it) }, names(second))
-        assertEquals("Page 2 of 3, 120 entries in all; page 3 goes on.", second.footer)
-        assertEquals("Page 3 of 3, 120 entries in all.", (list("Download", page = 3) as DataResult.Ok).footer)
+        assertEquals("$DOWNLOADS Page 2 of 3, 120 entries in all; page 3 goes on.", second.footer)
+        assertEquals("$DOWNLOADS Page 3 of 3, 120 entries in all.", (list("Download", page = 3) as DataResult.Ok).footer)
         assertEquals("the list has only 3 pages", failure(list("Download", page = 4)))
     }
 
@@ -176,7 +176,7 @@ class FileToolTest {
         val result = list("Download", name = "a") as DataResult.Ok
 
         assertEquals(listOf("a.jpg"), names(result))
-        assertEquals("Kestrel left out 2 entries that are hidden or closed to its file tools.", result.footer)
+        assertEquals("$DOWNLOADS Kestrel left out 2 entries that are hidden or closed to its file tools.", result.footer)
     }
 
     @Test
@@ -186,7 +186,7 @@ class FileToolTest {
         val result = runBlocking { tool(Clock { 1.seconds }).list(null, "txt", null, FileSort.NEWEST, 1) } as DataResult.Ok
 
         assertEquals(4, names(result).size)
-        assertTrue(result.footer!!.startsWith("The list is not complete: Kestrel stopped after 5 s or 20,000 entries."))
+        assertTrue(result.footer!!.startsWith("$DOWNLOADS The list is not complete: Kestrel stopped after 5 s or 20,000 entries."))
     }
 
     @Test
@@ -238,6 +238,19 @@ class FileToolTest {
         assertEquals("the file holds a private key, which Kestrel gives to no AI provider", failure(read("f5")))
         assertEquals(FileTool.IS_FOLDER, failure(read("f6")))
         assertEquals("Ša" to FileTool.GUESSED, (read("f7") as DataResult.Text).let { it.text to it.note })
+    }
+
+    // The owner says "Downloads", and a live run's audit took Android's "Download" for another folder.
+    @Test
+    fun theDownloadsFolderIsFoundByTheNameThatPeopleGiveItAndEveryListingOfItSaysSo() {
+        file("Download/Bills/a.txt")
+        for (folder in listOf("Download", "Downloads", "downloads/Bills", "/sdcard/Downloads", null)) assertEquals(folder, DOWNLOADS, (list(folder) as DataResult.Ok).footer)
+        assertEquals("Download/Bills", (target(item("f2"), "Downloads/Bills", "b") as? FileLookup.Found)?.item?.folder)
+        file("Music/song.mp3")
+        assertEquals(null, (list("Music") as DataResult.Ok).footer)
+        // A folder of that very name is itself.
+        file("Downloads/own.txt")
+        assertEquals(listOf("own.txt"), names(list("Downloads")))
     }
 
     @Test
@@ -455,5 +468,9 @@ class FileToolTest {
         val listing = FileListing(FilePlaces(storage, emptyList()) { false }, null, null, TimeSource.Monotonic)
 
         assertThrows(IOException::class.java) { runBlocking { listing.read(File(storage, "gone"), FileSort.NAME) } }
+    }
+
+    private companion object {
+        const val DOWNLOADS = "\"Download\" is the phone's Downloads folder."
     }
 }
